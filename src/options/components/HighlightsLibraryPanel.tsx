@@ -20,6 +20,7 @@ import {
 } from '../../shared/bookmark-tags.js'
 import { extractBookmarkData } from '../../shared/bookmark-tree.js'
 import { getBookmarkTree } from '../../shared/bookmarks-api.js'
+import { extractErrorMessage } from '../../shared/error-utils.js'
 import { STORAGE_KEYS } from '../../shared/constants.js'
 import { isSafeHttpUrl } from '../../shared/url-bulk-replace.js'
 import { Badge } from '../../ui/base/Badge'
@@ -124,17 +125,20 @@ function formatExportDateSlug(timestamp: number): string {
   return `${year}-${month}-${day}`
 }
 
-async function copyTextToClipboard(content: string): Promise<boolean> {
+async function copyTextToClipboard(content: string): Promise<{ ok: boolean; errorMessage: string }> {
+  let clipboardError = ''
   try {
     if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
       await navigator.clipboard.writeText(content)
-      return true
+      return { ok: true, errorMessage: '' }
     }
-  } catch {
+  } catch (error) {
+    clipboardError = extractErrorMessage(error)
+    console.warn('[Curator] 剪贴板 API 复制摘录失败，将尝试兼容回退', error)
   }
 
   if (typeof document === 'undefined') {
-    return false
+    return { ok: false, errorMessage: clipboardError }
   }
 
   try {
@@ -147,57 +151,62 @@ async function copyTextToClipboard(content: string): Promise<boolean> {
     tempTextarea.select()
     const copied = document.execCommand('copy')
     document.body.removeChild(tempTextarea)
-    return copied
-  } catch {
-    return false
+    return { ok: copied, errorMessage: copied ? '' : clipboardError }
+  } catch (error) {
+    console.warn('[Curator] 兼容方式复制摘录失败', error)
+    return { ok: false, errorMessage: extractErrorMessage(error, clipboardError) }
   }
 }
 
-async function openSafeUrlInNewTab(rawUrl: string): Promise<boolean> {
+async function openSafeUrlInNewTab(rawUrl: string): Promise<{ ok: boolean; errorMessage: string }> {
   if (!isSafeHttpUrl(rawUrl)) {
-    return false
+    return { ok: false, errorMessage: '' }
   }
 
+  let chromeError = ''
   const chromeApi = (globalThis as { chrome?: typeof chrome }).chrome
   const tabsCreate = chromeApi?.tabs?.create
   if (typeof tabsCreate === 'function') {
-    const createdByChrome = await new Promise<boolean>((resolve) => {
+    const createdByChrome = await new Promise<{ ok: boolean; errorMessage: string }>((resolve) => {
       let settled = false
-      const finish = (opened: boolean) => {
-        if (settled) {
-          return
-        }
+      const finish = (ok: boolean, errorMessage = '') => {
+        if (settled) return
         settled = true
-        resolve(opened)
+        resolve({ ok, errorMessage })
       }
-
       try {
         const maybePromise = tabsCreate({ url: rawUrl }, () => {
           const lastError = chromeApi.runtime?.lastError
-          finish(!lastError)
+          if (lastError) {
+            console.warn('[Curator] 打开摘录原文链接失败', lastError)
+            finish(false, extractErrorMessage(lastError))
+            return
+          }
+          finish(true)
         }) as unknown as Promise<unknown> | undefined
         if (maybePromise && typeof maybePromise.then === 'function') {
           maybePromise.then(
             () => finish(true),
-            () => finish(false)
+            (error) => {
+              console.warn('[Curator] 打开摘录原文链接失败', error)
+              finish(false, extractErrorMessage(error))
+            }
           )
         }
-      } catch {
-        finish(false)
+      } catch (error) {
+        console.warn('[Curator] 调用标签页接口打开摘录链接失败', error)
+        finish(false, extractErrorMessage(error))
       }
     })
-
-    if (createdByChrome) {
-      return true
-    }
+    if (createdByChrome.ok) return createdByChrome
+    chromeError = createdByChrome.errorMessage
   }
 
   if (typeof window !== 'undefined' && typeof window.open === 'function') {
     const openedWindow = window.open(rawUrl, '_blank', 'noopener,noreferrer')
-    return openedWindow !== null
+    return { ok: openedWindow !== null, errorMessage: openedWindow !== null ? '' : chromeError }
   }
-
-  return false
+  return { ok: false, errorMessage: chromeError }
 }
 
 export function HighlightsLibraryPanel({ active = true }: HighlightsLibraryPanelProps = {}) {
@@ -265,10 +274,11 @@ export function HighlightsLibraryPanel({ active = true }: HighlightsLibraryPanel
         setStatusTone('neutral')
       }
     } catch (error) {
+      console.warn('[Curator] 加载摘录与笔记失败', error)
       if (!mountedRef.current || currentVersion !== loadVersionRef.current) {
         return
       }
-      setStatusMessage(error instanceof Error ? error.message : '加载摘录与笔记失败，请稍后重试。')
+      setStatusMessage(extractErrorMessage(error, '加载摘录与笔记失败，请稍后重试。'))
       setStatusTone('error')
     } finally {
       if (mountedRef.current && currentVersion === loadVersionRef.current) {
@@ -479,10 +489,13 @@ export function HighlightsLibraryPanel({ active = true }: HighlightsLibraryPanel
     }
     const markdown = exportHighlightsToMarkdown(filteredEntries)
     const copied = await copyTextToClipboard(markdown)
-    if (copied) {
+    if (copied.ok) {
       updateFeedback(`已复制 ${filteredEntries.length} 条书签笔记为 Markdown。`, 'success')
     } else {
-      updateFeedback('复制失败，请检查浏览器剪贴板权限或改用导出 .md。', 'error')
+      updateFeedback(
+        copied.errorMessage ? `复制失败：${copied.errorMessage}` : '复制失败，请检查浏览器剪贴板权限或改用导出 .md。',
+        'error'
+      )
     }
   }
 
@@ -505,36 +518,43 @@ export function HighlightsLibraryPanel({ active = true }: HighlightsLibraryPanel
       window.setTimeout(() => URL.revokeObjectURL(objectUrl), 1000)
       updateFeedback(`已导出 ${filteredEntries.length} 条书签笔记到 .md 文件。`, 'success')
     } catch (error) {
-      updateFeedback(
-        error instanceof Error ? error.message : '导出 Markdown 文件失败，请稍后重试。',
-        'error'
-      )
+      console.warn('[Curator] 导出摘录 Markdown 文件失败', error)
+      updateFeedback(extractErrorMessage(error, '导出 Markdown 文件失败，请稍后重试。'), 'error')
     }
   }
 
   const handleCopyEntry = async (entry: BookmarkHighlightEntry) => {
     const markdown = formatHighlightEntryToMarkdown(entry)
     const copied = await copyTextToClipboard(markdown)
-    if (copied) {
+    if (copied.ok) {
       updateFeedback(`已复制「${entry.title}」的摘录与笔记。`, 'success')
     } else {
-      updateFeedback('复制条目失败，请检查剪贴板权限。', 'error')
+      updateFeedback(
+        copied.errorMessage ? `复制条目失败：${copied.errorMessage}` : '复制条目失败，请检查剪贴板权限。',
+        'error'
+      )
     }
   }
 
   const handleCopyClip = async (clip: BookmarkHighlightClip) => {
     const copied = await copyTextToClipboard(clip.quote)
-    if (copied) {
+    if (copied.ok) {
       updateFeedback('已复制该条摘录内容。', 'success')
     } else {
-      updateFeedback('复制摘录失败，请检查剪贴板权限。', 'error')
+      updateFeedback(
+        copied.errorMessage ? `复制摘录失败：${copied.errorMessage}` : '复制摘录失败，请检查剪贴板权限。',
+        'error'
+      )
     }
   }
 
   const handleOpenFragmentUrl = async (fragmentUrl: string) => {
     const opened = await openSafeUrlInNewTab(fragmentUrl)
-    if (!opened) {
-      updateFeedback('无法打开原文定位链接，请检查链接地址是否有效。', 'warning')
+    if (!opened.ok) {
+      updateFeedback(
+        opened.errorMessage ? `无法打开原文定位链接：${opened.errorMessage}` : '无法打开原文定位链接，请检查链接地址是否有效。',
+        'warning'
+      )
     }
   }
 
@@ -628,13 +648,11 @@ export function HighlightsLibraryPanel({ active = true }: HighlightsLibraryPanel
         description: `恢复「${entry.title}」已删除的摘录`
       })
     } catch (error) {
+      console.warn('[Curator] 删除书签摘录失败', error)
       if (!mountedRef.current) {
         return
       }
-      updateFeedback(
-        error instanceof Error ? error.message : '删除摘录失败，请稍后重试。',
-        'error'
-      )
+      updateFeedback(extractErrorMessage(error, '删除摘录失败，请稍后重试。'), 'error')
     } finally {
       mutatingRef.current = false
       if (mountedRef.current) {
@@ -721,13 +739,11 @@ export function HighlightsLibraryPanel({ active = true }: HighlightsLibraryPanel
         updateFeedback(`已保存「${entry.title}」的笔记更新。`, 'success', null)
       }
     } catch (error) {
+      console.warn('[Curator] 保存书签笔记失败', error)
       if (!mountedRef.current) {
         return
       }
-      updateFeedback(
-        error instanceof Error ? error.message : '保存笔记失败，当前草稿已保留。',
-        'error'
-      )
+      updateFeedback(extractErrorMessage(error, '保存笔记失败，当前草稿已保留。'), 'error')
     } finally {
       mutatingRef.current = false
       if (mountedRef.current) {
@@ -788,13 +804,11 @@ export function HighlightsLibraryPanel({ active = true }: HighlightsLibraryPanel
         description: `恢复「${entry.title}」已清空的笔记`
       })
     } catch (error) {
+      console.warn('[Curator] 清空书签笔记失败', error)
       if (!mountedRef.current) {
         return
       }
-      updateFeedback(
-        error instanceof Error ? error.message : '清空笔记失败，请稍后重试。',
-        'error'
-      )
+      updateFeedback(extractErrorMessage(error, '清空笔记失败，请稍后重试。'), 'error')
     } finally {
       mutatingRef.current = false
       if (mountedRef.current) {
@@ -849,13 +863,11 @@ export function HighlightsLibraryPanel({ active = true }: HighlightsLibraryPanel
 
       updateFeedback(`已撤销操作：${pendingUndo.description}。`, 'success', null)
     } catch (error) {
+      console.warn('[Curator] 撤销摘录笔记操作失败', error)
       if (!mountedRef.current) {
         return
       }
-      updateFeedback(
-        error instanceof Error ? error.message : '撤销删除失败，请稍后重试。',
-        'error'
-      )
+      updateFeedback(extractErrorMessage(error, '撤销删除失败，请稍后重试。'), 'error')
     } finally {
       mutatingRef.current = false
       if (mountedRef.current) {

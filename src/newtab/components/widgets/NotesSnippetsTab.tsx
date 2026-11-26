@@ -8,6 +8,7 @@ import {
   type KeyboardEvent as ReactKeyboardEvent
 } from 'react'
 import { writeClipboardText as copyTextToClipboard } from '../../../shared/clipboard'
+import { formatActionError } from '../../../shared/error-utils'
 import { Button } from '../../../ui/base/Button'
 import { Input } from '../../../ui/base/Input'
 import { Popover } from '../../../ui/base/Popover'
@@ -134,9 +135,10 @@ export function useNotesSnippetsState() {
       if (mountedRef.current && inFlightWritesRef.current === 0) {
         setSnippetsState(loaded)
       }
-    } catch {
+    } catch (error) {
+      console.warn('[Curator] 读取常用片段失败', error)
       if (mountedRef.current) {
-        showNotice('读取常用片段失败', true)
+        showNotice(formatActionError('读取常用片段失败', error, '读取常用片段失败，请重试'), true)
       }
     }
   }, [showNotice])
@@ -216,9 +218,10 @@ export function useNotesSnippetsState() {
           setSnippetsState(outcome.state)
         }
         return outcome.result
-      } catch {
+      } catch (error) {
+        console.warn(`[Curator] ${fallbackError}`, error)
         if (mountedRef.current) {
-          showNotice(fallbackError, true)
+          showNotice(formatActionError(fallbackError, error, fallbackError), true)
         }
         return null
       } finally {
@@ -370,18 +373,36 @@ export function useNotesSnippetsState() {
     async (snippet: NewtabSnippetItem) => {
       try {
         await copyTextToClipboard(snippet.content)
-      } catch {
-        showNotice('复制失败，请检查剪贴板权限', true)
+      } catch (error) {
+        console.warn('[Curator] 复制常用片段失败', error)
+        showNotice(
+          formatActionError('复制失败，请检查剪贴板权限', error, '复制失败，请检查剪贴板权限'),
+          true
+        )
         return
       }
       clearDeletedUndo()
       markCopiedSnippet(snippet.id)
-      showNotice(`已复制「${snippet.title}」`)
       const result = await runStorageMutation(
         (current) => recordSnippetCopy(current, snippet.id),
         '已复制，但更新使用次数失败'
       )
-      if (result && !result.ok) {
+      if (!result) {
+        return
+      }
+      if ('error' in result) {
+        console.warn('[Curator] 更新常用片段使用次数失败', result.error)
+        if (mountedRef.current) {
+          showNotice(
+            result.error
+              ? `已复制，但更新使用次数失败：${result.error}`
+              : '已复制，但更新使用次数失败',
+            true
+          )
+        }
+        return
+      }
+      if (mountedRef.current) {
         showNotice(`已复制「${snippet.title}」`)
       }
     },

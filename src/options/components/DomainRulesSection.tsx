@@ -23,6 +23,7 @@ import {
   moveBookmark
 } from '../../shared/bookmarks-api.js'
 import { removeEmptyBookmarkFolderIfUnused } from '../../shared/domain-organizer.js'
+import { extractErrorMessage } from '../../shared/error-utils.js'
 import {
   BOOKMARK_ROUTING_RULES_STORAGE_KEY,
   createBookmarkRoutingRule,
@@ -316,10 +317,11 @@ export function DomainRulesSection({ active = true }: DomainRulesSectionProps = 
       setRules(loaded)
       updatePreviewSnapshot(null)
     } catch (error) {
+      console.warn('[Curator] 读取自动归类规则失败', error)
       if (!mountedRef.current || currentLoadVersion !== loadRulesVersionRef.current) {
         return
       }
-      setStatusMessage(error instanceof Error ? error.message : '读取自动归类规则失败。')
+      setStatusMessage(extractErrorMessage(error, '读取自动归类规则失败。'))
       setStatusTone('error')
     } finally {
       if (mountedRef.current && currentLoadVersion === loadRulesVersionRef.current) {
@@ -421,10 +423,11 @@ export function DomainRulesSection({ active = true }: DomainRulesSectionProps = 
       }
       return outcome.applied
     } catch (error) {
+      console.warn('[Curator] 保存自动归类规则失败', error)
       if (!mountedRef.current) {
         return false
       }
-      setStatusMessage(error instanceof Error ? error.message : '保存规则失败，请稍后重试。')
+      setStatusMessage(extractErrorMessage(error, '保存规则失败，请稍后重试。'))
       setStatusTone('error')
       return false
     } finally {
@@ -477,10 +480,11 @@ export function DomainRulesSection({ active = true }: DomainRulesSectionProps = 
         setTagsInput('')
       }
     } catch (error) {
+      console.warn('[Curator] 创建自动归类规则失败', error)
       if (!mountedRef.current) {
         return
       }
-      setStatusMessage(error instanceof Error ? error.message : '创建规则失败，请检查输入。')
+      setStatusMessage(extractErrorMessage(error, '创建规则失败，请检查输入。'))
       setStatusTone('error')
     }
   }
@@ -677,10 +681,11 @@ export function DomainRulesSection({ active = true }: DomainRulesSectionProps = 
         setStatusTone('success')
       }
     } catch (error) {
+      console.warn('[Curator] 预览自动归类匹配失败', error)
       if (!mountedRef.current || currentPreviewVersion !== previewVersionRef.current) {
         return
       }
-      setStatusMessage(error instanceof Error ? error.message : '预览匹配失败，请稍后重试。')
+      setStatusMessage(extractErrorMessage(error, '预览匹配失败，请稍后重试。'))
       setStatusTone('error')
     } finally {
       if (mountedRef.current) {
@@ -742,6 +747,7 @@ export function DomainRulesSection({ active = true }: DomainRulesSectionProps = 
       let processedCount = 0
       let stoppedByUser = false
       const failedBookmarkIds = new Set<string>()
+      let firstFailureReason = ''
       const movedUndoEntries: MovedBookmarkUndoEntry[] = []
       const tagUndoEntries: BookmarkTagMutationUndoEntry[] = []
       const createdFolderIds: string[] = []
@@ -840,7 +846,9 @@ export function DomainRulesSection({ active = true }: DomainRulesSectionProps = 
                           movedCount += 1
                           nextPath = match.targetFolderPath
                         }
-                      } catch {
+                      } catch (error) {
+                        console.warn('[Curator] 批量归类移动书签失败', { bookmarkId: match.bookmarkId, targetFolderPath: match.targetFolderPath, error })
+                        if (!firstFailureReason) firstFailureReason = extractErrorMessage(error)
                         itemFailed = true
                         failedBookmarkIds.add(match.bookmarkId)
                       }
@@ -874,7 +882,9 @@ export function DomainRulesSection({ active = true }: DomainRulesSectionProps = 
                     taggedCount += tagResult.updatedBookmarkIds.length
                     truncatedTagCount += tagResult.truncatedBookmarkIds.length
                     tagUndoEntries.push(...tagResult.undoEntries)
-                  } catch {
+                  } catch (error) {
+                    console.warn('[Curator] 批量归类补充书签标签失败', { count: group.targets.length, tags: group.tags, error })
+                    if (!firstFailureReason) firstFailureReason = extractErrorMessage(error)
                     for (const target of group.targets) {
                       const targetId = String(target.id ?? target.bookmarkId ?? '').trim()
                       if (targetId) {
@@ -953,15 +963,15 @@ export function DomainRulesSection({ active = true }: DomainRulesSectionProps = 
         tagUndoEntries.length > 0 ||
         createdFolderIds.length > 0
 
+      const failureDetail = firstFailureReason ? `（原因：${firstFailureReason}）` : ''
+      const failureSuffix = failedCount > 0 ? `，另有 ${failedCount} 条处理失败${failureDetail}` : ''
       if (stoppedByUser) {
-        const failureSuffix = failedCount > 0 ? `，另有 ${failedCount} 条处理失败` : ''
         const undoSuffix = hasUndoableChanges ? '，可一键撤销已完成项' : ''
         setStatusMessage(
           `已停止批量归类（已处理 ${processedCount.toLocaleString()} / ${pendingMatches.length.toLocaleString()}）：${summaryDetail}${failureSuffix}${undoSuffix}。`
         )
         setStatusTone('warning')
       } else if (failedCount > 0 || skippedCount > 0 || truncatedTagCount > 0) {
-        const failureSuffix = failedCount > 0 ? `，另有 ${failedCount} 条处理失败` : ''
         setStatusMessage(`批量归类已完成：${summaryDetail}${failureSuffix}。`)
         setStatusTone('warning')
       } else {
@@ -969,10 +979,11 @@ export function DomainRulesSection({ active = true }: DomainRulesSectionProps = 
         setStatusTone('success')
       }
     } catch (error) {
+      console.warn('[Curator] 批量归类执行失败', error)
       if (!mountedRef.current) {
         return
       }
-      setStatusMessage(error instanceof Error ? error.message : '批量归类执行失败，请稍后重试。')
+      setStatusMessage(extractErrorMessage(error, '批量归类执行失败，请稍后重试。'))
       setStatusTone('error')
     } finally {
       mutatingRef.current = false
@@ -1002,6 +1013,7 @@ export function DomainRulesSection({ active = true }: DomainRulesSectionProps = 
     let restoredTagCount = 0
     let removedEmptyFolderCount = 0
     let tagRestoreFailed = false
+    let firstUndoFailureReason = ''
     const failedMovedEntries: MovedBookmarkUndoEntry[] = []
     const remainingCreatedFolderIds: string[] = []
 
@@ -1048,7 +1060,9 @@ export function DomainRulesSection({ active = true }: DomainRulesSectionProps = 
               liveBookmark.parentId = entry.parentId
             }
             restoredMoveCount += 1
-          } catch {
+          } catch (error) {
+            console.warn('[Curator] 撤销批量归类移动书签失败', { bookmarkId: entry.bookmarkId, parentId: entry.parentId, error })
+            if (!firstUndoFailureReason) firstUndoFailureReason = extractErrorMessage(error)
             failedMoveCount += 1
             failedMovedEntries.push(entry)
           }
@@ -1058,7 +1072,9 @@ export function DomainRulesSection({ active = true }: DomainRulesSectionProps = 
           try {
             await restoreManualTagsSnapshot(undoSnapshot.tagUndoEntries)
             restoredTagCount = undoSnapshot.tagUndoEntries.length
-          } catch {
+          } catch (error) {
+            console.warn('[Curator] 撤销批量归类标签快照失败', error)
+            if (!firstUndoFailureReason) firstUndoFailureReason = extractErrorMessage(error)
             tagRestoreFailed = true
           }
         }
@@ -1117,6 +1133,7 @@ export function DomainRulesSection({ active = true }: DomainRulesSectionProps = 
         parts.push('标签快照撤销失败')
       }
       if (failedMoveCount > 0 || tagRestoreFailed) {
+        if (firstUndoFailureReason) parts.push(`原因：${firstUndoFailureReason}`)
         parts.push('可再次点击撤销重试')
       }
       const summary = parts.length > 0 ? parts.join('，') : '没有可还原的变更'
@@ -1125,10 +1142,11 @@ export function DomainRulesSection({ active = true }: DomainRulesSectionProps = 
         failedMoveCount > 0 || skippedMoveCount > 0 || tagRestoreFailed ? 'warning' : 'success'
       )
     } catch (error) {
+      console.warn('[Curator] 撤销上次批量归类失败', error)
       if (!mountedRef.current) {
         return
       }
-      setStatusMessage(error instanceof Error ? error.message : '撤销上次批量归类失败，请稍后重试。')
+      setStatusMessage(extractErrorMessage(error, '撤销上次批量归类失败，请稍后重试。'))
       setStatusTone('error')
     } finally {
       mutatingRef.current = false

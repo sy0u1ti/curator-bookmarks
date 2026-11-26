@@ -28,6 +28,7 @@ import {
   openBookmarksInChromeTabGroup,
   openBookmarksInTabGroup
 } from '../../../shared/tab-session-bookmarks'
+import { formatActionError } from '../../../shared/error-utils'
 import { isSafeHttpUrl } from '../../../shared/url-bulk-replace'
 import { Button } from '../../../ui/base/Button'
 import { cx } from '../../../ui/base/utils'
@@ -151,7 +152,8 @@ export function useSpacesReadLaterState(bookmarks?: readonly NewTabBookmarkItem[
         return
       }
       setFallbackBookmarkLookup(lookup)
-    } catch {
+    } catch (error) {
+      console.warn('[Curator] 读取稍后阅读书签查重索引失败', error)
     }
   }, [])
 
@@ -179,6 +181,7 @@ export function useSpacesReadLaterState(bookmarks?: readonly NewTabBookmarkItem[
     }
 
     const message = result.error || '读取稍后阅读清单失败，请重试'
+    console.warn('[Curator] 读取稍后阅读清单失败', message)
     hydratedRef.current = false
     loadErrorRef.current = message
     setHydrated(false)
@@ -201,7 +204,9 @@ export function useSpacesReadLaterState(bookmarks?: readonly NewTabBookmarkItem[
       setSaveError('')
 
       const queuedWrite = writeQueueRef.current
-        .catch(() => undefined)
+        .catch((error) => {
+          console.warn('[Curator] 稍后阅读写入队列前序任务异常', error)
+        })
         .then(async () => {
           const batchMutators =
             failedMutatorsRef.current.length > 0
@@ -221,6 +226,7 @@ export function useSpacesReadLaterState(bookmarks?: readonly NewTabBookmarkItem[
           })
           pendingWritesRef.current = Math.max(0, pendingWritesRef.current - 1)
           if (!txResult.ok) {
+            console.warn('[Curator] 保存稍后阅读清单失败', txResult.error)
             for (const failedStep of batchMutators) {
               if (failedMutatorsRef.current.length < MAX_PENDING_FAILED_MUTATORS) {
                 failedMutatorsRef.current.push(failedStep)
@@ -536,17 +542,32 @@ export function useSpacesReadLaterState(bookmarks?: readonly NewTabBookmarkItem[
             alreadyExisted = true
           }
         } else {
+          let freshLookup: LiveBookmarkLookup
           try {
-            const freshLookup = await fetchLiveBookmarkLookup()
-            if (mountedRef.current && freshLookup.ready) {
-              setFallbackBookmarkLookup(freshLookup)
+            freshLookup = await fetchLiveBookmarkLookup()
+          } catch (error) {
+            console.warn('[Curator] 稍后阅读转存前书签查重失败', error)
+            if (mountedRef.current) {
+              showTransientNotice(
+                formatActionError('读取书签库查重失败，已取消转存', error, '读取书签库查重失败，请重试')
+              )
             }
-            const existingId = resolveLiveBookmarkIdForItem(latestItem, freshLookup)
-            if (existingId && freshLookup.ready) {
-              resolvedBookmarkId = existingId
-              alreadyExisted = true
+            return null
+          }
+          if (!freshLookup.ready) {
+            console.warn('[Curator] 稍后阅读转存前书签查重不可用', { itemId: latestItem.id })
+            if (mountedRef.current) {
+              showTransientNotice('读取书签库查重失败，请重试')
             }
-          } catch {
+            return null
+          }
+          if (mountedRef.current) {
+            setFallbackBookmarkLookup(freshLookup)
+          }
+          const existingId = resolveLiveBookmarkIdForItem(latestItem, freshLookup)
+          if (existingId) {
+            resolvedBookmarkId = existingId
+            alreadyExisted = true
           }
         }
 
@@ -562,7 +583,9 @@ export function useSpacesReadLaterState(bookmarks?: readonly NewTabBookmarkItem[
           if (resolvedBookmarkId) {
             void mutateReadLaterState((currentState) => ({
               nextState: setReadLaterItemBookmarkId(currentState, item.id, resolvedBookmarkId)
-            })).catch(() => {})
+            })).catch((error) => {
+              console.warn('[Curator] 稍后阅读转存后回写书签关联失败', error)
+            })
           }
           return resolvedBookmarkId || null
         }
@@ -592,11 +615,7 @@ export function useSpacesReadLaterState(bookmarks?: readonly NewTabBookmarkItem[
         if (!mountedRef.current) {
           return null
         }
-        const message =
-          error instanceof Error && error.message.trim()
-            ? error.message.trim()
-            : '转存书签失败，请重试'
-        showTransientNotice(message)
+        showTransientNotice(formatActionError('转存书签失败', error, '转存书签失败，请重试'))
         return null
       } finally {
         promotingIdSetRef.current.delete(item.id)
@@ -681,9 +700,12 @@ export function useSpacesReadLaterState(bookmarks?: readonly NewTabBookmarkItem[
       } else {
         showTransientNotice(`已打开 ${result.openedCount} 篇待读`)
       }
-    } catch {
+    } catch (error) {
+      console.warn('[Curator] 稍后阅读以标签页组打开失败', error)
       if (mountedRef.current) {
-        showTransientNotice('以标签页组打开失败，请重试')
+        showTransientNotice(
+          formatActionError('以标签页组打开失败', error, '以标签页组打开失败，请重试')
+        )
       }
     } finally {
       if (mountedRef.current) {

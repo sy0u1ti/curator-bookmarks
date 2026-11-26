@@ -14,6 +14,7 @@ import {
   type BookmarkReminderItem,
   type ReminderPresetKey
 } from '../../shared/bookmark-reminders'
+import { formatActionError } from '../../shared/error-utils'
 import { Button } from '../base/Button'
 import { CloseButton } from '../base/CloseButton'
 import {
@@ -74,11 +75,8 @@ function parseDateTimeLocalValue(rawValue: string): number | null {
 }
 
 function extractHost(rawUrl: string): string {
-  try {
-    return new URL(rawUrl).hostname.replace(/^www\./i, '')
-  } catch {
-    return rawUrl
-  }
+  const safe = normalizeSafeReminderUrl(rawUrl)
+  return safe ? new URL(safe).hostname.replace(/^www\./i, '') : rawUrl
 }
 
 export function BookmarkReminderDialog({
@@ -168,7 +166,14 @@ export function BookmarkReminderDialog({
         setNote(existing.note || '')
         setEditingExisting(true)
       })
-      .catch(() => undefined)
+      .catch((error) => {
+        console.warn('[Curator] 读取已有书签提醒失败', error)
+        if (!cancelled && !userEditedRef.current) {
+          setErrorText(
+            formatActionError('读取已有提醒失败', error, '读取已有提醒失败，保存时可能会覆盖已有计划。')
+          )
+        }
+      })
 
     return () => {
       cancelled = true
@@ -230,8 +235,9 @@ export function BookmarkReminderDialog({
         setSaving(false)
         onScheduled?.(mutationResult.item, mutationResult.updatedExisting)
         onOpenChange(false)
-      } catch {
-        setErrorText('保存提醒失败，请稍后重试。')
+      } catch (error) {
+        console.warn('[Curator] 保存书签提醒失败', error)
+        setErrorText(formatActionError('保存提醒失败', error, '保存提醒失败，请稍后重试。'))
         setSaving(false)
       }
     },

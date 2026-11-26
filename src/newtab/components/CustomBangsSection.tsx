@@ -6,6 +6,7 @@ import {
   useState,
   type FormEvent
 } from 'react'
+import { formatActionError } from '../../shared/error-utils'
 import { Button } from '../../ui/base/Button'
 import { Input } from '../../ui/base/Input'
 import { StableLabel, StatusMessage } from '../../ui/base/StatusMessage'
@@ -79,6 +80,7 @@ export const CustomBangsSection = memo(function CustomBangsSection() {
       setLoadError('')
       return
     }
+    console.warn('[Curator] 读取自定义快捷搜索失败', result.error)
     setLoaded(false)
     setLoadError(result.error || '读取自定义快捷搜索失败，请重试。')
   }, [])
@@ -96,6 +98,7 @@ export const CustomBangsSection = memo(function CustomBangsSection() {
           setLoaded(true)
           setLoadError('')
         } else {
+          console.warn('[Curator] 读取自定义快捷搜索失败', result.error)
           setLoaded(false)
           setLoadError(result.error || '读取自定义快捷搜索失败，请重试。')
         }
@@ -188,8 +191,12 @@ export const CustomBangsSection = memo(function CustomBangsSection() {
             ? `已更新 !${result.record.key}（${result.record.label}）。`
             : `已添加 !${result.record.key}（${result.record.label}）。`
         })
-      } catch {
-        setStatus({ tone: 'error', text: '保存自定义快捷搜索失败，请重试。' })
+      } catch (error) {
+        console.warn('[Curator] 保存自定义快捷搜索失败', error)
+        setStatus({
+          tone: 'error',
+          text: formatActionError('保存自定义快捷搜索失败', error, '保存自定义快捷搜索失败，请重试。')
+        })
       } finally {
         setSaving(false)
       }
@@ -208,8 +215,12 @@ export const CustomBangsSection = memo(function CustomBangsSection() {
         const saved = await saveCustomSearchBangs(nextRecords)
         setRecords(saved)
         setStatus({ tone: 'success', text: `已删除 !${targetKey}。` })
-      } catch {
-        setStatus({ tone: 'error', text: '删除自定义快捷搜索失败，请重试。' })
+      } catch (error) {
+        console.warn('[Curator] 删除自定义快捷搜索失败', error)
+        setStatus({
+          tone: 'error',
+          text: formatActionError('删除自定义快捷搜索失败', error, '删除自定义快捷搜索失败，请重试。')
+        })
       } finally {
         setSaving(false)
       }

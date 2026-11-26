@@ -32,6 +32,7 @@ import {
 } from '../../shared/bookmark-reminders'
 import { extractBookmarkData } from '../../shared/bookmark-tree'
 import { createBookmark, getBookmarkTree } from '../../shared/bookmarks-api'
+import { formatActionError } from '../../shared/error-utils'
 import { Badge } from '../../ui/base/Badge'
 import { Button } from '../../ui/base/Button'
 import { Input } from '../../ui/base/Input'
@@ -81,49 +82,39 @@ function formatDateTimeLocalInput(epochMs: number): string {
 }
 
 function parseDateTimeLocalInput(rawValue: string): number | null {
-  const trimmed = rawValue.trim()
-  const match = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})$/.exec(trimmed)
-  if (!match) {
-    return null
-  }
-  const year = Number(match[1])
-  const month = Number(match[2])
-  const day = Number(match[3])
-  const hours = Number(match[4])
-  const minutes = Number(match[5])
+  const match = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})$/.exec(rawValue.trim())
+  if (!match) return null
+  const [year, month, day, hours, minutes] = match.slice(1).map(Number)
   const parsed = new Date(year, month - 1, day, hours, minutes, 0, 0)
-  if (
-    parsed.getFullYear() !== year ||
-    parsed.getMonth() !== month - 1 ||
-    parsed.getDate() !== day ||
-    parsed.getHours() !== hours ||
-    parsed.getMinutes() !== minutes
-  ) {
-    return null
-  }
-  return parsed.getTime()
+  const exact = parsed.getFullYear() === year && parsed.getMonth() === month - 1 &&
+    parsed.getDate() === day && parsed.getHours() === hours && parsed.getMinutes() === minutes
+  return exact ? parsed.getTime() : null
 }
 
 function extractHostLabel(rawUrl: string): string {
-  try {
-    return new URL(rawUrl).hostname.replace(/^www\./i, '')
-  } catch {
-    return ''
-  }
+  const safeUrl = normalizeSafeReminderUrl(rawUrl)
+  return safeUrl ? new URL(safeUrl).hostname.replace(/^www\./i, '') : ''
 }
 
 function prepareUrlCandidate(rawInput: string): string {
   const trimmed = rawInput.trim()
-  if (!trimmed) {
-    return ''
+  if (!trimmed) return ''
+  if (/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(trimmed)) return trimmed
+  return /^[^\s/]+\.[^\s/]+/.test(trimmed) ? `https://${trimmed}` : trimmed
+}
+
+function buildPickableBookmarkOptions(
+  list: ReadonlyArray<{ id: string; title?: string; url?: string }>
+): PickableBookmarkOption[] {
+  const options: PickableBookmarkOption[] = []
+  for (const bookmark of list) {
+    const safeUrl = normalizeSafeReminderUrl(bookmark.url)
+    if (!safeUrl) continue
+    const host = extractHostLabel(safeUrl)
+    const title = (bookmark.title || '').trim() || host || safeUrl
+    options.push({ id: bookmark.id, title, url: safeUrl, host, searchKey: `${title} ${host} ${safeUrl}`.toLowerCase() })
   }
-  if (/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(trimmed)) {
-    return trimmed
-  }
-  if (/^[^\s/]+\.[^\s/]+/.test(trimmed)) {
-    return `https://${trimmed}`
-  }
-  return trimmed
+  return options
 }
 
 export function NewtabRemindersModule({
@@ -136,6 +127,7 @@ export function NewtabRemindersModule({
     createDefaultBookmarkRemindersState(0)
   )
   const [hydrated, setHydrated] = useState(false)
+  const [loadError, setLoadError] = useState('')
   const [activeTab, setActiveTab] = useState<ReminderViewTab>('pending')
   const [composerOpen, setComposerOpen] = useState(false)
   const [bookmarkQuery, setBookmarkQuery] = useState('')
@@ -143,6 +135,9 @@ export function NewtabRemindersModule({
     PickableBookmarkOption[]
   >([])
   const [bookmarksLoaded, setBookmarksLoaded] = useState(false)
+  const [bookmarksLoading, setBookmarksLoading] = useState(false)
+  const [bookmarksLoadError, setBookmarksLoadError] = useState('')
+  const [bookmarksErrorDismissed, setBookmarksErrorDismissed] = useState(false)
   const [draftUrl, setDraftUrl] = useState('')
   const [draftTitle, setDraftTitle] = useState('')
   const [draftBookmarkId, setDraftBookmarkId] = useState('')
@@ -156,6 +151,10 @@ export function NewtabRemindersModule({
   const [noticeIsError, setNoticeIsError] = useState(false)
 
   const mountedRef = useRef(true)
+  const hydratedRef = useRef(false)
+  const loadErrorRef = useRef('')
+  const loadRequestIdRef = useRef(0)
+  const bookmarkTreeRequestIdRef = useRef(0)
   const remindersStateRef = useRef(remindersState)
   remindersStateRef.current = remindersState
   const inFlightWritesRef = useRef(0)
@@ -183,20 +182,33 @@ export function NewtabRemindersModule({
   }, [])
 
   const reloadFromStorage = useCallback(async () => {
+    const requestId = loadRequestIdRef.current + 1
+    loadRequestIdRef.current = requestId
+    loadErrorRef.current = ''
+    setLoadError('')
     try {
       const loaded = await loadBookmarkRemindersState()
-      if (mountedRef.current) {
-        remindersStateRef.current = loaded
-        setRemindersState(loaded)
-        setHydrated(true)
+      if (!mountedRef.current || loadRequestIdRef.current !== requestId) {
+        return
       }
-    } catch {
-      if (mountedRef.current) {
-        setHydrated(true)
-        showNotice('读取定时回看失败', true)
+      hydratedRef.current = true
+      loadErrorRef.current = ''
+      remindersStateRef.current = loaded
+      setRemindersState(loaded)
+      setHydrated(true)
+    } catch (error) {
+      console.warn('[Curator] 读取书签提醒失败', error)
+      if (!mountedRef.current || loadRequestIdRef.current !== requestId) {
+        return
       }
+      const message = formatActionError('读取定时回看失败', error, '读取定时回看失败，请重试')
+      hydratedRef.current = false
+      loadErrorRef.current = message
+      setHydrated(false)
+      setLoadError(message)
+      setComposerOpen(false)
     }
-  }, [showNotice])
+  }, [])
 
   useEffect(() => {
     mountedRef.current = true
@@ -244,8 +256,13 @@ export function NewtabRemindersModule({
         return
       }
       const synced = normalizeBookmarkRemindersState(changes[BOOKMARK_REMINDERS_STORAGE_KEY]?.newValue)
+      loadRequestIdRef.current += 1
+      hydratedRef.current = true
+      loadErrorRef.current = ''
       remindersStateRef.current = synced
       setRemindersState(synced)
+      setHydrated(true)
+      setLoadError('')
     }
     storageOnChanged.addListener(handleStorageChanged)
     return () => {
@@ -253,75 +270,44 @@ export function NewtabRemindersModule({
     }
   }, [])
 
-  const sharedPickableBookmarks = useMemo<PickableBookmarkOption[] | null>(() => {
-    if (bookmarks === undefined) {
-      return null
-    }
-    const options: PickableBookmarkOption[] = []
-    for (const bookmark of bookmarks) {
-      const safeUrl = normalizeSafeReminderUrl(bookmark.url)
-      if (!safeUrl) {
-        continue
-      }
-      const host = extractHostLabel(safeUrl)
-      const title = (bookmark.title || '').trim() || host || safeUrl
-      options.push({
-        id: bookmark.id,
-        title,
-        url: safeUrl,
-        host,
-        searchKey: `${title} ${host} ${safeUrl}`.toLowerCase()
-      })
-    }
-    return options
-  }, [bookmarks])
-
+  const sharedPickableBookmarks = useMemo<PickableBookmarkOption[] | null>(
+    () => (bookmarks === undefined ? null : buildPickableBookmarkOptions(bookmarks)),
+    [bookmarks]
+  )
   const pickableBookmarks = sharedPickableBookmarks ?? fallbackPickableBookmarks
 
+  const loadFallbackBookmarks = useCallback(async () => {
+    const requestId = bookmarkTreeRequestIdRef.current + 1
+    bookmarkTreeRequestIdRef.current = requestId
+    setBookmarksLoading(true)
+    setBookmarksLoadError('')
+    setBookmarksErrorDismissed(false)
+    try {
+      const tree = await getBookmarkTree()
+      if (!mountedRef.current || bookmarkTreeRequestIdRef.current !== requestId) return
+      const rootNode = tree[0]
+      setFallbackPickableBookmarks(
+        rootNode ? buildPickableBookmarkOptions(extractBookmarkData(rootNode).bookmarks) : []
+      )
+      setBookmarksLoaded(true)
+    } catch (error) {
+      console.warn('[Curator] 读取提醒书签选择器列表失败', error)
+      if (!mountedRef.current || bookmarkTreeRequestIdRef.current !== requestId) return
+      setBookmarksLoaded(false)
+      setBookmarksLoadError(formatActionError('读取书签列表失败', error, '读取书签列表失败，请重试'))
+    } finally {
+      if (mountedRef.current && bookmarkTreeRequestIdRef.current === requestId) {
+        setBookmarksLoading(false)
+      }
+    }
+  }, [])
+
   useEffect(() => {
-    if (bookmarks !== undefined || !composerOpen || bookmarksLoaded) {
+    if (bookmarks !== undefined || !composerOpen || bookmarksLoaded || bookmarksLoading || bookmarksLoadError) {
       return
     }
-    let cancelled = false
-    void (async () => {
-      try {
-        const tree = await getBookmarkTree()
-        if (cancelled || !mountedRef.current) {
-          return
-        }
-        const rootNode = tree[0]
-        if (!rootNode) {
-          setBookmarksLoaded(true)
-          return
-        }
-        const extracted = extractBookmarkData(rootNode)
-        const options: PickableBookmarkOption[] = []
-        for (const bookmark of extracted.bookmarks) {
-          const safeUrl = normalizeSafeReminderUrl(bookmark.url)
-          if (!safeUrl) {
-            continue
-          }
-          const host = extractHostLabel(safeUrl)
-          options.push({
-            id: bookmark.id,
-            title: bookmark.title || host || safeUrl,
-            url: safeUrl,
-            host,
-            searchKey: `${bookmark.title} ${host} ${safeUrl}`.toLowerCase()
-          })
-        }
-        setFallbackPickableBookmarks(options)
-        setBookmarksLoaded(true)
-      } catch {
-        if (!cancelled && mountedRef.current) {
-          setBookmarksLoaded(true)
-        }
-      }
-    })()
-    return () => {
-      cancelled = true
-    }
-  }, [bookmarks, bookmarksLoaded, composerOpen])
+    void loadFallbackBookmarks()
+  }, [bookmarks, bookmarksLoadError, bookmarksLoaded, bookmarksLoading, composerOpen, loadFallbackBookmarks])
 
   const runRemindersMutation = useCallback(
     async <TResult,>(
@@ -331,6 +317,15 @@ export function NewtabRemindersModule({
         changed?: boolean
       }
     ): Promise<{ state: BookmarkRemindersState; result: TResult } | null> => {
+      if (!hydratedRef.current || Boolean(loadErrorRef.current)) {
+        const guardMessage = loadErrorRef.current || '正在读取定时回看，请稍候再试'
+        console.warn('[Curator] 书签提醒未完成初始化，已拦截写入', guardMessage)
+        if (mountedRef.current) {
+          showNotice(guardMessage, true)
+        }
+        return null
+      }
+      loadRequestIdRef.current += 1
       const previousState = remindersStateRef.current
       const optimistic = updater(previousState)
       const appliedOptimistic = optimistic.changed !== false && optimistic.nextState !== previousState
@@ -355,8 +350,7 @@ export function NewtabRemindersModule({
           } else {
             missedExternalSyncRef.current = true
           }
-          const detail = error instanceof Error && error.message.trim() ? error.message.trim() : ''
-          showNotice(detail ? '保存提醒失败：' + detail : '保存提醒失败，请稍后重试', true)
+          showNotice(formatActionError('保存提醒失败', error, '保存提醒失败，请稍后重试'), true)
         }
         return null
       } finally {
@@ -403,6 +397,8 @@ export function NewtabRemindersModule({
 
   const resetComposer = useCallback(() => {
     setBookmarkQuery('')
+    setBookmarksLoadError('')
+    setBookmarksErrorDismissed(false)
     setDraftUrl('')
     setDraftTitle('')
     setDraftBookmarkId('')
@@ -564,6 +560,12 @@ export function NewtabRemindersModule({
 
   const promoteReminderBookmark = useCallback(
     async (item: BookmarkReminderItem): Promise<string | null> => {
+      if (!hydratedRef.current || Boolean(loadErrorRef.current)) {
+        const guardMessage = loadErrorRef.current || '正在读取定时回看，请稍候再试'
+        console.warn('[Curator] 书签提醒未完成初始化，已拦截转存书签', guardMessage)
+        showNotice(guardMessage, true)
+        return null
+      }
       const existingId = resolveReminderLiveBookmarkId(item)
       if (existingId) {
         return existingId
@@ -579,12 +581,10 @@ export function NewtabRemindersModule({
           showNotice('转存书签失败，请重试', true)
           return null
         }
-        await runRemindersMutation((current) => {
+        const mutationOutcome = await runRemindersMutation((current) => {
           let changed = false
           const nextItems = current.items.map((entry) => {
-            if (entry.id !== item.id || entry.bookmarkId === createdId) {
-              return entry
-            }
+            if (entry.id !== item.id || entry.bookmarkId === createdId) return entry
             changed = true
             return { ...entry, bookmarkId: createdId, updatedAt: Date.now() }
           })
@@ -594,11 +594,12 @@ export function NewtabRemindersModule({
             result: changed
           }
         })
+        if (!mutationOutcome) return createdId
         showNotice('已转存为书签')
         return createdId
       } catch (error) {
         console.warn('[Curator] 提醒条目转存书签失败', error)
-        showNotice('转存书签失败，请重试', true)
+        showNotice(formatActionError('转存书签失败', error, '转存书签失败，请重试'), true)
         return null
       }
     },
@@ -629,6 +630,7 @@ export function NewtabRemindersModule({
     }
   }, [runRemindersMutation, showNotice])
 
+  const canMutate = hydrated && !loadError
   const visibleItems = activeTab === 'pending' ? pendingItems : doneItems
   const nowDateObj = useMemo(() => new Date(nowMs), [nowMs])
 
@@ -701,7 +703,7 @@ export function NewtabRemindersModule({
               </TabsTab>
             </TabsList>
           </TabsRoot>
-          {activeTab === 'done' && doneItems.length > 0 ? (
+          {activeTab === 'done' && doneItems.length > 0 && canMutate ? (
             <NewtabWidgetHeaderButton
               aria-label={`清空已完成提醒（${doneItems.length}）`}
               title="清空已完成"
@@ -711,9 +713,12 @@ export function NewtabRemindersModule({
             </NewtabWidgetHeaderButton>
           ) : null}
           <Popover
-            open={composerOpen}
+            open={canMutate && composerOpen}
             onOpenChange={(nextOpen) => {
               if (nextOpen) {
+                if (!canMutate) {
+                  return
+                }
                 setCustomDateTime(
                   formatDateTimeLocalInput(computeReminderPresetTimestamp('tomorrow-morning'))
                 )
@@ -734,8 +739,9 @@ export function NewtabRemindersModule({
               <NewtabWidgetHeaderButton
                 ref={addToggleRef}
                 id="newtab-reminders-add-toggle"
-                active={composerOpen}
-                aria-expanded={composerOpen}
+                disabled={!canMutate}
+                active={canMutate && composerOpen}
+                aria-expanded={canMutate && composerOpen}
                 aria-label={composerOpen ? '收起新建提醒表单' : '新建书签回看提醒'}
                 title={composerOpen ? '收起' : '新建提醒'}
               >
@@ -762,7 +768,34 @@ export function NewtabRemindersModule({
                   className="h-7 border-ds-border bg-ds-surface-1 text-xs"
                   autoFocus
                 />
-                {matchedBookmarks.length > 0 ? (
+                {bookmarks === undefined && bookmarksLoadError && !bookmarksErrorDismissed ? (
+                  <div
+                    role="alert"
+                    className="absolute inset-x-0 top-full z-20 mt-1 flex items-center justify-between gap-2 rounded-ds-sm bg-ds-surface-3 px-2 py-2 text-xs text-ds-danger-text"
+                  >
+                    <span className="min-w-0 flex-1 break-words leading-snug">{bookmarksLoadError}</span>
+                    <div className="flex shrink-0 items-center gap-1">
+                      <button
+                        id="newtab-reminders-bookmark-retry"
+                        type="button"
+                        disabled={bookmarksLoading}
+                        onClick={() => void loadFallbackBookmarks()}
+                        className="inline-flex h-6 shrink-0 cursor-pointer items-center rounded-ds-xs px-2 text-xs font-medium text-ds-text-primary transition-colors duration-ds-fast hover:bg-ds-hover focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--ds-accent)] disabled:opacity-40"
+                      >
+                        重试
+                      </button>
+                      <button
+                        id="newtab-reminders-bookmark-error-dismiss"
+                        type="button"
+                        aria-label="忽略书签列表加载错误"
+                        onClick={() => setBookmarksErrorDismissed(true)}
+                        className="inline-flex h-6 w-6 shrink-0 cursor-pointer items-center justify-center rounded-ds-xs text-ds-text-secondary transition-colors duration-ds-fast hover:bg-ds-hover hover:text-ds-text-primary focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--ds-accent)]"
+                      >
+                        <Icon name="X" size={12} aria-hidden="true" />
+                      </button>
+                    </div>
+                  </div>
+                ) : matchedBookmarks.length > 0 ? (
                   <ul
                     role="listbox"
                     aria-label="匹配的书签候选"
@@ -888,7 +921,7 @@ export function NewtabRemindersModule({
                   type="submit"
                   size="sm"
                   variant="primary"
-                  disabled={!draftUrl.trim()}
+                  disabled={!canMutate || !draftUrl.trim()}
                   className="h-7 px-2.5 text-xs"
                 >
                   设定提醒
@@ -900,9 +933,26 @@ export function NewtabRemindersModule({
       </header>
 
       <div className="min-h-0 flex-1 overflow-y-auto pr-0.5">
-          {!hydrated ? (
+          {!hydrated && !loadError ? (
             <div className="flex h-full min-h-[76px] items-center justify-center py-4 text-xs text-ds-text-muted">
               正在加载提醒…
+            </div>
+          ) : loadError ? (
+            <div
+              role="alert"
+              className="flex h-full min-h-[76px] flex-col items-center justify-center gap-2 px-4 py-4 text-center"
+            >
+              <span className="text-xs leading-relaxed text-ds-danger-text">{loadError}</span>
+              <Button
+                id="newtab-reminders-retry-load"
+                type="button"
+                size="sm"
+                variant="secondary"
+                onClick={() => void reloadFromStorage()}
+                className="h-8 px-3 text-xs"
+              >
+                重试
+              </Button>
             </div>
           ) : visibleItems.length === 0 ? (
             <div className="flex h-full min-h-[76px] items-center justify-center px-4 py-4 text-center">
