@@ -49,6 +49,8 @@ import {
   navActiveIndicatorClass,
   navSubIndicatorClass,
   navLinkIconClass,
+  navLinkLabelClass,
+  navLinkLabelTextClass,
   navLinkClass,
   navSubitemClass,
   navSublistClass,
@@ -277,7 +279,9 @@ function OptionsNavLink({
         <span className={navLinkIconClass} aria-hidden="true">
           <Icon name={icon} size={15} />
         </span>
-        <span className="options-nav-label min-w-0 truncate max-[920px]:whitespace-normal">{label}</span>
+        <span className={navLinkLabelClass} data-text={label}>
+          <span className={navLinkLabelTextClass}>{label}</span>
+        </span>
       </span>
       {section === 'inbox' ? <InboxPendingCount /> : null}
     </a>
@@ -425,7 +429,9 @@ function OptionsSidebar({
                     <span className={navLinkIconClass} aria-hidden="true">
                       <Icon name={group.collapsible.icon} size={15} />
                     </span>
-                    <span className="options-nav-label min-w-0 truncate max-[920px]:whitespace-normal">{group.collapsible.trigger}</span>
+                    <span className={navLinkLabelClass} data-text={group.collapsible.trigger}>
+                      <span className={navLinkLabelTextClass}>{group.collapsible.trigger}</span>
+                    </span>
                   </span>
                 </a>
                 <CollapsiblePanel

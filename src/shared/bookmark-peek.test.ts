@@ -328,3 +328,16 @@ test('BookmarkPeek surfaces preserve clips on edit, attach brokenDetail, and wir
   assert.match(newtabHostSrc, /SurfaceComponent=\{NewtabFloatingSurface\}/, 'NewtabBookmarkPeekHost must pass NewtabFloatingSurface to BookmarkPeekPopover')
   assert.match(newtabHostSrc, /<NewtabDialogGlassSurface>[\s\S]*LazyBookmarkSnapshotDialog/, 'NewtabBookmarkPeekHost must wrap LazyBookmarkSnapshotDialog in NewtabDialogGlassSurface')
 })
+test('BookmarkPeekPopover expands tag and reminder pill hit areas without enlarging 20px visuals or clipping ::before', async () => {
+  const { readFileSync } = await import('node:fs')
+  const popoverSrc = readFileSync('src/ui/components/BookmarkPeekPopover.tsx', 'utf8')
+
+  assert.ok(popoverSrc.includes('PILL_HIT_AREA_CLASS'))
+  assert.match(popoverSrc, /before:-top-\[3px\] before:-bottom-\[3px\]/)
+  assert.match(popoverSrc, /pointer-coarse:before:-top-\[6px\] pointer-coarse:before:-bottom-\[6px\]/)
+  assert.match(popoverSrc, /TAG_PILL_BASE_CLASS =\s*\n\s*'inline-flex h-5 min-w-0/)
+  assert.match(popoverSrc, /REMINDER_PILL_BASE_CLASS =\s*\n\s*'inline-flex h-5 min-w-0/)
+  assert.doesNotMatch(popoverSrc, /TAG_PILL_BASE_CLASS =\s*\n\s*'[^']*\btruncate\b/, 'tag pill button itself must not clip ::before via overflow-hidden')
+  assert.doesNotMatch(popoverSrc, /REMINDER_PILL_BASE_CLASS =\s*\n\s*'[^']*\btruncate\b/, 'reminder pill button itself must not clip ::before via overflow-hidden')
+  assert.match(popoverSrc, /flex flex-wrap items-center gap-2 pointer-coarse:gap-y-3/)
+})

@@ -66,6 +66,12 @@ export const navSubitemClass = [
 export const navLinkIconClass =
   'options-nav-icon inline-grid size-4 shrink-0 place-items-center text-ds-text-muted'
 
+export const navLinkLabelClass =
+  'options-nav-label inline-grid min-w-0 grid-cols-[minmax(0,1fr)] items-center'
+
+export const navLinkLabelTextClass =
+  'options-nav-label-text col-start-1 row-start-1 min-w-0 truncate max-[920px]:whitespace-normal'
+
 export const optionsMobileNavTriggerClass =
   'options-mobile-nav-trigger !hidden col-[2] row-[1] max-[920px]:!inline-flex'
 

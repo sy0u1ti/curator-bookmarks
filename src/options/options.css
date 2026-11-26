@@ -65,6 +65,26 @@ body {
   transition: color var(--ds-motion-feedback) var(--ds-ease-standard);
 }
 
+.options-nav-label::after {
+  content: attr(data-text);
+  content: attr(data-text) / "";
+  grid-area: 1 / 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 600;
+  visibility: hidden;
+  pointer-events: none;
+  user-select: none;
+}
+
+@media (max-width: 920px) {
+  .options-nav-label::after {
+    white-space: normal;
+  }
+}
+
 :is(.options-nav-link[aria-current="page"], .options-nav-trigger[data-active], .options-nav-link:focus-visible, .options-nav-trigger:focus-visible) :is(.options-nav-label, .options-nav-icon) {
   color: var(--ds-text-primary);
 }

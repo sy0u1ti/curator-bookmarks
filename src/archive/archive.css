@@ -1,17 +1,3 @@
-:root {
-  --ds-bg-page: #000000;
-  --ds-bg-app: #000000;
-  --ds-surface-1: #0a0a0a;
-  --ds-surface-2: #111111;
-  --ds-surface-3: #181818;
-  --ds-border-subtle: #1f1f1f;
-  --ds-border: #2e2e2e;
-  --ds-border-hover: #474747;
-  --ds-text-primary: #ededed;
-  --ds-text-secondary: #a1a1a1;
-  --ds-text-muted: #8a8a8a;
-}
-
 html,
 body,
 #archive-root,
@@ -95,32 +81,8 @@ html::-webkit-scrollbar-thumb {
   }
 }
 
-:root[data-motion-input="keyboard"] :is(.archive-status-copy, .archive-saved-check path) {
+:root[data-motion-input="keyboard"] .archive-status-copy {
   animation: none !important;
-}
-
-.archive-saved-check {
-  width: 16px;
-  height: 16px;
-  flex: none;
-  margin-top: 2px;
-  color: var(--ds-success-text);
-}
-
-.archive-saved-check path {
-  fill: none;
-  stroke: currentColor;
-  stroke-width: 1.8;
-  stroke-linecap: round;
-  stroke-linejoin: round;
-  stroke-dasharray: 14;
-  stroke-dashoffset: 0;
-  animation: archive-saved-check-draw var(--check-draw) var(--check-ease) 40ms backwards;
-}
-
-@keyframes archive-saved-check-draw {
-  from { stroke-dashoffset: 14; }
-  to { stroke-dashoffset: 0; }
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -130,10 +92,6 @@ html::-webkit-scrollbar-thumb {
   }
 
   .archive-status-copy {
-    animation: none !important;
-  }
-
-  .archive-saved-check path {
     animation: none !important;
   }
 }

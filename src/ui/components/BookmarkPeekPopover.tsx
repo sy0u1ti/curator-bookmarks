@@ -66,16 +66,20 @@ const NEWTAB_SURFACE_CLASS =
   'bookmark-peek-popover grid w-[min(340px,calc(100vw_-_24px))] gap-3 rounded-ds-lg border border-[var(--newtab-glass-stroke)] p-4 text-[var(--ui-text-primary)] shadow-[var(--ui-shadow-panel)] outline-none'
 const CLOSE_BTN_CLASS =
   'inline-flex h-6 w-6 shrink-0 cursor-pointer items-center justify-center rounded-ds-sm border-0 bg-transparent p-0 text-ds-text-muted opacity-65 outline-none transition-[opacity,background-color,color] duration-ds-fast hover:bg-ds-hover hover:text-ds-text-primary hover:opacity-100 focus-visible:opacity-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-ds-focus'
+const PILL_HIT_AREA_CLASS =
+  "relative before:content-[''] before:absolute before:inset-x-0 before:-top-[3px] before:-bottom-[3px] before:rounded-full pointer-coarse:before:-top-[6px] pointer-coarse:before:-bottom-[6px]"
 const TAG_PILL_BASE_CLASS =
-  'inline-flex h-5 max-w-[136px] items-center truncate rounded-full border-0 bg-ds-surface-3/75 px-2 text-[11px] font-medium leading-none text-ds-text-secondary'
+  'inline-flex h-5 min-w-0 max-w-[136px] items-center rounded-full border-0 bg-ds-surface-3/75 px-2 text-[11px] font-medium leading-none text-ds-text-secondary'
 const TAG_PILL_BUTTON_CLASS = cx(
   TAG_PILL_BASE_CLASS,
+  PILL_HIT_AREA_CLASS,
   'cursor-pointer outline-none transition-colors duration-ds-fast hover:bg-ds-accent-soft hover:text-ds-accent-text focus-visible:outline focus-visible:outline-2 focus-visible:outline-ds-focus'
 )
 const REMINDER_PILL_BASE_CLASS =
-  'inline-flex h-5 max-w-full items-center gap-1 truncate rounded-full border-0 bg-ds-accent-soft px-2 text-[11px] font-medium leading-none text-ds-accent-text'
+  'inline-flex h-5 min-w-0 max-w-full items-center gap-1 rounded-full border-0 bg-ds-accent-soft px-2 text-[11px] font-medium leading-none text-ds-accent-text'
 const REMINDER_PILL_BUTTON_CLASS = cx(
   REMINDER_PILL_BASE_CLASS,
+  PILL_HIT_AREA_CLASS,
   'cursor-pointer outline-none transition-opacity duration-ds-fast hover:opacity-90 focus-visible:outline focus-visible:outline-2 focus-visible:outline-ds-focus'
 )
 const NOTES_TEXTAREA_CLASS =
@@ -428,7 +432,7 @@ function BookmarkPeekBody({
       {loadError ? <StatusMessage tone="error" lines={2}>{loadError}</StatusMessage> : null}
 
       {!loading && (snapshot.tags.length > 0 || snapshot.nextReminder) ? (
-        <div className="flex flex-wrap items-center gap-1.5">
+        <div className="flex flex-wrap items-center gap-2 pointer-coarse:gap-y-3">
           {snapshot.tags.map((tag) =>
             onFilterTag ? (
               <button
@@ -442,10 +446,12 @@ function BookmarkPeekBody({
                   onFilterTag(tag)
                 }}
               >
-                #{tag}
+                <span className="min-w-0 truncate">#{tag}</span>
               </button>
             ) : (
-              <span key={tag} className={TAG_PILL_BASE_CLASS} data-peek-tag={tag}>#{tag}</span>
+              <span key={tag} className={TAG_PILL_BASE_CLASS} data-peek-tag={tag}>
+                <span className="min-w-0 truncate">#{tag}</span>
+              </span>
             )
           )}
           {snapshot.nextReminder ? (
@@ -461,12 +467,12 @@ function BookmarkPeekBody({
                 }}
               >
                 <Icon name="Bell" size={11} className="shrink-0" aria-hidden="true" />
-                <span className="truncate">{snapshot.nextReminder.relativeLabel}</span>
+                <span className="min-w-0 truncate">{snapshot.nextReminder.relativeLabel}</span>
               </button>
             ) : (
               <span className={REMINDER_PILL_BASE_CLASS} data-peek-reminder="true" title={snapshot.nextReminder.note || snapshot.nextReminder.relativeLabel}>
                 <Icon name="Bell" size={11} className="shrink-0" aria-hidden="true" />
-                <span className="truncate">{snapshot.nextReminder.relativeLabel}</span>
+                <span className="min-w-0 truncate">{snapshot.nextReminder.relativeLabel}</span>
               </span>
             )
           ) : null}

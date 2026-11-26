@@ -299,6 +299,9 @@ function ArchivePage() {
       : snapshotMessage
         ? `sync-done:${snapshotMessage}`
         : 'sync-idle'
+  const saveIconState = busy ? 'busy' : result && !error ? 'done' : 'idle'
+  const statusIconState = error ? 'error' : loading || busy ? 'busy' : result ? 'saved' : 'idle'
+  const syncIconState = snapshotError ? 'error' : snapshotBusy ? 'busy' : snapshotMessage ? 'done' : 'idle'
   const sourceLoadError = tabId !== null && !loading && !source && Boolean(error)
 
   const libraryStatusSummary = libraryError
@@ -316,7 +319,7 @@ function ArchivePage() {
     <main className="mx-auto grid w-full min-w-0 max-w-3xl gap-6 px-6 py-12 text-ds-text-primary [overflow-wrap:anywhere]">
       <header className="grid gap-2 border-b border-ds-border-subtle pb-5">
         <div className="flex items-center gap-2 text-xs font-medium text-ds-text-muted"><Icon name="ArchiveRestore" size={16} aria-hidden="true" />Curator</div>
-        <h1 className="m-0 text-[22px] font-semibold leading-[1.2] tracking-[-0.025em] text-ds-text-primary">网页离线存档</h1>
+        <h1 className="m-0 text-lg font-semibold leading-[1.3] tracking-[-0.02em] text-ds-text-primary">网页离线存档</h1>
         <p className="m-0 text-[13px] leading-relaxed text-ds-text-secondary">将已加载的页面、图片和样式保存为单个 MHTML 文件，可用 Chrome 或 Edge 离线打开。</p>
       </header>
       {tabId === null ? (
@@ -351,7 +354,7 @@ function ArchivePage() {
           <Surface as="section" className="rounded-ds-md border border-ds-border-subtle p-5" aria-label="来源网页" aria-busy={loading}>
             <h2 className="ds-scrollbar m-0 max-h-[2lh] overflow-auto text-base font-semibold tracking-[-0.01em]" title={source?.title}>{source?.title || '正在读取来源网页…'}</h2>
             {source?.url ? (
-              <p className="ds-scrollbar m-0 mt-1.5 max-h-[2lh] overflow-auto font-mono text-xs text-ds-text-muted [overflow-wrap:anywhere]">{source.url}</p>
+              <p className="ds-scrollbar m-0 mt-2 max-h-[2lh] overflow-auto font-mono text-xs text-ds-text-muted [overflow-wrap:anywhere]">{source.url}</p>
             ) : null}
             <div className="mt-3 border-t border-ds-border-subtle pt-3">
               <StatusMessage
@@ -380,7 +383,17 @@ function ArchivePage() {
           </Surface>
           <div className="archive-actions grid grid-cols-2 gap-3">
             <Button variant="primary" disabled={busy || loading || !source} aria-busy={busy} onClick={() => void save()}>
-              <Icon name={busy ? 'LoaderCircle' : 'Download'} size={16} className={busy ? 'animate-spin' : undefined} aria-hidden="true" />
+              <span className="t-icon-swap shrink-0" aria-hidden="true">
+                <span className="t-icon" data-visible={saveIconState === 'idle'}>
+                  <Icon name="Download" size={16} />
+                </span>
+                <span className="t-icon" data-visible={saveIconState === 'busy'}>
+                  <Icon name="LoaderCircle" size={16} className={busy ? 'animate-spin motion-reduce:animate-none' : undefined} />
+                </span>
+                <span className="t-icon" data-visible={saveIconState === 'done'}>
+                  <Icon name="Check" size={16} />
+                </span>
+              </span>
               <StableLabel text={busy ? '正在保存…' : result ? '重新保存网页' : '保存离线文件'} reserve={['保存离线文件', '重新保存网页', '正在保存…']} />
             </Button>
             <Button variant="secondary" disabled={busy || loading} onClick={() => void loadSource()}>重新读取来源</Button>
@@ -388,40 +401,62 @@ function ArchivePage() {
             <Button variant="secondary" disabled={!result} onClick={() => { if (result) downloadBlobFile(result.filename, result.blob) }}>再次下载</Button>
           </div>
           <StatusMessage lines={3} className="archive-status text-sm leading-relaxed text-ds-text-secondary" tone={error ? 'error' : 'neutral'}>
-            <span key={statusPhase} className="archive-status-copy">
-              {error ? (
-                <span className="flex items-start gap-2">
-                  <Icon name="AlertTriangle" size={16} className="mt-0.5 shrink-0" aria-hidden="true" />
-                  <span>{error}</span>
+            <span className="flex items-start gap-2">
+              <span className="t-icon-swap h-[1lh] shrink-0" aria-hidden="true">
+                <span className="t-icon text-ds-danger-text" data-visible={statusIconState === 'error'}>
+                  <Icon name="AlertTriangle" size={16} />
                 </span>
-              ) : loading ? '正在读取来源网页…' : busy ? '正在保存已加载的页面内容…' : result ? (
-                <span className="flex items-start gap-2">
-                  <svg className="archive-saved-check" viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 8.5 L6.5 11.5 L12.5 4.5" /></svg>
-                  <span>离线文件已生成：{result.filename}（{formatBytes(result.blob.size)}）。</span>
+                <span className="t-icon text-ds-text-muted" data-visible={statusIconState === 'busy'}>
+                  <Icon name="LoaderCircle" size={16} className={statusIconState === 'busy' ? 'animate-spin motion-reduce:animate-none' : undefined} />
                 </span>
-              ) : archivePrivacyNote}
+                <span className="t-icon text-ds-success-text" data-visible={statusIconState === 'saved'}>
+                  <Icon name="Check" size={16} />
+                </span>
+                <span className="t-icon text-ds-text-muted" data-visible={statusIconState === 'idle'}>
+                  <Icon name="ArchiveRestore" size={16} />
+                </span>
+              </span>
+              <span key={statusPhase} className="archive-status-copy min-w-0 flex-1">
+                {error
+                  ? error
+                  : loading
+                    ? '正在读取来源网页…'
+                    : busy
+                      ? '正在保存已加载的页面内容…'
+                      : result
+                        ? `离线文件已生成：${result.filename}（${formatBytes(result.blob.size)}）。`
+                        : archivePrivacyNote}
+              </span>
             </span>
           </StatusMessage>
           <div className="archive-sync-panel grid gap-3">
             <StatusMessage lines={3} className="archive-sync-status text-sm leading-relaxed text-ds-text-secondary" tone={snapshotError ? 'error' : 'neutral'}>
-              <span key={syncStatusPhase} className="archive-status-copy">
-                {snapshotError ? (
-                  <span className="flex items-start gap-2">
-                    <Icon name="AlertTriangle" size={16} className="mt-0.5 shrink-0" aria-hidden="true" />
-                    <span>{snapshotError}</span>
+              <span className="flex items-start gap-2">
+                <span className="t-icon-swap h-[1lh] shrink-0" aria-hidden="true">
+                  <span className="t-icon text-ds-danger-text" data-visible={syncIconState === 'error'}>
+                    <Icon name="AlertTriangle" size={16} />
                   </span>
-                ) : snapshotBusy ? (
-                  <span className="flex items-center gap-2">
-                    <Icon name="LoaderCircle" size={16} className="shrink-0 animate-spin" aria-hidden="true" />
-                    <span>正在同步加入书签并生成本地可检索快照…</span>
+                  <span className="t-icon text-ds-text-muted" data-visible={syncIconState === 'busy'}>
+                    <Icon name="LoaderCircle" size={16} className={syncIconState === 'busy' ? 'animate-spin motion-reduce:animate-none' : undefined} />
                   </span>
-                ) : snapshotMessage ? (
-                  <span>{snapshotMessage}</span>
-                ) : syncToLibrary ? (
-                  '保存离线文件后，将同步加入书签并生成本地可检索快照。'
-                ) : (
-                  '勾选上方同步选项后，保存离线文件将自动加入书签并生成本地可检索快照。'
-                )}
+                  <span className="t-icon text-ds-success-text" data-visible={syncIconState === 'done'}>
+                    <Icon name="Check" size={16} />
+                  </span>
+                  <span className="t-icon text-ds-text-muted" data-visible={syncIconState === 'idle'}>
+                    <Icon name="Bookmark" size={16} />
+                  </span>
+                </span>
+                <span key={syncStatusPhase} className="archive-status-copy min-w-0 flex-1">
+                  {snapshotError
+                    ? snapshotError
+                    : snapshotBusy
+                      ? '正在同步加入书签并生成本地可检索快照…'
+                      : snapshotMessage
+                        ? snapshotMessage
+                        : syncToLibrary
+                          ? '保存离线文件后，将同步加入书签并生成本地可检索快照。'
+                          : '勾选上方同步选项后，保存离线文件将自动加入书签并生成本地可检索快照。'}
+                </span>
               </span>
             </StatusMessage>
             <div className="archive-sync-actions grid grid-cols-2 gap-3">

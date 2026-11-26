@@ -140,3 +140,13 @@ test('keyboard policy removes interpolation, not truthful transforms or busy ind
   assert.ok(read('src/shared/motion-preferences.ts').includes('root.dataset.motionInput !== input'),
     'Pointer movement and key repeat must not rewrite the root attribute each time')
 })
+test('options sidebar nav labels reserve semibold width via ::after data-text without layout shift', () => {
+  const css = read('src/options/options.css')
+  const app = read('src/options/OptionsApp.tsx')
+  const chrome = read('src/options/components/options-chrome-classes.ts')
+
+  assert.ok(chrome.includes('export const navLinkLabelClass') && chrome.includes('inline-grid'))
+  assert.ok(chrome.includes('export const navLinkLabelTextClass') && chrome.includes('col-start-1 row-start-1'))
+  assert.ok(app.includes('data-text={label}') && app.includes('data-text={group.collapsible.trigger}'))
+  assert.match(css, /\.options-nav-label::after\s*\{[\s\S]*?content:\s*attr\(data-text\)[\s\S]*?grid-area:\s*1\s*\/\s*1[\s\S]*?font-weight:\s*600[\s\S]*?visibility:\s*hidden/)
+})

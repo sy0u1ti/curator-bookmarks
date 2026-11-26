@@ -496,3 +496,20 @@ test('archive save and snapshot retry request permissions synchronously in user 
   assert.equal(capturedPermissionGranted, true)
   assert.equal(requests.length, 3, 'syncArchiveSourceToLibrary must not call chrome.permissions.request after gesture')
 })
+test('archive page aligns with tokens.css baseline, 18px heading, 4px spacing grid, and shared .t-icon-swap feedback', async () => {
+  const { readFileSync } = await import('node:fs')
+  const css = readFileSync('src/archive/archive.css', 'utf8')
+  const main = readFileSync('src/archive/main.tsx', 'utf8')
+
+  assert.doesNotMatch(css, /#[0-9a-fA-F]{3,8}\b/, 'archive.css must not hardcode hex surface colors')
+  assert.ok(!css.includes('.archive-saved-check'), 'archive.css must not retain legacy inline SVG check styles')
+  assert.match(main, /<h1[^>]*className="[^"]*\btext-lg\b[^"]*\bfont-semibold\b/)
+  assert.ok(!main.includes('text-[22px]'), 'archive page heading must stay 18px (text-lg)')
+  assert.doesNotMatch(
+    main,
+    /(?:^|[\s'"])(?:p|px|py|pt|pb|pl|pr|m|mx|my|mt|mb|ml|mr|gap|gap-x|gap-y)-(?:0\.5|1\.5|2\.5|3\.5)(?=[\s'"])/,
+    'archive/main.tsx must keep all spacing on the 4px grid'
+  )
+  assert.ok(!main.includes('<svg'), 'archive/main.tsx must use shared Reicon Icon instead of hand-written inline SVG')
+  assert.ok((main.match(/className="t-icon-swap/g) ?? []).length >= 3, 'archive save button and status feedback must use .t-icon-swap')
+})
