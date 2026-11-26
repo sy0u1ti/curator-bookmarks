@@ -556,7 +556,6 @@ html:not([data-curator-surface="options"]) body::after {
   --popup-row-actions-gap: 6px;
   --popup-row-actions-menu-width: 164px;
   --popup-row-actions-slide: var(--distance-base);
-  --popup-row-open-tab-offset: 0px;
   --popup-row-actions-width: calc(
     var(--popup-row-actions-menu-width) +
     var(--popup-row-actions-gap) +
@@ -567,15 +566,9 @@ html:not([data-curator-surface="options"]) body::after {
   --popup-row-copy-fade-width: 24px;
   --popup-row-copy-action-overlap: calc(
     var(--popup-row-actions-width) +
-    var(--popup-row-open-tab-offset) +
     var(--popup-row-actions-right) -
     var(--popup-row-copy-rest-inset)
   );
-}
-
-.popup-main-row[data-has-open-tab="true"] {
-  --popup-row-open-tab-offset: 62px;
-  --popup-row-copy-rest-inset: 112px;
 }
 
 .popup-row-copy {
@@ -628,11 +621,7 @@ html:not([data-curator-surface="options"]) body::after {
 }
 
 .popup-row-actions-menu {
-  right: calc(
-    var(--popup-row-actions-button-size) +
-    var(--popup-row-actions-gap) +
-    var(--popup-row-open-tab-offset)
-  );
+  right: calc(var(--popup-row-actions-button-size) + var(--popup-row-actions-gap));
   display: inline-flex;
   width: var(--popup-row-actions-menu-width);
   align-items: center;
@@ -657,14 +646,6 @@ html:not([data-curator-surface="options"]) body::after {
   transform: translateX(0);
 }
 
-.popup-open-tab-pill {
-  position: absolute;
-  top: 50%;
-  right: calc(var(--popup-row-actions-button-size) + var(--popup-row-actions-gap));
-  z-index: 3;
-  transform: translateY(-50%);
-}
-
 .popup-row-actions-trigger {
   right: 0;
   pointer-events: auto;
@@ -687,14 +668,9 @@ html:not([data-curator-surface="options"]) body::after {
   .popup-main-row {
     --popup-row-actions-menu-width: 0px;
     --popup-row-actions-width: var(--popup-row-actions-button-size);
-    --popup-row-open-tab-offset: 0px;
     --popup-row-copy-rest-inset: 47px;
     --popup-row-copy-fade-width: 0px;
     --popup-row-copy-action-overlap: 0px;
-  }
-
-  .popup-main-row[data-has-open-tab="true"] {
-    --popup-row-copy-rest-inset: 100px;
   }
 
   .popup-main-row .popup-row-actions-menu {
@@ -710,12 +686,6 @@ html:not([data-curator-surface="options"]) body::after {
     mask-image: none;
   }
 
-  .popup-open-tab-pill {
-    right: calc(var(--popup-row-actions-button-size) + 4px);
-    height: 22px;
-    padding-inline: 6px;
-    font-size: 11px;
-  }
 }
 
 /* Keep the tree viewport bounded while the surrounding card stretches. The

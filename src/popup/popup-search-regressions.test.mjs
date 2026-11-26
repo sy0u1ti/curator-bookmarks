@@ -158,6 +158,44 @@ function snapshotFor(bookmarkId) {
 }
 
 try {
+  const originalTabQuery = chrome.tabs.query
+  const originalPermissions = chrome.permissions
+  const liveUrl = 'https://example.test/open-tab-readiness'
+  try {
+    chrome.permissions = { contains: async () => true }
+    for (const [query, hasLiveTab, changeQuery, expectedOpens] of [
+      ['has:open', true, false, [liveUrl]], ['-has:open', true, false, []],
+      ['-has:open', false, false, [liveUrl]], ['has:open', true, true, []]
+    ]) {
+      controller.cleanupPopupController()
+      installBookmarks([bookmark('open-tab-readiness', 'Only bookmark', liveUrl)])
+      const response = deferred(), started = deferred()
+      let reads = 0
+      chrome.tabs.query = (filter, callback) => {
+        if (Object.keys(filter).length) return originalTabQuery(filter, callback)
+        reads += 1
+        started.resolve()
+        return response.promise
+      }
+      controller.setSearchQuery(query)
+      pressEnter()
+      await started.promise
+      assert.deepEqual(openedUrls, [], 'Enter never opens a provisional open-tab result')
+      assert.equal(controller.isPopupSearchPending(), true, 'the first tab read is a search dependency')
+      if (changeQuery) controller.setSearchQuery('no matching bookmark')
+      response.resolve(hasLiveTab ? [{ id: 71, windowId: 1, url: liveUrl }] : [])
+      await response.promise
+      await finishCooperativeSearch()
+      controller.render()
+      assert.equal(reads, 1)
+      assert.deepEqual(openedUrls, expectedOpens, 'only the current, final result can consume Enter')
+    }
+  } finally {
+    chrome.tabs.query = originalTabQuery
+    if (originalPermissions === undefined) delete chrome.permissions
+    else chrome.permissions = originalPermissions
+    controller.cleanupPopupController()
+  }
   installBookmarks([
     bookmark('literal', 'Not found'),
     bookmark('unrelated', 'Neutral'),

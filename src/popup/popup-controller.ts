@@ -161,8 +161,7 @@ import { searchDateBucket } from '../shared/search/date.js'
 import { yieldSearchTask } from '../shared/search/scheduler.js'
 import {
   buildPopupSearchRowPresentation,
-  matchBookmarkOpenTab,
-  type PopupOpenTabInfo
+  matchBookmarkOpenTab
 } from './popup-row-presentation.js'
 import { createOpenTabsTracker } from './open-tabs-permission.js'
 import {
@@ -211,7 +210,6 @@ import {
   getPopupContentSnapshot,
   dispatchPopupFolderPickerChange,
   dispatchPopupModalsChange,
-  dispatchPopupOpenTabsPermissionChange,
   dispatchPopupSearchAutocompleteSource,
   dispatchPopupSearchChipsChange,
   dispatchPopupSmartClassifierChange,
@@ -368,23 +366,18 @@ let popupReadLaterPending = false
 let popupCanonicalDuplicateKeyMap: Map<string, any> = new Map()
 let currentPageMatchedViaTrackingClean = false
 let editMetadataRequestId = 0
-let openTabsByNormalizedUrl = new Map<string, PopupOpenTabInfo>()
+let openTabSearchRead: Promise<void> | null = null
+let openTabSearchReady = false
 let popupOpenTabsVersion = 0
 const openTabsTracker = createOpenTabsTracker({
-  onOpenTabsChange: (nextOpenTabs) => {
-    openTabsByNormalizedUrl = nextOpenTabs
+  onOpenTabsChange: () => {
+    if (!openTabSearchReady) return
     popupOpenTabsVersion += 1
-    syncOpenTabFlagsOnBookmarks()
-    if (state.debouncedQuery && queryUsesOpenTabFilter(state.debouncedQuery)) {
+    if (state.debouncedQuery && (queryUsesOpenTabFilter(parseSearchQuery(state.debouncedQuery)) || queryUsesOpenTabFilter(state.naturalSearchPlan?.query))) {
       state.searchCache.clear()
       runSearch()
+      render()
     }
-    if (!state.isLoading && state.contentRenderedViewModel) {
-      renderMainContent({ preserveScroll: true })
-    }
-  },
-  onPermissionChange: (granted) => {
-    dispatchPopupOpenTabsPermissionChange(granted)
   }
 })
 
@@ -449,8 +442,6 @@ interface BookmarkRowMemo {
   tags: readonly string[]
   tagIndex: BookmarkTagIndex | null
   openCount: number
-  openTabTabId: number | null
-  openTabWindowId: number | null
   labelTitle: unknown
   labelDisplayUrl: unknown
 }
@@ -729,7 +720,6 @@ export function startPopupController(): () => void {
     ) render()
   })
   void hydrateReadLaterState(coldStartStoragePromise)
-  void openTabsTracker.start()
   void refreshData({ initial: true, preserveSearch: true }).finally(() => {
     if (session !== popupSessionId || !popupControllerStarted) return
     perfMark('popup.interactive')
@@ -1036,26 +1026,25 @@ function ensurePopupSearchStatusSetsForQuery(parsed: ParsedSearchQuery): boolean
   return false
 }
 
+function waitForOpenTabSearch(): Promise<void> | null {
+  if (openTabSearchReady) return null
+  const session = popupSessionId
+  return openTabSearchRead ??= openTabsTracker.start().then(() => {
+    if (session === popupSessionId) openTabSearchReady = true
+  }, error => {
+    if (session === popupSessionId) openTabSearchRead = null
+    console.warn('[Curator] 读取标签页筛选状态失败', error)
+    throw error
+  })
+}
 function syncOpenTabFlagsOnBookmarks(): void {
+  const openTabsByNormalizedUrl = openTabsTracker.getOpenTabs()
   for (const bookmark of state.allBookmarks) {
     bookmark.openTab = Boolean(matchBookmarkOpenTab(bookmark.url, openTabsByNormalizedUrl))
   }
 }
-function queryUsesOpenTabFilter(rawQuery: string): boolean {
-  const parsed = parseSearchQuery(rawQuery)
-  return Boolean(parsed.hasFilters?.includes('open') || parsed.excludedHasFilters?.includes('open'))
-}
-export async function requestOpenTabsPermission(): Promise<boolean> {
-  const granted = await openTabsTracker.requestPermission()
-  if (granted) {
-    showMutationNotice('已开启“已打开”标签页状态提示')
-  } else {
-    showActivity({
-      type: 'info',
-      message: '未授予标签页权限，暂不显示“已打开”标记。'
-    })
-  }
-  return granted
+function queryUsesOpenTabFilter(parsed?: ParsedSearchQuery): boolean {
+  return Boolean(parsed?.hasFilters?.includes('open') || parsed?.excludedHasFilters?.includes('open'))
 }
 async function savePopupPreferences() {
   await withLocalStorageTransaction(async (transaction) => {
@@ -1365,10 +1354,6 @@ function handleChromeAction(detail: PopupChromeActionDetail) {
     focusSearchInput()
     return
   }
-  if (action === 'request-open-tabs-permission') {
-    void requestOpenTabsPermission()
-    return
-  }
   if (action === 'clear-search') {
     closePopupQuicklinkBar({ restoreFocus: false })
     setPopupInboxOpen(false)
@@ -1590,7 +1575,7 @@ async function refreshData({ initial = false, preserveSearch = true } = {}) {
   const refreshRunId = popupRefreshRunId + 1
   popupRefreshRunId = refreshRunId
   popupBaseRefreshInFlight = true
-  if (!initial) {
+  if (!initial && openTabSearchReady) {
     void openTabsTracker.refresh()
   }
   perfMark('popup.refreshData.start')
@@ -2128,13 +2113,13 @@ function cleanupPopupController() {
   unregisterPopupBrowserEventActions?.()
   unregisterPopupBrowserEventActions = null
   openTabsTracker.stop()
-  openTabsByNormalizedUrl = new Map()
+  openTabSearchRead = null
+  openTabSearchReady = false
   invalidatePopupSearchStatusSets()
   pendingBatchOpenGroupBookmarkIds = []
   popupOpenTabsVersion = 0
   popupActivityRecords = {}
   popupActivityVersion = 0
-  dispatchPopupOpenTabsPermissionChange(false)
   popupReadLaterItems = []
   popupReadLaterVersion += 1
   popupReadLaterPending = false
@@ -2498,11 +2483,28 @@ function runSearch() {
   state.naturalSearchPending = false
   state.naturalSearchPlan = null
   try {
-    const cacheKey = getSearchCacheKey(normalizedQuery)
-    const cachedResults = state.searchCache.get(cacheKey)
-    if (parsed.hasFilters?.includes('open') || parsed.excludedHasFilters?.includes('open')) {
+    if (queryUsesOpenTabFilter(parsed)) {
+      const firstRead = waitForOpenTabSearch()
+      if (firstRead) {
+        state.searchPending = true
+        state.searchResults = []
+        syncActiveSearchResultIndex()
+        void firstRead.then(() => {
+          if (runId !== state.searchRunId) return
+          runSearch()
+          render()
+        }, error => {
+          if (runId !== state.searchRunId) return
+          state.searchPending = false
+          state.searchPreparationError = error instanceof Error ? error.message : '读取标签页筛选状态失败。'
+          render()
+        })
+        return
+      }
       syncOpenTabFlagsOnBookmarks()
     }
+    const cacheKey = getSearchCacheKey(normalizedQuery)
+    const cachedResults = state.searchCache.get(cacheKey)
     if (!ensurePopupSearchStatusSetsForQuery(parsed)) {
       state.searchPending = true
       state.searchResults = []
@@ -2640,7 +2642,12 @@ async function runNaturalSearch(query, normalizedQuery, runId) {
     }
     state.naturalSearchPlan = plan
     state.searchHighlightQuery = plan.highlightQuery || normalizedQuery
-    if (plan.query.hasFilters.includes('open') || plan.query.excludedHasFilters?.includes('open')) {
+    if (queryUsesOpenTabFilter(plan.query)) {
+      const firstRead = waitForOpenTabSearch()
+      if (firstRead) {
+        await firstRead
+        if (state.searchRunId !== runId) return
+      }
       syncOpenTabFlagsOnBookmarks()
     }
     if (queryUsesStatusSetsFilter(plan.query)) {
@@ -3921,7 +3928,7 @@ function getTreeBookmarkRows(): PopupContentBookmarkRowViewModel[] {
   }
   const baseDepth = selectedFolder ? (state.folderMap.get(rootId)?.depth || 1) : 1
   return treeBookmarkRowsCache.getRows(
-    [bookmarks, rootId, baseDepth, state.bookmarkMap, state.searchTagIndex, popupActionStateVersion, popupSelectionVersion, popupOpenTabsVersion, popupActivityVersion],
+    [bookmarks, rootId, baseDepth, state.bookmarkMap, state.searchTagIndex, popupActionStateVersion, popupSelectionVersion, popupActivityVersion],
     () => bookmarks.map((bookmark, index) => {
       const depth = Math.max(1, Number(bookmark.ancestorIds?.length || baseDepth) - baseDepth + 1)
       return buildBookmarkRowViewModel(bookmark, depth, false, index)
@@ -3950,9 +3957,6 @@ function buildBookmarkRowViewModel(bookmark, depth, active = false, index = -1):
   const notes = getBookmarkRowNotesPreview(bookmark.id)
   const tags = getBookmarkRowTagsPreview(bookmark.id)
   const openCount = Number(labelSource?.openCount ?? bookmark.openCount ?? 0)
-  const openTab = matchBookmarkOpenTab(bookmark.url, openTabsByNormalizedUrl)
-  const openTabTabId = openTab?.tabId ?? null
-  const openTabWindowId = openTab?.windowId ?? null
   const memo = bookmarkRowMemos.get(bookmark)
   // Compared field by field: this runs for every row of large folders.
   if (
@@ -3971,8 +3975,6 @@ function buildBookmarkRowViewModel(bookmark, depth, active = false, index = -1):
     memo.notes === notes &&
     memo.tagIndex === state.searchTagIndex &&
     memo.openCount === openCount &&
-    memo.openTabTabId === openTabTabId &&
-    memo.openTabWindowId === openTabWindowId &&
     memo.labelTitle === labelSource?.title &&
     memo.labelDisplayUrl === labelSource?.displayUrl
   ) {
@@ -3990,7 +3992,6 @@ function buildBookmarkRowViewModel(bookmark, depth, active = false, index = -1):
     menuLabel: getBookmarkActionMenuLabel(bookmark),
     notes: notes || undefined,
     openCount: openCount > 0 ? openCount : undefined,
-    openTab,
     parentId: String(bookmark.parentId || ''),
     path: getFormattedBookmarkPath(bookmark.path) || bookmark.path || '',
     selected,
@@ -4015,8 +4016,6 @@ function buildBookmarkRowViewModel(bookmark, depth, active = false, index = -1):
     tags,
     tagIndex: state.searchTagIndex,
     openCount,
-    openTabTabId,
-    openTabWindowId,
     labelTitle: labelSource?.title,
     labelDisplayUrl: labelSource?.displayUrl
   })
@@ -4042,11 +4041,10 @@ function getSearchResultRows(): PopupContentSearchResultViewModel[] {
   const literalKey = parsedHighlight.literalTerms.join('\u0000')
   const scopeFolderId = state.selectedFolderFilterId || ''
   return searchResultRowsCache.getRows(
-    [state.searchResults, highlightQuery, literalKey, scopeFolderId, state.bookmarkMap, state.searchTagIndex, popupActionStateVersion, popupSelectionVersion, popupOpenTabsVersion, popupActivityVersion],
+    [state.searchResults, highlightQuery, literalKey, scopeFolderId, state.bookmarkMap, state.searchTagIndex, popupActionStateVersion, popupSelectionVersion, popupActivityVersion],
     () => state.searchResults.map((bookmark, index) => {
       const notes = getBookmarkRowNotesPreview(bookmark.id)
       const tags = getBookmarkRowTagsPreview(bookmark.id)
-      const openTab = matchBookmarkOpenTab(bookmark.url, openTabsByNormalizedUrl)
       const presentation = buildPopupSearchRowPresentation({
         title: bookmark.title || '未命名书签',
         url: bookmark.url || '',
@@ -4076,7 +4074,6 @@ function getSearchResultRows(): PopupContentSearchResultViewModel[] {
         menuLabel: getBookmarkActionMenuLabel(bookmark),
         notes: notes || undefined,
         openCount: bookmark.openCount && bookmark.openCount > 0 ? bookmark.openCount : undefined,
-        openTab,
         parentId: String(bookmark.parentId || ''),
         path: bookmark.path || '未归档路径',
         reasonLabel: reasonTokens.length ? `命中原因：${reasonTokens.join('、')}` : '',
@@ -5747,10 +5744,6 @@ function handleContentAction(detail: PopupContentActionDetail) {
   }
   if (detail.action === 'open-bookmark') {
     void openBookmark(detail.bookmarkId || '')
-    return
-  }
-  if (detail.action === 'switch-open-tab') {
-    void switchToOpenTab(Number(detail.tabId), Number(detail.windowId), detail.bookmarkId || '')
     return
   }
   if (detail.action === 'locate-bookmark-folder') {
@@ -8365,34 +8358,6 @@ async function openBookmarkInCurrentTab(bookmarkId, resolvedUrl?: string) {
     setPopupActionPending('open-current-tab', bookmarkId, false)
   }
 }
-async function switchToOpenTab(tabId: number, windowId: number, bookmarkId = ''): Promise<void> {
-  cancelPendingSearchActivation()
-  if (!Number.isFinite(tabId) || hasBlockingPopupActionPending()) {
-    return
-  }
-  try {
-    if (Number.isFinite(windowId) && typeof chrome !== 'undefined' && typeof chrome.windows?.update === 'function') {
-      await chrome.windows.update(windowId, { focused: true })
-    }
-    if (typeof chrome !== 'undefined' && typeof chrome.tabs?.update === 'function') {
-      await chrome.tabs.update(tabId, { active: true })
-    }
-    const bookmark = bookmarkId ? state.bookmarkMap.get(bookmarkId) : null
-    if (bookmark) {
-      await settlePopupBookmarkOpenRecord(bookmark)
-    }
-    if (!isSidePanelSurface() && !isOptionsSurface()) {
-      closeTransientPopup()
-    }
-  } catch (error) {
-    void openTabsTracker.refresh()
-    showActivity({
-      type: 'error',
-      message: error instanceof Error ? `切换标签页失败：${error.message}` : '切换标签页失败，该标签页可能已关闭。'
-    })
-  }
-}
-
 function resetMoveCreateState(): void {
   state.moveCreateOpen = false
   state.moveCreateTitle = ''

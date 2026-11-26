@@ -164,7 +164,6 @@ export interface OpenTabsTracker {
   start: () => Promise<boolean>
   stop: () => void
   refresh: () => Promise<void>
-  requestPermission: () => Promise<boolean>
   getOpenTabs: () => Map<string, PopupOpenTabInfo>
   isPermissionGranted: () => boolean
 }
@@ -178,7 +177,7 @@ export function createOpenTabsTracker({
   getChrome?: () => PopupRuntimeChromeLike | undefined
   debounceMs?: number
   onOpenTabsChange: (openTabs: Map<string, PopupOpenTabInfo>) => void
-  onPermissionChange: (granted: boolean) => void
+  onPermissionChange?: (granted: boolean) => void
 }): OpenTabsTracker {
   let active = false
   let sessionVersion = 0
@@ -200,7 +199,7 @@ export function createOpenTabsTracker({
       return
     }
     permissionGranted = granted
-    onPermissionChange(granted)
+    onPermissionChange?.(granted)
   }
 
   const clearOpenTabs = () => {
@@ -344,7 +343,7 @@ export function createOpenTabsTracker({
         return true
       }
       deactivateTracking()
-      onPermissionChange(false)
+      onPermissionChange?.(false)
       return false
     },
     stop(): void {
@@ -358,22 +357,6 @@ export function createOpenTabsTracker({
     },
     async refresh(): Promise<void> {
       await refresh(sessionVersion)
-    },
-    async requestPermission(): Promise<boolean> {
-      const expectedSession = sessionVersion
-      const granted = await requestOpenTabsPermissionGrant(getChrome())
-      if (!active || expectedSession !== sessionVersion) {
-        return granted
-      }
-      if (granted) {
-        publishPermission(true)
-        bindTabListeners()
-        await refresh(expectedSession)
-        return true
-      }
-      deactivateTracking()
-      onPermissionChange(false)
-      return false
     },
     getOpenTabs(): Map<string, PopupOpenTabInfo> {
       return openTabsByNormalizedUrl

@@ -82,8 +82,7 @@ import { getPopupBookmarkReorderTargetIndex } from '../popup-bookmark-reorder'
 import {
   getPopupBookmarkDomain,
   getPopupFolderLabel,
-  POPUP_BOOKMARK_ROW_HEIGHT,
-  type PopupOpenTabInfo
+  POPUP_BOOKMARK_ROW_HEIGHT
 } from '../popup-row-presentation'
 import { PopupDragGhost } from './PopupDragGhost'
 import { MemoPopupFolderRow, PopupFolderPane } from './PopupFolderPane'
@@ -190,7 +189,6 @@ export interface PopupContentActionHandlers {
   onRowFocus?: (index: number) => void
   onResultHover?: (index: number) => void
   onSelectionModeChange?: (active: boolean) => void
-  onSwitchOpenTab?: (tabId: number, windowId: number, bookmarkId: string) => void
   onToggleSelectAll?: () => void
 }
 
@@ -324,13 +322,6 @@ const parameterizedRowBadgeClass =
   'ml-1.5 inline-flex h-4 shrink-0 items-center rounded-ds-xs border border-ds-border-subtle bg-ds-surface-3 px-1 font-mono text-[10px] font-medium leading-none text-ds-text-secondary'
 const openCountBadgeClass =
   'ml-1.5 inline-flex h-4 shrink-0 items-center rounded-ds-xs bg-ds-surface-3 px-1 font-mono text-[10px] leading-none text-ds-text-muted @max-[400px]/popup:hidden'
-const openTabPillClass = [
-  'popup-open-tab-pill pointer-events-auto inline-flex h-6 cursor-pointer items-center justify-center rounded-full border border-ds-accent-line bg-ds-accent-soft px-2 text-xs font-medium leading-none whitespace-nowrap text-ds-accent-text outline-none',
-  'transition-[background-color,border-color,color,scale] duration-ds-fast ease-ds-standard',
-  'hover:border-ds-accent hover:bg-ds-active hover:text-ds-accent-hover',
-  'focus-visible:outline focus-visible:outline-2 focus-visible:outline-ds-focus focus-visible:outline-offset-1',
-  'active:scale-[var(--ds-press-scale)] motion-reduce:active:scale-100'
-].join(' ')
 const rowReorderHandleClass = [
   'popup-bookmark-reorder-handle absolute right-[7px] top-1/2 z-[3] inline-flex h-10 w-10 -translate-y-1/2 touch-none select-none items-center justify-center rounded-ds-sm border border-transparent bg-transparent text-ds-text-muted outline-none',
   'transition-[border-color,background-color,color,opacity] duration-ds-fast ease-ds-standard',
@@ -2609,7 +2600,6 @@ function PopupBookmarkRow({
   const { active, deferActions } = usePopupRowNavigation('bookmarks', row.index, Boolean(row.active), fallbackDeferActions)
   const selected = Boolean(selectionMode && row.selected)
   const optionsSurface = isOptionsSurface()
-  const showOpenTab = Boolean(!reorder && !selectionMode && row.openTab)
   const style = {
     '--depth': row.depth,
     height: `${POPUP_BOOKMARK_ROW_HEIGHT}px`,
@@ -2622,7 +2612,6 @@ function PopupBookmarkRow({
       className={cx(mainRowClass, row.index === 0 && 'border-t-0')}
       data-active={active ? 'true' : undefined}
       data-bookmark-id={row.bookmarkId}
-      data-has-open-tab={showOpenTab ? 'true' : undefined}
       data-popup-row-index={row.index}
       data-reorder-source={reorder?.dragging ? 'true' : undefined}
       data-reorder-shift={reorder?.shiftY ? 'true' : undefined}
@@ -2734,17 +2723,14 @@ function PopupBookmarkRow({
         <PopupRowActions
           active={active}
           bookmarkId={row.bookmarkId}
-          bookmarkTitle={row.title || row.url}
           contextMenuOpen={contextMenuOpen}
           label={row.menuLabel}
           mountQuickActions={actionsMounted || (active && !deferActions)}
           menu={row.menu}
           onMenuAction={handlers?.onMenuAction}
-          onSwitchOpenTab={handlers?.onSwitchOpenTab}
           onToggleContextMenu={
             onToggleContextMenu ? (triggerElement) => onToggleContextMenu(row, triggerElement) : undefined
           }
-          openTab={row.openTab}
         />
       ) : null}
     </li>
@@ -2783,7 +2769,6 @@ function PopupSearchResultRow({
   const [actionsMounted, setActionsMounted] = useRowFlag(row.bookmarkId)
   const { presentation } = row
   const reasons = presentation.reasonTokens
-  const showOpenTab = Boolean(!selectionMode && row.openTab)
   const style = {
     height: presentation.rowHeight
   } as CSSProperties
@@ -2800,7 +2785,6 @@ function PopupSearchResultRow({
       aria-description={row.reasonTitle || undefined}
       data-active={active ? 'true' : undefined}
       data-bookmark-id={row.bookmarkId}
-      data-has-open-tab={showOpenTab ? 'true' : undefined}
       data-popup-row-index={row.index}
       data-selected={selected ? 'true' : undefined}
       onFocusCapture={() => setActionsMounted(true)}
@@ -2895,17 +2879,14 @@ function PopupSearchResultRow({
         <PopupRowActions
           active={active}
           bookmarkId={row.bookmarkId}
-          bookmarkTitle={row.title || row.url}
           contextMenuOpen={contextMenuOpen}
           label={row.menuLabel}
           mountQuickActions={actionsMounted || (active && !deferActions)}
           menu={row.menu}
           onMenuAction={handlers?.onMenuAction}
-          onSwitchOpenTab={handlers?.onSwitchOpenTab}
           onToggleContextMenu={
             onToggleContextMenu ? (triggerElement) => onToggleContextMenu(row, triggerElement) : undefined
           }
-          openTab={row.openTab}
           title="操作菜单"
         />
       ) : null}
@@ -3095,7 +3076,6 @@ function areBookmarkRowsEqual(
     previous.path === next.path &&
     previous.title === next.title &&
     previous.url === next.url &&
-    areOpenTabsEqual(previous.openTab, next.openTab) &&
     areStringArraysEqual(previous.tags, next.tags) &&
     areActionMenusEqual(previous.menu, next.menu)
 }
@@ -3122,19 +3102,9 @@ function areSearchResultRowsEqual(
     previous.presentation === next.presentation &&
     previous.title === next.title &&
     previous.url === next.url &&
-    areOpenTabsEqual(previous.openTab, next.openTab) &&
     areStringArraysEqual(previous.tags, next.tags) &&
     areStringArraysEqual(previous.reasonTokens, next.reasonTokens) &&
     areActionMenusEqual(previous.menu, next.menu)
-}
-
-function areOpenTabsEqual(
-  previous: PopupOpenTabInfo | null | undefined,
-  next: PopupOpenTabInfo | null | undefined
-): boolean {
-  if (previous === next) return true
-  if (!previous || !next) return !previous && !next
-  return previous.tabId === next.tabId && previous.windowId === next.windowId
 }
 
 function areActionMenusEqual(
@@ -3187,63 +3157,24 @@ function handleContentNavigationKeyDown(
 interface PopupRowActionsProps {
   active?: boolean
   bookmarkId: string
-  bookmarkTitle: string
   contextMenuOpen?: boolean
   label: string
   mountQuickActions: boolean
   menu: PopupActionMenuViewModel
   onMenuAction?: (bookmarkId: string, action: string, returnFocusElement?: HTMLElement | null) => void
-  onSwitchOpenTab?: (tabId: number, windowId: number, bookmarkId: string) => void
   onToggleContextMenu?: (triggerElement: HTMLElement) => void
-  openTab?: PopupOpenTabInfo | null
   title?: string
-}
-
-function PopupOpenTabButton({
-  bookmarkId,
-  bookmarkTitle,
-  onSwitchOpenTab,
-  openTab
-}: {
-  bookmarkId: string
-  bookmarkTitle: string
-  onSwitchOpenTab?: (tabId: number, windowId: number, bookmarkId: string) => void
-  openTab: PopupOpenTabInfo
-}) {
-  return (
-    <button
-      type="button"
-      className={openTabPillClass}
-      data-action="switch-open-tab"
-      data-tab-id={openTab.tabId}
-      data-window-id={openTab.windowId}
-      aria-label={`切换到已打开的标签页：${bookmarkTitle}`}
-      title="此书签已在标签页中打开，点击直接切换"
-      onPointerDown={(event) => {
-        event.stopPropagation()
-      }}
-      onClick={(event) => {
-        event.stopPropagation()
-        onSwitchOpenTab?.(openTab.tabId, openTab.windowId, bookmarkId)
-      }}
-    >
-      已打开
-    </button>
-  )
 }
 
 function PopupRowActions({
   active = false,
   bookmarkId,
-  bookmarkTitle,
   contextMenuOpen = false,
   label,
   mountQuickActions,
   menu,
   onMenuAction,
-  onSwitchOpenTab,
   onToggleContextMenu,
-  openTab,
   title
 }: PopupRowActionsProps) {
   const [focusExpanded, setFocusExpanded] = useRowFlag(bookmarkId)
@@ -3318,14 +3249,6 @@ function PopupRowActions({
           </Button>
         ))}
       </div>
-      {openTab ? (
-        <PopupOpenTabButton
-          bookmarkId={bookmarkId}
-          bookmarkTitle={bookmarkTitle}
-          onSwitchOpenTab={onSwitchOpenTab}
-          openTab={openTab}
-        />
-      ) : null}
       <Button
         className={rowActionTriggerClass}
         type="button"

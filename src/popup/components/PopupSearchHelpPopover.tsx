@@ -4,8 +4,7 @@ import { Button } from '../../ui/base/Button'
 import { Popover } from '../../ui/base/Popover'
 import {
   dispatchPopupChromeAction,
-  usePopupChromeView,
-  usePopupOpenTabsPermissionGranted
+  usePopupChromeView
 } from '../popup-controller-store'
 import { parseSearchQuery, type SearchHasFilter } from '../../shared/search-query'
 import { toggleSearchHasFilterInQuery } from '../../shared/search-status-sets'
@@ -50,8 +49,6 @@ const searchHelpExampleClass = 'flex min-w-0 flex-wrap items-center gap-1.5 text
 const searchHelpCodeClass =
   'rounded-ds-xs border border-ds-border-subtle bg-ds-page px-1.5 py-0.5 font-mono text-xs text-ds-text-primary'
 const searchHelpHintClass = 'border-t border-ds-border-subtle pt-2 text-xs leading-normal text-ds-text-muted'
-const openTabsPermissionRowClass = 'flex items-center justify-between gap-2 border-t border-ds-border-subtle pt-2'
-const openTabsPermissionButtonClass = 'h-7 w-full justify-center gap-1.5 px-2.5 text-xs'
 const searchHelpToggleClass = 'w-8 min-w-8 !p-0'
 
 export function PopupSearchHelpPopover({
@@ -128,7 +125,6 @@ export function PopupSearchHelpPopover({
 
 function PopupSearchHelpContent({ onClose }: { onClose: () => void }) {
   const { search } = usePopupChromeView()
-  const openTabsPermissionGranted = usePopupOpenTabsPermissionGranted()
   const activeHasFilters = parseSearchQuery(search.query).hasFilters
 
   const handleToggleStatusFilter = (filter: SearchHasFilter, canonicalToken: string) => {
@@ -224,24 +220,6 @@ function PopupSearchHelpContent({ onClose }: { onClose: () => void }) {
       </section>
 
       <span className={searchHelpHintClass}>条件可组合；引号内按原文查找。</span>
-      {!openTabsPermissionGranted ? (
-        <div className={openTabsPermissionRowClass}>
-          <Button
-            id="popup-enable-open-tabs-indicator"
-            className={openTabsPermissionButtonClass}
-            size="sm"
-            variant="secondary"
-            type="button"
-            onClick={() => {
-              dispatchPopupChromeAction('request-open-tabs-permission')
-              onClose()
-            }}
-          >
-            <Icon name="Eye" size={13} aria-hidden="true" />
-            <span>开启“已打开”标签提示</span>
-          </Button>
-        </div>
-      ) : null}
     </>
   )
 }

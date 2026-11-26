@@ -1,4 +1,4 @@
-import type { PopupOpenTabInfo, PopupSearchRowPresentation } from '../popup-row-presentation'
+import type { PopupSearchRowPresentation } from '../popup-row-presentation'
 
 export interface PopupEmptyActionViewModel {
   action: string
@@ -83,7 +83,6 @@ export interface PopupContentBookmarkRowViewModel {
   menuLabel: string
   notes?: string
   openCount?: number
-  openTab?: PopupOpenTabInfo | null
   parentId: string
   path?: string
   selected?: boolean
@@ -122,7 +121,6 @@ export interface PopupContentSearchResultViewModel {
   menuLabel: string
   notes?: string
   openCount?: number
-  openTab?: PopupOpenTabInfo | null
   parentId?: string
   path: string
   reasonLabel: string

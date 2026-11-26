@@ -115,6 +115,11 @@
   - **设计规格**：1）动态书签直达与安全降级：在 `omnibox.ts` 检索入口接入 `resolveFastPathQuicklinkMatch`，当 `cb <前缀> <参数>` 命中单占位符动态书签时，置顶生成直达建议（描述格式显示书签标题、高亮填入参数与展开后 URL），回车直接打开校验后的展开 URL 并按模板 `bookmarkId` 记录访问频次；当用户仅输入名称选中尚未填参的单/多占位符动态书签时，将其目标路由至全页书签管理 `buildBookmarkManagerHash({ bookmarkId, query })`（或触发对应参数填写态），严禁直接跳转字面量 `%s` / `{…}` 地址。2）结构化筛选与数据源对齐：在 `omnibox.ts` 支持解析 `tag:` / `#标签`、`site:` / `domain:`、`in:` / `folder:` 精确收敛候选集并保留关键词与拼音打分；在 `loadOmniboxBookmarkCandidates` 中对 `tagRecord` 与 `contentSnapshotIndex` 记录统一执行 `isSearchContentForBookmark` 校验，补充快照 `summary` 与 `headings` 参与检索，并在 `STORAGE_KEYS.contentSnapshotIndex` 变更时调用 `invalidateOmniboxCandidateCache()`；将 `omnibox.ts` 第 696 行的空 `catch` 改为输出 `console.warn('[Curator] Omnibox 检索失败', error)`。
   - **验收标准（DoD）**：地址栏输入 `cb <动态书签前缀> <关键词>` 置顶返回展开后的真实目标 URL 并正常跳转计次；直接回车未填参的 `%s` / `{…}` 书签安全进入 Curator 书签管理定位该条目而非打开错误模板地址；`cb #标签`、`cb site:域名`、`cb in:目录` 与快照摘要词均准确命中；通过 `npm run typecheck`、`npm test` 及 `frecency-and-omnibox-browser.test.mjs` 实测。
 
+- [x] **U-1 用户优先：移除书签行的「已打开」功能**
+  - **目标与依据**：用户指定移除截图中书签行末的「已打开」功能。范围是行内标记、切换动作及其专属权限入口，不是独立标签页面板、访问次数或搜索语法。
+  - **涉及文件**：Popup 的书签行、搜索结果行、行模型、控制器、搜索帮助、行样式及对应回归测试。
+  - **验收标准（DoD）**：Popup、侧栏与设置页「全部书签」在浏览和搜索时均无「已打开」按钮和专用占位；没有开启该标记的提示；书签正常打开、行菜单、访问次数、打开标签页面板和已授权的 `has:open` 检索保留。通过类型检查、单测、构建与隔离 Ego 实测。
+
 - [ ] **R3-4 落地批量替换与动态参数书签「实时词元高亮与内联正则试炼」，并补齐参数浮层退场过渡**
   - **类别**：UI 与动效
   - **依据/问题点**：`UrlBulkReplacePanel.tsx`、`TitleCleanerPanel.tsx`、`PopupQuicklinkBar.tsx` 与 `NewtabQuicklinkPopover.tsx` 在 Round 1/2 均未打磨。现状存在三处交互与视觉粗糙点：1）`src/options/components/UrlBulkReplacePanel.tsx` 第 745–758 行将整条 `originalUrl` 置为删除线、整条 `nextUrl` 整行染绿（`text-ds-success-text`），长链接中仅改协议或单个参数时难以辨识实际变更区间，且开启「正则表达式」后缺乏样本实时试炼反馈；第 51–63 行存在 `gap-3.5`、`pt-3.5`、`gap-2.5`、`gap-1.5` 等非 4px 栅格间距；2）`src/popup/components/PopupQuicklinkBar.tsx`（第 118 行）与 `src/newtab/components/NewtabQuicklinkPopover.tsx`（第 156 行）的 URL 预览均为纯单色字符串，输入参数时看不出各占位符在 URL 中的落点；3）`PopupQuicklinkBar.tsx`（第 175 行 `if (!quicklink) return null`）与 `NewtabQuicklinkPopover.tsx`（第 169 行 `if (!target) return null`）关闭时直接硬卸载，缺少合成层退场过渡。

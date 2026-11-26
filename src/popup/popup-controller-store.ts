@@ -61,11 +61,9 @@ export interface PopupContentActionDetail {
   shiftKey?: boolean
   sortMode?: PopupFolderSortMode
   startBookmarkId?: string
-  tabId?: number
   tagIndex?: import('../shared/bookmark-tags').BookmarkTagIndex
   targetSelected?: boolean
   value?: string
-  windowId?: number
 }
 
 export interface PopupContentResultHoverDetail {
@@ -415,7 +413,6 @@ interface PopupViewStoreSnapshot {
   content: PopupContentChangeDetail
   folderPickers: Record<PopupFolderPickerState['mode'], PopupFolderPickerState>
   modals: PopupModalsView
-  openTabsPermissionGranted: boolean
   quicklink: PopupQuicklinkView | null
   searchAutocompleteSource: SearchAutocompleteSource
   searchChips: PopupSearchChipView[]
@@ -463,7 +460,6 @@ function createInitialPopupViewStoreSnapshot(): PopupViewStoreSnapshot {
       move: { ...EMPTY_POPUP_MODALS_VIEW.move },
       smartFolder: { ...EMPTY_POPUP_MODALS_VIEW.smartFolder }
     },
-    openTabsPermissionGranted: false,
     quicklink: null,
     searchAutocompleteSource: EMPTY_SEARCH_AUTOCOMPLETE_SOURCE,
     searchChips: [],
@@ -556,10 +552,6 @@ export function dispatchPopupQuicklinkView(quicklink: PopupQuicklinkView | null)
   updatePopupViewStore({ quicklink })
 }
 
-export function usePopupOpenTabsPermissionGranted(): boolean {
-  return useUiViewStoreSlice(popupViewStore, (snapshot) => snapshot.openTabsPermissionGranted)
-}
-
 export function usePopupSearchChips(): PopupSearchChipView[] {
   return useUiViewStoreSlice(popupViewStore, (snapshot) => snapshot.searchChips)
 }
@@ -578,13 +570,6 @@ export function dispatchPopupAutoAnalyzeStatusChange(state: PopupAutoAnalyzeStat
 
 export function dispatchPopupAutoAnalyzeStatusAction(action: string): void {
   popupActionHandlers.autoAnalyzeStatus?.({ action })
-}
-
-export function dispatchPopupOpenTabsPermissionChange(granted: boolean): void {
-  if (popupViewStore.getState().openTabsPermissionGranted === granted) {
-    return
-  }
-  updatePopupViewStore({ openTabsPermissionGranted: granted })
 }
 
 export function dispatchPopupSearchChipsChange(chips: PopupSearchChipView[]): void {

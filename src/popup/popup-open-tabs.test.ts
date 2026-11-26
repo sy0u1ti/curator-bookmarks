@@ -9,6 +9,7 @@ import {
 } from './popup-row-presentation.js'
 import {
   createOpenTabsTracker,
+  requestOpenTabsPermissionGrant,
   type PopupRuntimeChromeLike
 } from './open-tabs-permission.js'
 import { searchBookmarks, type PopupSearchBookmark } from './search.js'
@@ -273,8 +274,9 @@ test('createOpenTabsTracker gates tabs.query and tab listeners behind tabs permi
   assert.equal(latestMapSize, 0)
   assert.equal(tracker.getOpenTabs().size, 0)
 
-  const requested = await tracker.requestPermission()
-  assert.equal(requested, true)
+  assert.equal(await requestOpenTabsPermissionGrant(mockChrome), true)
+  for (const listener of addedPermissionListeners) listener({ permissions: ['tabs'] })
+  await new Promise(resolve => setTimeout(resolve, 10))
   assert.equal(tracker.isPermissionGranted(), true)
   assert.equal(tabsQueryCount, 2)
   assert.equal(createdListeners, 1)

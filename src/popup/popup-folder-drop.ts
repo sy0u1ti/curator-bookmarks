@@ -13,7 +13,7 @@ export const POPUP_FOLDER_HOVER_EXPAND_DELAY_MS = 520
 const FOLDER_TREE_AUTO_SCROLL_EDGE_PX = 32
 const FOLDER_TREE_AUTO_SCROLL_MAX_PX = 10
 const FOLDER_TREE_AUTO_SCROLL_DWELL_MS = 180
-const IGNORED_DRAG_START_SELECTOR = '.popup-row-actions, .popup-row-action-button, .popup-row-checkbox, [data-popup-tag-chip], [data-open-tab-switch]'
+const IGNORED_DRAG_START_SELECTOR = '.popup-row-actions, .popup-row-action-button, .popup-row-checkbox, [data-popup-tag-chip]'
 
 export interface PopupFolderDragBookmarkLike {
   bookmarkId: string

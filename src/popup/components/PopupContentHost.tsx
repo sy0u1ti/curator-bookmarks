@@ -228,9 +228,6 @@ export function PopupContentHost() {
     onSelectionModeChange: (active) => {
       dispatchPopupContentAction({ action: active ? 'enter-selection-mode' : 'exit-selection-mode' })
     },
-    onSwitchOpenTab: (tabId, windowId, bookmarkId) => {
-      dispatchPopupContentAction({ action: 'switch-open-tab', bookmarkId, tabId, windowId })
-    },
     onToggleSelectAll: () => {
       dispatchPopupContentAction({ action: 'toggle-select-all' })
     }
