@@ -107,9 +107,10 @@ export function NewtabOpenTabsLens({ view }: { view: NewtabOpenTabsLensView }) {
                 aria-selected={active}
                 data-newtab-open-tab={tab.tabId}
                 data-active={active ? 'true' : undefined}
+                data-busy={isBusy ? 'true' : undefined}
                 onMouseEnter={() => view.onHoverIndex(idx)}
                 className={cx(
-                  'flex h-[44px] min-w-0 items-center gap-2 rounded-ds-sm px-2 transition-colors duration-[var(--ui-motion-fast)]',
+                  'open-tabs-row flex h-[44px] min-w-0 items-center gap-2 rounded-ds-sm px-2 transition-colors duration-[var(--ui-motion-fast)]',
                   active ? 'bg-[rgba(245,245,247,0.14)]' : 'hover:bg-[rgba(245,245,247,0.08)]'
                 )}
               >
@@ -139,7 +140,7 @@ export function NewtabOpenTabsLens({ view }: { view: NewtabOpenTabsLensView }) {
                   </span>
                 </button>
 
-                <div className="flex shrink-0 items-center gap-0.5">
+                <div className="open-tabs-row-actions flex shrink-0 items-center gap-0.5">
                   {!tab.bookmarked ? (
                     <button
                       type="button"

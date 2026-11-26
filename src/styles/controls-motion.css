@@ -194,7 +194,75 @@
   }
 }
 
+.open-tabs-row-actions {
+  transition: opacity var(--ds-motion-fast) var(--ds-ease-standard);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .open-tabs-row .open-tabs-row-actions {
+    opacity: 0;
+    pointer-events: none;
+  }
+
+  .open-tabs-row:is(:hover, :focus-within, [data-active="true"], [aria-selected="true"], [data-busy="true"]) .open-tabs-row-actions {
+    opacity: 1;
+    pointer-events: auto;
+  }
+}
+
+.alt-shortcut-badge {
+  position: absolute;
+  right: 0;
+  bottom: -4px;
+  z-index: 20;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  min-width: 16px;
+  height: 16px;
+  padding: 0 4px;
+  border-radius: var(--ds-radius-xs);
+  border: 1px solid var(--ds-border);
+  background-color: var(--ds-surface-3);
+  color: var(--ds-text-primary);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1;
+  pointer-events: none;
+  user-select: none;
+  opacity: 0;
+  transform: translateY(4px) scale(0.92);
+  transition:
+    opacity var(--ds-motion-fast) var(--ds-ease-standard),
+    transform var(--ds-motion-fast) var(--ds-ease-standard);
+}
+
+.alt-shortcut-badge-newtab {
+  top: calc(100% + 4px);
+  right: 12px;
+  bottom: auto;
+  height: 20px;
+}
+
+[data-alt-hints="true"] .alt-shortcut-badge:not([data-alt-hint-disabled="true"]) {
+  opacity: 1;
+  transform: translateY(0) scale(1);
+}
+
 @media (prefers-reduced-motion: reduce) {
+  .open-tabs-row-actions {
+    transition-duration: 80ms;
+    transition-timing-function: linear;
+  }
+
+  .alt-shortcut-badge,
+  [data-alt-hints="true"] .alt-shortcut-badge:not([data-alt-hint-disabled="true"]) {
+    transform: none;
+    transition: opacity 80ms linear;
+  }
+
   :is(.curator-button, .curator-control, .base-select-trigger, .base-toggle-group-item, .curator-checkbox, .t-check, .t-toggle, .options-switch-control) {
     transition-property: background-color, border-color, color, opacity !important;
     transition-duration: 80ms !important;

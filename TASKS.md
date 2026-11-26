@@ -29,7 +29,7 @@
   - **设计规格**：`NewtabRemindersModule` 初始读取失败时保持 `hydrated = false` 并记录持久 `loadError`，在卡片有界槽位渲染带「重试」按钮的错误态且拦截写入；书签选择器 `getBookmarkTree()` 失败时展示可读错误与重试入口，禁止显示为空库。`SpacesReadLaterTab` 转存书签前若实时查重读取失败，立即中止创建并在状态槽位提示读取失败可重试，防止产生重复书签。`NotesSnippetsTab` 复制成功但计数落盘失败时保留警告提示与日志，不再被成功文案覆盖。其余涉及文件的捕获分支全部保留 `error` 参数，输出 `console.warn('[Curator] <模块动作>失败', error)`，界面错误文案优先提取有效 `Error.message`（如存储配额不足或权限拒绝），所有反馈复用既有有界状态槽位，零布局重排。
   - **验收标准（DoD）**：模拟存储读取报错、配额写满与书签树读取失败时，提醒模块不解锁空态写入且可点击重试恢复，稍后阅读转存不产生重复书签，片段复制计数失败保留错误反馈；上述模块全部无裸空吞错，控制台可查见带 `[Curator]` 前缀的结构化警告；通过 `npm run typecheck`、`npm test` 与对应模块错误态测试。
 
-- [ ] **R1-4 统一打开标签页列表按意图显隐次要操作，并落地「长按 Alt 浮现快捷键角标」交互记忆点**
+- [x] **R1-4 统一打开标签页列表按意图显隐次要操作，并落地「长按 Alt 浮现快捷键角标」交互记忆点**
   - **类别**：UI 与动效
   - **依据/问题点**：`DESIGN.md` 第 4 节要求平时隐藏次要操作按钮，悬停、聚焦或操作时再显示；但 `src/newtab/components/NewtabOpenTabsLens.tsx`（第 134–165 行）与 `src/popup/components/PopupOpenTabsPanel.tsx`（第 575–608 行）每行常驻展示「收藏」「稍后阅读」「关闭」按钮，多行列表视觉拥挤。同时 Popup / Side Panel（`Alt+B`、`Alt+O`、`Alt+L`）与 New Tab（`Alt+O`）的高频快捷键目前仅能通过 `?` 弹窗静态查阅；参考 `detail.design` 的 `Hold to Reveal Shortcut Hint`，长按修饰键原位浮现键帽提示可直接建立操作直觉。
   - **涉及文件**：`src/newtab/components/NewtabOpenTabsLens.tsx`, `src/popup/components/PopupOpenTabsPanel.tsx`, `src/ui/motion/useModifierHoldReveal.ts`, `src/styles/controls-motion.css`, `src/popup/components/PopupChromeHost.tsx`, `src/popup/components/PopupInboxBar.tsx`, `src/popup/components/PopupSmartClassifier.tsx`, `src/newtab/components/NewtabSearchWidget.tsx`

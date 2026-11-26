@@ -284,7 +284,7 @@ export function PopupInboxPill() {
       title={open ? '返回书签列表 (Alt+B)' : `查看 ${pendingCount} 条待整理书签 (Alt+B)`}
       onClick={() => setPopupInboxOpen(!open)}
       className={cx(
-        'inline-flex h-6 min-h-6 shrink-0 cursor-pointer items-center gap-1 rounded-full border px-2.5 text-xs font-medium leading-none outline-none transition-colors duration-ds-fast ease-ds-standard focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--ds-accent)]',
+        'relative inline-flex h-6 min-h-6 shrink-0 cursor-pointer items-center gap-1 rounded-full border px-2.5 text-xs font-medium leading-none outline-none transition-colors duration-ds-fast ease-ds-standard focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--ds-accent)]',
         open
           ? 'border-ds-accent-line bg-ds-accent-soft text-ds-accent-text'
           : 'border-ds-warning/35 bg-ds-warning-soft text-ds-warning-text hover:border-ds-warning/60'
@@ -293,6 +293,7 @@ export function PopupInboxPill() {
       <Icon name="Inbox" size={12} aria-hidden="true" className="shrink-0" />
       <span>Inbox ·</span>
       <NumberPop text={pendingCount} />
+      <span className="alt-shortcut-badge" data-alt-hint-key="B" aria-hidden="true">B</span>
     </button>
   )
 }

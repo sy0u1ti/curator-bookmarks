@@ -39,7 +39,10 @@ import { usePopupOpenTabsOpen } from '../popup-open-tabs-state'
 import { usePopupReadLaterOpen, usePopupReadLaterUnreadCount } from '../popup-read-later-state'
 import { PopupOpenTabsTrigger } from './PopupOpenTabsPanel'
 import { PopupKeyboardHelpButton, PopupWorkspaceTools } from './PopupWorkspaceTools'
-import { usePopupSearchInputAria } from '../popup-workspace-state'
+import { useModifierHoldReveal } from '../../ui/motion/useModifierHoldReveal'
+import { isPopupSyncOpen } from '../popup-sync-state'
+import { resolveOptionsDocumentKeydownScope } from '../popup-keyboard-navigation'
+import { isPopupKeyboardHelpOpen, usePopupSearchInputAria } from '../popup-workspace-state'
 
 let searchHelpPopoverPromise: Promise<{
   default: (typeof import('./PopupSearchHelpPopover'))['PopupSearchHelpPopover']
@@ -54,7 +57,7 @@ function loadPopupSearchHelpPopoverModule() {
 
 const LazyPopupSearchHelpPopover = lazy(loadPopupSearchHelpPopoverModule)
 const searchHelpToggleClass = 'w-8 min-w-8 !p-0'
-const searchChipsRowClass = 'flex h-[26px] min-h-[26px] max-h-[26px] items-center gap-1.5 overflow-hidden'
+const searchChipsRowClass = 'flex h-[26px] min-h-[26px] max-h-[26px] items-center gap-1.5 overflow-visible'
 const searchChipsScrollRailClass = 'flex h-[26px] min-w-0 flex-1 flex-nowrap items-center gap-1.5 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden @max-[420px]/popup:gap-1'
 
 const heroBaseClass =
@@ -289,6 +292,47 @@ export function PopupChromeHost({
     readLaterOpen
   const searchAria = usePopupSearchInputAria(state.search.query)
   const searchInputRef = usePopupSearchInput(state.search.query, smartActive, isEmbeddedOptions)
+
+  useModifierHoldReveal({
+    enabled: !smartActive && !quicklinkOpen,
+    resolveTarget: () => document.getElementById('popup-app-shell'),
+    isBlocked: () => {
+      if (isPopupSyncOpen() || isPopupKeyboardHelpOpen()) return true
+      if (isEmbeddedOptions) {
+        if (document.getElementById('options-mobile-navigation')?.getAttribute('aria-hidden') === 'false') {
+          return true
+        }
+        const active = document.activeElement
+        if (active instanceof Element) {
+          const editable =
+            (active instanceof HTMLElement && active.isContentEditable) ||
+            Boolean(active.closest('input, textarea, select, [role="textbox"], [contenteditable=""], [contenteditable="true"]'))
+          const interactive =
+            editable ||
+            Boolean(active.closest('button, a, summary, [role="button"], [role="link"], [role="menuitem"], [role="option"], [role="tab"]'))
+          const scope = resolveOptionsDocumentKeydownScope(
+            'o',
+            {
+              insidePopupRoot: Boolean(active.closest('#popup-root')),
+              isDocumentSurface: active === document.body || active === document.documentElement,
+              insideActiveBookmarksMain: active.closest('#options-main')?.getAttribute('data-section-key') === 'bookmarks',
+              activeBookmarksNavLink: Boolean(
+                active.closest('aside[aria-label="设置导航"] a[data-options-section="bookmarks"][aria-current="page"]')
+              ),
+              editable,
+              interactive
+            },
+            { altKey: true }
+          )
+          if (scope !== 'allow') return true
+        }
+      }
+      const input = searchInputRef.current
+      if (!input || !input.isConnected || input.closest('[hidden]')) return true
+      const rect = input.getBoundingClientRect()
+      return rect.width <= 0 || rect.height <= 0
+    }
+  })
   const [searchFocused, setSearchFocused] = useState(false)
   const [searchCursor, setSearchCursor] = useState(() => state.search.query.length)
   const [activeAutocompleteIndex, setActiveAutocompleteIndex] = useState(0)

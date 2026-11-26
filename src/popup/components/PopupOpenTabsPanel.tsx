@@ -24,7 +24,7 @@ import { hasOpenTabsPermission, requestOpenTabsPermissionGrant } from '../open-t
 import { popupActivities } from '../popup-activity-store'
 import { refreshPopupBookmarks } from '../popup-controller'
 import { closePopupQuickTag } from '../popup-quick-tag-state'
-import { setPopupInboxOpen } from '../popup-inbox-state'
+import { setPopupInboxOpen, usePopupInboxOpen } from '../popup-inbox-state'
 import { usePopupLiveBookmarksSnapshot } from '../popup-live-bookmarks-store'
 import { isPopupOpenTabsOpen, setPopupOpenTabsOpen, usePopupOpenTabsOpen } from '../popup-open-tabs-state'
 import { setPopupReadLaterOpen } from '../popup-read-later-state'
@@ -71,6 +71,7 @@ export function togglePopupOpenTabsPanel(): void {
 
 export function PopupOpenTabsTrigger() {
   const open = usePopupOpenTabsOpen()
+  const inboxOpen = usePopupInboxOpen()
   return (
     <Button
       id="popup-open-tabs-toggle"
@@ -79,10 +80,18 @@ export function PopupOpenTabsTrigger() {
       aria-label="打开当前窗口标签页台"
       aria-pressed={open}
       title="当前窗口标签页 (Alt+O)"
-      className={cx(open && 'bg-ds-accent-soft text-ds-accent-text hover:bg-ds-accent-soft hover:text-ds-accent-text')}
+      className={cx('relative', open && 'bg-ds-accent-soft text-ds-accent-text hover:bg-ds-accent-soft hover:text-ds-accent-text')}
       onClick={togglePopupOpenTabsPanel}
     >
       <Icon name="Layers" size={16} aria-hidden="true" />
+      <span
+        className="alt-shortcut-badge"
+        data-alt-hint-key="O"
+        data-alt-hint-disabled={inboxOpen ? 'true' : undefined}
+        aria-hidden="true"
+      >
+        O
+      </span>
     </Button>
   )
 }
@@ -516,9 +525,10 @@ export function PopupOpenTabsPanel({ className }: { className?: string }) {
                   data-open-tab-row={tab.tabId}
                   data-active={active ? 'true' : undefined}
                   data-selected={selected ? 'true' : undefined}
+                  data-busy={isBusy ? 'true' : undefined}
                   onMouseEnter={() => setActiveIndex(idx)}
                   className={cx(
-                    'flex min-h-[44px] min-w-0 items-center gap-2 rounded-ds-sm border border-transparent px-2 py-1 transition-colors duration-ds-fast @max-[420px]/popup:gap-1.5 @max-[420px]/popup:px-1.5',
+                    'open-tabs-row flex min-h-[44px] min-w-0 items-center gap-2 rounded-ds-sm border border-transparent px-2 py-1 transition-colors duration-ds-fast @max-[420px]/popup:gap-1.5 @max-[420px]/popup:px-1.5',
                     active && 'border-ds-border-hover bg-ds-hover',
                     selected && 'bg-ds-selected'
                   )}
@@ -576,7 +586,7 @@ export function PopupOpenTabsPanel({ className }: { className?: string }) {
                     </span>
                   </button>
 
-                  <div className="flex shrink-0 items-center gap-0.5">
+                  <div className="open-tabs-row-actions flex shrink-0 items-center gap-0.5">
                     {!tab.bookmarked ? (
                       <button
                         type="button"

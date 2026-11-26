@@ -16,6 +16,9 @@ import { Toolbar } from '../../ui/base/Toolbar'
 import { cx } from '../../ui/base/utils'
 import { Icon } from '../../ui/icons/Icon'
 import { prefersReducedMotion } from '../../shared/motion'
+import { usePopupInboxOpen } from '../popup-inbox-state'
+import { usePopupOpenTabsOpen } from '../popup-open-tabs-state'
+import { usePopupReadLaterOpen } from '../popup-read-later-state'
 import { usePopupSyncStatus } from '../popup-sync-state'
 import { getSmartDisplayProgress, getSmartLoadingOrbState, SMART_LOADING_STAGE_STARTS } from '../smart-loading-progress.js'
 import { isSidePanelSurface } from '../../shared/extension-surfaces'
@@ -73,7 +76,7 @@ const sameDomainPillActiveClass = cx(
   'border-ds-border-hover bg-ds-selected text-ds-text-primary hover:bg-ds-active'
 )
 const readLaterButtonBaseClass = [
-  'inline-flex h-7 w-7 shrink-0 cursor-pointer items-center justify-center rounded-ds-sm border outline-none',
+  'relative inline-flex h-7 w-7 shrink-0 cursor-pointer items-center justify-center rounded-ds-sm border outline-none',
   'transition-[border-color,background-color,color,scale,opacity] duration-ds-fast ease-ds-standard',
   'focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ds-focus active:scale-[var(--ds-press-scale)] disabled:cursor-default disabled:opacity-45'
 ].join(' ')
@@ -473,23 +476,54 @@ function PopupSmartPageCardContent({
         </Toolbar>
       )}
       {page.canReadLater ? (
-        <Button
-          type="button"
-          data-current-page-action="toggle-read-later"
-          aria-pressed={Boolean(page.readLaterQueued)}
-          aria-label={page.readLaterQueued ? '从稍后阅读清单移除当前页' : '将当前页加入稍后阅读清单'}
-          title={page.readLaterQueued ? '已在稍后阅读，点击移除 (Alt+L)' : '加入稍后阅读 (Alt+L)'}
-          disabled={Boolean(page.readLaterPending)}
-          onClick={(event) => handlers?.onCurrentPageAction?.('toggle-read-later', event.currentTarget)}
-          className={page.readLaterQueued ? readLaterButtonActiveClass : readLaterButtonIdleClass}
-          unstyled
-        >
-          <Icon name="Clock" size={14} aria-hidden="true" />
-        </Button>
+        <PopupCurrentPageReadLaterButton
+          queued={Boolean(page.readLaterQueued)}
+          pending={Boolean(page.readLaterPending)}
+          onClick={(target) => handlers?.onCurrentPageAction?.('toggle-read-later', target)}
+        />
       ) : null}
       {actionAccessory}
       </div>
     </>
+  )
+}
+
+function PopupCurrentPageReadLaterButton({
+  queued,
+  pending,
+  onClick
+}: {
+  queued: boolean
+  pending: boolean
+  onClick: (target: HTMLElement) => void
+}) {
+  const openTabsOpen = usePopupOpenTabsOpen()
+  const readLaterOpen = usePopupReadLaterOpen()
+  const inboxOpen = usePopupInboxOpen()
+  const altHintDisabled = pending || openTabsOpen || readLaterOpen || inboxOpen
+
+  return (
+    <Button
+      type="button"
+      data-current-page-action="toggle-read-later"
+      aria-pressed={queued}
+      aria-label={queued ? '从稍后阅读清单移除当前页' : '将当前页加入稍后阅读清单'}
+      title={queued ? '已在稍后阅读，点击移除 (Alt+L)' : '加入稍后阅读 (Alt+L)'}
+      disabled={pending}
+      onClick={(event) => onClick(event.currentTarget)}
+      className={queued ? readLaterButtonActiveClass : readLaterButtonIdleClass}
+      unstyled
+    >
+      <Icon name="Clock" size={14} aria-hidden="true" />
+      <span
+        className="alt-shortcut-badge"
+        data-alt-hint-key="L"
+        data-alt-hint-disabled={altHintDisabled ? 'true' : undefined}
+        aria-hidden="true"
+      >
+        L
+      </span>
+    </Button>
   )
 }
 

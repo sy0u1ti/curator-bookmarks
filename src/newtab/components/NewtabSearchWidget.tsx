@@ -17,6 +17,9 @@ import { HighlightedText } from '../../ui/base/HighlightedText'
 import { Input } from '../../ui/base/Input'
 import { NewtabGlassSurface } from './NewtabGlassSurface'
 import { NewtabOpenTabsLens } from './NewtabOpenTabsLens'
+import { useModifierHoldReveal } from '../../ui/motion/useModifierHoldReveal'
+import { getNewtabPrivacyMode } from '../newtab-privacy-store'
+import { getNewtabZenMode } from '../newtab-zen-store'
 import { normalizeSearchHeight, SEARCH_WIDTH_MIN_PX } from '../search-layout'
 import {
   setNewtabSearchWidgetNodes,
@@ -61,6 +64,24 @@ export function NewtabSearchWidget({ view }: { view: NewtabSearchWidgetView }) {
   const slotRef = useRef<HTMLElement | null>(null)
   const inputRef = useRef<HTMLInputElement | null>(null)
   const [focusWithin, setFocusWithin] = useState(false)
+
+  useModifierHoldReveal({
+    resolveTarget: () => document.getElementById('newtab-root') ?? slotRef.current,
+    isBlocked: () => {
+      if (getNewtabPrivacyMode() || getNewtabZenMode()) return true
+      const slot = slotRef.current
+      if (!slot || !slot.isConnected) return true
+      const rect = slot.getBoundingClientRect()
+      if (rect.width <= 0 || rect.height <= 0) return true
+      const active = document.activeElement
+      if (active instanceof HTMLElement && active !== inputRef.current) {
+        if (active.isContentEditable) return true
+        const tag = active.tagName
+        if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return true
+      }
+      return false
+    }
+  })
   const shell = view.shell
   const slotStyle = useMemo(() => ({
     '--search-min-width': `${SEARCH_WIDTH_MIN_PX}px`,
@@ -128,6 +149,15 @@ export function NewtabSearchWidget({ view }: { view: NewtabSearchWidgetView }) {
         onContextMenu={handleSearchContextMenu}
       >
         <NewtabGlassSurface className="newtab-search-surface" aria-hidden="true" />
+        <span
+          className="alt-shortcut-badge alt-shortcut-badge-newtab"
+          data-alt-hint-key="O"
+          data-alt-hint-disabled={view.panel.panelVisible ? 'true' : undefined}
+          aria-hidden="true"
+        >
+          <Icon name="Layers" size={12} aria-hidden="true" />
+          <span>O</span>
+        </span>
         <form
           className={[
             SEARCH_FORM_CLASS,
