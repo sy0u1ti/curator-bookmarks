@@ -6,8 +6,7 @@ import {
   useState
 } from 'react'
 import { Button } from '../../ui/base/Button'
-import { TabsList, TabsRoot, TabsTab } from '../../ui/base/Tabs'
-import { cx } from '../../ui/base/utils'
+import { TabsIndicator, TabsList, TabsRoot, TabsTab } from '../../ui/base/Tabs'
 import { Icon } from '../../ui/icons/Icon'
 import {
   DEFAULT_RECENTLY_ADDED_LIMIT,
@@ -54,7 +53,7 @@ export interface NewtabDigestModuleProps {
 const FEEDBACK_CLEAR_MS = 4000
 
 const TAB_BUTTON_BASE_CLASS =
-  'inline-flex h-6 shrink-0 cursor-pointer items-center gap-1 rounded-ds-xs px-2 text-xs font-medium leading-none transition-colors duration-ds-fast ease-ds-standard focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--ds-accent)]'
+  'relative z-[1] inline-flex h-6 shrink-0 cursor-pointer items-center gap-1 whitespace-nowrap rounded-ds-xs bg-transparent px-2 text-ds-text-secondary hover:text-ds-text-primary aria-selected:text-ds-text-primary text-xs font-medium leading-none transition-colors duration-ds-fast ease-ds-standard focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--ds-accent)]'
 
 function isDigestTabKey(value: string | null | undefined): value is DigestTabKey {
   return value === 'inbox' || value === 'rediscover' || value === 'recent' || value === 'frequent'
@@ -304,18 +303,13 @@ export function NewtabDigestModule({
         >
           <TabsList
             aria-label="书签动态视图"
-            className="inline-flex items-center gap-0.5 rounded-ds-sm border border-ds-border-subtle bg-ds-surface-1 p-0.5"
+            className="relative inline-flex w-max items-center gap-1 rounded-ds-sm bg-ds-surface-1"
           >
             <TabsTab
               value="inbox"
               id="newtab-digest-tab-inbox"
               aria-controls="newtab-digest-panel"
-              className={cx(
-                TAB_BUTTON_BASE_CLASS,
-                activeTab === 'inbox'
-                  ? 'bg-ds-surface-3 text-ds-text-primary'
-                  : 'text-ds-text-secondary hover:text-ds-text-primary'
-              )}
+              className={TAB_BUTTON_BASE_CLASS}
             >
               <span>待整理</span>
               {inbox.pendingCount > 0 ? (
@@ -331,12 +325,7 @@ export function NewtabDigestModule({
               value="rediscover"
               id="newtab-digest-tab-rediscover"
               aria-controls="newtab-digest-panel"
-              className={cx(
-                TAB_BUTTON_BASE_CLASS,
-                activeTab === 'rediscover'
-                  ? 'bg-ds-surface-3 text-ds-text-primary'
-                  : 'text-ds-text-secondary hover:text-ds-text-primary'
-              )}
+              className={TAB_BUTTON_BASE_CLASS}
             >
               每日重温
             </TabsTab>
@@ -344,12 +333,7 @@ export function NewtabDigestModule({
               value="recent"
               id="newtab-digest-tab-recent"
               aria-controls="newtab-digest-panel"
-              className={cx(
-                TAB_BUTTON_BASE_CLASS,
-                activeTab === 'recent'
-                  ? 'bg-ds-surface-3 text-ds-text-primary'
-                  : 'text-ds-text-secondary hover:text-ds-text-primary'
-              )}
+              className={TAB_BUTTON_BASE_CLASS}
             >
               近期收藏
             </TabsTab>
@@ -357,15 +341,11 @@ export function NewtabDigestModule({
               value="frequent"
               id="newtab-digest-tab-frequent"
               aria-controls="newtab-digest-panel"
-              className={cx(
-                TAB_BUTTON_BASE_CLASS,
-                activeTab === 'frequent'
-                  ? 'bg-ds-surface-3 text-ds-text-primary'
-                  : 'text-ds-text-secondary hover:text-ds-text-primary'
-              )}
+              className={TAB_BUTTON_BASE_CLASS}
             >
               常访发现
             </TabsTab>
+            <TabsIndicator className="curator-tab-indicator rounded-ds-xs bg-ds-surface-3" />
           </TabsList>
         </TabsRoot>
       </div>

@@ -1,5 +1,5 @@
 import { Tabs as BaseTabs } from '@base-ui/react/tabs'
-import type { ComponentPropsWithoutRef } from 'react'
+import type { ComponentPropsWithoutRef, CSSProperties } from 'react'
 import type { ReactNode } from 'react'
 import { cxState } from './utils'
 
@@ -39,6 +39,12 @@ export function TabsPanel({ className, ...props }: TabsPanelProps) {
   return <BaseTabs.Panel className={cxState('t-tabs-panel outline-none', className)} {...props} />
 }
 
-export function TabsIndicator(props: TabsIndicatorProps) {
-  return <BaseTabs.Indicator {...props} />
+const indicatorBaseWidth = 64
+
+export function TabsIndicator({ style, ...props }: TabsIndicatorProps) {
+  return <BaseTabs.Indicator {...props} style={state => ({
+    '--tab-indicator-base': indicatorBaseWidth + 'px',
+    '--tab-indicator-scale': (state.activeTabSize?.width || indicatorBaseWidth) / indicatorBaseWidth,
+    ...(typeof style === 'function' ? style(state) : style)
+  }) as CSSProperties} />
 }

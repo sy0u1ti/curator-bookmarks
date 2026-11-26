@@ -1,16 +1,18 @@
 import {
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
   type FormEvent,
-  type KeyboardEvent as ReactKeyboardEvent,
   type MouseEvent as ReactMouseEvent
 } from 'react'
 import { Button } from '../../ui/base/Button'
 import { Input } from '../../ui/base/Input'
 import { Popover } from '../../ui/base/Popover'
+import { TabsIndicator, TabsList, TabsRoot, TabsTab } from '../../ui/base/Tabs'
+import { useHorizontalRailOverflow } from '../../ui/motion/useHorizontalRailOverflow'
 import { cx } from '../../ui/base/utils'
 import { Icon } from '../../ui/icons/Icon'
 import type { NewTabWorkspaceSettings } from '../../shared/newtab-workspace-settings'
@@ -95,6 +97,7 @@ type InlinePanelMode = 'none' | 'create' | 'rename' | 'add-item'
 const PINNED_TAB_ID: SpacesSystemTabId = '__pinned__'
 const READ_LATER_TAB_ID: SpacesSystemTabId = '__read_later__'
 const CUSTOM_SPACE_TAB_SENTINEL = '__custom__'
+const SPACE_TAB_CLASS = 'relative z-[1] inline-flex h-7 shrink-0 cursor-pointer items-center gap-1 whitespace-nowrap rounded-full px-2 text-xs font-medium text-ds-text-secondary hover:text-ds-text-primary aria-selected:text-ds-text-primary focus-visible:outline-2 focus-visible:outline-[var(--ds-accent)]'
 
 function readPersistedSpacesSystemTab(): SpacesSystemTabId | null {
   const stored = readPersistedModuleSubTab('spaces')
@@ -249,6 +252,8 @@ export function NewtabSpacesModule({
     return readPersistedSpacesSystemTab()
   })
   const [spacesState, setSpacesState] = useState<NewtabSpacesState>(DEFAULT_NEWTAB_SPACES_STATE)
+  const railRef = useRef<HTMLDivElement>(null)
+  useHorizontalRailOverflow(railRef, spacesState.spaces)
   const widgetZone = useNewtabWidgetZone()
   const popoverSide = widgetZone === 'footer' ? 'top' : 'bottom'
   const [hydrated, setHydrated] = useState(false)
@@ -542,6 +547,18 @@ export function NewtabSpacesModule({
     )
   }, [spacesState])
 
+  const activeTabId = activeSystemTab ?? activeSpace?.id
+  useLayoutEffect(() => {
+    const rail = railRef.current
+    if (!rail || !activeTabId) return
+    const tab = rail.querySelector<HTMLElement>(`[data-space-tab-id="${CSS.escape(activeTabId)}"]`)
+    if (!tab) return
+    const left = tab.offsetLeft - rail.scrollLeft
+    const right = left + tab.offsetWidth - rail.clientWidth
+    const delta = left < 0 ? left : Math.max(0, right)
+    if (delta) rail.scrollBy({ left: delta, behavior: 'instant' })
+  }, [activeTabId])
+
   const quickBookmarkSuggestions = useMemo(() => {
     if (inlineMode !== 'add-item' || !activeSpace || safeBookmarks.length === 0) {
       return []
@@ -601,50 +618,6 @@ export function NewtabSpacesModule({
     [commitSpacesMutation, readLater.closeComposer]
   )
 
-  const handleTabListKeyDown = useCallback(
-    (event: ReactKeyboardEvent<HTMLDivElement>) => {
-      const orderedTabIds: string[] = [
-        PINNED_TAB_ID,
-        ...spacesStateRef.current.spaces.map((space) => space.id),
-        READ_LATER_TAB_ID
-      ]
-      const total = orderedTabIds.length
-      if (total <= 1) {
-        return
-      }
-      const currentTabId = activeSystemTab ?? spacesStateRef.current.activeSpaceId
-      const currentIndex = Math.max(0, orderedTabIds.indexOf(currentTabId))
-      let nextIndex = -1
-      if (event.key === 'ArrowRight') {
-        nextIndex = (currentIndex + 1 + total) % total
-      } else if (event.key === 'ArrowLeft') {
-        nextIndex = (currentIndex - 1 + total) % total
-      } else if (event.key === 'Home') {
-        nextIndex = 0
-      } else if (event.key === 'End') {
-        nextIndex = total - 1
-      }
-      if (nextIndex < 0) {
-        return
-      }
-      event.preventDefault()
-      const nextTabId = orderedTabIds[nextIndex]
-      if (!nextTabId) {
-        return
-      }
-      handleSelectSpace(nextTabId)
-      const escapedTabId =
-        typeof CSS !== 'undefined' && typeof CSS.escape === 'function'
-          ? CSS.escape(nextTabId)
-          : nextTabId.replace(/["\\]/g, '\\$&')
-      const tabButton = event.currentTarget.querySelector<HTMLButtonElement>(
-        `[data-space-tab-id="${escapedTabId}"]`
-      )
-      tabButton?.focus()
-    },
-    [activeSystemTab, handleSelectSpace]
-  )
-
   const handleStartCreate = useCallback(() => {
     if (!hydratedRef.current || Boolean(loadErrorRef.current)) {
       return
@@ -676,8 +649,10 @@ export function NewtabSpacesModule({
         announceStatus('请输入场景名称。', 'error')
         return
       }
-      const created = commitSpacesMutation((current) => createNewtabSpace(current, trimmed))
-      if (!created) {
+      const current = spacesStateRef.current
+      const draft = createNewtabSpace(current, trimmed)
+      const newSpace = draft.spaces[draft.spaces.length - 1]
+      if (draft === current || !commitSpacesMutation((latest) => restoreNewtabSpace(latest, newSpace))) {
         announceStatus(`最多可创建 ${MAX_NEWTAB_SPACES} 个场景。`, 'error')
         return
       }
@@ -924,7 +899,6 @@ export function NewtabSpacesModule({
   const isInteractive = hydrated && !loadError
   const canCreateMore = spacesState.spaces.length < MAX_NEWTAB_SPACES
   const canDeleteSpace = spacesState.spaces.length > 1
-  const activeTabId = activeSystemTab ?? activeSpace.id
 
   const activeToast = isReadLaterActive
     ? {
@@ -1152,95 +1126,40 @@ export function NewtabSpacesModule({
       </header>
 
       <div className="flex h-7 shrink-0 min-w-0 items-center justify-between gap-1.5">
-        <div className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto">
-          <div
-            id="newtab-spaces-tabs"
-            role="tablist"
-            aria-label="场景工作区视图"
-            onKeyDown={handleTabListKeyDown}
-            className="flex min-w-0 items-center gap-1"
-          >
-            <Button
-              type="button"
-              role="tab"
-              id="newtab-spaces-tab-pinned"
-              data-space-tab-id={PINNED_TAB_ID}
-              tabIndex={isPinnedActive ? 0 : -1}
-              aria-selected={isPinnedActive}
-              aria-controls="newtab-spaces-panel"
-              unstyled
-              onClick={() => handleSelectSpace(PINNED_TAB_ID)}
-              className={cx(
-                'inline-flex h-7 shrink-0 cursor-pointer items-center gap-1 rounded-full border px-2.5 text-xs font-medium leading-none transition-colors duration-ds-fast ease-ds-standard focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--ds-accent)]',
-                isPinnedActive
-                  ? 'border-ds-accent-line bg-ds-accent-soft text-ds-text-primary'
-                  : 'border-transparent bg-ds-surface-1 text-ds-text-secondary hover:bg-ds-surface-2 hover:text-ds-text-primary'
-              )}
+        <div className="flex min-w-0 flex-1 items-center gap-1">
+          <TabsRoot value={activeTabId} onValueChange={handleSelectSpace} className="flex min-w-0">
+            <TabsList
+              render={<div ref={railRef} />}
+              id="newtab-spaces-tabs"
+              aria-label="场景工作区视图"
+              activateOnFocus
+              className="curator-scroll-rail-fade relative flex min-w-0 items-center gap-1 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
             >
-              <Icon name="Pin" size={11} aria-hidden="true" />
-              <span>固定入口</span>
-              {pinnedState.pinnedItems.length > 0 ? (
-                <span className="text-[11px] tabular-nums text-ds-text-muted">
-                  {pinnedState.pinnedItems.length}
-                </span>
-              ) : null}
-            </Button>
-
-            {spacesState.spaces.map((space, index) => {
-              const isActive = isCustomSpaceActive && space.id === activeSpace.id
-              return (
-                <Button
-                  key={space.id}
-                  type="button"
-                  role="tab"
-                  data-space-tab-id={space.id}
-                  tabIndex={isActive ? 0 : -1}
-                  aria-selected={isActive}
-                  aria-controls="newtab-spaces-panel"
-                  title={`${space.name}（Alt+Shift+${index + 1}）`}
-                  unstyled
-                  onClick={() => handleSelectSpace(space.id)}
-                  className={cx(
-                    'inline-flex h-7 shrink-0 cursor-pointer items-center gap-1 rounded-full border px-2.5 text-xs font-medium leading-none transition-colors duration-ds-fast ease-ds-standard focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--ds-accent)]',
-                    isActive
-                      ? 'border-ds-accent-line bg-ds-accent-soft text-ds-text-primary'
-                      : 'border-transparent bg-ds-surface-1 text-ds-text-secondary hover:bg-ds-surface-2 hover:text-ds-text-primary'
-                  )}
-                >
+              <TabsTab id="newtab-spaces-tab-pinned" value={PINNED_TAB_ID} data-space-tab-id={PINNED_TAB_ID} aria-controls="newtab-spaces-panel" className={SPACE_TAB_CLASS}>
+                <Icon name="Pin" size={11} aria-hidden="true" />
+                <span>固定入口</span>
+                {pinnedState.pinnedItems.length > 0 ? (
+                  <span className="text-[11px] tabular-nums text-ds-text-muted">{pinnedState.pinnedItems.length}</span>
+                ) : null}
+              </TabsTab>
+              {spacesState.spaces.map((space, index) => (
+                <TabsTab key={space.id} value={space.id} data-space-tab-id={space.id} aria-controls="newtab-spaces-panel"
+                  title={`${space.name}（Alt+Shift+${index + 1}）`} className={SPACE_TAB_CLASS}>
                   <span className="max-w-[96px] truncate">{space.name}</span>
-                </Button>
-              )
-            })}
-
-            <Button
-              type="button"
-              role="tab"
-              id="newtab-spaces-tab-read-later"
-              data-space-tab-id={READ_LATER_TAB_ID}
-              tabIndex={isReadLaterActive ? 0 : -1}
-              aria-selected={isReadLaterActive}
-              aria-controls="newtab-spaces-panel"
-              unstyled
-              onClick={() => handleSelectSpace(READ_LATER_TAB_ID)}
-              className={cx(
-                'inline-flex h-7 shrink-0 cursor-pointer items-center gap-1 rounded-full border px-2.5 text-xs font-medium leading-none transition-colors duration-ds-fast ease-ds-standard focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--ds-accent)]',
-                isReadLaterActive
-                  ? 'border-ds-accent-line bg-ds-accent-soft text-ds-text-primary'
-                  : 'border-transparent bg-ds-surface-1 text-ds-text-secondary hover:bg-ds-surface-2 hover:text-ds-text-primary'
-              )}
-            >
-              <Icon name="Bookmark" size={11} aria-hidden="true" />
-              <span>稍后阅读</span>
-              {readLater.counts.unreadCount > 0 ? (
-                <span
-                  aria-label={`${readLater.counts.unreadCount} 条未读`}
-                  className="inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-ds-accent-soft px-1 text-[11px] font-medium tabular-nums leading-none text-ds-accent-text"
-                >
-                  {readLater.counts.unreadCount}
-                </span>
-              ) : null}
-            </Button>
-          </div>
+                </TabsTab>
+              ))}
+              <TabsTab id="newtab-spaces-tab-read-later" value={READ_LATER_TAB_ID} data-space-tab-id={READ_LATER_TAB_ID} aria-controls="newtab-spaces-panel" className={SPACE_TAB_CLASS}>
+                <Icon name="Bookmark" size={11} aria-hidden="true" />
+                <span>稍后阅读</span>
+                {readLater.counts.unreadCount > 0 ? (
+                  <span aria-label={`${readLater.counts.unreadCount} 条未读`} className="inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-ds-accent-soft px-1 text-[11px] font-medium tabular-nums leading-none text-ds-accent-text">
+                    {readLater.counts.unreadCount}
+                  </span>
+                ) : null}
+              </TabsTab>
+              <TabsIndicator className="curator-tab-indicator rounded-full border border-ds-accent-line bg-ds-accent-soft" />
+            </TabsList>
+          </TabsRoot>
 
           {canCreateMore ? (
             <Popover

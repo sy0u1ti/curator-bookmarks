@@ -93,34 +93,34 @@ const DEFAULT_STATUS_COPY =
   '支持粘贴 Markdown、HTML、OneTab 列表或任意聊天文本，自动清洗跟踪参数并去重导入。'
 
 const TEXTAREA_CLASS =
-  'min-h-[116px] max-h-[220px] resize-y rounded-ds-sm border-ds-border bg-ds-page px-3 py-2.5 text-[13px] leading-relaxed text-ds-text-primary placeholder:text-ds-text-muted hover:border-ds-border-hover focus:border-ds-focus'
+  'min-h-[116px] max-h-[220px] resize-y rounded-ds-sm border-ds-border bg-ds-page px-3 py-2 text-[13px] leading-relaxed text-ds-text-primary placeholder:text-ds-text-muted hover:border-ds-border-hover focus:border-ds-focus'
 
 const OPTION_GRID_CLASS =
   'grid grid-cols-2 gap-3 max-[760px]:grid-cols-1'
 
 const FIELD_LABEL_CLASS =
-  'mb-1.5 block text-xs font-medium leading-4 text-ds-text-secondary'
+  'mb-2 block text-xs font-medium leading-4 text-ds-text-secondary'
 
 const TOGGLE_BAR_CLASS =
-  'flex flex-wrap items-center gap-x-5 gap-y-2.5 rounded-ds-sm border border-ds-border-subtle bg-ds-page/60 px-3.5 py-2.5'
+  'flex flex-wrap items-center gap-x-5 gap-y-2'
 
 const TOGGLE_ITEM_CLASS =
-  'inline-flex cursor-pointer items-center gap-2.5 text-[13px] font-medium text-ds-text-primary select-none'
+  'inline-flex cursor-pointer items-center gap-2 text-[13px] font-medium text-ds-text-primary select-none'
 
 const PREVIEW_SHELL_CLASS =
-  'overflow-hidden rounded-ds-md border border-ds-border-subtle bg-ds-page/55'
+  'min-w-0'
 
 const PREVIEW_HEADER_CLASS =
-  'flex flex-wrap items-center justify-between gap-2.5 border-b border-ds-border-subtle bg-ds-surface-1/75 px-3.5 py-2.5'
+  'flex flex-wrap items-center justify-between gap-2 border-b border-ds-border-subtle pb-2'
 
 const PREVIEW_LIST_CLASS =
   'm-0 flex max-h-[280px] list-none flex-col divide-y divide-ds-border-subtle overflow-y-auto p-0'
 
 const PREVIEW_ROW_CLASS =
-  'flex min-w-0 items-start gap-2.5 px-3.5 py-2.5 transition-colors duration-ds-fast ease-ds-standard hover:bg-ds-hover/40'
+  'flex min-w-0 items-start gap-2 py-3 transition-colors duration-ds-fast ease-ds-standard hover:bg-ds-hover/40'
 
 const INLINE_TITLE_INPUT_CLASS = [
-  'h-7 min-w-0 flex-1 rounded-ds-xs border border-transparent bg-transparent px-1.5',
+  'h-7 min-w-0 flex-1 rounded-ds-xs border border-transparent bg-transparent px-2!',
   'text-[13px] font-medium text-ds-text-primary placeholder:text-ds-text-muted',
   'hover:border-ds-border focus:border-ds-focus focus:bg-ds-page'
 ].join(' ')
@@ -775,7 +775,7 @@ export function BulkLinkImportCard({ active = true }: BulkLinkImportCardProps = 
       as="section"
       id="settings-bulk-link-import"
       aria-labelledby="bulk-link-import-title"
-      className={AI_SETTINGS_CARD_CLASS}
+      className={`${AI_SETTINGS_CARD_CLASS} [&_[data-control-size=sm]]:px-3`}
       title={
         <h2 id="bulk-link-import-title" className={AI_SETTINGS_TITLE_CLASS}>
           粘贴文本批量提取与导入
@@ -876,7 +876,7 @@ export function BulkLinkImportCard({ active = true }: BulkLinkImportCardProps = 
       headerClassName={expanded ? AI_SETTINGS_HEADER_CLASS : AI_SETTINGS_HEADER_BORDERLESS_CLASS}
       copyClassName={BACKUP_CARD_COPY_CLASS}
       iconName={false}
-      bodyClassName="flex flex-col gap-3.5 px-5 py-4 max-[760px]:px-4"
+      bodyClassName="flex flex-col gap-4 px-5 py-4 max-[760px]:px-4"
     >
       {expanded ? (
         <>
@@ -901,34 +901,38 @@ export function BulkLinkImportCard({ active = true }: BulkLinkImportCardProps = 
       </div>
 
       <div className={TOGGLE_BAR_CLASS}>
-        <label className={TOGGLE_ITEM_CLASS}>
+        <label htmlFor="bulk-link-clean-tracking" className={TOGGLE_ITEM_CLASS}>
           <span className={AI_SETTINGS_SWITCH_WRAP_CLASS}>
             <SwitchControl
               id="bulk-link-clean-tracking"
+              nativeButton
+              render={<button type="button" />}
               checked={cleanTrackingParams}
               disabled={isBusy}
-              aria-label="清洗跟踪参数"
+              aria-labelledby="bulk-link-clean-tracking-label"
               className={AI_SETTINGS_SWITCH_CONTROL_CLASS}
               thumbClassName={AI_SETTINGS_SWITCH_THUMB_CLASS}
               onCheckedChange={(checked) => setCleanTrackingParams(Boolean(checked))}
             />
           </span>
-          <span>清洗跟踪参数</span>
+          <span id="bulk-link-clean-tracking-label">清洗跟踪参数</span>
         </label>
 
-        <label className={TOGGLE_ITEM_CLASS}>
+        <label htmlFor="bulk-link-skip-existing" className={TOGGLE_ITEM_CLASS}>
           <span className={AI_SETTINGS_SWITCH_WRAP_CLASS}>
             <SwitchControl
               id="bulk-link-skip-existing"
+              nativeButton
+              render={<button type="button" />}
               checked={skipExisting}
               disabled={isBusy}
-              aria-label="跳过已有书签"
+              aria-labelledby="bulk-link-skip-existing-label"
               className={AI_SETTINGS_SWITCH_CONTROL_CLASS}
               thumbClassName={AI_SETTINGS_SWITCH_THUMB_CLASS}
               onCheckedChange={(checked) => setSkipExisting(Boolean(checked))}
             />
           </span>
-          <span>跳过已有书签</span>
+          <span id="bulk-link-skip-existing-label">跳过已有书签</span>
         </label>
       </div>
 
@@ -939,6 +943,7 @@ export function BulkLinkImportCard({ active = true }: BulkLinkImportCardProps = 
           </label>
           <Select
             id="bulk-link-target-folder"
+            className="gap-2!"
             ariaLabel="目标文件夹"
             value={resolvedTargetFolderId}
             disabled={isBusy || folders.length === 0}
@@ -1009,7 +1014,7 @@ export function BulkLinkImportCard({ active = true }: BulkLinkImportCardProps = 
             </div>
 
             {extraction.items.length > 0 ? (
-              <div className="flex flex-none items-center gap-1.5">
+              <div className="flex flex-none items-center gap-2">
                 <Button
                   size="sm"
                   type="button"
@@ -1028,7 +1033,7 @@ export function BulkLinkImportCard({ active = true }: BulkLinkImportCardProps = 
                 >
                   取消全选
                 </Button>
-                <Badge tone="neutral" className="tabular-nums">
+                <Badge tone="neutral" className="py-0! tabular-nums">
                   {selectedItems.length} / {selectableItems.length}
                 </Badge>
               </div>
@@ -1036,7 +1041,7 @@ export function BulkLinkImportCard({ active = true }: BulkLinkImportCardProps = 
           </div>
 
           {extraction.items.length === 0 ? (
-            <p className="m-0 px-3.5 py-4 text-xs leading-relaxed text-ds-text-secondary">
+            <p className="m-0 px-4 py-4 text-xs leading-relaxed text-ds-text-secondary">
               未识别到可导入的 http / https 链接。
               {extraction.rejectedUnsafeCount > 0
                 ? `已自动拦截 ${extraction.rejectedUnsafeCount} 条不安全协议链接。`
@@ -1057,7 +1062,7 @@ export function BulkLinkImportCard({ active = true }: BulkLinkImportCardProps = 
                     className={`${PREVIEW_ROW_CLASS}${isSkippedExisting ? ' opacity-60' : ''}`}
                   >
                     <CheckboxControl
-                      className={`${OPTION_RESULT_CHECKBOX_CLASS} mt-1.5 shrink-0`}
+                      className={`${OPTION_RESULT_CHECKBOX_CLASS} mt-2 shrink-0`}
                       checked={isChecked}
                       disabled={isBusy || isSkippedExisting}
                       aria-label={`选择链接 ${editableTitle || item.url}`}
@@ -1067,7 +1072,7 @@ export function BulkLinkImportCard({ active = true }: BulkLinkImportCardProps = 
                     />
 
                     <div className="min-w-0 flex-1">
-                      <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+                      <div className="flex min-w-0 flex-wrap items-center gap-2">
                         <Input
                           size="sm"
                           value={editableTitle}
@@ -1079,11 +1084,12 @@ export function BulkLinkImportCard({ active = true }: BulkLinkImportCardProps = 
                           }
                         />
                         {item.existsInBookmarks ? (
-                          <Badge tone="warning">已存在</Badge>
+                          <Badge tone="warning" className="py-0!">已存在</Badge>
                         ) : null}
                         {item.trackingCleaned ? (
                           <Badge
                             tone="success"
+                            className="py-0!"
                             title={`已移除 ${item.removedParamsCount} 个跟踪参数`}
                           >
                             已净化参数
@@ -1091,7 +1097,7 @@ export function BulkLinkImportCard({ active = true }: BulkLinkImportCardProps = 
                         ) : null}
                       </div>
                       <span
-                        className="mt-0.5 block truncate px-1.5 font-mono text-xs text-ds-text-muted"
+                        className="mt-1 block truncate px-2 font-mono text-xs text-ds-text-muted"
                         title={item.url}
                       >
                         {item.url}
@@ -1102,7 +1108,7 @@ export function BulkLinkImportCard({ active = true }: BulkLinkImportCardProps = 
               })}
               </ul>
               {remainingPreviewCount > 0 ? (
-                <div className="flex items-center justify-center border-t border-ds-border-subtle px-3.5 py-2">
+                <div className="flex items-center justify-center border-t border-ds-border-subtle px-4 py-2">
                   <Button
                     size="sm"
                     type="button"

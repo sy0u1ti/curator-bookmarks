@@ -11,7 +11,7 @@ import { Checkbox } from '../../ui/base/Checkbox'
 import { Input } from '../../ui/base/Input'
 import { Popover } from '../../ui/base/Popover'
 import { SliderControl } from '../../ui/base/Slider'
-import { TabsList, TabsRoot, TabsTab } from '../../ui/base/Tabs'
+import { TabsIndicator, TabsList, TabsRoot, TabsTab } from '../../ui/base/Tabs'
 import { cx } from '../../ui/base/utils'
 import { Icon } from '../../ui/icons/Icon'
 import {
@@ -85,8 +85,11 @@ const TIMER_TICK_MS = 1000
 const COMPLETION_NOTICE_MS = 8000
 const SOUND_VOLUME_SAVE_DEBOUNCE_MS = 200
 
+const TIMER_CONTROL_CLASS =
+  'relative inline-flex h-5 w-5 shrink-0 cursor-pointer items-center justify-center rounded-full text-ds-text-secondary transition-colors duration-ds-fast hover:bg-ds-active hover:text-ds-text-primary focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--ds-accent)] disabled:pointer-events-none disabled:opacity-40 after:absolute after:-inset-y-0.5 after:w-6 pointer-coarse:after:-inset-y-1.5 pointer-coarse:after:w-8'
+
 const TAB_BUTTON_BASE_CLASS =
-  'inline-flex h-6 shrink-0 cursor-pointer items-center gap-1 rounded-ds-xs px-2 text-xs font-medium leading-none transition-colors duration-ds-fast ease-ds-standard focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--ds-accent)]'
+  'relative z-[1] inline-flex h-6 shrink-0 cursor-pointer items-center gap-1 whitespace-nowrap rounded-ds-xs bg-transparent px-2 text-ds-text-secondary hover:text-ds-text-primary aria-selected:text-ds-text-primary text-xs font-medium leading-none transition-colors duration-ds-fast ease-ds-standard focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--ds-accent)]'
 
 function isFocusTabKey(value: string | null | undefined): value is FocusTabKey {
   return value === 'todos' || value === 'habits'
@@ -1062,7 +1065,7 @@ export function NewtabFocusModule({
               onClick={handleSwitchPhase}
               title={running ? '暂停后可切换专注或休息模式' : '点击切换专注 / 休息'}
               aria-label={running ? `${phaseLabel} ${formattedTime}` : `当前${phaseLabel} ${formattedTime}，点击切换模式`}
-              className="inline-flex h-5 cursor-pointer items-center rounded-full px-1 text-xs font-medium tabular-nums leading-none text-ds-text-primary transition-colors duration-ds-fast hover:bg-ds-hover focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--ds-accent)] disabled:cursor-default disabled:opacity-45 disabled:hover:bg-transparent"
+              className="pointer-coarse:relative pointer-coarse:-left-2 inline-flex h-5 cursor-pointer items-center rounded-full px-1 text-xs font-medium tabular-nums leading-none text-ds-text-primary transition-colors duration-ds-fast hover:bg-ds-hover focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--ds-accent)] disabled:cursor-default disabled:opacity-45 disabled:hover:bg-transparent"
             >
               {`${phaseLabel} ${formattedTime}`}
             </Button>
@@ -1074,7 +1077,7 @@ export function NewtabFocusModule({
               onClick={handleToggleRunning}
               aria-label={running ? '暂停番茄钟' : '开始番茄钟'}
               title={running ? '暂停' : '开始'}
-              className="inline-flex h-5 w-5 shrink-0 cursor-pointer items-center justify-center rounded-full text-ds-text-secondary transition-colors duration-ds-fast hover:bg-ds-active hover:text-ds-text-primary focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--ds-accent)] disabled:pointer-events-none disabled:opacity-40"
+              className={cx(TIMER_CONTROL_CLASS, 'after:-right-0.5')}
             >
               <Icon name={running ? 'Pause' : 'Play'} size={12} aria-hidden="true" />
             </Button>
@@ -1086,7 +1089,7 @@ export function NewtabFocusModule({
               onClick={handleResetTimer}
               aria-label="重置番茄钟"
               title="重置"
-              className="inline-flex h-5 w-5 shrink-0 cursor-pointer items-center justify-center rounded-full text-ds-text-secondary transition-colors duration-ds-fast hover:bg-ds-active hover:text-ds-text-primary focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--ds-accent)] disabled:pointer-events-none disabled:opacity-40"
+              className={cx(TIMER_CONTROL_CLASS, 'after:left-0')}
             >
               <Icon name="RotateCcw" size={12} aria-hidden="true" />
             </Button>
@@ -1095,7 +1098,7 @@ export function NewtabFocusModule({
       </header>
 
       <div className="flex h-7 shrink-0 min-w-0 items-center justify-between gap-2">
-        <div className="flex min-w-0 items-center overflow-x-auto">
+        <div className="flex min-w-0 items-center overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
           <TabsRoot
             value={activeTab}
             onValueChange={(nextValue) => {
@@ -1107,18 +1110,13 @@ export function NewtabFocusModule({
           >
             <TabsList
               aria-label="专注与习惯视图"
-              className="inline-flex items-center gap-0.5 rounded-ds-sm border border-ds-border-subtle bg-ds-surface-1 p-0.5"
+              className="relative inline-flex w-max items-center gap-1 rounded-ds-sm bg-ds-surface-1"
             >
               <TabsTab
                 value="todos"
                 id="newtab-focus-tab-todos"
                 aria-controls="newtab-focus-panel"
-                className={cx(
-                  TAB_BUTTON_BASE_CLASS,
-                  activeTab === 'todos'
-                    ? 'bg-ds-surface-3 text-ds-text-primary'
-                    : 'text-ds-text-secondary hover:text-ds-text-primary'
-                )}
+                className={TAB_BUTTON_BASE_CLASS}
               >
                 <span>今日待办</span>
                 {totalCount > 0 ? (
@@ -1134,12 +1132,7 @@ export function NewtabFocusModule({
                 value="habits"
                 id="newtab-focus-tab-habits"
                 aria-controls="newtab-focus-panel"
-                className={cx(
-                  TAB_BUTTON_BASE_CLASS,
-                  activeTab === 'habits'
-                    ? 'bg-ds-surface-3 text-ds-text-primary'
-                    : 'text-ds-text-secondary hover:text-ds-text-primary'
-                )}
+                className={TAB_BUTTON_BASE_CLASS}
               >
                 <span>每日习惯</span>
                 {habits.hydrated && !habits.loadError && habits.todayProgress.totalCount > 0 ? (
@@ -1156,6 +1149,7 @@ export function NewtabFocusModule({
                   </span>
                 ) : null}
               </TabsTab>
+              <TabsIndicator className="curator-tab-indicator rounded-ds-xs bg-ds-surface-3" />
             </TabsList>
           </TabsRoot>
         </div>

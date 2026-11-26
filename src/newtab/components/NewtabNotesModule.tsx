@@ -7,7 +7,7 @@ import {
   type ChangeEvent
 } from 'react'
 import { Button } from '../../ui/base/Button'
-import { TabsList, TabsRoot, TabsTab } from '../../ui/base/Tabs'
+import { TabsIndicator, TabsList, TabsRoot, TabsTab } from '../../ui/base/Tabs'
 import { Textarea } from '../../ui/base/Textarea'
 import { cx } from '../../ui/base/utils'
 import { Icon } from '../../ui/icons/Icon'
@@ -52,7 +52,7 @@ const COPY_FEEDBACK_MS = 1800
 const UNDO_CLEAR_WINDOW_MS = 6000
 
 const TAB_BUTTON_BASE_CLASS =
-  'inline-flex h-6 shrink-0 cursor-pointer items-center gap-1 rounded-ds-xs px-2 text-xs font-medium leading-none transition-colors duration-ds-fast ease-ds-standard focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--ds-accent)]'
+  'relative z-[1] inline-flex h-6 shrink-0 cursor-pointer items-center gap-1 whitespace-nowrap rounded-ds-xs bg-transparent px-2 text-ds-text-secondary hover:text-ds-text-primary aria-selected:text-ds-text-primary text-xs font-medium leading-none transition-colors duration-ds-fast ease-ds-standard focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--ds-accent)]'
 
 function isNotesTabKey(value: string | null | undefined): value is NotesTabKey {
   return value === 'notes' || value === 'snippets'
@@ -638,7 +638,7 @@ export function NewtabNotesModule({
         </div>
       </header>
 
-      <div className="flex h-7 shrink-0 min-w-0 items-center overflow-x-auto">
+      <div className="flex h-7 shrink-0 min-w-0 items-center overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
         <TabsRoot
           value={activeTab}
           onValueChange={(nextValue) => {
@@ -650,18 +650,13 @@ export function NewtabNotesModule({
         >
           <TabsList
             aria-label="便签与片段视图"
-            className="inline-flex items-center gap-0.5 rounded-ds-sm border border-ds-border-subtle bg-ds-surface-1 p-0.5"
+            className="relative inline-flex w-max items-center gap-1 rounded-ds-sm bg-ds-surface-1"
           >
             <TabsTab
               value="notes"
               id="newtab-notes-tab-notes"
               aria-controls="newtab-notes-panel"
-              className={cx(
-                TAB_BUTTON_BASE_CLASS,
-                activeTab === 'notes'
-                  ? 'bg-ds-surface-3 text-ds-text-primary'
-                  : 'text-ds-text-secondary hover:text-ds-text-primary'
-              )}
+              className={TAB_BUTTON_BASE_CLASS}
             >
               随手记
             </TabsTab>
@@ -669,12 +664,7 @@ export function NewtabNotesModule({
               value="snippets"
               id="newtab-notes-tab-snippets"
               aria-controls="newtab-notes-panel"
-              className={cx(
-                TAB_BUTTON_BASE_CLASS,
-                activeTab === 'snippets'
-                  ? 'bg-ds-surface-3 text-ds-text-primary'
-                  : 'text-ds-text-secondary hover:text-ds-text-primary'
-              )}
+              className={TAB_BUTTON_BASE_CLASS}
             >
               <span>常用片段</span>
               {snippets.totalCount > 0 ? (
@@ -686,6 +676,7 @@ export function NewtabNotesModule({
                 </span>
               ) : null}
             </TabsTab>
+            <TabsIndicator className="curator-tab-indicator rounded-ds-xs bg-ds-surface-3" />
           </TabsList>
         </TabsRoot>
       </div>

@@ -86,31 +86,31 @@ const THEME_OPTIONS: ToggleGroupItem[] = [
   { value: 'dark', label: '深色' },
   { value: 'light', label: '浅色' },
   { value: 'system', label: '跟随系统' }
-]
+].map(({ value, label }) => ({ value, label, attributes: { id: 'startpage-theme-' + value, 'aria-label': label } }))
 
 const OPTION_GRID_CLASS =
   'grid grid-cols-2 gap-3 max-[760px]:grid-cols-1'
 
 const FIELD_LABEL_CLASS =
-  'mb-1.5 block text-xs font-medium leading-4 text-ds-text-secondary'
+  'mb-2 block text-xs font-medium leading-4 text-ds-text-secondary'
 
 const CONTROLS_ROW_CLASS =
-  'flex flex-wrap items-center justify-between gap-3 rounded-ds-sm border border-ds-border-subtle bg-ds-page/60 px-3.5 py-2.5'
+  'flex flex-wrap items-center justify-between gap-3'
 
 const SWITCH_GROUP_CLASS =
-  'flex flex-wrap items-center gap-x-5 gap-y-2.5'
+  'flex flex-wrap items-center gap-x-5 gap-y-2'
 
 const SWITCH_ITEM_CLASS =
-  'inline-flex cursor-pointer items-center gap-2.5 text-[13px] font-medium text-ds-text-primary select-none'
+  'inline-flex cursor-pointer items-center gap-2 text-[13px] font-medium text-ds-text-primary select-none'
 
 const SUMMARY_ROW_CLASS =
-  'flex flex-wrap items-center gap-x-2.5 gap-y-1.5 rounded-ds-sm border border-ds-border-subtle bg-ds-surface-1/75 px-3.5 py-2.5 text-xs text-ds-text-secondary tabular-nums'
+  'flex flex-wrap items-center gap-x-2 gap-y-2 text-xs text-ds-text-secondary tabular-nums'
 
 const TITLE_INPUT_CLASS =
   'bg-ds-page hover:border-ds-border-hover focus:border-ds-focus'
 
 const PREVIEW_MODAL_PANEL_CLASS =
-  `options-modal-panel pointer-events-auto z-10 flex h-[min(84vh,720px)] w-[min(94vw,980px)] flex-col overflow-hidden rounded-ds-dialog border border-ds-border bg-ds-surface-1 text-ds-text-primary shadow-none outline-none max-[640px]:rounded-ds-card ${OPTIONS_REDUCED_MOTION_SURFACE_CLASS}`
+  `options-modal-panel [&_[data-control-size=sm]]:px-3 pointer-events-auto z-10 flex h-[min(84vh,720px)] w-[min(94vw,980px)] flex-col overflow-hidden rounded-ds-dialog border border-ds-border bg-ds-surface-1 text-ds-text-primary shadow-none outline-none max-[640px]:rounded-ds-card ${OPTIONS_REDUCED_MOTION_SURFACE_CLASS}`
 
 function hasChromeBookmarksApi(): boolean {
   return typeof chrome !== 'undefined' && typeof chrome.bookmarks?.getTree === 'function'
@@ -614,14 +614,14 @@ export function StartpageExportCard({ active = true }: StartpageExportCardProps 
         id="settings-startpage-export"
         aria-labelledby="startpage-export-title"
         aria-busy={loading || undefined}
-        className={AI_SETTINGS_CARD_CLASS}
+        className={`${AI_SETTINGS_CARD_CLASS} [&_[data-control-size=sm]]:px-3`}
         title={
           <div className="flex min-w-0 flex-wrap items-center gap-2">
             <h2 id="startpage-export-title" className={AI_SETTINGS_TITLE_CLASS}>
               导出离线可视化导航页 HTML
             </h2>
             {expanded && !loading && !loadError && exportModel ? (
-              <Badge tone="neutral" className="tabular-nums">
+              <Badge tone="neutral" className="py-0! tabular-nums">
                 {summary.bookmarkCount} 条
               </Badge>
             ) : null}
@@ -708,7 +708,7 @@ export function StartpageExportCard({ active = true }: StartpageExportCardProps 
         headerClassName={expanded ? AI_SETTINGS_HEADER_CLASS : AI_SETTINGS_HEADER_BORDERLESS_CLASS}
         copyClassName={BACKUP_CARD_COPY_CLASS}
         iconName={false}
-        bodyClassName="flex flex-col gap-3.5 px-5 py-4 max-[760px]:px-4"
+        bodyClassName="flex flex-col gap-4 px-5 py-4 max-[760px]:px-4"
       >
         {expanded ? (
           <>
@@ -719,6 +719,7 @@ export function StartpageExportCard({ active = true }: StartpageExportCardProps 
           </label>
           <Select
             id="startpage-export-scope"
+            className="gap-2!"
             ariaLabel="导出范围"
             value={resolvedScopeFolderId}
             disabled={actionsDisabled}
@@ -749,50 +750,54 @@ export function StartpageExportCard({ active = true }: StartpageExportCardProps 
       </div>
 
       <div className={CONTROLS_ROW_CLASS}>
-        <div className="flex flex-wrap items-center gap-2.5">
-          <span className="text-xs font-medium text-ds-text-secondary">
+        <div className="flex flex-wrap items-center gap-2">
+          <label id="startpage-theme-label" htmlFor={`startpage-theme-${defaultTheme}`} className="text-xs font-medium text-ds-text-secondary">
             默认主题
-          </span>
+          </label>
           <ToggleGroup
-            aria-label="默认主题"
+            aria-labelledby="startpage-theme-label"
             value={defaultTheme}
             items={THEME_OPTIONS}
             disabled={actionsDisabled}
             className="w-fit"
-            itemClassName="h-7 px-2.5 py-0 text-xs font-medium data-[pressed]:bg-ds-accent-soft data-[pressed]:text-ds-accent-text"
+            itemClassName="h-7 px-2 py-0! text-xs font-medium data-[pressed]:bg-ds-accent-soft data-[pressed]:text-ds-accent-text"
             onValueChange={handleThemeChange}
           />
         </div>
 
         <div className={SWITCH_GROUP_CLASS}>
-          <label className={SWITCH_ITEM_CLASS}>
+          <label htmlFor="startpage-export-include-tags" className={SWITCH_ITEM_CLASS}>
             <span className={AI_SETTINGS_SWITCH_WRAP_CLASS}>
               <SwitchControl
                 id="startpage-export-include-tags"
+                nativeButton
+                render={<button type="button" />}
                 checked={includeTags}
                 disabled={actionsDisabled}
-                aria-label="包含标签"
+                aria-labelledby="startpage-export-include-tags-label"
                 className={AI_SETTINGS_SWITCH_CONTROL_CLASS}
                 thumbClassName={AI_SETTINGS_SWITCH_THUMB_CLASS}
                 onCheckedChange={(checked) => setIncludeTags(Boolean(checked))}
               />
             </span>
-            <span>包含标签</span>
+            <span id="startpage-export-include-tags-label">包含标签</span>
           </label>
 
-          <label className={SWITCH_ITEM_CLASS}>
+          <label htmlFor="startpage-export-include-notes" className={SWITCH_ITEM_CLASS}>
             <span className={AI_SETTINGS_SWITCH_WRAP_CLASS}>
               <SwitchControl
                 id="startpage-export-include-notes"
+                nativeButton
+                render={<button type="button" />}
                 checked={includeNotes}
                 disabled={actionsDisabled}
-                aria-label="包含笔记"
+                aria-labelledby="startpage-export-include-notes-label"
                 className={AI_SETTINGS_SWITCH_CONTROL_CLASS}
                 thumbClassName={AI_SETTINGS_SWITCH_THUMB_CLASS}
                 onCheckedChange={(checked) => setIncludeNotes(Boolean(checked))}
               />
             </span>
-            <span>包含笔记</span>
+            <span id="startpage-export-include-notes-label">包含笔记</span>
           </label>
         </div>
       </div>
@@ -883,10 +888,10 @@ export function StartpageExportCard({ active = true }: StartpageExportCardProps 
                       >
                         {activePreviewModel.payload.title}
                       </h2>
-                      <Badge tone="neutral" className="tabular-nums">
+                      <Badge tone="neutral" className="py-0! tabular-nums">
                         {activePreviewModel.summary.bookmarkCount} 条书签
                       </Badge>
-                      <Badge tone="neutral" className="tabular-nums">
+                      <Badge tone="neutral" className="py-0! tabular-nums">
                         {activePreviewModel.summary.folderCount} 个文件夹
                       </Badge>
                     </div>
@@ -918,7 +923,7 @@ export function StartpageExportCard({ active = true }: StartpageExportCardProps 
                       value={previewSearch}
                       placeholder="按标题、网址、域名、标签或笔记筛选…"
                       aria-label="筛选预览书签"
-                      className="bg-ds-page pr-8 text-xs"
+                      className="bg-ds-page pl-3! pr-8! text-xs"
                       onChange={(event) => {
                         setPreviewSearch(event.currentTarget.value)
                         setPreviewVisibleLimit(PREVIEW_PAGE_SIZE)
@@ -933,7 +938,7 @@ export function StartpageExportCard({ active = true }: StartpageExportCardProps 
                           setPreviewSearch('')
                           setPreviewVisibleLimit(PREVIEW_PAGE_SIZE)
                         }}
-                        className="absolute right-1.5 top-1/2 inline-flex h-5 w-5 -translate-y-1/2 cursor-pointer items-center justify-center rounded-ds-xs text-ds-text-muted hover:bg-ds-hover hover:text-ds-text-primary"
+                        className="absolute right-2 top-1/2 inline-flex h-5 w-5 -translate-y-1/2 cursor-pointer items-center justify-center rounded-ds-xs text-ds-text-muted hover:bg-ds-hover hover:text-ds-text-primary"
                       >
                         <Icon name="X" size={12} aria-hidden="true" />
                       </Button>
@@ -961,7 +966,7 @@ export function StartpageExportCard({ active = true }: StartpageExportCardProps 
                 {activePreviewModel.payload.folders.length > 0 ? (
                   <div
                     role="group"
-                    className="flex flex-wrap items-center gap-1.5"
+                    className="flex flex-wrap items-center gap-2"
                     aria-label="预览文件夹筛选"
                   >
                     <Button
@@ -974,8 +979,8 @@ export function StartpageExportCard({ active = true }: StartpageExportCardProps 
                       }}
                       className={
                         previewFolderId === ''
-                          ? 'inline-flex h-6 cursor-pointer items-center rounded-full border border-ds-accent-line bg-ds-accent-soft px-2.5 text-xs font-medium text-ds-accent-text'
-                          : 'inline-flex h-6 cursor-pointer items-center rounded-full border border-ds-border-subtle bg-ds-page px-2.5 text-xs text-ds-text-secondary hover:border-ds-border-hover hover:text-ds-text-primary'
+                          ? 'inline-flex h-6 cursor-pointer items-center rounded-full border border-ds-accent-line bg-ds-accent-soft px-2 text-xs font-medium text-ds-accent-text'
+                          : 'inline-flex h-6 cursor-pointer items-center rounded-full border border-ds-border-subtle bg-ds-page px-2 text-xs text-ds-text-secondary hover:border-ds-border-hover hover:text-ds-text-primary'
                       }
                     >
                       全部目录 ({activePreviewModel.summary.bookmarkCount})
@@ -998,8 +1003,8 @@ export function StartpageExportCard({ active = true }: StartpageExportCardProps 
                           }}
                           className={
                             selected
-                              ? 'inline-flex h-6 max-w-[200px] cursor-pointer items-center gap-1 truncate rounded-full border border-ds-accent-line bg-ds-accent-soft px-2.5 text-xs font-medium text-ds-accent-text'
-                              : 'inline-flex h-6 max-w-[200px] cursor-pointer items-center gap-1 truncate rounded-full border border-ds-border-subtle bg-ds-page px-2.5 text-xs text-ds-text-secondary hover:border-ds-border-hover hover:text-ds-text-primary'
+                              ? 'inline-flex h-6 max-w-[200px] cursor-pointer items-center gap-1 truncate rounded-full border border-ds-accent-line bg-ds-accent-soft px-2 text-xs font-medium text-ds-accent-text'
+                              : 'inline-flex h-6 max-w-[200px] cursor-pointer items-center gap-1 truncate rounded-full border border-ds-border-subtle bg-ds-page px-2 text-xs text-ds-text-secondary hover:border-ds-border-hover hover:text-ds-text-primary'
                           }
                         >
                           <span className="truncate">{folder.title}</span>
@@ -1015,7 +1020,7 @@ export function StartpageExportCard({ active = true }: StartpageExportCardProps 
                         unstyled
                         aria-expanded={showAllPreviewFolders}
                         onClick={() => setShowAllPreviewFolders((previous) => !previous)}
-                        className="inline-flex h-6 cursor-pointer items-center rounded-full border border-ds-border-subtle bg-ds-surface-2 px-2.5 text-xs font-medium text-ds-text-secondary hover:border-ds-border-hover hover:text-ds-text-primary"
+                        className="inline-flex h-6 cursor-pointer items-center rounded-full border border-ds-border-subtle bg-ds-surface-2 px-2 text-xs font-medium text-ds-text-secondary hover:border-ds-border-hover hover:text-ds-text-primary"
                       >
                         {showAllPreviewFolders
                           ? '收起目录'
@@ -1029,7 +1034,7 @@ export function StartpageExportCard({ active = true }: StartpageExportCardProps 
                 activePreviewModel.payload.tags.length > 0 ? (
                   <div
                     role="group"
-                    className="flex flex-wrap items-center gap-1.5"
+                    className="flex flex-wrap items-center gap-2"
                     aria-label="预览标签筛选"
                   >
                     {(showAllPreviewTags
@@ -1050,8 +1055,8 @@ export function StartpageExportCard({ active = true }: StartpageExportCardProps 
                             }}
                             className={
                               selected
-                                ? 'inline-flex h-6 cursor-pointer items-center gap-1 rounded-full border border-ds-accent-line bg-ds-accent-soft px-2.5 text-xs font-medium text-ds-accent-text'
-                                : 'inline-flex h-6 cursor-pointer items-center gap-1 rounded-full border border-ds-border-subtle bg-ds-surface-2 px-2.5 text-xs text-ds-text-secondary hover:border-ds-border-hover hover:text-ds-text-primary'
+                                ? 'inline-flex h-6 cursor-pointer items-center gap-1 rounded-full border border-ds-accent-line bg-ds-accent-soft px-2 text-xs font-medium text-ds-accent-text'
+                                : 'inline-flex h-6 cursor-pointer items-center gap-1 rounded-full border border-ds-border-subtle bg-ds-surface-2 px-2 text-xs text-ds-text-secondary hover:border-ds-border-hover hover:text-ds-text-primary'
                             }
                           >
                             <span>#{facet.tag}</span>
@@ -1065,7 +1070,7 @@ export function StartpageExportCard({ active = true }: StartpageExportCardProps 
                         unstyled
                         aria-expanded={showAllPreviewTags}
                         onClick={() => setShowAllPreviewTags((previous) => !previous)}
-                        className="inline-flex h-6 cursor-pointer items-center rounded-full border border-ds-border-subtle bg-ds-page px-2.5 text-xs font-medium text-ds-text-secondary hover:border-ds-border-hover hover:text-ds-text-primary"
+                        className="inline-flex h-6 cursor-pointer items-center rounded-full border border-ds-border-subtle bg-ds-page px-2 text-xs font-medium text-ds-text-secondary hover:border-ds-border-hover hover:text-ds-text-primary"
                       >
                         {showAllPreviewTags
                           ? '收起标签'
@@ -1076,7 +1081,7 @@ export function StartpageExportCard({ active = true }: StartpageExportCardProps 
                 ) : null}
 
                 {filteredPreviewBookmarks.length === 0 ? (
-                  <div className="flex min-h-[160px] flex-col items-center justify-center rounded-ds-md border border-ds-border-subtle bg-ds-page/60 px-4 py-8 text-center">
+                  <div className="flex min-h-[160px] flex-col items-center justify-center px-4 py-8 text-center">
                     <p className="m-0 text-sm font-medium text-ds-text-primary">
                       {activePreviewModel.summary.bookmarkCount === 0
                         ? '当前范围暂无可导出的书签'
@@ -1088,18 +1093,18 @@ export function StartpageExportCard({ active = true }: StartpageExportCardProps 
                   </div>
                 ) : (
                   <>
-                    <div className="grid grid-cols-2 gap-2.5 max-[720px]:grid-cols-1">
+                    <div className="grid grid-cols-2 gap-2 max-[720px]:grid-cols-1">
                       {filteredPreviewBookmarks
                         .slice(0, previewVisibleLimit)
                         .map((bookmark) => (
                           <article
                             key={bookmark.id}
-                            className="flex min-w-0 flex-col gap-1.5 rounded-ds-md border border-ds-border-subtle bg-ds-page/80 p-3 transition-colors hover:border-ds-border-hover"
+                            className="flex min-w-0 flex-col gap-2 py-2"
                           >
-                            <div className="flex min-w-0 items-start gap-2.5">
+                            <div className="flex min-w-0 items-start gap-2">
                               <span
                                 aria-hidden="true"
-                                className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-ds-sm border border-ds-border-subtle bg-ds-surface-2 text-xs font-semibold text-ds-text-primary"
+                                className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-ds-sm bg-ds-surface-2 text-xs font-semibold text-ds-text-primary"
                               >
                                 {bookmark.monogram || '#'}
                               </span>
@@ -1113,7 +1118,7 @@ export function StartpageExportCard({ active = true }: StartpageExportCardProps 
                                 >
                                   {bookmark.title}
                                 </a>
-                                <span className="mt-0.5 block truncate text-xs text-ds-text-muted">
+                                <span className="mt-1 block truncate text-xs text-ds-text-muted">
                                   {bookmark.host} · {bookmark.folderPath}
                                 </span>
                               </div>
@@ -1125,7 +1130,7 @@ export function StartpageExportCard({ active = true }: StartpageExportCardProps 
                                 {bookmark.tags.slice(0, 6).map((tagLabel) => (
                                   <span
                                     key={tagLabel}
-                                    className="inline-flex items-center rounded-ds-xs bg-ds-surface-2 px-1.5 py-0.5 text-xs text-ds-text-secondary"
+                                    className="inline-flex items-center rounded-ds-xs bg-ds-surface-2 px-2 py-1 text-xs text-ds-text-secondary"
                                   >
                                     #{tagLabel}
                                   </span>
@@ -1158,12 +1163,12 @@ export function StartpageExportCard({ active = true }: StartpageExportCardProps 
                 )}
               </DialogBody>
 
-              <DialogFooter className="flex items-center justify-between gap-3 border-t border-ds-border-subtle px-5 py-3">
+              <DialogFooter className="flex flex-wrap items-center justify-between gap-3 border-t border-ds-border-subtle px-5 py-3">
                 <span className="text-xs tabular-nums text-ds-text-secondary">
                   当前显示 {Math.min(filteredPreviewBookmarks.length, previewVisibleLimit)} /{' '}
                   {filteredPreviewBookmarks.length} 条匹配书签
                 </span>
-                <div className="flex items-center gap-2">
+                <div className="ml-auto flex shrink-0 items-center gap-2 whitespace-nowrap">
                   <Button
                     type="button"
                     size="sm"
