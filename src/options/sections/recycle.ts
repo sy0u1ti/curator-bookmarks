@@ -220,7 +220,43 @@ export async function clearSelectedRecycleEntries(callbacks) {
   await clearRecycleEntriesByIds([...managerState.selectedRecycleIds], callbacks)
 }
 
-async function restoreRecycleEntriesByIds(recycleIds, callbacks, { fromUndo = false } = {}) {
+export interface RestoredRecycleEntryInfo {
+  recycleId: string
+  oldBookmarkId: string
+  newBookmarkId: string
+  title: string
+  url: string
+}
+
+export interface DeleteBookmarksBeforeDeleteHookResult {
+  notice?: string
+  onRollback?: () => Promise<void>
+  onPartialCommit?: (removedIds: string[]) => Promise<string | void>
+  onAfterUndoRestore?: (restoredEntries: RestoredRecycleEntryInfo[]) => Promise<void>
+}
+
+export interface DeleteBookmarksToRecycleOptions {
+  notice?: string
+  beforeDelete?: () => Promise<DeleteBookmarksBeforeDeleteHookResult | void>
+}
+
+export interface DeleteBookmarksToRecycleResult {
+  aborted: boolean
+  removedIds: string[]
+  skippedIds: string[]
+}
+
+async function restoreRecycleEntriesByIds(
+  recycleIds,
+  callbacks,
+  {
+    fromUndo = false,
+    onAfterRestore
+  }: {
+    fromUndo?: boolean
+    onAfterRestore?: (restoredEntries: RestoredRecycleEntryInfo[]) => Promise<void>
+  } = {}
+) {
   const targetSet = new Set(recycleIds.flatMap(id => { const mappedResult = String(id); return mappedResult ? [mappedResult] : [] }))
   if (isInteractionLocked()) {
     if (fromUndo) {
@@ -254,6 +290,7 @@ async function restoreRecycleEntriesByIds(recycleIds, callbacks, { fromUndo = fa
   let restoreError: unknown = null
   const reconciliationWarnings: string[] = []
   const committedRecycleIds = new Set<string>()
+  const restoredEntries: RestoredRecycleEntryInfo[] = []
 
   try {
     const currentTree = await getBookmarkTree()
@@ -272,7 +309,7 @@ async function restoreRecycleEntriesByIds(recycleIds, callbacks, { fromUndo = fa
       const fallbackParentId = resolveRecoveryFolder(String(entry.parentId || ''), String(entry.path || ''), currentFolders) || BOOKMARKS_BAR_ID
       const childCount = folderChildCountById.get(fallbackParentId) ?? 0
 
-      await restoreBookmarkFromRecycleEntry(
+      const createdBookmark = await restoreBookmarkFromRecycleEntry(
         String(entry.recycleId),
         () => createBookmark({
           parentId: fallbackParentId,
@@ -283,6 +320,13 @@ async function restoreRecycleEntriesByIds(recycleIds, callbacks, { fromUndo = fa
       )
       folderChildCountById.set(fallbackParentId, childCount + 1)
       committedRecycleIds.add(String(entry.recycleId))
+      restoredEntries.push({
+        recycleId: String(entry.recycleId),
+        oldBookmarkId: String(entry.bookmarkId || ''),
+        newBookmarkId: String(createdBookmark?.id || ''),
+        title: String(createdBookmark?.title || entry.title || ''),
+        url: String(createdBookmark?.url || entry.url || '')
+      })
       committedRestoredCount += 1
     })
   } catch (error) {
@@ -295,6 +339,15 @@ async function restoreRecycleEntriesByIds(recycleIds, callbacks, { fromUndo = fa
       committedRecycleIds.forEach((recycleId) => {
         managerState.selectedRecycleIds.delete(recycleId)
       })
+    }
+
+    if (restoredEntries.length && onAfterRestore) {
+      try {
+        await onAfterRestore(restoredEntries)
+      } catch (error) {
+        console.warn('[Curator] 重复书签元数据撤销还原失败', error)
+        reconciliationWarnings.push(error instanceof Error ? `保留项元数据还原失败：${error.message}` : '保留项元数据还原失败')
+      }
     }
 
     try {
@@ -412,7 +465,12 @@ export async function clearRecycleBin(callbacks) {
   }
 }
 
-export async function deleteBookmarksToRecycle(bookmarkCandidates: unknown[], source: string, callbacks: any, { notice = '' }: { notice?: string } = {}) {
+export async function deleteBookmarksToRecycle(
+  bookmarkCandidates: unknown[],
+  source: string,
+  callbacks: any,
+  { notice = '', beforeDelete }: DeleteBookmarksToRecycleOptions = {}
+): Promise<DeleteBookmarksToRecycleResult> {
   const candidateMap = new Map<string, { id: string; expectedUrl: string }>()
   for (const candidate of Array.isArray(bookmarkCandidates) ? bookmarkCandidates : []) {
     const candidateRecord = candidate && typeof candidate === 'object'
@@ -426,24 +484,36 @@ export async function deleteBookmarksToRecycle(bookmarkCandidates: unknown[], so
   }
   const uniqueCandidates = [...candidateMap.values()]
   if (!uniqueCandidates.length || isInteractionLocked()) {
-    return
+    return { aborted: false, removedIds: [], skippedIds: [] }
   }
 
   const releaseMutationLock = await callbacks.claimAvailabilityMutationLock?.()
   if (!releaseMutationLock) {
-    return
+    return { aborted: false, removedIds: [], skippedIds: [] }
   }
   availabilityState.deleting = true
   availabilityState.lastError = ''
   callbacks.renderAvailabilitySection()
 
-  const removedIds = []
-  const skippedIds = []
-  const recycleEntries = []
-  let removalError = null
-  const reconciliationWarnings = []
+  const removedIds: string[] = []
+  const skippedIds: string[] = []
+  const recycleEntries: RecycleEntry[] = []
+  let beforeDeleteResult: DeleteBookmarksBeforeDeleteHookResult | null = null
+  let beforeDeleteError: unknown = null
+  let removalError: unknown = null
+  let effectiveNotice = notice
+  const reconciliationWarnings: string[] = []
 
   try {
+    if (beforeDelete) {
+      try {
+        beforeDeleteResult = (await beforeDelete()) || null
+        if (beforeDeleteResult?.notice) effectiveNotice = [notice, beforeDeleteResult.notice].filter(Boolean).join(' ')
+      } catch (error) {
+        beforeDeleteError = error
+        throw error
+      }
+    }
     await createAutoBackupBeforeDangerousOperation({
       kind: inferDeleteBackupKind(source),
       source: 'options',
@@ -476,9 +546,26 @@ export async function deleteBookmarksToRecycle(bookmarkCandidates: unknown[], so
       recycleEntries.push(recycleEntry)
     })
   } catch (error) {
-    removalError = error
+    if (!beforeDeleteError) removalError = error
   } finally {
+    if (!beforeDeleteError && !removedIds.length && beforeDeleteResult?.onRollback) {
+      try {
+        await beforeDeleteResult.onRollback()
+      } catch (rollbackError) {
+        console.warn('[Curator] 删除前预处理回滚失败', rollbackError)
+        reconciliationWarnings.push(rollbackError instanceof Error ? `元数据回滚失败：${rollbackError.message}` : '元数据回滚失败')
+      }
+    }
     if (removedIds.length) {
+      if (beforeDeleteResult?.onPartialCommit) {
+        try {
+          const updatedNotice = await beforeDeleteResult.onPartialCommit(removedIds)
+          if (typeof updatedNotice === 'string') effectiveNotice = [notice, updatedNotice].filter(Boolean).join(' ')
+        } catch (partialError) {
+          console.warn('[Curator] 未删除分组元数据回滚失败', partialError)
+          reconciliationWarnings.push(partialError instanceof Error ? `未删除分组元数据回滚失败：${partialError.message}` : '未删除分组元数据回滚失败')
+        }
+      }
       managerState.recycleBin = mergeRecycleEntries(
         recycleEntries as RecycleEntry[],
         managerState.recycleBin as RecycleEntry[]
@@ -508,7 +595,9 @@ export async function deleteBookmarksToRecycle(bookmarkCandidates: unknown[], so
     }
 
     try {
-      if (removalError) {
+      if (beforeDeleteError) {
+        availabilityState.lastError = beforeDeleteError instanceof Error ? beforeDeleteError.message : '删除前预处理失败，已中止删除。'
+      } else if (removalError) {
         availabilityState.lastError =
           removalError instanceof Error
             ? `删除过程中断，已删除 ${removedIds.length} 条：${removalError.message}`
@@ -518,8 +607,8 @@ export async function deleteBookmarksToRecycle(bookmarkCandidates: unknown[], so
         const recycleIds = recycleEntries.map((entry) => String(entry.recycleId))
         showOptionsUndoToast({
           title: `已删除 ${removedIds.length} 条书签`,
-          detail: [notice, skippedIds.length ? `${skippedIds.length} 条已变化或不存在，未删除。` : ''].filter(Boolean).join(''),
-          onUndo: () => restoreRecycleEntriesByIds(recycleIds, callbacks, { fromUndo: true })
+          detail: [effectiveNotice, skippedIds.length ? `${skippedIds.length} 条已变化或不存在，未删除。` : ''].filter(Boolean).join(' '),
+          onUndo: () => restoreRecycleEntriesByIds(recycleIds, callbacks, { fromUndo: true, onAfterRestore: beforeDeleteResult?.onAfterUndoRestore })
         })
       } else if (skippedIds.length) {
         availabilityState.lastError = `${skippedIds.length} 条书签因 URL 已变化或已不存在而跳过，未执行删除。`
@@ -534,6 +623,8 @@ export async function deleteBookmarksToRecycle(bookmarkCandidates: unknown[], so
       callbacks.renderAvailabilitySection()
     }
   }
+
+  return { aborted: Boolean(beforeDeleteError), removedIds, skippedIds }
 }
 
 export async function refreshRecycleBinState(): Promise<void> {

@@ -153,13 +153,13 @@ function DuplicateDockedSelection({
             className={unsafe ? DOCKED_WARNING_CLASS : DOCKED_TEXT_CLASS}
             reserve={[
               `${selectionStats.unsafeGroupCount || 1} 组已全选，每组至少保留 1 条。`,
-              `保留 ${selectionStats.keepCount} 条，涉及 ${selectionStats.groupCount} 组。`
+              `保留 ${selectionStats.keepCount} 条，涉及 ${selectionStats.groupCount} 组，标签、笔记与快照将合并至保留项。`
             ]}
             tone={unsafe ? 'error' : 'neutral'}
           >
             {unsafe
               ? `${selectionStats.unsafeGroupCount} 组已全选，每组至少保留 1 条。`
-              : `保留 ${selectionStats.keepCount} 条，涉及 ${selectionStats.groupCount} 组。`}
+              : `保留 ${selectionStats.keepCount} 条，涉及 ${selectionStats.groupCount} 组，标签、笔记与快照将合并至保留项。`}
           </StatusMessage>
         </div>
         <div className={DOCKED_ACTIONS_CLASS}>

@@ -406,6 +406,20 @@ export async function readContentSnapshotFullText(snapshotId: string): Promise<s
   return contentFullTextOperations.get(normalizedId)
 }
 
+export async function writeContentSnapshotFullTexts(records: ContentFullTextRecord[]): Promise<void> {
+  if (!records.length) {
+    return
+  }
+  await contentFullTextOperations.putMany(records)
+}
+
+export async function deleteContentSnapshotFullTexts(snapshotIds: string[]): Promise<void> {
+  if (!snapshotIds.length) {
+    return
+  }
+  await contentFullTextOperations.deleteMany(snapshotIds)
+}
+
 export async function getContentFullText(snapshotId: string): Promise<string> {
   if (!snapshotId) {
     return ''

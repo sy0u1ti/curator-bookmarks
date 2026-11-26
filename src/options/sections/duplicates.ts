@@ -1,5 +1,11 @@
 import { displayUrl } from '../../shared/text.js'
 import { getEffectiveBookmarkTags } from '../../shared/bookmark-tags.js'
+import {
+  formatDuplicateMetadataMergeNotice,
+  mergeDuplicateBookmarksMetadata,
+  rollbackDuplicateMetadataMerge,
+  type DuplicateMetadataMergeGroup
+} from '../../shared/duplicate-metadata-merge.js'
 import { availabilityState, aiNamingState, contentSnapshotState, managerState } from '../shared-options/state.js'
 import {
   isInteractionLocked,
@@ -349,13 +355,82 @@ export async function deleteSelectedDuplicates(callbacks) {
     return
   }
 
-  const deleteCandidates = getSelectedDuplicateCandidates()
+  const { candidates: deleteCandidates, mergeGroups } = collectSelectedDuplicateDeletionPlan()
   if (!deleteCandidates.length) {
     return
   }
 
-  await deleteBookmarksToRecycle(deleteCandidates, '重复书签清理', callbacks.recycleCallbacks)
-  clearDuplicateSelection(callbacks)
+  const deleteResult = await deleteBookmarksToRecycle(
+    deleteCandidates,
+    '重复书签清理',
+    callbacks.recycleCallbacks,
+    {
+      beforeDelete: async () => {
+        let mergeResult
+        try {
+          mergeResult = await mergeDuplicateBookmarksMetadata(mergeGroups)
+        } catch (error) {
+          console.warn('[Curator] 重复书签元数据合并失败', error)
+          const detail = error instanceof Error ? error.message : '存储写入失败'
+          throw new Error(`重复书签元数据合并失败，已中止删除：${detail}`)
+        }
+        aiNamingState.tagIndex = mergeResult.tagIndex
+        contentSnapshotState.index = mergeResult.snapshotIndex
+        let activeRollback = mergeResult.rollback
+        const committedDeletedSourceIdsByKeepId = new Map<string, string[]>()
+
+        return {
+          notice: formatDuplicateMetadataMergeNotice(mergeResult.summary),
+          onRollback: async () => {
+            if (!activeRollback.groups.length) return
+            const rolledBack = await rollbackDuplicateMetadataMerge(activeRollback)
+            aiNamingState.tagIndex = rolledBack.tagIndex
+            contentSnapshotState.index = rolledBack.snapshotIndex
+          },
+          onPartialCommit: async (removedIds) => {
+            const removedSet = new Set(removedIds)
+            const untouchedKeepIds: string[] = []
+            for (const group of activeRollback.groups) {
+              const deletedSourceIds = group.sourceIds.filter((sourceId) => removedSet.has(sourceId))
+              if (deletedSourceIds.length) committedDeletedSourceIdsByKeepId.set(group.keepId, deletedSourceIds)
+              else untouchedKeepIds.push(group.keepId)
+            }
+            if (!untouchedKeepIds.length) return undefined
+            const rolledBack = await rollbackDuplicateMetadataMerge(activeRollback, { keepIds: untouchedKeepIds })
+            aiNamingState.tagIndex = rolledBack.tagIndex
+            contentSnapshotState.index = rolledBack.snapshotIndex
+            const untouchedSet = new Set(untouchedKeepIds)
+            activeRollback = { groups: activeRollback.groups.filter((group) => !untouchedSet.has(group.keepId)) }
+            return activeRollback.groups.length ? formatDuplicateMetadataMergeNotice(mergeResult.summary) : ''
+          },
+          onAfterUndoRestore: async (restoredEntries) => {
+            if (!activeRollback.groups.length) return
+            const restoredOldIds = new Set(restoredEntries.map((entry) => String(entry.oldBookmarkId || '').trim()).filter(Boolean))
+            const keepIdsToRestore = activeRollback.groups
+              .filter((group) => {
+                const deletedSourceIds = committedDeletedSourceIdsByKeepId.get(group.keepId) || group.sourceIds
+                return deletedSourceIds.length > 0 && deletedSourceIds.every((sourceId) => restoredOldIds.has(sourceId))
+              })
+              .map((group) => group.keepId)
+            const rolledBack = await rollbackDuplicateMetadataMerge(activeRollback, {
+              keepIds: keepIdsToRestore,
+              restoredSources: restoredEntries.map((entry) => ({
+                oldBookmarkId: entry.oldBookmarkId,
+                newBookmarkId: entry.newBookmarkId,
+                title: entry.title,
+                url: entry.url
+              }))
+            })
+            aiNamingState.tagIndex = rolledBack.tagIndex
+            contentSnapshotState.index = rolledBack.snapshotIndex
+          }
+        }
+      }
+    }
+  )
+  if (deleteResult.removedIds.length) {
+    clearDuplicateSelection(callbacks)
+  }
 }
 
 function getDuplicateSummary() {
@@ -549,25 +624,42 @@ function setDuplicateStrategyStatus(result, strategyLabel) {
     `${strategyLabel}：已选 ${result.deleteCount} 条待删除，保留 ${result.keepCount} 条。`
 }
 
-function getSelectedDuplicateCandidates() {
+function collectSelectedDuplicateDeletionPlan(): {
+  candidates: Array<{ id: string; expectedUrl: string }>
+  mergeGroups: DuplicateMetadataMergeGroup[]
+} {
   const candidates: Array<{ id: string; expectedUrl: string }> = []
-  const seen = new Set()
+  const mergeGroups: DuplicateMetadataMergeGroup[] = []
+  const seen = new Set<string>()
 
   for (const group of managerState.duplicateGroups) {
+    const recommendedKeepId = String(group.recommendedKeepId || '').trim()
+    let preferredKeep: { id: string; url: string; title: string; path: string } | null = null
+    let fallbackKeep: { id: string; url: string; title: string; path: string } | null = null
+    const groupSources: Array<{ id: string; url: string; title: string; path: string }> = []
+
     for (const item of group.items) {
       const itemId = String(item.id)
-      if (!managerState.selectedDuplicateIds.has(itemId) || seen.has(itemId)) {
-        continue
+      if (managerState.selectedDuplicateIds.has(itemId)) {
+        if (seen.has(itemId) || !item.url) continue
+        seen.add(itemId)
+        const expectedUrl = String(item.url)
+        candidates.push({ id: itemId, expectedUrl })
+        groupSources.push({ id: itemId, url: expectedUrl, title: String(item.title || ''), path: String(item.path || '') })
+      } else {
+        const keepEntry = { id: itemId, url: String(item.url || ''), title: String(item.title || ''), path: String(item.path || '') }
+        if (!fallbackKeep) fallbackKeep = keepEntry
+        if (recommendedKeepId && itemId === recommendedKeepId) preferredKeep = keepEntry
       }
+    }
 
-      seen.add(itemId)
-      if (item.url) {
-        candidates.push({ id: itemId, expectedUrl: String(item.url) })
-      }
+    const keepTarget = preferredKeep || fallbackKeep
+    if (groupSources.length && keepTarget) {
+      mergeGroups.push({ keep: keepTarget, sources: groupSources })
     }
   }
 
-  return candidates
+  return { candidates, mergeGroups }
 }
 
 function normalizeDuplicateStrategy(strategy) {
