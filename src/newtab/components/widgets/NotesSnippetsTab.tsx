@@ -50,8 +50,14 @@ const NOTICE_DURATION_MS = 2800
 const COPIED_FEEDBACK_DURATION_MS = 1600
 const UNDO_DELETE_DURATION_MS = 8000
 
+const ROW_ACTION_BUTTON_BASE_CLASS =
+  'inline-flex h-6 w-6 shrink-0 cursor-pointer items-center justify-center rounded-ds-xs transition-[background-color,color,opacity] duration-ds-fast focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--ds-accent)]'
+
 const ROW_ACTION_BUTTON_CLASS =
-  'inline-flex h-6 w-6 shrink-0 cursor-pointer items-center justify-center rounded-ds-xs text-ds-text-muted transition-[background-color,color,opacity] duration-ds-fast hover:bg-ds-hover hover:text-ds-text-primary focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--ds-accent)]'
+  `${ROW_ACTION_BUTTON_BASE_CLASS} text-ds-text-muted hover:bg-ds-hover hover:text-ds-text-primary`
+
+const ROW_ACTION_COPIED_BUTTON_CLASS =
+  `${ROW_ACTION_BUTTON_BASE_CLASS} bg-ds-success-soft text-ds-success-text hover:bg-ds-success-soft hover:text-ds-success-text`
 
 function isImeComposing(event: ReactKeyboardEvent<HTMLElement>): boolean {
   return event.nativeEvent.isComposing || event.keyCode === 229
@@ -899,12 +905,16 @@ export function NotesSnippetsTab({
                     aria-label={`复制「${snippet.title}」`}
                     title="复制内容"
                     onClick={() => void handleCopySnippet(snippet)}
-                    className={cx(
-                      ROW_ACTION_BUTTON_CLASS,
-                      isCopied && 'text-ds-success-text hover:text-ds-success-text'
-                    )}
+                    className={isCopied ? ROW_ACTION_COPIED_BUTTON_CLASS : ROW_ACTION_BUTTON_CLASS}
                   >
-                    <Icon name={isCopied ? 'Check' : 'Copy'} size={12} aria-hidden="true" />
+                    <span className="t-icon-swap h-3 w-3 shrink-0" aria-hidden="true">
+                      <span className="t-icon" data-visible={!isCopied}>
+                        <Icon name="Copy" size={12} aria-hidden="true" />
+                      </span>
+                      <span className="t-icon" data-visible={isCopied}>
+                        <Icon name="Check" size={12} aria-hidden="true" />
+                      </span>
+                    </span>
                   </Button>
 
                   <Button

@@ -5067,7 +5067,7 @@ function insertBookmarkInPlace(bookmark: chrome.bookmarks.BookmarkTreeNode): boo
   state.bookmarks = getAllSectionBookmarks()
   state.bookmarkMap = new Map(state.bookmarks.map((item) => [String(item.id), item]))
   if (!state.allBookmarkMap.has(bookmarkId)) {
-    state.allBookmarks.push(bookmark)
+    state.allBookmarks = [...state.allBookmarks, bookmark]
     state.allBookmarkMap.set(bookmarkId, bookmark)
   }
   markSearchIndexDirty({ force: true })

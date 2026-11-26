@@ -1,15 +1,16 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent } from 'react'
 import { Button } from '../../ui/base/Button'
 import { NumberPop } from '../../ui/motion/NumberPop'
+import { useHorizontalRailOverflow } from '../../ui/motion/useHorizontalRailOverflow'
 import { getMotionAwareScrollBehavior } from '../../shared/motion'
 import type { SourceNavigationState } from '../newtab-bookmark-content-store'
 import { resolveSourceFilterRailNextIndex } from '../source-filter-rail'
 import { NewtabGlassSurface } from './NewtabGlassSurface'
 
-const SOURCE_RAIL_NAV_CLASS = 'source-navigation mb-3.5 block w-full max-w-full justify-self-start'
+const SOURCE_RAIL_NAV_CLASS = 'source-navigation mb-4 block w-0 min-w-full max-w-full justify-self-start'
 const SOURCE_RAIL_LIST_CLASS = [
-  'source-navigation-list relative flex h-8 min-h-8 w-full max-w-full flex-nowrap items-center gap-1.5',
-  'overflow-x-auto overflow-y-hidden py-0.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden'
+  'source-navigation-list curator-scroll-rail-fade relative flex h-8 min-h-8 w-full min-w-0 max-w-full flex-nowrap items-center gap-2',
+  'overflow-x-auto overflow-y-hidden py-0 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden'
 ].join(' ')
 const SOURCE_CHIP_BASE_CLASS = [
   'curator-motion-chip relative z-[1] inline-flex h-7 shrink-0 items-center justify-start gap-1.5 rounded-full',
@@ -53,6 +54,8 @@ export function NewtabSourceFilterRail({
     ? Math.max(0, state.items.findIndex((item) => item.id === state.activeFolderId) + 1)
     : 0
   const totalTabs = state.items.length + 1
+  const railContentKey = state.totalBookmarkCount + ':' + state.items.map((item) => item.id + ':' + item.title + ':' + item.bookmarkCount).join('|')
+  useHorizontalRailOverflow(listRef, railContentKey)
 
   const getTabButton = useCallback((index: number): HTMLButtonElement | null => {
     const list = listRef.current

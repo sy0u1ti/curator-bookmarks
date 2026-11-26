@@ -40,6 +40,7 @@ import { usePopupReadLaterOpen, usePopupReadLaterUnreadCount } from '../popup-re
 import { PopupOpenTabsTrigger } from './PopupOpenTabsPanel'
 import { PopupKeyboardHelpButton, PopupWorkspaceTools } from './PopupWorkspaceTools'
 import { useModifierHoldReveal } from '../../ui/motion/useModifierHoldReveal'
+import { useHorizontalRailOverflow } from '../../ui/motion/useHorizontalRailOverflow'
 import { isPopupSyncOpen } from '../popup-sync-state'
 import { resolveOptionsDocumentKeydownScope } from '../popup-keyboard-navigation'
 import { isPopupKeyboardHelpOpen, usePopupSearchInputAria } from '../popup-workspace-state'
@@ -58,7 +59,7 @@ function loadPopupSearchHelpPopoverModule() {
 const LazyPopupSearchHelpPopover = lazy(loadPopupSearchHelpPopoverModule)
 const searchHelpToggleClass = 'w-8 min-w-8 !p-0'
 const searchChipsRowClass = 'flex h-[26px] min-h-[26px] max-h-[26px] items-center gap-1.5 overflow-visible'
-const searchChipsScrollRailClass = 'flex h-[26px] min-w-0 flex-1 flex-nowrap items-center gap-1.5 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden @max-[420px]/popup:gap-1'
+const searchChipsScrollRailClass = 'curator-scroll-rail-fade flex h-[26px] min-w-0 flex-1 flex-nowrap items-center gap-1.5 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden @max-[420px]/popup:gap-1'
 
 const heroBaseClass =
   'hero relative z-[5] -mx-3.5 flex h-[37px] min-h-[37px] flex-[0_0_37px] items-center overflow-visible border-0 bg-transparent px-3.5 @max-[520px]/popup:-mx-2.5 @max-[520px]/popup:px-2.5'
@@ -265,6 +266,16 @@ function usePopupSearchInput(query: string, smartActive: boolean, disableInitial
   return searchInputRef
 }
 
+function PopupSearchChipsScrollRail({ contentKey }: { contentKey: string }) {
+  const railRef = useRef<HTMLDivElement | null>(null)
+  useHorizontalRailOverflow(railRef, contentKey)
+  return (
+    <div ref={railRef} className={searchChipsScrollRailClass}>
+      <PopupSearchChips />
+    </div>
+  )
+}
+
 export function PopupChromeHost({
   children,
   embedded,
@@ -278,6 +289,7 @@ export function PopupChromeHost({
   const state = usePopupChromeView()
   const quicklinkOpen = Boolean(usePopupQuicklinkView())
   const searchChips = usePopupSearchChips()
+  const searchChipsKey = searchChips.map((chip) => chip.kind + ':' + chip.label).join('|')
   const autocompleteSource = usePopupSearchAutocompleteSource()
   const inboxPendingCount = usePopupInboxPendingCount()
   const inboxOpen = usePopupInboxOpen()
@@ -571,9 +583,7 @@ export function PopupChromeHost({
                     </div>
                   </div>
                   <div className={showSearchMetaRow ? searchChipsRowClass : 'hidden'} hidden={!showSearchMetaRow} inert={quicklinkOpen || undefined} aria-hidden={quicklinkOpen || undefined}>
-                    <div className={searchChipsScrollRailClass}>
-                      <PopupSearchChips />
-                    </div>
+                    <PopupSearchChipsScrollRail contentKey={(showSearchMetaRow ? '1:' : '0:') + searchChipsKey} />
                     <div className="ml-auto flex shrink-0 items-center gap-1 empty:hidden">
                       <PopupReadLaterPill />
                       <PopupInboxPill />
@@ -658,9 +668,7 @@ export function PopupChromeHost({
                 </div>
 
                 <div className={showSearchMetaRow ? searchChipsRowClass : 'hidden'} hidden={!showSearchMetaRow} inert={quicklinkOpen || undefined} aria-hidden={quicklinkOpen || undefined}>
-                  <div className={searchChipsScrollRailClass}>
-                    <PopupSearchChips />
-                  </div>
+                  <PopupSearchChipsScrollRail contentKey={(showSearchMetaRow ? '1:' : '0:') + searchChipsKey} />
                   <div className="ml-auto flex shrink-0 items-center gap-1 empty:hidden">
                     <PopupReadLaterPill />
                     <PopupInboxPill />

@@ -191,11 +191,18 @@ export function ReadLaterRow({
           onClick={() => onPromoteBookmark(item)}
           className={cx(
             caps.isPromoted
-              ? 'inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-ds-xs bg-ds-success-soft text-ds-success-text'
+              ? 'inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-ds-xs bg-ds-success-soft text-ds-success-text transition-colors duration-ds-fast'
               : RAIL_ICON_BUTTON_CLASS
           )}
         >
-          <Icon name={caps.isPromoted ? 'Bookmark' : 'BookmarkPlus'} size={12} aria-hidden="true" />
+          <span className="t-icon-swap h-3 w-3 shrink-0" aria-hidden="true">
+            <span className="t-icon" data-visible={!caps.isPromoted}>
+              <Icon name="BookmarkPlus" size={12} aria-hidden="true" />
+            </span>
+            <span className="t-icon" data-visible={caps.isPromoted}>
+              <Icon name="Bookmark" size={12} aria-hidden="true" />
+            </span>
+          </span>
         </Button>
 
         <Button

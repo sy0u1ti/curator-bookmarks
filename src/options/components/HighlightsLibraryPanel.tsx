@@ -83,6 +83,12 @@ const SORT_OPTIONS: SelectOption[] = [
 
 const MODE_TOGGLE_GROUP_CLASS =
   'shrink-0 border-ds-border-subtle bg-ds-page/70 p-0.5'
+
+const COPY_ALL_BUTTON_CLASS =
+  'data-[copied=true]:!border-ds-success/35 data-[copied=true]:!bg-ds-success-soft data-[copied=true]:!text-ds-success-text data-[copied=true]:hover:!border-ds-success/35 data-[copied=true]:hover:!bg-ds-success-soft data-[copied=true]:hover:!text-ds-success-text'
+
+const COPY_INLINE_BUTTON_CLASS =
+  'data-[copied=true]:bg-ds-success-soft data-[copied=true]:text-ds-success-text data-[copied=true]:hover:bg-ds-success-soft data-[copied=true]:hover:text-ds-success-text'
 const MODE_TOGGLE_ITEM_CLASS =
   'h-7 rounded-ds-xs px-2.5 py-0 text-xs font-medium data-[pressed]:bg-ds-active data-[pressed]:text-ds-text-primary'
 
@@ -227,6 +233,7 @@ export function HighlightsLibraryPanel({ active = true }: HighlightsLibraryPanel
   const [draftNotes, setDraftNotes] = useState('')
   const [editingBaseNotes, setEditingBaseNotes] = useState('')
   const [hasExternalConflict, setHasExternalConflict] = useState(false)
+  const [copiedKey, setCopiedKey] = useState<string | null>(null)
 
   const mountedRef = useRef(true)
   const loadVersionRef = useRef(0)
@@ -235,6 +242,7 @@ export function HighlightsLibraryPanel({ active = true }: HighlightsLibraryPanel
   const needsRefreshRef = useRef(true)
   const hasLoadedOnceRef = useRef(false)
   const storageDebounceTimerRef = useRef<number | null>(null)
+  const copiedTimerRef = useRef<number | null>(null)
   const liveBookmarkIdsRef = useRef<Set<string>>(new Set())
   const searchInputRef = useRef<HTMLInputElement | null>(null)
   const listSectionRef = useRef<HTMLElement | null>(null)
@@ -349,6 +357,10 @@ export function HighlightsLibraryPanel({ active = true }: HighlightsLibraryPanel
       if (storageDebounceTimerRef.current !== null) {
         window.clearTimeout(storageDebounceTimerRef.current)
         storageDebounceTimerRef.current = null
+      }
+      if (copiedTimerRef.current !== null) {
+        window.clearTimeout(copiedTimerRef.current)
+        copiedTimerRef.current = null
       }
       unsubscribeBookmarks()
       storageOnChanged?.removeListener(handleStorageChange)
@@ -482,6 +494,19 @@ export function HighlightsLibraryPanel({ active = true }: HighlightsLibraryPanel
     updateFeedback('已载入该书签的最新笔记内容。', 'neutral')
   }
 
+  const markCopied = useCallback((key: string) => {
+    setCopiedKey(key)
+    if (copiedTimerRef.current !== null) {
+      window.clearTimeout(copiedTimerRef.current)
+    }
+    copiedTimerRef.current = window.setTimeout(() => {
+      copiedTimerRef.current = null
+      if (mountedRef.current) {
+        setCopiedKey((current) => (current === key ? null : current))
+      }
+    }, 1600)
+  }, [])
+
   const handleCopyAllMarkdown = async () => {
     if (filteredEntries.length === 0) {
       updateFeedback('当前筛选结果为空，暂无可复制的 Markdown。', 'warning')
@@ -490,6 +515,7 @@ export function HighlightsLibraryPanel({ active = true }: HighlightsLibraryPanel
     const markdown = exportHighlightsToMarkdown(filteredEntries)
     const copied = await copyTextToClipboard(markdown)
     if (copied.ok) {
+      markCopied('all')
       updateFeedback(`已复制 ${filteredEntries.length} 条书签笔记为 Markdown。`, 'success')
     } else {
       updateFeedback(
@@ -527,6 +553,7 @@ export function HighlightsLibraryPanel({ active = true }: HighlightsLibraryPanel
     const markdown = formatHighlightEntryToMarkdown(entry)
     const copied = await copyTextToClipboard(markdown)
     if (copied.ok) {
+      markCopied(`entry:${entry.bookmarkId}`)
       updateFeedback(`已复制「${entry.title}」的摘录与笔记。`, 'success')
     } else {
       updateFeedback(
@@ -536,9 +563,10 @@ export function HighlightsLibraryPanel({ active = true }: HighlightsLibraryPanel
     }
   }
 
-  const handleCopyClip = async (clip: BookmarkHighlightClip) => {
+  const handleCopyClip = async (bookmarkId: string, clip: BookmarkHighlightClip) => {
     const copied = await copyTextToClipboard(clip.quote)
     if (copied.ok) {
+      markCopied(`clip:${bookmarkId}:${clip.blockIndex}`)
       updateFeedback('已复制该条摘录内容。', 'success')
     } else {
       updateFeedback(
@@ -953,9 +981,18 @@ export function HighlightsLibraryPanel({ active = true }: HighlightsLibraryPanel
               type="button"
               variant="secondary"
               disabled={isBusy || filteredEntries.length === 0}
+              data-copied={copiedKey === 'all' ? 'true' : undefined}
+              className={COPY_ALL_BUTTON_CLASS}
               onClick={() => void handleCopyAllMarkdown()}
             >
-              <Icon name="Copy" size={13} aria-hidden="true" />
+              <span className="t-icon-swap h-4 w-4 shrink-0" aria-hidden="true">
+                <span className="t-icon" data-visible={copiedKey !== 'all'}>
+                  <Icon name="Copy" size={13} aria-hidden="true" />
+                </span>
+                <span className="t-icon" data-visible={copiedKey === 'all'}>
+                  <Icon name="Check" size={13} aria-hidden="true" />
+                </span>
+              </span>
               <span>复制 Markdown</span>
             </Button>
             <Button
@@ -1184,9 +1221,18 @@ export function HighlightsLibraryPanel({ active = true }: HighlightsLibraryPanel
                           type="button"
                           variant="ghost"
                           disabled={mutating}
+                          data-copied={copiedKey === `entry:${entry.bookmarkId}` ? 'true' : undefined}
+                          className={COPY_INLINE_BUTTON_CLASS}
                           onClick={() => void handleCopyEntry(entry)}
                         >
-                          <Icon name="Copy" size={12} aria-hidden="true" />
+                          <span className="t-icon-swap h-3 w-3 shrink-0" aria-hidden="true">
+                            <span className="t-icon" data-visible={copiedKey !== `entry:${entry.bookmarkId}`}>
+                              <Icon name="Copy" size={12} aria-hidden="true" />
+                            </span>
+                            <span className="t-icon" data-visible={copiedKey === `entry:${entry.bookmarkId}`}>
+                              <Icon name="Check" size={12} aria-hidden="true" />
+                            </span>
+                          </span>
                           <span>复制条目</span>
                         </Button>
                         <Button
@@ -1311,9 +1357,18 @@ export function HighlightsLibraryPanel({ active = true }: HighlightsLibraryPanel
                                       type="button"
                                       variant="ghost"
                                       disabled={mutating}
-                                      onClick={() => void handleCopyClip(clip)}
+                                      data-copied={copiedKey === `clip:${entry.bookmarkId}:${clip.blockIndex}` ? 'true' : undefined}
+                                      className={COPY_INLINE_BUTTON_CLASS}
+                                      onClick={() => void handleCopyClip(entry.bookmarkId, clip)}
                                     >
-                                      <Icon name="Copy" size={12} aria-hidden="true" />
+                                      <span className="t-icon-swap h-3 w-3 shrink-0" aria-hidden="true">
+                                        <span className="t-icon" data-visible={copiedKey !== `clip:${entry.bookmarkId}:${clip.blockIndex}`}>
+                                          <Icon name="Copy" size={12} aria-hidden="true" />
+                                        </span>
+                                        <span className="t-icon" data-visible={copiedKey === `clip:${entry.bookmarkId}:${clip.blockIndex}`}>
+                                          <Icon name="Check" size={12} aria-hidden="true" />
+                                        </span>
+                                      </span>
                                       <span>复制</span>
                                     </Button>
                                     <Button

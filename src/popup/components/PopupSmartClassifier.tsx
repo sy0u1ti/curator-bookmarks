@@ -514,7 +514,14 @@ function PopupCurrentPageReadLaterButton({
       className={queued ? readLaterButtonActiveClass : readLaterButtonIdleClass}
       unstyled
     >
-      <Icon name="Clock" size={14} aria-hidden="true" />
+      <span className="t-icon-swap h-4 w-4 shrink-0" aria-hidden="true">
+        <span className="t-icon" data-visible={!queued}>
+          <Icon name="Clock" size={14} aria-hidden="true" />
+        </span>
+        <span className="t-icon" data-visible={queued}>
+          <Icon name="Check" size={14} aria-hidden="true" />
+        </span>
+      </span>
       <span
         className="alt-shortcut-badge"
         data-alt-hint-key="L"
