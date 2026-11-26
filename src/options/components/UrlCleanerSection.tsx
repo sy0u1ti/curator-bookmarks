@@ -3,7 +3,12 @@ import { withSuppressedAutoBookmarkMutations } from '../../shared/auto-mutation-
 import { createAutoBackupBeforeDangerousOperation } from '../../shared/backup.js'
 import { getBookmarkTree, updateBookmark } from '../../shared/bookmarks-api.js'
 import { getLocalStorage, setLocalStorage } from '../../shared/storage.js'
-import { syncBookmarkTagRecordUrls } from '../../shared/tag-manager.js'
+import {
+  formatBookmarkUrlSyncWarning,
+  rollbackBookmarkUrlSync,
+  syncBookmarkUrlChanges,
+  type BookmarkUrlSyncRollback
+} from '../../shared/bookmark-url-sync.js'
 import { buildDuplicateKey } from '../../shared/text.js'
 import {
   AUTO_CLEAN_ON_CREATE_STORAGE_KEY,
@@ -216,6 +221,7 @@ export function UrlCleanerSection({ active = true }: { active?: boolean } = {}) 
   const [statusMessage, setStatusMessage] = useState('')
   const [statusTone, setStatusTone] = useState<StatusTone>('neutral')
   const [lastCleanedBatch, setLastCleanedBatch] = useState<CleanedUndoEntry[]>([])
+  const [lastCleanSyncRollback, setLastCleanSyncRollback] = useState<BookmarkUrlSyncRollback | null>(null)
   const [autoCleanOnCreate, setAutoCleanOnCreate] = useState(false)
   const [autoCleanReady, setAutoCleanReady] = useState(false)
   const [autoCleanSaving, setAutoCleanSaving] = useState(false)
@@ -402,7 +408,8 @@ export function UrlCleanerSection({ active = true }: { active?: boolean } = {}) 
           setAutoCleanReady(true)
         }
       })
-      .catch(() => {
+      .catch((error) => {
+        console.warn('[Curator] 读取自动净化开关状态失败', error)
         if (!cancelled) {
           setAutoCleanReady(true)
         }
@@ -629,7 +636,8 @@ export function UrlCleanerSection({ active = true }: { active?: boolean } = {}) 
                     cleanedUrl: candidate.cleanedUrl
                   })
                   removedParamCount += candidate.removedParams.length
-                } catch {
+                } catch (updateError) {
+                  console.warn('[Curator] 批量净化单条书签链接失败', updateError)
                   failedCount += 1
                 }
               }
@@ -647,13 +655,24 @@ export function UrlCleanerSection({ active = true }: { active?: boolean } = {}) 
         )
       }
 
+      let auxSyncWarning = ''
+      let nextSyncRollback: BookmarkUrlSyncRollback | null = null
       if (cleanedEntries.length > 0) {
-        await syncBookmarkTagRecordUrls(
-          cleanedEntries.map((entry) => ({
-            bookmarkId: entry.bookmarkId,
-            url: entry.cleanedUrl
-          }))
-        ).catch(() => {})
+        try {
+          const syncResult = await syncBookmarkUrlChanges(
+            cleanedEntries.map((entry) => ({
+              bookmarkId: entry.bookmarkId,
+              previousUrl: entry.originalUrl,
+              nextUrl: entry.cleanedUrl,
+              title: entry.title
+            })),
+            { mode: 'preserve-snapshot' }
+          )
+          nextSyncRollback = syncResult.rollback
+        } catch (syncError) {
+          console.warn('[Curator] 批量净化链接后同步关联存储失败', syncError)
+          auxSyncWarning = formatBookmarkUrlSyncWarning(syncError, '标签/快照/提醒/稍后阅读同步失败')
+        }
       }
 
       if (!mountedRef.current) {
@@ -662,6 +681,7 @@ export function UrlCleanerSection({ active = true }: { active?: boolean } = {}) 
 
       if (cleanedEntries.length > 0) {
         setLastCleanedBatch(cleanedEntries)
+        setLastCleanSyncRollback(nextSyncRollback)
       }
 
       if (stoppedEarly) {
@@ -681,9 +701,12 @@ export function UrlCleanerSection({ active = true }: { active?: boolean } = {}) 
         if (cleanedEntries.length > 0) {
           detailParts.push('已保留撤销快照')
         }
+        if (auxSyncWarning) {
+          detailParts.push(auxSyncWarning)
+        }
         setStatusMessage(`${detailParts.join('，')}。`)
-        setStatusTone(cleanedEntries.length > 0 || failedCount > 0 ? 'warning' : 'neutral')
-      } else if (duplicateConflictCount > 0 || staleCount > 0 || failedCount > 0) {
+        setStatusTone(cleanedEntries.length > 0 || failedCount > 0 || auxSyncWarning ? 'warning' : 'neutral')
+      } else if (duplicateConflictCount > 0 || staleCount > 0 || failedCount > 0 || auxSyncWarning) {
         const detailParts: string[] = [
           `已净化 ${cleanedEntries.length} 条链接（移除 ${removedParamCount} 个参数）`
         ]
@@ -695,6 +718,9 @@ export function UrlCleanerSection({ active = true }: { active?: boolean } = {}) 
         }
         if (failedCount > 0) {
           detailParts.push(`另有 ${failedCount} 条更新失败`)
+        }
+        if (auxSyncWarning) {
+          detailParts.push(auxSyncWarning)
         }
         setStatusMessage(`${detailParts.join('，')}。`)
         setStatusTone('warning')
@@ -729,6 +755,7 @@ export function UrlCleanerSection({ active = true }: { active?: boolean } = {}) 
     mutatingRef.current = true
     setBusyAction('undoing')
     const batchToUndo = lastCleanedBatch
+    const rollbackToApply = lastCleanSyncRollback
     setStatusMessage(`正在撤销上次净化的 ${batchToUndo.length} 条链接…`)
     setStatusTone('neutral')
 
@@ -750,7 +777,8 @@ export function UrlCleanerSection({ active = true }: { active?: boolean } = {}) 
               }
               await updateBookmark(entry.bookmarkId, { url: entry.originalUrl })
               restoredEntries.push(entry)
-            } catch {
+            } catch (undoError) {
+              console.warn('[Curator] 撤销净化恢复单条书签链接失败', undoError)
               failedEntries.push(entry)
             }
           }
@@ -758,13 +786,28 @@ export function UrlCleanerSection({ active = true }: { active?: boolean } = {}) 
         { reason: 'url-cleaner-batch-undo' }
       )
 
+      let auxSyncWarning = ''
       if (restoredEntries.length > 0) {
-        await syncBookmarkTagRecordUrls(
-          restoredEntries.map((entry) => ({
-            bookmarkId: entry.bookmarkId,
-            url: entry.originalUrl
-          }))
-        ).catch(() => {})
+        try {
+          if (rollbackToApply) {
+            await rollbackBookmarkUrlSync(rollbackToApply, {
+              bookmarkIds: restoredEntries.map((entry) => entry.bookmarkId)
+            })
+          } else {
+            await syncBookmarkUrlChanges(
+              restoredEntries.map((entry) => ({
+                bookmarkId: entry.bookmarkId,
+                previousUrl: entry.cleanedUrl,
+                nextUrl: entry.originalUrl,
+                title: entry.title
+              })),
+              { mode: 'preserve-snapshot' }
+            )
+          }
+        } catch (syncError) {
+          console.warn('[Curator] 撤销净化后回退关联存储失败', syncError)
+          auxSyncWarning = formatBookmarkUrlSyncWarning(syncError, '标签/快照/提醒/稍后阅读回退失败')
+        }
       }
 
       if (!mountedRef.current) {
@@ -774,13 +817,19 @@ export function UrlCleanerSection({ active = true }: { active?: boolean } = {}) 
       const restoredCount = restoredEntries.length
       const failedCount = failedEntries.length
       setLastCleanedBatch(failedEntries)
-      if (conflictCount > 0 || failedCount > 0) {
+      if (failedEntries.length === 0) {
+        setLastCleanSyncRollback(null)
+      }
+      if (conflictCount > 0 || failedCount > 0 || auxSyncWarning) {
         const detailParts: string[] = [`已恢复 ${restoredCount} 条原始链接`]
         if (conflictCount > 0) {
           detailParts.push(`已跳过 ${conflictCount} 条已变更或已删除的书签`)
         }
         if (failedCount > 0) {
           detailParts.push(`另有 ${failedCount} 条恢复失败`)
+        }
+        if (auxSyncWarning) {
+          detailParts.push(auxSyncWarning)
         }
         setStatusMessage(`${detailParts.join('，')}。`)
         setStatusTone('warning')

@@ -11,6 +11,7 @@ import {
 import { withSuppressedAutoBookmarkMutations } from '../../shared/auto-mutation-suppression.js'
 import { createAutoBackupBeforeDangerousOperation } from '../../shared/backup.js'
 import type { BookmarkRecord } from '../../shared/types.js'
+import type { BookmarkUrlSyncRollback } from '../../shared/bookmark-url-sync.js'
 import {
   applyBulkUrlReplace,
   hasUnsafeNestedQuantifiers,
@@ -128,6 +129,7 @@ export function UrlBulkReplacePanel({ active = true }: UrlBulkReplacePanelProps 
   const [statusMessage, setStatusMessage] = useState('')
   const [statusTone, setStatusTone] = useState<StatusTone>('neutral')
   const [lastAppliedBatch, setLastAppliedBatch] = useState<UrlBulkReplaceMatch[]>([])
+  const [lastAppliedSyncRollback, setLastAppliedSyncRollback] = useState<BookmarkUrlSyncRollback | null>(null)
 
   const mountedRef = useRef(true)
   const mutatingRef = useRef(false)
@@ -354,12 +356,14 @@ export function UrlBulkReplacePanel({ active = true }: UrlBulkReplacePanelProps 
 
       if (executionResult.updated.length > 0) {
         setLastAppliedBatch(executionResult.updated)
+        setLastAppliedSyncRollback(executionResult.syncRollback ?? null)
       }
 
       const hasWarnings =
         executionResult.stale.length > 0 ||
         executionResult.skippedDuplicates.length > 0 ||
-        executionResult.failed.length > 0
+        executionResult.failed.length > 0 ||
+        Boolean(executionResult.syncWarning)
       if (hasWarnings) {
         const detailParts: string[] = [`已替换 ${executionResult.updated.length} 条网址`]
         if (executionResult.skippedDuplicates.length > 0) {
@@ -370,6 +374,9 @@ export function UrlBulkReplacePanel({ active = true }: UrlBulkReplacePanelProps 
         }
         if (executionResult.failed.length > 0) {
           detailParts.push(`另有 ${executionResult.failed.length} 条更新失败`)
+        }
+        if (executionResult.syncWarning) {
+          detailParts.push(executionResult.syncWarning)
         }
         setStatusMessage(`${detailParts.join('，')}。`)
         setStatusTone(
@@ -404,12 +411,13 @@ export function UrlBulkReplacePanel({ active = true }: UrlBulkReplacePanelProps 
     mutatingRef.current = true
     setBusyAction('undoing')
     const batchToUndo = lastAppliedBatch
+    const rollbackToApply = lastAppliedSyncRollback
     setStatusMessage(`正在撤销上次替换的 ${batchToUndo.length} 条书签网址…`)
     setStatusTone('neutral')
 
     try {
       const undoResult = await withSuppressedAutoBookmarkMutations(
-        () => undoBulkUrlReplace(batchToUndo),
+        () => undoBulkUrlReplace(batchToUndo, { syncRollback: rollbackToApply }),
         { reason: 'url-bulk-replace-undo' }
       )
       if (!mountedRef.current) {
@@ -422,15 +430,19 @@ export function UrlBulkReplacePanel({ active = true }: UrlBulkReplacePanelProps 
         )
       } else {
         setLastAppliedBatch([])
+        setLastAppliedSyncRollback(null)
       }
 
-      if (undoResult.stale.length > 0 || undoResult.failed.length > 0) {
+      if (undoResult.stale.length > 0 || undoResult.failed.length > 0 || Boolean(undoResult.syncWarning)) {
         const detailParts: string[] = [`已恢复 ${undoResult.updated.length} 条原网址`]
         if (undoResult.stale.length > 0) {
           detailParts.push(`已跳过 ${undoResult.stale.length} 条已变更或已删除的书签`)
         }
         if (undoResult.failed.length > 0) {
           detailParts.push(`另有 ${undoResult.failed.length} 条恢复失败，可再次点击撤销重试`)
+        }
+        if (undoResult.syncWarning) {
+          detailParts.push(undoResult.syncWarning)
         }
         setStatusMessage(`${detailParts.join('，')}。`)
         setStatusTone('warning')

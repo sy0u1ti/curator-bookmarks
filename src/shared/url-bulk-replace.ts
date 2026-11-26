@@ -1,5 +1,10 @@
 import { withSuppressedAutoBookmarkMutations } from './auto-mutation-suppression.js'
-import { syncBookmarkTagRecordUrls } from './tag-manager.js'
+import {
+  formatBookmarkUrlSyncWarning,
+  rollbackBookmarkUrlSync,
+  syncBookmarkUrlChanges,
+  type BookmarkUrlSyncRollback
+} from './bookmark-url-sync.js'
 import { buildDuplicateKey } from './text.js'
 
 export const MAX_BULK_URL_REGEX_LENGTH = 200
@@ -59,6 +64,8 @@ export interface UrlBulkReplaceExecutionResult {
   failed: UrlBulkReplaceFailure[]
   stale: UrlBulkReplaceMatch[]
   skippedDuplicates: UrlBulkReplaceMatch[]
+  syncRollback?: BookmarkUrlSyncRollback
+  syncWarning?: string
 }
 
 interface RegexScopeState {
@@ -662,23 +669,36 @@ export async function applyBulkUrlReplace(
         }
       }
 
+      let syncRollback: BookmarkUrlSyncRollback | undefined
+      let syncWarning: string | undefined
       if (updated.length > 0) {
-        await syncBookmarkTagRecordUrls(
-          updated.map((item) => ({
-            bookmarkId: item.bookmarkId,
-            url: item.nextUrl
-          }))
-        ).catch(() => {})
+        try {
+          const syncResult = await syncBookmarkUrlChanges(
+            updated.map((item) => ({
+              bookmarkId: item.bookmarkId,
+              previousUrl: item.originalUrl,
+              nextUrl: item.nextUrl,
+              title: item.title,
+              path: item.folderPath
+            })),
+            { mode: 'preserve-snapshot' }
+          )
+          syncRollback = syncResult.rollback
+        } catch (syncError) {
+          console.warn('[Curator] 批量网址替换后同步关联存储失败', syncError)
+          syncWarning = formatBookmarkUrlSyncWarning(syncError, '标签/快照/提醒/稍后阅读同步失败')
+        }
       }
 
-      return { updated, failed, stale, skippedDuplicates }
+      return { updated, failed, stale, skippedDuplicates, syncRollback, syncWarning }
     },
     { reason: 'bulk-url-replace' }
   )
 }
 
 export async function undoBulkUrlReplace(
-  applied: readonly UrlBulkReplaceMatch[]
+  applied: readonly UrlBulkReplaceMatch[],
+  options: { syncRollback?: BookmarkUrlSyncRollback | null } = {}
 ): Promise<UrlBulkReplaceExecutionResult> {
   const items = Array.isArray(applied) ? applied : []
   if (items.length === 0) {
@@ -715,16 +735,32 @@ export async function undoBulkUrlReplace(
         }
       }
 
+      let syncWarning: string | undefined
       if (updated.length > 0) {
-        await syncBookmarkTagRecordUrls(
-          updated.map((item) => ({
-            bookmarkId: item.bookmarkId,
-            url: item.originalUrl
-          }))
-        ).catch(() => {})
+        try {
+          if (options.syncRollback) {
+            await rollbackBookmarkUrlSync(options.syncRollback, {
+              bookmarkIds: updated.map((item) => item.bookmarkId)
+            })
+          } else {
+            await syncBookmarkUrlChanges(
+              updated.map((item) => ({
+                bookmarkId: item.bookmarkId,
+                previousUrl: item.nextUrl,
+                nextUrl: item.originalUrl,
+                title: item.title,
+                path: item.folderPath
+              })),
+              { mode: 'preserve-snapshot' }
+            )
+          }
+        } catch (syncError) {
+          console.warn('[Curator] 撤销批量网址替换后回退关联存储失败', syncError)
+          syncWarning = formatBookmarkUrlSyncWarning(syncError, '标签/快照/提醒/稍后阅读回退失败')
+        }
       }
 
-      return { updated, failed, stale, skippedDuplicates: [] }
+      return { updated, failed, stale, skippedDuplicates: [], syncWarning }
     },
     { reason: 'bulk-url-replace-undo' }
   )

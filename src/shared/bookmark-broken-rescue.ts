@@ -6,6 +6,12 @@ import {
   setBookmarkNotes,
   syncBookmarkTagRecordUrl
 } from './bookmark-tags.js'
+import {
+  formatBookmarkUrlSyncWarning,
+  rollbackBookmarkUrlSync,
+  syncBookmarkUrlChanges,
+  type BookmarkUrlSyncRollback
+} from './bookmark-url-sync.js'
 import { STORAGE_KEYS } from './constants.js'
 import { getLocalStorage, setLocalStorage, withLocalStorageTransaction } from './storage.js'
 import {
@@ -59,9 +65,12 @@ export type ApplyWaybackReplacementResult =
   | {
       ok: true
       nextUrl: string
+      previousUrl?: string
+      previousNotes?: string
       noteAppended: boolean
       noteSkippedDueToLimit: boolean
       historySyncError?: string
+      urlSyncRollback?: BookmarkUrlSyncRollback
     }
   | {
       ok: false
@@ -491,7 +500,19 @@ export async function applyBookmarkWaybackReplacement(input: {
       }
     })
 
-    let historySyncError: string | undefined
+    const syncWarnings: string[] = []
+    let urlSyncRollback: BookmarkUrlSyncRollback | undefined
+    try {
+      const auxResult = await syncBookmarkUrlChanges(
+        [{ bookmarkId, previousUrl, nextUrl: safeSnapshotUrl, title: bookmarkTitle, path: bookmarkPath }],
+        { mode: 'preserve-snapshot', skipTagSync: true }
+      )
+      urlSyncRollback = auxResult.rollback
+    } catch (auxError) {
+      console.warn('[Curator] 时光机替换后同步快照/提醒/稍后阅读链接失败', auxError)
+      syncWarnings.push(formatBookmarkUrlSyncWarning(auxError, '快照/提醒/稍后阅读链接同步失败'))
+    }
+
     try {
       await markBookmarkRecoveredInAvailabilityStorage({
         bookmarkId,
@@ -500,22 +521,93 @@ export async function applyBookmarkWaybackReplacement(input: {
         path: bookmarkPath
       })
     } catch (syncError) {
-      console.warn('时光机替换后回写失效检测记录失败。', syncError)
-      historySyncError = syncError instanceof Error ? syncError.message : '回写失效检测记录失败。'
+      console.warn('[Curator] 时光机替换后回写失效检测记录失败', syncError)
+      syncWarnings.push(syncError instanceof Error ? syncError.message : '回写失效检测记录失败。')
     }
 
+    const historySyncError = syncWarnings.length > 0 ? syncWarnings.join('；') : undefined
     return {
       ok: true,
       nextUrl: safeSnapshotUrl,
+      previousUrl,
+      previousNotes,
       noteAppended,
       noteSkippedDueToLimit,
-      historySyncError
+      historySyncError,
+      urlSyncRollback
     }
   } catch (error) {
-    console.warn('速览时光机替换书签链接失败。', error)
+    console.warn('[Curator] 速览时光机替换书签链接失败', error)
     return {
       ok: false,
       error: error instanceof Error ? `替换存档链接失败：${error.message}` : '替换存档链接失败，请稍后重试。'
     }
+  }
+}
+
+export async function undoBookmarkWaybackReplacement(input: {
+  bookmarkId: string
+  previousUrl: string
+  replacedUrl: string
+  previousNotes?: string
+  noteAppended?: boolean
+  title?: string
+  folderPath?: string
+  urlSyncRollback?: BookmarkUrlSyncRollback | null
+}): Promise<{ ok: true; warning?: string } | { ok: false; error: string }> {
+  const bookmarkId = String(input.bookmarkId || '').trim()
+  const previousUrl = String(input.previousUrl || '').trim()
+  if (!bookmarkId || !previousUrl) {
+    return { ok: false, error: '缺少原链接信息，无法撤销时光机替换。' }
+  }
+  try {
+    const liveBookmark = await getBookmarkById(bookmarkId)
+    if (!liveBookmark || !liveBookmark.url) {
+      return { ok: false, error: '目标书签已不存在，无法撤销替换。' }
+    }
+    if (input.replacedUrl && String(liveBookmark.url) !== input.replacedUrl) {
+      return { ok: false, error: '书签链接已在其他位置被修改，无法撤销替换。' }
+    }
+    const bookmarkTitle = String(liveBookmark.title || input.title || '未命名书签')
+    const bookmarkPath = String(input.folderPath || '')
+    await withSuppressedAutoBookmarkMutations(async () => {
+      await updateBookmark(bookmarkId, { url: previousUrl })
+    })
+    const warnings: string[] = []
+    try {
+      if (input.noteAppended) {
+        await setBookmarkNotes(
+          { bookmarkId, url: previousUrl, title: bookmarkTitle, path: bookmarkPath },
+          String(input.previousNotes ?? '')
+        )
+      } else {
+        await syncBookmarkTagRecordUrl({
+          bookmarkId,
+          url: previousUrl,
+          title: bookmarkTitle,
+          path: bookmarkPath
+        })
+      }
+    } catch (tagError) {
+      console.warn('[Curator] 撤销时光机替换后还原标签备注失败', tagError)
+      warnings.push(formatBookmarkUrlSyncWarning(tagError, '标签与笔记还原失败'))
+    }
+    try {
+      if (input.urlSyncRollback) {
+        await rollbackBookmarkUrlSync(input.urlSyncRollback, { bookmarkIds: [bookmarkId], skipTagSync: true })
+      } else {
+        await syncBookmarkUrlChanges(
+          [{ bookmarkId, previousUrl: input.replacedUrl, nextUrl: previousUrl, title: bookmarkTitle, path: bookmarkPath }],
+          { mode: 'preserve-snapshot', skipTagSync: true }
+        )
+      }
+    } catch (auxError) {
+      console.warn('[Curator] 撤销时光机替换后回退关联存储失败', auxError)
+      warnings.push(formatBookmarkUrlSyncWarning(auxError, '快照/提醒/稍后阅读回退失败'))
+    }
+    return { ok: true, warning: warnings.length > 0 ? warnings.join('；') : undefined }
+  } catch (error) {
+    console.warn('[Curator] 撤销时光机替换失败', error)
+    return { ok: false, error: error instanceof Error ? error.message : '撤销时光机替换失败，请重试。' }
   }
 }

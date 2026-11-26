@@ -6,6 +6,7 @@ import {
 import { splitBookmarkPath } from '../shared/bookmark-path.js'
 import { getBookmarkTree, moveBookmark, updateBookmark } from '../shared/bookmarks-api.js'
 import { addManualTagsToBookmarks } from '../shared/bookmark-tags.js'
+import { syncBookmarkUrlChanges, type BookmarkUrlChangeEntry } from '../shared/bookmark-url-sync.js'
 import { DEFAULT_INBOX_FOLDER_TITLE, LEGACY_INBOX_FOLDER_TITLES } from '../shared/constants.js'
 import { loadInboxSettings, loadInboxState } from '../shared/inbox.js'
 import {
@@ -31,6 +32,7 @@ export interface AutoCleanOnCreateBookmarkNode {
 export interface AutoCleanOnCreateDependencies {
   isEnabled: () => Promise<boolean> | boolean
   updateBookmark: (bookmarkId: string, changes: { url: string }) => Promise<unknown>
+  syncUrlChange?: (entry: BookmarkUrlChangeEntry) => Promise<unknown>
 }
 
 export type AutoCleanOnCreateResult =
@@ -484,7 +486,8 @@ export const runAutoRoutingForCreatedBookmark = applyAutoRoutingForBookmark
 function getDefaultAutoCleanDependencies(): AutoCleanOnCreateDependencies {
   return {
     isEnabled: loadAutoCleanOnCreateEnabled,
-    updateBookmark: (bookmarkId, changes) => updateBookmark(bookmarkId, changes)
+    updateBookmark: (bookmarkId, changes) => updateBookmark(bookmarkId, changes),
+    syncUrlChange: (entry) => syncBookmarkUrlChanges([entry], { mode: 'preserve-snapshot' })
   }
 }
 
@@ -514,6 +517,17 @@ export async function runAutoCleanOnBookmarkCreated(
   }
 
   await deps.updateBookmark(bookmarkId, { url: cleanResult.cleanedUrl })
+  if (deps.syncUrlChange) {
+    try {
+      await deps.syncUrlChange({
+        bookmarkId,
+        previousUrl: cleanResult.originalUrl,
+        nextUrl: cleanResult.cleanedUrl
+      })
+    } catch (syncError) {
+      console.warn('[Curator] 新建书签自动净化后同步关联存储失败', syncError)
+    }
+  }
   return {
     cleaned: true,
     originalUrl: cleanResult.originalUrl,

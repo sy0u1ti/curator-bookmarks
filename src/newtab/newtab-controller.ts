@@ -615,6 +615,20 @@ async function updateBookmarkLazy(
   return updateBookmark(...args)
 }
 
+async function syncBookmarkUrlChangesLazy(
+  ...args: Parameters<typeof import('../shared/bookmark-url-sync.js').syncBookmarkUrlChanges>
+): ReturnType<typeof import('../shared/bookmark-url-sync.js').syncBookmarkUrlChanges> {
+  const { syncBookmarkUrlChanges } = await import('../shared/bookmark-url-sync.js')
+  return syncBookmarkUrlChanges(...args)
+}
+
+async function rollbackBookmarkUrlSyncLazy(
+  ...args: Parameters<typeof import('../shared/bookmark-url-sync.js').rollbackBookmarkUrlSync>
+): ReturnType<typeof import('../shared/bookmark-url-sync.js').rollbackBookmarkUrlSync> {
+  const { rollbackBookmarkUrlSync } = await import('../shared/bookmark-url-sync.js')
+  return rollbackBookmarkUrlSync(...args)
+}
+
 async function createBookmarkLazy(
   ...args: Parameters<typeof import('../shared/bookmarks-api.js').createBookmark>
 ): ReturnType<typeof import('../shared/bookmarks-api.js').createBookmark> {
@@ -721,6 +735,8 @@ type NewTabUndoActionState =
       bookmarkLabel: string
       previousTitle: string
       previousUrl: string
+      nextUrl?: string
+      urlSyncRollback?: import('../shared/bookmark-url-sync.js').BookmarkUrlSyncRollback
     }
   | {
       kind: 'rename-folder'
@@ -5480,6 +5496,20 @@ async function saveBookmarkMenuChanges(): Promise<void> {
 
     await updateBookmarkLazy(bookmark.id, { title, url })
     bookmarkSaved = true
+    let urlSyncRollback: import('../shared/bookmark-url-sync.js').BookmarkUrlSyncRollback | undefined
+    let urlSyncWarning = ''
+    if (previousUrl !== url) {
+      try {
+        const syncRes = await syncBookmarkUrlChangesLazy(
+          [{ bookmarkId: bookmark.id, previousUrl, nextUrl: url, title }],
+          { mode: 'manual-edit' }
+        )
+        urlSyncRollback = syncRes.rollback
+      } catch (syncError) {
+        console.warn('[Curator] 新标签页编辑书签网址后同步关联存储失败', syncError)
+        urlSyncWarning = syncError instanceof Error && syncError.message ? syncError.message : '关联存储同步失败'
+      }
+    }
     await persistCustomIconChoice(bookmark.id, customIcon)
     if (controllerSession !== newTabControllerGeneration || !newTabControllerStarted) return
     if (previousUrl !== url) {
@@ -5491,8 +5521,13 @@ async function saveBookmarkMenuChanges(): Promise<void> {
         bookmarkId: bookmark.id,
         bookmarkLabel: title || url,
         previousTitle,
-        previousUrl
+        previousUrl,
+        nextUrl: url,
+        urlSyncRollback
       })
+    }
+    if (urlSyncWarning) {
+      publishNewTabNotice('书签已保存，但关联链接同步失败', urlSyncWarning, 'error')
     }
     if (isCurrentBookmarkMenuSession(session)) closeBookmarkMenu()
     await refreshNewTab({ showLoading: false })
@@ -5880,6 +5915,25 @@ async function undoLastDeletedBookmark(): Promise<void> {
       await moveBookmarkLazy(action.bookmarkId, action.fromParentId, action.fromIndex)
     } else if (action.kind === 'edit-bookmark') {
       await updateBookmarkLazy(action.bookmarkId, { title: action.previousTitle, url: action.previousUrl })
+      if (action.previousUrl !== action.nextUrl) {
+        try {
+          if (action.urlSyncRollback) {
+            await rollbackBookmarkUrlSyncLazy(action.urlSyncRollback, { bookmarkIds: [action.bookmarkId] })
+          } else {
+            await syncBookmarkUrlChangesLazy(
+              [{ bookmarkId: action.bookmarkId, previousUrl: action.nextUrl, nextUrl: action.previousUrl, title: action.previousTitle }],
+              { mode: 'manual-edit' }
+            )
+          }
+        } catch (syncError) {
+          console.warn('[Curator] 新标签页撤销书签网址修改后回退关联存储失败', syncError)
+          publishNewTabNotice(
+            '书签网址已还原，但关联存储回退失败',
+            syncError instanceof Error && syncError.message ? syncError.message : '请稍后重试',
+            'error'
+          )
+        }
+      }
     } else if (action.kind === 'rename-folder') {
       await updateBookmarkLazy(action.folderId, { title: action.previousTitle })
     } else if (action.kind === 'move-folder') {

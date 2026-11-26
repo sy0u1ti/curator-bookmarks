@@ -73,6 +73,12 @@ import {
   updateBookmark
 } from '../shared/bookmarks-api.js'
 import { getLocalStorage, removeLocalStorage, setLocalStorage, withLocalStorageTransaction } from '../shared/storage.js'
+import {
+  formatBookmarkUrlSyncWarning,
+  rollbackBookmarkUrlSync,
+  syncBookmarkUrlChanges,
+  type BookmarkUrlSyncRollback
+} from '../shared/bookmark-url-sync.js'
 import { requestBookmarkSave } from '../shared/messages.js'
 import {
   READ_LATER_STORAGE_KEY,
@@ -407,6 +413,7 @@ type PopupUndoPayload =
       parentChanged: boolean
       manualTagsChanged: boolean
       notesChanged: boolean
+      urlSyncRollback?: BookmarkUrlSyncRollback
     }
   | { kind: 'batch-delete'; recycleIds: string[] }
   | {
@@ -8032,6 +8039,31 @@ async function saveEditedBookmark() {
         savePlan.metadataPatch
       )
     }
+    let urlSyncRollback: BookmarkUrlSyncRollback | undefined
+    let urlSyncWarning = ''
+    if (savePlan.urlChanged) {
+      try {
+        const urlSyncResult = await syncBookmarkUrlChanges(
+          [
+            {
+              bookmarkId: String(bookmark.id),
+              previousUrl,
+              nextUrl: effectiveUrl,
+              title: effectiveTitle,
+              path: nextPath
+            }
+          ],
+          { mode: 'manual-edit', skipTagSync: Boolean(savePlan.metadataPatch) }
+        )
+        urlSyncRollback = urlSyncResult.rollback
+        if (!savedTagIndex && urlSyncResult.tagIndex) {
+          savedTagIndex = urlSyncResult.tagIndex
+        }
+      } catch (syncError) {
+        console.warn('[Curator] 编辑书签网址后同步关联存储失败', syncError)
+        urlSyncWarning = formatBookmarkUrlSyncWarning(syncError, '但关联链接同步失败')
+      }
+    }
     if (session !== popupSessionId) return
     state.editSaving = false
     setPopupActionPending('edit', bookmark.id, false)
@@ -8062,13 +8094,15 @@ async function saveEditedBookmark() {
         urlChanged: savePlan.urlChanged,
         parentChanged: Boolean(savePlan.parentChanged && savePlan.parentId),
         manualTagsChanged: savePlan.manualTagsChanged,
-        notesChanged: savePlan.notesChanged
+        notesChanged: savePlan.notesChanged,
+        urlSyncRollback
       })
-      const message = savePlan.parentChanged && targetFolderTitle
+      const baseMessage = savePlan.parentChanged && targetFolderTitle
         ? (savePlan.updateChanges
             ? `已更新并移动：${displayTitle} → ${targetFolderTitle}`
             : `已更新：${displayTitle} 已移至 ${targetFolderTitle}`)
         : `已更新：${displayTitle}`
+      const message = urlSyncWarning ? `${baseMessage}（${urlSyncWarning}）` : baseMessage
       showMutationNoticeWithUndo({
         id: activityId,
         message,
@@ -9831,6 +9865,34 @@ async function undoEditBookmark(
         }
       )
     }
+    let undoUrlSyncWarning = ''
+    if (payload.urlChanged) {
+      try {
+        const skipTagSync = Boolean(payload.manualTagsChanged || payload.notesChanged)
+        const rollbackResult = payload.urlSyncRollback
+          ? await rollbackBookmarkUrlSync(payload.urlSyncRollback, {
+              bookmarkIds: [payload.bookmarkId],
+              skipTagSync
+            })
+          : await syncBookmarkUrlChanges(
+              [
+                {
+                  bookmarkId: payload.bookmarkId,
+                  previousUrl: currentNode.url,
+                  nextUrl: payload.previousUrl,
+                  title: payload.previousTitle
+                }
+              ],
+              { mode: 'manual-edit', skipTagSync }
+            )
+        if (!restoredTagIndex && rollbackResult.tagIndex) {
+          restoredTagIndex = rollbackResult.tagIndex
+        }
+      } catch (syncError) {
+        console.warn('[Curator] 撤销书签网址修改后回退关联存储失败', syncError)
+        undoUrlSyncWarning = formatBookmarkUrlSyncWarning(syncError, '但关联链接回退失败')
+      }
+    }
     if (session !== popupSessionId) return
     popupUndoPayloads.delete(activity.id)
     if (
@@ -9860,9 +9922,10 @@ async function undoEditBookmark(
       render()
     }
     if (session !== popupSessionId) return
-    const successMessage = payload.parentChanged && !hasDetailChanges
+    const baseSuccessMessage = payload.parentChanged && !hasDetailChanges
       ? `已还原「${payload.previousTitle || '书签'}」的位置`
       : `已撤销对「${payload.previousTitle || '书签'}」的修改`
+    const successMessage = undoUrlSyncWarning ? `${baseSuccessMessage}（${undoUrlSyncWarning}）` : baseSuccessMessage
     if (fromModal && hasOpenModal()) {
       if (state.modalErrorAction?.activityId === activity.id) {
         clearModalError()

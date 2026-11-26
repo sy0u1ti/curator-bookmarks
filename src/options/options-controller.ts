@@ -63,6 +63,12 @@ import {
   type BookmarkTagRecord
 } from '../shared/bookmark-tags.js'
 import {
+  formatBookmarkUrlSyncWarning,
+  rollbackBookmarkUrlSync,
+  syncBookmarkUrlChanges,
+  type BookmarkUrlSyncRollback
+} from '../shared/bookmark-url-sync.js'
+import {
   canAppendWaybackRecoveryNote,
   formatWaybackRecoveryNote,
   hasWaybackRecoveryNoteForUrl,
@@ -1157,6 +1163,8 @@ export async function replaceAvailabilityBookmarkWithWaybackSnapshot(input: {
   let previousNotes = ''
   let noteAppended = false
   let noteSkippedDueToLimit = false
+  let urlSyncRollback: BookmarkUrlSyncRollback | undefined
+  let urlSyncWarning = ''
   let bookmarkPath = ''
   let removedFailedResult: any = null
   let removedReviewResult: any = null
@@ -1245,18 +1253,29 @@ export async function replaceAvailabilityBookmarkWithWaybackSnapshot(input: {
               path: bookmarkPath
             },
             previousNotes
-          ).catch(() => {})
+          ).catch((rollbackError) => console.warn('[Curator] 时光机替换失败后回滚书签笔记失败', rollbackError))
         } else if (tagMetadataUpdated) {
           await syncBookmarkTagRecordUrl({
             bookmarkId,
             url: previousUrl,
             title: bookmarkTitle,
             path: bookmarkPath
-          }).catch(() => {})
+          }).catch((rollbackError) => console.warn('[Curator] 时光机替换失败后回滚标签链接失败', rollbackError))
         }
         throw updateError
       }
     })
+
+    try {
+      const auxResult = await syncBookmarkUrlChanges(
+        [{ bookmarkId, previousUrl, nextUrl: safeSnapshotUrl, title: bookmarkTitle, path: bookmarkPath }],
+        { mode: 'preserve-snapshot', skipTagSync: true }
+      )
+      urlSyncRollback = auxResult.rollback
+    } catch (syncError) {
+      console.warn('[Curator] 时光机替换后同步快照/提醒/稍后阅读链接失败', syncError)
+      urlSyncWarning = formatBookmarkUrlSyncWarning(syncError, '但快照/提醒/稍后阅读链接同步失败')
+    }
 
     removeAvailabilityResultById(bookmarkId, { removeHistoryEntry: true })
     managerState.selectedAvailabilityIds.delete(bookmarkId)
@@ -1265,7 +1284,12 @@ export async function replaceAvailabilityBookmarkWithWaybackSnapshot(input: {
       : noteSkippedDueToLimit
         ? '（原笔记已接近字数上限，未追加原地址，请按需手动留存）。'
         : '（笔记中已保留原地址）。'
-    setAvailabilityNotice(`已将“${bookmarkTitle}”替换为时光机存档链接${noticeSuffix}`, 'neutral')
+    setAvailabilityNotice(
+      urlSyncWarning
+        ? `已将“${bookmarkTitle}”替换为时光机存档链接${noticeSuffix}${urlSyncWarning}`
+        : `已将“${bookmarkTitle}”替换为时光机存档链接${noticeSuffix}`,
+      urlSyncWarning ? 'error' : 'neutral'
+    )
   } catch (error) {
     const message = error instanceof Error ? `替换存档链接失败：${error.message}` : '替换存档链接失败。'
     setAvailabilityNotice(message, 'error')
@@ -1331,6 +1355,20 @@ export async function replaceAvailabilityBookmarkWithWaybackSnapshot(input: {
             })
           }
         })
+        let undoSyncWarning = ''
+        try {
+          if (urlSyncRollback) {
+            await rollbackBookmarkUrlSync(urlSyncRollback, { bookmarkIds: [bookmarkId], skipTagSync: true })
+          } else {
+            await syncBookmarkUrlChanges(
+              [{ bookmarkId, previousUrl: safeSnapshotUrl, nextUrl: restoreUrl, title: restoreTitle, path: restorePath }],
+              { mode: 'preserve-snapshot', skipTagSync: true }
+            )
+          }
+        } catch (undoSyncError) {
+          console.warn('[Curator] 撤销时光机替换后回退快照/提醒/稍后阅读链接失败', undoSyncError)
+          undoSyncWarning = formatBookmarkUrlSyncWarning(undoSyncError, '但快照/提醒/稍后阅读回退失败')
+        }
         if (
           restoreFailedResult &&
           !availabilityState.failedResults.some((item) => String(item.id) === bookmarkId)
@@ -1364,7 +1402,12 @@ export async function replaceAvailabilityBookmarkWithWaybackSnapshot(input: {
         availabilityState.reviewCount = availabilityState.reviewResults.length
         availabilityState.failedCount = availabilityState.failedResults.length
         availabilityState.ignoredCount = managerState.suppressedResults.length
-        setAvailabilityNotice(`已撤销，恢复“${restoreTitle}”的原始链接。`, 'neutral')
+        setAvailabilityNotice(
+          undoSyncWarning
+            ? `已撤销，恢复“${restoreTitle}”的原始链接（${undoSyncWarning}）。`
+            : `已撤销，恢复“${restoreTitle}”的原始链接。`,
+          undoSyncWarning ? 'error' : 'neutral'
+        )
       } catch (error) {
         setAvailabilityNotice(
           error instanceof Error ? `撤销失败：${error.message}` : '撤销失败。',

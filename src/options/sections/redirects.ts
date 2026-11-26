@@ -2,6 +2,11 @@ import { STORAGE_KEYS } from '../../shared/constants.js'
 import { setLocalStorage } from '../../shared/storage.js'
 import { getBookmarkById, updateBookmark } from '../../shared/bookmarks-api.js'
 import { createAutoBackupBeforeDangerousOperation } from '../../shared/backup.js'
+import {
+  formatBookmarkUrlSyncWarning,
+  syncBookmarkUrlChanges,
+  type BookmarkUrlChangeEntry
+} from '../../shared/bookmark-url-sync.js'
 import { displayUrl } from '../../shared/text.js'
 import {
   availabilityState,
@@ -437,6 +442,7 @@ async function updateRedirectEntries(bookmarkIds, callbacks) {
   callbacks.renderAvailabilitySection()
 
   const updatedIds = []
+  const updatedChanges: BookmarkUrlChangeEntry[] = []
   const skippedEntries = []
   let updateError = null
   const reconciliationWarnings = []
@@ -449,11 +455,19 @@ async function updateRedirectEntries(bookmarkIds, callbacks) {
       targetBookmarkIds: targetResults.map((result) => String(result.id)),
       estimatedChangeCount: targetResults.length
     })
-    await updateRedirectResultsSequentially(targetResults, skippedEntries, updatedIds)
+    await updateRedirectResultsSequentially(targetResults, skippedEntries, updatedIds, updatedChanges)
   } catch (error) {
     updateError = error
   } finally {
     if (updatedIds.length) {
+      if (updatedChanges.length) {
+        try {
+          await syncBookmarkUrlChanges(updatedChanges, { mode: 'preserve-snapshot' })
+        } catch (error) {
+          console.warn('[Curator] 更新重定向书签后同步关联存储失败', error)
+          reconciliationWarnings.push(formatBookmarkUrlSyncWarning(error, '标签/快照/提醒/稍后阅读链接同步失败'))
+        }
+      }
       removeRedirectIdsFromState(updatedIds)
       try {
         await callbacks.hydrateAvailabilityCatalog({ preserveResults: true, throwOnError: true })
@@ -497,7 +511,12 @@ async function updateRedirectEntries(bookmarkIds, callbacks) {
   }
 }
 
-function updateRedirectResultsSequentially(targetResults, skippedEntries, updatedIds) {
+function updateRedirectResultsSequentially(
+  targetResults,
+  skippedEntries,
+  updatedIds,
+  updatedChanges: BookmarkUrlChangeEntry[] = []
+) {
   return targetResults.reduce((chain, result) => {
     return chain.then(async () => {
       const finalUrl = String(result.finalUrl || '').trim()
@@ -528,6 +547,13 @@ function updateRedirectResultsSequentially(targetResults, skippedEntries, update
 
       await updateBookmark(result.id, { url: finalUrl })
       updatedIds.push(result.id)
+      updatedChanges.push({
+        bookmarkId: String(result.id),
+        previousUrl: String(result.url || ''),
+        nextUrl: finalUrl,
+        title: String(result.title || '').trim(),
+        path: String(result.path || '').trim()
+      })
     })
   }, Promise.resolve())
 }
