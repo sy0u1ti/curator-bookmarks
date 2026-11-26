@@ -4,6 +4,7 @@ import { BookmarkQuickTagPopover } from '../../ui/components/BookmarkQuickTagPop
 import { usePopupModalsView, usePopupQuicklinkView } from '../popup-controller-store'
 import { usePopupInboxOpen } from '../popup-inbox-state'
 import { usePopupOpenTabsOpen } from '../popup-open-tabs-state'
+import { usePopupReadLaterOpen } from '../popup-read-later-state'
 import {
   closePopupQuickTag,
   syncPopupQuickTagIndex,
@@ -47,6 +48,7 @@ export function PopupQuickTagHost({
   const quicklinkOpen = Boolean(usePopupQuicklinkView())
   const inboxOpen = usePopupInboxOpen()
   const openTabsOpen = usePopupOpenTabsOpen()
+  const readLaterOpen = usePopupReadLaterOpen()
   const syncOpen = usePopupSyncOpen()
   const keyboardHelpOpen = usePopupKeyboardHelpOpen()
 
@@ -56,6 +58,7 @@ export function PopupQuickTagHost({
     quicklinkOpen ||
     inboxOpen ||
     openTabsOpen ||
+    readLaterOpen ||
     syncOpen ||
     keyboardHelpOpen ||
     contextMenuOpen ||

@@ -6,6 +6,7 @@ import { useBookmarkPeekHover, type BookmarkPeekTarget } from '../../ui/componen
 import { usePopupModalsView, usePopupQuicklinkView } from '../popup-controller-store'
 import { usePopupInboxOpen } from '../popup-inbox-state'
 import { usePopupOpenTabsOpen } from '../popup-open-tabs-state'
+import { usePopupReadLaterOpen } from '../popup-read-later-state'
 import { usePopupQuickTagState } from '../popup-quick-tag-state'
 import { usePopupSyncOpen } from '../popup-sync-state'
 import { usePopupKeyboardHelpOpen } from '../popup-workspace-state'
@@ -79,6 +80,7 @@ export function PopupBookmarkPeekHost({
   const quicklinkOpen = Boolean(usePopupQuicklinkView())
   const inboxOpen = usePopupInboxOpen()
   const openTabsOpen = usePopupOpenTabsOpen()
+  const readLaterOpen = usePopupReadLaterOpen()
   const quickTagOpen = Boolean(usePopupQuickTagState().target)
   const syncOpen = usePopupSyncOpen()
   const keyboardHelpOpen = usePopupKeyboardHelpOpen()
@@ -90,7 +92,7 @@ export function PopupBookmarkPeekHost({
     dragging: reorderActive,
     selectionMode,
     contextMenuOpen,
-    modalOpen: dialogOpen || modalsOpen || inboxOpen || openTabsOpen || quickTagOpen || syncOpen || keyboardHelpOpen,
+    modalOpen: dialogOpen || modalsOpen || inboxOpen || openTabsOpen || readLaterOpen || quickTagOpen || syncOpen || keyboardHelpOpen,
     quicklinkOpen,
     privacyMode: false
   })

@@ -725,6 +725,7 @@ function applyStatusSetsIfNeeded(
   for (const bookmark of popupBookmarks) {
     bookmark.hasSnapshot = statusSets.snapshotIds.has(bookmark.id)
     bookmark.hasReminder = statusSets.reminderIds.has(bookmark.id)
+    bookmark.inReadLater = statusSets.readLaterIds.has(bookmark.id)
     bookmark.isDuplicate = statusSets.duplicateIds.has(bookmark.id)
     bookmark.isBroken = statusSets.brokenIds.has(bookmark.id)
   }

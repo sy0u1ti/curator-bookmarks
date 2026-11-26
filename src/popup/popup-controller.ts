@@ -11,6 +11,11 @@ import { isPopupSyncOpen } from './popup-sync-state.js'
 import { isPopupInboxOpen, setPopupInboxOpen } from './popup-inbox-state.js'
 import { isPopupOpenTabsOpen, setPopupOpenTabsOpen } from './popup-open-tabs-state.js'
 import {
+  isPopupReadLaterOpen,
+  restorePopupReadLaterFocus,
+  setPopupReadLaterOpen
+} from './popup-read-later-state.js'
+import {
   closePopupQuickTag,
   isPopupQuickTagOpen,
   openPopupQuickTag,
@@ -756,6 +761,7 @@ export function applyPopupBookmarkManagerTarget(target: BookmarkManagerTarget): 
     return
   }
   setPopupInboxOpen(false)
+  setPopupReadLaterOpen(false)
   pendingBookmarkManagerTarget = {
     ...(folderId ? { folderId } : null),
     ...(bookmarkId ? { bookmarkId } : null),
@@ -901,6 +907,7 @@ function openPopupQuicklinkBar(
   const returnFocusElement = document.activeElement instanceof HTMLElement ? document.activeElement : null
   setPopupInboxOpen(false)
   setPopupOpenTabsOpen(false)
+  setPopupReadLaterOpen(false)
   closePopupQuickTag()
   dispatchPopupQuicklinkView({
     bookmarkId,
@@ -956,6 +963,7 @@ function syncStatusSetsFlagsOnBookmarks(statusSets: BookmarkSearchStatusSets): v
   for (const bookmark of state.allBookmarks) {
     bookmark.hasSnapshot = statusSets.snapshotIds.has(bookmark.id)
     bookmark.hasReminder = statusSets.reminderIds.has(bookmark.id)
+    bookmark.inReadLater = statusSets.readLaterIds.has(bookmark.id)
     bookmark.isDuplicate = statusSets.duplicateIds.has(bookmark.id)
     bookmark.isBroken = statusSets.brokenIds.has(bookmark.id)
   }
@@ -1193,7 +1201,8 @@ function handlePopupStorageChanged(
     STORAGE_KEYS.contentSnapshotIndex,
     STORAGE_KEYS.detectionHistory,
     STORAGE_KEYS.pendingAvailabilityResults,
-    BOOKMARK_REMINDERS_STORAGE_KEY
+    BOOKMARK_REMINDERS_STORAGE_KEY,
+    READ_LATER_STORAGE_KEY
   ].some(key => changes[key])) {
     invalidatePopupSearchStatusSets()
     const usesStatusSets =
@@ -1336,6 +1345,7 @@ function handleChromeAction(detail: PopupChromeActionDetail) {
     closePopupQuicklinkBar({ restoreFocus: false })
     setPopupInboxOpen(false)
     setPopupOpenTabsOpen(false)
+    setPopupReadLaterOpen(false)
     setSearchQuery(String(detail?.value || ''))
     return
   }
@@ -1343,6 +1353,7 @@ function handleChromeAction(detail: PopupChromeActionDetail) {
     closePopupQuicklinkBar({ restoreFocus: false })
     setPopupInboxOpen(false)
     setPopupOpenTabsOpen(false)
+    setPopupReadLaterOpen(false)
     setSearchQuery(String(detail?.value || ''), { immediate: true })
     focusSearchInput()
     return
@@ -1355,6 +1366,7 @@ function handleChromeAction(detail: PopupChromeActionDetail) {
     closePopupQuicklinkBar({ restoreFocus: false })
     setPopupInboxOpen(false)
     setPopupOpenTabsOpen(false)
+    setPopupReadLaterOpen(false)
     setSearchQuery('', { immediate: true })
     showViewNotice('已清空搜索')
     focusSearchInput()
@@ -1363,6 +1375,7 @@ function handleChromeAction(detail: PopupChromeActionDetail) {
   if (action === 'toggle-natural-search') {
     setPopupInboxOpen(false)
     setPopupOpenTabsOpen(false)
+    setPopupReadLaterOpen(false)
     void toggleNaturalLanguageSearch(detail.returnFocusElement || null)
     return
   }
@@ -2099,6 +2112,7 @@ function cleanupPopupController() {
   currentTabHydrationRunId++
   setPopupKeyboardHelpOpen(false)
   setPopupOpenTabsOpen(false)
+  setPopupReadLaterOpen(false)
   resetPopupQuickTagState()
   resetPopupLiveBookmarksSnapshot()
   publishPopupSearchAccessibility({ query: '', count: 0, activeId: '', pending: false })
@@ -2289,6 +2303,9 @@ function setSearchQuery(value, { immediate = false } = {}) {
   cancelPendingSearchActivation()
   if (String(value || '').trim() && isPopupOpenTabsOpen()) {
     setPopupOpenTabsOpen(false)
+  }
+  if (String(value || '').trim() && isPopupReadLaterOpen()) {
+    setPopupReadLaterOpen(false)
   }
   if (String(value || '').trim() !== state.debouncedQuery) {
     state.searchRunId += 1
@@ -2803,7 +2820,7 @@ function flushPendingSearchActivation(): void {
   if (!intent) return
   if (
     intent.query !== state.searchQuery.trim() || intent.query !== state.debouncedQuery ||
-    intent.folderId !== state.selectedFolderFilterId || hasOpenModal() || isPopupKeyboardHelpOpen() || isPopupSyncOpen() || isPopupInboxOpen() || hasBlockingPopupActionPending()
+    intent.folderId !== state.selectedFolderFilterId || hasOpenModal() || isPopupKeyboardHelpOpen() || isPopupSyncOpen() || isPopupInboxOpen() || isPopupReadLaterOpen() || hasBlockingPopupActionPending()
   ) {
     cancelPendingSearchActivation()
     return
@@ -4138,6 +4155,7 @@ function renderModals() {
     closePopupQuicklinkBar({ restoreFocus: false })
     closePopupQuickTag()
     setPopupOpenTabsOpen(false)
+    setPopupReadLaterOpen(false)
   }
   const viewModel = getPopupModalsViewModel()
   popupActivities.pause('modal', viewModel.open)
@@ -5420,6 +5438,7 @@ function handleCurrentPageQuickAction(action, returnFocusElement: HTMLElement | 
     const { nextQuery } = toggleSiteDomainFilterQuery(state.searchQuery, domain)
     setPopupInboxOpen(false)
     setPopupOpenTabsOpen(false)
+    setPopupReadLaterOpen(false)
     closePopupQuicklinkBar({ restoreFocus: false })
     closePopupQuickTag()
     setSearchQuery(nextQuery, { immediate: true })
@@ -5506,6 +5525,7 @@ function handleContentAction(detail: PopupContentActionDetail) {
     const { nextQuery } = toggleTagSearchFilterQuery(state.searchQuery, tag)
     setPopupInboxOpen(false)
     setPopupOpenTabsOpen(false)
+    setPopupReadLaterOpen(false)
     closePopupQuicklinkBar({ restoreFocus: false })
     closePopupQuickTag()
     setSearchQuery(nextQuery, { immediate: true })
@@ -6313,6 +6333,7 @@ function handleDocumentKeydown(event) {
       const nextOpen = !isPopupOpenTabsOpen()
       if (nextOpen) {
         setPopupInboxOpen(false)
+        setPopupReadLaterOpen(false)
         closePopupQuickTag()
       }
       setPopupOpenTabsOpen(nextOpen)
@@ -6328,6 +6349,17 @@ function handleDocumentKeydown(event) {
     const isCommandSearch = (event.ctrlKey || event.metaKey) && String(event.key || '').toLowerCase() === 'k'
     if (isCommandSearch && handleSearchFocusShortcut(event)) {
       setPopupOpenTabsOpen(false)
+    }
+    return
+  }
+  if (isPopupReadLaterOpen()) {
+    const isCommandSearch =
+      (event.ctrlKey || event.metaKey) &&
+      !event.altKey &&
+      !event.shiftKey &&
+      String(event.key || '').toLowerCase() === 'k'
+    if (isCommandSearch && handleSearchFocusShortcut(event)) {
+      setPopupReadLaterOpen(false)
     }
     return
   }
@@ -6387,6 +6419,7 @@ function handleDocumentKeydown(event) {
     !state.selectionMode &&
     !state.bookmarkReorderMode &&
     !isPopupInboxOpen() &&
+    !isPopupReadLaterOpen() &&
     !isPopupSyncOpen() &&
     !isPopupKeyboardHelpOpen() &&
     !isPopupQuickTagOpen() &&
@@ -6508,6 +6541,11 @@ function handleEscapeAction() {
   }
   if (isPopupOpenTabsOpen()) {
     setPopupOpenTabsOpen(false)
+    return true
+  }
+  if (isPopupReadLaterOpen()) {
+    setPopupReadLaterOpen(false)
+    restorePopupReadLaterFocus()
     return true
   }
   if (isPopupQuickTagOpen()) {

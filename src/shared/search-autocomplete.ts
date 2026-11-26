@@ -74,20 +74,22 @@ const OPERATOR_KIND_MAP: Record<string, SearchAutocompleteKind> = {
   排序: 'sort'
 }
 
-const HAS_ENUM_ITEMS: ReadonlyArray<{ value: SearchHasFilter; alias: string }> = [
+const HAS_ENUM_ITEMS: ReadonlyArray<{ value: SearchHasFilter; alias: string; keywords?: readonly string[] }> = [
   { value: 'notes', alias: '有笔记' },
   { value: 'tags', alias: '有标签' },
   { value: 'untagged', alias: '未打标签' },
   { value: 'snapshot', alias: '有快照' },
   { value: 'highlights', alias: '有摘录' },
   { value: 'reminder', alias: '有提醒' },
+  { value: 'read-later', alias: '稍后阅读', keywords: ['待读', 'readlater', 'reading'] },
   { value: 'open', alias: '已打开' },
   { value: 'duplicate', alias: '重复项' },
   { value: 'broken', alias: '失效链接' }
 ]
 
-const IS_ENUM_ITEMS: ReadonlyArray<{ value: SearchHasFilter; alias: string }> = [
+const IS_ENUM_ITEMS: ReadonlyArray<{ value: SearchHasFilter; alias: string; keywords?: readonly string[] }> = [
   { value: 'open', alias: '已打开' },
+  { value: 'read-later', alias: '稍后阅读', keywords: ['待读', 'readlater', 'reading'] },
   { value: 'duplicate', alias: '重复项' },
   { value: 'broken', alias: '失效链接' },
   { value: 'untagged', alias: '未打标签' },
@@ -325,13 +327,19 @@ export function parseActiveSearchSyntaxToken(query: string, cursor?: number): Ac
   }
 }
 
-function rankMatchScore(needle: string, primary: string, secondary = ''): number {
+function rankMatchScore(needle: string, primary: string, secondary = '', extras: readonly string[] = []): number {
   if (!needle) return 3
   const p = primary.toLowerCase()
   const s = secondary.toLowerCase()
   if (p.startsWith(needle)) return 3
   if (s && s.startsWith(needle)) return 2
+  for (const extra of extras) {
+    if (extra.toLowerCase().startsWith(needle)) return 2
+  }
   if (p.includes(needle) || (s && s.includes(needle))) return 1
+  for (const extra of extras) {
+    if (extra.toLowerCase().includes(needle)) return 1
+  }
   return 0
 }
 
@@ -409,7 +417,7 @@ export function getSearchAutocompleteSuggestions(
   } else if (active.kind === 'has' || active.kind === 'is') {
     const dictionary = active.kind === 'is' ? IS_ENUM_ITEMS : HAS_ENUM_ITEMS
     dictionary.forEach((entry, index) => {
-      const score = rankMatchScore(needle, entry.value, entry.alias)
+      const score = rankMatchScore(needle, entry.value, entry.alias, entry.keywords)
       if (!score) return
       const count = source.hasCounts[entry.value]
       scored.push({

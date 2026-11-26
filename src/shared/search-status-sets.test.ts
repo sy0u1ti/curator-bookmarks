@@ -7,7 +7,7 @@ import {
   planSelectedBookmarksGroupOpen
 } from '../popup/popup-batch-open.js'
 import { normalizeBookmarkTagRecord } from './bookmark-tags.js'
-import { matchesParsedSearchQuery, parseSearchQuery } from './search-query.js'
+import { matchesParsedSearchQuery, parseSearchQuery, removeSearchChipFromQuery } from './search-query.js'
 import {
   bookmarkHasHighlightClips,
   buildBookmarkSearchStatusSetsFromRaw,
@@ -296,4 +296,86 @@ test('popup-batch-open production Chrome path preserves real chrome.tabs.group r
       ;(globalThis as { chrome?: unknown }).chrome = prevChrome
     }
   }
+})
+
+test('has:read-later supports aliases, exclusions, chip removal, status set matching, and popup search', () => {
+  for (const [raw, expectedFilter] of [
+    ['has:read-later', 'read-later'],
+    ['has:readlater', 'read-later'],
+    ['has:reading', 'read-later'],
+    ['has:稍后阅读', 'read-later'],
+    ['状态:待读', 'read-later']
+  ] as const) {
+    const parsed = parseSearchQuery(raw)
+    assert.deepEqual(parsed.hasFilters, [expectedFilter], raw)
+    assert.deepEqual(parsed.chips, [{ kind: 'has', label: '稍后阅读', value: 'read-later' }], raw)
+    assert.equal(queryUsesStatusSetsFilter(parsed), true, raw)
+  }
+
+  const excluded = parseSearchQuery('-has:read-later')
+  assert.deepEqual(excluded.excludedHasFilters, ['read-later'])
+  assert.deepEqual(excluded.chips, [{ kind: 'exclude', label: '排除：稍后阅读', value: 'has:read-later' }])
+  assert.equal(queryUsesStatusSetsFilter(excluded), true)
+
+  assert.equal(toggleSearchHasFilterInQuery('react 状态:待读', 'read-later', 'has:read-later'), 'react')
+  assert.equal(toggleSearchHasFilterInQuery('react', 'read-later', 'has:read-later'), 'react has:read-later')
+  assert.equal(removeSearchChipFromQuery('react has:read-later', 0), 'react')
+  assert.equal(removeSearchChipFromQuery('react -has:read-later', 0), 'react')
+
+  const b1 = makeBookmark('b1', 'Tracked Guide', 'https://guide.example.com/post?id=9')
+  const b2 = makeBookmark('b2', 'Bound By Id', 'https://bound.example.com/new-path')
+  const b3 = makeBookmark('b3', 'Already Completed', 'https://done.example.com/post')
+  const b4 = makeBookmark('b4', 'Normal Bookmark', 'https://plain.example.com/')
+
+  const sets = buildBookmarkSearchStatusSetsFromRaw({
+    bookmarks: [b1, b2, b3, b4],
+    readLaterState: {
+      version: 1,
+      updatedAt: 100,
+      items: [
+        {
+          id: 'rl-1',
+          url: 'https://guide.example.com/post?id=9&utm_source=newsletter',
+          title: 'Tracked Guide',
+          host: 'guide.example.com',
+          addedAt: 10,
+          readAt: null
+        },
+        {
+          id: 'rl-2',
+          url: 'https://bound.example.com/old-path',
+          title: 'Bound By Id',
+          host: 'bound.example.com',
+          addedAt: 20,
+          readAt: null,
+          bookmarkId: 'b2'
+        },
+        {
+          id: 'rl-3',
+          url: 'https://done.example.com/post',
+          title: 'Already Completed',
+          host: 'done.example.com',
+          addedAt: 30,
+          readAt: 40,
+          bookmarkId: 'b3'
+        }
+      ]
+    }
+  })
+
+  assert.deepEqual([...sets.readLaterIds].sort(), ['b1', 'b2'])
+
+  const indexed: PopupSearchBookmark[] = [b1, b2, b3, b4].map((bookmark) => {
+    const item = indexBookmarkForSearch(bookmark)
+    item.inReadLater = sets.readLaterIds.has(bookmark.id)
+    return item
+  })
+
+  const hits = searchBookmarks('has:read-later', indexed)
+  assert.deepEqual(hits.map((item) => item.id).sort(), ['b1', 'b2'])
+  assert.ok(hits[0].matchReasons.includes('筛选：稍后阅读'))
+
+  const negatedHits = searchBookmarks('-has:read-later', indexed)
+  assert.deepEqual(negatedHits.map((item) => item.id).sort(), ['b3', 'b4'])
+  assert.ok(negatedHits[0].matchReasons.includes('排除：稍后阅读'))
 })

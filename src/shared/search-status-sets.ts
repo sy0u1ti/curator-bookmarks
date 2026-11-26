@@ -6,6 +6,11 @@ import {
 } from './bookmark-reminders.js'
 import { STORAGE_KEYS } from './constants.js'
 import { loadContentSnapshotIndex, normalizeContentSnapshotIndex } from './content-snapshot-search.js'
+import {
+  READ_LATER_STORAGE_KEY,
+  normalizeReadLaterState,
+  normalizeReadLaterUrl
+} from './read-later.js'
 import { isSearchContentForBookmark } from './search/content-identity.js'
 import { parseSearchQuery, type ParsedSearchQuery, type SearchHasFilter } from './search-query.js'
 import { getLocalStorage } from './storage.js'
@@ -20,6 +25,7 @@ export interface BookmarkSearchStatusTarget {
 export interface BookmarkSearchStatusSets {
   snapshotIds: ReadonlySet<string>
   reminderIds: ReadonlySet<string>
+  readLaterIds: ReadonlySet<string>
   brokenIds: ReadonlySet<string>
   duplicateIds: ReadonlySet<string>
 }
@@ -27,11 +33,12 @@ export interface BookmarkSearchStatusSets {
 export const EMPTY_BOOKMARK_SEARCH_STATUS_SETS: BookmarkSearchStatusSets = {
   snapshotIds: new Set<string>(),
   reminderIds: new Set<string>(),
+  readLaterIds: new Set<string>(),
   brokenIds: new Set<string>(),
   duplicateIds: new Set<string>()
 }
 
-const STATUS_SET_FILTERS = new Set<SearchHasFilter>(['snapshot', 'reminder', 'broken', 'duplicate'])
+const STATUS_SET_FILTERS = new Set<SearchHasFilter>(['snapshot', 'reminder', 'read-later', 'broken', 'duplicate'])
 
 export function bookmarkHasHighlightClips(rawNotes: unknown): boolean {
   const text = String(rawNotes ?? '')
@@ -243,16 +250,56 @@ export function collectBrokenBookmarkIds(
   return brokenIds
 }
 
+export function collectReadLaterBookmarkIds(
+  rawReadLaterState: unknown,
+  bookmarks: readonly BookmarkSearchStatusTarget[]
+): Set<string> {
+  const normalized = normalizeReadLaterState(rawReadLaterState)
+  const directIds = new Set<string>()
+  const canonicalKeys = new Set<string>()
+  const duplicateKeys = new Set<string>()
+  for (const item of normalized.items) {
+    if (item.readAt !== null) continue
+    if (item.bookmarkId) directIds.add(item.bookmarkId)
+    const canonical = normalizeReadLaterUrl(item.url)?.canonicalKey
+    if (canonical) canonicalKeys.add(canonical)
+    const duplicateKey = buildCanonicalDuplicateKey(item.url)
+    if (duplicateKey) duplicateKeys.add(duplicateKey)
+  }
+  const matched = new Set<string>()
+  if (!directIds.size && !canonicalKeys.size && !duplicateKeys.size) return matched
+  for (const bookmark of bookmarks) {
+    const id = String(bookmark?.id || '').trim()
+    if (!id) continue
+    if (directIds.has(id)) {
+      matched.add(id)
+      continue
+    }
+    const canonical = bookmark.url ? normalizeReadLaterUrl(bookmark.url)?.canonicalKey : ''
+    if (canonical && canonicalKeys.has(canonical)) {
+      matched.add(id)
+      continue
+    }
+    const duplicateKey = bookmark.url ? buildCanonicalDuplicateKey(bookmark.url) : ''
+    if (duplicateKey && duplicateKeys.has(duplicateKey)) {
+      matched.add(id)
+    }
+  }
+  return matched
+}
+
 export function buildBookmarkSearchStatusSetsFromRaw(input: {
   bookmarks: readonly BookmarkSearchStatusTarget[]
   snapshotIndex?: unknown
   remindersState?: unknown
+  readLaterState?: unknown
   detectionHistory?: unknown
   pendingAvailabilityResults?: unknown
 }): BookmarkSearchStatusSets {
   return {
     snapshotIds: collectSnapshotBookmarkIds(input.snapshotIndex, input.bookmarks),
     reminderIds: collectReminderBookmarkIds(input.remindersState, input.bookmarks),
+    readLaterIds: collectReadLaterBookmarkIds(input.readLaterState, input.bookmarks),
     brokenIds: collectBrokenBookmarkIds(input.detectionHistory, input.pendingAvailabilityResults),
     duplicateIds: collectCanonicalDuplicateBookmarkIds(input.bookmarks)
   }
@@ -265,7 +312,8 @@ export async function loadBookmarkSearchStatusSets(
     getLocalStorage([
       STORAGE_KEYS.detectionHistory,
       STORAGE_KEYS.pendingAvailabilityResults,
-      BOOKMARK_REMINDERS_STORAGE_KEY
+      BOOKMARK_REMINDERS_STORAGE_KEY,
+      READ_LATER_STORAGE_KEY
     ]),
     loadContentSnapshotIndex()
   ])
@@ -273,6 +321,7 @@ export async function loadBookmarkSearchStatusSets(
     bookmarks,
     snapshotIndex,
     remindersState: stored[BOOKMARK_REMINDERS_STORAGE_KEY],
+    readLaterState: stored[READ_LATER_STORAGE_KEY],
     detectionHistory: stored[STORAGE_KEYS.detectionHistory],
     pendingAvailabilityResults: stored[STORAGE_KEYS.pendingAvailabilityResults]
   })

@@ -39,6 +39,7 @@ const HEALTH_STATUS_PILLS: ReadonlyArray<{
   { filter: 'snapshot', label: '有快照', query: 'has:snapshot' },
   { filter: 'highlights', label: '有摘录', query: 'has:highlights' },
   { filter: 'reminder', label: '有提醒', query: 'has:reminder' },
+  { filter: 'read-later', label: '稍后阅读', query: 'has:read-later' },
   { filter: 'duplicate', label: '重复项', query: 'is:duplicate' },
   { filter: 'broken', label: '失效链接', query: 'is:broken', danger: true }
 ]

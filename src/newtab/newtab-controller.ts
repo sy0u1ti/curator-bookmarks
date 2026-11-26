@@ -70,6 +70,7 @@ import {
   type NewTabFolderCandidate
 } from './folder-candidate-cache.js'
 import { BOOKMARK_REMINDERS_STORAGE_KEY } from '../shared/bookmark-reminders.js'
+import { READ_LATER_STORAGE_KEY } from '../shared/read-later.js'
 import { parseSearchQuery, removeSearchChipFromQuery } from '../shared/search-query.js'
 import {
   applySearchAutocompleteItem,
@@ -1194,7 +1195,8 @@ function handleNewTabStorageChanged(
     STORAGE_KEYS.contentSnapshotIndex,
     STORAGE_KEYS.detectionHistory,
     STORAGE_KEYS.pendingAvailabilityResults,
-    BOOKMARK_REMINDERS_STORAGE_KEY
+    BOOKMARK_REMINDERS_STORAGE_KEY,
+    READ_LATER_STORAGE_KEY
   ].some(key => changes[key])) {
     invalidateNewTabSearchStatusSets()
     searchSuggestionCache.clear()

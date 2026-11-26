@@ -17,6 +17,7 @@ export type SearchHasFilter =
   | 'snapshot'
   | 'highlights'
   | 'reminder'
+  | 'read-later'
   | 'duplicate'
   | 'broken'
 export interface SearchTermGroup {
@@ -111,6 +112,11 @@ const HAS_FILTER_ALIASES: Record<string, SearchHasFilter> = {
   重复: 'duplicate',
   重复项: 'duplicate',
   重复书签: 'duplicate',
+  'read-later': 'read-later',
+  readlater: 'read-later',
+  reading: 'read-later',
+  稍后阅读: 'read-later',
+  待读: 'read-later',
   broken: 'broken',
   dead: 'broken',
   invalid: 'broken',
@@ -128,6 +134,7 @@ const HAS_FILTER_LABELS: Record<SearchHasFilter, string> = {
   snapshot: '有快照',
   highlights: '有摘录',
   reminder: '有提醒',
+  'read-later': '稍后阅读',
   duplicate: '重复项',
   broken: '失效链接'
 }
@@ -640,6 +647,7 @@ export function matchesParsedSearchQuery(parsed: ParsedSearchQuery, target: {
   hasSnapshot?: boolean
   hasHighlights?: boolean
   hasReminder?: boolean
+  inReadLater?: boolean
   isDuplicate?: boolean
   isBroken?: boolean
   dateAdded?: number
@@ -692,6 +700,8 @@ export function matchesParsedSearchQuery(parsed: ParsedSearchQuery, target: {
   }
   if (hasFilters.includes('reminder') && !target.hasReminder) return false
   if (excludedHasFilters.includes('reminder') && Boolean(target.hasReminder)) return false
+  if (hasFilters.includes('read-later') && !target.inReadLater) return false
+  if (excludedHasFilters.includes('read-later') && Boolean(target.inReadLater)) return false
   if (hasFilters.includes('duplicate') && !target.isDuplicate) return false
   if (excludedHasFilters.includes('duplicate') && Boolean(target.isDuplicate)) return false
   if (hasFilters.includes('broken') && !target.isBroken) return false

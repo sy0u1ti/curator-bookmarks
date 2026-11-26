@@ -59,6 +59,7 @@ export interface PopupSearchBookmark extends BookmarkRecord {
   hasSnapshot?: boolean
   hasHighlights?: boolean
   hasReminder?: boolean
+  inReadLater?: boolean
   isDuplicate?: boolean
   isBroken?: boolean
   openCount?: number
@@ -1359,6 +1360,7 @@ function matchesStructuredFilters(
     hasSnapshot: Boolean(bookmark.hasSnapshot),
     hasHighlights: Boolean(bookmark.hasHighlights),
     hasReminder: Boolean(bookmark.hasReminder),
+    inReadLater: Boolean(bookmark.inReadLater),
     isDuplicate: Boolean(bookmark.isDuplicate),
     isBroken: Boolean(bookmark.isBroken),
     dateAdded: bookmark.dateAdded
@@ -1453,6 +1455,10 @@ function matchesStructuredFilters(
     addReason(reasons, '筛选：含定时提醒')
   }
 
+  if (hasFilters.includes('read-later')) {
+    addReason(reasons, '筛选：稍后阅读')
+  }
+
   if (hasFilters.includes('duplicate')) {
     addReason(reasons, '筛选：重复书签')
   }
@@ -1498,6 +1504,10 @@ function matchesStructuredFilters(
 
   if (excludedHasFilters.includes('reminder')) {
     addReason(reasons, '排除：有提醒')
+  }
+
+  if (excludedHasFilters.includes('read-later')) {
+    addReason(reasons, '排除：稍后阅读')
   }
 
   if (excludedHasFilters.includes('duplicate')) {
@@ -2108,6 +2118,8 @@ function matchesSearchCandidateFilters(
   if (excludedHasFilters.includes('highlights') && Boolean(bookmark.hasHighlights)) return false
   if (hasFilters.includes('reminder') && !bookmark.hasReminder) return false
   if (excludedHasFilters.includes('reminder') && Boolean(bookmark.hasReminder)) return false
+  if (hasFilters.includes('read-later') && !bookmark.inReadLater) return false
+  if (excludedHasFilters.includes('read-later') && Boolean(bookmark.inReadLater)) return false
   if (hasFilters.includes('duplicate') && !bookmark.isDuplicate) return false
   if (excludedHasFilters.includes('duplicate') && Boolean(bookmark.isDuplicate)) return false
   if (hasFilters.includes('broken') && !bookmark.isBroken) return false

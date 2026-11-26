@@ -33,8 +33,10 @@ import {
 import { PopupSearchChips } from './PopupSearchChips'
 import { PopupQuicklinkBar } from './PopupQuicklinkBar'
 import { PopupInboxPill, usePopupInboxPendingCount } from './PopupInboxBar'
+import { PopupReadLaterPill } from './PopupReadLaterBar'
 import { usePopupInboxOpen } from '../popup-inbox-state'
 import { usePopupOpenTabsOpen } from '../popup-open-tabs-state'
+import { usePopupReadLaterOpen, usePopupReadLaterUnreadCount } from '../popup-read-later-state'
 import { PopupOpenTabsTrigger } from './PopupOpenTabsPanel'
 import { PopupKeyboardHelpButton, PopupWorkspaceTools } from './PopupWorkspaceTools'
 import { usePopupSearchInputAria } from '../popup-workspace-state'
@@ -276,8 +278,15 @@ export function PopupChromeHost({
   const autocompleteSource = usePopupSearchAutocompleteSource()
   const inboxPendingCount = usePopupInboxPendingCount()
   const inboxOpen = usePopupInboxOpen()
+  const readLaterUnreadCount = usePopupReadLaterUnreadCount()
+  const readLaterOpen = usePopupReadLaterOpen()
   const openTabsOpen = usePopupOpenTabsOpen()
-  const showSearchMetaRow = searchChips.length > 0 || inboxPendingCount > 0 || inboxOpen
+  const showSearchMetaRow =
+    searchChips.length > 0 ||
+    inboxPendingCount > 0 ||
+    inboxOpen ||
+    readLaterUnreadCount > 0 ||
+    readLaterOpen
   const searchAria = usePopupSearchInputAria(state.search.query)
   const searchInputRef = usePopupSearchInput(state.search.query, smartActive, isEmbeddedOptions)
   const [searchFocused, setSearchFocused] = useState(false)
@@ -310,11 +319,11 @@ export function PopupChromeHost({
   }, [searchInputRef, state.search.query])
 
   const autocomplete = useMemo(() => {
-    if (!searchFocused || quicklinkOpen || inboxOpen || openTabsOpen) {
+    if (!searchFocused || quicklinkOpen || inboxOpen || openTabsOpen || readLaterOpen) {
       return { active: null, items: [] as SearchAutocompleteItem[] }
     }
     return getSearchAutocompleteSuggestions(state.search.query, searchCursor, autocompleteSource)
-  }, [autocompleteSource, inboxOpen, openTabsOpen, quicklinkOpen, searchCursor, searchFocused, state.search.query])
+  }, [autocompleteSource, inboxOpen, openTabsOpen, quicklinkOpen, readLaterOpen, searchCursor, searchFocused, state.search.query])
 
   const activeTokenKey = autocomplete.active?.key || ''
   useEffect(() => {
@@ -521,7 +530,10 @@ export function PopupChromeHost({
                     <div className={searchChipsScrollRailClass}>
                       <PopupSearchChips />
                     </div>
-                    <PopupInboxPill />
+                    <div className="ml-auto flex shrink-0 items-center gap-1 empty:hidden">
+                      <PopupReadLaterPill />
+                      <PopupInboxPill />
+                    </div>
                   </div>
                   <PopupSearchAutocomplete
                     open={autocompleteOpen}
@@ -605,7 +617,10 @@ export function PopupChromeHost({
                   <div className={searchChipsScrollRailClass}>
                     <PopupSearchChips />
                   </div>
-                  <PopupInboxPill />
+                  <div className="ml-auto flex shrink-0 items-center gap-1 empty:hidden">
+                    <PopupReadLaterPill />
+                    <PopupInboxPill />
+                  </div>
                 </div>
                 <PopupSearchAutocomplete
                   open={autocompleteOpen}

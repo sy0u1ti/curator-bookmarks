@@ -253,3 +253,20 @@ test('buildSearchAutocompleteSource ignores orphan records, overridden AI tags, 
   assert.equal(source.hasCounts.tags, 2)
   assert.equal(source.hasCounts.untagged, 1)
 })
+
+test('search autocomplete suggests read-later for has:, -has:, and Chinese 状态:待读 prefixes', () => {
+  const source = createSampleSource()
+  const hasRead = getSearchAutocompleteSuggestions('has:read', 8, source)
+  assert.equal(hasRead.items[0]?.label, 'has:read-later')
+  assert.equal(hasRead.items[0]?.alias, '稍后阅读')
+
+  const negRead = getSearchAutocompleteSuggestions('-has:read', 9, source)
+  assert.equal(negRead.items[0]?.label, '-has:read-later')
+
+  const zhWait = getSearchAutocompleteSuggestions('状态:待', 4, source)
+  assert.equal(zhWait.items[0]?.label, '状态:read-later')
+  assert.equal(zhWait.items[0]?.insertValue, 'read-later')
+
+  const applied = applySearchAutocompleteItem('状态:待', zhWait.active!, zhWait.items[0]!)
+  assert.equal(applied.nextQuery, '状态:read-later ')
+})

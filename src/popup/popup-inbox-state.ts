@@ -1,5 +1,6 @@
 import { createUiViewStoreSlice, useUiViewStoreSlice } from '../shared/ui-view-store.js'
 import { setPopupOpenTabsOpen } from './popup-open-tabs-state.js'
+import { setPopupReadLaterOpen } from './popup-read-later-state.js'
 
 const popupInboxOpenStore = createUiViewStoreSlice<boolean>('popup', 'inbox-open', false)
 
@@ -8,7 +9,10 @@ export function isPopupInboxOpen(): boolean {
 }
 
 export function setPopupInboxOpen(open: boolean): void {
-  if (open) setPopupOpenTabsOpen(false)
+  if (open) {
+    setPopupOpenTabsOpen(false)
+    setPopupReadLaterOpen(false)
+  }
   if (popupInboxOpenStore.getState() !== open) {
     popupInboxOpenStore.setState(open)
   }

@@ -19,7 +19,9 @@ import { usePopupSyncMonitor } from './popup-sync-state'
 import { PopupSmartClassifierHost } from './components/PopupSmartClassifierHost'
 import { PopupContentHost } from './components/PopupContentHost'
 import { PopupInboxTriagePanel, setPopupInboxOpen, usePopupInboxOpen } from './components/PopupInboxBar'
+import { PopupReadLaterPanel } from './components/PopupReadLaterBar'
 import { setPopupOpenTabsOpen, usePopupOpenTabsOpen } from './popup-open-tabs-state'
+import { setPopupReadLaterOpen, usePopupReadLaterOpen } from './popup-read-later-state'
 import { PopupOpenTabsPanel } from './components/PopupOpenTabsPanel'
 import { PopupHostEnvironmentProvider } from './components/PopupContent'
 import { PopupEmbeddedActivityOverlay } from './components/PopupActivityHost'
@@ -76,6 +78,7 @@ export function PopupEmbeddedBookmarkManager({
   usePopupController()
   const inboxOpen = usePopupInboxOpen()
   const openTabsOpen = usePopupOpenTabsOpen()
+  const readLaterOpen = usePopupReadLaterOpen()
   const modalsView = usePopupModalsView()
   const qrOpen = usePopupBookmarkQrOpen()
   const modalOpen = modalsView.open
@@ -94,6 +97,7 @@ export function PopupEmbeddedBookmarkManager({
       document.removeEventListener('pointerdown', cancelPendingSearchActivation, true)
       setPopupInboxOpen(false)
       setPopupOpenTabsOpen(false)
+      setPopupReadLaterOpen(false)
     }
   }, [])
 
@@ -112,11 +116,12 @@ export function PopupEmbeddedBookmarkManager({
       >
         <PopupChromeHost embedded="options" />
         <div className="relative min-h-0 flex-1 overflow-hidden">
-          <div className="h-full min-h-0" inert={inboxOpen || openTabsOpen || undefined} aria-hidden={inboxOpen || openTabsOpen || undefined}>
+          <div className="h-full min-h-0" inert={inboxOpen || openTabsOpen || readLaterOpen || undefined} aria-hidden={inboxOpen || openTabsOpen || readLaterOpen || undefined}>
             <PopupContentHost />
           </div>
           {inboxOpen ? <PopupInboxTriagePanel className="absolute inset-0 z-10" onOpenFullInbox={onOpenInboxSection} /> : null}
           {openTabsOpen ? <PopupOpenTabsPanel className="absolute inset-0 z-10" /> : null}
+          {readLaterOpen ? <PopupReadLaterPanel className="absolute inset-0 z-10" /> : null}
         </div>
         <PopupEmbeddedActivityOverlay />
       </div>
@@ -188,6 +193,7 @@ function PopupShell({ portalContainer }: { portalContainer?: HTMLElement | null 
       window.removeEventListener('pagehide', dispatchPopupPageHide)
       setPopupInboxOpen(false)
       setPopupOpenTabsOpen(false)
+      setPopupReadLaterOpen(false)
     }
   }, [])
 

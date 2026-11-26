@@ -27,6 +27,7 @@ import { closePopupQuickTag } from '../popup-quick-tag-state'
 import { setPopupInboxOpen } from '../popup-inbox-state'
 import { usePopupLiveBookmarksSnapshot } from '../popup-live-bookmarks-store'
 import { isPopupOpenTabsOpen, setPopupOpenTabsOpen, usePopupOpenTabsOpen } from '../popup-open-tabs-state'
+import { setPopupReadLaterOpen } from '../popup-read-later-state'
 import { setPopupSyncOpen } from '../popup-sync-state'
 import { PopupFolderPicker } from './PopupFolderPicker'
 import type { PopupFolderPickerState, PopupFolderTreeOptionViewModel } from './PopupViewModels'
@@ -61,6 +62,7 @@ export function togglePopupOpenTabsPanel(): void {
   const next = !isPopupOpenTabsOpen()
   if (next) {
     setPopupInboxOpen(false)
+    setPopupReadLaterOpen(false)
     setPopupSyncOpen(false)
     closePopupQuickTag()
   }

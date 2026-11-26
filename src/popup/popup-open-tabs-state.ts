@@ -1,4 +1,5 @@
 import { createUiViewStoreSlice, useUiViewStoreSlice } from '../shared/ui-view-store.js'
+import { setPopupReadLaterOpen } from './popup-read-later-state.js'
 
 interface PopupOpenTabsState {
   open: boolean
@@ -14,6 +15,7 @@ export function isPopupOpenTabsOpen(): boolean {
 
 export function setPopupOpenTabsOpen(open: boolean): void {
   const next = Boolean(open)
+  if (next) setPopupReadLaterOpen(false)
   if (popupOpenTabsStore.getState().open === next) return
   popupOpenTabsStore.setState({ open: next })
 }
