@@ -1,4 +1,5 @@
 import {
+  memo,
   useCallback,
   useDeferredValue,
   useEffect,
@@ -41,6 +42,11 @@ import {
   OPTION_TOOL_PANEL_CLASS
 } from './option-layout-classes.js'
 import { OptionEmptyState } from './OptionEmptyState.js'
+import {
+  computeStringDiffSegments,
+  evaluateInlineRegexSample,
+  type TextDiffSegment
+} from '../../shared/url-diff-segments.js'
 
 export interface UrlBulkReplacePanelProps {
   active?: boolean
@@ -48,21 +54,54 @@ export interface UrlBulkReplacePanelProps {
 
 type StatusTone = 'neutral' | 'success' | 'warning' | 'error'
 
-const FORM_PANEL_CLASS = `${OPTION_TOOL_PANEL_CLASS} mt-5 grid gap-4 p-5 max-[760px]:mt-4 max-[760px]:p-4`
-const FIELD_GRID_CLASS = 'grid grid-cols-2 gap-3.5 max-[760px]:grid-cols-1'
-const FIELD_CLASS = 'grid gap-1.5'
+const FORM_PANEL_CLASS = `${OPTION_TOOL_PANEL_CLASS} mt-4 grid gap-4 p-5 max-[760px]:mt-4 max-[760px]:p-4`
+const FIELD_GRID_CLASS = 'grid grid-cols-2 gap-4 max-[760px]:grid-cols-1'
+const FIELD_CLASS = 'grid gap-2'
 const FIELD_LABEL_CLASS = 'text-xs font-medium leading-4 text-ds-text-secondary'
 const TOGGLE_BAR_CLASS =
-  'flex flex-wrap items-center gap-x-6 gap-y-2.5 border-t border-ds-border-subtle pt-3.5'
-const TOGGLE_ITEM_CLASS = 'inline-flex items-center gap-2.5 text-xs font-medium text-ds-text-primary'
+  'flex flex-wrap items-center gap-x-6 gap-y-2 border-t border-ds-border-subtle pt-4'
+const TOGGLE_ITEM_CLASS = 'inline-flex items-center gap-2 text-xs font-medium text-ds-text-primary'
+const REGEX_TESTER_CLASS = 'grid gap-2 border-t border-ds-border-subtle pt-4'
 const ACTION_BAR_CLASS =
-  'flex flex-wrap items-center justify-between gap-3 border-t border-ds-border-subtle pt-3.5'
+  'flex flex-wrap items-center justify-between gap-3 border-t border-ds-border-subtle pt-4'
 const ACTION_GROUP_CLASS = 'flex min-w-0 flex-wrap items-center gap-2'
 const STATUS_CLASS =
   'm-0 mt-3 text-xs leading-[1.5] text-ds-text-secondary [overflow-wrap:anywhere]'
 const DIFF_BOX_CLASS =
-  'mt-2 grid gap-1.5 rounded-ds-sm border border-ds-border-subtle bg-ds-page/60 px-3 py-2 text-xs'
+  'mt-2 grid gap-2 rounded-ds-sm border border-ds-border-subtle bg-ds-page/60 px-3 py-2 text-xs'
 const DIFF_ROW_CLASS = 'flex min-w-0 items-start gap-2'
+const DIFF_REMOVED_CLASS = 'rounded-ds-xs bg-ds-danger-soft text-ds-danger-text line-through [box-decoration-break:clone]'
+const DIFF_ADDED_CLASS = 'rounded-ds-xs bg-ds-success-soft font-medium text-ds-success-text [box-decoration-break:clone]'
+const REGEX_MATCH_CLASS = 'rounded-ds-xs bg-ds-accent-soft font-medium text-ds-accent-text [box-decoration-break:clone]'
+const DEFAULT_REGEX_SAMPLE_URL = 'http://old.example.com/docs/guide?ref=1'
+
+function renderDiffSegments(segments: readonly TextDiffSegment[], mode: 'before' | 'after') {
+  return segments.map((segment, index) => {
+    if (mode === 'before' && segment.kind === 'removed') {
+      return <mark key={index} data-diff-segment="removed" className={DIFF_REMOVED_CLASS}>{segment.text}</mark>
+    }
+    if (mode === 'after' && segment.kind === 'added') {
+      return <mark key={index} data-diff-segment="added" className={DIFF_ADDED_CLASS}>{segment.text}</mark>
+    }
+    return <span key={index} data-diff-segment="unchanged">{segment.text}</span>
+  })
+}
+
+const UrlDiffPreview = memo(function UrlDiffPreview({ originalUrl, nextUrl }: Pick<UrlBulkReplaceMatch, 'originalUrl' | 'nextUrl'>) {
+  const diff = computeStringDiffSegments(originalUrl, nextUrl)
+  return (
+    <div className={DIFF_BOX_CLASS}>
+      <div className={DIFF_ROW_CLASS}>
+        <span className="w-11 shrink-0 font-medium text-ds-text-muted">原网址</span>
+        <code className="min-w-0 flex-1 break-all font-mono text-ds-text-muted">{renderDiffSegments(diff.before, 'before')}</code>
+      </div>
+      <div className={DIFF_ROW_CLASS}>
+        <span className="w-11 shrink-0 font-medium text-ds-text-secondary">新网址</span>
+        <code className="min-w-0 flex-1 break-all font-mono text-ds-text-secondary">{renderDiffSegments(diff.after, 'after')}</code>
+      </div>
+    </div>
+  )
+})
 
 const RESTING_STATUS_RESERVE = ['替换前会自动创建恢复点，支持一键撤销本次批量替换。'] as const
 
@@ -121,6 +160,7 @@ export function UrlBulkReplacePanel({ active = true }: UrlBulkReplacePanelProps 
   const [folderFilter, setFolderFilter] = useState('')
   const [useRegex, setUseRegex] = useState(false)
   const [caseSensitive, setCaseSensitive] = useState(false)
+  const [regexSampleUrl, setRegexSampleUrl] = useState<string | null>(null)
   const [appliedCriteria, setAppliedCriteria] = useState<UrlBulkReplaceOptions | null>(null)
   const [excludedIds, setExcludedIds] = useState<Set<string>>(() => new Set())
   const [visibleLimit, setVisibleLimit] = useState(100)
@@ -465,6 +505,20 @@ export function UrlBulkReplacePanel({ active = true }: UrlBulkReplacePanelProps 
     }
   }
 
+  const effectiveRegexSampleUrl = regexSampleUrl ?? bookmarks[0]?.url ?? ''
+  const inlineRegexResult = useMemo(
+    () =>
+      useRegex
+        ? evaluateInlineRegexSample({
+            sampleUrl: effectiveRegexSampleUrl,
+            pattern: findValue,
+            replacement: replaceValue,
+            caseSensitive
+          })
+        : null,
+    [caseSensitive, effectiveRegexSampleUrl, findValue, replaceValue, useRegex]
+  )
+
   const previewError = previewResult?.error ?? null
   const effectiveStatusTone: StatusTone = previewError
     ? 'error'
@@ -482,7 +536,7 @@ export function UrlBulkReplacePanel({ active = true }: UrlBulkReplacePanelProps 
     RESTING_STATUS_RESERVE[0]
 
   return (
-    <div>
+    <div className="[&_.base-input]:px-3 [&_.curator-button:not(.curator-icon-button)]:px-3">
       <section className={FORM_PANEL_CLASS} aria-label="批量网址查找与替换条件">
         <div className={FIELD_GRID_CLASS}>
           <div className={FIELD_CLASS}>
@@ -525,7 +579,7 @@ export function UrlBulkReplacePanel({ active = true }: UrlBulkReplacePanelProps 
               list={folderDatalistId}
               value={folderFilter}
               placeholder="留空匹配全部书签，或输入路径前缀（如：书签栏 / 开发）"
-              className={folderFilter ? 'pr-8' : undefined}
+              className={folderFilter ? 'pr-8!' : undefined}
               onChange={(event) => setFolderFilter(event.target.value)}
               onKeyDown={handleInputEnterPreview}
             />
@@ -553,25 +607,114 @@ export function UrlBulkReplacePanel({ active = true }: UrlBulkReplacePanelProps 
           <label htmlFor="bulk-replace-regex-toggle" className={`${TOGGLE_ITEM_CLASS} cursor-pointer`}>
             <SwitchControl
               id="bulk-replace-regex-toggle"
-              aria-label="正则表达式"
+              aria-labelledby="bulk-replace-regex-text"
               checked={useRegex}
               disabled={isBusy}
               onCheckedChange={(checked) => setUseRegex(Boolean(checked))}
             />
-            <span>正则表达式</span>
+            <span id="bulk-replace-regex-text">正则表达式</span>
           </label>
 
           <label htmlFor="bulk-replace-case-toggle" className={`${TOGGLE_ITEM_CLASS} cursor-pointer`}>
             <SwitchControl
               id="bulk-replace-case-toggle"
-              aria-label="区分大小写"
+              aria-labelledby="bulk-replace-case-text"
               checked={caseSensitive}
               disabled={isBusy}
               onCheckedChange={(checked) => setCaseSensitive(Boolean(checked))}
             />
-            <span>区分大小写</span>
+            <span id="bulk-replace-case-text">区分大小写</span>
           </label>
         </div>
+
+        {useRegex && inlineRegexResult ? (
+          <div className={REGEX_TESTER_CLASS} data-inline-regex-tester="true">
+            <div className="grid min-w-0 grid-cols-[minmax(0,1fr)_7rem] items-center gap-2">
+              <label htmlFor="bulk-replace-regex-sample" className={FIELD_LABEL_CLASS}>
+                正则样本测试
+              </label>
+              <span
+                data-inline-regex-status={inlineRegexResult.status}
+                className={
+                  inlineRegexResult.status === 'invalid'
+                    ? 'text-xs font-medium text-ds-danger-text'
+                    : inlineRegexResult.status === 'matched'
+                      ? 'text-xs font-medium text-ds-success-text tabular-nums'
+                      : 'text-xs text-ds-text-muted'
+                }
+              >
+                {inlineRegexResult.status === 'invalid'
+                    ? '无法预览'
+                  : inlineRegexResult.status === 'matched'
+                    ? `命中 ${inlineRegexResult.matchCount} 处`
+                    : inlineRegexResult.status === 'no-match'
+                      ? '当前样本未命中'
+                      : '输入正则后实时试炼'}
+              </span>
+            </div>
+            <Input
+              id="bulk-replace-regex-sample"
+              size="sm"
+              aria-describedby="bulk-replace-regex-feedback"
+              value={effectiveRegexSampleUrl}
+              placeholder={DEFAULT_REGEX_SAMPLE_URL}
+              spellCheck={false}
+              onChange={(event) => setRegexSampleUrl(event.target.value)}
+            />
+            <div
+              id="bulk-replace-regex-feedback" role="region" aria-label="正则样本反馈" tabIndex={0}
+              className="h-24 min-w-0 overflow-y-auto overscroll-contain rounded-ds-sm bg-ds-page/60 px-3 py-2 text-xs [scrollbar-gutter:stable]"
+            >
+              {inlineRegexResult.status === 'invalid' ? (
+                <p className="m-0 text-ds-danger-text [overflow-wrap:anywhere]" role="alert">{inlineRegexResult.error}</p>
+              ) : (
+                <div className="grid gap-2">
+                  {inlineRegexResult.matchCount > inlineRegexResult.matches.length && (
+                    <p className="m-0 text-ds-text-secondary">仅高亮前 {inlineRegexResult.matches.length} 处，替换结果包含全部命中。</p>
+                  )}
+                  <div className={DIFF_ROW_CLASS}>
+                    <span className="w-12 shrink-0 font-medium text-ds-text-muted">命中区间</span>
+                    <code className="min-w-0 flex-1 break-all font-mono text-ds-text-muted" data-inline-regex-matches="">
+                      {inlineRegexResult.highlightSegments.map((seg, idx) =>
+                        seg.matched ? (
+                          <mark key={idx} data-regex-hit="true" className={REGEX_MATCH_CLASS}>
+                            {seg.text}
+                          </mark>
+                        ) : (
+                          <span key={idx}>{seg.text}</span>
+                        )
+                      )}
+                    </code>
+                  </div>
+                  {inlineRegexResult.status === 'matched' && inlineRegexResult.matches[0]?.groups.length ? (
+                    <div className={DIFF_ROW_CLASS}>
+                      <span className="w-12 shrink-0 font-medium text-ds-text-muted">捕获组</span>
+                      <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2" data-inline-regex-groups="">
+                        {inlineRegexResult.matches[0].groups.map((groupVal, groupIdx) => (
+                          <span
+                            key={groupIdx}
+                            className="inline-flex max-w-full items-center gap-1 rounded-ds-xs bg-ds-surface-2 px-2 py-0 font-mono text-[11px] leading-5 text-ds-text-secondary"
+                          >
+                            <span className="text-ds-text-muted">${groupIdx + 1}=</span>
+                            <span className="truncate">{groupVal || '(空)'}</span>
+                          </span>
+                        ))}
+                      </div>
+                    </div>
+                  ) : null}
+                  <div className={DIFF_ROW_CLASS}>
+                    <span className="w-12 shrink-0 font-medium text-ds-text-secondary">替换结果</span>
+                    <code className="min-w-0 flex-1 break-all font-mono text-ds-text-secondary" data-inline-regex-output="">
+                      {inlineRegexResult.status === 'matched'
+                        ? renderDiffSegments(inlineRegexResult.diff.after, 'after')
+                        : effectiveRegexSampleUrl}
+                    </code>
+                  </div>
+                </div>
+              )}
+            </div>
+          </div>
+        ) : null}
 
         <div className={ACTION_BAR_CLASS}>
           <div className={ACTION_GROUP_CLASS}>
@@ -627,13 +770,13 @@ export function UrlBulkReplacePanel({ active = true }: UrlBulkReplacePanelProps 
           (previewResult?.skippedTooLongCount ?? 0) > 0 ? (
             <div className={ACTION_GROUP_CLASS}>
               {(previewResult?.skippedInvalidCount ?? 0) > 0 ? (
-                <Badge tone="warning" className="tabular-nums">
+                <Badge tone="warning" className="py-0! tabular-nums">
                   <Icon name="AlertTriangle" size={12} className="mr-1 shrink-0" aria-hidden="true" />
                   <span>已跳过 {previewResult?.skippedInvalidCount} 条无效网址改写</span>
                 </Badge>
               ) : null}
               {(previewResult?.skippedTooLongCount ?? 0) > 0 ? (
-                <Badge tone="warning" className="tabular-nums">
+                <Badge tone="warning" className="py-0! tabular-nums">
                   <Icon name="AlertTriangle" size={12} className="mr-1 shrink-0" aria-hidden="true" />
                   <span>已跳过 {previewResult?.skippedTooLongCount} 条超长网址</span>
                 </Badge>
@@ -667,14 +810,14 @@ export function UrlBulkReplacePanel({ active = true }: UrlBulkReplacePanelProps 
           </div>
         ) : (
           <section className={OPTION_LIST_SECTION_CLASS} aria-labelledby="bulk-replace-preview-title">
-            <div className={OPTION_LIST_HEADER_CLASS}>
-              <div className="flex min-w-0 items-center gap-2.5">
+            <div className={`${OPTION_LIST_HEADER_CLASS} py-3!`}>
+              <div className="flex min-w-0 items-center gap-2">
                 <Icon name="ListChecks" size={16} className="shrink-0 text-ds-text-muted" aria-hidden="true" />
                 <div className="min-w-0">
                   <h2 id="bulk-replace-preview-title" className="m-0 text-sm font-semibold text-ds-text-primary">
                     替换差异预览
                   </h2>
-                  <p className="m-0 mt-0.5 text-xs text-ds-text-muted tabular-nums">
+                  <p className="m-0 mt-1 text-xs text-ds-text-muted tabular-nums">
                     共匹配 {activeMatches.length} 条书签，已选择 {selectedMatches.length} 条执行替换
                     {duplicateConflictCount > 0
                       ? `（含 ${duplicateConflictCount} 条目标重复，默认不勾选）`
@@ -702,7 +845,7 @@ export function UrlBulkReplacePanel({ active = true }: UrlBulkReplacePanelProps 
                 >
                   取消全选
                 </Button>
-                <Badge tone="neutral" className="tabular-nums">
+                <Badge tone="neutral" className="py-0! tabular-nums">
                   {selectedMatches.length} / {activeMatches.length}
                 </Badge>
               </div>
@@ -713,10 +856,10 @@ export function UrlBulkReplacePanel({ active = true }: UrlBulkReplacePanelProps 
                 const isDuplicateConflict = Boolean(match.duplicateConflict)
                 const isSelected = !isDuplicateConflict && !excludedIds.has(match.bookmarkId)
                 return (
-                  <li key={match.bookmarkId} className={OPTION_LIST_ROW_CLASS}>
+                  <li key={match.bookmarkId} className={`${OPTION_LIST_ROW_CLASS} py-3!`}>
                     <div className="flex min-w-0 items-start gap-3">
                       <CheckboxControl
-                        className={`${OPTION_RESULT_CHECKBOX_CLASS} mt-0.5 shrink-0`}
+                        className={`${OPTION_RESULT_CHECKBOX_CLASS} mt-1 shrink-0`}
                         checked={isSelected}
                         disabled={isBusy || isDuplicateConflict}
                         aria-label={`选择书签 ${match.title}`}
@@ -732,7 +875,7 @@ export function UrlBulkReplacePanel({ active = true }: UrlBulkReplacePanelProps 
                               {match.title}
                             </span>
                             {isDuplicateConflict ? (
-                              <Badge tone="warning" title={match.duplicateConflict}>
+                              <Badge tone="warning" className="py-0!" title={match.duplicateConflict}>
                                 <Icon
                                   name="AlertTriangle"
                                   size={12}
@@ -756,24 +899,7 @@ export function UrlBulkReplacePanel({ active = true }: UrlBulkReplacePanelProps 
                           </p>
                         ) : null}
 
-                        <div className={DIFF_BOX_CLASS}>
-                          <div className={DIFF_ROW_CLASS}>
-                            <span className="w-11 shrink-0 font-medium text-ds-text-muted">
-                              原网址
-                            </span>
-                            <code className="min-w-0 flex-1 break-all font-mono text-ds-text-muted line-through">
-                              {match.originalUrl}
-                            </code>
-                          </div>
-                          <div className={DIFF_ROW_CLASS}>
-                            <span className="w-11 shrink-0 font-medium text-ds-success-text">
-                              新网址
-                            </span>
-                            <code className="min-w-0 flex-1 break-all font-mono text-ds-success-text">
-                              {match.nextUrl}
-                            </code>
-                          </div>
-                        </div>
+                        <UrlDiffPreview originalUrl={match.originalUrl} nextUrl={match.nextUrl} />
                       </div>
                     </div>
                   </li>
@@ -781,7 +907,7 @@ export function UrlBulkReplacePanel({ active = true }: UrlBulkReplacePanelProps 
               })}
             </ul>
             {activeMatches.length > visibleLimit ? (
-              <div className="flex items-center justify-center border-t border-ds-border-subtle px-4 py-2.5">
+              <div className="flex items-center justify-center border-t border-ds-border-subtle px-4 py-3">
                 <Button
                   size="sm"
                   type="button"

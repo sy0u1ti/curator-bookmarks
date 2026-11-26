@@ -26,6 +26,7 @@ import {
   OPTION_TOOL_PANEL_CLASS
 } from './option-layout-classes.js'
 import { OptionEmptyState } from './OptionEmptyState.js'
+import { computeStringDiffSegments } from '../../shared/url-diff-segments.js'
 
 export interface TitleCleanerPanelProps {
   active?: boolean
@@ -872,6 +873,7 @@ export function TitleCleanerPanel({ active = true }: TitleCleanerPanelProps = {}
             <ul className="m-0 flex max-h-[420px] list-none flex-col divide-y divide-ds-border-subtle overflow-y-auto p-0">
               {visibleItems.map((item) => {
                 const isSelected = !excludedIds.has(item.bookmarkId)
+                const titleDiff = computeStringDiffSegments(item.originalTitle, item.cleanedTitle)
                 return (
                   <li key={item.bookmarkId} className={OPTION_LIST_ROW_CLASS}>
                     <div className="flex min-w-0 items-start gap-3">
@@ -916,24 +918,40 @@ export function TitleCleanerPanel({ active = true }: TitleCleanerPanelProps = {}
                             <span className="w-11 shrink-0 font-medium text-ds-text-muted">
                               原标题
                             </span>
-                            <span className="min-w-0 flex-1 break-words text-ds-text-muted line-through">
-                              {item.originalTitle}
+                            <span className="min-w-0 flex-1 break-words text-ds-text-muted">
+                              {titleDiff.before.map((seg, idx) =>
+                                seg.kind === 'removed' ? (
+                                  <mark
+                                    key={idx}
+                                    data-diff-segment="removed"
+                                    className="rounded-ds-xs bg-ds-danger-soft text-ds-danger-text line-through [box-decoration-break:clone]"
+                                  >
+                                    {seg.text}
+                                  </mark>
+                                ) : (
+                                  <span key={idx} data-diff-segment="unchanged">{seg.text}</span>
+                                )
+                              )}
                             </span>
                           </div>
                           <div className={DIFF_ROW_CLASS}>
-                            <span className="w-11 shrink-0 font-medium text-ds-success-text">
+                            <span className="w-11 shrink-0 font-medium text-ds-text-secondary">
                               净化后
                             </span>
-                            <span className="flex min-w-0 flex-1 items-start gap-1.5 font-medium text-ds-text-primary">
-                              <Icon
-                                name="ArrowRight"
-                                size={12}
-                                className="mt-0.5 shrink-0 text-ds-success-text"
-                                aria-hidden="true"
-                              />
-                              <span className="min-w-0 flex-1 break-words">
-                                {item.cleanedTitle}
-                              </span>
+                            <span className="min-w-0 flex-1 break-words font-medium text-ds-text-secondary">
+                              {titleDiff.after.map((seg, idx) =>
+                                seg.kind === 'added' ? (
+                                  <mark
+                                    key={idx}
+                                    data-diff-segment="added"
+                                    className="rounded-ds-xs bg-ds-success-soft font-medium text-ds-success-text [box-decoration-break:clone]"
+                                  >
+                                    {seg.text}
+                                  </mark>
+                                ) : (
+                                  <span key={idx} data-diff-segment="unchanged">{seg.text}</span>
+                                )
+                              )}
                             </span>
                           </div>
                         </div>

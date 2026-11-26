@@ -883,6 +883,7 @@ function closePopupQuicklinkBar(options: { restoreFocus?: boolean } = {}): void 
   dispatchPopupQuicklinkView(null)
   if (options.restoreFocus) {
     window.requestAnimationFrame(() => {
+      if (getPopupQuicklinkView()) return
       if (returnFocusTarget && returnFocusTarget.isConnected && !returnFocusTarget.closest('[hidden], [inert]')) {
         returnFocusTarget.focus({ preventScroll: true })
         return

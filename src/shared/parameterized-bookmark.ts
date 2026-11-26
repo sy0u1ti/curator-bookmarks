@@ -178,22 +178,30 @@ export function expandParameterizedBookmarkUrl(
   }
 }
 
-export function formatParameterizedUrlPreview(
+export function buildParameterizedUrlSegments(
   rawUrl: string,
   values: Record<string, string> = {}
-): string {
-  const template = parseParameterizedBookmarkUrl(rawUrl)
-  if (!template) {
-    return String(rawUrl || '').trim()
+): Array<{ kind: 'static' | 'placeholder' | 'value'; text: string }> {
+  const source = String(rawUrl || '').trim()
+  const segments: Array<{ kind: 'static' | 'placeholder' | 'value'; text: string }> = []
+  let cursor = 0
+  if (HTTP_URL_PREFIX_RE.test(source)) {
+    PLACEHOLDER_TOKEN_RE.lastIndex = 0
+    for (const match of source.matchAll(PLACEHOLDER_TOKEN_RE)) {
+      const token = resolvePlaceholderToken(match[0], match[1])
+      if (!token) continue
+      if (match.index > cursor) segments.push({ kind: 'static', text: source.slice(cursor, match.index) })
+      const value = getValueForPlaceholder(values, token, false).trim()
+      segments.push(value ? { kind: 'value', text: encodeURIComponent(value) } : { kind: 'placeholder', text: token.token })
+      cursor = match.index + match[0].length
+    }
   }
-  const single = template.placeholders.length === 1
-  PLACEHOLDER_TOKEN_RE.lastIndex = 0
-  return template.rawUrl.replace(PLACEHOLDER_TOKEN_RE, (fullMatch, group) => {
-    const token = resolvePlaceholderToken(fullMatch, group)
-    if (!token) return fullMatch
-    const rawValue = getValueForPlaceholder(values, token, single).trim()
-    return rawValue ? encodeURIComponent(rawValue) : token.token
-  })
+  if (cursor < source.length) segments.push({ kind: 'static', text: source.slice(cursor) })
+  return segments
+}
+
+export function formatParameterizedUrlPreview(rawUrl: string, values: Record<string, string> = {}): string {
+  return buildParameterizedUrlSegments(rawUrl, values).map(segment => segment.text).join('')
 }
 
 function getHostnamePrimaryLabel(rawUrl: string): string {

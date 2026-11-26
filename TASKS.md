@@ -120,7 +120,7 @@
   - **涉及文件**：Popup 的书签行、搜索结果行、行模型、控制器、搜索帮助、行样式及对应回归测试。
   - **验收标准（DoD）**：Popup、侧栏与设置页「全部书签」在浏览和搜索时均无「已打开」按钮和专用占位；没有开启该标记的提示；书签正常打开、行菜单、访问次数、打开标签页面板和已授权的 `has:open` 检索保留。通过类型检查、单测、构建与隔离 Ego 实测。
 
-- [ ] **R3-4 落地批量替换与动态参数书签「实时词元高亮与内联正则试炼」，并补齐参数浮层退场过渡**
+- [x] **R3-4 落地批量替换与动态参数书签「实时词元高亮与内联正则试炼」，并补齐参数浮层退场过渡**
   - **类别**：UI 与动效
   - **依据/问题点**：`UrlBulkReplacePanel.tsx`、`TitleCleanerPanel.tsx`、`PopupQuicklinkBar.tsx` 与 `NewtabQuicklinkPopover.tsx` 在 Round 1/2 均未打磨。现状存在三处交互与视觉粗糙点：1）`src/options/components/UrlBulkReplacePanel.tsx` 第 745–758 行将整条 `originalUrl` 置为删除线、整条 `nextUrl` 整行染绿（`text-ds-success-text`），长链接中仅改协议或单个参数时难以辨识实际变更区间，且开启「正则表达式」后缺乏样本实时试炼反馈；第 51–63 行存在 `gap-3.5`、`pt-3.5`、`gap-2.5`、`gap-1.5` 等非 4px 栅格间距；2）`src/popup/components/PopupQuicklinkBar.tsx`（第 118 行）与 `src/newtab/components/NewtabQuicklinkPopover.tsx`（第 156 行）的 URL 预览均为纯单色字符串，输入参数时看不出各占位符在 URL 中的落点；3）`PopupQuicklinkBar.tsx`（第 175 行 `if (!quicklink) return null`）与 `NewtabQuicklinkPopover.tsx`（第 169 行 `if (!target) return null`）关闭时直接硬卸载，缺少合成层退场过渡。
   - **涉及文件**：`src/shared/url-diff-segments.ts`, `src/options/components/UrlBulkReplacePanel.tsx`, `src/options/components/TitleCleanerPanel.tsx`, `src/popup/components/PopupQuicklinkBar.tsx`, `src/newtab/components/NewtabQuicklinkPopover.tsx`
