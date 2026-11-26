@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs'
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import {
@@ -9,6 +10,7 @@ import {
   resolveOmniboxEnteredTarget,
   searchBookmarksForOmnibox,
   searchBookmarksForOmniboxWithCount,
+  selectBestOmniboxCandidateForUrl,
   type OmniboxBookmarkCandidate
 } from './omnibox.js'
 import { buildBookmarkManagerHash, parseBookmarkManagerAnchor } from '../shared/extension-surfaces.js'
@@ -600,4 +602,319 @@ test('registerOmniboxHandlers reports true total match count when more than 6 bo
       ;(globalThis as { chrome?: unknown }).chrome = originalChrome
     }
   }
+})
+
+test('R3-3 fast-path parameterized bookmark expands at top, records template frecency, and unfilled templates safely route to bookmark manager', async () => {
+  const candidates: OmniboxBookmarkCandidate[] = [
+    {
+      id: 'bm-gh',
+      title: 'gh GitHub Search',
+      url: 'https://github.com/search?q=%s',
+      folderPath: '开发工具',
+      tags: ['dev'],
+      dateAdded: 500
+    },
+    {
+      id: 'bm-jira',
+      title: 'Jira Issue Lookup',
+      url: 'https://jira.example.com/{project}/{issue}',
+      folderPath: '工作',
+      dateAdded: 400
+    },
+    {
+      id: 'bm-env',
+      title: 'env Console',
+      url: 'https://{env}.console.example.com/dashboard',
+      folderPath: '运维',
+      dateAdded: 300
+    },
+    {
+      id: 'bm-plain',
+      title: 'GitHub Docs',
+      url: 'https://docs.github.com/en',
+      folderPath: '开发文档',
+      dateAdded: 200
+    }
+  ]
+  const prepared = prepareOmniboxCandidates(candidates)
+  assert.equal(prepared.length, 4, 'hostname-parameterized bookmark must be preserved in prepared candidates')
+
+  // 1. Fast-path single placeholder match pinned at #1 with expanded URL
+  const fastRes = searchBookmarksForOmniboxWithCount('gh login-bug', prepared)
+  assert.ok(fastRes.fastPathMatch)
+  assert.equal(fastRes.matches[0]?.content, 'https://github.com/search?q=login-bug')
+  assert.equal(fastRes.matches[0]?.bookmarkId, 'bm-gh')
+  assert.equal(fastRes.matches[0]?.isFastPath, true)
+  assertValidOmniboxXml(fastRes.matches[0].description)
+  assert.match(fastRes.matches[0].description, /<match>login-bug<\/match>/)
+  assert.match(fastRes.matches[0].description, /github\.com\/search\?q=/)
+
+  // Hostname placeholder expansion also works
+  const envRes = searchBookmarksForOmniboxWithCount('env staging', prepared)
+  assert.equal(envRes.matches[0]?.content, 'https://staging.console.example.com/dashboard')
+  assert.equal(envRes.matches[0]?.bookmarkId, 'bm-env')
+
+  // selectBestOmniboxCandidateForUrl resolves template bookmark by preferredBookmarkId for frecency tracking
+  const matchedForFrecency = selectBestOmniboxCandidateForUrl('https://github.com/search?q=login-bug', prepared, 'bm-gh')
+  assert.equal(matchedForFrecency?.candidate.id, 'bm-gh')
+
+  // 2. Unfilled single/multi-placeholder templates NEVER emit raw template URLs as content
+  const unfilledSingle = searchBookmarksForOmniboxWithCount('gh', prepared)
+  const ghSuggestion = unfilledSingle.matches.find((item) => item.bookmarkId === 'bm-gh')
+  assert.ok(ghSuggestion)
+  assert.ok(ghSuggestion!.content.startsWith('#bookmarks:'))
+  assert.ok(!ghSuggestion!.content.includes('%s'))
+  assertValidOmniboxXml(ghSuggestion!.description)
+
+  const unfilledMulti = searchBookmarksForOmniboxWithCount('Jira', prepared)
+  const jiraSuggestion = unfilledMulti.matches.find((item) => item.bookmarkId === 'bm-jira')
+  assert.ok(jiraSuggestion)
+  assert.ok(jiraSuggestion!.content.startsWith('#bookmarks:'))
+  assert.ok(!jiraSuggestion!.content.includes('{project}'))
+  assertValidOmniboxXml(jiraSuggestion!.description)
+
+  // 3. Direct resolveOmniboxEnteredTarget blocks raw %s / {…} template URLs
+  const optionsUrl = 'chrome-extension://curator/src/options/options.html'
+  const blockedPercent = resolveOmniboxEnteredTarget('https://github.com/search?q=%s', optionsUrl, { bookmarkId: 'bm-gh' })
+  assert.equal(blockedPercent.kind, 'manager-search')
+  assert.ok(blockedPercent.url.startsWith(`${optionsUrl}#bookmarks:`))
+  assert.ok(blockedPercent.url.includes('bookmark=bm-gh'))
+
+  const blockedBraces = resolveOmniboxEnteredTarget('https://jira.example.com/{project}/{issue}', optionsUrl, { bookmarkId: 'bm-jira' })
+  assert.equal(blockedBraces.kind, 'manager-search')
+  assert.ok(blockedBraces.url.includes('bookmark=bm-jira'))
+
+  const managerFromHash = resolveOmniboxEnteredTarget(ghSuggestion!.content, optionsUrl)
+  assert.equal(managerFromHash.kind, 'manager-search')
+  assert.equal(managerFromHash.url, `${optionsUrl}${ghSuggestion!.content}`)
+
+  // 4. End-to-end handler flow: Enter on fast-path suggestion OR direct query opens expanded URL and records template bookmarkId
+  const originalChrome = (globalThis as { chrome?: unknown }).chrome
+  const opened: Array<{ url: string; disposition: string }> = []
+  const recorded: Array<{ url: string; bookmarkId?: string }> = []
+  const warnings: unknown[][] = []
+  const origWarn = console.warn
+  console.warn = (...args: unknown[]) => warnings.push(args)
+  let onInputChanged: ((text: string, suggest: (results: chrome.omnibox.SuggestResult[]) => void) => void) | undefined
+  let onInputEntered: ((text: string, disposition: `${chrome.omnibox.OnInputEnteredDisposition}`) => void) | undefined
+  let failLoad = false
+
+  try {
+    ;(globalThis as { chrome?: unknown }).chrome = {
+      omnibox: {
+        setDefaultSuggestion: () => Promise.resolve(),
+        onInputChanged: { addListener: (fn: typeof onInputChanged) => { onInputChanged = fn } },
+        onInputEntered: { addListener: (fn: typeof onInputEntered) => { onInputEntered = fn } }
+      }
+    }
+    registerOmniboxHandlers({
+      loadCandidates: async () => { if (failLoad) throw new Error('disk_err'); return prepared },
+      openUrl: async (url, disposition) => { opened.push({ url, disposition }) },
+      getOptionsPageUrl: () => optionsUrl,
+      recordBookmarkOpen: async (url, bookmarkId) => { recorded.push({ url, bookmarkId }) }
+    })
+
+    let suggested: chrome.omnibox.SuggestResult[] = []
+    onInputChanged!('gh login-bug', (items) => { suggested = items })
+    await flushMicrotasks()
+    assert.equal(suggested[0]?.content, 'https://github.com/search?q=login-bug')
+
+    // Selecting fast-path suggestion
+    onInputEntered!(suggested[0].content, 'currentTab')
+    await flushMicrotasks()
+    assert.equal(opened[0]?.url, 'https://github.com/search?q=login-bug')
+    assert.equal(recorded[0]?.bookmarkId, 'bm-gh')
+
+    // Direct Enter on fast-path query
+    onInputChanged!('gh dark-mode', () => {})
+    await flushMicrotasks()
+    onInputEntered!('gh dark-mode', 'newForegroundTab')
+    await flushMicrotasks()
+    assert.equal(opened[1]?.url, 'https://github.com/search?q=dark-mode')
+    assert.equal(recorded[1]?.bookmarkId, 'bm-gh')
+
+    // Unfilled template routes to bookmark manager without recording bookmark open
+    onInputChanged!('Jira', (items) => { suggested = items })
+    await flushMicrotasks()
+    onInputEntered!(suggested[0].content, 'currentTab')
+    await flushMicrotasks()
+    assert.ok(opened[2]?.url.startsWith(`${optionsUrl}#bookmarks:`))
+    assert.equal(recorded.length, 2)
+
+    // Error path logs [Curator] warning
+    failLoad = true
+    onInputChanged!('fail-query', () => {})
+    await flushMicrotasks()
+    assert.ok(warnings.some((args) => String(args[0] || '').includes('[Curator] Omnibox 检索失败')))
+  } finally {
+    console.warn = origWarn
+    if (originalChrome === undefined) delete (globalThis as { chrome?: unknown }).chrome
+    else (globalThis as { chrome?: unknown }).chrome = originalChrome
+  }
+})
+
+test('R3-3 structured syntax filters (#tag, tag:, site:, domain:, in:, folder:) and snapshot summary/headings search work accurately', () => {
+  const candidates: OmniboxBookmarkCandidate[] = [
+    {
+      id: 'bm-1',
+      title: 'React Compiler Notes',
+      url: 'https://react.dev/blog/compiler',
+      folderPath: '书签栏 / 开发文档 / 前端',
+      tags: ['前端', 'react'],
+      summary: '自动记忆化渲染优化与细粒度依赖追踪',
+      headings: ['编译流水线', 'Hook 依赖分析'],
+      dateAdded: 300
+    },
+    {
+      id: 'bm-2',
+      title: 'GitHub API Reference',
+      url: 'https://api.github.com/docs/rest',
+      folderPath: '书签栏 / 接口文档',
+      tags: ['backend', 'api'],
+      summary: 'REST endpoints and OAuth scopes',
+      headings: ['Rate Limiting', 'GraphQL Explorer'],
+      dateAdded: 200
+    },
+    {
+      id: 'bm-3',
+      title: 'Design Tokens Spec',
+      url: 'https://tokens.design.example/spec',
+      folderPath: '书签栏 / 设计系统',
+      tags: ['设计', 'frontend'],
+      summary: '中性灰阶与四像素间距体系',
+      headings: ['排版字阶', '合成层动效'],
+      dateAdded: 100
+    },
+    {
+      id: 'bm-gh-param',
+      title: 'gh Quick Search',
+      url: 'https://github.com/search?q=%s',
+      folderPath: '书签栏 / 开发文档',
+      tags: ['前端'],
+      dateAdded: 50
+    }
+  ]
+  const prepared = prepareOmniboxCandidates(candidates)
+
+  // #tag and tag: filter
+  const hashTagRes = searchBookmarksForOmniboxWithCount('#前端', prepared)
+  assert.deepEqual(hashTagRes.matches.map((m) => m.bookmarkId), ['bm-1', 'bm-gh-param'])
+  assert.equal(hashTagRes.fastPathMatch, null)
+
+  const tagAndKeywordRes = searchBookmarksForOmniboxWithCount('tag:react 记忆化', prepared)
+  assert.deepEqual(tagAndKeywordRes.matches.map((m) => m.bookmarkId), ['bm-1'])
+
+  // site: and domain: filter (including subdomain match)
+  const siteRes = searchBookmarksForOmniboxWithCount('site:github.com', prepared)
+  assert.deepEqual(siteRes.matches.map((m) => m.bookmarkId), ['bm-2', 'bm-gh-param'])
+
+  const domainAndHeadingRes = searchBookmarksForOmniboxWithCount('domain:github.com graphql', prepared)
+  assert.deepEqual(domainAndHeadingRes.matches.map((m) => m.bookmarkId), ['bm-2'])
+
+  // in: and folder: filter (literal + pinyin)
+  const inFolderRes = searchBookmarksForOmniboxWithCount('in:设计系统', prepared)
+  assert.deepEqual(inFolderRes.matches.map((m) => m.bookmarkId), ['bm-3'])
+
+  const folderPinyinRes = searchBookmarksForOmniboxWithCount('folder:kaifa compiler', prepared)
+  assert.deepEqual(folderPinyinRes.matches.map((m) => m.bookmarkId), ['bm-1'])
+
+  // Snapshot summary and headings literal + pinyin search
+  const summaryHit = searchBookmarksForOmniboxWithCount('中性灰阶', prepared)
+  assert.deepEqual(summaryHit.matches.map((m) => m.bookmarkId), ['bm-3'])
+
+  const headingHit = searchBookmarksForOmniboxWithCount('编译流水线', prepared)
+  assert.deepEqual(headingHit.matches.map((m) => m.bookmarkId), ['bm-1'])
+
+  const headingPinyinHit = searchBookmarksForOmniboxWithCount('hechengceng', prepared)
+  assert.deepEqual(headingPinyinHit.matches.map((m) => m.bookmarkId), ['bm-3'])
+
+  // Structured query with #tag must never misfire fast-path
+  const structuredNoFastPath = searchBookmarksForOmniboxWithCount('#前端 react', prepared)
+  assert.equal(structuredNoFastPath.fastPathMatch, null)
+  assert.deepEqual(structuredNoFastPath.matches.map((m) => m.bookmarkId), ['bm-1'])
+
+  // Service worker aligns data sources with isSearchContentForBookmark + snapshot index + cache invalidation
+  const swSrc = readFileSync('src/service-worker/service-worker.ts', 'utf8')
+  assert.ok(swSrc.includes('changes[STORAGE_KEYS.contentSnapshotIndex]'))
+  assert.ok(swSrc.includes('loadContentSnapshotIndex()'))
+  assert.ok(swSrc.includes('isSearchContentForBookmark(bookmark, rawTagRecord)'))
+  assert.ok(swSrc.includes('isSearchContentForBookmark(bookmark, rawSnapshot)'))
+})
+
+test('R3-3 onInputEntered resolves fast-path and raw template bookmarkId on rapid Enter or cold SW wake without waiting for onInputChanged', async () => {
+  const candidates = prepareOmniboxCandidates([
+    { id: 'bm-gh', title: 'gh GitHub Search', url: 'https://github.com/search?q=%s', dateAdded: 500 },
+    { id: 'bm-jira', title: 'Jira Issue Lookup', url: 'https://jira.example.com/{project}/{issue}', dateAdded: 400 }
+  ])
+  const optionsUrl = 'chrome-extension://curator/src/options/options.html'
+  const originalChrome = (globalThis as { chrome?: unknown }).chrome
+  const opened: Array<{ url: string; disposition: string }> = []
+  const recorded: Array<{ url: string; bookmarkId?: string }> = []
+  let onInputChanged: ((text: string, suggest: (results: chrome.omnibox.SuggestResult[]) => void) => void) | undefined
+  let onInputEntered: ((text: string, disposition: `${chrome.omnibox.OnInputEnteredDisposition}`) => void) | undefined
+  const inFlightLoadDeferred = createDeferred<typeof candidates>()
+  let inFlightPhase = true
+  let staleSuggestCalls = 0
+
+  try {
+    ;(globalThis as { chrome?: unknown }).chrome = {
+      omnibox: {
+        setDefaultSuggestion: () => Promise.resolve(),
+        onInputChanged: { addListener: (fn: typeof onInputChanged) => { onInputChanged = fn } },
+        onInputEntered: { addListener: (fn: typeof onInputEntered) => { onInputEntered = fn } }
+      }
+    }
+    registerOmniboxHandlers({
+      loadCandidates: () => (inFlightPhase ? inFlightLoadDeferred.promise : Promise.resolve(candidates)),
+      openUrl: async (url, disposition) => { opened.push({ url, disposition }) },
+      getOptionsPageUrl: () => optionsUrl,
+      recordBookmarkOpen: async (url, bookmarkId) => { recorded.push({ url, bookmarkId }) }
+    })
+
+    // 1. Rapid Enter while onInputChanged loadCandidates is still unresolved
+    onInputChanged!('gh login-bug', () => { staleSuggestCalls += 1 })
+    onInputEntered!('gh login-bug', 'currentTab')
+    inFlightPhase = false
+    inFlightLoadDeferred.resolve(candidates)
+    await flushMicrotasks()
+    assert.equal(staleSuggestCalls, 0)
+    assert.equal(opened[0]?.url, 'https://github.com/search?q=login-bug')
+    assert.equal(recorded[0]?.bookmarkId, 'bm-gh')
+
+    // 2. Cold SW wake directly on onInputEntered (no prior onInputChanged)
+    onInputEntered!('gh cold-start', 'newForegroundTab')
+    await flushMicrotasks()
+    assert.equal(opened[1]?.url, 'https://github.com/search?q=cold-start')
+    assert.equal(recorded[1]?.bookmarkId, 'bm-gh')
+
+    // 3. Direct raw parameterized template URL resolves bookmarkId for manager deep-link
+    onInputEntered!('https://jira.example.com/{project}/{issue}', 'currentTab')
+    await flushMicrotasks()
+    assert.ok(opened[2]?.url.startsWith(`${optionsUrl}#bookmarks:`))
+    assert.ok(opened[2]?.url.includes('bookmark=bm-jira'))
+    assert.equal(recorded.length, 2)
+  } finally {
+    if (originalChrome === undefined) delete (globalThis as { chrome?: unknown }).chrome
+    else (globalThis as { chrome?: unknown }).chrome = originalChrome
+  }
+})
+
+test('R3-3 negated structured filters (-site:, -domain:, -tag:, -#, -in:, -folder:) exclude matching bookmarks without zeroing remaining results', () => {
+  const prepared = prepareOmniboxCandidates([
+    { id: 'bm-1', title: 'React Compiler Notes', url: 'https://react.dev/blog/compiler', folderPath: '书签栏 / 开发文档 / 前端', tags: ['前端', 'react'], dateAdded: 300 },
+    { id: 'bm-2', title: 'GitHub Compiler Guide', url: 'https://api.github.com/docs/compiler', folderPath: '书签栏 / 接口文档', tags: ['backend', 'api'], dateAdded: 200 },
+    { id: 'bm-3', title: 'Design Compiler Spec', url: 'https://tokens.design.example/compiler', folderPath: '书签栏 / 设计系统', tags: ['设计', 'frontend'], dateAdded: 100 }
+  ])
+
+  const negSite = searchBookmarksForOmniboxWithCount('-site:github.com compiler', prepared)
+  assert.deepEqual(negSite.matches.map((m) => m.bookmarkId), ['bm-1', 'bm-3'])
+
+  const negTagOnly = searchBookmarksForOmniboxWithCount('-tag:backend', prepared)
+  assert.deepEqual(negTagOnly.matches.map((m) => m.bookmarkId), ['bm-1', 'bm-3'])
+
+  const negHash = searchBookmarksForOmniboxWithCount('-#backend compiler', prepared)
+  assert.deepEqual(negHash.matches.map((m) => m.bookmarkId), ['bm-1', 'bm-3'])
+
+  const negFolder = searchBookmarksForOmniboxWithCount('-in:接口文档 -folder:设计系统', prepared)
+  assert.deepEqual(negFolder.matches.map((m) => m.bookmarkId), ['bm-1'])
 })

@@ -1,4 +1,10 @@
 import { buildBookmarkManagerHash } from '../shared/extension-surfaces.js'
+import {
+  isParameterizedBookmarkUrl,
+  resolveFastPathQuicklinkMatch,
+  type FastPathQuicklinkMatch
+} from '../shared/parameterized-bookmark.js'
+import { matchesSearchSiteFilter, parseSearchQuery, type ParsedSearchQuery } from '../shared/search-query.js'
 import { findPinyinMatchIndex } from '../shared/search/pinyin-match.js'
 import { buildPinyinTokensSync, getPinyinHighlightTerms, type PinyinTokens } from '../shared/search/pinyin.js'
 import { normalizeSearchTextCompact } from '../shared/text.js'
@@ -12,6 +18,7 @@ export interface OmniboxBookmarkCandidate {
   tags?: string[]
   aliases?: string[]
   summary?: string
+  headings?: string[]
   notes?: string
   dateAdded?: number
   openCount?: number
@@ -24,6 +31,8 @@ export interface OmniboxSuggestionResult {
   description: string
   bookmarkId: string
   score: number
+  isFastPath?: boolean
+  isParameterizedTemplate?: boolean
 }
 
 export interface PreparedOmniboxCandidate {
@@ -38,22 +47,30 @@ export interface PreparedOmniboxCandidate {
   folderLower: string
   urlLower: string
   domainLower: string
+  isParameterized: boolean
   tagValues: string[]
   tagLowerValues: string[]
+  strictTagValues: string[]
+  strictTagLowerValues: string[]
   summaryText: string
   summaryLower: string
+  headingsText: string
+  headingsLower: string
   notesText: string
   notesLower: string
   titlePinyin: PinyinTokens | null
   tagPinyin: PinyinTokens | null
+  strictTagPinyin: PinyinTokens | null
   folderPinyin: PinyinTokens | null
   summaryPinyin: PinyinTokens | null
+  headingsPinyin: PinyinTokens | null
   notesPinyin: PinyinTokens | null
 }
 
 export interface OmniboxSearchWithCountResult {
   matches: OmniboxSuggestionResult[]
   totalMatches: number
+  fastPathMatch?: FastPathQuicklinkMatch | null
 }
 
 export interface OmniboxHandlerDependencies {
@@ -76,6 +93,7 @@ interface ScoredOmniboxCandidate {
   dedupeKey: string
   score: number
   dateAdded: number
+  isParameterized: boolean
 }
 
 const DEFAULT_OMNIBOX_LIMIT = 6
@@ -103,6 +121,8 @@ function truncateOmniboxText(value: string, maxLength: number): string {
   return `${codePoints.slice(0, maxLength - 1).join('').trimEnd()}…`
 }
 
+const PARAM_PROBE_RE = /%s|(?:%7[bB]|\{)[^{}\s/?#&=:]{1,72}?(?:%7[dD]|\})/g
+
 function parseSafeHttpUrl(rawUrl: string): URL | null {
   const trimmed = String(rawUrl ?? '').trim()
   if (!/^https?:\/\//i.test(trimmed)) {
@@ -117,6 +137,15 @@ function parseSafeHttpUrl(rawUrl: string): URL | null {
   } catch {
     return null
   }
+}
+
+function parseCandidateHttpUrl(rawUrl: string): { parsedUrl: URL; isParameterized: boolean } | null {
+  const isParameterized = isParameterizedBookmarkUrl(rawUrl)
+  const direct = parseSafeHttpUrl(rawUrl)
+  if (direct) return { parsedUrl: direct, isParameterized }
+  if (!isParameterized) return null
+  const probed = parseSafeHttpUrl(String(rawUrl ?? '').replace(PARAM_PROBE_RE, 'placeholder'))
+  return probed ? { parsedUrl: probed, isParameterized: true } : null
 }
 
 function buildLowerIndexMap(text: string): { lowerText: string; charStarts: number[]; charEnds: number[] } {
@@ -203,17 +232,25 @@ export function prepareOmniboxCandidate(
   options: { precomputePinyin?: boolean } = {}
 ): PreparedOmniboxCandidate | null {
   const content = String(candidate.url ?? '').trim()
-  const parsedUrl = parseSafeHttpUrl(content)
-  if (!parsedUrl) {
+  const parsedMeta = parseCandidateHttpUrl(content)
+  if (!parsedMeta) {
     return null
   }
+  const { parsedUrl, isParameterized } = parsedMeta
 
   const titleText = sanitizeOmniboxText(candidate.title || '').trim()
   const folderText = sanitizeOmniboxText(candidate.folderPath || '').trim()
+  const strictTagValues = (candidate.tags || [])
+    .map(entry => sanitizeOmniboxText(entry).replace(/^#+/, '').trim())
+    .filter(Boolean)
   const tagValues = [...(candidate.tags || []), ...(candidate.aliases || [])]
     .map(entry => sanitizeOmniboxText(entry).trim())
     .filter(Boolean)
   const summaryText = sanitizeOmniboxText(candidate.summary || '').trim()
+  const headingsText = (candidate.headings || [])
+    .map(entry => sanitizeOmniboxText(entry).trim())
+    .filter(Boolean)
+    .join(' ')
   const notesText = sanitizeOmniboxText(candidate.notes || '').trim()
   const shouldPrecomputePinyin = Boolean(options.precomputePinyin)
 
@@ -221,8 +258,9 @@ export function prepareOmniboxCandidate(
     prepared: true,
     candidate,
     content,
-    dedupeKey: parsedUrl.href,
+    dedupeKey: isParameterized ? `param:${candidate.id}:${parsedUrl.href}` : parsedUrl.href,
     dateAdded: Number.isFinite(candidate.dateAdded) ? Number(candidate.dateAdded) : 0,
+    isParameterized,
     titleText,
     titleLower: titleText.toLowerCase(),
     folderText,
@@ -231,14 +269,20 @@ export function prepareOmniboxCandidate(
     domainLower: parsedUrl.hostname.replace(/^www\./i, '').toLowerCase(),
     tagValues,
     tagLowerValues: tagValues.map(entry => entry.toLowerCase()),
+    strictTagValues,
+    strictTagLowerValues: strictTagValues.map(entry => entry.toLowerCase()),
     summaryText,
     summaryLower: summaryText.toLowerCase(),
+    headingsText,
+    headingsLower: headingsText.toLowerCase(),
     notesText,
     notesLower: notesText.toLowerCase(),
     titlePinyin: shouldPrecomputePinyin ? buildPinyinTokensSync([titleText]) : null,
     tagPinyin: shouldPrecomputePinyin ? buildPinyinTokensSync(tagValues) : null,
+    strictTagPinyin: shouldPrecomputePinyin ? buildPinyinTokensSync(strictTagValues) : null,
     folderPinyin: shouldPrecomputePinyin ? buildPinyinTokensSync([folderText]) : null,
     summaryPinyin: shouldPrecomputePinyin ? buildPinyinTokensSync([summaryText]) : null,
+    headingsPinyin: shouldPrecomputePinyin ? buildPinyinTokensSync([headingsText]) : null,
     notesPinyin: shouldPrecomputePinyin ? buildPinyinTokensSync([notesText]) : null
   }
 }
@@ -276,40 +320,18 @@ function scorePreparedCandidateForTerms(
     tagLowerValues,
     summaryText,
     summaryLower,
+    headingsText,
+    headingsLower,
     notesText,
     notesLower
   } = prepared
 
-  const getTitlePinyin = (): PinyinTokens => {
-    if (!prepared.titlePinyin) {
-      prepared.titlePinyin = buildPinyinTokensSync([titleText])
-    }
-    return prepared.titlePinyin
-  }
-  const getTagPinyin = (): PinyinTokens => {
-    if (!prepared.tagPinyin) {
-      prepared.tagPinyin = buildPinyinTokensSync(tagValues)
-    }
-    return prepared.tagPinyin
-  }
-  const getFolderPinyin = (): PinyinTokens => {
-    if (!prepared.folderPinyin) {
-      prepared.folderPinyin = buildPinyinTokensSync([folderText])
-    }
-    return prepared.folderPinyin
-  }
-  const getSummaryPinyin = (): PinyinTokens => {
-    if (!prepared.summaryPinyin) {
-      prepared.summaryPinyin = buildPinyinTokensSync([summaryText])
-    }
-    return prepared.summaryPinyin
-  }
-  const getNotesPinyin = (): PinyinTokens => {
-    if (!prepared.notesPinyin) {
-      prepared.notesPinyin = buildPinyinTokensSync([notesText])
-    }
-    return prepared.notesPinyin
-  }
+  const getTitlePinyin = () => (prepared.titlePinyin ??= buildPinyinTokensSync([titleText]))
+  const getTagPinyin = () => (prepared.tagPinyin ??= buildPinyinTokensSync(tagValues))
+  const getFolderPinyin = () => (prepared.folderPinyin ??= buildPinyinTokensSync([folderText]))
+  const getSummaryPinyin = () => (prepared.summaryPinyin ??= buildPinyinTokensSync([summaryText]))
+  const getHeadingsPinyin = () => (prepared.headingsPinyin ??= buildPinyinTokensSync([headingsText]))
+  const getNotesPinyin = () => (prepared.notesPinyin ??= buildPinyinTokensSync([notesText]))
 
   let totalScore = 0
 
@@ -401,6 +423,19 @@ function scorePreparedCandidateForTerms(
       bestTermScore = Math.max(bestTermScore, summaryScore)
     }
 
+    let headingsScore = 0
+    if (headingsLower) {
+      if (headingsLower.includes(termLower)) {
+        headingsScore = 22
+      } else if (pinyinEligible && matchPinyinTokens(getHeadingsPinyin(), compactTerm)) {
+        headingsScore = 16
+      }
+    }
+    if (headingsScore > 0) {
+      matchedFieldCount += 1
+      bestTermScore = Math.max(bestTermScore, headingsScore)
+    }
+
     let notesScore = 0
     if (notesLower) {
       if (notesLower.includes(termLower)) {
@@ -453,38 +488,96 @@ function buildTitleHighlightTerms(title: string, rawTerms: string[]): string[] {
 
 function formatSuggestionDescription(
   candidate: OmniboxBookmarkCandidate,
-  content: string,
-  rawTerms: string[]
+  displayUrl: string,
+  rawTerms: string[],
+  isParameterizedTemplate = false
 ): string {
-  const displayTitle = truncateOmniboxText(candidate.title || content, MAX_TITLE_LENGTH)
+  const displayTitle = truncateOmniboxText(candidate.title || displayUrl, MAX_TITLE_LENGTH)
   const titleTerms = rawTerms.length > 0 ? buildTitleHighlightTerms(displayTitle, rawTerms) : []
   const highlightedTitle = formatOmniboxHighlightedText(displayTitle, titleTerms)
+  const paramBadge = isParameterizedTemplate ? '<dim> · 动态参数（回车填写）</dim>' : ''
 
   const truncatedFolder = candidate.folderPath
     ? truncateOmniboxText(candidate.folderPath, MAX_FOLDER_LENGTH)
     : ''
   const folderPart = truncatedFolder ? `<dim> · ${escapeOmniboxXml(truncatedFolder)}</dim>` : ''
 
-  const truncatedUrl = truncateOmniboxText(content, MAX_URL_LENGTH)
+  const truncatedUrl = truncateOmniboxText(displayUrl, MAX_URL_LENGTH)
   const highlightedUrl = formatOmniboxHighlightedText(truncatedUrl, rawTerms)
 
-  return `${highlightedTitle}${folderPart} — <url>${highlightedUrl}</url>`
+  return `${highlightedTitle}${paramBadge}${folderPart} — <url>${highlightedUrl}</url>`
 }
 
-function setDefaultSuggestionSafely(
-  omniboxApi: typeof chrome.omnibox,
-  suggestion: { description: string }
-): void {
-  if (typeof omniboxApi.setDefaultSuggestion !== 'function') {
-    return
+function formatFastPathSuggestionDescription(
+  match: FastPathQuicklinkMatch,
+  folderPath?: string
+): string {
+  const displayTitle = truncateOmniboxText(match.title || match.expandedUrl, MAX_TITLE_LENGTH)
+  const displayArg = truncateOmniboxText(match.argument, 48)
+  const truncatedFolder = folderPath ? truncateOmniboxText(folderPath, MAX_FOLDER_LENGTH) : ''
+  const folderPart = truncatedFolder ? `<dim> · ${escapeOmniboxXml(truncatedFolder)}</dim>` : ''
+  const truncatedUrl = truncateOmniboxText(match.expandedUrl, MAX_URL_LENGTH)
+  const encodedArg = encodeURIComponent(match.argument)
+  const highlightedUrl = formatOmniboxHighlightedText(
+    truncatedUrl,
+    encodedArg && encodedArg !== match.argument ? [match.argument, encodedArg] : [match.argument]
+  )
+  return `${escapeOmniboxXml(displayTitle)}：<match>${escapeOmniboxXml(displayArg)}</match>${folderPart} — <url>${highlightedUrl}</url>`
+}
+
+function hasOmniboxStructuredFilters(parsed: ParsedSearchQuery): boolean {
+  return Boolean(
+    parsed.tagFilters.length || parsed.siteFilters.length || parsed.folderFilters.length ||
+    parsed.excludedTagFilters?.length || parsed.excludedSiteFilters?.length ||
+    parsed.excludedFolderFilters?.length || parsed.excludedTerms.length
+  )
+}
+
+function scoreOmniboxStructuredFilters(prepared: PreparedOmniboxCandidate, parsed: ParsedSearchQuery): number {
+  let filterScore = 0
+  if (parsed.siteFilters.length > 0) {
+    if (!parsed.siteFilters.some((f) => matchesSearchSiteFilter(f, prepared.domainLower, prepared.urlLower))) return 0
+    filterScore += 60
   }
+  if (parsed.excludedSiteFilters?.some((f) => matchesSearchSiteFilter(f, prepared.domainLower, prepared.urlLower))) return 0
+  if (parsed.folderFilters.length > 0) {
+    const folderPinyin = () => (prepared.folderPinyin ??= buildPinyinTokensSync([prepared.folderText]))
+    const matched = parsed.folderFilters.some((f) => {
+      if (prepared.folderLower.includes(f)) return true
+      const compact = normalizeSearchTextCompact(f)
+      return isPinyinQueryTerm(compact) && Boolean(matchPinyinTokens(folderPinyin(), compact))
+    })
+    if (!matched) return 0
+    filterScore += 60
+  }
+  if (parsed.excludedFolderFilters?.some((f) => prepared.folderLower.includes(f))) return 0
+  if (parsed.tagFilters.length > 0) {
+    const tagPinyin = () => (prepared.strictTagPinyin ??= buildPinyinTokensSync(prepared.strictTagValues))
+    const allMatched = parsed.tagFilters.every((f) => {
+      if (prepared.strictTagLowerValues.some((tag) => tag.includes(f))) return true
+      const compact = normalizeSearchTextCompact(f)
+      return isPinyinQueryTerm(compact) && Boolean(matchPinyinTokens(tagPinyin(), compact))
+    })
+    if (!allMatched) return 0
+    filterScore += 60 + (parsed.tagFilters.some((f) => prepared.strictTagLowerValues.includes(f)) ? 10 : 0)
+  }
+  if (parsed.excludedTagFilters?.some((f) => prepared.strictTagLowerValues.some((tag) => tag.includes(f)))) return 0
+  if (parsed.excludedTerms.length > 0) {
+    const combined = [prepared.titleLower, prepared.urlLower, prepared.folderLower, prepared.tagLowerValues.join(' '), prepared.summaryLower, prepared.headingsLower, prepared.notesLower].join(' ')
+    if (parsed.excludedTerms.some((term) => combined.includes(term))) return 0
+  }
+  return filterScore > 0 ? filterScore : 40
+}
+
+function setDefaultSuggestionSafely(omniboxApi: typeof chrome.omnibox, suggestion: { description: string }): void {
+  if (typeof omniboxApi.setDefaultSuggestion !== 'function') return
   try {
     const maybePromise = omniboxApi.setDefaultSuggestion(suggestion)
     if (maybePromise && typeof maybePromise.catch === 'function') {
-      maybePromise.catch(() => {})
+      maybePromise.catch((error) => console.warn('[Curator] Omnibox 设置默认建议失败', error))
     }
-  } catch {
-    return
+  } catch (error) {
+    console.warn('[Curator] Omnibox 设置默认建议失败', error)
   }
 }
 
@@ -499,31 +592,16 @@ export function escapeOmniboxXml(value: string): string {
 
 export function formatOmniboxHighlightedText(text: string, terms: string[]): string {
   const sanitizedText = sanitizeOmniboxText(text)
-  if (!sanitizedText) {
-    return ''
-  }
-
-  const needles = [
-    ...new Set(
-      (terms || [])
-        .map(term => sanitizeOmniboxText(term).trim().toLowerCase())
-        .filter(Boolean)
-    )
-  ]
-  if (needles.length === 0) {
-    return escapeOmniboxXml(sanitizedText)
-  }
-
+  if (!sanitizedText) return ''
+  const needles = [...new Set((terms || []).map(term => sanitizeOmniboxText(term).trim().toLowerCase()).filter(Boolean))]
+  if (needles.length === 0) return escapeOmniboxXml(sanitizedText)
   const { lowerText, charStarts, charEnds } = buildLowerIndexMap(sanitizedText)
   const ranges: HighlightRange[] = []
-
   for (const needle of needles) {
     let searchFrom = 0
     while (searchFrom < lowerText.length) {
       const matchIndex = lowerText.indexOf(needle, searchFrom)
-      if (matchIndex < 0) {
-        break
-      }
+      if (matchIndex < 0) break
       const rangeStart = charStarts[matchIndex]
       const rangeEnd = charEnds[matchIndex + needle.length - 1]
       if (rangeStart !== undefined && rangeEnd !== undefined && rangeEnd > rangeStart) {
@@ -532,35 +610,22 @@ export function formatOmniboxHighlightedText(text: string, terms: string[]): str
       searchFrom = matchIndex + Math.max(1, needle.length)
     }
   }
-
-  if (ranges.length === 0) {
-    return escapeOmniboxXml(sanitizedText)
-  }
-
+  if (ranges.length === 0) return escapeOmniboxXml(sanitizedText)
   ranges.sort((left, right) => left.start - right.start || right.end - left.end)
-
   const mergedRanges: HighlightRange[] = []
   for (const range of ranges) {
     const previous = mergedRanges[mergedRanges.length - 1]
-    if (!previous || range.start > previous.end) {
-      mergedRanges.push({ start: range.start, end: range.end })
-    } else if (range.end > previous.end) {
-      previous.end = range.end
-    }
+    if (!previous || range.start > previous.end) mergedRanges.push({ start: range.start, end: range.end })
+    else if (range.end > previous.end) previous.end = range.end
   }
-
   let output = ''
   let cursor = 0
   for (const range of mergedRanges) {
-    if (range.start > cursor) {
-      output += escapeOmniboxXml(sanitizedText.slice(cursor, range.start))
-    }
+    if (range.start > cursor) output += escapeOmniboxXml(sanitizedText.slice(cursor, range.start))
     output += `<match>${escapeOmniboxXml(sanitizedText.slice(range.start, range.end))}</match>`
     cursor = range.end
   }
-  if (cursor < sanitizedText.length) {
-    output += escapeOmniboxXml(sanitizedText.slice(cursor))
-  }
+  if (cursor < sanitizedText.length) output += escapeOmniboxXml(sanitizedText.slice(cursor))
   return output
 }
 
@@ -570,58 +635,65 @@ export function searchBookmarksForOmniboxWithCount(
   limit = DEFAULT_OMNIBOX_LIMIT
 ): OmniboxSearchWithCountResult {
   const normalizedLimit = Number.isFinite(limit) ? Math.max(0, Math.floor(limit)) : DEFAULT_OMNIBOX_LIMIT
-  if (!Array.isArray(candidates) || candidates.length === 0) {
-    return { matches: [], totalMatches: 0 }
-  }
+  if (!Array.isArray(candidates) || candidates.length === 0) return { matches: [], totalMatches: 0, fastPathMatch: null }
 
   const cleanedQuery = sanitizeOmniboxText(query).trim()
-  const rawTerms = cleanedQuery ? cleanedQuery.split(/\s+/).filter(Boolean) : []
-  const fullQueryLower = cleanedQuery.toLowerCase()
+  const parsedQuery = cleanedQuery ? parseSearchQuery(cleanedQuery) : null
+  const hasStructuredFilters = Boolean(parsedQuery && hasOmniboxStructuredFilters(parsedQuery))
+  const rawTerms = !cleanedQuery ? [] : hasStructuredFilters ? parsedQuery!.textTerms.filter(Boolean) : cleanedQuery.split(/\s+/).filter(Boolean)
+  const fullQueryLower = hasStructuredFilters ? rawTerms.join(' ').toLowerCase() : cleanedQuery.toLowerCase()
+  const highlightTerms = hasStructuredFilters ? [...rawTerms, ...parsedQuery!.siteFilters, ...parsedQuery!.folderFilters] : rawTerms
+
+  const preparedList: PreparedOmniboxCandidate[] = []
+  for (const rawEntry of candidates) {
+    const prepared = isPreparedOmniboxCandidate(rawEntry) ? rawEntry : prepareOmniboxCandidate(rawEntry)
+    if (prepared) preparedList.push(prepared)
+  }
+
+  let fastPathMatch: FastPathQuicklinkMatch | null = null
+  let fastPathPrepared: PreparedOmniboxCandidate | null = null
+  if (cleanedQuery && !hasStructuredFilters && !cleanedQuery.startsWith('#')) {
+    const hit = resolveFastPathQuicklinkMatch(cleanedQuery, preparedList.map((entry) => entry.candidate))
+    if (hit && parseSafeHttpUrl(hit.expandedUrl)) {
+      fastPathMatch = hit
+      fastPathPrepared = preparedList.find((entry) => entry.candidate.id === hit.bookmarkId) || null
+    }
+  }
 
   const scoredCandidates: ScoredOmniboxCandidate[] = []
-
-  for (const rawEntry of candidates) {
-    const prepared = isPreparedOmniboxCandidate(rawEntry)
-      ? rawEntry
-      : prepareOmniboxCandidate(rawEntry)
-    if (!prepared) {
-      continue
+  for (const prepared of preparedList) {
+    let score = 0
+    if (hasStructuredFilters) {
+      const filterScore = scoreOmniboxStructuredFilters(prepared, parsedQuery!)
+      if (filterScore === 0) continue
+      if (rawTerms.length === 0) score = filterScore + computeOmniboxFrecencyBoost(prepared.candidate)
+      else {
+        const termScore = scorePreparedCandidateForTerms(prepared, rawTerms, fullQueryLower)
+        if (termScore === 0) continue
+        score = filterScore + termScore + computeOmniboxFrecencyBoost(prepared.candidate)
+      }
+    } else if (rawTerms.length === 0) {
+      score = resolveBookmarkFrecencyBoost(prepared.candidate)
+    } else {
+      const baseScore = scorePreparedCandidateForTerms(prepared, rawTerms, fullQueryLower)
+      if (baseScore === 0) continue
+      score = baseScore + computeOmniboxFrecencyBoost(prepared.candidate)
     }
-
-    if (rawTerms.length === 0) {
-      scoredCandidates.push({
-        candidate: prepared.candidate,
-        content: prepared.content,
-        dedupeKey: prepared.dedupeKey,
-        score: resolveBookmarkFrecencyBoost(prepared.candidate),
-        dateAdded: prepared.dateAdded
-      })
-      continue
-    }
-
-    const baseScore = scorePreparedCandidateForTerms(prepared, rawTerms, fullQueryLower)
-    if (baseScore > 0) {
-      scoredCandidates.push({
-        candidate: prepared.candidate,
-        content: prepared.content,
-        dedupeKey: prepared.dedupeKey,
-        score: baseScore + computeOmniboxFrecencyBoost(prepared.candidate),
-        dateAdded: prepared.dateAdded
-      })
-    }
+    scoredCandidates.push({
+      candidate: prepared.candidate,
+      content: prepared.content,
+      dedupeKey: prepared.dedupeKey,
+      score,
+      dateAdded: prepared.dateAdded,
+      isParameterized: prepared.isParameterized
+    })
   }
 
   scoredCandidates.sort((left, right) => {
-    if (right.score !== left.score) {
-      return right.score - left.score
-    }
+    if (right.score !== left.score) return right.score - left.score
     const frecencyDelta = compareByFrecency(left.candidate, right.candidate)
-    if (frecencyDelta !== 0) {
-      return frecencyDelta
-    }
-    if (right.dateAdded !== left.dateAdded) {
-      return right.dateAdded - left.dateAdded
-    }
+    if (frecencyDelta !== 0) return frecencyDelta
+    if (right.dateAdded !== left.dateAdded) return right.dateAdded - left.dateAdded
     return String(left.candidate.id).localeCompare(String(right.candidate.id))
   })
 
@@ -630,24 +702,41 @@ export function searchBookmarksForOmniboxWithCount(
   const seenContents = new Set<string>()
   let totalMatches = 0
 
-  for (const entry of scoredCandidates) {
-    if (seenKeys.has(entry.dedupeKey) || seenContents.has(entry.content)) {
-      continue
-    }
-    seenKeys.add(entry.dedupeKey)
-    seenContents.add(entry.content)
+  if (fastPathMatch) {
     totalMatches += 1
+    seenContents.add(fastPathMatch.expandedUrl)
+    if (fastPathPrepared) seenKeys.add(fastPathPrepared.dedupeKey)
     if (results.length < normalizedLimit) {
       results.push({
-        content: entry.content,
-        description: formatSuggestionDescription(entry.candidate, entry.content, rawTerms),
-        bookmarkId: entry.candidate.id,
-        score: entry.score
+        content: fastPathMatch.expandedUrl,
+        description: formatFastPathSuggestionDescription(fastPathMatch, fastPathPrepared?.candidate.folderPath),
+        bookmarkId: fastPathMatch.bookmarkId,
+        score: 1_000_000,
+        isFastPath: true
       })
     }
   }
 
-  return { matches: results, totalMatches }
+  for (const entry of scoredCandidates) {
+    const suggestionContent = entry.isParameterized
+      ? buildBookmarkManagerHash({ bookmarkId: entry.candidate.id, query: entry.candidate.title || entry.content })
+      : entry.content
+    if (seenKeys.has(entry.dedupeKey) || seenContents.has(suggestionContent)) continue
+    seenKeys.add(entry.dedupeKey)
+    seenContents.add(suggestionContent)
+    totalMatches += 1
+    if (results.length < normalizedLimit) {
+      results.push({
+        content: suggestionContent,
+        description: formatSuggestionDescription(entry.candidate, entry.content, highlightTerms, entry.isParameterized),
+        bookmarkId: entry.candidate.id,
+        score: entry.score,
+        ...(entry.isParameterized ? { isParameterizedTemplate: true } : {})
+      })
+    }
+  }
+
+  return { matches: results, totalMatches, fastPathMatch }
 }
 
 export function searchBookmarksForOmnibox(
@@ -658,11 +747,23 @@ export function searchBookmarksForOmnibox(
   return searchBookmarksForOmniboxWithCount(query, candidates, limit).matches
 }
 
-export function buildOmniboxDefaultSuggestion(query: string, matchCount: number): { description: string } {
+export function buildOmniboxDefaultSuggestion(
+  query: string,
+  matchCount: number,
+  fastPathMatch?: FastPathQuicklinkMatch | null
+): { description: string } {
+  if (fastPathMatch && parseSafeHttpUrl(fastPathMatch.expandedUrl)) {
+    const displayTitle = truncateOmniboxText(fastPathMatch.title || fastPathMatch.expandedUrl, 40)
+    const displayArg = truncateOmniboxText(fastPathMatch.argument, 36)
+    const displayUrl = truncateOmniboxText(fastPathMatch.expandedUrl, MAX_URL_LENGTH)
+    return {
+      description: `按回车直达 ${escapeOmniboxXml(displayTitle)}：<match>${escapeOmniboxXml(displayArg)}</match> — <url>${escapeOmniboxXml(displayUrl)}</url>`
+    }
+  }
   const cleanedQuery = truncateOmniboxText(query, MAX_DEFAULT_QUERY_LENGTH)
   if (!cleanedQuery) {
     return {
-      description: '输入关键词搜索 Curator 书签（支持拼音、目录和标签）'
+      description: '输入关键词搜索 Curator 书签（支持拼音、目录、#标签、site: 与动态书签）'
     }
   }
   const escapedQuery = escapeOmniboxXml(cleanedQuery)
@@ -677,18 +778,35 @@ export function buildOmniboxDefaultSuggestion(query: string, matchCount: number)
   }
 }
 
+export interface ResolveOmniboxTargetContext {
+  bookmarkId?: string
+  isFastPathExpanded?: boolean
+  query?: string
+}
+
 export function resolveOmniboxEnteredTarget(
   text: string,
-  optionsPageUrl: string
+  optionsPageUrl: string,
+  context: ResolveOmniboxTargetContext = {}
 ): { kind: 'bookmark' | 'manager-search'; url: string } {
   const trimmed = String(text ?? '').trim()
-  if (trimmed && !/\s/.test(trimmed) && parseSafeHttpUrl(trimmed)) {
+  const baseOptionsUrl = String(optionsPageUrl ?? '').replace(/#.*$/, '')
+  if (/^#bookmarks(?:$|:)/.test(trimmed)) {
     return {
-      kind: 'bookmark',
-      url: trimmed
+      kind: 'manager-search',
+      url: `${baseOptionsUrl}${trimmed}`
     }
   }
-  const baseOptionsUrl = String(optionsPageUrl ?? '').replace(/#.*$/, '')
+  if (trimmed && isParameterizedBookmarkUrl(trimmed) && !context.isFastPathExpanded) {
+    const targetHash = buildBookmarkManagerHash({
+      ...(context.bookmarkId ? { bookmarkId: context.bookmarkId } : {}),
+      query: context.query || trimmed
+    })
+    return { kind: 'manager-search', url: `${baseOptionsUrl}${targetHash}` }
+  }
+  if (trimmed && !/\s/.test(trimmed) && parseSafeHttpUrl(trimmed)) {
+    return { kind: 'bookmark', url: trimmed }
+  }
   const targetHash = trimmed
     ? buildBookmarkManagerHash({ query: trimmed })
     : buildBookmarkManagerHash()
@@ -705,22 +823,27 @@ export function selectBestOmniboxCandidateForUrl(
 ): PreparedOmniboxCandidate | null {
   const trimmedUrl = String(url || '').trim()
   if (!trimmedUrl) return null
+  const normalizedPreferredId = String(preferredBookmarkId || '').trim()
   const matching = candidates.filter(
     (entry) => entry.content === trimmedUrl || entry.candidate.url === trimmedUrl
   )
-  if (!matching.length) return null
-  const normalizedPreferredId = String(preferredBookmarkId || '').trim()
-  if (normalizedPreferredId) {
-    const exact = matching.find((entry) => String(entry.candidate.id) === normalizedPreferredId)
-    if (exact) return exact
+  if (matching.length) {
+    if (normalizedPreferredId) {
+      const exact = matching.find((entry) => String(entry.candidate.id) === normalizedPreferredId)
+      if (exact) return exact
+    }
+    matching.sort((left, right) => {
+      const frecencyDelta = compareByFrecency(left.candidate, right.candidate)
+      if (frecencyDelta !== 0) return frecencyDelta
+      if (right.dateAdded !== left.dateAdded) return right.dateAdded - left.dateAdded
+      return String(left.candidate.id).localeCompare(String(right.candidate.id))
+    })
+    return matching[0]
   }
-  matching.sort((left, right) => {
-    const frecencyDelta = compareByFrecency(left.candidate, right.candidate)
-    if (frecencyDelta !== 0) return frecencyDelta
-    if (right.dateAdded !== left.dateAdded) return right.dateAdded - left.dateAdded
-    return String(left.candidate.id).localeCompare(String(right.candidate.id))
-  })
-  return matching[0]
+  if (normalizedPreferredId) {
+    return candidates.find((entry) => String(entry.candidate.id) === normalizedPreferredId) || null
+  }
+  return null
 }
 
 export function registerOmniboxHandlers(deps: OmniboxHandlerDependencies): void {
@@ -730,24 +853,28 @@ export function registerOmniboxHandlers(deps: OmniboxHandlerDependencies): void 
   }
 
   let latestRequestSequence = 0
-  let lastSuggestedBookmarkIds = new Map<string, string>()
+  let lastSuggestedTargets = new Map<string, { bookmarkId: string; isFastPath: boolean }>()
+  let lastFastPathQueryTarget: { query: string; url: string; bookmarkId: string } | null = null
 
   setDefaultSuggestionSafely(omniboxApi, buildOmniboxDefaultSuggestion('', 0))
 
   omniboxApi.onInputStarted?.addListener(() => {
     latestRequestSequence += 1
-    lastSuggestedBookmarkIds.clear()
+    lastSuggestedTargets.clear()
+    lastFastPathQueryTarget = null
     setDefaultSuggestionSafely(omniboxApi, buildOmniboxDefaultSuggestion('', 0))
   })
 
   omniboxApi.onInputCancelled?.addListener(() => {
     latestRequestSequence += 1
-    lastSuggestedBookmarkIds.clear()
+    lastSuggestedTargets.clear()
+    lastFastPathQueryTarget = null
   })
 
   omniboxApi.onInputChanged?.addListener((text, suggest) => {
     latestRequestSequence += 1
     const requestSequence = latestRequestSequence
+    const normalizedInput = sanitizeOmniboxText(text).trim()
 
     void Promise.resolve()
       .then(() => deps.loadCandidates())
@@ -755,9 +882,14 @@ export function registerOmniboxHandlers(deps: OmniboxHandlerDependencies): void 
         if (requestSequence !== latestRequestSequence) {
           return
         }
-        const { matches, totalMatches } = searchBookmarksForOmniboxWithCount(text, candidates)
-        lastSuggestedBookmarkIds = new Map(matches.map((item) => [item.content, item.bookmarkId]))
-        setDefaultSuggestionSafely(omniboxApi, buildOmniboxDefaultSuggestion(text, totalMatches))
+        const { matches, totalMatches, fastPathMatch } = searchBookmarksForOmniboxWithCount(text, candidates)
+        lastSuggestedTargets = new Map(
+          matches.map((item) => [item.content, { bookmarkId: item.bookmarkId, isFastPath: Boolean(item.isFastPath) }])
+        )
+        lastFastPathQueryTarget = fastPathMatch && normalizedInput
+          ? { query: normalizedInput, url: fastPathMatch.expandedUrl, bookmarkId: fastPathMatch.bookmarkId }
+          : null
+        setDefaultSuggestionSafely(omniboxApi, buildOmniboxDefaultSuggestion(text, totalMatches, fastPathMatch))
         suggest(
           matches.map(item => ({
             content: item.content,
@@ -765,29 +897,98 @@ export function registerOmniboxHandlers(deps: OmniboxHandlerDependencies): void 
           }))
         )
       })
-      .catch(() => {
+      .catch((error) => {
+        console.warn('[Curator] Omnibox 检索失败', error)
         if (requestSequence !== latestRequestSequence) {
           return
         }
+        lastSuggestedTargets.clear()
+        lastFastPathQueryTarget = null
         setDefaultSuggestionSafely(omniboxApi, buildOmniboxDefaultSuggestion(text, 0))
         suggest([])
       })
   })
 
-  omniboxApi.onInputEntered?.addListener((text, disposition) => {
-    latestRequestSequence += 1
-    const target = resolveOmniboxEnteredTarget(text, deps.getOptionsPageUrl())
-    const suggestedBookmarkId = lastSuggestedBookmarkIds.get(target.url)
-    lastSuggestedBookmarkIds.clear()
+  const dispatchEnteredTarget = (
+    target: { kind: 'bookmark' | 'manager-search'; url: string },
+    targetBookmarkId: string | undefined,
+    disposition: chrome.omnibox.OnInputEnteredDisposition
+  ) => {
     if (target.kind === 'bookmark' && deps.recordBookmarkOpen) {
-      void Promise.resolve(deps.recordBookmarkOpen(target.url, suggestedBookmarkId)).catch((error) => {
-        console.warn('[omnibox] recordBookmarkOpen failed', error)
+      void Promise.resolve(deps.recordBookmarkOpen(target.url, targetBookmarkId)).catch((error) => {
+        console.warn('[Curator] Omnibox 记录访问频次失败', error)
       })
     }
-    void Promise.resolve(
-      deps.openUrl(target.url, disposition as chrome.omnibox.OnInputEnteredDisposition)
-    ).catch((error) => {
-      console.warn('[omnibox] openUrl failed', error)
+    void Promise.resolve(deps.openUrl(target.url, disposition)).catch((error) => {
+      console.warn('[Curator] Omnibox 打开目标链接失败', error)
     })
+  }
+
+  omniboxApi.onInputEntered?.addListener((text, disposition) => {
+    latestRequestSequence += 1
+    const typedDisposition = disposition as chrome.omnibox.OnInputEnteredDisposition
+    const optionsUrl = deps.getOptionsPageUrl()
+    const trimmed = sanitizeOmniboxText(text).trim()
+    const matchedFastPathQuery =
+      lastFastPathQueryTarget && trimmed && trimmed === lastFastPathQueryTarget.query
+        ? lastFastPathQueryTarget
+        : null
+    const suggestedMeta = lastSuggestedTargets.get(trimmed)
+    lastSuggestedTargets.clear()
+    lastFastPathQueryTarget = null
+
+    if (matchedFastPathQuery) {
+      dispatchEnteredTarget({ kind: 'bookmark', url: matchedFastPathQuery.url }, matchedFastPathQuery.bookmarkId, typedDisposition)
+      return
+    }
+    if (suggestedMeta) {
+      const target = resolveOmniboxEnteredTarget(text, optionsUrl, {
+        bookmarkId: suggestedMeta.bookmarkId,
+        isFastPathExpanded: suggestedMeta.isFastPath
+      })
+      dispatchEnteredTarget(target, suggestedMeta.bookmarkId, typedDisposition)
+      return
+    }
+    const isRawTemplateUrl = Boolean(trimmed && isParameterizedBookmarkUrl(trimmed))
+    const maybeFastPath = Boolean(
+      trimmed && !trimmed.startsWith('#') && !/^#bookmarks(?:$|:)/.test(trimmed) &&
+      /^[^\s:!-]+\s+\S/.test(trimmed) && !hasOmniboxStructuredFilters(parseSearchQuery(trimmed))
+    )
+    if (!isRawTemplateUrl && !maybeFastPath) {
+      dispatchEnteredTarget(resolveOmniboxEnteredTarget(text, optionsUrl), undefined, typedDisposition)
+      return
+    }
+    const resolveWithCandidates = (rawCandidates: ReadonlyArray<OmniboxBookmarkCandidate | PreparedOmniboxCandidate>) => {
+      const prepared = rawCandidates
+        .map((entry) => (isPreparedOmniboxCandidate(entry) ? entry : prepareOmniboxCandidate(entry)))
+        .filter((entry): entry is PreparedOmniboxCandidate => entry !== null)
+      if (isRawTemplateUrl) {
+        const matched = selectBestOmniboxCandidateForUrl(trimmed, prepared)
+        dispatchEnteredTarget(
+          resolveOmniboxEnteredTarget(trimmed, optionsUrl, {
+            bookmarkId: matched?.candidate.id,
+            query: matched?.candidate.title || trimmed
+          }),
+          matched?.candidate.id,
+          typedDisposition
+        )
+        return
+      }
+      const hit = resolveFastPathQuicklinkMatch(trimmed, prepared.map((entry) => entry.candidate))
+      if (hit && parseSafeHttpUrl(hit.expandedUrl)) {
+        dispatchEnteredTarget({ kind: 'bookmark', url: hit.expandedUrl }, hit.bookmarkId, typedDisposition)
+        return
+      }
+      dispatchEnteredTarget(resolveOmniboxEnteredTarget(text, optionsUrl), undefined, typedDisposition)
+    }
+    try {
+      void deps.loadCandidates().then(resolveWithCandidates, (error) => {
+        console.warn('[Curator] Omnibox 检索失败', error)
+        dispatchEnteredTarget(resolveOmniboxEnteredTarget(text, optionsUrl), undefined, typedDisposition)
+      })
+    } catch (error) {
+      console.warn('[Curator] Omnibox 检索失败', error)
+      dispatchEnteredTarget(resolveOmniboxEnteredTarget(text, optionsUrl), undefined, typedDisposition)
+    }
   })
 }

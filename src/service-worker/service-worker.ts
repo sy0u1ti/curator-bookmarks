@@ -57,6 +57,8 @@ import {
   removeBookmarkTagRecords,
   upsertBookmarkTagFromAnalysis
 } from '../shared/bookmark-tags.js'
+import { loadContentSnapshotIndex } from '../shared/content-snapshot-search.js'
+import { isSearchContentForBookmark } from '../shared/search/content-identity.js'
 import {
   prepareOmniboxCandidates,
   registerOmniboxHandlers,
@@ -659,7 +661,7 @@ chrome.storage.onChanged.addListener((changes, areaName) => {
     clearAiProviderCompatibilityCache()
     for (const controller of activeAutoAiRequests) controller.abort()
   }
-  if (areaName === 'local' && (changes[STORAGE_KEYS.bookmarkTagIndex] || changes[STORAGE_KEYS.newTabActivity])) {
+  if (areaName === 'local' && (changes[STORAGE_KEYS.bookmarkTagIndex] || changes[STORAGE_KEYS.newTabActivity] || changes[STORAGE_KEYS.contentSnapshotIndex])) {
     invalidateOmniboxCandidateCache()
   }
 })
@@ -1571,31 +1573,47 @@ async function loadOmniboxBookmarkCandidates(): Promise<PreparedOmniboxCandidate
   }
 
   const loadPromise = (async () => {
-    const [tree, tagIndex, activityState] = await Promise.all([
+    const [tree, tagIndex, snapshotIndex, activityState] = await Promise.all([
       getBookmarkTree(),
       loadBookmarkTagIndex().catch((error) => {
-        console.warn('[service-worker] loadBookmarkTagIndex for omnibox failed', error)
-        return { records: {} }
+        console.warn('[Curator] Omnibox 加载标签索引失败', error)
+        return { records: {} as Record<string, import('../shared/bookmark-tags.js').BookmarkTagRecord> }
+      }),
+      loadContentSnapshotIndex().catch((error) => {
+        console.warn('[Curator] Omnibox 加载本地快照索引失败', error)
+        return { version: 1 as const, updatedAt: 0, records: {} as Record<string, import('../shared/content-snapshot-search.js').ContentSnapshotRecord> }
       }),
       loadNewTabActivityFromRepository(normalizeNewTabActivityRepositoryState).catch((error) => {
-        console.warn('[service-worker] loadNewTabActivity for omnibox failed', error)
+        console.warn('[Curator] Omnibox 加载访问频次失败', error)
         return { pinnedIds: [], records: {} }
       })
     ])
     if (!tree[0]) return []
     const extracted = extractBookmarkData(tree[0])
     const rawCandidates: OmniboxBookmarkCandidate[] = extracted.bookmarks.map((bookmark) => {
-      const tagRecord = tagIndex.records[bookmark.id]
+      const rawTagRecord = tagIndex.records[bookmark.id] || null
+      const validTagContent = rawTagRecord && isSearchContentForBookmark(bookmark, rawTagRecord) ? rawTagRecord : null
+      const rawSnapshot = snapshotIndex.records[bookmark.id] || null
+      const validSnapshot = rawSnapshot && isSearchContentForBookmark(bookmark, rawSnapshot) ? rawSnapshot : null
       const activityRecord = activityState.records[bookmark.id]
+      const effectiveTags = validTagContent
+        ? getEffectiveBookmarkTags(validTagContent)
+        : normalizeBookmarkTags(rawTagRecord?.manualTags)
+      const combinedSummary = [validTagContent?.summary || '', validSnapshot?.summary || '']
+        .map((entry) => entry.trim())
+        .filter(Boolean)
+        .join(' ')
+      const snapshotHeadings = Array.isArray(validSnapshot?.headings) ? validSnapshot.headings : []
       return {
         id: bookmark.id,
         title: bookmark.title,
         url: bookmark.url,
         folderPath: bookmark.path,
-        tags: tagRecord ? getEffectiveBookmarkTags(tagRecord) : [],
-        aliases: tagRecord?.aliases || [],
-        summary: tagRecord?.summary || '',
-        notes: tagRecord?.notes || '',
+        tags: effectiveTags,
+        aliases: validTagContent?.aliases || [],
+        summary: combinedSummary,
+        headings: snapshotHeadings,
+        notes: rawTagRecord?.notes || '',
         dateAdded: bookmark.dateAdded,
         openCount: activityRecord?.openCount,
         lastOpenedAt: activityRecord?.lastOpenedAt
@@ -1825,7 +1843,7 @@ async function recordOmniboxBookmarkOpen(url: string, preferredBookmarkId?: stri
         {
           bookmarkId,
           title: String(matched.candidate.title || existing?.title || '').trim().slice(0, 160),
-          url: trimmedUrl.slice(0, 2048),
+          url: String(matched.candidate.url || trimmedUrl).slice(0, 2048),
           openCount: Math.min((existing?.openCount || 0) + 1, 9999),
           firstOpenedAt: existing?.firstOpenedAt || now,
           lastOpenedAt: Math.max((existing?.lastOpenedAt || 0) + 1, now)
