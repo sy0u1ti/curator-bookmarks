@@ -111,6 +111,9 @@ const bookmarkHistoryPanel = preloadablePanel(() => import('./components/Bookmar
 // These panels share one chunk. Reuse its resolved lazy boundary so moving to
 // another task panel does not suspend again after that chunk has loaded.
 const taskPanel = preloadablePanel(() => import('./components/TaskPanels').then((module) => module.TaskPanel))
+const insightsPanel = preloadablePanel(() => import('./components/BookmarkInsightsSection').then((module) => module.BookmarkInsightsPanel))
+const urlCleanerPanel = preloadablePanel(() => import('./components/UrlCleanerSection').then((module) => module.UrlCleanerPanel))
+const domainRulesPanel = preloadablePanel(() => import('./components/DomainRulesSection').then((module) => module.DomainRulesPanel))
 const AiSettingsPanel = aiSettingsPanel.Panel
 const BookmarksManagerPanel = bookmarksPanel.Panel
 const InboxPanel = inboxPanel.Panel
@@ -118,6 +121,22 @@ const AvailabilityPanel = availabilityPanel.Panel
 const AiAnalysisPanel = aiAnalysisPanel.Panel
 const BookmarkHistoryPanel = bookmarkHistoryPanel.Panel
 const TaskPanel = taskPanel.Panel
+const BookmarkInsightsPanel = insightsPanel.Panel
+const UrlCleanerPanel = urlCleanerPanel.Panel
+const DomainRulesPanel = domainRulesPanel.Panel
+
+const deferredToolboxPanels: Partial<Record<string, { preload: () => Promise<unknown> }>> = {
+  insights: insightsPanel,
+  'url-cleaner': urlCleanerPanel,
+  rules: domainRulesPanel
+}
+
+function preloadSectionOnIntent(section: string) {
+  const target = deferredToolboxPanels[section]
+  if (target) {
+    void target.preload().catch(() => undefined)
+  }
+}
 
 function preloadOptionsPanels() {
   for (const panel of [bookmarksPanel, aiSettingsPanel, inboxPanel, availabilityPanel, aiAnalysisPanel, bookmarkHistoryPanel, taskPanel]) {
@@ -182,6 +201,9 @@ const bookmarkPrimaryLinks: NavLink[] = [
 
 const bookmarkLinks: NavLink[] = [
   { section: 'inbox', href: '#inbox', icon: 'Inbox', label: '待整理' },
+  { section: 'insights', href: '#insights', icon: 'Gauge', label: '书签库洞察' },
+  { section: 'url-cleaner', href: '#url-cleaner', icon: 'Sparkles', label: '整理与净化工具' },
+  { section: 'rules', href: '#rules', icon: 'ListChecks', label: '自动归类规则' },
   { section: 'duplicates', href: '#duplicates', icon: 'Copy', label: '重复书签检测' },
   { section: 'recycle', href: '#recycle', icon: 'Trash2', label: '回收站' }
 ]
@@ -248,6 +270,8 @@ function OptionsNavLink({
       data-nav-level={variant === 'subitem' ? 'secondary' : 'primary'}
       style={{ '--nav-item-index': motionIndex } as CSSProperties}
       onClick={onNavigate}
+      onMouseEnter={() => preloadSectionOnIntent(section)}
+      onFocus={() => preloadSectionOnIntent(section)}
     >
       <span className="options-nav-content relative z-[1] flex min-w-0 items-center gap-[inherit]">
         <span className={navLinkIconClass} aria-hidden="true">
@@ -537,6 +561,7 @@ export function OptionsApp() {
     sectionAnchor,
     sectionKey,
     sectionRevision,
+    shouldRevealTarget,
     navigateToSectionHash
   } = useOptionsSectionChrome({ onSectionChange: handleOptionsWindowSectionChange })
   const optionsShellRef = useRef<HTMLDivElement | null>(null)
@@ -545,7 +570,7 @@ export function OptionsApp() {
   const [aiProviderAttentionRequestId, setAiProviderAttentionRequestId] = useState(0)
   const [mobileNavigationOpen, setMobileNavigationOpen] = useState(false)
   useOptionsReadingPosition(sectionKey, sectionAnchor, optionsMainRef, optionsShellRef)
-  useSettingsSearchTarget(sectionKey, sectionAnchor, sectionRevision, optionsMainRef)
+  useSettingsSearchTarget(sectionKey, sectionAnchor, sectionRevision, optionsMainRef, shouldRevealTarget)
   useEffect(() => {
     if (!('scrollRestoration' in window.history)) {
       return
@@ -743,6 +768,9 @@ function ActiveOptionsPanel({
   if (sectionKey === 'availability') return <AvailabilityPanel hidden={false} />
   if (sectionKey === 'ai') return <AiAnalysisPanel hidden={false} />
   if (sectionKey === 'bookmark-history') return <BookmarkHistoryPanel hidden={false} />
+  if (sectionKey === 'insights') return <BookmarkInsightsPanel hidden={false} />
+  if (sectionKey === 'url-cleaner') return <UrlCleanerPanel hidden={false} />
+  if (sectionKey === 'rules') return <DomainRulesPanel hidden={false} />
   return <TaskPanel hidden={false} sectionKey={sectionKey} />
 }
 

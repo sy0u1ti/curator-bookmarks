@@ -46,6 +46,20 @@ export interface PopupKeyboardTargetInfo {
   mainSearchInput: boolean
 }
 
+export interface OptionsDocumentKeyboardTargetInfo {
+  insidePopupRoot: boolean
+  isDocumentSurface: boolean
+  insideActiveBookmarksMain: boolean
+  activeBookmarksNavLink: boolean
+  editable: boolean
+  interactive: boolean
+}
+
+export type OptionsDocumentKeydownScope =
+  | 'ignore'
+  | 'allow'
+  | 'activate-bookmarks-from-nav'
+
 const POPUP_CONTENT_NAVIGATION_KEYS = new Set([
   'ArrowDown',
   'ArrowUp',
@@ -121,6 +135,33 @@ export function shouldBlurMainSearchForNavigation(
   target: PopupKeyboardTargetInfo
 ): boolean {
   return target.mainSearchInput && (key === 'ArrowDown' || key === 'ArrowUp')
+}
+
+export function resolveOptionsDocumentKeydownScope(
+  key: string,
+  target: OptionsDocumentKeyboardTargetInfo,
+  modifiers: { altKey?: boolean; ctrlKey?: boolean; metaKey?: boolean; shiftKey?: boolean } = {}
+): OptionsDocumentKeydownScope {
+  if (target.insidePopupRoot || target.isDocumentSurface) {
+    return 'allow'
+  }
+
+  if (target.insideActiveBookmarksMain && !target.editable && !target.interactive) {
+    return 'allow'
+  }
+
+  const hasModifier = Boolean(
+    modifiers.altKey || modifiers.ctrlKey || modifiers.metaKey || modifiers.shiftKey
+  )
+  if (
+    target.activeBookmarksNavLink &&
+    !hasModifier &&
+    (key === 'ArrowDown' || key === 'ArrowUp')
+  ) {
+    return 'activate-bookmarks-from-nav'
+  }
+
+  return 'ignore'
 }
 
 export function getFolderPickerSelectSelector(mode: PopupFolderPickerMode): string {

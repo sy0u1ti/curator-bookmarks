@@ -75,3 +75,45 @@ test('blockedIds omit a folder and its entire descendant subtree to prevent circ
   children[0].onSelect()
   assert.deepEqual(selected, ['sibling'])
 })
+
+test('move menu prepends up to 3 available recommendations separated by a divider', () => {
+  const selected = []
+  const tree = [
+    {
+      id: '1',
+      title: '书签栏',
+      children: [
+        { id: 'design', title: '设计灵感', children: [] },
+        { id: 'docs', title: '技术文档', children: [] },
+        { id: 'managed', title: '受管夹', unmodifiable: 'managed', children: [] }
+      ]
+    },
+    { id: '2', title: '其他书签', children: [] }
+  ]
+
+  const actions = buildBookmarkMoveActions(
+    tree,
+    '1',
+    (id) => selected.push(id),
+    new Set(['2']),
+    [
+      { folderId: 'docs', title: '技术文档', path: '书签栏 / 技术文档', reason: 'rule', reasonLabel: '规则' },
+      { folderId: '1', title: '书签栏', path: '书签栏', reason: 'recent', reasonLabel: '最近' },
+      { folderId: 'managed', title: '受管夹', path: '书签栏 / 受管夹', reason: 'recent', reasonLabel: '最近' },
+      { folderId: '2', title: '其他书签', path: '其他书签', reason: 'recent', reasonLabel: '最近' },
+      { folderId: 'missing', title: '已删目录', path: '已删目录', reason: 'recent', reasonLabel: '最近' },
+      { folderId: 'design', title: '设计灵感', path: '书签栏 / 设计灵感', reason: 'domain', reasonLabel: '同域' }
+    ]
+  )
+
+  assert.deepEqual(
+    actions.map((item) => ({ id: item.id, hint: item.hint || '', separatorBefore: Boolean(item.separatorBefore) })),
+    [
+      { id: 'recommended-move:docs', hint: '规则', separatorBefore: false },
+      { id: 'recommended-move:design', hint: '同域', separatorBefore: false },
+      { id: 'move:1', hint: '', separatorBefore: true }
+    ]
+  )
+  actions[0].onSelect()
+  assert.deepEqual(selected, ['docs'])
+})

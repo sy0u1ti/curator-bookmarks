@@ -7,6 +7,7 @@ import {
   createCuratorBackupFile,
   executeJournaledCuratorBackupRestore,
   listAutoBackupPoints,
+  parseCuratorBackupFile,
   readAutoBackupPoint,
   recoverInterruptedCuratorBackupRestore,
   restoreCuratorBackup,
@@ -14,6 +15,34 @@ import {
   type BackupRestoreMode,
   type CuratorBackupFileV1
 } from './backup.js'
+import { NEWTAB_BACKUP_FIELDS, normalizeNewTabBackup } from './backup-newtab.js'
+import { BACKUP_PREFERENCE_FIELDS, normalizeBackupPreferences } from './backup-preferences.js'
+import { CUSTOM_BANGS_STORAGE_KEY } from '../newtab/custom-bangs.js'
+import { AMBIENT_SOUND_PREFS_STORAGE_KEY } from '../newtab/ambient-sound.js'
+import { NEWTAB_COUNTDOWN_STORAGE_KEY } from '../newtab/newtab-countdown.js'
+import { NEWTAB_CALCULATOR_STORAGE_KEY } from '../newtab/newtab-calculator.js'
+import { NEWTAB_FREQUENT_SITES_STORAGE_KEY } from '../newtab/newtab-frequent-sites.js'
+import { NEWTAB_HABITS_STORAGE_KEY } from '../newtab/newtab-habits.js'
+import { NEWTAB_PRIVACY_MODE_STORAGE_KEY } from '../newtab/newtab-privacy.js'
+import { NEWTAB_QUOTE_STORAGE_KEY } from '../newtab/newtab-quote.js'
+import { NEWTAB_SNIPPETS_STORAGE_KEY } from './newtab-snippets-core.js'
+import { NEWTAB_SPACES_STORAGE_KEY } from '../newtab/newtab-spaces.js'
+import { NEWTAB_WEATHER_PREFS_STORAGE_KEY } from '../newtab/newtab-weather.js'
+import { NEWTAB_WORLD_CLOCK_STORAGE_KEY } from '../newtab/newtab-world-clock.js'
+import { BOOKMARK_REMINDERS_STORAGE_KEY } from './bookmark-reminders.js'
+import { READ_LATER_STORAGE_KEY } from './read-later.js'
+import { RSS_CACHE_STORAGE_KEY, RSS_FEEDS_STORAGE_KEY } from './rss-feed.js'
+import {
+  NEWTAB_CLOCK_PREFS_STORAGE_KEY,
+  NEWTAB_FOCUS_STORAGE_KEY,
+  NEWTAB_NOTES_STORAGE_KEY
+} from '../newtab/newtab-widgets-data.js'
+import {
+  WALLPAPER_DAILY_STORAGE_KEY,
+  WALLPAPER_FAVORITES_STORAGE_KEY
+} from '../newtab/wallpaper-gallery.js'
+import { BOOKMARK_BADGE_ENABLED_STORAGE_KEY } from '../service-worker/tab-bookmark-badge.js'
+import { BOOKMARK_PEEK_ENABLED_STORAGE_KEY } from './bookmark-peek.js'
 import {
   __resetBookmarkTagRepositoryForTest,
   loadBookmarkTagIndex,
@@ -22,7 +51,12 @@ import {
   type BookmarkTagRecord
 } from './bookmark-tags.js'
 import { STORAGE_KEYS } from './constants.js'
+import { BOOKMARK_ROUTING_RULES_STORAGE_KEY } from './domain-rules.js'
 import { resolveCustomIcons } from './repositories/custom-icon-repository.js'
+import {
+  AUTO_CLEAN_ON_CREATE_STORAGE_KEY,
+  AUTO_CLEAN_URL_ON_CREATE_STORAGE_KEY
+} from './url-cleaner.js'
 
 const AUTO_BACKUP_DB_NAME = 'curatorBookmarkHeavyUserData'
 const AUTO_BACKUP_DB_VERSION = 2
@@ -1065,6 +1099,51 @@ test('newTabOnly rebinds matching bookmarks and drops foreign profile ID collisi
   assert.equal(createdBookmarkPayloads.length, 0)
 })
 
+test('newTabOnly restores v2 moduleSettings version, order, zone placement, and custom size while dropping invalid entries', async () => {
+  const backup = buildBackup()
+  backup.storage.newTab = {
+    moduleSettings: {
+      version: 2,
+      spaces: true,
+      notes: true,
+      quote: true,
+      order: ['clock', 'notes', 'spaces', 'quote', 'unknownWidget'],
+      placement: {
+        spaces: 'above',
+        notes: 'below',
+        quote: 'footer',
+        clock: 'above',
+        weather: 'invalidZone'
+      },
+      size: {
+        spaces: 'lg',
+        notes: 'sm',
+        quote: 'full',
+        clock: 'lg',
+        weather: 'giant'
+      }
+    }
+  }
+  await restoreCuratorBackup(backup, 'newTabOnly')
+  assert.deepEqual(storageState[STORAGE_KEYS.newTabModuleSettings], {
+    version: 2,
+    spaces: true,
+    notes: true,
+    quote: true,
+    order: ['clock', 'notes', 'spaces', 'quote'],
+    placement: {
+      spaces: 'above',
+      notes: 'below',
+      quote: 'footer'
+    },
+    size: {
+      spaces: 'lg',
+      notes: 'sm',
+      quote: 'full'
+    }
+  })
+})
+
 test('failed full restore rolls back newly covered workspace, modules and icon references', async () => {
   const backup = buildBackup()
   storageState[STORAGE_KEYS.newTabWorkspaceSettings] = { workspaces: [{ id: 'original', pinnedIds: [] }] }
@@ -1137,6 +1216,740 @@ test('recovery collections map identities instead of colliding profile-local IDs
   assert.notEqual(rules.bookmarks[0].bookmarkId, 'backup-bookmark')
   assert.ok(rules.folders.length > 0 && rules.folders.every(rule => rule.folderId !== 'unknown'))
   assert.equal((storageState[STORAGE_KEYS.recycleBin] as { parentId: string }[])[0].parentId, '1')
+})
+
+test('exports, previews, and round-trip restores all new New Tab and preference fields while excluding transient keys', async () => {
+  assert.equal(NEWTAB_BACKUP_FIELDS.customBangs, 'curatorNewtabCustomBangs')
+  assert.equal(NEWTAB_BACKUP_FIELDS.spaces, 'curatorNewtabSpaces')
+  assert.equal(NEWTAB_BACKUP_FIELDS.clockPrefs, 'curatorBookmarkNewTabClockPrefs')
+  assert.equal(NEWTAB_BACKUP_FIELDS.notes, 'curatorBookmarkNewTabNotes')
+  assert.equal(NEWTAB_BACKUP_FIELDS.focus, 'curatorBookmarkNewTabFocus')
+  assert.equal(NEWTAB_BACKUP_FIELDS.weatherPrefs, 'curatorBookmarkNewTabWeatherPrefs')
+  assert.equal(NEWTAB_BACKUP_FIELDS.wallpaperFavorites, 'curatorNewtabWallpaperFavorites')
+  assert.equal(NEWTAB_BACKUP_FIELDS.wallpaperDaily, 'curatorNewtabWallpaperDaily')
+  assert.equal(BACKUP_PREFERENCE_FIELDS.routingRules, 'curatorBookmarkRoutingRules')
+  assert.equal(BACKUP_PREFERENCE_FIELDS.autoCleanUrlOnCreate, 'curatorAutoCleanUrlOnCreate')
+  assert.equal(BACKUP_PREFERENCE_FIELDS.bookmarkBadgeEnabled, 'curatorBookmarkBadgeEnabled')
+  assert.equal(BACKUP_PREFERENCE_FIELDS.bookmarkPeekEnabled, 'curatorBookmarkPeekEnabled')
+
+  const newTabValues = {
+    customBangs: [{ key: 'gh', label: 'GitHub', urlTemplate: 'https://github.com/search?q={q}' }],
+    spaces: {
+      activeSpaceId: 'work',
+      spaces: [{ id: 'work', name: 'Work', items: [{ id: 'item-1', title: 'Docs', url: 'https://docs.example/', addedAt: 10 }], createdAt: 10, updatedAt: 20 }]
+    },
+    clockPrefs: { use24Hour: false, showSeconds: true, showGreeting: false },
+    notes: { content: 'Ship backup coverage', updatedAt: 30 },
+    focus: { items: [{ id: 'todo-1', text: 'Verify restore', done: false, createdAt: 40 }], focusMinutes: 30, breakMinutes: 10 },
+    weatherPrefs: { enabled: true, city: 'Shanghai', unit: 'c' },
+    wallpaperFavorites: [{
+      id: 'featured:photo-1',
+      title: 'Mountain',
+      credit: 'Unsplash',
+      category: 'featured',
+      thumbUrl: 'https://images.example/thumb.jpg',
+      fullUrl: 'https://images.example/full.jpg',
+      resolutionLabel: '2.5K',
+      addedAt: 50
+    }],
+    wallpaperDaily: {
+      enabled: true,
+      category: 'bing',
+      lastRotatedDate: '2026-11-23',
+      lastWallpaperUrl: 'https://images.example/daily.jpg'
+    }
+  }
+  const preferenceValues = {
+    routingRules: [{
+      id: 'rule-1',
+      enabled: true,
+      name: 'GitHub repos',
+      field: 'domain',
+      operator: 'equals',
+      pattern: 'github.com',
+      targetFolderPath: 'Dev / GitHub',
+      addTags: ['code'],
+      createdAt: 60
+    }],
+    autoCleanUrlOnCreate: true,
+    bookmarkBadgeEnabled: false,
+    bookmarkPeekEnabled: false
+  }
+
+  for (const [field, value] of Object.entries(newTabValues)) {
+    storageState[NEWTAB_BACKUP_FIELDS[field as keyof typeof newTabValues]] = structuredClone(value)
+  }
+  for (const [field, value] of Object.entries(preferenceValues)) {
+    storageState[BACKUP_PREFERENCE_FIELDS[field as keyof typeof preferenceValues]] = structuredClone(value)
+  }
+  storageState.curatorNewtabWallpaperDailyClaim = { dateStamp: '2026-11-23', claimId: 'claim-1', claimUntil: 999999 }
+  storageState.curatorBookmarkNewTabWeatherCache = { fetchedAt: 100, tempC: 18 }
+  storageState.curatorNewTabBookmarkPreboot = { cachedAt: 100, items: [] }
+
+  const exported = await createCuratorBackupFile('manual', 1000)
+  for (const [field, value] of Object.entries(newTabValues)) {
+    assert.deepEqual(exported.storage.newTab[field], value, `exported newTab.${field}`)
+  }
+  assert.deepEqual(exported.storage.preferences, preferenceValues)
+  const serialized = JSON.stringify(exported)
+  assert.equal(serialized.includes('curatorNewtabWallpaperDailyClaim'), false)
+  assert.equal(serialized.includes('curatorBookmarkNewTabWeatherCache'), false)
+  assert.equal(serialized.includes('curatorNewTabBookmarkPreboot'), false)
+
+  const parsed = parseCuratorBackupFile(JSON.parse(serialized))
+  const preview = await buildBackupRestorePreview(parsed, 'roundtrip.json')
+  assert.equal(preview.counts.newTabSections, 11)
+  assert.ok(preview.warnings.some(warning => warning.includes('4 类功能偏好')))
+
+  for (const field of Object.keys(newTabValues) as Array<keyof typeof newTabValues>) {
+    delete storageState[NEWTAB_BACKUP_FIELDS[field]]
+  }
+  storageState[BACKUP_PREFERENCE_FIELDS.routingRules] = []
+  storageState[BACKUP_PREFERENCE_FIELDS.autoCleanUrlOnCreate] = false
+  storageState[BACKUP_PREFERENCE_FIELDS.bookmarkBadgeEnabled] = true
+  storageState[BACKUP_PREFERENCE_FIELDS.bookmarkPeekEnabled] = true
+
+  const newTabOnlyResult = await restoreCuratorBackup(parsed, 'newTabOnly')
+  assert.equal(newTabOnlyResult.restored.newTabSections, 11)
+  for (const [field, value] of Object.entries(newTabValues)) {
+    assert.deepEqual(storageState[NEWTAB_BACKUP_FIELDS[field as keyof typeof newTabValues]], value, `newTabOnly.${field}`)
+  }
+  assert.equal(storageState[BACKUP_PREFERENCE_FIELDS.autoCleanUrlOnCreate], false)
+  assert.equal(storageState[BACKUP_PREFERENCE_FIELDS.bookmarkBadgeEnabled], true)
+  assert.equal(storageState[BACKUP_PREFERENCE_FIELDS.bookmarkPeekEnabled], true)
+
+  for (const field of Object.keys(newTabValues) as Array<keyof typeof newTabValues>) {
+    delete storageState[NEWTAB_BACKUP_FIELDS[field]]
+  }
+  await restoreCuratorBackup(parsed, 'safeFull')
+  for (const [field, value] of Object.entries(newTabValues)) {
+    assert.deepEqual(storageState[NEWTAB_BACKUP_FIELDS[field as keyof typeof newTabValues]], value, `safeFull.${field}`)
+  }
+  for (const [field, value] of Object.entries(preferenceValues)) {
+    assert.deepEqual(storageState[BACKUP_PREFERENCE_FIELDS[field as keyof typeof preferenceValues]], value, `safeFull.${field}`)
+  }
+  assert.deepEqual(storageState.curatorNewtabWallpaperDailyClaim, { dateStamp: '2026-11-23', claimId: 'claim-1', claimUntil: 999999 })
+
+  storageState[NEWTAB_BACKUP_FIELDS.customBangs] = []
+  storageState[NEWTAB_BACKUP_FIELDS.wallpaperFavorites] = []
+  storageState[BACKUP_PREFERENCE_FIELDS.routingRules] = []
+  storageState[BACKUP_PREFERENCE_FIELDS.autoCleanUrlOnCreate] = false
+  storageState[BACKUP_PREFERENCE_FIELDS.bookmarkBadgeEnabled] = true
+  storageState[BACKUP_PREFERENCE_FIELDS.bookmarkPeekEnabled] = true
+  const emptyAndFlipped = parseCuratorBackupFile(JSON.parse(JSON.stringify(await createCuratorBackupFile('manual', 2000))))
+  storageState[NEWTAB_BACKUP_FIELDS.customBangs] = newTabValues.customBangs
+  storageState[NEWTAB_BACKUP_FIELDS.wallpaperFavorites] = newTabValues.wallpaperFavorites
+  storageState[BACKUP_PREFERENCE_FIELDS.routingRules] = preferenceValues.routingRules
+  storageState[BACKUP_PREFERENCE_FIELDS.autoCleanUrlOnCreate] = true
+  storageState[BACKUP_PREFERENCE_FIELDS.bookmarkBadgeEnabled] = false
+  storageState[BACKUP_PREFERENCE_FIELDS.bookmarkPeekEnabled] = false
+
+  await restoreCuratorBackup(emptyAndFlipped, 'safeFull')
+  assert.deepEqual(storageState[NEWTAB_BACKUP_FIELDS.customBangs], [])
+  assert.deepEqual(storageState[NEWTAB_BACKUP_FIELDS.wallpaperFavorites], [])
+  assert.deepEqual(storageState[BACKUP_PREFERENCE_FIELDS.routingRules], [])
+  assert.equal(storageState[BACKUP_PREFERENCE_FIELDS.autoCleanUrlOnCreate], false)
+  assert.equal(storageState[BACKUP_PREFERENCE_FIELDS.bookmarkBadgeEnabled], true)
+  assert.equal(storageState[BACKUP_PREFERENCE_FIELDS.bookmarkPeekEnabled], true)
+})
+
+test('normalizes new New Tab and preference fields strictly by expected shape', () => {
+  assert.deepEqual(normalizeBackupPreferences({
+    inboxSettings: ['not-an-object'],
+    contentSnapshotSettings: { fullTextSearchEnabled: true },
+    availabilitySettings: null,
+    routingRules: { not: 'an-array' },
+    autoCleanUrlOnCreate: 'true',
+    bookmarkBadgeEnabled: false
+  }), {
+    contentSnapshotSettings: { fullTextSearchEnabled: true },
+    bookmarkBadgeEnabled: false
+  })
+
+  assert.deepEqual(normalizeNewTabBackup({
+    customBangs: { invalid: true },
+    spaces: ['invalid'],
+    clockPrefs: { use24Hour: true },
+    notes: 'invalid',
+    focus: null,
+    weatherPrefs: 42,
+    wallpaperFavorites: [],
+    wallpaperDaily: { enabled: false },
+    unknownFutureField: { ignored: true }
+  }), {
+    clockPrefs: { use24Hour: true },
+    wallpaperFavorites: [],
+    wallpaperDaily: { enabled: false }
+  })
+})
+
+test('old backups lacking new New Tab and preference keys leave existing local values intact', async () => {
+  const localValues: Record<string, unknown> = {
+    [NEWTAB_BACKUP_FIELDS.customBangs]: [{ key: 'mdn', label: 'MDN', urlTemplate: 'https://developer.mozilla.org/search?q={q}' }],
+    [NEWTAB_BACKUP_FIELDS.spaces]: { activeSpaceId: 'daily', spaces: [{ id: 'daily', name: 'Daily', items: [], createdAt: 1, updatedAt: 1 }] },
+    [NEWTAB_BACKUP_FIELDS.clockPrefs]: { use24Hour: false, showSeconds: true, showGreeting: true },
+    [NEWTAB_BACKUP_FIELDS.notes]: { content: 'Keep local note', updatedAt: 12 },
+    [NEWTAB_BACKUP_FIELDS.focus]: { items: [{ id: 'todo-keep', text: 'Keep task', done: true, createdAt: 13 }], focusMinutes: 25, breakMinutes: 5 },
+    [NEWTAB_BACKUP_FIELDS.weatherPrefs]: { enabled: true, city: 'Tokyo', unit: 'c' },
+    [NEWTAB_BACKUP_FIELDS.wallpaperFavorites]: [{ id: 'fav-keep', title: 'Saved', credit: 'Local', category: 'featured', thumbUrl: 'https://img.example/t.jpg', fullUrl: 'https://img.example/f.jpg', resolutionLabel: '4K' }],
+    [NEWTAB_BACKUP_FIELDS.wallpaperDaily]: { enabled: true, category: 'spotlight', lastRotatedDate: '2026-11-22', lastWallpaperUrl: 'https://img.example/d.jpg' },
+    [BACKUP_PREFERENCE_FIELDS.routingRules]: [{ id: 'rule-keep', enabled: true, name: 'Keep rule', field: 'domain', operator: 'equals', pattern: 'example.com', targetFolderPath: 'Keep', addTags: [], createdAt: 14 }],
+    [BACKUP_PREFERENCE_FIELDS.autoCleanUrlOnCreate]: true,
+    [BACKUP_PREFERENCE_FIELDS.bookmarkBadgeEnabled]: false
+  }
+  for (const [storageKey, value] of Object.entries(localValues)) {
+    storageState[storageKey] = structuredClone(value)
+  }
+
+  const legacyBackup = parseCuratorBackupFile(buildBackup({ includeMissingBookmark: false }))
+  await restoreCuratorBackup(legacyBackup, 'newTabOnly')
+  for (const [storageKey, value] of Object.entries(localValues)) {
+    assert.deepEqual(storageState[storageKey], value, `newTabOnly preserved ${storageKey}`)
+  }
+
+  await restoreCuratorBackup(legacyBackup, 'safeFull')
+  for (const [storageKey, value] of Object.entries(localValues)) {
+    assert.deepEqual(storageState[storageKey], value, `safeFull preserved ${storageKey}`)
+  }
+})
+
+test('rollback restores previous values of new New Tab and preference keys on failure', async () => {
+  const previousValues: Record<string, unknown> = {
+    [NEWTAB_BACKUP_FIELDS.customBangs]: [{ key: 'old', label: 'Old', urlTemplate: 'https://old.example/?q={q}' }],
+    [NEWTAB_BACKUP_FIELDS.spaces]: { activeSpaceId: 'old', spaces: [{ id: 'old', name: 'Old', items: [], createdAt: 1, updatedAt: 1 }] },
+    [NEWTAB_BACKUP_FIELDS.clockPrefs]: { use24Hour: true, showSeconds: false, showGreeting: true },
+    [NEWTAB_BACKUP_FIELDS.notes]: { content: 'Previous note', updatedAt: 5 },
+    [NEWTAB_BACKUP_FIELDS.focus]: { items: [], focusMinutes: 25, breakMinutes: 5 },
+    [NEWTAB_BACKUP_FIELDS.wallpaperFavorites]: [{ id: 'old-fav', title: 'Old', credit: 'Old', category: 'featured', thumbUrl: 'https://old.example/t.jpg', fullUrl: 'https://old.example/f.jpg', resolutionLabel: '2K' }],
+    [NEWTAB_BACKUP_FIELDS.wallpaperDaily]: { enabled: false, category: 'bing', lastRotatedDate: '', lastWallpaperUrl: '' },
+    [BACKUP_PREFERENCE_FIELDS.routingRules]: [{ id: 'old-rule', enabled: true, name: 'Old rule', field: 'domain', operator: 'contains', pattern: 'old.example', targetFolderPath: 'Old', addTags: [], createdAt: 6 }],
+    [BACKUP_PREFERENCE_FIELDS.autoCleanUrlOnCreate]: false,
+    [BACKUP_PREFERENCE_FIELDS.bookmarkBadgeEnabled]: true
+  }
+  for (const [storageKey, value] of Object.entries(previousValues)) {
+    storageState[storageKey] = structuredClone(value)
+  }
+  delete storageState[NEWTAB_BACKUP_FIELDS.weatherPrefs]
+  delete storageState[BACKUP_PREFERENCE_FIELDS.availabilitySettings]
+
+  const backup = buildBackup({ includeMissingBookmark: false })
+  backup.storage.newTab = {
+    generalSettings: { density: 'comfortable' },
+    customBangs: [{ key: 'new', label: 'New', urlTemplate: 'https://new.example/?q={q}' }],
+    spaces: { activeSpaceId: 'new', spaces: [{ id: 'new', name: 'New', items: [], createdAt: 2, updatedAt: 2 }] },
+    clockPrefs: { use24Hour: false, showSeconds: true, showGreeting: false },
+    notes: { content: 'New note', updatedAt: 99 },
+    focus: { items: [{ id: 'new-todo', text: 'New', done: false, createdAt: 99 }], focusMinutes: 40, breakMinutes: 10 },
+    weatherPrefs: { enabled: true, city: 'Beijing', unit: 'c' },
+    wallpaperFavorites: [],
+    wallpaperDaily: { enabled: true, category: 'anime-art', lastRotatedDate: '2026-11-23', lastWallpaperUrl: 'https://new.example/w.jpg' }
+  }
+  backup.storage.preferences = {
+    routingRules: [],
+    availabilitySettings: { concurrency: 4, navigationTimeoutMs: 12000 },
+    autoCleanUrlOnCreate: true,
+    bookmarkBadgeEnabled: false
+  }
+
+  let newTabWriteObserved = false
+  let failedRecycleWriteOnce = false
+  beforeStorageSet = (payload) => {
+    if (Object.prototype.hasOwnProperty.call(payload, NEWTAB_BACKUP_FIELDS.weatherPrefs)) {
+      newTabWriteObserved = true
+    }
+    if (!failedRecycleWriteOnce && Object.prototype.hasOwnProperty.call(payload, STORAGE_KEYS.recycleBin)) {
+      failedRecycleWriteOnce = true
+      storageSetFailuresRemaining = 1
+    }
+  }
+  await assert.rejects(
+    restoreCuratorBackup(backup, 'safeFull'),
+    (error: unknown) => Boolean(
+      error &&
+      typeof error === 'object' &&
+      'code' in error &&
+      error.code === BACKUP_RESTORE_ROLLED_BACK_CODE &&
+      'message' in error &&
+      /simulated storage write failure/.test(String(error.message))
+    )
+  )
+  assert.equal(newTabWriteObserved, true)
+  for (const [storageKey, value] of Object.entries(previousValues)) {
+    assert.deepEqual(storageState[storageKey], value, `restoreCuratorBackup rolled back ${storageKey}`)
+  }
+  assert.equal(Object.prototype.hasOwnProperty.call(storageState, NEWTAB_BACKUP_FIELDS.weatherPrefs), false)
+  assert.equal(Object.prototype.hasOwnProperty.call(storageState, BACKUP_PREFERENCE_FIELDS.availabilitySettings), false)
+
+  let failedJournaledRecycleWriteOnce = false
+  beforeStorageSet = (payload) => {
+    if (!failedJournaledRecycleWriteOnce && Object.prototype.hasOwnProperty.call(payload, STORAGE_KEYS.recycleBin)) {
+      failedJournaledRecycleWriteOnce = true
+      storageSetFailuresRemaining = 1
+    }
+  }
+  await assert.rejects(
+    executeJournaledCuratorBackupRestore(backup, 'safeFull', {
+      operationId: 'op-new-fields-rollback',
+      now: 0
+    }),
+    (error: unknown) => Boolean(
+      error &&
+      typeof error === 'object' &&
+      'code' in error &&
+      error.code === BACKUP_RESTORE_ROLLED_BACK_CODE &&
+      'message' in error &&
+      /simulated storage write failure/.test(String(error.message))
+    )
+  )
+  for (const [storageKey, value] of Object.entries(previousValues)) {
+    assert.deepEqual(storageState[storageKey], value, `journaled restore rolled back ${storageKey}`)
+  }
+  assert.equal(Object.prototype.hasOwnProperty.call(storageState, NEWTAB_BACKUP_FIELDS.weatherPrefs), false)
+  assert.equal(Object.prototype.hasOwnProperty.call(storageState, BACKUP_PREFERENCE_FIELDS.availabilitySettings), false)
+  assert.equal(
+    (await getAutoBackupRecord(`${RESTORE_RECEIPT_PREFIX}op-new-fields-rollback`))?.status,
+    'rolled-back'
+  )
+
+  beforeStorageSet = null
+  const mutatedValues: Record<string, unknown> = {
+    [NEWTAB_BACKUP_FIELDS.customBangs]: backup.storage.newTab.customBangs,
+    [NEWTAB_BACKUP_FIELDS.spaces]: backup.storage.newTab.spaces,
+    [NEWTAB_BACKUP_FIELDS.clockPrefs]: backup.storage.newTab.clockPrefs,
+    [NEWTAB_BACKUP_FIELDS.notes]: backup.storage.newTab.notes,
+    [NEWTAB_BACKUP_FIELDS.focus]: backup.storage.newTab.focus,
+    [NEWTAB_BACKUP_FIELDS.weatherPrefs]: backup.storage.newTab.weatherPrefs,
+    [NEWTAB_BACKUP_FIELDS.wallpaperFavorites]: backup.storage.newTab.wallpaperFavorites,
+    [NEWTAB_BACKUP_FIELDS.wallpaperDaily]: backup.storage.newTab.wallpaperDaily,
+    [BACKUP_PREFERENCE_FIELDS.routingRules]: backup.storage.preferences.routingRules,
+    [BACKUP_PREFERENCE_FIELDS.availabilitySettings]: backup.storage.preferences.availabilitySettings,
+    [BACKUP_PREFERENCE_FIELDS.autoCleanUrlOnCreate]: backup.storage.preferences.autoCleanUrlOnCreate,
+    [BACKUP_PREFERENCE_FIELDS.bookmarkBadgeEnabled]: backup.storage.preferences.bookmarkBadgeEnabled
+  }
+  for (const [storageKey, value] of Object.entries(mutatedValues)) {
+    storageState[storageKey] = structuredClone(value)
+  }
+  const restoreStorageKeys = Object.keys(mutatedValues)
+  await putAutoBackupRecord(buildRestoreJournal({
+    operationId: 'op-new-fields-interrupted-recovery',
+    mode: 'safeFull',
+    restoreStorageKeys,
+    previousStorage: structuredClone(previousValues),
+    previousTagIndex: null,
+    expectedStorage: structuredClone(mutatedValues),
+    tagStateMayHaveChanged: false,
+    storageStateMayHaveChanged: true
+  }))
+
+  const recovery = await recoverInterruptedCuratorBackupRestore()
+  assert.deepEqual(recovery, {
+    operationId: 'op-new-fields-interrupted-recovery',
+    recovered: true,
+    errors: []
+  })
+  for (const [storageKey, value] of Object.entries(previousValues)) {
+    assert.deepEqual(storageState[storageKey], value, `interrupted recovery rolled back ${storageKey}`)
+  }
+  assert.equal(Object.prototype.hasOwnProperty.call(storageState, NEWTAB_BACKUP_FIELDS.weatherPrefs), false)
+  assert.equal(Object.prototype.hasOwnProperty.call(storageState, BACKUP_PREFERENCE_FIELDS.availabilitySettings), false)
+})
+
+test('backup storage key mappings stay in sync with source module constants', () => {
+  assert.deepEqual(NEWTAB_BACKUP_FIELDS, {
+    customIcons: STORAGE_KEYS.newTabCustomIcons,
+    backgroundSettings: STORAGE_KEYS.newTabBackgroundSettings,
+    searchSettings: STORAGE_KEYS.newTabSearchSettings,
+    iconSettings: STORAGE_KEYS.newTabIconSettings,
+    glassSettings: STORAGE_KEYS.newTabGlassSettings,
+    generalSettings: STORAGE_KEYS.newTabGeneralSettings,
+    folderSettings: STORAGE_KEYS.newTabFolderSettings,
+    workspaceSettings: STORAGE_KEYS.newTabWorkspaceSettings,
+    moduleSettings: STORAGE_KEYS.newTabModuleSettings,
+    activity: STORAGE_KEYS.newTabActivity,
+    customBangs: CUSTOM_BANGS_STORAGE_KEY,
+    spaces: NEWTAB_SPACES_STORAGE_KEY,
+    clockPrefs: NEWTAB_CLOCK_PREFS_STORAGE_KEY,
+    worldClock: NEWTAB_WORLD_CLOCK_STORAGE_KEY,
+    notes: NEWTAB_NOTES_STORAGE_KEY,
+    focus: NEWTAB_FOCUS_STORAGE_KEY,
+    countdown: NEWTAB_COUNTDOWN_STORAGE_KEY,
+    habits: NEWTAB_HABITS_STORAGE_KEY,
+    ambientSoundPrefs: AMBIENT_SOUND_PREFS_STORAGE_KEY,
+    weatherPrefs: NEWTAB_WEATHER_PREFS_STORAGE_KEY,
+    frequentSitesPrefs: NEWTAB_FREQUENT_SITES_STORAGE_KEY,
+    readLaterQueue: READ_LATER_STORAGE_KEY,
+    rssFeeds: RSS_FEEDS_STORAGE_KEY,
+    bookmarkReminders: BOOKMARK_REMINDERS_STORAGE_KEY,
+    snippetsState: NEWTAB_SNIPPETS_STORAGE_KEY,
+    quoteState: NEWTAB_QUOTE_STORAGE_KEY,
+    calculatorState: NEWTAB_CALCULATOR_STORAGE_KEY,
+    privacyMode: NEWTAB_PRIVACY_MODE_STORAGE_KEY,
+    wallpaperFavorites: WALLPAPER_FAVORITES_STORAGE_KEY,
+    wallpaperDaily: WALLPAPER_DAILY_STORAGE_KEY
+  })
+
+  assert.deepEqual(BACKUP_PREFERENCE_FIELDS, {
+    inboxSettings: STORAGE_KEYS.inboxSettings,
+    contentSnapshotSettings: STORAGE_KEYS.contentSnapshotSettings,
+    availabilitySettings: STORAGE_KEYS.availabilitySettings,
+    routingRules: BOOKMARK_ROUTING_RULES_STORAGE_KEY,
+    autoCleanUrlOnCreate: AUTO_CLEAN_ON_CREATE_STORAGE_KEY,
+    bookmarkBadgeEnabled: BOOKMARK_BADGE_ENABLED_STORAGE_KEY,
+    bookmarkPeekEnabled: BOOKMARK_PEEK_ENABLED_STORAGE_KEY,
+    recentTargetFolderIds: STORAGE_KEYS.recentTargetFolderIds
+  })
+  assert.equal(AUTO_CLEAN_URL_ON_CREATE_STORAGE_KEY, AUTO_CLEAN_ON_CREATE_STORAGE_KEY)
+})
+
+test('auto recovery point restore rolls back newer modified manual tags and notes', async () => {
+  bookmarkNodes.set('10', {
+    id: '10',
+    parentId: '1',
+    title: 'Guide',
+    url: 'https://saved.example/guide',
+    syncing: false
+  })
+  await saveBookmarkTagIndex(buildTagIndex({
+    10: buildTagRecord('10', 'https://saved.example/guide', {
+      manualTags: ['修改后标签'],
+      manualUpdatedAt: 9000,
+      notes: '修改后笔记',
+      notesUpdatedAt: 9000,
+      updatedAt: 9000
+    })
+  }), { updatedAt: 9000 })
+
+  const autoBackup = buildBackup({ includeMissingBookmark: false })
+  autoBackup.source = 'auto'
+  autoBackup.storage.bookmarkTagIndex = buildTagIndex({
+    10: buildTagRecord('10', 'https://saved.example/guide', {
+      manualTags: ['回滚前标签'],
+      manualUpdatedAt: 1000,
+      notes: '回滚前笔记',
+      notesUpdatedAt: 1000,
+      updatedAt: 1000
+    })
+  })
+
+  await restoreCuratorBackup(autoBackup, 'tagsOnly')
+  const restoredIndex = await loadBookmarkTagIndex()
+  assert.deepEqual(restoredIndex.records['10']?.manualTags, ['回滚前标签'])
+  assert.equal(restoredIndex.records['10']?.notes, '回滚前笔记')
+  assert.ok((restoredIndex.records['10']?.updatedAt ?? 0) > 9000)
+})
+
+test('auto recovery point restore deletes newly added post-backup tag records in scope and preserves original source', async () => {
+  bookmarkNodes.set('10', {
+    id: '10',
+    parentId: '1',
+    title: 'Guide',
+    url: 'https://saved.example/guide',
+    syncing: false
+  })
+  bookmarkNodes.set('20', {
+    id: '20',
+    parentId: '1',
+    title: 'Untagged Before Backup',
+    url: 'https://untagged.example/post',
+    syncing: false
+  })
+  bookmarkNodes.set('30', {
+    id: '30',
+    parentId: '1',
+    title: 'Created After Backup',
+    url: 'https://created-later.example/item',
+    syncing: false
+  })
+
+  await saveBookmarkTagIndex(buildTagIndex({
+    10: buildTagRecord('10', 'https://saved.example/guide', {
+      source: 'manual',
+      manualTags: ['修改后标签'],
+      manualUpdatedAt: 9000,
+      updatedAt: 9000
+    }),
+    20: buildTagRecord('20', 'https://untagged.example/post', {
+      source: 'manual',
+      manualTags: ['批量误加标签'],
+      notes: '批量误加笔记',
+      manualUpdatedAt: 9000,
+      notesUpdatedAt: 9000,
+      updatedAt: 9000
+    }),
+    30: buildTagRecord('30', 'https://created-later.example/item', {
+      source: 'manual',
+      manualTags: ['后续新建书签标签'],
+      manualUpdatedAt: 9500,
+      updatedAt: 9500
+    })
+  }), { updatedAt: 9500 })
+
+  const autoBackup = buildBackup({ includeMissingBookmark: false })
+  autoBackup.source = 'auto'
+  autoBackup.chromeBookmarks.tree[0].children![0].children = [
+    { id: '10', parentId: 'backup-bar', title: 'Guide', url: 'https://saved.example/guide', syncing: false },
+    { id: '20', parentId: 'backup-bar', title: 'Untagged Before Backup', url: 'https://untagged.example/post', syncing: false }
+  ]
+  autoBackup.storage.bookmarkTagIndex = buildTagIndex({
+    10: buildTagRecord('10', 'https://saved.example/guide', {
+      source: 'auto_analyze',
+      tags: ['AI分类'],
+      manualTags: ['回滚前标签'],
+      manualUpdatedAt: 1000,
+      updatedAt: 1000
+    })
+  })
+
+  await restoreCuratorBackup(autoBackup, 'tagsOnly')
+  const restoredIndex = await loadBookmarkTagIndex()
+  assert.equal(restoredIndex.records['10']?.source, 'auto_analyze')
+  assert.deepEqual(restoredIndex.records['10']?.manualTags, ['回滚前标签'])
+  assert.equal(restoredIndex.records['20'], undefined)
+  assert.deepEqual(restoredIndex.records['30']?.manualTags, ['后续新建书签标签'])
+})
+
+test('sanitizes crafted preferences and newTab payloads against unsafe URLs, oversized inputs, malformed fields, and prototype pollution', async () => {
+  const craftedJson = JSON.stringify({
+    ...buildBackup({ includeMissingBookmark: false }),
+    storage: {
+      ...buildBackup({ includeMissingBookmark: false }).storage,
+      preferences: JSON.parse(
+        '{"__proto__":{"pollutedPref":true},"constructor":{"pollutedCtor":true},' +
+        '"inboxSettings":{"enabled":true,"__proto__":{"evil":1},"unknownKey":"x","minAutoMoveConfidence":9,"tagOnlyNoAutoMove":true,"autoMoveToRecommendedFolder":true},' +
+        '"availabilitySettings":{"concurrency":999,"navigationTimeoutMs":10,"extra":"drop"},' +
+        '"routingRules":[{"id":"r-bad","field":"badField","operator":"equals","pattern":"x","targetFolderPath":"A"},{"id":"r-empty","field":"domain","operator":"equals","pattern":"example.com","targetFolderPath":"","addTags":[]},{"id":"r-ok","field":"domain","operator":"equals","pattern":"example.com","targetFolderPath":"Dev","addTags":["ok","OK"],"createdAt":10}]}'
+      ),
+      newTab: JSON.parse(
+        '{"__proto__":{"pollutedNewTab":true},' +
+        '"customIcons":{"good":"data:image/png;base64,aW1hZ2U=","svg":"data:image/svg+xml,<svg onload=alert(1)>","js":"javascript:alert(1)"},' +
+        '"backgroundSettings":{"type":"urls","url":"javascript:alert(1)","color":"#101013","unknown":1},' +
+        '"customBangs":[{"key":"evil","label":"Evil","urlTemplate":"javascript:alert(1)"},{"key":"ok","label":"Docs","urlTemplate":"https://docs.example/search?q={q}"}],' +
+        '"spaces":{"activeSpaceId":"s1","spaces":[{"id":"s1","name":"Work","items":[{"id":"bad","title":"XSS","url":"javascript:alert(1)","addedAt":1},{"id":"good","title":"Safe","url":"https://safe.example/","addedAt":2}],"createdAt":1,"updatedAt":2}]},' +
+        '"wallpaperFavorites":[{"id":"bad-wp","title":"Bad","credit":"","category":"featured","thumbUrl":"javascript:alert(1)","fullUrl":"javascript:alert(1)","resolutionLabel":"4K"},{"id":"good-wp","title":"Good","credit":"Author","category":"featured","thumbUrl":"https://img.example/t.jpg","fullUrl":"https://img.example/f.jpg","resolutionLabel":"4K"}],' +
+        '"wallpaperDaily":{"enabled":true,"category":"bing","lastRotatedDate":"2026-02-31","lastWallpaperUrl":"javascript:alert(1)"},' +
+        '"notes":{"content":"' + 'a'.repeat(20050) + '","updatedAt":123,"injected":true},' +
+        '"countdown":{"showProgressBars":true,"items":[{"id":"c-bad","title":"Bad Date","targetDate":"2026-02-31","repeatYearly":false,"pinned":false,"createdAt":1},{"id":"c-ok","title":"Launch","targetDate":"2026-12-31","repeatYearly":false,"pinned":true,"createdAt":2}]},' +
+        '"habits":{"items":[{"id":"h-empty","title":"   ","completedDates":["2026-11-24"],"createdAt":1},{"id":"h-ok","title":"Read\u200B  30m","completedDates":["2026-02-31","1999-12-31","2026-11-24","2026-11-23","2026-11-24"],"createdAt":3,"evil":true}]},' +
+        '"worldClock":{"version":1,"use24Hour":false,"cities":[{"id":"bad","city":"Mars","region":"Space","timeZone":"Mars/Olympus"},{"id":"tokyo","city":"东京","region":"日本","timeZone":"Asia/Tokyo"},{"id":"tokyo-dup","city":"TokyoDup","region":"JP","timeZone":"Asia/Tokyo"}],"updatedAt":42,"evil":true},' +
+        '"frequentSitesPrefs":{"version":1,"viewMode":"unbookmarked","hiddenHosts":["WWW.Example.com","example.com","bad/host","javascript:alert(1)"],"updatedAt":99,"evil":true},' +
+        '"readLaterQueue":{"version":1,"items":[{"id":"rl-bad","url":"javascript:alert(1)","title":"XSS","addedAt":1,"readAt":null},{"id":"rl-creds","url":"https://user:pass@secret.example/a","title":"Creds","addedAt":2,"readAt":null},{"id":"rl-ok","url":"https://docs.example/guide?utm_source=x","title":"Guide\u200B  Notes","addedAt":100,"readAt":null,"bookmarkId":"missing-bm"}],"updatedAt":120,"evil":true},' +
+        '"rssFeeds":{"version":1,"feeds":[{"id":"f-bad","url":"http://127.0.0.1/rss.xml","title":"Local","addedAt":1},{"id":"f-ok","url":"https://hnrss.org/frontpage","title":"HN\u200B  Front","addedAt":10}],"readItemIds":["item-1","item-1"],"refreshMinutes":30,"updatedAt":50,"evil":true},' +
+        '"quoteState":{"version":1,"category":"craft","rotationMode":"manual","pinnedQuoteId":"custom-1","manualQuoteId":"invalid-id","manualDateKey":"2026-11-24","customQuotes":[{"id":"custom-1","text":"Keep\u200B shipping","author":"Me","createdAt":99,"evil":true},{"id":"custom-empty","text":"   ","author":"No","createdAt":100}],"updatedAt":77,"evil":true},' +
+        '"calculatorState":{"version":1,"baseFontSizePx":99,"history":[{"id":"calc-1","expression":"16px\u200B to rem","result":"1rem","category":"unit","createdAt":88,"evil":true},{"id":"calc-dup","expression":"16px to rem","result":"1rem","category":"unit","createdAt":89},{"id":"calc-empty","expression":"   ","result":"0","category":"math","createdAt":90}],"updatedAt":88,"evil":true},' +
+        '"privacyMode":true,' +
+        '"ambientSoundPrefs":{"preset":"invalid-noise","volume":5,"syncWithPomodoro":true,"evil":1},' +
+        '"weatherPrefs":{"unit":"kelvin","location":{"name":"Mars","latitude":999,"longitude":0},"evil":1}}'
+      )
+    }
+  })
+
+  const parsed = parseCuratorBackupFile(JSON.parse(craftedJson))
+  await restoreCuratorBackup(parsed, 'safeFull')
+
+  assert.equal(({} as Record<string, unknown>).pollutedPref, undefined)
+  assert.equal(({} as Record<string, unknown>).pollutedCtor, undefined)
+  assert.equal(({} as Record<string, unknown>).pollutedNewTab, undefined)
+
+  assert.deepEqual(storageState[BACKUP_PREFERENCE_FIELDS.inboxSettings], {
+    enabled: true,
+    minAutoMoveConfidence: 1,
+    tagOnlyNoAutoMove: true,
+    autoMoveToRecommendedFolder: false
+  })
+  assert.deepEqual(storageState[BACKUP_PREFERENCE_FIELDS.availabilitySettings], {
+    concurrency: 6,
+    navigationTimeoutMs: 5000
+  })
+  assert.deepEqual(storageState[BACKUP_PREFERENCE_FIELDS.routingRules], [{
+    id: 'r-ok',
+    enabled: true,
+    name: 'example.com',
+    field: 'domain',
+    operator: 'equals',
+    pattern: 'example.com',
+    targetFolderPath: 'Dev',
+    addTags: ['ok'],
+    createdAt: 10
+  }])
+
+  assert.deepEqual(storageState[NEWTAB_BACKUP_FIELDS.customIcons], {})
+  assert.deepEqual(storageState[NEWTAB_BACKUP_FIELDS.backgroundSettings], {
+    type: 'urls',
+    color: '#101013'
+  })
+  assert.deepEqual(storageState[NEWTAB_BACKUP_FIELDS.customBangs], [{
+    key: 'ok',
+    label: 'Docs',
+    urlTemplate: 'https://docs.example/search?q={q}'
+  }])
+  assert.deepEqual(storageState[NEWTAB_BACKUP_FIELDS.spaces], {
+    activeSpaceId: 's1',
+    spaces: [{
+      id: 's1',
+      name: 'Work',
+      items: [{
+        id: 'good',
+        title: 'Safe',
+        url: 'https://safe.example/',
+        addedAt: 2
+      }],
+      createdAt: 1,
+      updatedAt: 2
+    }]
+  })
+  assert.deepEqual(storageState[NEWTAB_BACKUP_FIELDS.wallpaperFavorites], [{
+    id: 'good-wp',
+    title: 'Good',
+    credit: 'Author',
+    category: 'featured',
+    thumbUrl: 'https://img.example/t.jpg',
+    fullUrl: 'https://img.example/f.jpg',
+    resolutionLabel: '4K'
+  }])
+  assert.deepEqual(storageState[NEWTAB_BACKUP_FIELDS.wallpaperDaily], {
+    enabled: true,
+    category: 'bing'
+  })
+  assert.deepEqual(storageState[NEWTAB_BACKUP_FIELDS.notes], {
+    content: 'a'.repeat(20000),
+    updatedAt: 123
+  })
+  assert.deepEqual(storageState[NEWTAB_BACKUP_FIELDS.countdown], {
+    showProgressBars: true,
+    items: [{
+      id: 'c-ok',
+      title: 'Launch',
+      targetDate: '2026-12-31',
+      repeatYearly: false,
+      pinned: true,
+      createdAt: 2
+    }]
+  })
+  assert.deepEqual(storageState[NEWTAB_BACKUP_FIELDS.habits], {
+    items: [{
+      id: 'h-ok',
+      title: 'Read 30m',
+      completedDates: ['2026-11-23', '2026-11-24'],
+      createdAt: 3
+    }]
+  })
+  assert.deepEqual(storageState[NEWTAB_BACKUP_FIELDS.worldClock], {
+    version: 1,
+    use24Hour: false,
+    cities: [{
+      id: 'tokyo',
+      city: '东京',
+      region: '日本',
+      timeZone: 'Asia/Tokyo'
+    }],
+    updatedAt: 42
+  })
+  assert.deepEqual(storageState[NEWTAB_BACKUP_FIELDS.frequentSitesPrefs], {
+    version: 1,
+    viewMode: 'unbookmarked',
+    hiddenHosts: ['example.com'],
+    updatedAt: 99
+  })
+  assert.deepEqual(storageState[NEWTAB_BACKUP_FIELDS.readLaterQueue], {
+    version: 1,
+    items: [
+      {
+        id: 'rl-ok',
+        url: 'https://docs.example/guide?utm_source=x',
+        title: 'Guide Notes',
+        host: 'docs.example',
+        addedAt: 100,
+        readAt: null
+      }
+    ],
+    updatedAt: 120
+  })
+  const restoredRssFeeds = storageState[NEWTAB_BACKUP_FIELDS.rssFeeds] as {
+    version: number
+    feeds: Array<{ id: string; url: string; siteUrl: string; title: string; addedAt: number }>
+    readItemIds: string[]
+    refreshMinutes: number
+    updatedAt: number
+  }
+  assert.equal(restoredRssFeeds.version, 1)
+  assert.equal(restoredRssFeeds.refreshMinutes, 30)
+  assert.equal(restoredRssFeeds.updatedAt, 50)
+  assert.deepEqual(restoredRssFeeds.readItemIds, ['item-1'])
+  assert.equal(restoredRssFeeds.feeds.length, 1)
+  assert.equal(restoredRssFeeds.feeds[0].url, 'https://hnrss.org/frontpage')
+  assert.equal(restoredRssFeeds.feeds[0].siteUrl, 'https://hnrss.org/')
+  assert.equal(restoredRssFeeds.feeds[0].title, 'HN Front')
+  assert.equal(restoredRssFeeds.feeds[0].addedAt, 10)
+  assert.match(restoredRssFeeds.feeds[0].id, /^rss_/)
+  assert.deepEqual(storageState[NEWTAB_BACKUP_FIELDS.quoteState], {
+    version: 1,
+    updatedAt: 77,
+    category: 'craft',
+    rotationMode: 'manual',
+    pinnedQuoteId: 'custom-1',
+    manualQuoteId: null,
+    manualDateKey: null,
+    customQuotes: [
+      {
+        id: 'custom-1',
+        text: 'Keep shipping',
+        author: 'Me',
+        createdAt: 99
+      }
+    ]
+  })
+  assert.deepEqual(storageState[NEWTAB_BACKUP_FIELDS.calculatorState], {
+    version: 1,
+    updatedAt: 88,
+    baseFontSizePx: 32,
+    history: [
+      {
+        id: 'calc-1',
+        expression: '16px to rem',
+        result: '1rem',
+        category: 'unit',
+        createdAt: 88
+      }
+    ]
+  })
+  assert.equal(storageState[NEWTAB_BACKUP_FIELDS.privacyMode], true)
+  assert.deepEqual(storageState[NEWTAB_BACKUP_FIELDS.ambientSoundPrefs], {
+    volume: 1,
+    syncWithPomodoro: true
+  })
+  assert.equal(Object.prototype.hasOwnProperty.call(storageState, NEWTAB_BACKUP_FIELDS.weatherPrefs), false)
+
+  const oversizedPrefs = normalizeBackupPreferences({
+    routingRules: Array.from({ length: 250 }, (_unused, index) => ({
+      id: `rr-${index}`,
+      field: 'domain',
+      operator: 'equals',
+      pattern: `d${index}.example`,
+      targetFolderPath: 'Folder',
+      addTags: [],
+      createdAt: index + 1
+    }))
+  })
+  assert.equal((oversizedPrefs.routingRules as unknown[]).length, 200)
+
+  const normalizedCraftedNewTab = normalizeNewTabBackup({
+    customIcons: {
+      good: 'data:image/png;base64,aW1hZ2U=',
+      svg: 'data:image/svg+xml,<svg/>',
+      js: 'javascript:alert(1)'
+    },
+    customBangs: Array.from({ length: 50 }, (_unused, index) => ({
+      key: `k${index}`,
+      label: `Bang ${index}`,
+      urlTemplate: `https://b${index}.example/?q={q}`
+    })),
+    weatherPrefs: { unit: 'kelvin', location: { name: 'Bad', latitude: 200, longitude: 0 } }
+  })
+  assert.deepEqual(normalizedCraftedNewTab.customIcons, {
+    good: 'data:image/png;base64,aW1hZ2U='
+  })
+  assert.equal((normalizedCraftedNewTab.customBangs as unknown[]).length, 30)
+  assert.equal(Object.prototype.hasOwnProperty.call(normalizedCraftedNewTab, 'weatherPrefs'), false)
 })
 
 function buildBackup({
@@ -1375,3 +2188,124 @@ async function getAutoBackupRecord(
     db.close()
   }
 }
+
+test('safeFull exports, previews new module counts, and remaps recentTargetFolderIds while legacy backups preserve local list', async () => {
+  bookmarkNodes.set('20', { id: '20', parentId: '1', title: 'Work', syncing: false })
+  bookmarkNodes.set('21', { id: '21', parentId: '20', title: 'Spec', url: 'https://work.example/spec', syncing: false })
+
+  storageState[STORAGE_KEYS.recentTargetFolderIds] = ['20', '1', '999']
+  storageState[NEWTAB_BACKUP_FIELDS.bookmarkReminders] = {
+    version: 1,
+    updatedAt: 500,
+    items: [{ id: 'rem-1', url: 'https://work.example/spec', title: 'Spec', bookmarkId: '21', note: '', remindAt: Date.UTC(2026, 11, 1), status: 'pending', notifiedAt: null, completedAt: null, createdAt: 100, updatedAt: 100 }]
+  }
+  storageState[NEWTAB_BACKUP_FIELDS.readLaterQueue] = {
+    version: 1,
+    updatedAt: 500,
+    items: [{ id: 'rl-1', url: 'https://work.example/spec', title: 'Spec', host: 'work.example', addedAt: 100, readAt: null, bookmarkId: '21' }]
+  }
+  storageState[BACKUP_PREFERENCE_FIELDS.routingRules] = [{
+    id: 'rule-work',
+    enabled: true,
+    name: 'Work',
+    field: 'domain',
+    operator: 'equals',
+    pattern: 'work.example',
+    targetFolderPath: 'Work',
+    addTags: ['work'],
+    createdAt: 100
+  }]
+  storageState[NEWTAB_BACKUP_FIELDS.spaces] = {
+    activeSpaceId: 'space-work',
+    spaces: [{ id: 'space-work', name: 'Work', items: [], createdAt: 10, updatedAt: 10 }]
+  }
+
+  const exported = await createCuratorBackupFile('manual', 2000)
+  assert.deepEqual(exported.storage.preferences.recentTargetFolderIds, ['20', '1', '999'])
+
+  const preview = await buildBackupRestorePreview(parseCuratorBackupFile(JSON.parse(JSON.stringify(exported))), 'full.json')
+  assert.equal(preview.counts.reminderEntries, 1)
+  assert.equal(preview.counts.readLaterEntries, 1)
+  assert.equal(preview.counts.routingRules, 1)
+  assert.equal(preview.counts.workspaceEntries, 1)
+
+  // Recreate Work folder under a different profile-local ID to prove remapping
+  bookmarkNodes.delete('21')
+  bookmarkNodes.delete('20')
+  bookmarkNodes.set('88', { id: '88', parentId: '1', title: 'Work', syncing: false })
+  bookmarkNodes.set('89', { id: '89', parentId: '88', title: 'Spec', url: 'https://work.example/spec', syncing: false })
+  storageState[STORAGE_KEYS.recentTargetFolderIds] = ['stale-local']
+
+  await restoreCuratorBackup(parseCuratorBackupFile(JSON.parse(JSON.stringify(exported))), 'safeFull')
+  assert.deepEqual(storageState[STORAGE_KEYS.recentTargetFolderIds], ['88', '1'])
+
+  // Legacy backup without recentTargetFolderIds or new modules must parse, preview with zero counts, and preserve existing recent folders
+  const legacyRaw = JSON.parse(JSON.stringify(exported))
+  delete legacyRaw.storage.preferences.recentTargetFolderIds
+  delete legacyRaw.storage.preferences.routingRules
+  delete legacyRaw.storage.newTab.bookmarkReminders
+  delete legacyRaw.storage.newTab.readLaterQueue
+  delete legacyRaw.storage.newTab.spaces
+  delete legacyRaw.storage.newTab.workspaceSettings
+  const legacyParsed = parseCuratorBackupFile(legacyRaw)
+  const legacyPreview = await buildBackupRestorePreview(legacyParsed, 'legacy.json')
+  assert.equal(legacyPreview.counts.reminderEntries, 0)
+  assert.equal(legacyPreview.counts.readLaterEntries, 0)
+  assert.equal(legacyPreview.counts.routingRules, 0)
+  assert.equal(legacyPreview.counts.workspaceEntries, 0)
+
+  storageState[STORAGE_KEYS.recentTargetFolderIds] = ['88']
+  await restoreCuratorBackup(legacyParsed, 'safeFull')
+  assert.deepEqual(storageState[STORAGE_KEYS.recentTargetFolderIds], ['88'])
+})
+
+test('safeFull failure after RSS cache pruning rolls back RSS_CACHE_STORAGE_KEY', async () => {
+  const previousCache = {
+    version: 1,
+    entries: {
+      'feed-keep': {
+        feedId: 'feed-keep',
+        fetchedAt: 100,
+        items: [{ id: 'item-keep', title: 'Keep', url: 'https://keep.example/1', publishedAt: 100 }]
+      },
+      'feed-orphan': {
+        feedId: 'feed-orphan',
+        fetchedAt: 100,
+        items: [{ id: 'item-orphan', title: 'Orphan', url: 'https://orphan.example/1', publishedAt: 100 }]
+      }
+    }
+  }
+  storageState[RSS_CACHE_STORAGE_KEY] = structuredClone(previousCache)
+
+  const backup = buildBackup({ includeMissingBookmark: false })
+  backup.storage.newTab = {
+    ...backup.storage.newTab,
+    rssFeeds: {
+      version: 1,
+      feeds: [{ id: 'feed-keep', title: 'Keep Feed', url: 'https://keep.example/rss.xml', addedAt: 10 }],
+      readItemIds: [],
+      refreshMinutes: 30,
+      updatedAt: 200
+    }
+  }
+
+  let prunedCacheSeen = false
+  beforeStorageSet = (payload) => {
+    if (Object.prototype.hasOwnProperty.call(payload, RSS_CACHE_STORAGE_KEY)) {
+      prunedCacheSeen = true
+      return
+    }
+    if (prunedCacheSeen && Object.prototype.hasOwnProperty.call(payload, STORAGE_KEYS.recycleBin)) {
+      throw new Error('simulated safeFull tail write failure')
+    }
+  }
+
+  await assert.rejects(
+    restoreCuratorBackup(backup, 'safeFull'),
+    /simulated safeFull tail write failure.*已自动回滚本次恢复写入/
+  )
+
+  assert.equal(prunedCacheSeen, true)
+  assert.deepEqual(storageState[RSS_CACHE_STORAGE_KEY], previousCache)
+})
+

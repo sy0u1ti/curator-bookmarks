@@ -4,12 +4,18 @@ export type BookmarkMenuActionIcon =
   | 'save'
   | 'plus'
   | 'copy'
+  | 'file-text'
+  | 'external-link'
   | 'pin'
   | 'move'
   | 'folder'
   | 'sort'
   | 'folder-plus'
   | 'folder-open'
+  | 'qr-code'
+  | 'bell'
+  | 'clock'
+  | 'tag'
 export type BookmarkIconMode = 'website' | 'custom'
 
 export interface BookmarkMenuTextFieldViewModel {
@@ -30,6 +36,7 @@ export interface BookmarkMenuActionViewModel {
   icon: BookmarkMenuActionIcon
   id: string
   label: string
+  hint?: string
   feedback?: import('../shared/action-feedback').ActionFeedback
   onSelect: () => void | Promise<void>
   separatorBefore?: boolean

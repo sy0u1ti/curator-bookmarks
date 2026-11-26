@@ -48,11 +48,44 @@ function splitConcepts(term: string): string[] {
 
 export function buildLocalNaturalSearchPlan(input: string | ParsedSearchQuery, now = Date.now()): NaturalSearchPlan {
   const parsed = typeof input === 'string' ? parseSearchQuery(input, now) : input
-  const groups: SearchTermGroup[] = parsed.textTerms.flatMap(term => {
-    const literal = parsed.literalTerms.includes(term)
-    return (literal ? [term] : splitConcepts(term)).map(value => ({
-      term: value, literal, alternatives: literal ? [value] : [...new Set([value, ...(SYNONYMS.find(group => group.includes(value)) || [])])]
-    }))
+  const baseGroups: SearchTermGroup[] = parsed.termGroups?.length
+    ? parsed.termGroups.flatMap((group) => {
+        if (group.literal) {
+          return [{ ...group, alternatives: [...new Set(group.alternatives)] }]
+        }
+        if (group.alternatives.length === 1) {
+          return splitConcepts(group.alternatives[0]).map((value) => ({
+            term: value,
+            literal: false,
+            alternatives: [value]
+          }))
+        }
+        const expandedAlternatives = group.alternatives.flatMap((alternative) => {
+          const concepts = splitConcepts(alternative)
+          return concepts.length > 1 ? [alternative, ...concepts] : [alternative]
+        })
+        return [{
+          ...group,
+          alternatives: [...new Set(expandedAlternatives)]
+        }]
+      })
+    : parsed.textTerms.flatMap(term => {
+        const literal = parsed.literalTerms.includes(term)
+        return (literal ? [term] : splitConcepts(term)).map(value => ({
+          term: value,
+          literal,
+          alternatives: [value]
+        }))
+      })
+  const groups: SearchTermGroup[] = baseGroups.map(group => {
+    if (group.literal) {
+      return { ...group, alternatives: [...new Set(group.alternatives)] }
+    }
+    const expanded = group.alternatives.flatMap(alternative => [
+      alternative,
+      ...(SYNONYMS.find(synonymGroup => synonymGroup.includes(alternative)) || [])
+    ])
+    return { ...group, alternatives: [...new Set(expanded)] }
   })
   const query = { ...parsed, textTerms: groups.map(group => group.term), termGroups: groups }
   return makePlan(query, 'local')

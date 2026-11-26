@@ -135,30 +135,44 @@ try {
     image.src = `data:image/png;base64,${data}`
     await image.decode()
     const canvas = document.createElement('canvas')
-    canvas.width = image.width; canvas.height = image.height
+    // Keep the exact wallpaper aspect ratio at a software-encoder-friendly size so headless WebM encodes reliably.
+    canvas.width = 360; canvas.height = 250
     const ctx = canvas.getContext('2d')
-    // Push frames explicitly and flush in slices: without a timeslice, headless
-    // Chromium can stop the recorder before any frame is encoded, leaving only
-    // a WebM header that no player can decode.
     const stream = canvas.captureStream(0)
     const track = stream.getVideoTracks()[0]
     const recorder = new MediaRecorder(stream, { mimeType: 'video/webm' })
     const chunks = []
-    recorder.ondataavailable = event => chunks.push(event.data)
+    let encodedBytes = 0
+    let stopScheduled = false
     const done = new Promise(resolve => recorder.onstop = resolve)
-    recorder.start(100)
-    const drawFrame = () => { ctx.drawImage(image, 0, 0); track.requestFrame() }
-    drawFrame()
+    const drawFrame = () => { ctx.drawImage(image, 0, 0, canvas.width, canvas.height); track.requestFrame() }
     const draw = setInterval(drawFrame, 100)
-    setTimeout(() => { clearInterval(draw); recorder.stop() }, 1000)
+    const finish = () => {
+      if (stopScheduled) return
+      stopScheduled = true
+      clearInterval(draw)
+      if (recorder.state !== 'inactive') recorder.stop()
+    }
+    recorder.ondataavailable = event => {
+      if (event.data.size > 0) {
+        chunks.push(event.data)
+        encodedBytes += event.data.size
+        if (chunks.length >= 2) finish()
+      }
+    }
+    recorder.start(100)
+    drawFrame()
+    const fallbackTimer = setTimeout(finish, 4000)
     await done
+    clearTimeout(fallbackTimer)
     stream.getTracks().forEach(track => track.stop())
     const bytes = new Uint8Array(await new Blob(chunks).arrayBuffer())
     let binary = ''
     for (const byte of bytes) binary += String.fromCharCode(byte)
-    return btoa(binary)
+    return { size: bytes.length, base64: btoa(binary) }
   }, wallpaper)
-  await page.locator('#background-video-file').setInputFiles({ name: 'appearance.webm', mimeType: 'video/webm', buffer: Buffer.from(video, 'base64') })
+  assert.ok(video.size > 0, 'Encoded WebM fixture must contain video frames')
+  await page.locator('#background-video-file').setInputFiles({ name: 'appearance.webm', mimeType: 'video/webm', buffer: Buffer.from(video.base64, 'base64') })
   await page.waitForFunction(() => document.querySelector('.newtab-background-video')?.videoWidth > 0)
   await slider(page, 'wallpaper-blur', 0)
   const videoOriginal = await pixels(page)

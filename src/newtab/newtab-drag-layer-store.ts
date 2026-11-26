@@ -1,19 +1,7 @@
 import type { CSSProperties } from 'react'
 import { createUiViewStoreSlice, useUiViewStoreSlice } from '../shared/ui-view-store.js'
-import type { BookmarkIconShellFavicon } from './components/BookmarkIconShell'
-
-export interface SpeedDialDragGhostView {
-  customIcon: boolean
-  detail: string
-  fallbackLabel: string
-  favicon: BookmarkIconShellFavicon
-  height: number
-  style?: CSSProperties
-  title: string
-  transform: string
-  visible: boolean
-  width: number
-}
+import type { BookmarkIconShellFavicon } from './components/BookmarkIconShell.js'
+import type { NewTabDockModuleSettingKey, NewTabWidgetZone } from './module-settings.js'
 
 export interface BookmarkDragGhostView {
   customIcon: boolean
@@ -37,45 +25,65 @@ export interface FolderDragGhostView {
   width: number
 }
 
+export interface WidgetDragGhostView {
+  height: number
+  label: string
+  moduleKey: NewTabDockModuleSettingKey
+  style?: CSSProperties
+  targetZone: NewTabWidgetZone
+  targetZoneLabel: string
+  transform: string
+  visible: boolean
+  width: number
+}
+
 export interface NewtabDragLayerView {
   bookmarkGhost: BookmarkDragGhostView | null
   folderGhost: FolderDragGhostView | null
-  speedDialGhost: SpeedDialDragGhostView | null
+  widgetGhost: WidgetDragGhostView | null
 }
 
 const EMPTY_VIEW: NewtabDragLayerView = {
   bookmarkGhost: null,
   folderGhost: null,
-  speedDialGhost: null
+  widgetGhost: null
 }
 
 const dragLayerStore = createUiViewStoreSlice('newtab', 'drag-layer', EMPTY_VIEW)
+const deferredHostsRequestedStore = createUiViewStoreSlice(
+  'newtab',
+  'deferred-hosts-requested',
+  false
+)
+let deferredHostsWarmupHandler: (() => void) | null = null
+
+export function registerNewtabDeferredHostsWarmup(handler: () => void): () => void {
+  deferredHostsWarmupHandler = handler
+  if (deferredHostsRequestedStore.getState()) {
+    handler()
+  }
+  return () => {
+    if (deferredHostsWarmupHandler === handler) {
+      deferredHostsWarmupHandler = null
+    }
+  }
+}
+
+export function requestNewtabDeferredHosts(): void {
+  if (!deferredHostsRequestedStore.getState()) {
+    deferredHostsRequestedStore.setState(true)
+  }
+  deferredHostsWarmupHandler?.()
+}
+
+export function useNewtabDeferredHostsRequested(): boolean {
+  return useUiViewStoreSlice(deferredHostsRequestedStore)
+}
 
 function patchNewtabDragLayerView(
   patcher: (view: NewtabDragLayerView) => NewtabDragLayerView
 ): void {
   dragLayerStore.setState(patcher)
-}
-
-export function dispatchSpeedDialDragGhostView(view: SpeedDialDragGhostView | null): void {
-  patchNewtabDragLayerView((current) => ({
-    ...current,
-    speedDialGhost: view
-  }))
-}
-
-export function patchSpeedDialDragGhostView(
-  patcher: (view: SpeedDialDragGhostView) => SpeedDialDragGhostView
-): void {
-  patchNewtabDragLayerView((current) => {
-    if (!current.speedDialGhost) {
-      return current
-    }
-    return {
-      ...current,
-      speedDialGhost: patcher(current.speedDialGhost)
-    }
-  })
 }
 
 export function dispatchBookmarkDragGhostView(view: BookmarkDragGhostView | null): void {
@@ -116,6 +124,27 @@ export function patchFolderDragGhostView(
     return {
       ...current,
       folderGhost: patcher(current.folderGhost)
+    }
+  })
+}
+
+export function dispatchWidgetDragGhostView(view: WidgetDragGhostView | null): void {
+  patchNewtabDragLayerView((current) => ({
+    ...current,
+    widgetGhost: view
+  }))
+}
+
+export function patchWidgetDragGhostView(
+  patcher: (view: WidgetDragGhostView) => WidgetDragGhostView
+): void {
+  patchNewtabDragLayerView((current) => {
+    if (!current.widgetGhost) {
+      return current
+    }
+    return {
+      ...current,
+      widgetGhost: patcher(current.widgetGhost)
     }
   })
 }

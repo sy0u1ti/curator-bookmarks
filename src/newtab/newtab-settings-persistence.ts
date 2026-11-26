@@ -1,5 +1,6 @@
 import { STORAGE_KEYS } from '../shared/constants.js'
 import { getLocalStorage, removeLocalStorage, setLocalStorage, withLocalStorageTransaction } from '../shared/storage.js'
+import { normalizeNewTabModuleSettings } from './module-settings.js'
 
 export const NEWTAB_PENDING_SETTINGS_PREFIX = 'curatorNewTabPendingSettings:'
 export const NEWTAB_SYNCED_SETTING_KEYS = [
@@ -86,7 +87,8 @@ function sameValue(left: unknown, right: unknown): boolean {
 /** Recover final edits from a closed page before hydrating its successor. */
 export async function reconcilePendingNewtabSettings(
   port = browserStorage,
-  knownKeys?: string[]
+  knownKeys?: string[],
+  normalize?: (key: string, value: unknown) => SettingsValue
 ): Promise<void> {
   const keys = (knownKeys || await port.keys()).filter((key) => key.startsWith(NEWTAB_PENDING_SETTINGS_PREFIX))
   if (!keys.length) return
@@ -101,7 +103,14 @@ export async function reconcilePendingNewtabSettings(
       const settingKeys = [...new Set(records.flatMap(({ value }) => Object.keys(value.patches)))]
       const values = await storage.get(settingKeys)
       for (const { key, value } of records) {
-        for (const [settingKey, patch] of Object.entries(value.patches)) values[settingKey] = applyPatch(values[settingKey], patch)
+        for (const [settingKey, patch] of Object.entries(value.patches)) {
+          const base = normalize
+            ? normalize(settingKey, values[settingKey])
+            : settingKey === STORAGE_KEYS.newTabModuleSettings
+              ? (normalizeNewTabModuleSettings(values[settingKey]) as unknown as SettingsValue)
+              : values[settingKey]
+          values[settingKey] = applyPatch(base, patch)
+        }
         // The preference and its consumed marker commit atomically. If cleanup
         // fails, replaying this record must not overwrite a later user's edit.
         values[key] = null
@@ -167,7 +176,7 @@ export function createNewtabSettingsPersistence({
     if (closing) return
     // A newer explicit edit follows older recovered edits, including a record
     // whose previous recovery failed. It must not be overwritten on next open.
-    await reconcilePendingNewtabSettings(port)
+    await reconcilePendingNewtabSettings(port, undefined, normalize)
     await port.transaction(async (storage) => {
       if (closing) return
       const snapshots = new Map(keys.flatMap((key) => {
@@ -217,7 +226,7 @@ export function createNewtabSettingsPersistence({
       }
       const pendingKeys = Object.keys(changes).filter((key) =>
         key.startsWith(NEWTAB_PENDING_SETTINGS_PREFIX) && changes[key].newValue != null)
-      if (pendingKeys.length) void reconcilePendingNewtabSettings(port, pendingKeys).catch(onError)
+      if (pendingKeys.length) void reconcilePendingNewtabSettings(port, pendingKeys, normalize).catch(onError)
     },
     flushOnExit(): void {
       closing = true

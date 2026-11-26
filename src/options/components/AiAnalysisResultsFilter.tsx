@@ -25,7 +25,7 @@ const AI_RESULTS_FILTER_FIELD_CLASS =
 const AI_RESULTS_FILTER_LABEL_CLASS =
   'text-xs font-medium leading-none text-ds-text-secondary'
 const AI_RESULTS_FILTER_QUERY_CLASS =
-  'h-10 min-h-10 w-full rounded-ds-sm border border-ds-border bg-ds-bg-page px-3 font-[inherit] text-[13px] font-normal leading-10 text-ds-text-primary outline-none transition-[border-color,background-color] duration-ds-fast ease-ds-standard placeholder:text-ds-text-muted hover:border-ds-border-hover focus:border-ds-focus'
+  'h-10 min-h-10 w-full rounded-ds-sm border border-ds-border bg-ds-page px-3 font-[inherit] text-[13px] font-normal leading-10 text-ds-text-primary outline-none transition-[border-color,background-color] duration-ds-fast ease-ds-standard placeholder:text-ds-text-muted hover:border-ds-border-hover focus:border-ds-focus'
 const AI_RESULTS_FILTER_SELECT_CLASS = 'w-full'
 const AI_RESULTS_FILTER_SELECT_TRIGGER_CLASS = 'min-h-10 w-full'
 const AI_RESULTS_FILTER_CLEAR_CLASS =

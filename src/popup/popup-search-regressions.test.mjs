@@ -463,6 +463,196 @@ try {
     assert.deepEqual(openedUrls, ['https://allowed.invalid/'])
   } finally { restoreBodyRead() }
 
+  const previousDocument = globalThis.document
+  const previousElement = globalThis.Element
+  const previousHtmlElement = globalThis.HTMLElement
+  try {
+    class MockElement {
+      constructor({
+        attributes = {},
+        id = '',
+        matchedSelectors = []
+      } = {}) {
+        this.attributes = { ...attributes }
+        this.dataset = {}
+        this.id = id
+        this.matchedSelectors = new Set(matchedSelectors)
+        this.focusedCount = 0
+        this.blurredCount = 0
+      }
+      removeAttribute(name) {
+        delete this.attributes[name]
+      }
+      closest(selector) {
+        if (this.matchedSelectors.has(selector)) {
+          return this
+        }
+        return null
+      }
+      getAttribute(name) {
+        return Object.prototype.hasOwnProperty.call(this.attributes, name) ? this.attributes[name] : null
+      }
+      hasAttribute(name) {
+        return Object.prototype.hasOwnProperty.call(this.attributes, name)
+      }
+      focus() {
+        this.focusedCount += 1
+      }
+      blur() {
+        this.blurredCount += 1
+      }
+    }
+
+    globalThis.Element = MockElement
+    globalThis.HTMLElement = MockElement
+
+    const embeddedShell = new MockElement({
+      id: 'popup-app-shell',
+      attributes: { tabindex: '-1' },
+      matchedSelectors: ['#popup-root']
+    })
+    const optionsMain = new MockElement({
+      id: 'options-main',
+      attributes: { 'data-section-key': 'bookmarks', tabindex: '-1' },
+      matchedSelectors: ['#options-main']
+    })
+    const activeBookmarksNavLink = new MockElement({
+      matchedSelectors: [
+        'button, a[href], input, textarea, select, [contenteditable="true"], [role="treeitem"]',
+        'aside[aria-label="设置导航"] a[data-options-section="bookmarks"][aria-current="page"]'
+      ]
+    })
+    const otherSidebarNavLink = new MockElement({
+      matchedSelectors: [
+        'button, a[href], input, textarea, select, [contenteditable="true"], [role="treeitem"]'
+      ]
+    })
+    const settingsSearchInput = new MockElement({
+      id: 'options-settings-search',
+      matchedSelectors: [
+        'input, textarea, [contenteditable="true"]',
+        'button, a[href], input, textarea, select, [contenteditable="true"], [role="treeitem"]'
+      ]
+    })
+    let openFloatingOverlay = false
+
+    globalThis.document = {
+      activeElement: null,
+      body: new MockElement(),
+      documentElement: {
+        dataset: { curatorSurface: 'options' },
+        getAttribute(name) {
+          return name === 'data-curator-surface' ? 'options' : null
+        }
+      },
+      getElementById(id) {
+        if (id === 'popup-app-shell') return embeddedShell
+        if (id === 'options-settings-search') return settingsSearchInput
+        return null
+      },
+      querySelector(selector) {
+        if (openFloatingOverlay && selector.includes('#search-help-popover[data-open]')) {
+          return new MockElement({ id: 'search-help-popover' })
+        }
+        return null
+      }
+    }
+
+    installBookmarks([
+      bookmark('opt-first', 'First option bookmark', 'https://options.invalid/1'),
+      bookmark('opt-second', 'Second option bookmark', 'https://options.invalid/2')
+    ])
+    state.keyboardPane = 'bookmarks'
+    state.activeResultIndex = -1
+
+    const arrowFromNav = {
+      key: 'ArrowDown',
+      target: activeBookmarksNavLink,
+      isComposing: false,
+      defaultPrevented: false,
+      preventDefault() { this.defaultPrevented = true }
+    }
+    controller.handleDocumentKeydown(arrowFromNav)
+    assert.equal(arrowFromNav.defaultPrevented, true, 'ArrowDown from active #bookmarks nav link should immediately highlight bookmarks')
+    assert.equal(state.keyboardPane, 'bookmarks')
+    assert.equal(state.activeResultIndex, 0)
+    assert.equal(embeddedShell.focusedCount, 1, 'activating from nav should move focus into #popup-app-shell')
+
+    const enterFromShell = {
+      key: 'Enter',
+      target: embeddedShell,
+      isComposing: false,
+      defaultPrevented: false,
+      preventDefault() { this.defaultPrevented = true }
+    }
+    controller.handleDocumentKeydown(enterFromShell)
+    assert.equal(enterFromShell.defaultPrevented, true)
+    assert.deepEqual(openedUrls, ['https://options.invalid/1'])
+
+    const enterFromNav = {
+      key: 'Enter',
+      target: activeBookmarksNavLink,
+      isComposing: false,
+      defaultPrevented: false,
+      preventDefault() { this.defaultPrevented = true }
+    }
+    controller.handleDocumentKeydown(enterFromNav)
+    assert.equal(enterFromNav.defaultPrevented, false, 'Enter on the sidebar link must keep native navigation')
+
+    const arrowFromOtherNav = {
+      key: 'ArrowDown',
+      target: otherSidebarNavLink,
+      isComposing: false,
+      defaultPrevented: false,
+      preventDefault() { this.defaultPrevented = true }
+    }
+    controller.handleDocumentKeydown(arrowFromOtherNav)
+    assert.equal(arrowFromOtherNav.defaultPrevented, false, 'other sidebar nav links must not be hijacked')
+    assert.equal(state.activeResultIndex, 0)
+
+    const arrowFromOptionsMain = {
+      key: 'ArrowDown',
+      target: optionsMain,
+      isComposing: false,
+      defaultPrevented: false,
+      preventDefault() { this.defaultPrevented = true }
+    }
+    controller.handleDocumentKeydown(arrowFromOptionsMain)
+    assert.equal(arrowFromOptionsMain.defaultPrevented, true, 'ArrowDown on #options-main should advance bookmark highlight')
+    assert.equal(state.activeResultIndex, 1)
+
+    const commandKInOptions = {
+      key: 'k',
+      ctrlKey: true,
+      target: embeddedShell,
+      isComposing: false,
+      defaultPrevented: false,
+      preventDefault() { this.defaultPrevented = true }
+    }
+    controller.handleDocumentKeydown(commandKInOptions)
+    assert.equal(commandKInOptions.defaultPrevented, false, 'Ctrl+K in options must remain owned by settings search')
+
+    controller.setSearchQuery('opt')
+    await finishCooperativeSearch()
+    openFloatingOverlay = true
+    const escapeWithPopover = {
+      key: 'Escape',
+      target: embeddedShell,
+      isComposing: false,
+      defaultPrevented: false,
+      preventDefault() { this.defaultPrevented = true }
+    }
+    controller.handleDocumentKeydown(escapeWithPopover)
+    assert.equal(escapeWithPopover.defaultPrevented, false, 'Escape while search help popover is open must let the popover dismiss first')
+    assert.equal(state.searchQuery, 'opt', 'Escape while search help popover is open must not clear search query')
+  } finally {
+    globalThis.document = previousDocument
+    if (previousElement === undefined) delete globalThis.Element
+    else globalThis.Element = previousElement
+    if (previousHtmlElement === undefined) delete globalThis.HTMLElement
+    else globalThis.HTMLElement = previousHtmlElement
+  }
+
   console.log('Popup search, Enter, IME, pinyin readiness and full-text lifecycle regressions passed.')
 } finally {
   controller.cleanupPopupController()

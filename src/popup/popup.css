@@ -1,16 +1,19 @@
 :root {
   color-scheme: dark;
 
-  --reveal-translate-y: var(--distance-micro);
   --popup-row-label-inset: 12px;
   --popup-radius-surface: var(--ds-radius-md);
+}
 
-  /* Both popup skeletons — the two-pane workspace and the current-page card —
-     dissolve on this pair. The inherited --ease-smooth-out is a strong ease-out:
-     it dumps ~80% of the opacity change into the first 50ms, so the swap reads
-     as a cut with a smear instead of a fade. An even curve over 240ms is what
-     makes it read as one dissolve. Overrides the app-wide 180ms in tokens.css,
-     which still serves the compact motion elsewhere. */
+/* Both popup skeletons — the two-pane workspace and the current-page card —
+   dissolve on this pair. The inherited --ease-smooth-out is a strong ease-out:
+   it dumps ~80% of the opacity change into the first 50ms, so the swap reads
+   as a cut with a smear instead of a fade. An even curve over 240ms is what
+   makes it read as one dissolve. Overrides the app-wide 180ms in tokens.css,
+   which still serves the compact motion elsewhere, with specificity above
+   :root so shared stylesheet chunk order cannot revert it. */
+html:not([data-curator-surface="options"]) {
+  --reveal-translate-y: var(--distance-micro);
   --reveal-dur: 240ms;
   --reveal-ease: var(--ease-in-out);
 }
@@ -21,7 +24,8 @@
   border-radius: var(--popup-radius-surface);
 }
 
-.popup-main-pane > header {
+.popup-main-pane > header,
+.popup-main-pane-skeleton > header {
   padding-inline-start: calc(var(--ds-inset-panel) + var(--popup-row-label-inset));
 }
 
@@ -378,9 +382,9 @@ html:not([data-curator-surface="sidepanel"]):not([data-curator-surface="options"
     transition: none;
   }
 
-  /* popup.css :root wins over the reduced-motion block in tokens.css,
+  /* popup.css wins over the reduced-motion block in tokens.css,
      so the popup has to zero its own override here. */
-  :root {
+  html:not([data-curator-surface="options"]) {
     --reveal-dur: 1ms;
   }
 }
@@ -552,6 +556,7 @@ html:not([data-curator-surface="options"]) body::after {
   --popup-row-actions-gap: 6px;
   --popup-row-actions-menu-width: 164px;
   --popup-row-actions-slide: var(--distance-base);
+  --popup-row-open-tab-offset: 0px;
   --popup-row-actions-width: calc(
     var(--popup-row-actions-menu-width) +
     var(--popup-row-actions-gap) +
@@ -562,9 +567,15 @@ html:not([data-curator-surface="options"]) body::after {
   --popup-row-copy-fade-width: 24px;
   --popup-row-copy-action-overlap: calc(
     var(--popup-row-actions-width) +
+    var(--popup-row-open-tab-offset) +
     var(--popup-row-actions-right) -
     var(--popup-row-copy-rest-inset)
   );
+}
+
+.popup-main-row[data-has-open-tab="true"] {
+  --popup-row-open-tab-offset: 62px;
+  --popup-row-copy-rest-inset: 112px;
 }
 
 .popup-row-copy {
@@ -617,7 +628,11 @@ html:not([data-curator-surface="options"]) body::after {
 }
 
 .popup-row-actions-menu {
-  right: calc(var(--popup-row-actions-button-size) + var(--popup-row-actions-gap));
+  right: calc(
+    var(--popup-row-actions-button-size) +
+    var(--popup-row-actions-gap) +
+    var(--popup-row-open-tab-offset)
+  );
   display: inline-flex;
   width: var(--popup-row-actions-menu-width);
   align-items: center;
@@ -642,6 +657,14 @@ html:not([data-curator-surface="options"]) body::after {
   transform: translateX(0);
 }
 
+.popup-open-tab-pill {
+  position: absolute;
+  top: 50%;
+  right: calc(var(--popup-row-actions-button-size) + var(--popup-row-actions-gap));
+  z-index: 3;
+  transform: translateY(-50%);
+}
+
 .popup-row-actions-trigger {
   right: 0;
   pointer-events: auto;
@@ -658,6 +681,41 @@ html:not([data-curator-surface="options"]) body::after {
 .popup-row-actions[data-open="true"]:not([data-collapsed="true"]) .popup-row-actions-trigger {
   background: var(--ds-surface-2);
   color: var(--ds-text-secondary);
+}
+
+@container popup (max-width: 440px) {
+  .popup-main-row {
+    --popup-row-actions-menu-width: 0px;
+    --popup-row-actions-width: var(--popup-row-actions-button-size);
+    --popup-row-open-tab-offset: 0px;
+    --popup-row-copy-rest-inset: 47px;
+    --popup-row-copy-fade-width: 0px;
+    --popup-row-copy-action-overlap: 0px;
+  }
+
+  .popup-main-row[data-has-open-tab="true"] {
+    --popup-row-copy-rest-inset: 100px;
+  }
+
+  .popup-main-row .popup-row-actions-menu {
+    display: none;
+  }
+
+  .popup-main-row .popup-row-copy,
+  .popup-main-row:hover:has(.popup-row-actions:not([data-collapsed="true"])) .popup-row-copy,
+  .popup-main-row:focus-within:has(.popup-row-actions:not([data-collapsed="true"])) .popup-row-copy,
+  .popup-main-row:has(.popup-row-actions[data-active="true"]:not([data-collapsed="true"])) .popup-row-copy,
+  .popup-main-row:has(.popup-row-actions[data-open="true"]:not([data-collapsed="true"])) .popup-row-copy {
+    -webkit-mask-image: none;
+    mask-image: none;
+  }
+
+  .popup-open-tab-pill {
+    right: calc(var(--popup-row-actions-button-size) + 4px);
+    height: 22px;
+    padding-inline: 6px;
+    font-size: 11px;
+  }
 }
 
 /* Keep the tree viewport bounded while the surrounding card stretches. The
@@ -718,6 +776,10 @@ html:not([data-curator-surface="options"]) body::after {
 .popup-edit-lower {
   position: relative;
   z-index: 1;
+}
+
+.popup-edit-form {
+  max-height: var(--popup-edit-form-max-height, none);
 }
 
 .popup-edit-toggle-open {
@@ -804,7 +866,7 @@ html:not([data-curator-surface="options"]) body::after {
      Keep this viewport fixed while the outer grid clips it; the native
      scrollbar and every tree row no longer relayout on every motion frame. */
   flex: none;
-  height: var(--popup-edit-panel-height, clamp(0px, calc(100dvh - var(--popup-edit-rest-height, 252px) - 52px), 320px));
+  height: var(--popup-edit-panel-height, clamp(160px, calc(100% - var(--popup-edit-rest-height, 252px) - 32px), 320px));
 }
 
 .edit-folder-picker > label {
@@ -911,14 +973,25 @@ html:not([data-curator-surface="options"]) body::after {
   background: var(--ds-accent-soft);
 }
 
+.popup-list-button,
+.popup-bookmark-favicon img {
+  -webkit-user-drag: none;
+}
+
 .popup-select-row-button {
   -webkit-user-drag: none;
   touch-action: pan-y;
 }
 
-.popup-main-list[data-swipe-selecting="true"] {
+.popup-main-list[data-swipe-selecting="true"],
+.popup-workspace[data-folder-dragging="true"] {
   user-select: none;
   -webkit-user-select: none;
+}
+
+.popup-workspace[data-folder-dragging="true"],
+.popup-workspace[data-folder-dragging="true"] .popup-list-button {
+  cursor: grabbing;
 }
 
 .popup-main-pane[data-swipe-selecting="true"] .popup-selection-dock {
@@ -1056,16 +1129,17 @@ html:not([data-curator-surface="options"]) body::after {
   }
 }
 
-@container popup (max-width: 460px) {
+@container popup (max-width: 480px) {
   .popup-selection-dock {
-    inset-inline: 8px;
+    inset-inline: 6px;
     bottom: 8px;
-    gap: 6px;
-    padding: 6px 6px 6px 10px;
+    gap: 4px;
+    padding: 5px 6px 5px 8px;
   }
 
   .popup-selection-dock-btn {
-    padding: 0 8px;
+    min-inline-size: 28px;
+    padding: 0 6px;
   }
 }
 

@@ -1,7 +1,10 @@
 import type { FolderRecord } from '../shared/types.js'
 import { createMemoryCache, type MemoryCache } from '../shared/cache.js'
 import type { BookmarkTagIndex } from '../shared/bookmark-tags.js'
-import type { PopupContentViewModel } from './components/PopupViewModels.js'
+import type {
+  PopupContentViewModel,
+  PopupModalErrorActionViewModel
+} from './components/PopupViewModels.js'
 import type { NaturalSearchPlan } from './natural-search.js'
 import type { PopupSearchIndexSnapshotState } from './search-index.js'
 import type { PopupSearchBookmark, PopupSearchResult } from './search.js'
@@ -86,6 +89,8 @@ export interface PopupState {
   pinyinEnrichmentPending: boolean
   pinyinEnrichmentRunId: number
   naturalSearchEnabled: boolean
+  sidepanelFolderCollapsed: boolean
+  sidepanelFolderHeight: number | null
   naturalSearchAiConfigured: boolean
   naturalSearchAiConfigChecked: boolean
   naturalSearchSetupRequired: boolean
@@ -121,15 +126,31 @@ export interface PopupState {
   folderDialogSearchQuery: string
   editTargetBookmarkId: string | null
   editDraftBookmarkId: string
+  editDraftBaseTitle: string
+  editDraftBaseUrl: string
+  editDraftBaseParentId: string
   editDraftTitle: string
   editDraftUrl: string
   editDraftParentId: string
+  editMetadataLoaded: boolean
+  editDraftBaseManualTags: string[]
+  editDraftBaseNotes: string
+  editDraftManualTags: string[]
+  editDraftTagInput: string
+  editDraftNotes: string
+  editTagsDirty: boolean
+  editNotesDirty: boolean
   editFolderPickerOpen: boolean
   editFolderSearchQuery: string
   editDraftDirty: boolean
   editDiscardArmed: boolean
   editDiscardTimer: number | null
   editSaving: boolean
+  batchTagTargetBookmarkIds: string[]
+  batchTagDraftTags: string[]
+  batchTagInput: string
+  batchTagError: string
+  batchTagSaving: boolean
   pendingActionIds: Set<string>
   currentTab: chrome.tabs.Tab | null
   currentTabHydrated: boolean
@@ -162,6 +183,7 @@ export interface PopupState {
   autoAnalyzeStatus: PopupAutoAnalyzeStatus | null
   autoAnalyzeCollapsed: boolean
   modalError: string
+  modalErrorAction: PopupModalErrorActionViewModel | null
 }
 
 export const state: PopupState = {
@@ -217,6 +239,8 @@ export const state: PopupState = {
   pinyinEnrichmentPending: false,
   pinyinEnrichmentRunId: 0,
   naturalSearchEnabled: false,
+  sidepanelFolderCollapsed: false,
+  sidepanelFolderHeight: null,
   naturalSearchAiConfigured: false,
   naturalSearchAiConfigChecked: false,
   naturalSearchSetupRequired: false,
@@ -256,15 +280,31 @@ export const state: PopupState = {
   folderDialogSearchQuery: '',
   editTargetBookmarkId: null,
   editDraftBookmarkId: '',
+  editDraftBaseTitle: '',
+  editDraftBaseUrl: '',
+  editDraftBaseParentId: '',
   editDraftTitle: '',
   editDraftUrl: '',
   editDraftParentId: '',
+  editMetadataLoaded: false,
+  editDraftBaseManualTags: [],
+  editDraftBaseNotes: '',
+  editDraftManualTags: [],
+  editDraftTagInput: '',
+  editDraftNotes: '',
+  editTagsDirty: false,
+  editNotesDirty: false,
   editFolderPickerOpen: false,
   editFolderSearchQuery: '',
   editDraftDirty: false,
   editDiscardArmed: false,
   editDiscardTimer: null,
   editSaving: false,
+  batchTagTargetBookmarkIds: [],
+  batchTagDraftTags: [],
+  batchTagInput: '',
+  batchTagError: '',
+  batchTagSaving: false,
   pendingActionIds: new Set(),
   currentTab: null,
   currentTabHydrated: false,
@@ -296,5 +336,6 @@ export const state: PopupState = {
   smartPermissionRequest: null,
   autoAnalyzeStatus: null,
   autoAnalyzeCollapsed: true,
-  modalError: ''
+  modalError: '',
+  modalErrorAction: null
 }

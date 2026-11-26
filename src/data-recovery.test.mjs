@@ -45,7 +45,16 @@ try {
   const seed = await page.evaluate(async () => {
     const folder = await chrome.bookmarks.create({ parentId: '1', title: '恢复资料' })
     const bookmark = await chrome.bookmarks.create({ parentId: folder.id, title: '带标签的资料', url: 'https://example.com/reference' })
-    const icon = 'data:image/svg+xml,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32"><rect width="32" height="32" fill="blue"/></svg>')
+    const makeRasterIcon = (fill) => {
+      const canvas = document.createElement('canvas')
+      canvas.width = canvas.height = 32
+      const ctx = canvas.getContext('2d')
+      ctx.fillStyle = fill
+      ctx.fillRect(0, 0, 32, 32)
+      return canvas.toDataURL('image/png')
+    }
+    const icon = makeRasterIcon('#2563eb')
+    const changedIcon = makeRasterIcon('#dc2626')
     await api.saveManualBookmarkTags(bookmark, ['重要资料', '工作'])
     await chrome.storage.local.set({
       curatorBookmarkNewTabCustomIcons: { [bookmark.id]: icon },
@@ -55,7 +64,7 @@ try {
     })
     const resolved = await api.loadCustomIcons()
     const stored = (await chrome.storage.local.get('curatorBookmarkNewTabCustomIcons')).curatorBookmarkNewTabCustomIcons
-    return { folder, bookmark, icon, migratedIcon: resolved[bookmark.id], reference: stored[bookmark.id] }
+    return { folder, bookmark, icon, changedIcon, migratedIcon: resolved[bookmark.id], reference: stored[bookmark.id] }
   })
   assert.equal(seed.migratedIcon, seed.icon)
   assert.match(seed.reference, /^curator-icon:v1:/)
@@ -106,7 +115,7 @@ try {
   ui.on('pageerror', error => errors.push(error.message))
   await ui.goto(origin + '/src/newtab/newtab.html')
   await ui.locator('.bookmark-tile').first().waitFor()
-  const changedIcon = seed.icon.replace('blue', 'red')
+  const changedIcon = seed.changedIcon
   await page.evaluate(({ id, icon }) => api.setBookmarkCustomIcon(id, icon), { id: results.recycle.id, icon: changedIcon })
   await ui.waitForFunction(icon => [...document.images].some(image => image.src === icon), changedIcon)
   await ui.reload()

@@ -5,7 +5,10 @@ import {
   useScrollToTopFocusGuard
 } from '../../ui/base/ScrollToTopButton'
 import { Icon } from '../../ui/icons/Icon'
-import { useNewtabDeleteToastView } from '../newtab-delete-toast-store'
+import {
+  useNewtabDeleteToastView,
+  useNewtabNoticeToastView
+} from '../newtab-delete-toast-store'
 import { NewtabGlassSurface } from './NewtabGlassSurface'
 
 const NEWTAB_SCROLL_TOP_BUTTON_CLASS = [
@@ -24,12 +27,13 @@ export function NewtabScrollToTop({
   suppressed?: boolean
 }) {
   const deleteToast = useNewtabDeleteToastView()
+  const noticeToast = useNewtabNoticeToastView()
   const buttonRef = useRef<HTMLButtonElement | null>(null)
   const targets = useMemo(() => [shellRef], [shellRef])
   const { visible, scrollToTop } = useScrollToTop({
     targets,
     threshold: DEFAULT_SCROLL_TOP_THRESHOLD,
-    suppressed: suppressed || Boolean(deleteToast)
+    suppressed: suppressed || Boolean(deleteToast) || Boolean(noticeToast)
   })
 
   useScrollToTopFocusGuard(visible, buttonRef, shellRef)

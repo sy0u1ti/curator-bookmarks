@@ -26,6 +26,15 @@ export const SECTION_META = {
   duplicates: {
     title: '重复书签'
   },
+  insights: {
+    title: '书签库洞察'
+  },
+  'url-cleaner': {
+    title: '整理与净化工具'
+  },
+  rules: {
+    title: '自动归类规则'
+  },
   ignore: {
     title: '忽略规则 / 白名单'
   },

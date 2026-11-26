@@ -260,6 +260,48 @@ body {
   overflow: hidden;
 }
 
+.sync-profiles-disclosure[data-open] > .t-acc-panel-inner,
+.sync-profiles-disclosure[data-starting-style] > .t-acc-panel-inner {
+  opacity: 1;
+  transition: none;
+}
+
+.sync-profiles-disclosure[data-ending-style] > .t-acc-panel-inner {
+  opacity: 0;
+  transition: opacity var(--acc-fade-out) var(--ds-ease-standard);
+}
+
+.sync-profile-item {
+  opacity: 1;
+  transform: none;
+  transition:
+    opacity var(--ds-motion-enter-opacity) var(--ds-ease-standard),
+    transform var(--stagger-dur) var(--stagger-ease);
+  transition-delay: calc(min(var(--sync-row-index, 0), 4) * var(--stagger-stagger));
+}
+
+@starting-style {
+  .sync-profile-item {
+    opacity: 0;
+    transform: translate3d(0, calc(0px - var(--acc-content-offset)), 0);
+  }
+}
+
+.sync-profiles-disclosure[data-starting-style] .sync-profile-item {
+  opacity: 0;
+  transform: translate3d(0, calc(0px - var(--acc-content-offset)), 0);
+}
+
+.sync-profiles-disclosure[data-ending-style] .sync-profile-item {
+  transition-delay: 0ms;
+}
+
+@starting-style {
+  .sync-header-action-enter {
+    opacity: 0;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .options-details-panel {
     transition: none;
@@ -477,6 +519,12 @@ body {
 
   .options-nav-sub-indicator[data-ready="true"] {
     transition: none !important;
+  }
+
+  .sync-profile-item {
+    transform: none !important;
+    transition: opacity 80ms linear !important;
+    transition-delay: 0ms !important;
   }
 }
 
@@ -742,7 +790,7 @@ html[data-curator-surface="options"] #popup-root .popup-workspace {
   gap: 12px;
 }
 
-html[data-curator-surface="options"] #popup-root .popup-main-pane {
+html[data-curator-surface="options"] #popup-root :is(.popup-main-pane, .popup-main-pane-skeleton) {
   width: 100%;
   height: 100%;
 }
@@ -758,7 +806,7 @@ html[data-curator-surface="options"] #popup-root .popup-bookmark-favicon {
 }
 
 @container popup (min-width: 681px) {
-  html[data-curator-surface="options"] #popup-root .popup-main-pane > header {
+  html[data-curator-surface="options"] #popup-root :is(.popup-main-pane, .popup-main-pane-skeleton) > header {
     padding-inline: 16px;
   }
 
@@ -839,7 +887,7 @@ html[data-curator-surface="options"] #popup-root .popup-search-shell {
     gap: 10px;
   }
 
-  html[data-curator-surface="options"] #popup-root .popup-main-pane {
+  html[data-curator-surface="options"] #popup-root :is(.popup-main-pane, .popup-main-pane-skeleton) {
     width: 100%;
     justify-self: stretch;
   }

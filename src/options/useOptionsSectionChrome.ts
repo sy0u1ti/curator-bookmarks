@@ -5,6 +5,7 @@ import {
   readOptionsSectionAnchor,
   readOptionsSectionKey,
   subscribeToOptionsSectionChanges,
+  type OptionsSectionNavigationOptions,
   type OptionsSectionKey
 } from './options-section-store.js'
 
@@ -16,29 +17,34 @@ export function useOptionsSectionChrome({
   sectionKey: OptionsSectionKey
   sectionAnchor: string
   sectionRevision: number
-  navigateToSectionHash: (hash: string) => void
+  shouldRevealTarget: boolean
+  navigateToSectionHash: (hash: string, options?: OptionsSectionNavigationOptions) => void
 } {
   const [sectionState, setSectionState] = useState(() => ({
     sectionKey: readOptionsSectionKey(),
     sectionAnchor: readOptionsSectionAnchor(),
-    sectionRevision: 0
+    sectionRevision: 0,
+    revealTarget: true
   }))
   useEffect(() => {
-    const syncSection = () => {
+    const syncSection = (revealTarget: boolean) => {
       setSectionState((current) => ({
         sectionKey: readOptionsSectionKey(),
         sectionAnchor: readOptionsSectionAnchor(),
-        sectionRevision: current.sectionRevision + 1
+        sectionRevision: current.sectionRevision + 1,
+        revealTarget
       }))
       onSectionChange?.()
     }
+    const syncHistorySection = () => syncSection(false)
+    const syncStoreSection = ({ revealTarget }: { revealTarget: boolean }) => syncSection(revealTarget)
 
-    window.addEventListener('hashchange', syncSection)
-    window.addEventListener('popstate', syncSection)
-    const unsubscribeFromSectionChanges = subscribeToOptionsSectionChanges(syncSection)
+    window.addEventListener('hashchange', syncHistorySection)
+    window.addEventListener('popstate', syncHistorySection)
+    const unsubscribeFromSectionChanges = subscribeToOptionsSectionChanges(syncStoreSection)
     return () => {
-      window.removeEventListener('hashchange', syncSection)
-      window.removeEventListener('popstate', syncSection)
+      window.removeEventListener('hashchange', syncHistorySection)
+      window.removeEventListener('popstate', syncHistorySection)
       unsubscribeFromSectionChanges()
     }
   }, [onSectionChange])
@@ -47,14 +53,15 @@ export function useOptionsSectionChrome({
     document.title = `${SECTION_META[sectionState.sectionKey].title} - Curator`
   }, [sectionState.sectionKey])
 
-  const navigateToSectionHash = useCallback((hash: string) => {
-    navigateToOptionsSectionHash(hash)
+  const navigateToSectionHash = useCallback((hash: string, options?: OptionsSectionNavigationOptions) => {
+    navigateToOptionsSectionHash(hash, options)
   }, [])
 
   return {
     sectionKey: sectionState.sectionKey,
     sectionAnchor: sectionState.sectionAnchor,
     sectionRevision: sectionState.sectionRevision,
+    shouldRevealTarget: sectionState.revealTarget,
     navigateToSectionHash
   }
 }

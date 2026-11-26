@@ -48,11 +48,33 @@ import {
   isVerifiedHttpsLoopbackProxyResponse
 } from '../shared/sensitive-url.js'
 import {
+  appendBookmarkNotes,
+  getEffectiveBookmarkTags,
+  loadBookmarkTagIndex,
   normalizeBookmarkTagConfidence,
   normalizeBookmarkTags,
+  normalizeBookmarkTagUrl,
   removeBookmarkTagRecords,
   upsertBookmarkTagFromAnalysis
 } from '../shared/bookmark-tags.js'
+import {
+  prepareOmniboxCandidates,
+  registerOmniboxHandlers,
+  selectBestOmniboxCandidateForUrl,
+  type OmniboxBookmarkCandidate,
+  type PreparedOmniboxCandidate
+} from './omnibox.js'
+import {
+  handleCuratorContextMenuClick,
+  syncCuratorContextMenus,
+  tryAppendHighlightClipToNotes
+} from './context-menus.js'
+import { enqueueReadLaterItem } from '../shared/read-later.js'
+import {
+  loadNewTabActivityFromRepository,
+  normalizeNewTabActivityRepositoryState,
+  upsertNewTabActivityRecordInRepository
+} from '../shared/repositories/activity-repository.js'
 import {
   AiRuntimeError,
   buildAiFolderCandidates,
@@ -102,11 +124,29 @@ import {
   saveContentSnapshotFromContext
 } from '../shared/content-snapshots.js'
 import {
+  applyAutoRoutingForBookmark,
+  loadAutoCleanOnCreateEnabled,
+  runAutoCleanOnBookmarkCreated
+} from './auto-routing.js'
+import { cleanTrackingUrl } from '../shared/url-cleaner.js'
+import {
+  BOOKMARK_BADGE_ENABLED_STORAGE_KEY,
+  createBookmarkedUrlIndex,
+  normalizeUrlForBookmarkMatch,
+  resolveBookmarkBadgeEnabled,
+  syncTabBookmarkBadge,
+  type TabBookmarkBadgeTextDetails
+} from './tab-bookmark-badge.js'
+import {
   createAutoBackupBeforeDangerousOperation,
   executeJournaledCuratorBackupRestore,
   parseCuratorBackupFile,
   recoverInterruptedCuratorBackupRestore
 } from '../shared/backup.js'
+import {
+  cleanupAuxiliaryStoresOnBookmarkRemoved,
+  invalidateNewtabLocalCachesAfterRestore
+} from '../shared/backup-restore-sync.js'
 import { shouldReuseBookmarkForSave } from './save-guards.js'
 import { collectRemovedBookmarkIds, createBookmarkRemovalQueue } from './bookmark-removal-queue.js'
 import { undoInboxAutoMove } from './inbox-undo.js'
@@ -115,16 +155,215 @@ import { isInboxItemPending, settleRemovedInboxItems } from '../shared/inbox.js'
 import { shouldAnalyzeInbox } from '../shared/inbox-workflow.js'
 import { registerModelsDevSync } from './models-dev-service.js'
 import { registerBookmarkSync } from './bookmark-sync-service.js'
+import {
+  initBookmarkRemindersService,
+  processDueBookmarkReminders,
+  removeBookmarkRemindersForBookmarks
+} from './bookmark-reminders-service.js'
 import { SYNC_RUN_LOCK, SYNC_ACCOUNTS_STORAGE_KEY, SYNC_CHECK_ALARM } from '../shared/sync/sync-contract.js'
 import { getSyncToolbarState } from '../shared/sync/sync-toolbar-state.js'
 import designTokens from '../styles/tokens.css?raw'
 import { getStorageUsage } from '../shared/storage-maintenance.js'
 import { BACKGROUND_INFO_MESSAGE, CURATOR_BUILD_ID, type BackgroundInfoMessage } from '../shared/background-runtime.js'
+import {
+  SUPPRESS_AUTO_BOOKMARK_MUTATIONS_MESSAGE,
+  type SuppressAutoBookmarkMutationsMessage
+} from '../shared/auto-mutation-suppression.js'
 
 registerModelsDevSync()
+initBookmarkRemindersService()
+const MAX_EXTERNAL_MUTATION_SUPPRESSION_TTL_MS = 5 * 60 * 1000
+const DEFAULT_EXTERNAL_MUTATION_SUPPRESSION_TTL_MS = 60 * 1000
+const AUTO_ROUTED_BOOKMARK_TTL_MS = 30 * 60 * 1000
+const AUTO_ROUTED_BOOKMARK_MAX_ENTRIES = 500
+const EXTERNAL_SUPPRESSION_SESSION_KEY = 'curator:sw:externalBookmarkSuppressionTokens'
+const AUTO_ROUTED_BOOKMARK_SESSION_KEY = 'curator:sw:autoRoutedBookmarkExpiresAt'
 let bookmarkMutationSuppressionDepth = 0
+const externalBookmarkMutationSuppressionTokens = new Map<string, number>()
+const deletedExternalSuppressionTokens = new Set<string>()
+const autoRoutedBookmarkExpiresAt = new Map<string, number>()
+const deletedAutoRoutedBookmarkIds = new Set<string>()
+const inFlightAutoRoutingByBookmarkId = new Map<string, Promise<void>>()
+
+function getSessionStorageArea(): chrome.storage.StorageArea | null {
+  const sessionArea = (chrome.storage as { session?: chrome.storage.StorageArea } | undefined)?.session
+  if (!sessionArea || typeof sessionArea.get !== 'function' || typeof sessionArea.set !== 'function') {
+    return null
+  }
+  return sessionArea
+}
+
+function readSessionStorageValues(keys: string[]): Promise<Record<string, unknown>> {
+  const sessionArea = getSessionStorageArea()
+  if (!sessionArea) {
+    return Promise.resolve({})
+  }
+  return new Promise((resolve) => {
+    try {
+      sessionArea.get(keys, (items) => {
+        if (chrome.runtime?.lastError || !items || typeof items !== 'object') {
+          resolve({})
+          return
+        }
+        resolve(items as Record<string, unknown>)
+      })
+    } catch {
+      resolve({})
+    }
+  })
+}
+
+function writeSessionStorageValues(values: Record<string, unknown>): Promise<void> {
+  const sessionArea = getSessionStorageArea()
+  if (!sessionArea) {
+    return Promise.resolve()
+  }
+  return new Promise((resolve) => {
+    try {
+      sessionArea.set(values, () => {
+        void chrome.runtime?.lastError
+        resolve()
+      })
+    } catch {
+      resolve()
+    }
+  })
+}
+
+function serializeNumericExpiryMap(map: Map<string, number>, now = Date.now()): Record<string, number> {
+  const serialized: Record<string, number> = {}
+  for (const [key, expiresAt] of map.entries()) {
+    if (typeof expiresAt === 'number' && Number.isFinite(expiresAt) && expiresAt > now) {
+      serialized[key] = expiresAt
+    }
+  }
+  return serialized
+}
+
+function persistExternalSuppressionTokensToSession(now = Date.now()): Promise<void> {
+  pruneExpiredExternalSuppressionTokens(now)
+  return writeSessionStorageValues({
+    [EXTERNAL_SUPPRESSION_SESSION_KEY]: serializeNumericExpiryMap(externalBookmarkMutationSuppressionTokens, now)
+  })
+}
+
+function persistAutoRoutedBookmarksToSession(now = Date.now()): Promise<void> {
+  pruneExpiredAutoRoutedBookmarks(now)
+  return writeSessionStorageValues({
+    [AUTO_ROUTED_BOOKMARK_SESSION_KEY]: serializeNumericExpiryMap(autoRoutedBookmarkExpiresAt, now)
+  })
+}
+
+const swSessionStateReady: Promise<void> = (async () => {
+  const stored = await readSessionStorageValues([
+    EXTERNAL_SUPPRESSION_SESSION_KEY,
+    AUTO_ROUTED_BOOKMARK_SESSION_KEY
+  ])
+  const now = Date.now()
+
+  const storedSuppression = stored[EXTERNAL_SUPPRESSION_SESSION_KEY]
+  if (storedSuppression && typeof storedSuppression === 'object') {
+    for (const [token, rawExpiresAt] of Object.entries(storedSuppression as Record<string, unknown>)) {
+      if (deletedExternalSuppressionTokens.has(token)) {
+        continue
+      }
+      const expiresAt = Number(rawExpiresAt)
+      if (Number.isFinite(expiresAt) && expiresAt > now) {
+        const existing = externalBookmarkMutationSuppressionTokens.get(token) ?? 0
+        externalBookmarkMutationSuppressionTokens.set(token, Math.max(existing, expiresAt))
+      }
+    }
+  }
+
+  const storedAutoRouted = stored[AUTO_ROUTED_BOOKMARK_SESSION_KEY]
+  if (storedAutoRouted && typeof storedAutoRouted === 'object') {
+    for (const [bookmarkId, rawExpiresAt] of Object.entries(storedAutoRouted as Record<string, unknown>)) {
+      if (deletedAutoRoutedBookmarkIds.has(bookmarkId)) {
+        continue
+      }
+      const expiresAt = Number(rawExpiresAt)
+      if (Number.isFinite(expiresAt) && expiresAt > now) {
+        const existing = autoRoutedBookmarkExpiresAt.get(bookmarkId) ?? 0
+        autoRoutedBookmarkExpiresAt.set(bookmarkId, Math.max(existing, expiresAt))
+      }
+    }
+  }
+
+  pruneExpiredExternalSuppressionTokens(now)
+  pruneExpiredAutoRoutedBookmarks(now)
+  while (autoRoutedBookmarkExpiresAt.size > AUTO_ROUTED_BOOKMARK_MAX_ENTRIES) {
+    const oldestKey = autoRoutedBookmarkExpiresAt.keys().next().value
+    if (!oldestKey) {
+      break
+    }
+    autoRoutedBookmarkExpiresAt.delete(oldestKey)
+  }
+})().catch(() => {})
+
+function pruneExpiredExternalSuppressionTokens(now = Date.now()): void {
+  for (const [token, expiresAt] of externalBookmarkMutationSuppressionTokens.entries()) {
+    if (expiresAt <= now) {
+      externalBookmarkMutationSuppressionTokens.delete(token)
+    }
+  }
+}
+
+function pruneExpiredAutoRoutedBookmarks(now = Date.now()): void {
+  for (const [bookmarkId, expiresAt] of autoRoutedBookmarkExpiresAt.entries()) {
+    if (expiresAt <= now) {
+      autoRoutedBookmarkExpiresAt.delete(bookmarkId)
+    }
+  }
+}
+
+function markBookmarkAutoRoutedByRule(bookmarkId: string, now = Date.now()): void {
+  const normalizedId = String(bookmarkId || '').trim()
+  if (!normalizedId) {
+    return
+  }
+  pruneExpiredAutoRoutedBookmarks(now)
+  deletedAutoRoutedBookmarkIds.delete(normalizedId)
+  autoRoutedBookmarkExpiresAt.delete(normalizedId)
+  autoRoutedBookmarkExpiresAt.set(normalizedId, now + AUTO_ROUTED_BOOKMARK_TTL_MS)
+  while (autoRoutedBookmarkExpiresAt.size > AUTO_ROUTED_BOOKMARK_MAX_ENTRIES) {
+    const oldestKey = autoRoutedBookmarkExpiresAt.keys().next().value
+    if (!oldestKey) {
+      break
+    }
+    autoRoutedBookmarkExpiresAt.delete(oldestKey)
+  }
+  void persistAutoRoutedBookmarksToSession(now)
+}
+
+function isBookmarkAutoRoutedByRule(bookmarkId: string, now = Date.now()): boolean {
+  const normalizedId = String(bookmarkId || '').trim()
+  if (!normalizedId) {
+    return false
+  }
+  const expiresAt = autoRoutedBookmarkExpiresAt.get(normalizedId)
+  if (!expiresAt) {
+    return false
+  }
+  if (expiresAt <= now) {
+    autoRoutedBookmarkExpiresAt.delete(normalizedId)
+    return false
+  }
+  return true
+}
+
+async function isBookmarkAutoRoutedByRuleAsync(bookmarkId: string, now = Date.now()): Promise<boolean> {
+  await swSessionStateReady
+  return isBookmarkAutoRoutedByRule(bookmarkId, now)
+}
+
 function isBookmarkMutationSuppressed(): boolean {
-  return bookmarkMutationSuppressionDepth > 0
+  pruneExpiredExternalSuppressionTokens()
+  return bookmarkMutationSuppressionDepth > 0 || externalBookmarkMutationSuppressionTokens.size > 0
+}
+
+async function isBookmarkMutationSuppressedAsync(): Promise<boolean> {
+  await swSessionStateReady
+  return isBookmarkMutationSuppressed()
 }
 async function withBookmarkMutationSuppressed<T>(task: () => Promise<T>): Promise<T> {
   bookmarkMutationSuppressionDepth += 1
@@ -132,15 +371,21 @@ async function withBookmarkMutationSuppressed<T>(task: () => Promise<T>): Promis
     return await task()
   } finally {
     bookmarkMutationSuppressionDepth = Math.max(0, bookmarkMutationSuppressionDepth - 1)
-    if (bookmarkMutationSuppressionDepth === 0) {
+    if (!isBookmarkMutationSuppressed()) {
       invalidateAutoAnalyzeTreeContext()
+      invalidateOmniboxCandidateCache()
+      invalidateBookmarkedUrlIndex()
     }
   }
 }
 const bookmarkSync = registerBookmarkSync({
   whenBookmarksSettled: async () => {
+    const suppressedBeforeSettle = await isBookmarkMutationSuppressedAsync()
     await backupRestoreRecoveryReady
     if (backupRestoreRecoveryError) throw backupRestoreRecoveryError
+    if (suppressedBeforeSettle || isBookmarkMutationSuppressed()) {
+      throw new Error('批量书签变更期间已暂停同步触发')
+    }
   },
   beforeLocalOverwrite: async (profileLabel) => {
     await createAutoBackupBeforeDangerousOperation({
@@ -364,24 +609,37 @@ const INBOX_CLASSIFIED_NOTIFICATION_PREFIX = 'curator-inbox-classified-'
 
 
 
+type InboxCaptureMessage = {
+  type: 'inbox:capture'
+  url: string
+  title?: string
+  source?: string
+  silent?: boolean
+}
+
 type RuntimeMessage =
   | BackgroundInfoMessage
   | AvailabilityEngineMessage
   | AvailabilityProbeMessage
   | BackupRestoreMessage
   | BookmarkSaveMessage
+  | InboxCaptureMessage
   | InboxUndoLastMoveMessage
   | InboxReviewMessage
   | NavigationCheckMessage
   | NavigationCancelMessage
   | RuntimeNotificationMessage
   | StorageUsageMessage
+  | SuppressAutoBookmarkMutationsMessage
 
 chrome.storage.onChanged.addListener((changes, areaName) => {
   if (areaName === 'local' && (changes[STORAGE_KEYS.aiProviderSettings] || changes[STORAGE_KEYS.inboxSettings] || changes[STORAGE_KEYS.contentSnapshotSettings])) {
     aiProviderSettingsGeneration += 1
     clearAiProviderCompatibilityCache()
     for (const controller of activeAutoAiRequests) controller.abort()
+  }
+  if (areaName === 'local' && (changes[STORAGE_KEYS.bookmarkTagIndex] || changes[STORAGE_KEYS.newTabActivity])) {
+    invalidateOmniboxCandidateCache()
   }
 })
 
@@ -454,10 +712,45 @@ chrome.notifications?.onButtonClicked.addListener((notificationId, buttonIndex) 
 chrome.runtime.onInstalled.addListener(() => {
   void removeLocalStorage('curatorBookmarkDashboardFaviconCache').catch(() => {})
   resumeAutoAnalyzeQueue()
+  void syncCuratorContextMenus()
+  void processDueBookmarkReminders().catch((error) => {
+    console.warn('[Curator] 书签定时提醒对账失败', error)
+  })
 })
 
 chrome.runtime.onStartup.addListener(() => {
   resumeAutoAnalyzeQueue()
+  void syncCuratorContextMenus()
+  void processDueBookmarkReminders().catch((error) => {
+    console.warn('[Curator] 书签定时提醒对账失败', error)
+  })
+})
+
+chrome.contextMenus?.onClicked.addListener((info, tab) => {
+  void handleCuratorContextMenuClick(info, tab, {
+    captureUrlToInbox: async ({ url, title }) => {
+      await captureUrlToInboxTarget({ url, title }, 'context-menu', { respectEnabledSetting: false })
+    },
+    addUrlToReadLater: (payload) => enqueueUrlToReadLater(payload),
+    clipSelectionToBookmark: (payload) => clipSelectionToBookmarkNotes(payload),
+    openSidePanel: async (windowId) => {
+      const sidePanelApi = chrome.sidePanel as typeof chrome.sidePanel & {
+        open?: (options: { windowId: number }) => Promise<void>
+      }
+      if (typeof sidePanelApi?.open === 'function') {
+        await sidePanelApi.open({ windowId })
+      }
+    }
+  }).catch((error) => {
+    console.warn('[Curator] 右键菜单处理失败', error)
+  })
+})
+
+registerOmniboxHandlers({
+  loadCandidates: loadOmniboxBookmarkCandidates,
+  openUrl: openOmniboxTargetUrl,
+  recordBookmarkOpen: recordOmniboxBookmarkOpen,
+  getOptionsPageUrl: () => chrome.runtime.getURL('src/options/options.html')
 })
 
 restoreAutoAnalyzeStatusBadge().catch((error) => {
@@ -472,6 +765,64 @@ chrome.runtime.onMessage.addListener((message: RuntimeMessage, sender, sendRespo
   if (message?.type === BACKGROUND_INFO_MESSAGE) {
     if (sender.id !== chrome.runtime.id) return undefined
     sendResponse({ ok: true, result: { buildId: CURATOR_BUILD_ID } })
+    return undefined
+  }
+  if (message?.type === SUPPRESS_AUTO_BOOKMARK_MUTATIONS_MESSAGE) {
+    if (!isTrustedExtensionPageSender(sender)) {
+      sendResponse({ ok: false, error: '无权切换书签自动处理抑制状态。' })
+      return undefined
+    }
+    const token = String(message.token || '').trim()
+    if (!token) {
+      sendResponse({ ok: false, error: '缺少抑制令牌。' })
+      return undefined
+    }
+    const now = Date.now()
+    pruneExpiredExternalSuppressionTokens(now)
+    if (message.action === 'begin') {
+      const requestedTtl =
+        typeof message.ttlMs === 'number' && Number.isFinite(message.ttlMs) && message.ttlMs > 0
+          ? message.ttlMs
+          : DEFAULT_EXTERNAL_MUTATION_SUPPRESSION_TTL_MS
+      const boundedTtl = Math.min(requestedTtl, MAX_EXTERNAL_MUTATION_SUPPRESSION_TTL_MS)
+      deletedExternalSuppressionTokens.delete(token)
+      externalBookmarkMutationSuppressionTokens.set(token, now + boundedTtl)
+      void swSessionStateReady
+        .then(() => {
+          deletedExternalSuppressionTokens.delete(token)
+          externalBookmarkMutationSuppressionTokens.set(token, Date.now() + boundedTtl)
+          return persistExternalSuppressionTokensToSession()
+        })
+        .finally(() => {
+          sendResponse({ ok: true })
+        })
+      return true
+    }
+    if (message.action === 'end') {
+      const wasSuppressed = externalBookmarkMutationSuppressionTokens.size > 0
+      deletedExternalSuppressionTokens.add(token)
+      externalBookmarkMutationSuppressionTokens.delete(token)
+      pruneExpiredExternalSuppressionTokens(now)
+      void swSessionStateReady
+        .then(async () => {
+          const hadTokensAfterHydrate = wasSuppressed || externalBookmarkMutationSuppressionTokens.has(token)
+          deletedExternalSuppressionTokens.add(token)
+          externalBookmarkMutationSuppressionTokens.delete(token)
+          pruneExpiredExternalSuppressionTokens()
+          await persistExternalSuppressionTokensToSession()
+          if (hadTokensAfterHydrate && !isBookmarkMutationSuppressed()) {
+            invalidateAutoAnalyzeTreeContext()
+            invalidateOmniboxCandidateCache()
+            invalidateBookmarkedUrlIndex()
+            void refreshActiveTabBookmarkBadge().catch(() => {})
+          }
+        })
+        .finally(() => {
+          sendResponse({ ok: true })
+        })
+      return true
+    }
+    sendResponse({ ok: false, error: '无效的抑制操作。' })
     return undefined
   }
   if (message?.type === 'inbox:review') {
@@ -498,6 +849,44 @@ chrome.runtime.onMessage.addListener((message: RuntimeMessage, sender, sendRespo
         }
       }), { unavailableMessage: '无法锁定书签数据，请重试。', busyMessage: '其他页面正在修改书签，请稍后重试。' })
     }).then(result => sendResponse({ ok: true, result }), error => sendResponse({ ok: false, error: getErrorMessage(error) }))
+    return true
+  }
+  if (message?.type === 'inbox:capture') {
+    if (!isTrustedExtensionPageSender(sender)) {
+      sendResponse({ ok: false, error: '无权保存到待整理。' })
+      return undefined
+    }
+    void backupRestoreRecoveryReady
+      .then(() => {
+        if (backupRestoreRecoveryError) throw backupRestoreRecoveryError
+        return withAvailabilityMutationLock(
+          async () => {
+            const captured = await captureUrlToInboxTarget(
+              {
+                url: String(message.url || ''),
+                title: String(message.title || '')
+              },
+              String(message.source || 'extension-page'),
+              {
+                respectEnabledSetting: false,
+                silent: Boolean(message.silent)
+              }
+            )
+            if (!captured) {
+              throw new Error('仅支持收藏 http 或 https 链接。')
+            }
+            return captured
+          },
+          {
+            unavailableMessage: '无法锁定书签数据，请重试。',
+            busyMessage: '其他页面正在修改书签，请稍后重试。'
+          }
+        )
+      })
+      .then(
+        (result) => sendResponse({ ok: true, result }),
+        (error) => sendResponse({ ok: false, error: getErrorMessage(error) })
+      )
     return true
   }
   if (message?.type === 'bookmark:save') {
@@ -713,7 +1102,7 @@ async function performJournaledBackupRestore(
   const backup = parseCuratorBackupFile(message.backup)
   scheduleBackupRestoreRecoveryAlarm()
   try {
-    return await withBookmarkMutationSuppressed(() =>
+    const result = await withBookmarkMutationSuppressed(() =>
       executeJournaledCuratorBackupRestore(
         backup,
         message.mode,
@@ -730,6 +1119,14 @@ async function performJournaledBackupRestore(
         }
       )
     )
+    await invalidateNewtabLocalCachesAfterRestore().catch((error) => {
+      console.warn('[Curator] 备份恢复后新标签页缓存失效标记写入失败', error)
+    })
+    invalidateBookmarkedUrlIndex()
+    void refreshActiveTabBookmarkBadge().catch((error) => {
+      console.warn('[Curator] 备份恢复后刷新当前标签页角标失败', error)
+    })
+    return result
   } finally {
     await runBackupRestoreRecovery().catch(() => {})
   }
@@ -893,7 +1290,13 @@ async function persistPopupCommandIntent(
   })
 }
 
-const recentInboxCaptures = new Map<string, number>()
+interface CapturedInboxBookmark {
+  id: string
+  title: string
+  url: string
+}
+
+const recentInboxCaptures = new Map<string, { at: number; bookmark: CapturedInboxBookmark }>()
 const INBOX_CAPTURE_DEDUPE_MS = 5000
 
 async function captureCurrentTabToInbox(sourceCommand: string): Promise<void> {
@@ -922,38 +1325,84 @@ async function captureCurrentTabToInbox(sourceCommand: string): Promise<void> {
     return
   }
 
-  // Guard against a repeated shortcut press on the same page.
-  const lastCapturedAt = recentInboxCaptures.get(url) || 0
-  if (Date.now() - lastCapturedAt < INBOX_CAPTURE_DEDUPE_MS) {
-    await persistPopupCommandIntent({
-      action: 'feedback',
-      sourceCommand,
-      message: '这一页刚刚已保存到待整理。',
-      tone: 'info'
-    })
-    return
+  await captureUrlToInboxTarget(
+    { url, title: cleanText(tab?.title || '') || '未命名网页' },
+    sourceCommand,
+    { respectEnabledSetting: true }
+  )
+}
+
+async function captureUrlToInboxTarget(
+  target: { url: string; title: string },
+  sourceCommand: string,
+  options: { respectEnabledSetting?: boolean; bypassDedupe?: boolean; silent?: boolean } = {}
+): Promise<CapturedInboxBookmark | null> {
+  const settings = await loadInboxSettings()
+  if (options.respectEnabledSetting && !settings.enabled) {
+    return null
   }
-  recentInboxCaptures.set(url, Date.now())
-  if (recentInboxCaptures.size > 20) {
-    recentInboxCaptures.delete(recentInboxCaptures.keys().next().value!)
+  const rawUrl = String(target.url || '').trim()
+  if (!/^https?:\/\//i.test(rawUrl)) {
+    return null
+  }
+
+  let url = rawUrl
+  try {
+    if (await loadAutoCleanOnCreateEnabled()) {
+      const cleanResult = cleanTrackingUrl(rawUrl)
+      if (cleanResult.changed && cleanResult.cleanedUrl) {
+        url = cleanResult.cleanedUrl
+      }
+    }
+  } catch {
+    url = rawUrl
+  }
+
+  const recentCapture = recentInboxCaptures.get(url)
+  if (!options.bypassDedupe && recentCapture && Date.now() - recentCapture.at < INBOX_CAPTURE_DEDUPE_MS) {
+    if (!options.silent) {
+      await persistPopupCommandIntent({
+        action: 'feedback',
+        sourceCommand,
+        message: '这一页刚刚已保存到待整理。',
+        tone: 'info'
+      })
+    }
+    return recentCapture.bookmark
   }
 
   const inboxFolderId = await ensureInboxFolder(settings)
-  const title = cleanText(tab?.title || '') || '未命名网页'
-  const createdNode = await createBookmarkNode({
-    parentId: inboxFolderId,
-    title,
-    url
-  })
+  const title = cleanText(target.title || '') || '未命名网页'
+  const createdNode = await withBookmarkMutationSuppressed(() =>
+    createBookmarkNode({
+      parentId: inboxFolderId,
+      title,
+      url
+    })
+  )
   const now = Date.now()
   const bookmarkId = String(createdNode.id)
+  const capturedBookmark: CapturedInboxBookmark = {
+    id: bookmarkId,
+    title: String(createdNode.title || title),
+    url: String(createdNode.url || url)
+  }
+  recentInboxCaptures.set(capturedBookmark.url, { at: now, bookmark: capturedBookmark })
+  if (recentInboxCaptures.size > 20) {
+    const oldestCaptureKey = recentInboxCaptures.keys().next().value
+    if (oldestCaptureKey) {
+      recentInboxCaptures.delete(oldestCaptureKey)
+    }
+  }
+  invalidateBookmarkedUrlIndex()
+  void refreshActiveTabBookmarkBadge().catch(() => {})
 
   const [, autoSettings] = await Promise.all([
     upsertInboxItem({
       captureId: `inbox-${now}-${bookmarkId}`,
       bookmarkId,
-      url,
-      title: String(createdNode.title || title),
+      url: capturedBookmark.url,
+      title: capturedBookmark.title,
       inboxFolderId,
       originalParentId: inboxFolderId,
       status: 'captured',
@@ -965,11 +1414,11 @@ async function captureCurrentTabToInbox(sourceCommand: string): Promise<void> {
   if (shouldAnalyzeInbox(settings) && hasUsableAiSettings(autoSettings) && !(await loadContentSnapshotSettings()).localOnlyNoAiUpload) {
     const enqueueResult = await enqueueAutoAnalyzeBookmark({
       bookmarkId,
-      url,
-      title
+      url: capturedBookmark.url,
+      title: capturedBookmark.title
     })
     if (enqueueResult.accepted === false) {
-      await Promise.all([
+      const sideEffects: Array<Promise<unknown>> = [
         updateInboxItem(bookmarkId, {
           status: 'failed',
           lastError: enqueueResult.error
@@ -977,8 +1426,8 @@ async function captureCurrentTabToInbox(sourceCommand: string): Promise<void> {
         persistAutoAnalyzeStatus({
           status: 'failed',
           bookmarkId,
-          url,
-          title,
+          url: capturedBookmark.url,
+          title: capturedBookmark.title,
           error: enqueueResult.error,
           attempts: 0,
           maxAttempts: 0,
@@ -986,58 +1435,74 @@ async function captureCurrentTabToInbox(sourceCommand: string): Promise<void> {
           detail: '已保存到待整理；分析队列已满，本次不分析。'
         }).catch((error) => {
           console.warn('[Curator] Inbox 自动分析队列已满状态写入失败', error)
-        }),
-        showTransientCommandBadge('!', badgeToken('danger')),
-        showInboxNotification({
-          notificationId: `${INBOX_CAPTURE_NOTIFICATION_PREFIX}${bookmarkId}`,
-          title: '已保存，自动分析未排队',
-          message: enqueueResult.error
         })
-      ])
-      return
+      ]
+      if (!options.silent) {
+        sideEffects.push(
+          showTransientCommandBadge('!', badgeToken('danger')),
+          showInboxNotification({
+            notificationId: `${INBOX_CAPTURE_NOTIFICATION_PREFIX}${bookmarkId}`,
+            title: '已保存，自动分析未排队',
+            message: enqueueResult.error
+          })
+        )
+      }
+      await Promise.all(sideEffects)
+      return capturedBookmark
     }
     scheduleAutoAnalyzeQueueProcessing(AUTO_CLASSIFY_DELAY_MS)
     scheduleAutoAnalyzeQueueAlarm(AUTO_CLASSIFY_DELAY_MS)
-    await Promise.all([
+    const analyzeEffects: Array<Promise<unknown>> = [
       updateInboxItem(bookmarkId, { status: 'analyzing' }).catch(() => {}),
       persistAutoAnalyzeStatus({
         status: 'queued',
         bookmarkId,
-        url,
-        title,
+        url: capturedBookmark.url,
+        title: capturedBookmark.title,
         createdAt: now,
         detail: '已保存到待整理，正在后台分析。'
       }).catch((error) => {
         console.warn('[Curator] Inbox 自动分析排队状态写入失败', error)
-      }),
-      showTransientCommandBadge('IN', badgeToken('accent')),
-      showInboxNotification({
-        notificationId: `${INBOX_CAPTURE_NOTIFICATION_PREFIX}${bookmarkId}`,
-        title: '已保存到待整理',
-        message: '正在后台分析并生成标签。'
       })
-    ])
-    return
+    ]
+    if (!options.silent) {
+      analyzeEffects.push(
+        showTransientCommandBadge('IN', badgeToken('accent')),
+        showInboxNotification({
+          notificationId: `${INBOX_CAPTURE_NOTIFICATION_PREFIX}${bookmarkId}`,
+          title: '已保存到待整理',
+          message: '正在后台分析并生成标签。'
+        })
+      )
+    }
+    await Promise.all(analyzeEffects)
+    return capturedBookmark
   }
 
-  await Promise.all([
+  const reviewEffects: Array<Promise<unknown>> = [
     updateInboxItem(bookmarkId, {
       status: 'needs-review',
       lastError: ''
-    }).catch(() => {}),
-    persistPopupCommandIntent({
-      action: 'feedback',
-      sourceCommand,
-      message: '已保存到待整理，未分析。',
-      tone: 'success'
-    }),
-    showTransientCommandBadge('IN', badgeToken('success')),
-    showInboxNotification({
-      notificationId: `${INBOX_CAPTURE_NOTIFICATION_PREFIX}${bookmarkId}`,
-      title: '已保存到待整理',
-      message: '未分析；可在设置的“待整理”中处理。'
-    })
-  ])
+    }).catch(() => {})
+  ]
+  if (!options.silent) {
+    reviewEffects.push(
+      persistPopupCommandIntent({
+        action: 'feedback',
+        sourceCommand,
+        message: '已保存到待整理，未分析。',
+        tone: 'success'
+      }),
+      showTransientCommandBadge('IN', badgeToken('success')),
+      showInboxNotification({
+        notificationId: `${INBOX_CAPTURE_NOTIFICATION_PREFIX}${bookmarkId}`,
+        title: '已保存到待整理',
+        message: '未分析；可在设置的“待整理”中处理。'
+      })
+    )
+  }
+  await Promise.all(reviewEffects)
+  return capturedBookmark
 }
 
 function getActiveTab(): Promise<chrome.tabs.Tab | null> {
@@ -1050,6 +1515,318 @@ function getActiveTab(): Promise<chrome.tabs.Tab | null> {
       }
       resolve(tabs?.[0] || null)
     })
+  })
+}
+
+let cachedOmniboxCandidates: PreparedOmniboxCandidate[] | null = null
+let cachedOmniboxCandidatesPromise: Promise<PreparedOmniboxCandidate[]> | null = null
+
+function invalidateOmniboxCandidateCache(): void {
+  cachedOmniboxCandidates = null
+  cachedOmniboxCandidatesPromise = null
+}
+
+async function loadOmniboxBookmarkCandidates(): Promise<PreparedOmniboxCandidate[]> {
+  if (cachedOmniboxCandidates) {
+    return cachedOmniboxCandidates
+  }
+  if (cachedOmniboxCandidatesPromise) {
+    return cachedOmniboxCandidatesPromise
+  }
+
+  const loadPromise = (async () => {
+    const [tree, tagIndex, activityState] = await Promise.all([
+      getBookmarkTree(),
+      loadBookmarkTagIndex().catch((error) => {
+        console.warn('[service-worker] loadBookmarkTagIndex for omnibox failed', error)
+        return { records: {} }
+      }),
+      loadNewTabActivityFromRepository(normalizeNewTabActivityRepositoryState).catch((error) => {
+        console.warn('[service-worker] loadNewTabActivity for omnibox failed', error)
+        return { pinnedIds: [], records: {} }
+      })
+    ])
+    if (!tree[0]) return []
+    const extracted = extractBookmarkData(tree[0])
+    const rawCandidates: OmniboxBookmarkCandidate[] = extracted.bookmarks.map((bookmark) => {
+      const tagRecord = tagIndex.records[bookmark.id]
+      const activityRecord = activityState.records[bookmark.id]
+      return {
+        id: bookmark.id,
+        title: bookmark.title,
+        url: bookmark.url,
+        folderPath: bookmark.path,
+        tags: tagRecord ? getEffectiveBookmarkTags(tagRecord) : [],
+        aliases: tagRecord?.aliases || [],
+        summary: tagRecord?.summary || '',
+        notes: tagRecord?.notes || '',
+        dateAdded: bookmark.dateAdded,
+        openCount: activityRecord?.openCount,
+        lastOpenedAt: activityRecord?.lastOpenedAt
+      }
+    })
+    return prepareOmniboxCandidates(rawCandidates)
+  })()
+
+  cachedOmniboxCandidatesPromise = loadPromise
+  try {
+    const prepared = await loadPromise
+    if (cachedOmniboxCandidatesPromise === loadPromise) {
+      cachedOmniboxCandidates = prepared
+      cachedOmniboxCandidatesPromise = null
+    }
+    return prepared
+  } catch (error) {
+    if (cachedOmniboxCandidatesPromise === loadPromise) {
+      cachedOmniboxCandidatesPromise = null
+    }
+    throw error
+  }
+}
+
+function buildBookmarkSearchCandidatesForClip(rawUrl: string): string[] {
+  const candidates: string[] = []
+  const seenUrls = new Set<string>()
+  const pushCandidate = (candidateUrl: string) => {
+    const trimmed = candidateUrl.trim()
+    if (!trimmed || seenUrls.has(trimmed)) {
+      return
+    }
+    seenUrls.add(trimmed)
+    candidates.push(trimmed)
+  }
+
+  pushCandidate(rawUrl)
+  try {
+    const parsedUrl = new URL(rawUrl)
+    parsedUrl.hash = ''
+    pushCandidate(parsedUrl.href)
+    const normalizedMatch = normalizeUrlForBookmarkMatch(rawUrl)
+    if (normalizedMatch) {
+      pushCandidate(normalizedMatch)
+    }
+    const cleanedUrlResult = cleanTrackingUrl(rawUrl)
+    if (cleanedUrlResult.changed && cleanedUrlResult.cleanedUrl) {
+      pushCandidate(cleanedUrlResult.cleanedUrl)
+      const normalizedCleaned = normalizeUrlForBookmarkMatch(cleanedUrlResult.cleanedUrl)
+      if (normalizedCleaned) {
+        pushCandidate(normalizedCleaned)
+      }
+    }
+  } catch {
+    return candidates
+  }
+  return candidates
+}
+
+function searchBookmarksByQuery(
+  query: { url?: string } | string
+): Promise<chrome.bookmarks.BookmarkTreeNode[]> {
+  if (!chrome.bookmarks?.search) {
+    return Promise.resolve([])
+  }
+  return new Promise((resolve) => {
+    chrome.bookmarks.search(query, (results) => {
+      if (chrome.runtime?.lastError || !Array.isArray(results)) {
+        resolve([])
+        return
+      }
+      resolve(results)
+    })
+  })
+}
+
+async function findBookmarkForClipByUrl(
+  rawUrl: string,
+  targetUrlKey: string
+): Promise<{ id: string; title: string; url: string } | null> {
+  const acceptedKeys = new Set<string>([targetUrlKey])
+  const cleanedUrlResult = cleanTrackingUrl(rawUrl)
+  if (cleanedUrlResult.changed && cleanedUrlResult.cleanedUrl) {
+    const cleanedKey = normalizeBookmarkTagUrl(cleanedUrlResult.cleanedUrl)
+    if (cleanedKey) {
+      acceptedKeys.add(cleanedKey)
+    }
+  }
+  const matchesClipTarget = (candidateUrl: string | undefined): boolean => {
+    if (typeof candidateUrl !== 'string') {
+      return false
+    }
+    const directKey = normalizeBookmarkTagUrl(candidateUrl)
+    if (directKey && acceptedKeys.has(directKey)) {
+      return true
+    }
+    const cleanedCandidate = cleanTrackingUrl(candidateUrl)
+    if (cleanedCandidate.changed && cleanedCandidate.cleanedUrl) {
+      const cleanedCandidateKey = normalizeBookmarkTagUrl(cleanedCandidate.cleanedUrl)
+      if (cleanedCandidateKey && acceptedKeys.has(cleanedCandidateKey)) {
+        return true
+      }
+    }
+    return false
+  }
+
+  for (const candidateUrl of buildBookmarkSearchCandidatesForClip(rawUrl)) {
+    const searchHits = await searchBookmarksByQuery({ url: candidateUrl })
+    const matchedNode = searchHits.find((node) => matchesClipTarget(node.url))
+    if (matchedNode?.id && matchedNode.url) {
+      return {
+        id: String(matchedNode.id),
+        title: String(matchedNode.title || ''),
+        url: matchedNode.url
+      }
+    }
+  }
+
+  const tree = await getBookmarkTree()
+  if (!tree[0]) {
+    return null
+  }
+  const extracted = extractBookmarkData(tree[0])
+  const fallbackBookmark = extracted.bookmarks.find((item) => matchesClipTarget(item.url))
+  if (!fallbackBookmark) {
+    return null
+  }
+  return {
+    id: fallbackBookmark.id,
+    title: fallbackBookmark.title,
+    url: fallbackBookmark.url
+  }
+}
+
+async function clipSelectionToBookmarkNotes(payload: {
+  url: string
+  title: string
+  selectionText: string
+  fragmentUrl: string
+}): Promise<void> {
+  const targetUrlKey = normalizeBookmarkTagUrl(payload.url)
+  if (!targetUrlKey) {
+    await showTransientCommandBadge('!', badgeToken('danger'))
+    return
+  }
+
+  let targetBookmark = await findBookmarkForClipByUrl(payload.url, targetUrlKey)
+  if (!targetBookmark) {
+    targetBookmark = await captureUrlToInboxTarget(
+      { url: payload.url, title: payload.title },
+      'context-clip',
+      { respectEnabledSetting: false, bypassDedupe: true, silent: true }
+    )
+  }
+
+  if (!targetBookmark) {
+    await showTransientCommandBadge('!', badgeToken('danger'))
+    return
+  }
+
+  const appendResult = await appendBookmarkNotes(
+    {
+      id: targetBookmark.id,
+      title: targetBookmark.title,
+      url: targetBookmark.url
+    },
+    (existingNotes) => {
+      const clipResult = tryAppendHighlightClipToNotes(
+        existingNotes,
+        payload.selectionText,
+        payload.fragmentUrl
+      )
+      return {
+        appended: clipResult.appended,
+        nextNotes: clipResult.notes
+      }
+    }
+  )
+  if (!appendResult.appended) {
+    await showTransientCommandBadge('满', badgeToken('warning'))
+    return
+  }
+  await showTransientCommandBadge('摘', badgeToken('success'))
+}
+
+let readLaterWriteChain: Promise<void> = Promise.resolve()
+
+function enqueueUrlToReadLater(payload: { url: string; title: string }): Promise<void> {
+  const task = readLaterWriteChain.catch(() => undefined).then(async () => {
+    await backupRestoreRecoveryReady
+    const result = await enqueueReadLaterItem({
+      url: payload.url,
+      title: payload.title
+    })
+    if (!result.ok || !result.item) {
+      if (result.error) {
+        console.warn('[Curator] 写入稍后阅读清单失败', result.error)
+      }
+      await showTransientCommandBadge('!', badgeToken('danger'))
+      return
+    }
+    await showTransientCommandBadge('读', badgeToken(result.duplicate ? 'accent' : 'success'))
+  })
+  readLaterWriteChain = task.catch(() => undefined)
+  return task
+}
+
+let omniboxActivityWriteQueue: Promise<void> = Promise.resolve()
+
+async function recordOmniboxBookmarkOpen(url: string, preferredBookmarkId?: string): Promise<void> {
+  const trimmedUrl = String(url || '').trim()
+  if (!trimmedUrl) return
+  const candidates = cachedOmniboxCandidates || await loadOmniboxBookmarkCandidates()
+  const matched = selectBestOmniboxCandidateForUrl(trimmedUrl, candidates, preferredBookmarkId)
+  if (!matched?.candidate.id) return
+  const bookmarkId = String(matched.candidate.id)
+  const queued = omniboxActivityWriteQueue.then(async () => {
+    await withLocalStorageTransaction(async (transaction) => {
+      const current = await loadNewTabActivityFromRepository(
+        normalizeNewTabActivityRepositoryState,
+        transaction
+      )
+      const existing = current.records[bookmarkId]
+      const now = Date.now()
+      await upsertNewTabActivityRecordInRepository(
+        current,
+        {
+          bookmarkId,
+          title: String(matched.candidate.title || existing?.title || '').trim().slice(0, 160),
+          url: trimmedUrl.slice(0, 2048),
+          openCount: Math.min((existing?.openCount || 0) + 1, 9999),
+          firstOpenedAt: existing?.firstOpenedAt || now,
+          lastOpenedAt: Math.max((existing?.lastOpenedAt || 0) + 1, now)
+        },
+        normalizeNewTabActivityRepositoryState,
+        transaction
+      )
+    })
+    invalidateOmniboxCandidateCache()
+  })
+  omniboxActivityWriteQueue = queued.then(() => {}, () => {})
+  await queued
+}
+
+async function openOmniboxTargetUrl(
+  url: string,
+  disposition: chrome.omnibox.OnInputEnteredDisposition
+): Promise<void> {
+  if (disposition === 'currentTab') {
+    const activeTab = await getActiveTab()
+    if (typeof activeTab?.id === 'number') {
+      await new Promise<void>((resolve, reject) => {
+        chrome.tabs.update(activeTab.id!, { url }, () => {
+          const error = chrome.runtime.lastError
+          if (error) {
+            reject(new Error(error.message))
+            return
+          }
+          resolve()
+        })
+      })
+      return
+    }
+  }
+  await createTab({
+    url,
+    active: disposition !== 'newBackgroundTab'
   })
 }
 
@@ -1165,8 +1942,10 @@ async function showTransientCommandBadge(text: string, color: string): Promise<v
   badgeRefresh = badgeRefresh.catch(() => {}).then(async () => {
     await setActionBadgeText(text)
     await setActionBadgeBackgroundColor(color)
+    await setActionBadgeTextColor(badgeToken('accent-contrast'))
   })
   await badgeRefresh
+  void refreshActiveTabBookmarkBadge().catch(() => {})
   scheduleCommandFeedbackBadgeClear()
   if (commandBadgeTimer) {
     self.clearTimeout(commandBadgeTimer)
@@ -1189,30 +1968,115 @@ function scheduleCommandFeedbackBadgeClear(): void {
 
 chrome.bookmarks.onCreated.addListener((bookmarkId, node) => {
   invalidateAutoAnalyzeTreeContext()
+  invalidateOmniboxCandidateCache()
+  invalidateBookmarkedUrlIndex()
   if (isBookmarkMutationSuppressed()) {
     return
   }
   if (!node.url || !/^https?:\/\//i.test(node.url)) {
     return
   }
+  void isBookmarkMutationSuppressedAsync().then((suppressed) => {
+    if (suppressed) {
+      return
+    }
+    void refreshActiveTabBookmarkBadge().catch(() => {})
+  })
   // Bookmarks that arrive through a sync were filed on another device.
   if (bookmarkSync.consumeSyncCreatedBookmark(node)) {
     return
   }
 
-  void handleBookmarkCreatedForAutoAnalysis(String(bookmarkId), node).catch((error) => {
-    // Without this the bookmark would silently never be analysed: the queue
-    // write fails before any status of its own is persisted.
-    console.warn('[Curator] 自动分析入队失败', error)
-    void persistAutoAnalyzeStatus({
-      status: 'failed',
-      bookmarkId: String(bookmarkId),
-      url: String(node.url || ''),
-      title: String(node.title || '新增书签'),
-      createdAt: Date.now(),
-      detail: error instanceof Error ? error.message : '自动分析启动失败'
-    }).catch(() => {})
-  })
+  const createdBookmarkId = String(bookmarkId)
+  const createdBookmarkUrl = node.url
+  let effectiveUrl = createdBookmarkUrl
+  let suppressedDuringCreation = false
+  let routingTask!: Promise<void>
+  routingTask = (async () => {
+    if (await isBookmarkMutationSuppressedAsync()) {
+      suppressedDuringCreation = true
+      return
+    }
+    try {
+      const cleanResult = await withBookmarkMutationSuppressed(() =>
+        runAutoCleanOnBookmarkCreated({
+          id: createdBookmarkId,
+          url: createdBookmarkUrl
+        })
+      )
+      if (cleanResult.cleaned) {
+        effectiveUrl = cleanResult.cleanedUrl
+        invalidateBookmarkedUrlIndex()
+        void refreshActiveTabBookmarkBadge().catch(() => {})
+      }
+    } catch (error) {
+      console.warn('[Curator] 新建书签自动净化追踪参数失败', error)
+    }
+
+    try {
+      const routingResult = await withBookmarkMutationSuppressed(() =>
+        applyAutoRoutingForBookmark({
+          id: createdBookmarkId,
+          title: node.title,
+          url: effectiveUrl,
+          parentId: node.parentId
+        })
+      )
+      if (routingResult.movedToFolderId) {
+        markBookmarkAutoRoutedByRule(createdBookmarkId)
+      }
+    } catch (error) {
+      console.warn('[Curator] 离线规则自动归类失败', error)
+    }
+  })()
+    .catch((error) => {
+      console.warn('[Curator] 新建书签自动处理失败', error)
+    })
+    .finally(() => {
+      if (inFlightAutoRoutingByBookmarkId.get(createdBookmarkId) === routingTask) {
+        inFlightAutoRoutingByBookmarkId.delete(createdBookmarkId)
+      }
+    })
+  inFlightAutoRoutingByBookmarkId.set(createdBookmarkId, routingTask)
+
+  void routingTask
+    .catch(() => {})
+    .then(async () => {
+      if (suppressedDuringCreation || (await isBookmarkMutationSuppressedAsync())) {
+        return
+      }
+      const latestNode = await getBookmarkById(createdBookmarkId)
+      if (!latestNode) {
+        return
+      }
+      const resolvedUrl = String(latestNode.url || effectiveUrl || '').trim()
+      if (!resolvedUrl || !/^https?:\/\//i.test(resolvedUrl)) {
+        return
+      }
+      const resolvedNode: chrome.bookmarks.BookmarkTreeNode = {
+        ...node,
+        ...latestNode,
+        url: resolvedUrl
+      }
+      return handleBookmarkCreatedForAutoAnalysis(
+        createdBookmarkId,
+        resolvedNode,
+        createdBookmarkUrl
+      )
+    })
+    .catch((error) => {
+      // Without this the bookmark would silently never be analysed: the queue
+      // write fails before any status of its own is persisted.
+      console.warn('[Curator] 自动分析入队失败', error)
+      void persistAutoAnalyzeStatus({
+        status: 'failed',
+        bookmarkId: createdBookmarkId,
+        url: String(effectiveUrl || node.url || ''),
+        title: String(node.title || '新增书签'),
+        createdAt: Date.now(),
+        detail: error instanceof Error ? error.message : '自动分析启动失败'
+      }).catch(() => {})
+    })
 })
 
 const enqueueBookmarkRemoval = createBookmarkRemovalQueue(async (bookmarkIds) => {
@@ -1228,24 +2092,54 @@ const enqueueBookmarkRemoval = createBookmarkRemovalQueue(async (bookmarkIds) =>
     }),
     removeAutoAnalyzeQueueEntries(bookmarkIds).catch((error) => {
       console.warn('[Curator] 自动分析队列清理失败', error)
+    }),
+    removeBookmarkRemindersForBookmarks(bookmarkIds).catch((error) => {
+      console.warn('[Curator] 书签提醒记录清理失败', error)
+    }),
+    cleanupAuxiliaryStoresOnBookmarkRemoved(bookmarkIds).catch((error) => {
+      console.warn('[Curator] 书签辅助存储联删失败', error)
     })
   ])
 })
 
 chrome.bookmarks.onRemoved.addListener((bookmarkId, removeInfo) => {
   invalidateAutoAnalyzeTreeContext()
+  invalidateOmniboxCandidateCache()
+  invalidateBookmarkedUrlIndex()
+  const normalizedRemovedId = String(bookmarkId)
+  deletedAutoRoutedBookmarkIds.add(normalizedRemovedId)
+  autoRoutedBookmarkExpiresAt.delete(normalizedRemovedId)
+  void persistAutoRoutedBookmarksToSession()
   if (isBookmarkMutationSuppressed()) {
     return
   }
-  void enqueueBookmarkRemoval(collectRemovedBookmarkIds(bookmarkId, removeInfo?.node))
+  void isBookmarkMutationSuppressedAsync().then((suppressed) => {
+    if (suppressed) {
+      return
+    }
+    void refreshActiveTabBookmarkBadge().catch(() => {})
+    void enqueueBookmarkRemoval(collectRemovedBookmarkIds(bookmarkId, removeInfo?.node))
+  })
 })
 
 chrome.bookmarks.onChanged.addListener(() => {
   invalidateAutoAnalyzeTreeContext()
+  invalidateOmniboxCandidateCache()
+  invalidateBookmarkedUrlIndex()
+  if (isBookmarkMutationSuppressed()) {
+    return
+  }
+  void isBookmarkMutationSuppressedAsync().then((suppressed) => {
+    if (suppressed) {
+      return
+    }
+    void refreshActiveTabBookmarkBadge().catch(() => {})
+  })
 })
 
 chrome.bookmarks.onMoved.addListener(() => {
   invalidateAutoAnalyzeTreeContext()
+  invalidateOmniboxCandidateCache()
 })
 
 chrome.bookmarks.onImportBegan?.addListener(() => {
@@ -1254,14 +2148,347 @@ chrome.bookmarks.onImportBegan?.addListener(() => {
 
 chrome.bookmarks.onImportEnded?.addListener(() => {
   bookmarkMutationSuppressionDepth = Math.max(0, bookmarkMutationSuppressionDepth - 1)
-  if (bookmarkMutationSuppressionDepth === 0) {
+  if (!isBookmarkMutationSuppressed()) {
     invalidateAutoAnalyzeTreeContext()
+    invalidateOmniboxCandidateCache()
+    invalidateBookmarkedUrlIndex()
+    void isBookmarkMutationSuppressedAsync().then((suppressed) => {
+      if (suppressed) {
+        return
+      }
+      void refreshActiveTabBookmarkBadge().catch(() => {})
+    })
+  }
+})
+
+interface TabBookmarkBadgeRefreshEntry {
+  urlKey: string
+  at: number
+}
+
+const TAB_BOOKMARK_BADGE_DEDUPE_WINDOW_MS = 1000
+const tabBookmarkBadgeGenerationByTabId = new Map<number, number>()
+const tabBookmarkBadgeRefreshByTabId = new Map<number, TabBookmarkBadgeRefreshEntry>()
+const bookmarkedUrlIndex = createBookmarkedUrlIndex(getBookmarkTree)
+let cachedBookmarkBadgeEnabled: boolean | null = null
+let bookmarkBadgeEnabledPromise: Promise<boolean> | null = null
+let bookmarkBadgeEnabledVersion = 0
+
+function invalidateBookmarkedUrlIndex(): void {
+  bookmarkedUrlIndex.invalidate()
+  tabBookmarkBadgeRefreshByTabId.clear()
+}
+
+function buildTabBadgeDedupeUrlKey(url: string | undefined): string {
+  const trimmedUrl = String(url ?? '').trim()
+  if (!trimmedUrl) {
+    return ''
+  }
+  return normalizeUrlForBookmarkMatch(trimmedUrl) || '__non_http__'
+}
+
+function isAvailabilityProbeTab(tabId: number): boolean {
+  if (pendingChecks.has(tabId)) {
+    return true
+  }
+  for (const reservation of pendingCheckReservations.values()) {
+    if (reservation.tabId === tabId) {
+      return true
+    }
+  }
+  return false
+}
+
+function getTabByIdForBadge(tabId: number): Promise<chrome.tabs.Tab | null> {
+  if (!chrome.tabs?.get) {
+    return Promise.resolve(null)
+  }
+  return new Promise((resolve) => {
+    chrome.tabs.get(tabId, (tab) => {
+      if (chrome.runtime?.lastError || !tab) {
+        resolve(null)
+        return
+      }
+      resolve(tab)
+    })
+  })
+}
+
+function getMainFrameUrlForBadge(tabId: number): Promise<string | undefined> {
+  const webNavigationApi = chrome.webNavigation as (typeof chrome.webNavigation & {
+    getFrame?: (
+      details: { tabId: number; frameId: number },
+      callback: (details: { url?: string } | null) => void
+    ) => void
+  }) | undefined
+  if (!webNavigationApi || typeof webNavigationApi.getFrame !== 'function') {
+    return Promise.resolve(undefined)
+  }
+  return new Promise((resolve) => {
+    try {
+      webNavigationApi.getFrame!({ tabId, frameId: 0 }, (frame) => {
+        if (chrome.runtime?.lastError || !frame || typeof frame.url !== 'string') {
+          resolve(undefined)
+          return
+        }
+        resolve(frame.url)
+      })
+    } catch {
+      resolve(undefined)
+    }
+  })
+}
+
+async function resolveTabUrlForBadge(
+  tabId: number,
+  knownUrl?: string
+): Promise<string | undefined> {
+  if (typeof knownUrl === 'string' && knownUrl.trim()) {
+    return knownUrl
+  }
+  const tab = await getTabByIdForBadge(tabId)
+  if (typeof tab?.url === 'string' && tab.url.trim()) {
+    return tab.url
+  }
+  return getMainFrameUrlForBadge(tabId)
+}
+
+async function hasActiveGlobalActionBadge(): Promise<boolean> {
+  if (Date.now() < commandBadgeUntil) {
+    return true
+  }
+  if (lastAppliedBadgeText !== null) {
+    return lastAppliedBadgeText.length > 0
+  }
+  try {
+    const stored = await getLocalStorage([SYNC_ACCOUNTS_STORAGE_KEY, STORAGE_KEYS.autoAnalyzeStatus])
+    const sync = getSyncToolbarState(stored[SYNC_ACCOUNTS_STORAGE_KEY])
+    const status = normalizeAutoAnalyzeStatus(stored[STORAGE_KEYS.autoAnalyzeStatus])
+    const auto = status?.badgeVisible && status.expiresAt > Date.now()
+      ? getAutoAnalyzeStatusBadge(status.status)
+      : null
+    return Boolean(auto?.text ?? sync.text)
+  } catch {
+    return false
+  }
+}
+
+function setTabScopedBadgeText(details: TabBookmarkBadgeTextDetails): Promise<void> {
+  return new Promise((resolve, reject) => {
+    if (!chrome.action?.setBadgeText) {
+      resolve()
+      return
+    }
+    chrome.action.setBadgeText(details as chrome.action.BadgeTextDetails, () => {
+      const error = chrome.runtime?.lastError
+      if (error) {
+        reject(new Error(error.message))
+        return
+      }
+      resolve()
+    })
+  })
+}
+
+async function isTabBookmarkBadgeEnabled(): Promise<boolean> {
+  if (cachedBookmarkBadgeEnabled !== null) {
+    return cachedBookmarkBadgeEnabled
+  }
+  if (bookmarkBadgeEnabledPromise) {
+    return bookmarkBadgeEnabledPromise
+  }
+  const requestVersion = bookmarkBadgeEnabledVersion
+  const pendingRead = getLocalStorage([BOOKMARK_BADGE_ENABLED_STORAGE_KEY])
+    .then((stored) => {
+      const resolved = resolveBookmarkBadgeEnabled(stored[BOOKMARK_BADGE_ENABLED_STORAGE_KEY])
+      if (requestVersion === bookmarkBadgeEnabledVersion) {
+        cachedBookmarkBadgeEnabled = resolved
+      }
+      return resolved
+    })
+    .catch(() => true)
+    .finally(() => {
+      if (bookmarkBadgeEnabledPromise === pendingRead) {
+        bookmarkBadgeEnabledPromise = null
+      }
+    })
+  bookmarkBadgeEnabledPromise = pendingRead
+  return pendingRead
+}
+
+async function refreshTabBookmarkBadge(
+  tabId: number,
+  url: string | undefined,
+  options: { force?: boolean; activeVerified?: boolean; updateCompleteOnly?: boolean } = {}
+): Promise<void> {
+  if (!chrome.action?.setBadgeText || !chrome.bookmarks?.getTree) {
+    return
+  }
+  if (isAvailabilityProbeTab(tabId)) {
+    return
+  }
+
+  const initialUrlKey = buildTabBadgeDedupeUrlKey(url)
+  if (!options.force && initialUrlKey) {
+    const previousRefresh = tabBookmarkBadgeRefreshByTabId.get(tabId)
+    if (previousRefresh && previousRefresh.urlKey === initialUrlKey) {
+      if (options.updateCompleteOnly) {
+        return
+      }
+      if (Date.now() - previousRefresh.at < TAB_BOOKMARK_BADGE_DEDUPE_WINDOW_MS) {
+        return
+      }
+    }
+  }
+
+  let effectiveUrl = typeof url === 'string' && url.trim() ? url : undefined
+  if (!options.activeVerified) {
+    const currentTab = await getTabByIdForBadge(tabId)
+    if (!currentTab || !currentTab.active || isAvailabilityProbeTab(tabId)) {
+      return
+    }
+    if (!effectiveUrl && typeof currentTab.url === 'string' && currentTab.url.trim()) {
+      effectiveUrl = currentTab.url
+    }
+  }
+
+  if (lastAppliedBadgeColor === null) {
+    await refreshRestingActionBadge({ skipTabBadgeRefresh: true }).catch(() => {})
+  }
+  const generation = (tabBookmarkBadgeGenerationByTabId.get(tabId) ?? 0) + 1
+  tabBookmarkBadgeGenerationByTabId.set(tabId, generation)
+  effectiveUrl = effectiveUrl ?? (await resolveTabUrlForBadge(tabId, url))
+  if (tabBookmarkBadgeGenerationByTabId.get(tabId) !== generation) {
+    return
+  }
+
+  const resolvedUrlKey = buildTabBadgeDedupeUrlKey(effectiveUrl)
+  if (!options.force && resolvedUrlKey) {
+    const previousRefresh = tabBookmarkBadgeRefreshByTabId.get(tabId)
+    if (previousRefresh && previousRefresh.urlKey === resolvedUrlKey) {
+      if (options.updateCompleteOnly) {
+        return
+      }
+      if (Date.now() - previousRefresh.at < TAB_BOOKMARK_BADGE_DEDUPE_WINDOW_MS) {
+        return
+      }
+    }
+  }
+  if (resolvedUrlKey) {
+    tabBookmarkBadgeRefreshByTabId.set(tabId, {
+      urlKey: resolvedUrlKey,
+      at: Date.now()
+    })
+  }
+
+  const expectedUrlKey = normalizeUrlForBookmarkMatch(effectiveUrl || '')
+  const lookupWasWarm = bookmarkedUrlIndex.isWarm()
+
+  await syncTabBookmarkBadge(tabId, effectiveUrl, {
+    isEnabled: isTabBookmarkBadgeEnabled,
+    hasActiveGlobalBadge: hasActiveGlobalActionBadge,
+    shouldApply: async () => {
+      if (tabBookmarkBadgeGenerationByTabId.get(tabId) !== generation || isAvailabilityProbeTab(tabId)) {
+        return false
+      }
+      if (lookupWasWarm) {
+        return true
+      }
+      const currentUrl = await resolveTabUrlForBadge(tabId)
+      if (tabBookmarkBadgeGenerationByTabId.get(tabId) !== generation) {
+        return false
+      }
+      if (normalizeUrlForBookmarkMatch(currentUrl || '') !== expectedUrlKey) {
+        return false
+      }
+      return true
+    },
+    hasBookmarkedUrl: (targetUrl) => bookmarkedUrlIndex.hasUrl(targetUrl),
+    setBadgeText: setTabScopedBadgeText
+  })
+}
+
+function refreshActiveTabBookmarkBadge(): Promise<void> {
+  if (!chrome.action?.setBadgeText || !chrome.tabs?.query) {
+    return Promise.resolve()
+  }
+  tabBookmarkBadgeRefreshByTabId.clear()
+  return new Promise((resolve) => {
+    chrome.tabs.query({ active: true }, (tabs) => {
+      if (chrome.runtime?.lastError || !Array.isArray(tabs) || tabs.length === 0) {
+        resolve()
+        return
+      }
+      const updates = tabs
+        .filter((tab): tab is chrome.tabs.Tab & { id: number } => typeof tab?.id === 'number')
+        .map((tab) =>
+          refreshTabBookmarkBadge(tab.id, tab.url, { force: true, activeVerified: true }).catch(
+            () => {}
+          )
+        )
+      void Promise.all(updates).finally(() => resolve())
+    })
+  })
+}
+
+chrome.tabs?.onActivated?.addListener((activeInfo) => {
+  if (!chrome.action?.setBadgeText || !chrome.tabs?.get || typeof activeInfo?.tabId !== 'number') {
+    return
+  }
+  chrome.tabs.get(activeInfo.tabId, (tab) => {
+    if (chrome.runtime?.lastError || !tab || typeof tab.id !== 'number') {
+      return
+    }
+    void refreshTabBookmarkBadge(tab.id, tab.url, { force: true, activeVerified: true }).catch(
+      () => {}
+    )
+  })
+})
+
+chrome.tabs?.onUpdated?.addListener((tabId, changeInfo, tab) => {
+  if (!chrome.action?.setBadgeText) {
+    return
+  }
+  if (isAvailabilityProbeTab(tabId)) {
+    return
+  }
+  if (tab && !tab.active) {
+    return
+  }
+  const hasUrlChange = typeof changeInfo?.url === 'string'
+  const isComplete = changeInfo?.status === 'complete'
+  if (!hasUrlChange && !isComplete) {
+    return
+  }
+  const effectiveUrl = hasUrlChange ? changeInfo.url : tab?.url
+  void refreshTabBookmarkBadge(tabId, effectiveUrl, {
+    activeVerified: Boolean(tab?.active),
+    updateCompleteOnly: !hasUrlChange && isComplete
+  }).catch(() => {})
+})
+
+chrome.storage?.onChanged?.addListener((changes, areaName) => {
+  if (areaName === 'local' && changes[BOOKMARK_BADGE_ENABLED_STORAGE_KEY]) {
+    bookmarkBadgeEnabledVersion += 1
+    cachedBookmarkBadgeEnabled = resolveBookmarkBadgeEnabled(
+      changes[BOOKMARK_BADGE_ENABLED_STORAGE_KEY].newValue
+    )
+    bookmarkBadgeEnabledPromise = null
+    void refreshActiveTabBookmarkBadge().catch(() => {})
   }
 })
 
 chrome.webNavigation.onCommitted.addListener((details) => {
   const state = getPendingState(details)
   if (!state) {
+    if (
+      details.frameId === 0 &&
+      typeof details.tabId === 'number' &&
+      details.tabId >= 0 &&
+      !isAvailabilityProbeTab(details.tabId)
+    ) {
+      void refreshTabBookmarkBadge(details.tabId, details.url).catch(() => {})
+    }
     return
   }
 
@@ -1279,6 +2506,17 @@ chrome.webNavigation.onCommitted.addListener((details) => {
 
   state.navigationStarted = true
   state.lastUrl = details.url
+})
+
+chrome.webNavigation.onHistoryStateUpdated?.addListener((details) => {
+  if (
+    details.frameId === 0 &&
+    typeof details.tabId === 'number' &&
+    details.tabId >= 0 &&
+    !isAvailabilityProbeTab(details.tabId)
+  ) {
+    void refreshTabBookmarkBadge(details.tabId, details.url).catch(() => {})
+  }
 })
 
 chrome.webNavigation.onCompleted.addListener((details) => {
@@ -1363,6 +2601,8 @@ chrome.webNavigation.onErrorOccurred.addListener((details) => {
 })
 
 chrome.tabs.onRemoved.addListener((tabId) => {
+  tabBookmarkBadgeGenerationByTabId.delete(tabId)
+  tabBookmarkBadgeRefreshByTabId.delete(tabId)
   for (const reservation of pendingCheckReservations.values()) {
     if (reservation.tabId === tabId) {
       reservation.cancelled = true
@@ -1389,10 +2629,16 @@ chrome.tabs.onRemoved.addListener((tabId) => {
 
 async function handleBookmarkCreatedForAutoAnalysis(
   bookmarkId: string,
-  node: chrome.bookmarks.BookmarkTreeNode
+  node: chrome.bookmarks.BookmarkTreeNode,
+  originalUrl?: string
 ): Promise<void> {
   const initialUrl = String(node.url || '').trim()
-  if (!initialUrl || autoClassifyInFlight.has(bookmarkId) || isAutoClassifyUrlSuppressed(initialUrl)) {
+  if (
+    !initialUrl ||
+    autoClassifyInFlight.has(bookmarkId) ||
+    isAutoClassifyUrlSuppressed(initialUrl) ||
+    Boolean(originalUrl && originalUrl !== initialUrl && isAutoClassifyUrlSuppressed(originalUrl))
+  ) {
     return
   }
 
@@ -1602,7 +2848,12 @@ async function runAutoAnalysisForBookmark(
     }
   }
 
-  const bookmark = await getBookmarkById(bookmarkId)
+  const initialPendingAutoRouting = inFlightAutoRoutingByBookmarkId.get(bookmarkId)
+  if (initialPendingAutoRouting) {
+    await initialPendingAutoRouting.catch(() => {})
+  }
+
+  let bookmark = await getBookmarkById(bookmarkId)
   const bookmarkUrlDecision = assessSensitiveExternalUrl(bookmark?.url)
   if (inboxItem && bookmark?.url && inboxItem.url !== bookmark.url) {
     await updateInboxItem(bookmarkId, { status: 'needs-review', lastError: '书签地址已变化，旧任务已停止；处理这条待整理后重新保存。' })
@@ -1829,14 +3080,24 @@ async function runAutoAnalysisForBookmark(
   latestBookmark = mutationReadyBookmark
 
   throwIfAutoAiSettingsChanged(requestSettingsGeneration)
-  const folderId = shouldAutoMoveRecommendation
+  const pendingAutoRouting = inFlightAutoRoutingByBookmarkId.get(bookmarkId)
+  if (pendingAutoRouting) {
+    await pendingAutoRouting.catch(() => {})
+    const postRoutingBookmark = await getBookmarkById(bookmarkId)
+    if (postRoutingBookmark?.url) {
+      bookmark = postRoutingBookmark
+    }
+  }
+  const blockedByRoutingRule = await isBookmarkAutoRoutedByRuleAsync(bookmarkId)
+  const shouldMoveToRecommendedFolder = shouldAutoMoveRecommendation && !blockedByRoutingRule
+  const folderId = shouldMoveToRecommendedFolder
     ? recommendation.kind === 'new'
       ? await ensureBookmarkFolderPath(recommendation.path)
       : recommendation.folderId
     : recommendation.kind === 'existing'
       ? recommendation.folderId
       : ''
-  if (shouldAutoMoveRecommendation && !folderId) {
+  if (shouldMoveToRecommendedFolder && !folderId) {
     throw new Error('AI 已返回推荐文件夹，但无法解析目标文件夹。')
   }
 
@@ -1868,7 +3129,7 @@ async function runAutoAnalysisForBookmark(
   latestBookmark = mutationReadyBookmark
 
   const originalParentId = String(latestBookmark.parentId || bookmark.parentId || '')
-  const moved = shouldAutoMoveRecommendation && originalParentId !== folderId
+  const moved = shouldMoveToRecommendedFolder && originalParentId !== folderId
   let currentBookmark = latestBookmark
   if (moved) {
     throwIfAutoAiSettingsChanged(requestSettingsGeneration)
@@ -3487,10 +4748,11 @@ function clearActionBadge(): Promise<void> {
   return refreshRestingActionBadge()
 }
 
-function refreshRestingActionBadge(): Promise<void> {
+function refreshRestingActionBadge(options: { skipTabBadgeRefresh?: boolean } = {}): Promise<void> {
   if (pendingRestingBadgeRefresh) {
     return pendingRestingBadgeRefresh
   }
+  const shouldRefreshTabBadges = options.skipTabBadgeRefresh !== true
   const run = badgeRefresh.catch(() => {}).then(async () => {
     if (pendingRestingBadgeRefresh === run) {
       pendingRestingBadgeRefresh = null
@@ -3501,19 +4763,30 @@ function refreshRestingActionBadge(): Promise<void> {
     const sync = getSyncToolbarState(stored[SYNC_ACCOUNTS_STORAGE_KEY])
     const status = normalizeAutoAnalyzeStatus(stored[STORAGE_KEYS.autoAnalyzeStatus])
     const auto = status?.badgeVisible && status.expiresAt > Date.now() ? getAutoAnalyzeStatusBadge(status.status) : null
-    await setActionBadgeText(auto?.text ?? sync.text)
-    await setActionBadgeBackgroundColor(auto?.color ?? badgeToken(sync.tone))
+    const restingText = auto?.text ?? sync.text
+    const hasGlobalBadge = Boolean(restingText)
+    await setActionBadgeText(restingText)
+    await setActionBadgeBackgroundColor(
+      hasGlobalBadge
+        ? (auto?.color ?? badgeToken(sync.tone))
+        : badgeToken('surface-3')
+    )
     if (lastAppliedBadgeTitle !== sync.title) {
       await chrome.action.setTitle({ title: sync.title })
       lastAppliedBadgeTitle = sync.title
     }
-    const badgeTextColor = badgeToken('accent-contrast')
-    if (chrome.action.setBadgeTextColor && lastAppliedBadgeTextColor !== badgeTextColor) {
-      await chrome.action.setBadgeTextColor({ color: badgeTextColor })
-      lastAppliedBadgeTextColor = badgeTextColor
+    await setActionBadgeTextColor(
+      hasGlobalBadge
+        ? badgeToken('accent-contrast')
+        : badgeToken('text-primary')
+    )
+    if (shouldRefreshTabBadges) {
+      void refreshActiveTabBookmarkBadge().catch(() => {})
     }
   })
-  pendingRestingBadgeRefresh = run
+  if (shouldRefreshTabBadges) {
+    pendingRestingBadgeRefresh = run
+  }
   badgeRefresh = run
   return badgeRefresh
 }
@@ -3563,6 +4836,18 @@ function setActionBadgeBackgroundColor(color: string): Promise<void> {
       resolve()
     })
   })
+}
+
+async function setActionBadgeTextColor(color: string): Promise<void> {
+  if (!chrome.action?.setBadgeTextColor || lastAppliedBadgeTextColor === color) {
+    return
+  }
+  try {
+    await chrome.action.setBadgeTextColor({ color })
+    lastAppliedBadgeTextColor = color
+  } catch {
+    return
+  }
 }
 
 async function fetchAutoTextWithTimeout(

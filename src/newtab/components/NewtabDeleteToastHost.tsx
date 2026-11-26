@@ -1,13 +1,107 @@
 import { Button } from '../../ui/base/Button'
-import { ToastList } from '../../ui/base/Toast'
+import { ToastList, type ToastItem } from '../../ui/base/Toast'
 import {
+  dismissNewtabNoticeToast,
+  dispatchNewtabDeleteToastDismiss,
   dispatchNewtabDeleteToastOpenRecycle,
   dispatchNewtabDeleteToastUndo,
-  useNewtabDeleteToastView
+  useNewtabDeleteToastView,
+  useNewtabNoticeToastView
 } from '../newtab-delete-toast-store'
 
 export function NewtabDeleteToastHost() {
   const toast = useNewtabDeleteToastView()
+  const notice = useNewtabNoticeToastView()
+  const showUndoAction = toast ? toast.showUndoAction !== false : false
+  const showRecycleAction = toast ? toast.showRecycleAction !== false : false
+  const hasActions = showUndoAction || showRecycleAction
+  const items: ToastItem[] = []
+
+  if (notice) {
+    items.push({
+      actions: (
+        <div className="newtab-delete-toast-actions">
+          {notice.actionLabel && notice.onAction ? (
+            <Button
+              type="button"
+              className="newtab-delete-toast-action"
+              onClick={() => {
+                const action = notice.onAction
+                dismissNewtabNoticeToast()
+                action?.()
+              }}
+              unstyled
+            >
+              {notice.actionLabel}
+            </Button>
+          ) : null}
+          <Button
+            type="button"
+            className="newtab-delete-toast-action"
+            aria-label={`关闭通知：${notice.title}`}
+            data-dismiss-toast="newtab-notice-toast"
+            onClick={dismissNewtabNoticeToast}
+            unstyled
+          >
+            关闭
+          </Button>
+        </div>
+      ),
+      description: notice.detail,
+      id: 'newtab-notice-toast',
+      title: notice.title,
+      type: notice.tone === 'error' ? 'error' : 'success'
+    })
+  }
+
+  if (toast) {
+    items.push({
+      actions: (
+        <div className="newtab-delete-toast-actions">
+          {showUndoAction ? (
+            <Button
+              type="button"
+              className="newtab-delete-toast-action"
+              disabled={toast.busy}
+              aria-label={toast.undoAriaLabel || `撤销删除：${toast.bookmarkLabel}`}
+              onClick={dispatchNewtabDeleteToastUndo}
+              unstyled
+            >
+              {toast.busy ? '恢复中' : '撤销'}
+            </Button>
+          ) : null}
+          {showRecycleAction ? (
+            <Button
+              type="button"
+              className="newtab-delete-toast-action"
+              aria-label={`打开回收站查看：${toast.bookmarkLabel}`}
+              onClick={dispatchNewtabDeleteToastOpenRecycle}
+              unstyled
+            >
+              回收站
+            </Button>
+          ) : null}
+          {!hasActions ? (
+            <Button
+              type="button"
+              className="newtab-delete-toast-action"
+              disabled={toast.busy}
+              aria-label={`关闭通知：${toast.title || '已删除书签'}`}
+              data-dismiss-toast="newtab-delete-toast"
+              onClick={dispatchNewtabDeleteToastDismiss}
+              unstyled
+            >
+              关闭
+            </Button>
+          ) : null}
+        </div>
+      ),
+      description: toast.detail,
+      id: 'newtab-delete-toast',
+      title: toast.title || '已删除书签',
+      type: toast.tone === 'error' ? 'error' : 'success'
+    })
+  }
 
   return (
     <section
@@ -17,37 +111,11 @@ export function NewtabDeleteToastHost() {
       aria-atomic="true"
     >
       <ToastList
+        className="flex flex-col items-end gap-2"
         contentClassName="newtab-delete-toast-copy"
         descriptionClassName="newtab-delete-toast-description"
-        items={toast ? [{
-          actions: (
-            <div className="newtab-delete-toast-actions">
-              <Button
-                type="button"
-                disabled={toast.busy}
-                aria-label={toast.undoAriaLabel || `撤销删除：${toast.bookmarkLabel}`}
-                onClick={dispatchNewtabDeleteToastUndo}
-                unstyled
-              >
-                {toast.busy ? '恢复中' : '撤销'}
-              </Button>
-              {toast.showRecycleAction !== false ? (
-                <Button
-                  type="button"
-                  aria-label={`打开回收站查看：${toast.bookmarkLabel}`}
-                  onClick={dispatchNewtabDeleteToastOpenRecycle}
-                  unstyled
-                >
-                  回收站
-                </Button>
-              ) : null}
-            </div>
-          ),
-          description: toast.detail,
-          id: 'newtab-delete-toast',
-          title: toast.title || '已删除书签',
-          type: toast.tone === 'error' ? 'error' : 'success'
-        }] : []}
+        items={items}
+        limit={2}
         rootClassName="t-toast newtab-delete-toast-panel"
         titleClassName="newtab-delete-toast-title"
         timeout={0}

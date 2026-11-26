@@ -390,12 +390,14 @@ function areBookmarkTagRecordsEquivalent(
     left.updatedAt === right.updatedAt &&
     left.generatedAt === right.generatedAt &&
     left.manualUpdatedAt === right.manualUpdatedAt &&
+    left.notesUpdatedAt === right.notesUpdatedAt &&
     left.url === right.url &&
     left.normalizedUrl === right.normalizedUrl &&
     left.duplicateKey === right.duplicateKey &&
     left.title === right.title &&
     left.path === right.path &&
     left.summary === right.summary &&
+    left.notes === right.notes &&
     left.contentType === right.contentType &&
     left.source === right.source &&
     left.model === right.model &&

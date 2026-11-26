@@ -201,6 +201,37 @@ for (const query of ['react 教程', 'site:github.com react 教程', 'guide reac
   for (const limit of [1, 6, 20, 35]) assert.deepEqual(rows(engine.searchBookmarksTopK(plan.query, corpus, limit)), rows(engine.exhaustiveSearch(plan.query, corpus, limit)), query)
 }
 
+// Compound Chinese concepts must still split when combined with OR terms.
+{
+  const orConceptPlan = engine.buildLocalNaturalSearchPlan('表格教程 react OR vue', now)
+  const planGroups = orConceptPlan.query.termGroups || []
+  assert.deepEqual(
+    planGroups.map((group) => group.term),
+    ['表格', '教程', 'react'],
+    'OR queries must split compound concept terms instead of skipping splitConcepts'
+  )
+  assert.ok(planGroups[0].alternatives.includes('table'))
+  assert.ok(planGroups[1].alternatives.includes('guide'))
+  assert.ok(planGroups[2].alternatives.includes('react') && planGroups[2].alternatives.includes('vue'))
+
+  const orBranchPlan = engine.buildLocalNaturalSearchPlan('表格教程 OR 论文', now)
+  const branchGroups = orBranchPlan.query.termGroups || []
+  assert.equal(branchGroups.length, 1)
+  assert.ok(branchGroups[0].alternatives.includes('table'))
+  assert.ok(branchGroups[0].alternatives.includes('tutorial'))
+  assert.ok(branchGroups[0].alternatives.includes('paper'))
+
+  const orCorpus = [
+    engine.indexBookmarkForSearch(record('vue-grid', 'Vue Data Grid Guide', 'https://example.invalid/vue-grid', { dateAdded: now })),
+    engine.indexBookmarkForSearch(record('angular-grid', 'Angular Data Grid Guide', 'https://example.invalid/ng-grid', { dateAdded: now }))
+  ]
+  assert.deepEqual(
+    ids(engine.searchNaturalBookmarks(orConceptPlan, orCorpus, 10)),
+    ['vue-grid'],
+    'split concept groups and OR branch must match Vue Data Grid Guide'
+  )
+}
+
 // Vary all fields and posting-list orders rather than only checking one happy
 // path per operator. The reference deliberately skips candidate pruning.
 let seed = 0x172962

@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react'
+import { lazy, Suspense, useEffect, useRef, useState } from 'react'
 import { AiProviderCard } from '../../ui/ai/AiProviderCard'
 import { Button } from '../../ui/base/Button'
 import { StatusButton } from '../../ui/actions/StatusButton'
@@ -7,11 +7,16 @@ import { Input } from '../../ui/base/Input'
 import { Popover } from '../../ui/base/Popover'
 import { Icon } from '../../ui/icons/Icon'
 import { handleBackupAction } from '../options-controller'
+import {
+  readOptionsSectionKey,
+  subscribeToOptionsSectionChanges
+} from '../options-section-store.js'
 import { useBackupControlsState } from './backup-controls-store.js'
 import type { BackupActionDetail, BackupControlsState } from './backup-controls-types.js'
 import {
   AI_SETTINGS_CARD_CLASS,
   AI_SETTINGS_HEADER_CLASS,
+  AI_SETTINGS_HEADER_BORDERLESS_CLASS,
   AI_SETTINGS_SUBTITLE_CLASS,
   AI_SETTINGS_TITLE_CLASS
 } from './ai-settings-card-classes.js'
@@ -22,15 +27,74 @@ import { BackupRestoreDialog } from './BackupRestoreDialog.js'
 import { StorageManagement } from './StorageManagement.js'
 import { SyncCard } from './SyncCard.js'
 
+const LazyStartpageExportCard = lazy(() =>
+  import('./StartpageExportCard.js').then((module) => ({ default: module.StartpageExportCard }))
+)
+const LazyBulkLinkImportCard = lazy(() =>
+  import('./BulkLinkImportCard.js').then((module) => ({ default: module.BulkLinkImportCard }))
+)
+const LazyTabSessionsCard = lazy(() =>
+  import('./TabSessionsCard.js').then((module) => ({ default: module.TabSessionsCard }))
+)
+
+function DeferredBackupToolFallback({ title }: { title: string }) {
+  return (
+    <section className={AI_SETTINGS_CARD_CLASS} aria-busy="true" aria-label={title}>
+      <div className={AI_SETTINGS_HEADER_BORDERLESS_CLASS}>
+        <div className={BACKUP_CARD_COPY_CLASS}>
+          <h2 className={AI_SETTINGS_TITLE_CLASS}>{title}</h2>
+          <p className={AI_SETTINGS_SUBTITLE_CLASS}>正在载入工具…</p>
+        </div>
+      </div>
+    </section>
+  )
+}
+
 const BACKUP_SCOPE = '书签、标签、规则和设置'
 const BACKUP_LABELS = { idle: '备份到文件', pending: '正在备份', success: '已备份', error: '重试备份' }
 
-export function BackupControls() {
+export interface BackupControlsProps {
+  active?: boolean
+}
+
+export function BackupControls({ active }: BackupControlsProps = {}) {
   const state = useBackupControlsState()
+  const [sectionActive, setSectionActive] = useState<boolean>(
+    () => readOptionsSectionKey() === 'backup'
+  )
+
+  useEffect(() => {
+    if (active !== undefined) {
+      return
+    }
+    const syncSection = () => {
+      setSectionActive(readOptionsSectionKey() === 'backup')
+    }
+    const unsubscribe = subscribeToOptionsSectionChanges(syncSection)
+    window.addEventListener('popstate', syncSection)
+    window.addEventListener('hashchange', syncSection)
+    return () => {
+      unsubscribe()
+      window.removeEventListener('popstate', syncSection)
+      window.removeEventListener('hashchange', syncSection)
+    }
+  }, [active])
+
+  const isActive = active ?? sectionActive
+
   return (
     <>
       <SyncCard />
       <BackupCard state={state} />
+      <Suspense fallback={<DeferredBackupToolFallback title="离线导航页 HTML 导出" />}>
+        <LazyStartpageExportCard active={isActive} />
+      </Suspense>
+      <Suspense fallback={<DeferredBackupToolFallback title="粘贴文本批量提取导入链接" />}>
+        <LazyBulkLinkImportCard active={isActive} />
+      </Suspense>
+      <Suspense fallback={<DeferredBackupToolFallback title="标签页会话快照" />}>
+        <LazyTabSessionsCard active={isActive} />
+      </Suspense>
       <StorageManagement />
     </>
   )
@@ -39,6 +103,7 @@ export function BackupControls() {
 function BackupCard({ state }: { state: BackupControlsState }) {
   const tagImportInput = useRef<HTMLInputElement | null>(null)
   const backupImportInput = useRef<HTMLInputElement | null>(null)
+  const externalImportInput = useRef<HTMLInputElement | null>(null)
   const [activity, setActivity] = useState<BackupActionDetail['action']>('export-backup')
   const { backup, tagData } = state
   const busy = backup.busy || tagData.busy
@@ -47,8 +112,12 @@ function BackupCard({ state }: { state: BackupControlsState }) {
     handleBackupAction(detail)
   }
   const tagAction = ['export-tags', 'import-tags', 'clear-tags'].includes(activity)
-  const exporting = activity === 'export-backup' || activity === 'export-html'
-  const feedback = activity === 'export-html' ? backup.htmlExportFeedback : backup.exportFeedback
+  const exporting = activity === 'export-backup' || activity === 'export-html' || activity === 'export-markdown'
+  const feedback = activity === 'export-html'
+    ? backup.htmlExportFeedback
+    : activity === 'export-markdown'
+      ? (backup.markdownExportFeedback || backup.exportFeedback)
+      : backup.exportFeedback
   const message = tagAction ? tagData.status : exporting ? backup.exportStatus : backup.status
   const tone = tagAction ? tagData.statusTone || (tagData.exportFeedback.status === 'error' ? 'error' : 'neutral')
     : exporting ? feedback.status === 'error' ? 'error' : 'neutral' : backup.statusTone || 'neutral'
@@ -93,6 +162,9 @@ function BackupCard({ state }: { state: BackupControlsState }) {
             <span id="settings-tag-data">
               <OptionActionsMenu label="其他备份操作" iconOnly disabled={busy} actions={[
                 { id: 'html', label: '导出 HTML 书签', icon: 'Globe', onSelect: () => dispatch({ action: 'export-html' }) },
+                { id: 'markdown', label: '导出 Markdown 书签', icon: 'FileText', onSelect: () => dispatch({ action: 'export-markdown' }) },
+                { id: 'external', label: '导入 HTML / CSV / Markdown', icon: 'Upload', separatorBefore: true,
+                  onSelect: () => externalImportInput.current?.click() },
                 { id: 'tags-export', label: '导出标签数据', icon: 'Tag', disabled: !tagData.hasRecords, separatorBefore: true,
                   onSelect: () => dispatch({ action: 'export-tags' }) },
                 { id: 'tags-import', label: '导入标签数据', icon: 'Upload', onSelect: () => tagImportInput.current?.click() },
@@ -103,6 +175,12 @@ function BackupCard({ state }: { state: BackupControlsState }) {
             <Input ref={backupImportInput} aria-label="导入完整备份文件" type="file" accept="application/json,.json" hidden
               onChange={event => {
                 dispatch({ action: 'import-backup', file: event.currentTarget.files?.[0] })
+                event.currentTarget.value = ''
+              }} />
+            <Input ref={externalImportInput} aria-label="导入外部书签文件" type="file"
+              accept=".html,.htm,.csv,.md,.markdown,text/html,text/csv,text/markdown" hidden
+              onChange={event => {
+                dispatch({ action: 'import-external', file: event.currentTarget.files?.[0] })
                 event.currentTarget.value = ''
               }} />
             <Input ref={tagImportInput} aria-label="导入书签标签数据文件" type="file" accept="application/json,.json" hidden

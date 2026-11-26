@@ -236,6 +236,7 @@ for (const pitch of [34, 60, 68]) {
 }
 
 const content = readFileSync('src/popup/components/PopupContent.tsx', 'utf8')
+const folderPane = readFileSync('src/popup/components/PopupFolderPane.tsx', 'utf8')
 const host = readFileSync('src/popup/components/PopupContentHost.tsx', 'utf8')
 const controller = readFileSync('src/popup/popup-controller.ts', 'utf8')
 const virtualHook = content.slice(content.indexOf('function useFixedRowWindow'), content.indexOf('function PopupContentSkeleton'))
@@ -262,7 +263,7 @@ assert.ok(host.includes('if (!shouldRevealActiveResultRef.current) remeasureIndi
   'A virtual window must not hide the cursor before the same commit reveals its target')
 assert.ok(!content.includes('bookmark-slot:') && !content.includes('folder-slot:'),
   'Rows retain bookmark identity for focus, open menus and drag capture')
-assert.ok(content.includes('currentIndex >= 0 && collapsed) setCollapsed(false)'),
+assert.ok(/currentIndex >= 0 && collapsed(?:\s*&&[^)]+)?\)\s*\{?\s*setCollapsed\(false\)/.test(folderPane),
   'An already-open folder tree must not enqueue redundant state updates on each repeat')
 const handoff = host.slice(host.indexOf('return subscribePopupContentChange'), host.indexOf('navigationStore.publish('))
 assert.ok(handoff.indexOf('follow.cancel()') < handoff.indexOf('pendingScrollTopRef.current ='),

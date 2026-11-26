@@ -1,0 +1,649 @@
+import assert from 'node:assert/strict'
+import { readFile } from 'node:fs/promises'
+import path from 'node:path'
+import test from 'node:test'
+import {
+  BOOKMARK_TAG_TAGS_LIMIT,
+  normalizeBookmarkTags
+} from '../../shared/bookmark-tags.js'
+import {
+  createBookmarkRoutingRule,
+  planBookmarkRoutingMatches
+} from '../../shared/domain-rules.js'
+import type { BookmarkRecord, FolderRecord } from '../../shared/types.js'
+import {
+  navigateToOptionsSectionHash,
+  normalizeOptionsSectionKey,
+  subscribeToOptionsSectionChanges
+} from '../options-section-store.js'
+import { resolveSettingsSearchTarget, searchSettings } from '../settings-search.js'
+import {
+  STALE_BOOKMARKS_LIMIT,
+  buildBookmarkInsights,
+  collectPendingInboxBookmarkIds,
+  ensureRoutingFolderPath,
+  filterRoutingMatchesForTagCap,
+  loadPowerToolboxBookmarksOnlySnapshot,
+  parseRuleTagsInput,
+  reconcileUrlCleanerSelection,
+  reorderRoutingRules,
+  resolveRulesForPlanning,
+  resolveRuleTargetFolder
+} from './power-toolbox.js'
+
+function makeFolder(overrides: Partial<FolderRecord> & { id: string; title: string; path: string }): FolderRecord {
+  return {
+    id: overrides.id,
+    title: overrides.title,
+    path: overrides.path,
+    normalizedTitle: overrides.title.toLowerCase(),
+    normalizedPath: overrides.path.toLowerCase(),
+    depth: overrides.depth ?? overrides.path.split(' / ').length,
+    folderCount: overrides.folderCount ?? 0,
+    bookmarkCount: overrides.bookmarkCount ?? 0
+  }
+}
+
+function makeBookmark(
+  overrides: Partial<BookmarkRecord> & { id: string; title: string; url: string; path: string }
+): BookmarkRecord {
+  return {
+    id: overrides.id,
+    title: overrides.title,
+    url: overrides.url,
+    displayUrl: overrides.url,
+    normalizedTitle: overrides.title.toLowerCase(),
+    normalizedUrl: overrides.url.toLowerCase(),
+    duplicateKey: overrides.url.toLowerCase(),
+    domain: overrides.domain ?? new URL(overrides.url).hostname.replace(/^www\./, ''),
+    path: overrides.path,
+    ancestorIds: overrides.ancestorIds ?? ['1'],
+    parentId: overrides.parentId ?? '1',
+    index: overrides.index ?? 0,
+    dateAdded: overrides.dateAdded ?? Date.now()
+  }
+}
+
+test('registers insights, url-cleaner, and rules sections for navigation and search', () => {
+  assert.equal(normalizeOptionsSectionKey('insights'), 'insights')
+  assert.equal(normalizeOptionsSectionKey('url-cleaner'), 'url-cleaner')
+  assert.equal(normalizeOptionsSectionKey('rules'), 'rules')
+
+  assert.ok(searchSettings('书签库洞察').some((item) => item.section === 'insights'))
+  assert.ok(searchSettings('utm 追踪参数').some((item) => item.section === 'url-cleaner'))
+  assert.ok(searchSettings('自动归类规则').some((item) => item.section === 'rules'))
+
+  assert.equal(resolveSettingsSearchTarget('insights', 'tags')?.targetId, 'insights-tab-tags')
+  assert.equal(resolveSettingsSearchTarget('insights', 'highlights')?.targetId, 'insights-tab-highlights')
+  assert.equal(resolveSettingsSearchTarget('url-cleaner', 'replace')?.targetId, 'url-cleaner-tab-replace')
+  assert.equal(resolveSettingsSearchTarget('url-cleaner', 'titles')?.targetId, 'url-cleaner-tab-titles')
+  assert.equal(resolveSettingsSearchTarget('url-cleaner', 'sort')?.targetId, 'url-cleaner-tab-sort')
+  assert.equal(resolveSettingsSearchTarget('url-cleaner', 'compare')?.targetId, 'url-cleaner-tab-compare')
+  assert.equal(resolveSettingsSearchTarget('url-cleaner', 'dormant')?.targetId, 'url-cleaner-tab-dormant')
+  assert.equal(resolveSettingsSearchTarget('url-cleaner', 'structure')?.targetId, 'url-cleaner-tab-structure')
+  assert.equal(resolveSettingsSearchTarget('rules', 'batch')?.targetId, 'rules-tab-batch')
+})
+
+test('navigateToOptionsSectionHash defaults revealTarget to true and allows suppressing target reveal for sub-tab switches', () => {
+  const previousWindow = globalThis.window
+  const pushedHashes: string[] = []
+  const receivedEvents: boolean[] = []
+  const fakeWindow = {
+    location: { hash: '#url-cleaner' },
+    history: {
+      pushState(_state: unknown, _title: string, url?: string | URL | null) {
+        const nextHash = String(url ?? '')
+        pushedHashes.push(nextHash)
+        fakeWindow.location.hash = nextHash
+      }
+    }
+  }
+  Object.defineProperty(globalThis, 'window', {
+    configurable: true,
+    writable: true,
+    value: fakeWindow
+  })
+  const unsubscribe = subscribeToOptionsSectionChanges((event) => {
+    receivedEvents.push(event.revealTarget)
+  })
+  try {
+    navigateToOptionsSectionHash('#url-cleaner:replace', { revealTarget: false })
+    navigateToOptionsSectionHash('#url-cleaner:replace')
+    navigateToOptionsSectionHash('#insights:tags', { revealTarget: false })
+    assert.deepEqual(pushedHashes, ['#url-cleaner:replace', '#insights:tags'])
+    assert.deepEqual(receivedEvents, [false, true, false])
+  } finally {
+    unsubscribe()
+    if (previousWindow === undefined) {
+      Reflect.deleteProperty(globalThis, 'window')
+    } else {
+      Object.defineProperty(globalThis, 'window', {
+        configurable: true,
+        writable: true,
+        value: previousWindow
+      })
+    }
+  }
+})
+
+test('resolves shorthand folder paths against bookmarks bar so routed items do not re-trigger moves', () => {
+  const folders: FolderRecord[] = [
+    makeFolder({ id: '1', title: '书签栏', path: '书签栏', depth: 1, folderCount: 1 }),
+    makeFolder({ id: '10', title: '开发', path: '书签栏 / 开发', depth: 2, folderCount: 1 }),
+    makeFolder({ id: '11', title: 'GitHub', path: '书签栏 / 开发 / GitHub', depth: 3 })
+  ]
+
+  const rule = createBookmarkRoutingRule({
+    enabled: true,
+    name: 'GitHub',
+    field: 'domain',
+    operator: 'equals',
+    pattern: 'github.com',
+    targetFolderPath: '开发/GitHub',
+    addTags: ['开源']
+  })
+
+  const resolved = resolveRulesForPlanning([rule], folders)
+  assert.equal(resolved[0].targetFolderPath, '书签栏 / 开发 / GitHub')
+
+  const alreadySorted = makeBookmark({
+    id: 'bm-1',
+    title: 'Curator',
+    url: 'https://github.com/org/curator',
+    path: '书签栏 / 开发 / GitHub',
+    parentId: '11',
+    ancestorIds: ['1', '10', '11']
+  })
+  const unsorted = makeBookmark({
+    id: 'bm-2',
+    title: 'Vite',
+    url: 'https://github.com/vitejs/vite',
+    path: '书签栏',
+    parentId: '1',
+    ancestorIds: ['1']
+  })
+
+  const matches = planBookmarkRoutingMatches(resolved, [alreadySorted, unsorted], {
+    'bm-1': ['开源']
+  })
+
+  assert.equal(matches.length, 1)
+  assert.equal(matches[0].bookmarkId, 'bm-2')
+  assert.equal(matches[0].needsMove, true)
+  assert.deepEqual(matches[0].addTags, ['开源'])
+})
+
+test('creates nested target folders once and caches across repeated calls', async () => {
+  const folders: FolderRecord[] = [
+    makeFolder({ id: '1', title: '书签栏', path: '书签栏', depth: 1 })
+  ]
+  const folderCache = new Map<string, string>()
+  const createdLog: Array<{ parentId: string; title: string }> = []
+  let nextId = 100
+
+  const fakeCreateFolder = async (details: { parentId: string; title: string }) => {
+    createdLog.push(details)
+    nextId += 1
+    return { id: String(nextId) }
+  }
+
+  const first = await ensureRoutingFolderPath('技术/前端', folders, folderCache, fakeCreateFolder)
+  assert.equal(first.createdCount, 2)
+  assert.equal(first.folderId, '102')
+  assert.deepEqual(createdLog, [
+    { parentId: '1', title: '技术' },
+    { parentId: '101', title: '前端' }
+  ])
+
+  const second = await ensureRoutingFolderPath('技术/前端', folders, folderCache, fakeCreateFolder)
+  assert.equal(second.createdCount, 0)
+  assert.equal(second.folderId, '102')
+  assert.equal(createdLog.length, 2)
+
+  const sibling = await ensureRoutingFolderPath('技术/后端', folders, folderCache, fakeCreateFolder)
+  assert.equal(sibling.createdCount, 1)
+  assert.equal(sibling.folderId, '103')
+  assert.deepEqual(createdLog[2], { parentId: '101', title: '后端' })
+
+  const resolution = resolveRuleTargetFolder('技术/后端', folders)
+  assert.equal(resolution.existingFolder?.id, '103')
+})
+
+test('collects pending inbox bookmark ids from both inbox state and inbox folder descendants', () => {
+  const folders: FolderRecord[] = [
+    makeFolder({ id: '1', title: '书签栏', path: '书签栏', depth: 1 }),
+    makeFolder({ id: '50', title: '待整理', path: '书签栏 / 待整理', depth: 2 })
+  ]
+  const bookmarks: BookmarkRecord[] = [
+    makeBookmark({ id: 'bm-1', title: 'Inbox Item', url: 'https://a.test', path: '书签栏', parentId: '1', ancestorIds: ['1'] }),
+    makeBookmark({ id: 'bm-2', title: 'In Inbox Folder', url: 'https://b.test', path: '书签栏 / 待整理', parentId: '50', ancestorIds: ['1', '50'] }),
+    makeBookmark({ id: 'bm-3', title: 'Already Moved', url: 'https://c.test', path: '书签栏', parentId: '1', ancestorIds: ['1'] })
+  ]
+
+  const pending = collectPendingInboxBookmarkIds(
+    bookmarks,
+    folders,
+    {
+      version: 1,
+      folderId: '50',
+      items: [
+        {
+          captureId: 'cap-1',
+          bookmarkId: 'bm-1',
+          url: 'https://a.test',
+          title: 'Inbox Item',
+          inboxFolderId: '50',
+          originalParentId: '1',
+          status: 'needs-review',
+          createdAt: 1,
+          updatedAt: 1
+        },
+        {
+          captureId: 'cap-3',
+          bookmarkId: 'bm-3',
+          url: 'https://c.test',
+          title: 'Already Moved',
+          inboxFolderId: '50',
+          originalParentId: '1',
+          status: 'moved',
+          createdAt: 1,
+          updatedAt: 1
+        }
+      ]
+    },
+    null
+  )
+
+  assert.equal(pending.has('bm-1'), true)
+  assert.equal(pending.has('bm-2'), true)
+  assert.equal(pending.has('bm-3'), false)
+})
+
+test('parses comma and semicolon delimited rule tags with deduplication', () => {
+  assert.deepEqual(
+    parseRuleTagsInput('前端, React，react； 文档、 开源 '),
+    ['前端', 'React', '文档', '开源']
+  )
+
+  const overloadedInput = Array.from(
+    { length: 15 },
+    (_unused, index) => `#tag-${index + 1}`
+  ).join('；')
+  const parsedOverloaded = parseRuleTagsInput(`#tag-1, tag-1; ${overloadedInput}`)
+  assert.equal(parsedOverloaded.length, BOOKMARK_TAG_TAGS_LIMIT)
+  assert.deepEqual(
+    parsedOverloaded,
+    normalizeBookmarkTags(
+      Array.from({ length: 15 }, (_unused, index) => `#tag-${index + 1}`)
+    )
+  )
+
+  assert.deepEqual(
+    parseRuleTagsInput('#React, ##TypeScript, react, 标签：工具'),
+    normalizeBookmarkTags(['#React', '##TypeScript', 'react', '标签：工具'])
+  )
+})
+
+test('buildBookmarkInsights computes stale bookmarks older than 180 days sorted oldest first and capped at 12', () => {
+  const dayMs = 24 * 60 * 60 * 1000
+  const referenceNow = Date.UTC(2026, 10, 24, 12, 0, 0)
+
+  const staleItems = Array.from({ length: 15 }, (_unused, index) => {
+    const ageDays = 185 + index * 10
+    return makeBookmark({
+      id: `stale-${index + 1}`,
+      title: `Old Site ${index + 1}`,
+      url: `https://old-${index + 1}.example.test/page`,
+      path: '书签栏 / 归档',
+      dateAdded: referenceNow - ageDays * dayMs
+    })
+  })
+
+  const boundaryBookmark = makeBookmark({
+    id: 'boundary-180',
+    title: 'Exactly 180 Days',
+    url: 'https://boundary.example.test',
+    path: '书签栏',
+    dateAdded: referenceNow - 180 * dayMs
+  })
+
+  const recentBookmark = makeBookmark({
+    id: 'recent-10',
+    title: 'Recent Page',
+    url: 'https://recent.example.test',
+    path: '书签栏 / 近期',
+    dateAdded: referenceNow - 10 * dayMs
+  })
+
+  const invalidDateBookmark = makeBookmark({
+    id: 'no-date',
+    title: 'Missing Date',
+    url: 'https://nodate.example.test',
+    path: '书签栏',
+    dateAdded: 0
+  })
+
+  const summary = buildBookmarkInsights(
+    [...staleItems, boundaryBookmark, recentBookmark, invalidDateBookmark],
+    referenceNow
+  )
+
+  assert.equal(summary.totalCount, 18)
+  assert.equal(summary.addedLast30Days, 1)
+  assert.equal(summary.staleCount, 15)
+  assert.equal(summary.staleBookmarks.length, STALE_BOOKMARKS_LIMIT)
+  assert.equal(summary.staleBookmarks[0]?.id, 'stale-15')
+  assert.equal(summary.staleBookmarks[0]?.ageDays, 325)
+  assert.equal(summary.staleBookmarks[0]?.domain, 'old-15.example.test')
+  assert.equal(summary.staleBookmarks[0]?.folderPath, '书签栏 / 归档')
+  assert.equal(summary.staleBookmarks[11]?.id, 'stale-4')
+  assert.equal(summary.staleBookmarks[11]?.ageDays, 215)
+  assert.equal(
+    summary.staleBookmarks.some((item) => item.id === 'boundary-180' || item.id === 'recent-10' || item.id === 'no-date'),
+    false
+  )
+})
+
+test('filterRoutingMatchesForTagCap excludes tag-only matches already at 12-tag cap and trims partial slots', () => {
+  const rule = createBookmarkRoutingRule({
+    id: 'rule-cap',
+    enabled: true,
+    name: '前端归类',
+    field: 'domain',
+    operator: 'contains',
+    pattern: 'example.test',
+    targetFolderPath: '书签栏 / 前端',
+    addTags: ['新增A', '新增B', '新增C']
+  })
+
+  const twelveTags = ['t1', 't2', 't3', 't4', 't5', 't6', 't7', 't8', 't9', 't10', 't11', 't12']
+  const tenTags = ['t1', 't2', 't3', 't4', 't5', 't6', 't7', 't8', 't9', 't10']
+
+  const planned = planBookmarkRoutingMatches(
+    [rule],
+    [
+      {
+        id: 'bm-full-same-folder',
+        title: 'Already Full In Folder',
+        url: 'https://a.example.test',
+        domain: 'a.example.test',
+        path: '书签栏 / 前端'
+      },
+      {
+        id: 'bm-full-needs-move',
+        title: 'Full Tags Needs Move',
+        url: 'https://b.example.test',
+        domain: 'b.example.test',
+        path: '书签栏 / 杂项'
+      },
+      {
+        id: 'bm-partial-slots',
+        title: 'Two Slots Left',
+        url: 'https://c.example.test',
+        domain: 'c.example.test',
+        path: '书签栏 / 前端'
+      }
+    ],
+    {
+      'bm-full-same-folder': twelveTags,
+      'bm-full-needs-move': twelveTags,
+      'bm-partial-slots': tenTags
+    }
+  )
+
+  const filtered = filterRoutingMatchesForTagCap(planned, {
+    'bm-full-same-folder': twelveTags,
+    'bm-full-needs-move': twelveTags,
+    'bm-partial-slots': tenTags
+  })
+
+  assert.deepEqual(
+    filtered.map((match) => match.bookmarkId),
+    ['bm-full-needs-move', 'bm-partial-slots']
+  )
+  assert.equal(filtered[0]?.needsMove, true)
+  assert.equal(filtered[0]?.needsTags, false)
+  assert.deepEqual(filtered[0]?.addTags, [])
+  assert.equal(filtered[1]?.needsMove, false)
+  assert.equal(filtered[1]?.needsTags, true)
+  assert.deepEqual(filtered[1]?.addTags, ['新增A', '新增B'])
+})
+
+test('reorderRoutingRules moves rules up and down without mutating original array', () => {
+  const first = createBookmarkRoutingRule({
+    id: 'r1',
+    enabled: true,
+    name: 'R1',
+    field: 'domain',
+    operator: 'contains',
+    pattern: 'a.com',
+    targetFolderPath: 'A',
+    addTags: []
+  })
+  const second = createBookmarkRoutingRule({
+    id: 'r2',
+    enabled: true,
+    name: 'R2',
+    field: 'domain',
+    operator: 'contains',
+    pattern: 'b.com',
+    targetFolderPath: 'B',
+    addTags: []
+  })
+  const third = createBookmarkRoutingRule({
+    id: 'r3',
+    enabled: true,
+    name: 'R3',
+    field: 'domain',
+    operator: 'contains',
+    pattern: 'c.com',
+    targetFolderPath: 'C',
+    addTags: []
+  })
+  const original = [first, second, third]
+
+  const movedUp = reorderRoutingRules(original, 'r2', 'up')
+  assert.deepEqual(movedUp.map((rule) => rule.id), ['r2', 'r1', 'r3'])
+  assert.deepEqual(original.map((rule) => rule.id), ['r1', 'r2', 'r3'])
+
+  const movedDown = reorderRoutingRules(original, 'r2', 'down')
+  assert.deepEqual(movedDown.map((rule) => rule.id), ['r1', 'r3', 'r2'])
+
+  assert.deepEqual(reorderRoutingRules(original, 'r1', 'up').map((rule) => rule.id), ['r1', 'r2', 'r3'])
+  assert.deepEqual(reorderRoutingRules(original, 'r3', 'down').map((rule) => rule.id), ['r1', 'r2', 'r3'])
+})
+
+test('reconcileUrlCleanerSelection auto-selects only on initial scan and preserves empty user selection afterwards', () => {
+  const initialSelection = reconcileUrlCleanerSelection(new Set(), ['b1', 'b2', 'b3'], false)
+  assert.deepEqual([...initialSelection], ['b1', 'b2', 'b3'])
+
+  const userClearedSelection = reconcileUrlCleanerSelection(new Set(), ['b1', 'b2', 'b3'], true)
+  assert.deepEqual([...userClearedSelection], [])
+
+  const partialRetained = reconcileUrlCleanerSelection(new Set(['b2', 'b3', 'removed']), ['b1', 'b3'], true)
+  assert.deepEqual([...partialRetained], ['b3'])
+
+  const initialExcludingBlocked = reconcileUrlCleanerSelection(
+    new Set(),
+    ['b1', 'b2', 'b3'],
+    false,
+    new Set(['b2'])
+  )
+  assert.deepEqual([...initialExcludingBlocked], ['b1', 'b3'])
+
+  const retainedExcludingBlocked = reconcileUrlCleanerSelection(
+    new Set(['b1', 'b2']),
+    ['b1', 'b2', 'b3'],
+    true,
+    new Set(['b2'])
+  )
+  assert.deepEqual([...retainedExcludingBlocked], ['b1'])
+})
+
+test('loadPowerToolboxBookmarksOnlySnapshot reads bookmark tree without loading tag storage', async () => {
+  const globalRecord = globalThis as { chrome?: unknown }
+  const previousChrome = globalRecord.chrome
+  let storageReadCount = 0
+
+  globalRecord.chrome = {
+    bookmarks: {
+      getTree: (callback?: (nodes: chrome.bookmarks.BookmarkTreeNode[]) => void) => {
+        const tree: chrome.bookmarks.BookmarkTreeNode[] = [
+          {
+            id: '0',
+            title: '',
+            syncing: false,
+            children: [
+              {
+                id: '1',
+                parentId: '0',
+                title: '书签栏',
+                syncing: false,
+                children: [
+                  {
+                    id: '10',
+                    parentId: '1',
+                    title: 'Example',
+                    url: 'https://example.test/?utm_source=test',
+                    syncing: false
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+        if (typeof callback === 'function') {
+          callback(tree)
+          return
+        }
+        return Promise.resolve(tree)
+      }
+    },
+    storage: {
+      local: {
+        get: () => {
+          storageReadCount += 1
+          throw new Error('storage.local.get should not be called by loadPowerToolboxBookmarksOnlySnapshot')
+        }
+      }
+    },
+    runtime: {}
+  }
+
+  try {
+    const snapshot = await loadPowerToolboxBookmarksOnlySnapshot()
+    assert.equal(storageReadCount, 0)
+    assert.equal(snapshot.extracted.bookmarks.length, 1)
+    assert.equal(snapshot.extracted.bookmarks[0]?.id, '10')
+    assert.equal(snapshot.extracted.bookmarks[0]?.url, 'https://example.test/?utm_source=test')
+    assert.ok(snapshot.loadedAt > 0)
+  } finally {
+    if (previousChrome === undefined) {
+      delete globalRecord.chrome
+    } else {
+      globalRecord.chrome = previousChrome
+    }
+  }
+})
+
+test('settings search resolves url-cleaner auto-clean toggle target', () => {
+  const target = resolveSettingsSearchTarget('url-cleaner', 'auto-clean')
+  assert.ok(target)
+  assert.equal(target?.targetId, 'url-cleaner-auto-clean-toggle')
+  assert.equal(target?.label, '收藏新书签时自动净化追踪参数')
+
+  const matches = searchSettings('自动净化 追踪参数')
+  assert.equal(matches[0]?.id, 'url-cleaner:auto-clean')
+})
+
+test('options power-toolbox panels enforce P1/P2 performance, batch control, undo, token and a11y contracts', async () => {
+  const readSource = (relativePath: string) =>
+    readFile(path.resolve(process.cwd(), relativePath), 'utf8')
+
+  const [
+    bulkImportSource,
+    urlCleanerSource,
+    titleCleanerSource,
+    domainRulesSource,
+    domainOrganizerSource,
+    insightsSource,
+    highlightsSource,
+    folderSortSource
+  ] = await Promise.all([
+    readSource('src/options/components/BulkLinkImportCard.tsx'),
+    readSource('src/options/components/UrlCleanerSection.tsx'),
+    readSource('src/options/components/TitleCleanerPanel.tsx'),
+    readSource('src/options/components/DomainRulesSection.tsx'),
+    readSource('src/options/components/DomainOrganizerPanel.tsx'),
+    readSource('src/options/components/BookmarkInsightsSection.tsx'),
+    readSource('src/options/components/HighlightsLibraryPanel.tsx'),
+    readSource('src/options/components/FolderSortPanel.tsx')
+  ])
+
+  for (const [label, source] of [
+    ['BulkLinkImportCard', bulkImportSource],
+    ['UrlCleanerSection', urlCleanerSource],
+    ['TitleCleanerPanel', titleCleanerSource],
+    ['DomainRulesSection', domainRulesSource]
+  ] as const) {
+    assert.doesNotMatch(
+      source,
+      /\bgetBookmarkById\b/,
+      `${label} must validate nodes against a pre-indexed liveTree rather than calling getBookmarkById per item`
+    )
+  }
+
+  const readChunkSize = (source: string, constantName: string) => {
+    const match = source.match(new RegExp(`const\\s+${constantName}\\s*=\\s*(\\d+)`))
+    return match ? Number(match[1]) : NaN
+  }
+
+  for (const [label, size] of [
+    ['UrlCleanerSection', readChunkSize(urlCleanerSource, 'CLEAN_BATCH_CHUNK_SIZE')],
+    ['TitleCleanerPanel', readChunkSize(titleCleanerSource, 'CLEAN_BATCH_CHUNK_SIZE')],
+    ['DomainRulesSection', readChunkSize(domainRulesSource, 'ROUTING_APPLY_CHUNK_SIZE')]
+  ] as const) {
+    assert.ok(
+      size >= 50 && size <= 100,
+      `${label} batch chunk size (${size}) must stay within 50-100`
+    )
+  }
+
+  assert.match(bulkImportSource, /const\s+PREVIEW_PAGE_SIZE\s*=\s*60/)
+  assert.match(bulkImportSource, /subscribeToBookmarkLibraryChanges/)
+  assert.match(bulkImportSource, /workspaceActiveRef/)
+  assert.match(bulkImportSource, /撤销本次导入/)
+
+  assert.match(urlCleanerSource, /anchor === 'auto-clean'/)
+  assert.match(urlCleanerSource, /id="url-cleaner-auto-clean-toggle"/)
+  assert.match(urlCleanerSource, /active=\{active && activeTab === 'replace'\}/)
+  assert.match(urlCleanerSource, /active=\{active && activeTab === 'titles'\}/)
+  assert.match(urlCleanerSource, /handleStopClean/)
+
+  assert.match(domainRulesSource, /removeEmptyBookmarkFolderIfUnused/)
+  assert.match(domainRulesSource, /disabled=\{isBusy \|\| !lastAppliedUndo\}/)
+  assert.match(domainRulesSource, /handleStopRouting/)
+
+  assert.match(domainOrganizerSource, /const\s+EXPANDED_CLUSTER_PAGE_SIZE\s*=\s*60/)
+  assert.equal((domainOrganizerSource.match(/已选 \{selectedClusters\.length\} 个域名/g) ?? []).length, 1)
+
+  assert.match(insightsSource, /const\s+TAG_STORAGE_DEBOUNCE_MS\s*=\s*180/)
+  assert.match(insightsSource, /InsightsOverviewSkeleton/)
+  assert.match(insightsSource, /computeBookmarkLibraryOverview/)
+
+  for (const [label, source] of [
+    ['BulkLinkImportCard', bulkImportSource],
+    ['UrlCleanerSection', urlCleanerSource],
+    ['TitleCleanerPanel', titleCleanerSource],
+    ['DomainRulesSection', domainRulesSource],
+    ['DomainOrganizerPanel', domainOrganizerSource],
+    ['BookmarkInsightsSection', insightsSource],
+    ['HighlightsLibraryPanel', highlightsSource],
+    ['FolderSortPanel', folderSortSource]
+  ] as const) {
+    assert.doesNotMatch(source, /\bbg-ds-bg-page\b/, `${label} must use bg-ds-page instead of bg-ds-bg-page`)
+  }
+
+  assert.match(folderSortSource, /animate-spin motion-reduce:animate-none/)
+  assert.match(titleCleanerSource, /animate-spin motion-reduce:animate-none/)
+})

@@ -1,7 +1,16 @@
 import { SECTION_META } from './shared-options/constants.js'
 
 export type OptionsSectionKey = keyof typeof SECTION_META
-type OptionsSectionChangeListener = () => void
+
+export interface OptionsSectionNavigationOptions {
+  revealTarget?: boolean
+}
+
+export interface OptionsSectionChangeEvent {
+  revealTarget: boolean
+}
+
+type OptionsSectionChangeListener = (event: OptionsSectionChangeEvent) => void
 
 const optionsSectionChangeListeners = new Set<OptionsSectionChangeListener>()
 
@@ -47,11 +56,14 @@ export function getOptionsSectionNavigationFromLink(
   return { hash, key }
 }
 
-export function navigateToOptionsSectionHash(hash: string): void {
+export function navigateToOptionsSectionHash(
+  hash: string,
+  options?: OptionsSectionNavigationOptions
+): void {
   if (window.location.hash !== hash) {
     window.history.pushState(null, '', hash)
   }
-  notifyOptionsSectionChanged()
+  notifyOptionsSectionChanged({ revealTarget: options?.revealTarget ?? true })
 }
 
 const OPTIONS_EMPTY_STATE_CTA_NAVIGATION: Record<string, string> = {
@@ -60,7 +72,10 @@ const OPTIONS_EMPTY_STATE_CTA_NAVIGATION: Record<string, string> = {
   'configure-ai': '#general:ai-provider',
   'redirect-info': '#redirects',
   'availability-info': '#availability',
-  'recycle-info': '#recycle'
+  'recycle-info': '#recycle',
+  'open-insights': '#insights',
+  'open-url-cleaner': '#url-cleaner',
+  'open-rules': '#rules'
 }
 
 export function navigateToOptionsEmptyStateAction(action: string): void {
@@ -72,8 +87,8 @@ export function navigateToOptionsEmptyStateAction(action: string): void {
   navigateToOptionsSectionHash(targetHash)
 }
 
-function notifyOptionsSectionChanged(): void {
-  optionsSectionChangeListeners.forEach((listener) => listener())
+function notifyOptionsSectionChanged(event: OptionsSectionChangeEvent): void {
+  optionsSectionChangeListeners.forEach((listener) => listener(event))
 }
 
 export function subscribeToOptionsSectionChanges(listener: OptionsSectionChangeListener): () => void {

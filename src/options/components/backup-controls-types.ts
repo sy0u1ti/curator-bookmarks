@@ -7,10 +7,12 @@ import type { ActionFeedback } from '../../shared/action-feedback.js'
 export type BackupAction =
   | 'export-backup'
   | 'export-html'
+  | 'export-markdown'
   | 'preview-auto-backup'
   | 'export-tags'
   | 'clear-tags'
   | 'import-backup'
+  | 'import-external'
   | 'import-tags'
   | 'restore'
   | 'close-preview'
@@ -32,8 +34,10 @@ export interface BackupControlsState {
     exportFeedback: ActionFeedback
     exportStatus: string
     htmlExportFeedback: ActionFeedback
+    markdownExportFeedback?: ActionFeedback
     hasBackup: boolean
     preview: BackupRestorePreview | null
+    restoring?: boolean
     status: string
     statusTone?: 'neutral' | 'error' | 'success'
   }

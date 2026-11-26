@@ -1,10 +1,30 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
+import { IDBFactory } from 'fake-indexeddb'
 import {
+  __resetBookmarkTagRepositoryForTest,
+  BOOKMARK_TAG_NOTES_LIMIT,
+  MAX_BOOKMARK_TAGS,
+  addManualTagsToBookmarks,
+  addManualTagsToBookmarksDetailed,
+  appendBookmarkNotes,
+  backfillMissingBookmarkMetadata,
+  collectBookmarkLibraryTags,
   createEmptyBookmarkTagIndex,
+  getEffectiveBookmarkTags,
+  hasUsefulBookmarkTagData,
+  loadBookmarkTagIndex,
   mergeBookmarkTagImport,
+  normalizeBookmarkNotes,
   normalizeBookmarkTagIndex,
   normalizeBookmarkTagRecord,
+  removeManualTagFromBookmarks,
+  restoreManualTagsSnapshot,
+  saveManualBookmarkTags,
+  setBookmarkManualMetadata,
+  setBookmarkNotes,
+  upsertBookmarkTagFromAnalysis,
+  upsertBookmarkTagRecords,
   type BookmarkTagRecord
 } from './bookmark-tags.js'
 
@@ -179,4 +199,485 @@ test('tag import accepts an explicitly newer manual choice', () => {
 
   assert.deepEqual(result.index.records['25'].manualTags, ['new-choice'])
   assert.equal(result.index.records['25'].manualUpdatedAt, 40)
+})
+
+function setupIsolatedTagStorage(): void {
+  let storageState: Record<string, unknown> = {}
+  __resetBookmarkTagRepositoryForTest()
+  Object.defineProperty(globalThis, 'indexedDB', {
+    configurable: true,
+    writable: true,
+    value: new IDBFactory()
+  })
+  Object.defineProperty(globalThis, 'chrome', {
+    configurable: true,
+    value: {
+      runtime: {
+        get lastError() {
+          return undefined
+        }
+      },
+      storage: {
+        local: {
+          get(keys: string[] | string, callback: (items: Record<string, unknown>) => void) {
+            const requestedKeys = Array.isArray(keys) ? keys : [keys]
+            const result: Record<string, unknown> = {}
+            for (const key of requestedKeys) {
+              if (Object.prototype.hasOwnProperty.call(storageState, key)) {
+                result[key] = structuredClone(storageState[key])
+              }
+            }
+            callback(result)
+          },
+          set(payload: Record<string, unknown>, callback: () => void) {
+            for (const [key, value] of Object.entries(payload)) {
+              storageState[key] = structuredClone(value)
+            }
+            callback()
+          },
+          remove(keys: string[] | string, callback: () => void) {
+            for (const key of Array.isArray(keys) ? keys : [keys]) {
+              delete storageState[key]
+            }
+            callback()
+          }
+        }
+      }
+    } as unknown as typeof chrome
+  })
+  storageState = {}
+}
+
+test('normalizeBookmarkNotes trims, normalizes newlines, strips empty notes, and clamps length', () => {
+  assert.equal(normalizeBookmarkNotes('   \r\n\t  '), '')
+  assert.equal(normalizeBookmarkNotes('  第一行\r\n第二行\u0007  '), '第一行\n第二行')
+  const longNotes = '备'.repeat(BOOKMARK_TAG_NOTES_LIMIT + 40)
+  assert.equal(normalizeBookmarkNotes(longNotes).length, BOOKMARK_TAG_NOTES_LIMIT)
+
+  const emptyNotesRecord = buildRecord('30', 'https://notes.example/', { notes: '   ' })
+  assert.equal(emptyNotesRecord.notes, undefined)
+  assert.equal(emptyNotesRecord.notesUpdatedAt, undefined)
+
+  const notesOnlyRecord = normalizeBookmarkTagRecord({
+    bookmarkId: '31',
+    url: 'https://notes-only.example/',
+    tags: [],
+    notes: '  核心参考资料  ',
+    notesUpdatedAt: 123,
+    updatedAt: 123
+  })
+  assert.ok(notesOnlyRecord)
+  assert.equal(notesOnlyRecord.notes, '核心参考资料')
+  assert.equal(notesOnlyRecord.notesUpdatedAt, 123)
+  assert.equal(hasUsefulBookmarkTagData(notesOnlyRecord), true)
+})
+
+test('setBookmarkNotes and setBookmarkManualMetadata persist, preserve AI fields, and clean up empty records', async () => {
+  setupIsolatedTagStorage()
+
+  const bookmark = {
+    id: 'bm-1',
+    title: 'Curator Docs',
+    url: 'https://docs.curator.example/guide',
+    path: '书签栏 / 文档'
+  }
+
+  const withNotes = await setBookmarkNotes(bookmark, '  面试复习重点\r\n第 2 章  ', 1000)
+  assert.equal(withNotes.records['bm-1']?.notes, '面试复习重点\n第 2 章')
+  assert.equal(withNotes.records['bm-1']?.notesUpdatedAt, 1000)
+  assert.equal(withNotes.records['bm-1']?.source, 'manual')
+
+  const aiRecord = buildRecord('bm-1', bookmark.url, {
+    title: bookmark.title,
+    path: bookmark.path,
+    summary: 'AI 自动摘要',
+    tags: ['文档', '指南'],
+    source: 'popup_smart',
+    updatedAt: 1500
+  })
+  await upsertBookmarkTagRecords([aiRecord])
+  const afterAi = await loadBookmarkTagIndex()
+  assert.equal(afterAi.records['bm-1']?.summary, 'AI 自动摘要')
+  assert.deepEqual(afterAi.records['bm-1']?.tags, ['文档', '指南'])
+  assert.equal(afterAi.records['bm-1']?.notes, '面试复习重点\n第 2 章')
+  assert.equal(afterAi.records['bm-1']?.notesUpdatedAt, 1000)
+
+  await setBookmarkManualMetadata(bookmark, {
+    manualTags: ['重点', '复习'],
+    notes: '更新后的个人备注'
+  }, 2000)
+  const reloaded = await loadBookmarkTagIndex()
+  assert.deepEqual(reloaded.records['bm-1']?.manualTags, ['重点', '复习'])
+  assert.equal(reloaded.records['bm-1']?.notes, '更新后的个人备注')
+  assert.equal(reloaded.records['bm-1']?.summary, 'AI 自动摘要')
+  assert.deepEqual(reloaded.records['bm-1']?.tags, ['文档', '指南'])
+
+  await setBookmarkNotes('bm-1', '   ', 2500)
+  const afterClearingNotes = await loadBookmarkTagIndex()
+  assert.equal(afterClearingNotes.records['bm-1']?.notes, undefined)
+  assert.deepEqual(afterClearingNotes.records['bm-1']?.manualTags, ['重点', '复习'])
+
+  const manualOnlyBookmark = {
+    id: 'bm-2',
+    title: 'Manual Only',
+    url: 'https://manual.example/'
+  }
+  await setBookmarkManualMetadata(manualOnlyBookmark, { manualTags: ['待读'], notes: '周末看' }, 3000)
+  assert.equal((await loadBookmarkTagIndex()).records['bm-2']?.notes, '周末看')
+  await setBookmarkManualMetadata(manualOnlyBookmark, { manualTags: [], notes: '' }, 3100)
+  assert.equal((await loadBookmarkTagIndex()).records['bm-2'], undefined)
+})
+
+test('tag import preserves newer local notes and accepts newer imported notes', () => {
+  const url = 'https://notes-merge.example/doc'
+  const currentRecord = buildRecord('25', url, {
+    tags: ['ai-old'],
+    notes: '本地较新备注',
+    notesUpdatedAt: 50,
+    updatedAt: 50
+  })
+  const current = normalizeBookmarkTagIndex({ records: { 25: currentRecord } })
+  const bookmarks = [{ id: '25', url, path: currentRecord.path }]
+
+  const preserved = mergeBookmarkTagImport(current, {
+    records: [buildRecord('10', url, {
+      tags: ['ai-new'],
+      notes: '旧备注',
+      notesUpdatedAt: 20,
+      updatedAt: 80
+    })]
+  }, bookmarks)
+  assert.equal(preserved.overwritten, 1)
+  assert.equal(preserved.index.records['25']?.notes, '本地较新备注')
+  assert.equal(preserved.index.records['25']?.notesUpdatedAt, 50)
+
+  const updated = mergeBookmarkTagImport(current, {
+    records: [buildRecord('10', url, {
+      tags: ['ai-new'],
+      notes: '导入的新备注',
+      notesUpdatedAt: 90,
+      updatedAt: 90
+    })]
+  }, bookmarks)
+  assert.equal(updated.overwritten, 1)
+  assert.equal(updated.index.records['25']?.notes, '导入的新备注')
+  assert.equal(updated.index.records['25']?.notesUpdatedAt, 90)
+})
+
+test('addManualTagsToBookmarks, removeManualTagFromBookmarks, and collectBookmarkLibraryTags handle batch tagging cleanly', async () => {
+  setupIsolatedTagStorage()
+
+  const firstBookmark = { id: 'b1', title: 'Alpha', url: 'https://alpha.example/' }
+  const secondBookmark = { id: 'b2', title: 'Beta', url: 'https://beta.example/' }
+
+  await setBookmarkManualMetadata(firstBookmark, {
+    manualTags: ['React'],
+    notes: '保留这条备注'
+  }, 1000)
+
+  await addManualTagsToBookmarks([firstBookmark, secondBookmark], 'react, 前端, 工具', 2000)
+  const afterAdd = await loadBookmarkTagIndex()
+  assert.deepEqual(afterAdd.records['b1']?.manualTags, ['React', '前端', '工具'])
+  assert.equal(afterAdd.records['b1']?.notes, '保留这条备注')
+  assert.deepEqual(afterAdd.records['b2']?.manualTags, ['react', '前端', '工具'])
+
+  const libraryTags = collectBookmarkLibraryTags(afterAdd, 10)
+  assert.deepEqual(libraryTags.slice(0, 3).sort(), ['React', '前端', '工具'].sort())
+
+  await removeManualTagFromBookmarks(['b1', 'b2'], 'REACT', 3000)
+  const afterRemoveOne = await loadBookmarkTagIndex()
+  assert.deepEqual(afterRemoveOne.records['b1']?.manualTags, ['前端', '工具'])
+  assert.deepEqual(afterRemoveOne.records['b2']?.manualTags, ['前端', '工具'])
+
+  await removeManualTagFromBookmarks(['b1', 'b2'], ['前端', '工具'], 4000)
+  const afterRemoveAll = await loadBookmarkTagIndex()
+  assert.equal(afterRemoveAll.records['b1']?.manualTags, undefined)
+  assert.equal(afterRemoveAll.records['b1']?.notes, '保留这条备注')
+  assert.equal(afterRemoveAll.records['b2'], undefined)
+})
+
+test('appendBookmarkNotes serializes concurrent note appends atomically', async () => {
+  setupIsolatedTagStorage()
+
+  const target = { id: 'clip-1', title: 'Article', url: 'https://article.example/post' }
+  await setBookmarkNotes(target, '初始笔记', 1000)
+
+  const [firstResult, secondResult, rejectedResult] = await Promise.all([
+    appendBookmarkNotes(target, (existing) => ({
+      appended: true,
+      nextNotes: `${existing}\n\n> 第一条摘录`
+    }), 2000),
+    appendBookmarkNotes(target, (existing) => ({
+      appended: true,
+      nextNotes: `${existing}\n\n> 第二条摘录`
+    }), 2001),
+    appendBookmarkNotes(target, (existing) => ({
+      appended: false,
+      nextNotes: existing
+    }), 2002)
+  ])
+
+  assert.equal(firstResult.appended, true)
+  assert.equal(secondResult.appended, true)
+  assert.equal(rejectedResult.appended, false)
+
+  const finalIndex = await loadBookmarkTagIndex()
+  assert.equal(
+    finalIndex.records['clip-1']?.notes,
+    '初始笔记\n\n> 第一条摘录\n\n> 第二条摘录'
+  )
+  assert.equal(rejectedResult.notes, '初始笔记\n\n> 第一条摘录\n\n> 第二条摘录')
+})
+
+test('addManualTagsToBookmarksDetailed preserves AI tags, detects 12-tag truncation, and supports snapshot undo', async () => {
+  setupIsolatedTagStorage()
+
+  const aiBookmark = { id: 'ai-1', title: 'AI Tagged', url: 'https://ai.example/docs' }
+  const nearFullBookmark = { id: 'near-1', title: 'Near Full', url: 'https://near.example/docs' }
+  const fullBookmark = { id: 'full-1', title: 'Full Tags', url: 'https://full.example/docs' }
+  const freshBookmark = { id: 'fresh-1', title: 'Fresh', url: 'https://fresh.example/docs' }
+
+  await upsertBookmarkTagFromAnalysis({
+    bookmark: aiBookmark,
+    analysis: {
+      tags: ['前端', '架构'],
+      summary: 'AI 自动摘要'
+    },
+    source: 'auto_analyze',
+    now: 1000
+  })
+
+  const elevenTags = Array.from({ length: MAX_BOOKMARK_TAGS - 1 }, (_unused, index) => `tag-${index + 1}`)
+  const twelveTags = Array.from({ length: MAX_BOOKMARK_TAGS }, (_unused, index) => `full-${index + 1}`)
+  await saveManualBookmarkTags(nearFullBookmark, elevenTags, 1100)
+  await saveManualBookmarkTags(fullBookmark, twelveTags, 1200)
+
+  const detailed = await addManualTagsToBookmarksDetailed(
+    [aiBookmark, nearFullBookmark, fullBookmark, freshBookmark],
+    ['精选', '必读'],
+    2000
+  )
+
+  assert.deepEqual(detailed.updatedBookmarkIds, ['ai-1', 'near-1', 'fresh-1'])
+  assert.deepEqual(detailed.skippedBookmarkIds, ['full-1'])
+  assert.deepEqual(detailed.truncatedBookmarkIds, ['near-1', 'full-1'])
+
+  assert.deepEqual(detailed.index.records['ai-1']?.manualTags, ['前端', '架构', '精选', '必读'])
+  assert.deepEqual(getEffectiveBookmarkTags(detailed.index.records['ai-1']), ['前端', '架构', '精选', '必读'])
+  assert.deepEqual(detailed.index.records['near-1']?.manualTags, [...elevenTags, '精选'])
+  assert.deepEqual(detailed.index.records['full-1']?.manualTags, twelveTags)
+  assert.equal(detailed.index.records['full-1']?.manualUpdatedAt, 1200)
+  assert.deepEqual(detailed.index.records['fresh-1']?.manualTags, ['精选', '必读'])
+
+  const restored = await restoreManualTagsSnapshot(detailed.undoEntries, 3000)
+  assert.equal(restored.records['ai-1']?.manualTags, undefined)
+  assert.deepEqual(getEffectiveBookmarkTags(restored.records['ai-1']), ['前端', '架构'])
+  assert.equal(restored.records['ai-1']?.summary, 'AI 自动摘要')
+  assert.deepEqual(restored.records['near-1']?.manualTags, elevenTags)
+  assert.equal(restored.records['near-1']?.manualUpdatedAt, 1100)
+  assert.deepEqual(restored.records['full-1']?.manualTags, twelveTags)
+  assert.equal(restored.records['fresh-1'], undefined)
+})
+
+test('mergeBookmarkTagImport restore strategy overwrites newer manual tags and notes with snapshot and advances timestamps monotonically', () => {
+  const bookmark = {
+    id: 'bm-restore-1',
+    title: 'Docs',
+    url: 'https://docs.example.com/guide',
+    path: '书签栏'
+  }
+  const currentIndex = normalizeBookmarkTagIndex({
+    version: 1,
+    updatedAt: 5000,
+    records: {
+      'bm-restore-1': buildRecord('bm-restore-1', bookmark.url, {
+        title: bookmark.title,
+        tags: ['ai-tag'],
+        manualTags: ['修改后标签'],
+        manualUpdatedAt: 5000,
+        notes: '修改后的新笔记',
+        notesUpdatedAt: 5000,
+        updatedAt: 5000
+      })
+    }
+  })
+  const olderSnapshotPayload = {
+    records: [
+      buildRecord('bm-restore-1', bookmark.url, {
+        title: bookmark.title,
+        tags: ['ai-tag'],
+        manualTags: ['恢复前原标签'],
+        manualUpdatedAt: 1000,
+        notes: '恢复前原笔记',
+        notesUpdatedAt: 1000,
+        updatedAt: 1000
+      })
+    ]
+  }
+
+  const mergedIncremental = mergeBookmarkTagImport(currentIndex, olderSnapshotPayload, [bookmark])
+  assert.equal(mergedIncremental.skipped, 1)
+  assert.deepEqual(mergedIncremental.index.records['bm-restore-1']?.manualTags, ['修改后标签'])
+
+  const restored = mergeBookmarkTagImport(currentIndex, olderSnapshotPayload, [bookmark], {
+    strategy: 'restore'
+  })
+  assert.equal(restored.overwritten, 1)
+  assert.deepEqual(restored.index.records['bm-restore-1']?.manualTags, ['恢复前原标签'])
+  assert.equal(restored.index.records['bm-restore-1']?.notes, '恢复前原笔记')
+  assert.ok((restored.index.records['bm-restore-1']?.updatedAt ?? 0) > 5000)
+  assert.ok((restored.index.records['bm-restore-1']?.manualUpdatedAt ?? 0) > 5000)
+  assert.ok((restored.index.records['bm-restore-1']?.notesUpdatedAt ?? 0) > 5000)
+})
+
+test('mergeBookmarkTagImport restore strategy removes post-backup records in scope, keeps out-of-scope records, and preserves source', () => {
+  const restoredBookmark = {
+    id: 'bm-kept',
+    title: 'Kept',
+    url: 'https://kept.example/docs',
+    path: '书签栏'
+  }
+  const postBackupTaggedBookmark = {
+    id: 'bm-added-after',
+    title: 'Added Tags After Backup',
+    url: 'https://added-after.example/page',
+    path: '书签栏'
+  }
+  const createdLaterBookmark = {
+    id: 'bm-created-later',
+    title: 'Created After Backup',
+    url: 'https://created-later.example/post',
+    path: '书签栏'
+  }
+
+  const currentIndex = normalizeBookmarkTagIndex({
+    version: 1,
+    updatedAt: 5000,
+    records: {
+      'bm-kept': buildRecord('bm-kept', restoredBookmark.url, {
+        source: 'manual',
+        manualTags: ['新标签'],
+        manualUpdatedAt: 5000,
+        updatedAt: 5000
+      }),
+      'bm-added-after': buildRecord('bm-added-after', postBackupTaggedBookmark.url, {
+        source: 'manual',
+        manualTags: ['误加标签'],
+        notes: '误加笔记',
+        manualUpdatedAt: 5000,
+        notesUpdatedAt: 5000,
+        updatedAt: 5000
+      }),
+      'bm-created-later': buildRecord('bm-created-later', createdLaterBookmark.url, {
+        source: 'manual',
+        manualTags: ['备份后新建书签标签'],
+        manualUpdatedAt: 6000,
+        updatedAt: 6000
+      })
+    }
+  })
+
+  const snapshotPayload = {
+    records: [
+      buildRecord('bm-kept', restoredBookmark.url, {
+        source: 'auto_analyze',
+        tags: ['AI标签'],
+        manualTags: ['原标签'],
+        manualUpdatedAt: 1000,
+        updatedAt: 1000
+      })
+    ]
+  }
+
+  const restoredWithScope = mergeBookmarkTagImport(
+    currentIndex,
+    snapshotPayload,
+    [restoredBookmark, postBackupTaggedBookmark, createdLaterBookmark],
+    {
+      strategy: 'restore',
+      restoreScope: {
+        bookmarkIds: ['bm-kept', 'bm-added-after'],
+        duplicateKeys: [restoredBookmark.url, postBackupTaggedBookmark.url]
+      }
+    }
+  )
+
+  assert.equal(restoredWithScope.index.records['bm-kept']?.source, 'auto_analyze')
+  assert.deepEqual(restoredWithScope.index.records['bm-kept']?.manualTags, ['原标签'])
+  assert.equal(restoredWithScope.index.records['bm-added-after'], undefined)
+  assert.deepEqual(restoredWithScope.index.records['bm-created-later']?.manualTags, ['备份后新建书签标签'])
+
+  const restoredDefaultScope = mergeBookmarkTagImport(
+    currentIndex,
+    snapshotPayload,
+    [restoredBookmark, postBackupTaggedBookmark],
+    { strategy: 'restore' }
+  )
+  assert.equal(restoredDefaultScope.index.records['bm-added-after'], undefined)
+  assert.deepEqual(restoredDefaultScope.index.records['bm-created-later']?.manualTags, ['备份后新建书签标签'])
+})
+
+test('restoreManualTagsSnapshot skips records modified after batch tag mutation while rolling back untouched records', async () => {
+  setupIsolatedTagStorage()
+
+  const editedBookmark = { id: 'undo-edited', title: 'Edited', url: 'https://edited.example/' }
+  const untouchedBookmark = { id: 'undo-untouched', title: 'Untouched', url: 'https://untouched.example/' }
+  const clearedBookmark = { id: 'undo-cleared', title: 'Cleared', url: 'https://cleared.example/' }
+
+  await saveManualBookmarkTags(editedBookmark, ['原始'], 1000)
+  await saveManualBookmarkTags(untouchedBookmark, ['原始'], 1000)
+
+  const detailed = await addManualTagsToBookmarksDetailed(
+    [editedBookmark, untouchedBookmark, clearedBookmark],
+    ['批量新增'],
+    2000
+  )
+  assert.equal(detailed.undoEntries.length, 3)
+  assert.ok(detailed.undoEntries.every((entry) => entry.expectedManualUpdatedAt === 2000))
+
+  await saveManualBookmarkTags(editedBookmark, ['用户最新修改'], 2500)
+  await removeManualTagFromBookmarks([clearedBookmark], ['批量新增'], 2600)
+
+  const restored = await restoreManualTagsSnapshot(detailed.undoEntries, 3000)
+  assert.deepEqual(restored.records['undo-edited']?.manualTags, ['用户最新修改'])
+  assert.equal(restored.records['undo-edited']?.manualUpdatedAt, 2500)
+  assert.deepEqual(restored.records['undo-untouched']?.manualTags, ['原始'])
+  assert.equal(restored.records['undo-untouched']?.manualUpdatedAt, 1000)
+  assert.equal(restored.records['undo-cleared'], undefined)
+})
+
+test('backfillMissingBookmarkMetadata fills empty manualTags and notes without overwriting existing values', async () => {
+  setupIsolatedTagStorage()
+
+  const emptyBookmark = { id: 'bf-1', title: 'Empty', url: 'https://empty.example/', path: '书签栏' }
+  const partialBookmark = { id: 'bf-2', title: 'Partial', url: 'https://partial.example/', path: '书签栏' }
+  const completeBookmark = { id: 'bf-3', title: 'Complete', url: 'https://complete.example/', path: '书签栏' }
+
+  await upsertBookmarkTagFromAnalysis({
+    bookmark: partialBookmark,
+    analysis: { tags: ['AI标签'], summary: '保留摘要' },
+    source: 'auto_analyze',
+    now: 1000
+  })
+  await setBookmarkManualMetadata(partialBookmark, { manualTags: ['已有标签'] }, 1100)
+  await setBookmarkManualMetadata(completeBookmark, {
+    manualTags: ['已有完整标签'],
+    notes: '已有完整笔记'
+  }, 1200)
+
+  const result = await backfillMissingBookmarkMetadata([
+    { bookmark: emptyBookmark, manualTags: ['导入标签'], notes: '导入笔记' },
+    { bookmark: partialBookmark, manualTags: ['不应覆盖'], notes: '补全的笔记' },
+    { bookmark: completeBookmark, manualTags: ['不应覆盖'], notes: '不应覆盖笔记' }
+  ], 2000)
+
+  assert.deepEqual(result.updatedBookmarkIds.sort(), ['bf-1', 'bf-2'])
+  assert.deepEqual(result.index.records['bf-1']?.manualTags, ['导入标签'])
+  assert.equal(result.index.records['bf-1']?.notes, '导入笔记')
+  assert.deepEqual(result.index.records['bf-2']?.manualTags, ['已有标签'])
+  assert.equal(result.index.records['bf-2']?.notes, '补全的笔记')
+  assert.equal(result.index.records['bf-2']?.summary, '保留摘要')
+  assert.equal(result.index.records['bf-2']?.source, 'auto_analyze')
+  assert.deepEqual(result.index.records['bf-3']?.manualTags, ['已有完整标签'])
+  assert.equal(result.index.records['bf-3']?.notes, '已有完整笔记')
 })

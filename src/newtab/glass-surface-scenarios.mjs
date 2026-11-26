@@ -4,8 +4,8 @@ import { verifySearchReturnContour } from './newtab-search-return-scenarios.mjs'
 
 export function readGlassSurfaceInventory() {
   const selectors = [
-    '.newtab-search-surface', '.bookmark-tile', '.newtab-speed-dial',
-    '.newtab-speed-dial-card', '.settings-trigger', '.folder-section-header',
+    '.newtab-search-surface', '.bookmark-tile',
+    '.settings-trigger', '.folder-section-header',
     '.bookmark-menu-surface', '.settings-drawer-panel',
     '[data-drawer-content]', '.custom-select-list', '.newtab-glass-preview'
   ]

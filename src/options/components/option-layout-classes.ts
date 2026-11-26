@@ -33,7 +33,7 @@ export const OPTION_SURFACE_CLASS =
   'rounded-ds-md border border-ds-border-subtle bg-ds-surface-1 shadow-none'
 
 export const OPTION_INSET_CLASS =
-  'rounded-ds-sm border border-ds-border-subtle bg-ds-bg-page/70 shadow-none'
+  'rounded-ds-sm border border-ds-border-subtle bg-ds-page/70 shadow-none'
 
 export const OPTION_GROUP_CLASS =
   `options-interactive-surface curator-motion-surface mt-6 ${OPTION_SURFACE_CLASS} py-0.5 max-[760px]:mt-4`
@@ -45,7 +45,7 @@ export const OPTION_LIST_SECTION_CLASS =
   'options-interactive-surface curator-motion-surface mt-5 overflow-hidden rounded-ds-md border border-ds-border-subtle bg-ds-surface-1 shadow-none max-[760px]:mt-4'
 
 export const OPTION_LIST_HEADER_CLASS =
-  'flex min-w-0 flex-wrap items-center justify-between gap-3 border-b border-ds-border-subtle bg-ds-bg-page/45 px-5 py-3.5 max-[760px]:flex-col max-[760px]:items-start max-[760px]:px-4'
+  'flex min-w-0 flex-wrap items-center justify-between gap-3 border-b border-ds-border-subtle bg-ds-page/45 px-5 py-3.5 max-[760px]:flex-col max-[760px]:items-start max-[760px]:px-4'
 
 export const OPTION_LIST_ROW_CLASS =
   'min-w-0 bg-transparent px-5 py-3.5 transition-colors duration-ds-fast ease-ds-standard hover:bg-ds-hover/40 max-[760px]:px-4'
@@ -131,7 +131,7 @@ export const OPTION_RESULT_CHECKBOX_CLASS =
 
 export const SCOPE_PICKER_TRIGGER_CLASS = [
   'curator-motion-chip relative inline-flex min-h-9 min-w-[220px] max-w-full items-center justify-start gap-2 overflow-visible',
-  'rounded-ds-sm border border-ds-border bg-ds-bg-page px-3',
+  'rounded-ds-sm border border-ds-border bg-ds-page px-3',
   'font-[var(--font-sans)] text-[13px] font-medium leading-[1.25] text-ds-text-primary text-left',
   'transition-[background-color,border-color,color,transform,opacity] duration-ds-standard ease-ds-standard',
   'hover:border-ds-border-hover hover:bg-ds-surface-2 hover:text-ds-text-primary',

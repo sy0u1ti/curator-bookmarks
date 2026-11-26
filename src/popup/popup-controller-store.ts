@@ -2,6 +2,12 @@ import {
   createUiViewStoreSlice,
   useUiViewStoreSlice
 } from '../shared/ui-view-store.js'
+import type { RecommendedFolderItem } from '../shared/folder-recommendations.js'
+import type { BookmarkUrlPlaceholder } from '../shared/parameterized-bookmark.js'
+import {
+  EMPTY_SEARCH_AUTOCOMPLETE_SOURCE,
+  type SearchAutocompleteSource
+} from '../shared/search-autocomplete.js'
 import type {
   PopupContentViewModel,
   PopupFolderPickerState,
@@ -26,6 +32,8 @@ export interface PopupAutoAnalyzeStatusActionDetail {
 export interface PopupSearchChipView {
   kind: string
   label: string
+  removeQuery?: string
+  value?: string
 }
 
 export interface PopupContentChangeDetail {
@@ -40,6 +48,9 @@ export interface PopupContentActionDetail {
   action: string
   baseSelectedIds?: string[]
   bookmarkId?: string
+  bookmarkIds?: string[]
+  collapsed?: boolean
+  height?: number | null
   emptyAction?: string
   exitOnEmpty?: boolean
   folderId?: string
@@ -50,8 +61,11 @@ export interface PopupContentActionDetail {
   shiftKey?: boolean
   sortMode?: PopupFolderSortMode
   startBookmarkId?: string
+  tabId?: number
+  tagIndex?: import('../shared/bookmark-tags').BookmarkTagIndex
   targetSelected?: boolean
   value?: string
+  windowId?: number
 }
 
 export interface PopupContentResultHoverDetail {
@@ -102,11 +116,35 @@ export interface PopupSearchFocusRequestDetail {
   select: boolean
 }
 
+export type PopupQuicklinkDisposition = 'foreground' | 'background' | 'current-tab'
+
+export interface PopupQuicklinkView {
+  bookmarkId: string
+  disposition: PopupQuicklinkDisposition
+  placeholders: BookmarkUrlPlaceholder[]
+  returnFocusElement?: HTMLElement | null
+  title: string
+  url: string
+  onCancel: () => void
+  onSubmit: (expandedUrl: string, disposition: PopupQuicklinkDisposition) => void
+}
+
 export interface PopupModalsView {
   error?: string
-  active: 'move' | 'smart-folder' | 'ai-provider' | 'edit' | 'folder' | null
+  active: 'move' | 'smart-folder' | 'ai-provider' | 'edit' | 'folder' | 'batch-tag' | null
   aiProvider: {
     open: boolean
+  }
+  batchTag: {
+    bookmarkCount: number
+    error: string
+    input: string
+    libraryTags: string[]
+    open: boolean
+    saveDisabled: boolean
+    saveLabel: string
+    saving: boolean
+    tags: string[]
   }
   edit: {
     cancelDisabled: boolean
@@ -115,11 +153,18 @@ export interface PopupModalsView {
     folderPickerOpen: boolean
     folderQuery: string
     folderSearchDisabled: boolean
+    manualTags: string[]
+    metadataLoaded: boolean
+    notes: string
+    notesDisabled: boolean
     open: boolean
     path: string
     pathChanged: boolean
     saveDisabled: boolean
     saveLabel: string
+    suggestedTags: string[]
+    tagInput: string
+    tagsDisabled: boolean
     title: string
     titleDisabled: boolean
     url: string
@@ -157,6 +202,7 @@ export interface PopupModalsView {
     open: boolean
     path: string
     query: string
+    recommendations: RecommendedFolderItem[]
     title: string
   }
   open: boolean
@@ -251,6 +297,17 @@ export const EMPTY_POPUP_CONTENT_CHANGE_DETAIL: PopupContentChangeDetail = {
 export const EMPTY_POPUP_MODALS_VIEW: PopupModalsView = {
   active: null,
   aiProvider: { open: false },
+  batchTag: {
+    bookmarkCount: 0,
+    error: '',
+    input: '',
+    libraryTags: [],
+    open: false,
+    saveDisabled: true,
+    saveLabel: '添加标签',
+    saving: false,
+    tags: []
+  },
   edit: {
     cancelDisabled: false,
     closeDisabled: false,
@@ -258,11 +315,18 @@ export const EMPTY_POPUP_MODALS_VIEW: PopupModalsView = {
     folderPickerOpen: false,
     folderQuery: '',
     folderSearchDisabled: false,
+    manualTags: [],
+    metadataLoaded: false,
+    notes: '',
+    notesDisabled: false,
     open: false,
     path: '',
     pathChanged: false,
     saveDisabled: true,
     saveLabel: '未修改',
+    suggestedTags: [],
+    tagInput: '',
+    tagsDisabled: false,
     title: '',
     titleDisabled: false,
     url: '',
@@ -300,6 +364,7 @@ export const EMPTY_POPUP_MODALS_VIEW: PopupModalsView = {
     open: false,
     path: '',
     query: '',
+    recommendations: [],
     title: ''
   },
   open: false,
@@ -350,6 +415,9 @@ interface PopupViewStoreSnapshot {
   content: PopupContentChangeDetail
   folderPickers: Record<PopupFolderPickerState['mode'], PopupFolderPickerState>
   modals: PopupModalsView
+  openTabsPermissionGranted: boolean
+  quicklink: PopupQuicklinkView | null
+  searchAutocompleteSource: SearchAutocompleteSource
   searchChips: PopupSearchChipView[]
   searchFocusRequest: PopupSearchFocusRequestState
   smartClassifier: PopupSmartClassifierViewModel
@@ -395,6 +463,9 @@ function createInitialPopupViewStoreSnapshot(): PopupViewStoreSnapshot {
       move: { ...EMPTY_POPUP_MODALS_VIEW.move },
       smartFolder: { ...EMPTY_POPUP_MODALS_VIEW.smartFolder }
     },
+    openTabsPermissionGranted: false,
+    quicklink: null,
+    searchAutocompleteSource: EMPTY_SEARCH_AUTOCOMPLETE_SOURCE,
     searchChips: [],
     searchFocusRequest: { id: 0, select: false },
     smartClassifier: {
@@ -465,6 +536,30 @@ export function usePopupModalsView(): PopupModalsView {
   return useUiViewStoreSlice(popupViewStore, (snapshot) => snapshot.modals)
 }
 
+export function getPopupQuicklinkView(): PopupQuicklinkView | null {
+  return popupViewStore.getState().quicklink
+}
+
+export function usePopupQuicklinkView(): PopupQuicklinkView | null {
+  return useUiViewStoreSlice(popupViewStore, (snapshot) => snapshot.quicklink)
+}
+
+export function usePopupSearchAutocompleteSource(): SearchAutocompleteSource {
+  return useUiViewStoreSlice(popupViewStore, (snapshot) => snapshot.searchAutocompleteSource)
+}
+
+export function dispatchPopupSearchAutocompleteSource(source: SearchAutocompleteSource): void {
+  updatePopupViewStore({ searchAutocompleteSource: source })
+}
+
+export function dispatchPopupQuicklinkView(quicklink: PopupQuicklinkView | null): void {
+  updatePopupViewStore({ quicklink })
+}
+
+export function usePopupOpenTabsPermissionGranted(): boolean {
+  return useUiViewStoreSlice(popupViewStore, (snapshot) => snapshot.openTabsPermissionGranted)
+}
+
 export function usePopupSearchChips(): PopupSearchChipView[] {
   return useUiViewStoreSlice(popupViewStore, (snapshot) => snapshot.searchChips)
 }
@@ -483,6 +578,13 @@ export function dispatchPopupAutoAnalyzeStatusChange(state: PopupAutoAnalyzeStat
 
 export function dispatchPopupAutoAnalyzeStatusAction(action: string): void {
   popupActionHandlers.autoAnalyzeStatus?.({ action })
+}
+
+export function dispatchPopupOpenTabsPermissionChange(granted: boolean): void {
+  if (popupViewStore.getState().openTabsPermissionGranted === granted) {
+    return
+  }
+  updatePopupViewStore({ openTabsPermissionGranted: granted })
 }
 
 export function dispatchPopupSearchChipsChange(chips: PopupSearchChipView[]): void {

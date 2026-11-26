@@ -1,3 +1,5 @@
+import { BookmarkBadgeSettings } from './BookmarkBadgeSettings.js'
+import { BookmarkPeekSettings } from './BookmarkPeekSettings.js'
 import { ContentSnapshotControls } from './ContentSnapshotControls.js'
 import { FeatureSettingsControls } from './FeatureSettingsControls.js'
 import { InputCaretSettings } from './InputCaretSettings.js'
@@ -22,6 +24,10 @@ export function GeneralPanel({
       <FeatureSettingsControls />
 
       <InputCaretSettings />
+
+      <BookmarkBadgeSettings />
+
+      <BookmarkPeekSettings />
 
       <ContentSnapshotControls />
 

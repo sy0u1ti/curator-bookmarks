@@ -19,3 +19,7 @@ export function SurfaceMaterial(props: SurfaceMaterialProps) {
   const Material = useContext(MaterialContext)
   return Material ? <Material {...props} /> : <div {...props} />
 }
+
+export function useHasSurfaceMaterial(): boolean {
+  return useContext(MaterialContext) !== null
+}

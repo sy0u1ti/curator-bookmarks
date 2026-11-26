@@ -75,7 +75,12 @@ try {
         }
       }).observe(document, { childList: true, subtree: true })
     }, { surface })
-    await page.goto(surface === 'newtab' ? 'chrome://newtab/' : `chrome-extension://${extensionId}/src/popup/popup.html`, { waitUntil: 'domcontentloaded' })
+    const targetUrl = surface === 'newtab'
+      ? 'chrome://newtab/'
+      : surface === 'sidepanel'
+        ? `chrome-extension://${extensionId}/src/sidepanel/sidepanel.html`
+        : `chrome-extension://${extensionId}/src/popup/popup.html`
+    await page.goto(targetUrl, { waitUntil: 'domcontentloaded' })
     await page.waitForFunction(() => window.__startup?.treeReads > 0)
     return { page, errors }
   }
@@ -130,7 +135,143 @@ try {
   await popup.page.waitForFunction(() => window.__startup.openedTabs.length > 0)
   assert.match((await popup.page.evaluate(() => window.__startup.openedTabs))[0].url, /^https:\/\/example\.com\/article\/1000\d$/)
   assert.deepEqual(popup.errors, [])
-  console.log('Startup browser interactions passed: early single reads, lazy favicons/settings, preboot caret, pending-data typing, and keyboard search.')
+  await popup.page.close()
+
+  // Seed pending inbox items (2 live + 1 orphan) + enable Digest widget on New Tab:
+  // verify single treeReads === 1 across New Tab, Sidepanel, and Popup plus topbar focus loop.
+  const seededNow = Date.now()
+  await worker.evaluate(async (now) => chrome.storage.local.set({
+    curatorBookmarkNewTabModuleSettings: {
+      clock: false,
+      spaces: false,
+      focus: false,
+      notes: false,
+      weather: false,
+      countdown: false,
+      digest: true,
+      rss: false,
+      reminders: false,
+      quote: false,
+      calculator: false
+    },
+    curatorBookmarkInboxState: {
+      version: 1,
+      folderId: '1',
+      items: [
+        {
+          captureId: 'cap-live-1',
+          bookmarkId: '100',
+          url: 'https://example.com/article/100',
+          title: 'Bookmark 100',
+          inboxFolderId: '1',
+          originalParentId: '1',
+          status: 'needs-review',
+          recommendedFolderId: '1000',
+          recommendedFolderPath: 'Folder 0',
+          createdAt: now - 1000,
+          updatedAt: now
+        },
+        {
+          captureId: 'cap-live-2',
+          bookmarkId: '101',
+          url: 'https://example.com/article/101',
+          title: 'Bookmark 101',
+          inboxFolderId: '1',
+          originalParentId: '1',
+          status: 'captured',
+          createdAt: now - 2000,
+          updatedAt: now - 500
+        },
+        {
+          captureId: 'cap-orphan',
+          bookmarkId: '999999',
+          url: 'https://example.com/article/orphan',
+          title: 'Orphan Bookmark',
+          inboxFolderId: '1',
+          originalParentId: '1',
+          status: 'needs-review',
+          createdAt: now - 3000,
+          updatedAt: now - 1000
+        }
+      ],
+      lastUndoMove: null
+    }
+  }), seededNow)
+
+  const newtabInbox = await openSurface('newtab')
+  await newtabInbox.page.evaluate(() => window.__releaseStartupTree())
+  await newtabInbox.page.locator('#newtab-digest-module').waitFor({ state: 'visible', timeout: 10_000 })
+  await newtabInbox.page.waitForTimeout(300)
+  assert.equal(await newtabInbox.page.evaluate(() => window.__startup.treeReads), 1, 'New Tab with Digest + pending inbox items must keep treeReads === 1')
+  assert.deepEqual(newtabInbox.errors, [])
+  await newtabInbox.page.close()
+
+  const sidepanelInbox = await openSurface('sidepanel')
+  assert.equal(await sidepanelInbox.page.evaluate(() => window.__startup.treeReads), 1, 'Sidepanel with pending inbox must keep treeReads === 1 before tree release')
+  await sidepanelInbox.page.evaluate(() => window.__releaseStartupTree())
+  await sidepanelInbox.page.locator('#content .t-skel[data-state="ready"]').waitFor()
+  await sidepanelInbox.page.waitForFunction(() => (document.getElementById('popup-inbox-toggle')?.innerText || '').includes('2'), undefined, { timeout: 5_000 })
+  assert.equal(await sidepanelInbox.page.evaluate(() => window.__startup.treeReads), 1, 'Sidepanel with pending inbox must keep treeReads === 1 after hydration')
+  assert.deepEqual(sidepanelInbox.errors, [])
+  await sidepanelInbox.page.close()
+
+  const popupInbox = await openSurface('popup')
+  assert.equal(await popupInbox.page.evaluate(() => window.__startup.treeReads), 1, 'Popup with pending inbox must keep treeReads === 1 before tree release')
+  await popupInbox.page.evaluate(() => window.__releaseStartupTree())
+  await popupInbox.page.locator('#content .t-skel[data-state="ready"]').waitFor()
+  await popupInbox.page.waitForFunction(() => (document.getElementById('popup-inbox-toggle')?.innerText || '').includes('2'), undefined, { timeout: 5_000 })
+  assert.equal(await popupInbox.page.evaluate(() => window.__startup.treeReads), 1, 'Popup with pending inbox must keep treeReads === 1 after hydration')
+
+  // Topbar focus loop: Alt+B -> Row 1 -> m (move folder picker, still treeReads === 1) -> Esc -> ArrowUp (#search-input) -> ArrowDown (Row 1) -> ArrowUp -> Esc (keep #search-input focus) -> Alt+B -> ArrowUp -> type (auto-close) -> Alt+B toggle restore
+  const inboxSearchInput = popupInbox.page.locator('#search-input')
+  await inboxSearchInput.fill('')
+  await inboxSearchInput.focus()
+  await popupInbox.page.keyboard.press('Alt+b')
+  const triage = popupInbox.page.locator('#popup-inbox-triage')
+  await triage.waitFor({ state: 'visible', timeout: 5_000 })
+  await popupInbox.page.waitForFunction(() => document.activeElement?.getAttribute('data-popup-inbox-row') === '100', undefined, { timeout: 5_000 })
+
+  // Opening move folder popover reuses host selectableFolders without extra getTree()
+  await popupInbox.page.keyboard.press('m')
+  await popupInbox.page.locator('input[aria-label="搜索目标目录"]').waitFor({ state: 'visible', timeout: 5_000 })
+  assert.equal(await popupInbox.page.evaluate(() => window.__startup.treeReads), 1, 'Opening inbox move-folder popover must reuse host folders with zero extra treeReads')
+  await popupInbox.page.keyboard.press('Escape')
+  await popupInbox.page.locator('input[aria-label="搜索目标目录"]').waitFor({ state: 'hidden', timeout: 5_000 })
+
+  // ArrowUp on first triage row -> jumps to #search-input without closing triage; ArrowDown returns to Row 1
+  await popupInbox.page.locator('[data-popup-inbox-row="100"]').focus()
+  await popupInbox.page.keyboard.press('ArrowUp')
+  await popupInbox.page.waitForFunction(() => document.activeElement?.id === 'search-input', undefined, { timeout: 3_000 })
+  assert.equal(await triage.isVisible(), true, 'ArrowUp from row 1 to #search-input must keep triage visible')
+  await popupInbox.page.keyboard.press('ArrowDown')
+  await popupInbox.page.waitForFunction(() => document.activeElement?.getAttribute('data-popup-inbox-row') === '100', undefined, { timeout: 3_000 })
+
+  // Escape from #search-input closes ONLY triage and retains focus on #search-input
+  await popupInbox.page.keyboard.press('ArrowUp')
+  await popupInbox.page.waitForFunction(() => document.activeElement?.id === 'search-input', undefined, { timeout: 3_000 })
+  await popupInbox.page.keyboard.press('Escape')
+  await triage.waitFor({ state: 'hidden', timeout: 3_000 })
+  assert.equal(await popupInbox.page.evaluate(() => document.activeElement?.id), 'search-input', 'Escape on #search-input while triage is open must preserve #search-input focus')
+
+  // Alt+B reopens; typing in #search-input auto-closes triage and surfaces search results
+  await popupInbox.page.keyboard.press('Alt+b')
+  await triage.waitFor({ state: 'visible', timeout: 3_000 })
+  await popupInbox.page.waitForFunction(() => document.activeElement?.getAttribute('data-popup-inbox-row') === '100', undefined, { timeout: 3_000 })
+  await popupInbox.page.keyboard.press('ArrowUp')
+  await popupInbox.page.keyboard.type('Bookmark 100')
+  await triage.waitFor({ state: 'hidden', timeout: 3_000 })
+  await inboxSearchInput.fill('')
+
+  // Alt+B open then Alt+B close restores focus to #popup-inbox-toggle
+  await popupInbox.page.keyboard.press('Alt+b')
+  await triage.waitFor({ state: 'visible', timeout: 3_000 })
+  await popupInbox.page.keyboard.press('Alt+b')
+  await triage.waitFor({ state: 'hidden', timeout: 3_000 })
+  await popupInbox.page.waitForFunction(() => document.activeElement?.id === 'popup-inbox-toggle', undefined, { timeout: 3_000 })
+  assert.equal(await popupInbox.page.evaluate(() => window.__startup.treeReads), 1)
+  assert.deepEqual(popupInbox.errors, [])
+  await popupInbox.page.close()
+  console.log('Startup browser interactions passed: single treeReads === 1 across Popup/Sidepanel/New Tab with pending inbox, lazy favicons/settings, preboot caret, and topbar inbox focus loop.')
 } finally {
   await context?.close()
   if (path.dirname(profilePath) === path.resolve(tmpdir()) && path.basename(profilePath).startsWith('curator-startup-interaction-')) {

@@ -5,7 +5,15 @@ import {
   stripCommonUrlPrefix
 } from '../shared/text.js'
 import { createTopKCollector } from '../shared/search/topk.js'
+import {
+  MAX_FRECENCY_BOOST,
+  compareByFrecency,
+  computeBookmarkFrecencyBoost,
+  resolveBookmarkFrecencyBoost,
+  type BookmarkActivityMetrics
+} from '../shared/search/frecency.js'
 import { getEffectiveBookmarkTags, type BookmarkTagRecord } from '../shared/bookmark-tags.js'
+import { bookmarkHasHighlightClips } from '../shared/search-status-sets.js'
 import {
   buildSearchTextQuery,
   matchesParsedSearchQuery,
@@ -38,6 +46,7 @@ export type BookmarkSearchQuery = string | ParsedSearchQuery
 export interface PopupSearchBookmark extends BookmarkRecord {
   normalizedPath: string
   tagSummary: string
+  tagNotes: string
   tagContentType: string
   tagTopics: string[]
   tagTags: string[]
@@ -46,6 +55,15 @@ export interface PopupSearchBookmark extends BookmarkRecord {
   tagPinyinInitials: string[]
   searchText: string
   fullText?: string
+  openTab?: boolean
+  hasSnapshot?: boolean
+  hasHighlights?: boolean
+  hasReminder?: boolean
+  isDuplicate?: boolean
+  isBroken?: boolean
+  openCount?: number
+  lastOpenedAt?: number
+  frecencyBoost?: number
   pinyinEnriched?: boolean
   pinyinBaseSearchText?: string
   pinyinFields?: PinyinSearchFields
@@ -77,6 +95,7 @@ interface ParsedPopupSearchQuery extends ParsedSearchQuery {
   approximateDistances?: Map<string, number>[]
   recoveryScoreCeiling?: number
   siteMatchCache: Map<string, boolean>
+  excludedSiteMatchCache: Map<string, boolean>
   groups?: Array<{ term: string; variants: ParsedPopupSearchQuery[] }>
   resolvedGroups?: Map<string, ParsedPopupSearchQuery>
 }
@@ -108,6 +127,7 @@ interface PopupSearchBookmarkDerived {
   domain: string | undefined
   normalizedPath: string
   tagSummary: string
+  tagNotes: string
   tagContentType: string
   tagAliases: string[]
   tagTags: string[]
@@ -147,6 +167,7 @@ interface SearchAccelerationIndex {
   titleTermCache: Map<string, number[]>
   bodyPostings: Map<string, number[]>
   bodyBookmarkIds: number[]
+  initialMaxFrecencyBoost: number
 }
 
 interface RecoveredSearchTerm {
@@ -294,6 +315,7 @@ function getBookmarkDerived(bookmark: PopupSearchBookmark): PopupSearchBookmarkD
     cached.domain === bookmark.domain &&
     cached.normalizedPath === bookmark.normalizedPath &&
     cached.tagSummary === bookmark.tagSummary &&
+    cached.tagNotes === bookmark.tagNotes &&
     cached.tagContentType === bookmark.tagContentType &&
     cached.tagAliases === bookmark.tagAliases &&
     cached.tagTags === bookmark.tagTags &&
@@ -321,6 +343,7 @@ function getBookmarkDerived(bookmark: PopupSearchBookmark): PopupSearchBookmarkD
     domain: bookmark.domain,
     normalizedPath: bookmark.normalizedPath,
     tagSummary: bookmark.tagSummary,
+    tagNotes: bookmark.tagNotes,
     tagContentType: bookmark.tagContentType,
     tagAliases: bookmark.tagAliases,
     tagTags: bookmark.tagTags,
@@ -356,6 +379,9 @@ export function indexBookmarkForSearch(
 ): PopupSearchBookmark {
   const contentTags = isSearchContentForBookmark(bookmark, tagRecord) ? tagRecord : null
   const manualTags = tagRecord?.manualTags || []
+  const rawTagNotes = String(tagRecord?.notes || '')
+  const hasHighlights = bookmarkHasHighlightClips(rawTagNotes)
+  const tagNotes = normalizeText(rawTagNotes)
   tagRecord = contentTags
   snapshotRecord = isSearchContentForBookmark(bookmark, snapshotRecord) ? snapshotRecord : null
   const normalizedPath = normalizeText(bookmark.path || '')
@@ -378,6 +404,7 @@ export function indexBookmarkForSearch(
     ...tagTags,
     ...tagAliases,
     tagSummary,
+    tagNotes,
     snapshotSearchText
   ]
     .filter(Boolean)
@@ -387,6 +414,7 @@ export function indexBookmarkForSearch(
     ...bookmark,
     normalizedPath,
     tagSummary,
+    tagNotes,
     tagContentType,
     tagTopics,
     tagTags,
@@ -396,6 +424,8 @@ export function indexBookmarkForSearch(
     pinyinFields: hasPinyinSource ? undefined : EMPTY_PINYIN_FIELDS,
     pinyinBaseSearchText: undefined,
     pinyinEnriched: !hasPinyinSource,
+    hasSnapshot: Boolean(snapshotRecord?.snapshotId),
+    hasHighlights,
     searchText,
     fullText: options.includeFullText && snapshotRecord?.fullTextStorage === 'local' ? normalizeText(snapshotRecord.fullText) : ''
   }
@@ -610,10 +640,68 @@ function compareRankedSearchBookmarks(
   return compareBookmarkOrder(left.bookmark, right.bookmark)
 }
 
+const bookmarksMaxFrecencyBoost = new WeakMap<PopupSearchBookmark[], { generation: number; maxBoost: number }>()
+let frecencyMutationGeneration = 0
+let globalMaxFrecencyBoost = 0
+
+export function applyBookmarkActivityFrecency(
+  bookmarks: PopupSearchBookmark[],
+  records: Readonly<Record<string, BookmarkActivityMetrics>> | null | undefined,
+  now = Date.now()
+): number {
+  let maxBoost = 0
+  for (const bookmark of bookmarks) {
+    const record = records?.[bookmark.id]
+    const openCount = Number(record?.openCount || 0)
+    if (Number.isFinite(openCount) && openCount > 0) {
+      const lastOpenedAt = Number(record?.lastOpenedAt || 0)
+      const boost = computeBookmarkFrecencyBoost({ openCount, lastOpenedAt }, now)
+      bookmark.openCount = Math.floor(openCount)
+      bookmark.lastOpenedAt = Number.isFinite(lastOpenedAt) && lastOpenedAt > 0 ? lastOpenedAt : undefined
+      bookmark.frecencyBoost = boost
+      if (boost > maxBoost) maxBoost = boost
+    } else {
+      bookmark.openCount = undefined
+      bookmark.lastOpenedAt = undefined
+      bookmark.frecencyBoost = 0
+    }
+  }
+  frecencyMutationGeneration += 1
+  if (maxBoost > globalMaxFrecencyBoost) globalMaxFrecencyBoost = maxBoost
+  bookmarksMaxFrecencyBoost.set(bookmarks, { generation: frecencyMutationGeneration, maxBoost })
+  return maxBoost
+}
+
+function getBookmarkFrecencyBoost(bookmark: PopupSearchBookmark): number {
+  if (bookmark.frecencyBoost === undefined && !bookmark.openCount) return 0
+  return resolveBookmarkFrecencyBoost(bookmark)
+}
+
+function getDatasetMaxFrecencyBoost(bookmarks: PopupSearchBookmark[], index: SearchAccelerationIndex): number {
+  if (globalMaxFrecencyBoost === 0) {
+    return index.initialMaxFrecencyBoost
+  }
+  const cached = bookmarksMaxFrecencyBoost.get(bookmarks)
+  if (cached && cached.generation === frecencyMutationGeneration) {
+    return cached.maxBoost
+  }
+  let maxBoost = 0
+  for (const bookmark of bookmarks) {
+    const boost = getBookmarkFrecencyBoost(bookmark)
+    if (boost > maxBoost) maxBoost = boost
+  }
+  bookmarksMaxFrecencyBoost.set(bookmarks, { generation: frecencyMutationGeneration, maxBoost })
+  return maxBoost
+}
+
 function rankedComparator(parsed: ParsedPopupSearchQuery): typeof compareRankedSearchBookmarks {
-  return parsed.sort === 'recent'
-    ? (left, right) => Number(right.bookmark.dateAdded || 0) - Number(left.bookmark.dateAdded || 0) || compareRankedSearchBookmarks(left, right)
-    : compareRankedSearchBookmarks
+  if (parsed.sort === 'recent') {
+    return (left, right) => Number(right.bookmark.dateAdded || 0) - Number(left.bookmark.dateAdded || 0) || compareRankedSearchBookmarks(left, right)
+  }
+  if (parsed.sort === 'frequent') {
+    return (left, right) => compareByFrecency(left.bookmark, right.bookmark) || compareRankedSearchBookmarks(left, right)
+  }
+  return compareRankedSearchBookmarks
 }
 
 function getEvidenceHighlightText(bookmark: PopupSearchBookmark, evidence: SearchMatchEvidence): string[] {
@@ -640,7 +728,9 @@ function getEvidenceHighlightText(bookmark: PopupSearchBookmark, evidence: Searc
 }
 
 export function compareBookmarkSearchResults(left: PopupSearchResult, right: PopupSearchResult, sort: ParsedSearchQuery['sort'] = 'relevance'): number {
-  return (sort === 'recent' ? Number(right.dateAdded || 0) - Number(left.dateAdded || 0) : 0) || compareSearchResults(left, right)
+  if (sort === 'recent') return Number(right.dateAdded || 0) - Number(left.dateAdded || 0) || compareSearchResults(left, right)
+  if (sort === 'frequent') return compareByFrecency(left, right) || compareSearchResults(left, right)
+  return compareSearchResults(left, right)
 }
 
 export async function searchBookmarksCooperatively(
@@ -708,18 +798,36 @@ function parsePopupSearchQuery(query: BookmarkSearchQuery): ParsedPopupSearchQue
   const excludedTerms = parsed.excludedTerms
   const recencyHint = parsed.recencyHint
   const textTerms = parsed.textTerms
+  const tagFilters = parsed.tagFilters ?? []
+  const hasFilters = parsed.hasFilters ?? []
+  const excludedSiteFilters = parsed.excludedSiteFilters ?? []
+  const excludedFolderFilters = parsed.excludedFolderFilters ?? []
+  const excludedTagFilters = parsed.excludedTagFilters ?? []
+  const excludedHasFilters = parsed.excludedHasFilters ?? []
   const normalizedQuery = buildSearchTextQuery({ ...parsed, textTerms, excludedTerms })
   const hasStructuredFilters = Boolean(
     parsed.siteFilters.length ||
     parsed.urlFilters.length ||
     parsed.folderFilters.length ||
     parsed.typeFilters.length ||
+    tagFilters.length ||
+    hasFilters.length ||
     excludedTerms.length ||
-    parsed.dateRange || parsed.sort === 'recent'
+    excludedSiteFilters.length ||
+    excludedFolderFilters.length ||
+    excludedTagFilters.length ||
+    excludedHasFilters.length ||
+    parsed.dateRange || parsed.sort === 'recent' || parsed.sort === 'frequent'
   )
   const compactQuery = normalizeSearchTextCompact(normalizedQuery)
   const output: ParsedPopupSearchQuery = {
     ...parsed,
+    tagFilters,
+    hasFilters,
+    excludedSiteFilters,
+    excludedFolderFilters,
+    excludedTagFilters,
+    excludedHasFilters,
     textTerms,
     excludedTerms,
     normalizedQuery,
@@ -733,6 +841,7 @@ function parsePopupSearchQuery(query: BookmarkSearchQuery): ParsedPopupSearchQue
     domainEvidenceCache: new Map(),
     phraseTerms: parsed.literalTerms,
     siteMatchCache: new Map(),
+    excludedSiteMatchCache: new Map(),
     groups: undefined,
     resolvedGroups: undefined
   }
@@ -743,7 +852,8 @@ function parsePopupSearchQuery(query: BookmarkSearchQuery): ParsedPopupSearchQue
         ...parsed, termGroups: undefined, rawQuery: term,
         textTerms: group.literal ? [term] : term.split(/\s+/).filter(Boolean),
         literalTerms: group.literal ? [term] : [],
-        siteFilters: [], urlFilters: [], folderFilters: [], typeFilters: [], excludedTerms: [],
+        siteFilters: [], urlFilters: [], folderFilters: [], typeFilters: [], tagFilters: [], hasFilters: [], excludedTerms: [],
+        excludedSiteFilters: [], excludedFolderFilters: [], excludedTagFilters: [], excludedHasFilters: [],
         dateRange: null, sort: 'relevance', recencyHint: false, chips: []
       }))
     }))
@@ -792,11 +902,13 @@ function getQuickSearchScore(
   if (reasons) {
     matchesStructuredFilters(bookmark, parsedQuery, reasons)
     if (parsedQuery.sort === 'recent') addReason(reasons, '排序：最近添加优先')
+    else if (parsedQuery.sort === 'frequent') addReason(reasons, '排序：常用优先')
     else if (parsedQuery.recencyHint) addReason(reasons, '排序：相关性，偏向最近')
   }
+  const frecencyBoost = getBookmarkFrecencyBoost(bookmark)
   if (!query) {
     return parsedQuery.hasStructuredFilters || parsedQuery.recencyHint
-      ? 1 + (parsedQuery.recencyHint ? getBookmarkRecencyBoost(bookmark) : 0)
+      ? 1 + (parsedQuery.recencyHint ? getBookmarkRecencyBoost(bookmark) : 0) + frecencyBoost
       : 0
   }
 
@@ -865,7 +977,7 @@ function getQuickSearchScore(
   if (reasons && terms.length > 1) addReason(reasons, buildQueryCoverageReason(terms))
   if (typoCount) {
     return Math.max(1, (allTitleTerms ? 1320 : 500) - recoveryCost * 40 +
-      (parsedQuery.recencyHint ? getBookmarkRecencyBoost(bookmark) : 0))
+      (parsedQuery.recencyHint ? getBookmarkRecencyBoost(bookmark) : 0) + frecencyBoost)
   }
 
   // Keep match-quality tiers, then add bounded independent title/host evidence.
@@ -893,6 +1005,7 @@ function getQuickSearchScore(
   }
   score += corroboration / Math.max(1, terms.length)
   if (parsedQuery.recencyHint) score += getBookmarkRecencyBoost(bookmark)
+  score += frecencyBoost
   return Math.max(1, score)
 }
 
@@ -1014,6 +1127,7 @@ function getContextMatchLabel(
   if (bookmark.tagTags.some(value => value.includes(term))) return '标签'
   if (bookmark.tagTopics.some(value => value.includes(term))) return '主题'
   if (bookmark.normalizedPath.includes(term)) return '文件夹'
+  if (bookmark.tagNotes.includes(term)) return '备注'
   if (bookmark.tagSummary.includes(term)) return '摘要'
   if (bookmark.tagContentType.includes(term)) return '类型'
   return '网页内容'
@@ -1129,7 +1243,7 @@ function rankIndexedCandidates(
     if (!matchesSearchCandidateFilters(bookmark, parsedQuery)) continue
     const derived = derivedCache.get(bookmark) || getBookmarkDerived(bookmark)
     const worst = collector.size >= limit ? collector.worst : undefined
-    if (worst && parsedQuery.normalizedQuery && !parsedQuery.approximateTerms && !parsedQuery.groups && parsedQuery.sort !== 'recent') {
+    if (worst && parsedQuery.normalizedQuery && !parsedQuery.approximateTerms && !parsedQuery.groups && parsedQuery.sort !== 'recent' && parsedQuery.sort !== 'frequent') {
       // Bound metadata by this bookmark's actual fields. Check title (including
       // pinyin), host and URL separately, including the host's support for each term.
       // This is a score bound, never a cap on the number of candidates.
@@ -1159,7 +1273,7 @@ function rankIndexedCandidates(
       if (fieldBound < 1000) fieldBound = Math.max(fieldBound, relevanceFieldScore(bookmark.normalizedUrl, query, 1000, 800, 600))
       if (fieldBound < 900) fieldBound = Math.max(fieldBound, relevanceFieldScore(derived.compactUrl, compactQuery, 900, 700, 500))
       const upperBound = fieldBound + termBound + corroborationBound +
-        (terms.length > 1 ? scoreOrderedTermProximity(bookmark.normalizedTitle, terms) : 0) + (parsedQuery.recencyHint ? 120 : 0)
+        (terms.length > 1 ? scoreOrderedTermProximity(bookmark.normalizedTitle, terms) : 0) + (parsedQuery.recencyHint ? 120 : 0) + getBookmarkFrecencyBoost(bookmark)
       if (upperBound < worst.score || (upperBound === worst.score && compareBookmarkOrder(bookmark, worst.bookmark) >= 0)) continue
     }
     const score = getQuickSearchScore(bookmark, parsedQuery, terms, derived, true)
@@ -1189,6 +1303,11 @@ function buildCompactSearchFields(bookmark: PopupSearchBookmark): CompactSearchF
       label: '紧凑主题',
       weight: 100
     })),
+    ...(bookmark.tagNotes ? [{
+      value: normalizeSearchTextCompact(bookmark.tagNotes),
+      label: '紧凑备注',
+      weight: 95
+    }] : []),
     ...(bookmark.pinyinFields ? [
       ...buildCompactPinyinFields(bookmark.pinyinFields.title, '标题', 240, true),
       ...buildCompactPinyinFields(bookmark.pinyinFields.path, '文件夹', 40),
@@ -1234,6 +1353,14 @@ function matchesStructuredFilters(
     url: bookmark.normalizedUrl,
     path: bookmark.path,
     type: bookmark.tagContentType,
+    tags: bookmark.tagTags,
+    notes: bookmark.tagNotes,
+    open: Boolean(bookmark.openTab),
+    hasSnapshot: Boolean(bookmark.hasSnapshot),
+    hasHighlights: Boolean(bookmark.hasHighlights),
+    hasReminder: Boolean(bookmark.hasReminder),
+    isDuplicate: Boolean(bookmark.isDuplicate),
+    isBroken: Boolean(bookmark.isBroken),
     dateAdded: bookmark.dateAdded
   })) {
     return false
@@ -1278,6 +1405,109 @@ function matchesStructuredFilters(
     addReason(reasons, `筛选：类型 ${matchedType}`)
   }
 
+  const tagFilters = parsedQuery.tagFilters ?? []
+  const hasFilters = parsedQuery.hasFilters ?? []
+  const excludedSiteFilters = parsedQuery.excludedSiteFilters ?? []
+  const excludedFolderFilters = parsedQuery.excludedFolderFilters ?? []
+  const excludedTagFilters = parsedQuery.excludedTagFilters ?? []
+  const excludedHasFilters = parsedQuery.excludedHasFilters ?? []
+
+  if (tagFilters.length) {
+    const effectiveTags = bookmark.tagTags.map((tag) => tag.replace(/^#+/, '').trim()).filter(Boolean)
+    const allTagsMatched = tagFilters.every((filter) =>
+      effectiveTags.some((tag) => tag.includes(filter))
+    )
+    if (!allTagsMatched) {
+      return false
+    }
+    for (const filter of tagFilters) {
+      addReason(reasons, `筛选：标签 ${filter}`)
+    }
+  }
+
+  if (hasFilters.includes('tags')) {
+    addReason(reasons, '筛选：含标签')
+  }
+
+  if (hasFilters.includes('untagged')) {
+    addReason(reasons, '筛选：未打标签')
+  }
+
+  if (hasFilters.includes('notes')) {
+    addReason(reasons, '筛选：含笔记')
+  }
+
+  if (hasFilters.includes('open')) {
+    addReason(reasons, '筛选：已打开')
+  }
+
+  if (hasFilters.includes('snapshot')) {
+    addReason(reasons, '筛选：含离线快照')
+  }
+
+  if (hasFilters.includes('highlights')) {
+    addReason(reasons, '筛选：含划词摘录')
+  }
+
+  if (hasFilters.includes('reminder')) {
+    addReason(reasons, '筛选：含定时提醒')
+  }
+
+  if (hasFilters.includes('duplicate')) {
+    addReason(reasons, '筛选：重复书签')
+  }
+
+  if (hasFilters.includes('broken')) {
+    addReason(reasons, '筛选：失效链接')
+  }
+
+  if (excludedSiteFilters.length) {
+    addReason(reasons, `排除：站点 ${excludedSiteFilters.join('、')}`)
+  }
+  if (excludedFolderFilters.length) {
+    addReason(reasons, `排除：文件夹 ${excludedFolderFilters.join('、')}`)
+  }
+
+  if (excludedTagFilters.length) {
+    addReason(reasons, `排除：标签 ${excludedTagFilters.join('、')}`)
+  }
+
+  if (excludedHasFilters.includes('tags')) {
+    addReason(reasons, '排除：含标签')
+  }
+
+  if (excludedHasFilters.includes('untagged')) {
+    addReason(reasons, '排除：未打标签')
+  }
+
+  if (excludedHasFilters.includes('open')) {
+    addReason(reasons, '排除：已打开')
+  }
+
+  if (excludedHasFilters.includes('notes')) {
+    addReason(reasons, '排除：含笔记')
+  }
+
+  if (excludedHasFilters.includes('snapshot')) {
+    addReason(reasons, '排除：有快照')
+  }
+
+  if (excludedHasFilters.includes('highlights')) {
+    addReason(reasons, '排除：有摘录')
+  }
+
+  if (excludedHasFilters.includes('reminder')) {
+    addReason(reasons, '排除：有提醒')
+  }
+
+  if (excludedHasFilters.includes('duplicate')) {
+    addReason(reasons, '排除：重复项')
+  }
+
+  if (excludedHasFilters.includes('broken')) {
+    addReason(reasons, '排除：失效链接')
+  }
+
   if (parsedQuery.excludedTerms.length) {
     addReason(reasons, `排除：${parsedQuery.excludedTerms.join('、')}`)
   }
@@ -1317,6 +1547,7 @@ function collectApproximateSearchTokens(bookmark: PopupSearchBookmark): string[]
     derived.normalizedDomain,
     bookmark.normalizedPath,
     bookmark.tagSummary,
+    bookmark.tagNotes,
     bookmark.tagContentType,
     ...bookmark.tagTopics,
     ...bookmark.tagTags,
@@ -1446,7 +1677,8 @@ function createSearchAccelerationIndex(
     exactTitles: new Map(),
     titleTermCache: new Map(),
     bodyPostings: new Map(),
-    bodyBookmarkIds: []
+    bodyBookmarkIds: [],
+    initialMaxFrecencyBoost: ordered.reduce((max, bookmark) => Math.max(max, getBookmarkFrecencyBoost(bookmark)), 0)
   }
 }
 
@@ -1596,8 +1828,10 @@ function getIndexedSearchCandidates(
     parsedQuery.resolvedGroups?.clear()
     return rankIndexedCandidates(index.bookmarks, candidatesForGroups(true), parsedQuery, terms, limit)
   }
+  const maxFrecencyBoost = getDatasetMaxFrecencyBoost(bookmarks, index)
+  const isCustomSort = parsedQuery.sort === 'recent' || parsedQuery.sort === 'frequent'
   if (terms.length === 1 && !parsedQuery.phraseTerms.length && !parsedQuery.hasStructuredFilters &&
-    !parsedQuery.recencyHint && parsedQuery.sort !== 'recent' && limit <= MAX_POPUP_SEARCH_RESULTS) {
+    !parsedQuery.recencyHint && !isCustomSort && maxFrecencyBoost === 0 && limit <= MAX_POPUP_SEARCH_RESULTS) {
     const term = terms[0]
     const prefixIds = index.titlePrefixTop.get(term)
     if (prefixIds?.length) {
@@ -1613,11 +1847,11 @@ function getIndexedSearchCandidates(
       if (prefixResults.length >= limit && prefixResults[limit - 1].score >= 2920) return prefixResults
     }
   }
-  if (terms.length && parsedQuery.sort !== 'recent') {
+  if (terms.length && !isCustomSort) {
     const titleLists = terms.map(term => getTitleTermPostings(index, term))
     const titleResults = rankIndexedCandidates(index.bookmarks, intersectPostingLists(titleLists), parsedQuery, terms, limit)
     const partialTitleBoost = MAX_TITLE_DOMAIN_BOOST * (terms.length - 1) / terms.length
-    const otherFieldBound = 1820 + partialTitleBoost + (terms.length > 1 ? 48 : 0) + (parsedQuery.recencyHint ? 120 : 0)
+    const otherFieldBound = 1820 + partialTitleBoost + (terms.length > 1 ? 48 : 0) + (parsedQuery.recencyHint ? 120 : 0) + Math.max(maxFrecencyBoost, MAX_FRECENCY_BOOST)
     if (titleResults.length >= limit && titleResults[limit - 1].score > otherFieldBound) return titleResults
   }
   const postings = terms.map(term => getTermPostings(index, term))
@@ -1635,9 +1869,9 @@ function getIndexedSearchCandidates(
   const expanded = terms.map((term, termIndex) => parsedQuery.phraseTerms.includes(term)
     ? { postings: postings[termIndex], minimumCost: Infinity }
     : getRecoveredTermPostings(index, term))
-  if (!direct.length && parsedQuery.sort !== 'recent') {
+  if (!direct.length && !isCustomSort) {
     const minimumCost = Math.min(...expanded.map(term => term.minimumCost))
-    parsedQuery.recoveryScoreCeiling = 1320 - minimumCost * 40 + (parsedQuery.recencyHint ? 120 : 0)
+    parsedQuery.recoveryScoreCeiling = 1320 - minimumCost * 40 + (parsedQuery.recencyHint ? 120 : 0) + Math.max(maxFrecencyBoost, MAX_FRECENCY_BOOST)
   }
   return rankIndexedCandidates(index.bookmarks, intersectPostingLists(expanded.map(term => term.postings)), parsedQuery, terms, limit)
 }
@@ -1829,9 +2063,55 @@ function matchesSearchCandidateFilters(
     }
     if (!matches) return false
   }
+  const excludedSiteFilters = parsedQuery.excludedSiteFilters ?? []
+  if (excludedSiteFilters.length) {
+    const key = bookmark.domain || bookmark.normalizedUrl
+    let excluded = parsedQuery.excludedSiteMatchCache.get(key)
+    if (excluded === undefined) {
+      excluded = excludedSiteFilters.some(filter => matchesSearchSiteFilter(filter, bookmark.domain || '', bookmark.normalizedUrl))
+      parsedQuery.excludedSiteMatchCache.set(key, excluded)
+    }
+    if (excluded) return false
+  }
   if (parsedQuery.urlFilters.length && !parsedQuery.urlFilters.some(filter => bookmark.normalizedUrl.includes(filter))) return false
   if (parsedQuery.folderFilters.length && !parsedQuery.folderFilters.some(filter => bookmark.normalizedPath.includes(filter))) return false
+  const excludedFolderFilters = parsedQuery.excludedFolderFilters ?? []
+  if (excludedFolderFilters.length && excludedFolderFilters.some(filter => bookmark.normalizedPath.includes(filter))) return false
   if (parsedQuery.typeFilters.length && !parsedQuery.typeFilters.some(filter => bookmark.tagContentType.includes(filter))) return false
+  const tagFilters = parsedQuery.tagFilters ?? []
+  const hasFilters = parsedQuery.hasFilters ?? []
+  const excludedTagFilters = parsedQuery.excludedTagFilters ?? []
+  const excludedHasFilters = parsedQuery.excludedHasFilters ?? []
+  if (
+    tagFilters.length ||
+    excludedTagFilters.length ||
+    hasFilters.includes('tags') ||
+    hasFilters.includes('untagged') ||
+    excludedHasFilters.includes('tags') ||
+    excludedHasFilters.includes('untagged')
+  ) {
+    const effectiveTags = bookmark.tagTags.map((tag) => tag.replace(/^#+/, '').trim()).filter(Boolean)
+    if (tagFilters.length && !tagFilters.every(filter => effectiveTags.some(tag => tag.includes(filter)))) return false
+    if (excludedTagFilters.length && excludedTagFilters.some(filter => effectiveTags.some(tag => tag.includes(filter)))) return false
+    if (hasFilters.includes('tags') && effectiveTags.length === 0) return false
+    if (hasFilters.includes('untagged') && effectiveTags.length > 0) return false
+    if (excludedHasFilters.includes('tags') && effectiveTags.length > 0) return false
+    if (excludedHasFilters.includes('untagged') && effectiveTags.length === 0) return false
+  }
+  if (hasFilters.includes('notes') && !bookmark.tagNotes.trim()) return false
+  if (excludedHasFilters.includes('notes') && Boolean(bookmark.tagNotes.trim())) return false
+  if (hasFilters.includes('open') && !bookmark.openTab) return false
+  if (excludedHasFilters.includes('open') && Boolean(bookmark.openTab)) return false
+  if (hasFilters.includes('snapshot') && !bookmark.hasSnapshot) return false
+  if (excludedHasFilters.includes('snapshot') && Boolean(bookmark.hasSnapshot)) return false
+  if (hasFilters.includes('highlights') && !bookmark.hasHighlights) return false
+  if (excludedHasFilters.includes('highlights') && Boolean(bookmark.hasHighlights)) return false
+  if (hasFilters.includes('reminder') && !bookmark.hasReminder) return false
+  if (excludedHasFilters.includes('reminder') && Boolean(bookmark.hasReminder)) return false
+  if (hasFilters.includes('duplicate') && !bookmark.isDuplicate) return false
+  if (excludedHasFilters.includes('duplicate') && Boolean(bookmark.isDuplicate)) return false
+  if (hasFilters.includes('broken') && !bookmark.isBroken) return false
+  if (excludedHasFilters.includes('broken') && Boolean(bookmark.isBroken)) return false
   if (parsedQuery.excludedTerms.some(term => hasBookmarkLiteralTerm(bookmark, term))) return false
   if (parsedQuery.dateRange) {
     const date = Number(bookmark.dateAdded)

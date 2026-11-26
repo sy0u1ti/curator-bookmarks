@@ -5,9 +5,11 @@ import type {
 } from '../shared/content-snapshots.js'
 import type { BookmarkRecord } from '../shared/types.js'
 import type { NaturalSearchPlan } from '../popup/natural-search.js'
-import { indexBookmarkForSearch, searchBookmarksTopK } from '../popup/search-lookup.js'
+import { applyBookmarkActivityFrecency, indexBookmarkForSearch, searchBookmarksTopK } from '../popup/search-lookup.js'
+import type { BookmarkActivityMetrics } from '../shared/search/frecency.js'
 import { extractDomain } from '../shared/text.js'
 import { parseSearchQuery, type ParsedSearchQuery } from '../shared/search-query.js'
+import { queryUsesStatusSetsFilter, type BookmarkSearchStatusSets } from '../shared/search-status-sets.js'
 import { isSearchContentForBookmark } from '../shared/search/content-identity.js'
 import type { PopupSearchBookmark } from '../popup/search.js'
 import { requiresPinyinTokens } from '../shared/search/pinyin-query.js'
@@ -15,6 +17,15 @@ import {
   invalidateSearchAccelerationForBookmarks,
   scheduleSearchAccelerationWarmup
 } from '../popup/search.js'
+import type { NewtabDigestBookmarkLike } from './newtab-widgets-data.js'
+import type {
+  NewTabConsolidatedModuleKey,
+  NewTabMigratedSubTabHints,
+  NewTabModuleSettingKey,
+  NewTabWidgetPlacementMap,
+  NewTabWidgetSizeMap
+} from './module-settings.js'
+import type { NewTabWorkspaceSettings } from '../shared/newtab-workspace-settings.js'
 
 export type NewTabContentState =
   | { type: 'loading' }
@@ -43,6 +54,47 @@ export interface NewTabSearchModule {
   placement: 'utility'
 }
 
+export interface NewTabClockModule {
+  id: 'clock'
+  kind: 'clock'
+  placement: 'utility'
+}
+
+export interface NewTabWidgetsDockModule {
+  id: 'widgets-dock'
+  kind: 'widgets-dock'
+  placement: 'utility'
+  moduleOrder?: readonly NewTabModuleSettingKey[]
+  widgetPlacement?: Partial<NewTabWidgetPlacementMap>
+  widgetSize?: Partial<NewTabWidgetSizeMap>
+  initialSubTabHints?: NewTabMigratedSubTabHints
+  onConsumeInitialTabHint?: (module: NewTabConsolidatedModuleKey) => void
+  showClock?: boolean
+  showWorldClock?: boolean
+  showWeather?: boolean
+  showSpaces: boolean
+  showNotes: boolean
+  showFocus: boolean
+  showCountdown?: boolean
+  showDigest: boolean
+  showRss?: boolean
+  showReminders?: boolean
+  showQuote?: boolean
+  showCalculator?: boolean
+  sharedBookmarks?: readonly NewtabDigestBookmarkLike[]
+  spaceBookmarks?: readonly NewtabDigestBookmarkLike[]
+  digestBookmarks?: readonly NewtabDigestBookmarkLike[]
+  openInNewTab?: boolean
+  openSpaceInNewTab?: boolean
+  openRssInNewTab?: boolean
+  openRemindersInNewTab?: boolean
+  openDigestInNewTab?: boolean
+  workspaceSettings?: NewTabWorkspaceSettings
+  onRecordDigestOpen?: (bookmarkId: string) => void
+  onBookmarkCreated?: () => void
+  onOpenInbox: () => void
+}
+
 export interface NewTabBookmarksModule {
   id: 'bookmarks'
   iconVerticalCenter: boolean
@@ -65,10 +117,12 @@ export interface NewTabMissingFolderModule extends MissingFolderViewOptions {
 
 export type NewTabPageModule =
   | NewTabBookmarksModule
+  | NewTabClockModule
   | NewTabLoadingModule
   | NewTabMissingFolderModule
   | NewTabOnboardingModule
   | NewTabSearchModule
+  | NewTabWidgetsDockModule
 
 export interface NewTabPageOptions {
   modules: NewTabPageModule[]
@@ -166,6 +220,7 @@ export interface SearchBookmarkSuggestion {
   id: string
   title: string
   url: string
+  expandedUrl?: string
   folderTitle: string
   folderPath: string
   score: number
@@ -367,6 +422,73 @@ export function getAutoCenteredSearchOffsetY({
   return clampNumber(offset, min, max, fallback)
 }
 
+export interface BlockCenteredSearchOffsetInput {
+  baseSearchTop: number
+  blockHeight: number
+  availableTop: number
+  availableBottom: number
+  minOffsetY?: number
+  maxOffsetY?: number
+}
+
+export function getBlockCenteredSearchOffsetY({
+  baseSearchTop,
+  blockHeight,
+  availableTop,
+  availableBottom,
+  minOffsetY = DEFAULT_ADAPTIVE_SEARCH_OFFSET_MIN,
+  maxOffsetY = DEFAULT_ADAPTIVE_SEARCH_OFFSET_MAX
+}: BlockCenteredSearchOffsetInput): number {
+  const min = Math.min(minOffsetY, maxOffsetY)
+  const max = Math.max(minOffsetY, maxOffsetY)
+  if (
+    !Number.isFinite(baseSearchTop) ||
+    !Number.isFinite(blockHeight) ||
+    blockHeight <= 0 ||
+    !Number.isFinite(availableTop) ||
+    !Number.isFinite(availableBottom)
+  ) {
+    return clampNumber(0, min, max, 0)
+  }
+  const availableHeight = availableBottom - availableTop
+  if (availableHeight < blockHeight) {
+    return clampNumber(0, min, max, 0)
+  }
+  const centeredTop = availableTop + ((availableHeight - blockHeight) / 2)
+  return clampNumber(Math.round(centeredTop - baseSearchTop), min, max, 0)
+}
+
+export interface FlowCenteredSearchOffsetInput {
+  baseSearchTop: number
+  availableTop: number
+  baseFreeSpace: number
+  minOffsetY?: number
+  maxOffsetY?: number
+}
+
+export function getFlowCenteredSearchOffsetY({
+  baseSearchTop,
+  availableTop,
+  baseFreeSpace,
+  minOffsetY = DEFAULT_ADAPTIVE_SEARCH_OFFSET_MIN,
+  maxOffsetY = DEFAULT_ADAPTIVE_SEARCH_OFFSET_MAX
+}: FlowCenteredSearchOffsetInput): number {
+  const min = Math.min(minOffsetY, maxOffsetY)
+  const max = Math.max(minOffsetY, maxOffsetY)
+  if (
+    !Number.isFinite(baseSearchTop) ||
+    !Number.isFinite(availableTop) ||
+    !Number.isFinite(baseFreeSpace) ||
+    baseFreeSpace <= 0
+  ) {
+    return clampNumber(0, min, max, 0)
+  }
+  const topOffsetFromAvailable = baseSearchTop - availableTop
+  const solvedOffset = Math.round((baseFreeSpace / 2 - topOffsetFromAvailable) / 1.5)
+  const boundedMax = Math.min(max, Math.floor(baseFreeSpace))
+  return clampNumber(Math.max(0, solvedOffset), min, Math.max(min, boundedMax), 0)
+}
+
 export function resolveNewTabContentState(
   input: ResolveNewTabContentStateInput
 ): NewTabContentState {
@@ -390,6 +512,9 @@ export function resolveNewTabContentState(
 
 export interface NewTabSearchSuggestionOptions {
   now?: number
+  openTabMatcher?: (url: string) => boolean
+  statusSets?: BookmarkSearchStatusSets
+  activityRecords?: Readonly<Record<string, BookmarkActivityMetrics>> | null
   naturalSearchPlan?: NaturalSearchPlan | null
 }
 
@@ -576,11 +701,40 @@ export function getNewTabSourceAnchorId(sourceId: string): string {
   return `newtab-source-${safeId || 'folder'}`
 }
 
+function applyOpenTabMatcherIfNeeded(
+  parsed: ReturnType<typeof parseSearchQuery>,
+  popupBookmarks: PopupSearchBookmark[],
+  openTabMatcher?: (url: string) => boolean
+): void {
+  if (!parsed.hasFilters.includes('open') && !parsed.excludedHasFilters?.includes('open')) {
+    return
+  }
+  for (const bookmark of popupBookmarks) {
+    bookmark.openTab = Boolean(openTabMatcher?.(bookmark.url))
+  }
+}
+
+function applyStatusSetsIfNeeded(
+  parsed: ReturnType<typeof parseSearchQuery>,
+  popupBookmarks: PopupSearchBookmark[],
+  statusSets?: BookmarkSearchStatusSets
+): void {
+  if (!statusSets || !queryUsesStatusSetsFilter(parsed)) {
+    return
+  }
+  for (const bookmark of popupBookmarks) {
+    bookmark.hasSnapshot = statusSets.snapshotIds.has(bookmark.id)
+    bookmark.hasReminder = statusSets.reminderIds.has(bookmark.id)
+    bookmark.isDuplicate = statusSets.duplicateIds.has(bookmark.id)
+    bookmark.isBroken = statusSets.brokenIds.has(bookmark.id)
+  }
+}
+
 function getSearchBookmarkSuggestionsFromIndex(
   query: string,
   index: NewTabSearchIndexEntry[] | NewTabPreparedSearchIndex,
   limit: number,
-  _options: NewTabSearchSuggestionOptions = {}
+  options: NewTabSearchSuggestionOptions = {}
 ): SearchBookmarkSuggestion[] {
   const normalizedQuery = normalizeNewTabSearchText(query)
   if (!normalizedQuery || limit <= 0) {
@@ -588,8 +742,12 @@ function getSearchBookmarkSuggestionsFromIndex(
   }
 
   const preparedIndex = Array.isArray(index) ? prepareNewTabSearchIndex(index) : index
+  const parsed = parseSearchQuery(query, options.now)
   const popupBookmarks = preparedIndex.popupSearchBookmarks ||= getFallbackPopupSearchBookmarks(preparedIndex.entries)
-  const results = searchBookmarksTopK(query, popupBookmarks, limit)
+  applyOpenTabMatcherIfNeeded(parsed, popupBookmarks, options.openTabMatcher)
+  applyStatusSetsIfNeeded(parsed, popupBookmarks, options.statusSets)
+  applyBookmarkActivityFrecency(popupBookmarks, options.activityRecords, options.now)
+  const results = searchBookmarksTopK(parsed, popupBookmarks, limit)
   return results
     .map((result) => getSuggestionFromFallbackPopupResult(preparedIndex, result.id, result.score))
     .filter((suggestion): suggestion is SearchBookmarkSuggestion => Boolean(suggestion))
@@ -632,6 +790,9 @@ export async function getPopupSearchBookmarkSuggestionsFromIndex(
   const parsed = parseSearchQuery(query, options.now)
   await ensureNewTabSnapshotFullText(preparedIndex)
   const popupBookmarks = getPreparedPopupSearchBookmarks(preparedIndex, indexBookmarkForSearch)
+  applyOpenTabMatcherIfNeeded(parsed, popupBookmarks, options.openTabMatcher)
+  applyStatusSetsIfNeeded(parsed, popupBookmarks, options.statusSets)
+  applyBookmarkActivityFrecency(popupBookmarks, options.activityRecords, options.now)
   await ensurePopupBookmarksHavePinyinIfNeeded(parsed, preparedIndex, popupBookmarks)
 
   return searchBookmarksTopK(parsed, popupBookmarks, limit)
@@ -656,6 +817,9 @@ export async function getNaturalSearchBookmarkSuggestionsFromIndex(
   const plan = options.naturalSearchPlan || buildLocalNaturalSearchPlan(query, options.now)
   await ensureNewTabSnapshotFullText(preparedIndex)
   const popupBookmarks = getPreparedPopupSearchBookmarks(preparedIndex, indexBookmarkForSearch)
+  applyOpenTabMatcherIfNeeded(plan.query, popupBookmarks, options.openTabMatcher)
+  applyStatusSetsIfNeeded(plan.query, popupBookmarks, options.statusSets)
+  applyBookmarkActivityFrecency(popupBookmarks, options.activityRecords, options.now)
   await ensurePopupBookmarksHavePinyinIfNeeded(plan.query, preparedIndex, popupBookmarks)
   return searchNaturalBookmarks(plan, popupBookmarks, limit)
     .map((result) => getSuggestionFromPopupResult(preparedIndex, result.id, result.score))

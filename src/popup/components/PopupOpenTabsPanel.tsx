@@ -1,0 +1,735 @@
+import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react'
+import { getSnapshotFaviconSrc } from '../../shared/content-snapshot-reader'
+import { closeTransientPopup } from '../../shared/extension-surfaces'
+import {
+  activateOpenWindowTab,
+  archiveSelectedOpenTabs,
+  buildCanonicalBookmarkLookup,
+  buildCanonicalOpenTabKey,
+  closeOpenWindowTab,
+  filterOpenWindowTabs,
+  queryCurrentWindowSaveableTabs,
+  type OpenWindowTabItem
+} from '../../shared/open-tabs-workspace'
+import { enqueueReadLaterItem } from '../../shared/read-later'
+import { cleanTrackingUrl } from '../../shared/url-cleaner'
+import { Button } from '../../ui/base/Button'
+import { Input } from '../../ui/base/Input'
+import { Popover } from '../../ui/base/Popover'
+import { StatusMessage } from '../../ui/base/StatusMessage'
+import { cx } from '../../ui/base/utils'
+import { Icon } from '../../ui/icons/Icon'
+import { NumberPop } from '../../ui/motion/NumberPop'
+import { hasOpenTabsPermission, requestOpenTabsPermissionGrant } from '../open-tabs-permission'
+import { popupActivities } from '../popup-activity-store'
+import { refreshPopupBookmarks } from '../popup-controller'
+import { closePopupQuickTag } from '../popup-quick-tag-state'
+import { setPopupInboxOpen } from '../popup-inbox-state'
+import { usePopupLiveBookmarksSnapshot } from '../popup-live-bookmarks-store'
+import { isPopupOpenTabsOpen, setPopupOpenTabsOpen, usePopupOpenTabsOpen } from '../popup-open-tabs-state'
+import { setPopupSyncOpen } from '../popup-sync-state'
+import { PopupFolderPicker } from './PopupFolderPicker'
+import type { PopupFolderPickerState, PopupFolderTreeOptionViewModel } from './PopupViewModels'
+
+const ROW_ACTION_BTN_CLASS = [
+  'inline-flex h-7 w-7 shrink-0 cursor-pointer items-center justify-center rounded-ds-sm border-0 bg-transparent p-0 text-ds-text-muted outline-none',
+  'transition-colors duration-ds-fast hover:bg-ds-active hover:text-ds-text-primary focus-visible:outline focus-visible:outline-2 focus-visible:outline-ds-focus disabled:cursor-default disabled:opacity-45'
+].join(' ')
+
+const CHECKBOX_CLASS =
+  'inline-flex h-3.5 w-3.5 shrink-0 items-center justify-center rounded-ds-xs border border-ds-border bg-transparent text-transparent transition-colors duration-ds-fast data-[checked=true]:border-ds-accent data-[checked=true]:bg-ds-accent data-[checked=true]:text-ds-accent-contrast'
+
+function TabFavicon({ url, favIconUrl }: { url: string; favIconUrl: string }) {
+  const src = useMemo(() => favIconUrl || getSnapshotFaviconSrc(url), [favIconUrl, url])
+  const [failed, setFailed] = useState(false)
+  if (!src || failed) {
+    return <Icon name="Globe" size={14} className="shrink-0 text-ds-text-muted" aria-hidden="true" />
+  }
+  return (
+    <img
+      src={src}
+      alt=""
+      width={14}
+      height={14}
+      className="block h-3.5 w-3.5 shrink-0 rounded-ds-xs object-contain"
+      onError={() => setFailed(true)}
+    />
+  )
+}
+
+export function togglePopupOpenTabsPanel(): void {
+  const next = !isPopupOpenTabsOpen()
+  if (next) {
+    setPopupInboxOpen(false)
+    setPopupSyncOpen(false)
+    closePopupQuickTag()
+  }
+  setPopupOpenTabsOpen(next)
+}
+
+export function PopupOpenTabsTrigger() {
+  const open = usePopupOpenTabsOpen()
+  return (
+    <Button
+      id="popup-open-tabs-toggle"
+      size="icon-sm"
+      variant="ghost"
+      aria-label="打开当前窗口标签页台"
+      aria-pressed={open}
+      title="当前窗口标签页 (Alt+O)"
+      className={cx(open && 'bg-ds-accent-soft text-ds-accent-text hover:bg-ds-accent-soft hover:text-ds-accent-text')}
+      onClick={togglePopupOpenTabsPanel}
+    >
+      <Icon name="Layers" size={16} aria-hidden="true" />
+    </Button>
+  )
+}
+
+export function PopupOpenTabsPanel({ className }: { className?: string }) {
+  const { bookmarks, selectableFolders } = usePopupLiveBookmarksSnapshot()
+  const bookmarkLookup = useMemo(() => buildCanonicalBookmarkLookup(bookmarks), [bookmarks])
+  const bookmarkLookupRef = useRef(bookmarkLookup)
+  bookmarkLookupRef.current = bookmarkLookup
+
+  const [permissionGranted, setPermissionGranted] = useState<boolean | null>(null)
+  const [tabs, setTabs] = useState<OpenWindowTabItem[]>([])
+  const [loading, setLoading] = useState(true)
+  const [error, setError] = useState('')
+  const [query, setQuery] = useState('')
+  const [activeIndex, setActiveIndex] = useState(0)
+  const [selectedIds, setSelectedIds] = useState<Set<number>>(() => new Set())
+  const [closeAfterArchive, setCloseAfterArchive] = useState(false)
+  const [pickerOpen, setPickerOpen] = useState(false)
+  const [folderQuery, setFolderQuery] = useState('')
+  const [collapsedIds, setCollapsedIds] = useState<Set<string>>(() => new Set())
+  const [busyTabId, setBusyTabId] = useState<number | null>(null)
+  const [archiving, setArchiving] = useState(false)
+  const filterInputRef = useRef<HTMLInputElement | null>(null)
+  const composingRef = useRef(false)
+  const refreshRunRef = useRef(0)
+
+  const loadTabs = useCallback(async (knownGranted?: boolean, { preserveError = false } = {}) => {
+    const runId = ++refreshRunRef.current
+    try {
+      const granted = knownGranted ?? (await hasOpenTabsPermission())
+      if (runId !== refreshRunRef.current) return
+      setPermissionGranted(granted)
+      if (!granted) {
+        setTabs([])
+        setLoading(false)
+        if (!preserveError) setError('')
+        return
+      }
+      const nextTabs = await queryCurrentWindowSaveableTabs(bookmarkLookupRef.current)
+      if (runId !== refreshRunRef.current) return
+      setTabs(nextTabs)
+      setSelectedIds((prev) => {
+        const valid = new Set(nextTabs.map((t) => t.tabId))
+        const filtered = new Set<number>()
+        for (const id of prev) if (valid.has(id)) filtered.add(id)
+        return filtered
+      })
+      if (!preserveError) setError('')
+    } catch (reason) {
+      if (runId !== refreshRunRef.current) return
+      console.warn('[PopupOpenTabsPanel] loadTabs failed', reason)
+      setError(reason instanceof Error ? reason.message : '读取当前窗口标签页失败。')
+    } finally {
+      if (runId === refreshRunRef.current) {
+        setLoading(false)
+      }
+    }
+  }, [])
+
+  useEffect(() => {
+    setLoading(true)
+    void loadTabs()
+  }, [loadTabs])
+
+  useEffect(() => {
+    setTabs((prev) =>
+      prev.map((tab) => {
+        const key = buildCanonicalOpenTabKey(tab.url)
+        const bookmarkedFolder = key ? bookmarkLookup.get(key) : undefined
+        const bookmarked = Boolean(bookmarkedFolder)
+        if (tab.bookmarked === bookmarked && tab.bookmarkedFolder === bookmarkedFolder) {
+          return tab
+        }
+        return { ...tab, bookmarked, bookmarkedFolder }
+      })
+    )
+  }, [bookmarkLookup])
+
+  useEffect(() => {
+    if (!permissionGranted || typeof chrome === 'undefined' || !chrome.tabs) return
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const schedule = () => {
+      clearTimeout(timer)
+      timer = setTimeout(() => void loadTabs(true), 80)
+    }
+    chrome.tabs.onCreated?.addListener(schedule)
+    chrome.tabs.onUpdated?.addListener(schedule)
+    chrome.tabs.onRemoved?.addListener(schedule)
+    chrome.tabs.onActivated?.addListener(schedule)
+    return () => {
+      clearTimeout(timer)
+      chrome.tabs.onCreated?.removeListener(schedule)
+      chrome.tabs.onUpdated?.removeListener(schedule)
+      chrome.tabs.onRemoved?.removeListener(schedule)
+      chrome.tabs.onActivated?.removeListener(schedule)
+    }
+  }, [permissionGranted, loadTabs])
+
+  useEffect(() => {
+    window.requestAnimationFrame(() => {
+      filterInputRef.current?.focus({ preventScroll: true })
+    })
+  }, [])
+
+  const filteredTabs = useMemo(() => filterOpenWindowTabs(tabs, query), [tabs, query])
+
+  useEffect(() => {
+    setActiveIndex((prev) => (filteredTabs.length ? Math.min(prev, filteredTabs.length - 1) : 0))
+  }, [filteredTabs.length])
+
+  const allVisibleSelected =
+    filteredTabs.length > 0 && filteredTabs.every((tab) => selectedIds.has(tab.tabId))
+
+  const selectedTabs = useMemo(
+    () => tabs.filter((tab) => selectedIds.has(tab.tabId)),
+    [tabs, selectedIds]
+  )
+
+  const folderMap = useMemo(() => {
+    const map = new Map<string, (typeof selectableFolders)[number]>()
+    for (const folder of selectableFolders) map.set(folder.id, folder)
+    return map
+  }, [selectableFolders])
+
+  const pickerState = useMemo<PopupFolderPickerState>(() => {
+    const keyword = folderQuery.trim().toLowerCase()
+    const treeOptions: PopupFolderTreeOptionViewModel[] = []
+    let hiddenAboveDepth: number | null = null
+    for (const folder of selectableFolders) {
+      if (!keyword) {
+        if (hiddenAboveDepth !== null && folder.depth > hiddenAboveDepth) {
+          continue
+        }
+        hiddenAboveDepth = null
+      } else if (!folder.title.toLowerCase().includes(keyword) && !folder.path.toLowerCase().includes(keyword)) {
+        continue
+      }
+      const hasChildren = folder.folderCount > 0
+      const expanded = Boolean(keyword) || !collapsedIds.has(folder.id)
+      if (!keyword && hasChildren && !expanded) {
+        hiddenAboveDepth = folder.depth
+      }
+      treeOptions.push({
+        badges: [],
+        depth: keyword ? 0 : folder.depth,
+        disabled: archiving,
+        expanded,
+        hasChildren,
+        id: folder.id,
+        mode: 'move',
+        path: folder.path,
+        rowCurrent: false,
+        selected: false,
+        title: folder.title,
+        toggleLabel: expanded ? `收起 ${folder.title}` : `展开 ${folder.title}`
+      })
+    }
+    return {
+      empty: treeOptions.length ? null : { message: keyword ? '未找到匹配文件夹' : '暂无可选文件夹' },
+      mode: 'move',
+      query: folderQuery,
+      treeOptions
+    }
+  }, [selectableFolders, folderQuery, collapsedIds, archiving])
+
+  const closePanel = useCallback((restoreFocus = true) => {
+    setPickerOpen(false)
+    setPopupOpenTabsOpen(false)
+    if (restoreFocus) {
+      window.requestAnimationFrame(() => {
+        document.getElementById('popup-open-tabs-toggle')?.focus({ preventScroll: true })
+      })
+    }
+  }, [])
+
+  const handleRequestPermission = () => {
+    setError('')
+    void requestOpenTabsPermissionGrant()
+      .then((granted) => {
+        setPermissionGranted(granted)
+        if (granted) {
+          setLoading(true)
+          void loadTabs(true)
+        } else {
+          setError('未授予标签页读取权限，无法列出当前窗口标签页。')
+        }
+      })
+      .catch((reason) => {
+        console.warn('[PopupOpenTabsPanel] requestOpenTabsPermissionGrant failed', reason)
+        setError(reason instanceof Error ? reason.message : '申请标签页权限失败。')
+      })
+  }
+
+  const handleSwitchTab = useCallback(async (tab: OpenWindowTabItem) => {
+    setError('')
+    try {
+      await activateOpenWindowTab(tab.tabId, tab.windowId)
+      closeTransientPopup()
+    } catch (reason) {
+      console.warn('[PopupOpenTabsPanel] activateOpenWindowTab failed', reason)
+      setError(reason instanceof Error ? reason.message : '切换标签页失败。')
+    }
+  }, [])
+
+  const handleCloseTab = useCallback(async (tab: OpenWindowTabItem) => {
+    setBusyTabId(tab.tabId)
+    setError('')
+    try {
+      await closeOpenWindowTab(tab.tabId)
+      setTabs((prev) => prev.filter((item) => item.tabId !== tab.tabId))
+      setSelectedIds((prev) => {
+        const next = new Set(prev)
+        next.delete(tab.tabId)
+        return next
+      })
+    } catch (reason) {
+      console.warn('[PopupOpenTabsPanel] closeOpenWindowTab failed', reason)
+      setError(reason instanceof Error ? reason.message : '关闭标签页失败。')
+    } finally {
+      setBusyTabId(null)
+    }
+  }, [])
+
+  const handleQuickSaveTab = useCallback(async (tab: OpenWindowTabItem) => {
+    setBusyTabId(tab.tabId)
+    setError('')
+    try {
+      const cleanedUrl = cleanTrackingUrl(tab.url).cleanedUrl
+      await chrome.bookmarks.create({
+        parentId: '1',
+        title: tab.title,
+        url: cleanedUrl
+      })
+      refreshPopupBookmarks()
+      popupActivities.publish({ id: `open-tabs-save-${tab.tabId}-${Date.now()}`, type: 'success', message: `已收藏：${tab.title}` })
+    } catch (reason) {
+      console.warn('[PopupOpenTabsPanel] quick save tab failed', reason)
+      setError(reason instanceof Error ? reason.message : '收藏标签页失败。')
+    } finally {
+      setBusyTabId(null)
+    }
+  }, [])
+
+  const handleAddReadLater = useCallback(async (tab: OpenWindowTabItem) => {
+    setBusyTabId(tab.tabId)
+    setError('')
+    try {
+      const cleanedUrl = cleanTrackingUrl(tab.url).cleanedUrl
+      const result = await enqueueReadLaterItem({
+        title: tab.title,
+        url: cleanedUrl
+      })
+      popupActivities.publish({
+        id: `open-tabs-rl-${tab.tabId}-${Date.now()}`,
+        type: 'success',
+        message: result.duplicate ? `已在稍后阅读：${tab.title}` : `已加入稍后阅读：${tab.title}`
+      })
+    } catch (reason) {
+      console.warn('[PopupOpenTabsPanel] addReadLaterItem failed', reason)
+      setError(reason instanceof Error ? reason.message : '加入稍后阅读失败。')
+    } finally {
+      setBusyTabId(null)
+    }
+  }, [])
+
+  const handleArchive = useCallback(
+    async (options: { parentId?: string; folderTitle?: string; createSubfolder: boolean }) => {
+      if (!selectedTabs.length || archiving) return
+      setArchiving(true)
+      setPickerOpen(false)
+      setError('')
+      try {
+        const result = await archiveSelectedOpenTabs({
+          tabs: selectedTabs,
+          parentId: options.parentId,
+          folderTitle: options.folderTitle,
+          createSubfolder: options.createSubfolder,
+          closeArchivedTabs: closeAfterArchive
+        })
+        refreshPopupBookmarks()
+        setSelectedIds(new Set())
+        if (result.closeError) {
+          setError(`已归档 ${result.savedCount} 个标签到「${result.folderTitle}」，但关闭标签失败：${result.closeError}`)
+        } else {
+          const closedHint = result.closedCount > 0 ? `并关闭 ${result.closedCount} 个原页` : ''
+          popupActivities.publish({
+            id: `open-tabs-archive-${Date.now()}`,
+            type: 'success',
+            message: `已归档 ${result.savedCount} 个标签到「${result.folderTitle}」${closedHint}`
+          })
+        }
+        await loadTabs(true, { preserveError: Boolean(result.closeError) })
+      } catch (reason) {
+        console.warn('[PopupOpenTabsPanel] archiveSelectedOpenTabs failed', reason)
+        setError(reason instanceof Error ? reason.message : '归档所选标签页失败。')
+      } finally {
+        setArchiving(false)
+      }
+    },
+    [archiving, closeAfterArchive, loadTabs, selectedTabs]
+  )
+
+  const handleFilterKeyDown = (event: ReactKeyboardEvent<HTMLInputElement>) => {
+    if (composingRef.current || event.nativeEvent.isComposing) return
+    if (event.key === 'Escape') {
+      event.preventDefault()
+      event.stopPropagation()
+      if (query) {
+        setQuery('')
+      } else {
+        closePanel(true)
+      }
+      return
+    }
+    if (event.key === 'ArrowDown' && filteredTabs.length) {
+      event.preventDefault()
+      setActiveIndex((prev) => (prev + 1) % filteredTabs.length)
+      return
+    }
+    if (event.key === 'ArrowUp' && filteredTabs.length) {
+      event.preventDefault()
+      setActiveIndex((prev) => (prev - 1 + filteredTabs.length) % filteredTabs.length)
+      return
+    }
+    if (event.key === 'Enter' && filteredTabs[activeIndex]) {
+      event.preventDefault()
+      void handleSwitchTab(filteredTabs[activeIndex])
+    }
+  }
+
+  return (
+    <section
+      id="popup-open-tabs-panel"
+      aria-label="当前窗口标签页台"
+      className={cx(
+        'flex min-h-0 flex-col overflow-hidden rounded-ds-md border border-ds-border bg-ds-surface-1 text-ds-text-primary',
+        className
+      )}
+      onKeyDown={(event) => {
+        if (event.key === 'Escape' && !pickerOpen) {
+          event.preventDefault()
+          event.stopPropagation()
+          closePanel(true)
+        }
+      }}
+    >
+      <header className="flex min-w-0 items-center gap-2 border-b border-ds-border-subtle bg-ds-surface-2 px-3 py-2 @max-[420px]/popup:gap-1.5 @max-[420px]/popup:px-2">
+        <span className="inline-flex shrink-0 items-center gap-1.5 text-xs font-semibold text-ds-text-primary">
+          <Icon name="Layers" size={14} className="text-ds-accent-text" aria-hidden="true" />
+          <span className="@max-[420px]/popup:hidden">窗口标签</span>
+          <span className="inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-ds-surface-3 px-1 font-mono text-[10px] font-semibold tabular-nums text-ds-text-secondary">
+            <NumberPop text={tabs.length} />
+          </span>
+        </span>
+        <input
+          ref={filterInputRef}
+          id="popup-open-tabs-filter"
+          type="text"
+          value={query}
+          autoComplete="off"
+          spellCheck={false}
+          placeholder="检索标题或域名，回车直切"
+          aria-label="检索当前窗口标签页"
+          className="h-7 min-w-0 flex-1 rounded-ds-sm border border-ds-border bg-ds-page px-2 text-xs text-ds-text-primary placeholder:text-ds-text-muted outline-none focus:border-ds-accent focus:shadow-[inset_0_0_0_2px_var(--ds-accent-soft)]"
+          onChange={(event) => {
+            setQuery(event.target.value)
+            setActiveIndex(0)
+          }}
+          onCompositionStart={() => { composingRef.current = true }}
+          onCompositionEnd={() => { composingRef.current = false }}
+          onKeyDown={handleFilterKeyDown}
+        />
+        <Button
+          id="popup-open-tabs-close"
+          size="icon-sm"
+          variant="ghost"
+          aria-label="收起窗口标签页台"
+          title="返回书签 (Esc)"
+          onClick={() => closePanel(true)}
+        >
+          <Icon name="X" size={14} aria-hidden="true" />
+        </Button>
+      </header>
+
+      {error ? (
+        <div className="border-b border-ds-danger/25 bg-ds-danger-soft px-3 py-1.5">
+          <StatusMessage tone="error" className="text-xs">
+            {error}
+          </StatusMessage>
+        </div>
+      ) : null}
+
+      {permissionGranted === false ? (
+        <div className="flex flex-1 flex-col items-center justify-center gap-3 p-6 text-center">
+          <span className="inline-flex h-10 w-10 items-center justify-center rounded-full bg-ds-surface-2 text-ds-text-secondary">
+            <Icon name="Layers" size={18} aria-hidden="true" />
+          </span>
+          <p className="m-0 text-xs font-medium text-ds-text-secondary">
+            需授权读取标签页以检索与归档当前窗口
+          </p>
+          <Button
+            id="popup-open-tabs-grant-btn"
+            size="sm"
+            variant="primary"
+            onClick={handleRequestPermission}
+          >
+            授权读取标签页
+          </Button>
+        </div>
+      ) : loading ? (
+        <div className="flex flex-1 items-center justify-center text-xs text-ds-text-muted">
+          读取窗口标签页…
+        </div>
+      ) : filteredTabs.length === 0 ? (
+        <div className="flex flex-1 items-center justify-center p-6 text-xs text-ds-text-muted">
+          {query ? '未找到匹配的打开标签页' : '当前窗口暂无可归档网页标签页'}
+        </div>
+      ) : (
+        <div role="listbox" aria-label="当前窗口标签页列表" className="ds-scrollbar min-h-0 flex-1 overflow-y-auto p-1.5">
+          <div className="grid gap-1">
+            {filteredTabs.map((tab, idx) => {
+              const selected = selectedIds.has(tab.tabId)
+              const active = idx === activeIndex
+              const isBusy = busyTabId === tab.tabId || archiving
+              return (
+                <div
+                  key={tab.tabId}
+                  role="option"
+                  aria-selected={active}
+                  data-open-tab-row={tab.tabId}
+                  data-active={active ? 'true' : undefined}
+                  data-selected={selected ? 'true' : undefined}
+                  onMouseEnter={() => setActiveIndex(idx)}
+                  className={cx(
+                    'flex min-h-[44px] min-w-0 items-center gap-2 rounded-ds-sm border border-transparent px-2 py-1 transition-colors duration-ds-fast @max-[420px]/popup:gap-1.5 @max-[420px]/popup:px-1.5',
+                    active && 'border-ds-border-hover bg-ds-hover',
+                    selected && 'bg-ds-selected'
+                  )}
+                >
+                  <button
+                    type="button"
+                    disabled={archiving}
+                    data-open-tab-select={tab.tabId}
+                    aria-label={`${selected ? '取消勾选' : '勾选'}标签页：${tab.title}`}
+                    aria-pressed={selected}
+                    onClick={() => {
+                      setSelectedIds((prev) => {
+                        const next = new Set(prev)
+                        if (next.has(tab.tabId)) next.delete(tab.tabId)
+                        else next.add(tab.tabId)
+                        return next
+                      })
+                    }}
+                    className="inline-flex h-6 w-6 shrink-0 cursor-pointer items-center justify-center rounded-ds-xs border-0 bg-transparent p-0 outline-none focus-visible:outline focus-visible:outline-2 focus-visible:outline-ds-focus"
+                  >
+                    <span className={CHECKBOX_CLASS} data-checked={selected ? 'true' : undefined} aria-hidden="true">
+                      <Icon name="Check" size={10} aria-hidden="true" />
+                    </span>
+                  </button>
+
+                  <button
+                    type="button"
+                    data-open-tab-switch={tab.tabId}
+                    title={`切换到标签页：${tab.title}`}
+                    onClick={() => void handleSwitchTab(tab)}
+                    className="flex min-w-0 flex-1 cursor-pointer items-center gap-2 border-0 bg-transparent p-0 text-left text-ds-text-primary outline-none focus-visible:underline"
+                  >
+                    <TabFavicon url={tab.url} favIconUrl={tab.favIconUrl} />
+                    <span className="grid min-w-0 flex-1 gap-0.5">
+                      <span className="truncate text-xs font-semibold leading-tight text-ds-text-primary">
+                        {tab.title}
+                      </span>
+                      <span className="flex min-w-0 items-center gap-1.5 text-[11px] leading-tight text-ds-text-muted">
+                        <span className="min-w-0 truncate">{tab.domain || tab.url}</span>
+                        {tab.bookmarked ? (
+                          <span
+                            data-open-tab-bookmarked="true"
+                            title={tab.bookmarkedFolder ? `已收藏于 ${tab.bookmarkedFolder}` : '已收藏'}
+                            className="inline-flex h-4 shrink-0 items-center rounded-ds-xs border border-ds-success/40 bg-ds-success-soft px-1 text-[10px] font-medium leading-none text-ds-success-text"
+                          >
+                            已收藏
+                          </span>
+                        ) : null}
+                        {tab.active ? (
+                          <span className="inline-flex h-4 shrink-0 items-center rounded-ds-xs border border-ds-border-subtle bg-ds-surface-3 px-1 text-[10px] font-medium leading-none text-ds-text-secondary">
+                            当前
+                          </span>
+                        ) : null}
+                      </span>
+                    </span>
+                  </button>
+
+                  <div className="flex shrink-0 items-center gap-0.5">
+                    {!tab.bookmarked ? (
+                      <button
+                        type="button"
+                        disabled={isBusy}
+                        data-open-tab-action="save"
+                        aria-label={`收藏标签页：${tab.title}`}
+                        title="收藏到书签栏"
+                        onClick={() => void handleQuickSaveTab(tab)}
+                        className={ROW_ACTION_BTN_CLASS}
+                      >
+                        <Icon name="BookmarkPlus" size={14} aria-hidden="true" />
+                      </button>
+                    ) : null}
+                    <button
+                      type="button"
+                      disabled={isBusy}
+                      data-open-tab-action="read-later"
+                      aria-label={`稍后阅读：${tab.title}`}
+                      title="加入稍后阅读"
+                      onClick={() => void handleAddReadLater(tab)}
+                      className={ROW_ACTION_BTN_CLASS}
+                    >
+                      <Icon name="Clock" size={13} aria-hidden="true" />
+                    </button>
+                    <button
+                      type="button"
+                      disabled={isBusy}
+                      data-open-tab-action="close"
+                      aria-label={`关闭标签页：${tab.title}`}
+                      title="关闭此标签页"
+                      onClick={() => void handleCloseTab(tab)}
+                      className={cx(ROW_ACTION_BTN_CLASS, 'hover:bg-ds-danger-soft hover:text-ds-danger-text')}
+                    >
+                      <Icon name="X" size={13} aria-hidden="true" />
+                    </button>
+                  </div>
+                </div>
+              )
+            })}
+          </div>
+        </div>
+      )}
+
+      {permissionGranted ? (
+        <footer className="flex min-w-0 flex-wrap items-center justify-between gap-2 border-t border-ds-border-subtle bg-ds-surface-2 px-3 py-2 @max-[420px]/popup:gap-1.5 @max-[420px]/popup:px-2">
+          <div className="flex min-w-0 items-center gap-2">
+            <Button
+              id="popup-open-tabs-select-all"
+              size="sm"
+              variant="secondary"
+              disabled={!filteredTabs.length || archiving}
+              onClick={() => {
+                if (allVisibleSelected) {
+                  setSelectedIds(new Set())
+                } else {
+                  setSelectedIds(new Set(filteredTabs.map((t) => t.tabId)))
+                }
+              }}
+            >
+              {allVisibleSelected ? '取消全选' : '全选'}
+            </Button>
+            <span className="text-xs tabular-nums text-ds-text-secondary">
+              已选 <strong className="font-semibold text-ds-text-primary">{selectedIds.size}</strong>
+            </span>
+          </div>
+
+          <div className="flex shrink-0 items-center gap-1.5">
+            <button
+              type="button"
+              id="popup-open-tabs-close-toggle"
+              aria-pressed={closeAfterArchive}
+              disabled={archiving}
+              onClick={() => setCloseAfterArchive((prev) => !prev)}
+              className={cx(
+                'inline-flex h-7 cursor-pointer items-center gap-1 rounded-ds-sm border px-2 text-xs font-medium outline-none transition-colors duration-ds-fast focus-visible:outline focus-visible:outline-2 focus-visible:outline-ds-focus',
+                closeAfterArchive
+                  ? 'border-ds-accent/55 bg-ds-accent-soft text-ds-accent-text'
+                  : 'border-ds-border bg-ds-surface-1 text-ds-text-secondary hover:border-ds-border-hover hover:text-ds-text-primary'
+              )}
+            >
+              <Icon name="Check" size={12} className={cx(!closeAfterArchive && 'opacity-35')} aria-hidden="true" />
+              <span>归档并关闭</span>
+            </button>
+
+            <Popover
+              id="popup-open-tabs-folder-popover"
+              open={pickerOpen}
+              onOpenChange={(nextOpen) => {
+                setPickerOpen(nextOpen)
+                if (nextOpen) setFolderQuery('')
+              }}
+              align="end"
+              side="top"
+              sideOffset={6}
+              collisionPadding={8}
+              keepMounted={false}
+              showArrow={false}
+              popupClassName="w-[min(264px,calc(100vw-24px))] max-w-none gap-2 p-2"
+              trigger={
+                <Button
+                  id="popup-open-tabs-archive-trigger"
+                  size="sm"
+                  variant="primary"
+                  disabled={!selectedTabs.length || archiving}
+                >
+                  <Icon name="Folder" size={13} aria-hidden="true" />
+                  <span>{archiving ? '归档中…' : '存入文件夹…'}</span>
+                </Button>
+              }
+            >
+              <Button
+                id="popup-open-tabs-snapshot-folder-btn"
+                size="sm"
+                variant="secondary"
+                className="w-full justify-start gap-1.5 text-xs"
+                disabled={archiving}
+                onClick={() => void handleArchive({ createSubfolder: true })}
+              >
+                <Icon name="FolderPlus" size={13} aria-hidden="true" />
+                <span>新建时间戳快照文件夹</span>
+              </Button>
+              <Input
+                value={folderQuery}
+                onValueChange={setFolderQuery}
+                placeholder="搜索现有文件夹…"
+                aria-label="搜索目标文件夹"
+                className="h-7 text-xs"
+              />
+              <div role="tree" aria-label="选择目标文件夹" className="ds-scrollbar max-h-[180px] overflow-y-auto">
+                <PopupFolderPicker
+                  state={pickerState}
+                  onFolderToggle={(folderId) => {
+                    setCollapsedIds((prev) => {
+                      const next = new Set(prev)
+                      if (next.has(folderId)) next.delete(folderId)
+                      else next.add(folderId)
+                      return next
+                    })
+                  }}
+                  onFolderSelect={(folderId) => {
+                    const folder = folderMap.get(folderId)
+                    if (folder) {
+                      void handleArchive({
+                        parentId: folder.id,
+                        folderTitle: folder.title,
+                        createSubfolder: false
+                      })
+                    }
+                  }}
+                />
+              </div>
+            </Popover>
+          </div>
+        </footer>
+      ) : null}
+    </section>
+  )
+}

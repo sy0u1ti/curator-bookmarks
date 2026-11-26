@@ -111,7 +111,7 @@ test('module toggles leave save feedback ownership to the persistence handler', 
     state: { moduleSettings: { clock: true } }, normalizeNewTabModuleSettings: value => value,
     saveNewTabModuleSettings: async () => { throw new Error('Already handled write failure') },
     setSettingsSaveStatus: () => { duplicateErrors++ },
-    syncNewTabModernSettingsControls: noop, scheduleRender: noop, console: { warn: noop }
+    syncNewTabModernSettingsControls: noop, syncRenderedWidgetsDockProps: noop, scheduleRender: noop, scheduleAdaptiveNewTabLayoutUpdate: noop, console: { warn: noop }
   })
   context.subject('clock', false)
   await new Promise(resolve => setImmediate(resolve))

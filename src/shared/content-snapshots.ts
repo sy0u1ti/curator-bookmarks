@@ -398,19 +398,30 @@ export async function putContentFullTexts(records: ContentFullTextRecord[]): Pro
   }
 }
 
+export async function readContentSnapshotFullText(snapshotId: string): Promise<string> {
+  const normalizedId = String(snapshotId || '').trim()
+  if (!normalizedId) {
+    return ''
+  }
+  return contentFullTextOperations.get(normalizedId)
+}
+
 export async function getContentFullText(snapshotId: string): Promise<string> {
   if (!snapshotId) {
     return ''
   }
   const db = await openHeavyUserDb()
-  const record = await runStoreValueRequest<ContentFullTextRecord | undefined>(
-    db,
-    CONTENT_FULL_TEXT_STORE,
-    'readonly',
-    (store) => store.get(snapshotId)
-  )
-  db.close()
-  return cleanText(record?.text || '')
+  try {
+    const record = await runStoreValueRequest<ContentFullTextRecord | undefined>(
+      db,
+      CONTENT_FULL_TEXT_STORE,
+      'readonly',
+      (store) => store.get(snapshotId)
+    )
+    return cleanText(record?.text || '')
+  } finally {
+    db.close()
+  }
 }
 
 export async function getContentFullTexts(snapshotIds: string[]): Promise<Map<string, string>> {

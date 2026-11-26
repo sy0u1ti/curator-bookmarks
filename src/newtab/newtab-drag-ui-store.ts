@@ -1,4 +1,5 @@
 import { createUiViewStoreSlice, useUiViewStoreSlice } from '../shared/ui-view-store.js'
+import type { NewTabDockModuleSettingKey, NewTabWidgetZone } from './module-settings.js'
 
 export interface NewtabDragUiView {
   bookmarkPendingId: string
@@ -6,8 +7,12 @@ export interface NewtabDragUiView {
   folderPendingId: string
   folderOrderDragging: boolean
   previewInitializing: boolean
-  speedDialPendingId: string
-  speedDialDragging: boolean
+  widgetPendingKey: NewTabDockModuleSettingKey | ''
+  widgetDraggingKey: NewTabDockModuleSettingKey | ''
+  widgetDragging: boolean
+  widgetSourceZone: NewTabWidgetZone | null
+  widgetDropZone: NewTabWidgetZone | null
+  widgetDropIndex: number
 }
 
 const EMPTY_VIEW: NewtabDragUiView = {
@@ -16,11 +21,19 @@ const EMPTY_VIEW: NewtabDragUiView = {
   folderPendingId: '',
   folderOrderDragging: false,
   previewInitializing: false,
-  speedDialPendingId: '',
-  speedDialDragging: false
+  widgetPendingKey: '',
+  widgetDraggingKey: '',
+  widgetDragging: false,
+  widgetSourceZone: null,
+  widgetDropZone: null,
+  widgetDropIndex: -1
 }
 
 const dragUiStore = createUiViewStoreSlice('newtab', 'drag-ui', EMPTY_VIEW)
+
+export function getNewtabDragUiView(): NewtabDragUiView {
+  return dragUiStore.getState()
+}
 
 export function dispatchNewtabDragUiView(nextView: Partial<NewtabDragUiView>): void {
   const dragUiView = dragUiStore.getState()
@@ -34,8 +47,12 @@ export function dispatchNewtabDragUiView(nextView: Partial<NewtabDragUiView>): v
     mergedView.folderPendingId === dragUiView.folderPendingId &&
     mergedView.folderOrderDragging === dragUiView.folderOrderDragging &&
     mergedView.previewInitializing === dragUiView.previewInitializing &&
-    mergedView.speedDialPendingId === dragUiView.speedDialPendingId &&
-    mergedView.speedDialDragging === dragUiView.speedDialDragging
+    mergedView.widgetPendingKey === dragUiView.widgetPendingKey &&
+    mergedView.widgetDraggingKey === dragUiView.widgetDraggingKey &&
+    mergedView.widgetDragging === dragUiView.widgetDragging &&
+    mergedView.widgetSourceZone === dragUiView.widgetSourceZone &&
+    mergedView.widgetDropZone === dragUiView.widgetDropZone &&
+    mergedView.widgetDropIndex === dragUiView.widgetDropIndex
   ) {
     return
   }

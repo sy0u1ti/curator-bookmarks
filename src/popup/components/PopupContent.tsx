@@ -1,6 +1,10 @@
 import {
+  createContext,
+  lazy,
   memo,
+  Suspense,
   useCallback,
+  useContext,
   useEffect,
   useLayoutEffect,
   useMemo,
@@ -15,7 +19,19 @@ import {
   type ReactNode
 } from 'react'
 import { createPortal } from 'react-dom'
+import { PopupSelectionDock } from './PopupSelectionDock'
+import { formatOpenCountBadge } from '../../shared/search/frecency'
 import { Button } from '../../ui/base/Button'
+import { CloseButton } from '../../ui/base/CloseButton'
+import {
+  DialogBackdrop,
+  DialogBody,
+  DialogFooter,
+  DialogHeader,
+  DialogOverlay,
+  DialogPanel,
+  DialogTitle
+} from '../../ui/base/Dialog'
 import { ErrorState } from '../../ui/base/ErrorState'
 import { OptionActionsMenu, type OptionMenuAction } from '../../ui/base/OptionActionsMenu'
 import { StatusButton } from '../../ui/actions/StatusButton'
@@ -26,7 +42,35 @@ import { Icon, type IconName } from '../../ui/icons/Icon'
 import { cx } from '../../ui/base/utils'
 import { getMotionDurationMs, prefersReducedMotion } from '../../shared/motion'
 import { HighlightedText } from '../../ui/base/HighlightedText'
+import { isShareableQrUrl } from '../../shared/qr-url'
+import { isParameterizedBookmarkUrl } from '../../shared/parameterized-bookmark'
+import { normalizeReadLaterUrl } from '../../shared/read-later'
+import { formatReminderRelativeLabel, normalizeSafeReminderUrl } from '../../shared/bookmark-reminders'
+import { STORAGE_KEYS } from '../../shared/constants'
+import { loadContentSnapshotBookmarkIdSet } from '../../shared/content-snapshot-reader'
+import { setPopupBookmarkQrOpen } from '../popup-qr-store'
+
+const LazyBookmarkQrDialog = lazy(() =>
+  import('../../ui/components/BookmarkQrDialog').then((module) => ({
+    default: module.BookmarkQrDialog
+  }))
+)
+
+const LazyBookmarkReminderDialog = lazy(() =>
+  import('../../ui/components/BookmarkReminderDialog').then((module) => ({
+    default: module.BookmarkReminderDialog
+  }))
+)
+const LazyBookmarkSnapshotDialog = lazy(() =>
+  import('../../ui/components/BookmarkSnapshotDialog').then((module) => ({
+    default: module.BookmarkSnapshotDialog
+  }))
+)
 import { PopupEmptyState } from './PopupEmptyState'
+import type { BookmarkTagIndex } from '../../shared/bookmark-tags'
+import { openPopupQuickTag } from '../popup-quick-tag-state'
+import { PopupBookmarkPeekHost } from './PopupBookmarkPeekHost'
+import { PopupQuickTagHost } from './PopupQuickTagHost'
 import { PopupScrollToTop } from './PopupScrollToTop'
 import { getPopupVirtualRange, getPopupHeldRange, includePopupVirtualSelection, POPUP_VIRTUAL_OVERSCAN } from '../popup-virtual-window'
 import {
@@ -38,26 +82,25 @@ import { getPopupBookmarkReorderTargetIndex } from '../popup-bookmark-reorder'
 import {
   getPopupBookmarkDomain,
   getPopupFolderLabel,
-  POPUP_BOOKMARK_ROW_HEIGHT
+  POPUP_BOOKMARK_ROW_HEIGHT,
+  type PopupOpenTabInfo
 } from '../popup-row-presentation'
-import { POPUP_FOLDER_FILTER_INPUT_ID } from '../popup-folder-filter'
+import { PopupDragGhost } from './PopupDragGhost'
+import { MemoPopupFolderRow, PopupFolderPane } from './PopupFolderPane'
+import { SidepanelFolderSplitter } from './SidepanelFolderSplitter'
+import { resolveSidepanelAutoExpandOnDrag, usePopupBookmarkFolderDrop } from '../popup-folder-drop'
 import {
   POPUP_FOLDER_SORT_OPTIONS,
   type PopupFolderSortMode
 } from '../popup-folder-management'
 import { isPopupContentNavigationKey } from '../popup-keyboard-navigation'
 import { getPopupSearchGridAria, getPopupSearchResultId } from '../popup-workspace-state'
-import { usePopupChromeView } from '../popup-controller-store'
+import { dispatchPopupChromeAction, usePopupChromeView } from '../popup-controller-store'
 import { isOptionsSurface, isSidePanelSurface } from '../../shared/extension-surfaces'
 import {
-  folderBranchClass,
-  folderCardActiveClass,
   folderCardClass,
-  folderCountActiveClass,
-  folderCountClass,
   folderMainClass,
   folderRowClass,
-  folderTitleClass,
   getFolderDepthStyle
 } from './popup-folder-tree-styles'
 import type {
@@ -71,6 +114,36 @@ import type {
   PopupSelectionViewModel
 } from './PopupViewModels'
 
+export interface PopupHostEnvironment {
+  embeddedInOptions: boolean
+  portalContainer?: HTMLElement | null
+  onOpenSnapshotSettings?: () => void
+}
+
+const PopupHostEnvironmentContext = createContext<PopupHostEnvironment>({
+  embeddedInOptions: false,
+  portalContainer: null
+})
+
+export function PopupHostEnvironmentProvider({
+  embeddedInOptions,
+  portalContainer = null,
+  onOpenSnapshotSettings,
+  children
+}: PopupHostEnvironment & { children: ReactNode }) {
+  const value = useMemo(
+    () => ({ embeddedInOptions, portalContainer, onOpenSnapshotSettings }),
+    [embeddedInOptions, portalContainer, onOpenSnapshotSettings]
+  )
+  return (
+    <PopupHostEnvironmentContext.Provider value={value}>
+      {children}
+    </PopupHostEnvironmentContext.Provider>
+  )
+}
+
+const FOLDER_OPEN_TAB_GROUP_CONFIRM_THRESHOLD = 10
+
 export interface PopupContentActionHandlers {
   onBookmarkLocateFolder?: (bookmarkId: string) => void
   onBookmarkOpen?: (bookmarkId: string) => void
@@ -82,10 +155,17 @@ export interface PopupContentActionHandlers {
     baseSelectedIds: string[]
   ) => void
   onBookmarkToggleSelect?: (bookmarkId: string, shiftKey?: boolean) => void
+  onBatchAddReadLaterSelected?: () => void
+  onBatchCopyMarkdownSelected?: () => void
   onBatchDeleteSelected?: () => void
   onBatchMoveSelected?: (returnFocusElement?: HTMLElement | null) => void
+  onBatchOpenGroupSelected?: () => void
+  onBatchTagSelected?: (returnFocusElement?: HTMLElement | null) => void
   onClearSelection?: () => void
   onEmptyAction?: (action: string) => void
+  onFilterTag?: (tag: string) => void
+  onTagIndexChange?: (nextIndex: BookmarkTagIndex) => void
+  onFolderCopyMarkdown?: (folderId: string) => void
   onFolderCreate?: (folderId: string, returnFocusElement?: HTMLElement | null) => void
   onFolderDelete?: (folderId: string, returnFocusElement?: HTMLElement | null) => void
   onFolderFilterApply?: () => void
@@ -96,8 +176,13 @@ export interface PopupContentActionHandlers {
   onFolderFilter?: (folderId: string) => void
   onFolderFocus?: (index: number) => void
   onFolderMove?: (folderId: string, returnFocusElement?: HTMLElement | null) => void
+  onFolderOpenTabGroup?: (folderId: string) => void
   onFolderRename?: (folderId: string, returnFocusElement?: HTMLElement | null) => void
+  onFolderSaveWindowTabs?: (folderId: string) => void
   onFolderSort?: (folderId: string, sortMode: PopupFolderSortMode) => void
+  onExpandFolderForDrop?: (folderId: string) => void
+  onMoveBookmarksToFolder?: (bookmarkIds: string[], targetFolderId: string) => void
+  onSidepanelFolderPrefsChange?: (patch: { collapsed?: boolean; height?: number | null }) => void
   onKeyboardNavigate?: (key: string, repeat?: boolean) => boolean
   onMenuAction?: (bookmarkId: string, action: string, returnFocusElement?: HTMLElement | null) => void
   onBookmarkReorder?: (bookmarkId: string, index: number) => void
@@ -105,6 +190,7 @@ export interface PopupContentActionHandlers {
   onRowFocus?: (index: number) => void
   onResultHover?: (index: number) => void
   onSelectionModeChange?: (active: boolean) => void
+  onSwitchOpenTab?: (tabId: number, windowId: number, bookmarkId: string) => void
   onToggleSelectAll?: () => void
 }
 
@@ -155,6 +241,7 @@ const workspacePlaceholderClass = 'pointer-events-none'
 const paneClass =
   'popup-surface flex min-h-0 min-w-0 flex-col overflow-hidden border-0 bg-ds-surface-1'
 const mainPaneClass = cx(paneClass, 'popup-main-pane relative bg-ds-surface-1')
+const skeletonMainPaneClass = cx(paneClass, 'popup-main-pane-skeleton relative bg-ds-surface-1')
 const paneHeaderClass =
   'flex h-[42px] min-h-[42px] flex-none items-center justify-between gap-2 border-b border-ds-border px-[11px] text-xs font-semibold text-ds-text-primary'
 const paneHeaderTitleClass = 'min-w-0 truncate'
@@ -191,15 +278,6 @@ const folderFilterShellClass = [
 ].join(' ')
 const folderFilterIconClass =
   'pointer-events-none flex-none text-ds-text-muted transition-colors duration-ds-fast ease-ds-standard group-focus-within/filter:text-ds-text-secondary'
-const folderFilterInputClass =
-  'min-w-0 flex-auto self-stretch border-0 bg-transparent px-0 py-0 text-xs font-medium leading-[1.3] text-ds-text-primary outline-none placeholder:font-normal placeholder:text-ds-text-muted [&::-webkit-search-cancel-button]:hidden [&::-webkit-search-cancel-button]:appearance-none [&::-webkit-search-decoration]:hidden [&::-webkit-search-decoration]:appearance-none'
-const folderFilterClearClass = [
-  'absolute right-0.5 top-1/2 -translate-y-1/2 inline-flex h-5 w-5 flex-none items-center justify-center rounded-ds-xs border-0 bg-transparent p-0 text-ds-text-muted outline-none',
-  'transition-[background-color,color,opacity,scale,visibility] [transition-behavior:allow-discrete] duration-ds-fast ease-ds-standard',
-  'hover:bg-ds-active hover:text-ds-text-primary focus-visible:bg-ds-active focus-visible:text-ds-text-primary focus-visible:outline focus-visible:outline-2 focus-visible:outline-ds-focus focus-visible:outline-offset-1',
-  'active:scale-[var(--ds-press-scale)]',
-  'data-[visible=false]:invisible data-[visible=false]:pointer-events-none data-[visible=false]:opacity-0 data-[visible=false]:scale-95 motion-reduce:data-[visible=false]:scale-100'
-].join(' ')
 const folderFilterEmptyClass =
   'grid place-items-center rounded-ds-sm px-3 py-6 text-center text-xs leading-[1.55] text-ds-text-muted'
 const mainRowClass =
@@ -208,7 +286,6 @@ const virtualSpacerClass = 'pointer-events-none block w-full'
 const POPUP_FOLDER_ROW_HEIGHT = 34
 const POPUP_VIRTUALIZATION_THRESHOLD = 24
 const activeResultIndicatorClass = 'popup-active-result-indicator'
-const folderCardDimmedClass = 'opacity-55 hover:opacity-100 focus-visible:opacity-100'
 const rootFolderBranchClass =
   'relative inline-grid h-2 w-2 flex-none place-items-center justify-self-center rounded-full border border-white/35 bg-transparent'
 const listButtonClass = [
@@ -227,6 +304,9 @@ const rowSubtitleClass =
 const rowMetadataClass = 'flex min-w-0 items-center gap-1.5 text-xs font-medium leading-tight text-ds-text-muted'
 const rowDomainClass = 'min-w-0 truncate'
 const rowFolderClass = 'min-w-0 max-w-[50%] truncate'
+const rowNoteClass = 'inline-flex min-w-0 max-w-[44%] items-center gap-1 text-ds-text-secondary'
+const rowTagChipClass = 'inline-flex h-4 max-w-[84px] shrink-0 cursor-pointer items-center overflow-hidden rounded-ds-xs border border-ds-border-subtle bg-ds-surface-3 px-1 text-[10px] font-medium leading-none text-ds-text-secondary transition-colors duration-ds-fast hover:border-ds-accent/45 hover:bg-ds-accent-soft hover:text-ds-accent-text'
+const rowTagChipActiveClass = 'border-ds-accent/55 bg-ds-accent-soft text-ds-accent-text'
 const resultCopyClass = 'popup-row-copy grid w-full min-w-0 gap-0.5'
 const resultMatchReasonsClass = 'min-w-0 truncate text-xs font-medium leading-[14px] text-ds-text-secondary'
 const rowActionsClass = 'popup-row-actions'
@@ -235,11 +315,22 @@ const rowActionButtonClass = [
   'inline-flex h-7 w-7 flex-none items-center justify-center rounded-ds-sm border-0 bg-ds-surface-3 text-ds-text-primary outline-none',
   'transition-[background-color,color,scale,opacity] duration-ds-fast ease-ds-standard',
   'hover:bg-ds-active hover:text-ds-accent-hover focus-visible:bg-ds-active focus-visible:text-ds-accent-hover focus-visible:outline focus-visible:outline-2 focus-visible:outline-ds-focus focus-visible:outline-offset-1',
-  'active:scale-[var(--ds-press-scale)] disabled:cursor-default disabled:opacity-45'
+  'active:scale-[var(--ds-press-scale)] motion-reduce:active:scale-100 disabled:cursor-default disabled:opacity-45'
 ].join(' ')
 const rowActionTriggerClass = cx(rowActionButtonClass, 'popup-row-actions-trigger')
 const rowActionDangerClass =
   'hover:bg-ds-danger-soft hover:text-ds-danger-text focus-visible:bg-ds-danger-soft focus-visible:text-ds-danger-text'
+const parameterizedRowBadgeClass =
+  'ml-1.5 inline-flex h-4 shrink-0 items-center rounded-ds-xs border border-ds-border-subtle bg-ds-surface-3 px-1 font-mono text-[10px] font-medium leading-none text-ds-text-secondary'
+const openCountBadgeClass =
+  'ml-1.5 inline-flex h-4 shrink-0 items-center rounded-ds-xs bg-ds-surface-3 px-1 font-mono text-[10px] leading-none text-ds-text-muted @max-[400px]/popup:hidden'
+const openTabPillClass = [
+  'popup-open-tab-pill pointer-events-auto inline-flex h-6 cursor-pointer items-center justify-center rounded-full border border-ds-accent-line bg-ds-accent-soft px-2 text-xs font-medium leading-none whitespace-nowrap text-ds-accent-text outline-none',
+  'transition-[background-color,border-color,color,scale] duration-ds-fast ease-ds-standard',
+  'hover:border-ds-accent hover:bg-ds-active hover:text-ds-accent-hover',
+  'focus-visible:outline focus-visible:outline-2 focus-visible:outline-ds-focus focus-visible:outline-offset-1',
+  'active:scale-[var(--ds-press-scale)] motion-reduce:active:scale-100'
+].join(' ')
 const rowReorderHandleClass = [
   'popup-bookmark-reorder-handle absolute right-[7px] top-1/2 z-[3] inline-flex h-10 w-10 -translate-y-1/2 touch-none select-none items-center justify-center rounded-ds-sm border border-transparent bg-transparent text-ds-text-muted outline-none',
   'transition-[border-color,background-color,color,opacity] duration-ds-fast ease-ds-standard',
@@ -983,6 +1074,10 @@ function usePopupBookmarkSwipeSelect({
     if (!startRow || startRow.bookmarkId !== startBookmarkId) {
       return
     }
+    // Dragging an already-selected row body initiates batch drag-to-folder; checkbox stays swipe-select.
+    if (startRow.selected && !target.closest('.popup-row-checkbox')) {
+      return
+    }
     const baseSelectedIds = currentRows
       .filter((row) => Boolean(row.selected))
       .map((row) => row.bookmarkId)
@@ -1009,206 +1104,6 @@ function usePopupBookmarkSwipeSelect({
     onListPointerDown,
     swiping
   }
-}
-
-function PopupFolderPane({
-  activeIndex,
-  filter,
-  folderManagement,
-  folderTreeRef,
-  handlers,
-  children
-}: {
-  activeIndex: number
-  filter?: PopupContentViewModel['folderFilter']
-  folderManagement?: PopupFolderManagementViewModel
-  folderTreeRef?: RefObject<HTMLDivElement | null>
-  handlers?: PopupContentActionHandlers
-  children: ReactNode
-}) {
-  const sidePanel = isSidePanelSurface()
-  const [collapsed, setCollapsed] = useState(() => sidePanel)
-  const navigation = usePopupNavigationStore()
-  const getClosedSelection = useCallback(() => collapsed && navigation
-    ? (navigation.getSnapshot().state.activeFolderIndex ?? -1) : -1, [collapsed, navigation])
-  useSyncExternalStore(navigation?.subscribe || subscribeNoPopupNavigation, getClosedSelection, getClosedSelection)
-  const currentIndex = navigation?.getSnapshot().state.activeFolderIndex ?? activeIndex
-  const previousActiveIndexRef = useRef(activeIndex)
-  const suppressAutoOpenRef = useRef(false)
-  const filterQuery = filter?.query || ''
-  useLayoutEffect(() => {
-    if (suppressAutoOpenRef.current) {
-      suppressAutoOpenRef.current = false
-      previousActiveIndexRef.current = currentIndex
-      return
-    }
-    // Only navigation into a closed tree opens it. Publishing false on every
-    // repeat creates redundant commits even though the tree is already open.
-    if (previousActiveIndexRef.current !== currentIndex && currentIndex >= 0 && collapsed) setCollapsed(false)
-    previousActiveIndexRef.current = currentIndex
-  }, [currentIndex, collapsed])
-  useLayoutEffect(() => {
-    if (sidePanel && collapsed && filterQuery) {
-      setCollapsed(false)
-    }
-  }, [sidePanel, collapsed, filterQuery])
-  return (
-    <aside className={paneClass} aria-label="文件夹树" onKeyDownCapture={event => {
-      if (collapsed && !event.altKey && !event.ctrlKey && !event.metaKey &&
-        (event.key === 'ArrowDown' || event.key === 'ArrowUp')) setCollapsed(false)
-    }}>
-      <header className={folderPaneHeaderClass}>
-        {sidePanel ? (
-          <Button
-            className={cx(
-              '-ml-1 inline-flex min-h-7 shrink-0 items-center gap-1.5 rounded-ds-sm px-2 text-left font-[inherit] outline-none transition-[background-color,color] duration-ds-fast ease-ds-standard focus-visible:shadow-ds-focus',
-              collapsed
-                ? 'bg-transparent text-ds-text-secondary hover:bg-ds-hover hover:text-ds-text-primary'
-                : 'bg-ds-active text-ds-text-primary'
-            )}
-            aria-label={collapsed ? '展开文件夹列表' : '收起文件夹列表'}
-            aria-expanded={!collapsed}
-            aria-controls="sidepanel-folder-tree"
-            onClick={() => {
-              previousActiveIndexRef.current = navigation?.getSnapshot().state.activeFolderIndex ?? activeIndex
-              setCollapsed(value => !value)
-            }}
-            unstyled
-          >
-            <Icon name={collapsed ? 'Folder' : 'FolderOpen'} size={14} className="shrink-0" aria-hidden="true" />
-            <span>文件夹</span>
-          </Button>
-        ) : <span className="shrink-0">全部文件夹</span>}
-        <PopupFolderFilterField filter={filter} handlers={handlers} />
-        <Button
-          id="popup-create-folder-button"
-          className={paneHeaderIconActionClass}
-          type="button"
-          aria-label="新建文件夹"
-          title="在当前目录新建文件夹"
-          disabled={!folderManagement?.canCreate}
-          onClick={(event) => handlers?.onFolderCreate?.(folderManagement?.folderId || '', event.currentTarget)}
-          unstyled
-        >
-          <Icon name="FolderPlus" size={14} aria-hidden="true" />
-        </Button>
-        {/* The tree may only contain treeitems, so the result count is
-            announced from the header instead of from inside the list. */}
-        <span className="sr-only" aria-live="polite" aria-atomic="true">
-          {filter?.query ? `${filter.resultCount} 个匹配文件夹` : ''}
-        </span>
-      </header>
-      <div className={folderTreeClass} role="tree" ref={folderTreeRef}
-        id={sidePanel ? 'sidepanel-folder-tree' : undefined} hidden={sidePanel && collapsed}
-        inert={sidePanel && collapsed}
-        onClickCapture={(event) => {
-          if (!sidePanel || collapsed || event.detail === 0) return
-          const target = event.target instanceof HTMLElement ? event.target : null
-          if (target?.closest('button[role="treeitem"]')) {
-            suppressAutoOpenRef.current = true
-            setCollapsed(true)
-          }
-        }}>
-        {children}
-      </div>
-    </aside>
-  )
-}
-
-function PopupFolderFilterField({
-  filter,
-  handlers
-}: {
-  filter?: PopupContentViewModel['folderFilter']
-  handlers?: PopupContentActionHandlers
-}) {
-  const inputRef = useRef<HTMLInputElement | null>(null)
-  const query = filter?.query || ''
-  const focusRequestId = filter?.focusRequestId || 0
-
-  useEffect(() => {
-    if (!focusRequestId) {
-      return
-    }
-    const frame = window.requestAnimationFrame(() => {
-      const input = inputRef.current
-      if (!input) {
-        return
-      }
-      input.focus({ preventScroll: true })
-      if (filter?.focusSelect) {
-        input.select()
-      }
-    })
-    return () => window.cancelAnimationFrame(frame)
-  }, [filter?.focusSelect, focusRequestId])
-
-  if (!filter) {
-    return null
-  }
-
-  return (
-    <label
-      className={folderFilterShellClass}
-      data-has-value={filter.clearVisible ? 'true' : 'false'}
-      htmlFor={POPUP_FOLDER_FILTER_INPUT_ID}
-    >
-      <Icon name="Search" className={folderFilterIconClass} size={13} aria-hidden="true" />
-      <Input
-        ref={inputRef}
-        id={POPUP_FOLDER_FILTER_INPUT_ID}
-        className={folderFilterInputClass}
-        type="text"
-        role="searchbox"
-        spellCheck={false}
-        autoComplete="off"
-        placeholder={filter.placeholder}
-        aria-label={filter.ariaLabel}
-        aria-keyshortcuts="Control+F Meta+F"
-        value={query}
-        onValueChange={(nextValue) => handlers?.onFolderFilterChange?.(nextValue)}
-        onKeyDown={(event) => {
-          if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) {
-            return
-          }
-          if (event.key === 'Escape') {
-            event.preventDefault()
-            event.stopPropagation()
-            handlers?.onFolderFilterEscape?.()
-            return
-          }
-          // The field keeps focus while the tree highlight moves, so a query can
-          // be corrected without leaving the input. Enter applies the highlight.
-          // With no query, the field hands the key back to the tree so focus can
-          // leave an empty search box immediately.
-          if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
-            event.preventDefault()
-            event.stopPropagation()
-            handlers?.onFolderFilterMove?.(event.key === 'ArrowDown' ? 1 : -1, !query, event.repeat)
-            return
-          }
-          if (event.key === 'Enter') {
-            event.preventDefault()
-            event.stopPropagation()
-            handlers?.onFolderFilterApply?.()
-          }
-        }}
-        unstyled
-      />
-      <Button
-        className={folderFilterClearClass}
-        data-visible={filter.clearVisible ? 'true' : 'false'}
-        type="button"
-        aria-label="清除文件夹筛选"
-        aria-hidden={!filter.clearVisible}
-        tabIndex={filter.clearVisible ? undefined : -1}
-        onClick={() => handlers?.onFolderFilterClear?.()}
-        unstyled
-      >
-        <Icon name="X" size={12} aria-hidden="true" />
-      </Button>
-    </label>
-  )
 }
 
 // Transient notices and in-flight search state share the pane header with the
@@ -1261,8 +1156,144 @@ export function PopupContent({
   const multiSelect = state.selection
   const multiSelectActive = Boolean(multiSelect?.active && !reorderActive)
   const folderManagement = state.folderManagement
+  const hostEnvironment = useContext(PopupHostEnvironmentContext)
+  const embeddedInOptions = hostEnvironment.embeddedInOptions || isOptionsSurface()
+  const resolvedPortalContainer =
+    hostEnvironment.portalContainer ??
+    (!embeddedInOptions && typeof document !== 'undefined'
+      ? (document.getElementById('popup-root') ?? undefined)
+      : undefined)
   const [folderContextMenu, setFolderContextMenu] = useState<PopupFolderContextMenuState | null>(null)
   const [bookmarkContextMenu, setBookmarkContextMenu] = useState<PopupBookmarkContextMenuState | null>(null)
+  const [qrTarget, setQrTarget] = useState<{
+    title: string
+    url: string
+    triggerElement?: HTMLElement | null
+  } | null>(null)
+  const [qrDialogMounted, setQrDialogMounted] = useState(false)
+  const [qrSurfaceMounted, setQrSurfaceMounted] = useState(false)
+  const [reminderTarget, setReminderTarget] = useState<{
+    bookmarkId: string
+    title: string
+    url: string
+    triggerElement?: HTMLElement | null
+  } | null>(null)
+  const [reminderDialogMounted, setReminderDialogMounted] = useState(false)
+  const [reminderSurfaceMounted, setReminderSurfaceMounted] = useState(false)
+  const [snapshotBookmarkIds, setSnapshotBookmarkIds] = useState<Set<string>>(() => new Set())
+  const [snapshotTarget, setSnapshotTarget] = useState<{
+    bookmarkId: string
+    title: string
+    url: string
+    highlightQuery?: string
+    triggerElement?: HTMLElement | null
+  } | null>(null)
+  const [snapshotDialogMounted, setSnapshotDialogMounted] = useState(false)
+  const [snapshotSurfaceMounted, setSnapshotSurfaceMounted] = useState(false)
+  const [tabGroupConfirm, setTabGroupConfirm] = useState<{
+    folderId: string
+    folderTitle: string
+    tabCount: number
+    triggerElement?: HTMLElement | null
+  } | null>(null)
+
+  const restoreTargetFocus = useCallback((triggerElement?: HTMLElement | null) => {
+    if (!triggerElement) {
+      return
+    }
+    window.requestAnimationFrame(() => {
+      if (triggerElement.isConnected) {
+        triggerElement.focus({ preventScroll: true })
+      }
+    })
+  }, [])
+
+  useEffect(() => {
+    if (qrTarget && !qrDialogMounted) {
+      setQrDialogMounted(true)
+    }
+    if (!qrTarget) {
+      setQrSurfaceMounted(false)
+    }
+  }, [qrTarget, qrDialogMounted])
+
+  useEffect(() => {
+    let active = true
+    const refreshSnapshots = () => {
+      void loadContentSnapshotBookmarkIdSet()
+        .then((ids) => { if (active) setSnapshotBookmarkIds(ids) })
+        .catch((error) => { console.warn('读取本地快照索引失败。', error) })
+    }
+    refreshSnapshots()
+    const listener = (changes: Record<string, chrome.storage.StorageChange>, areaName: string) => {
+      if (areaName === 'local' && STORAGE_KEYS.contentSnapshotIndex in changes) refreshSnapshots()
+    }
+    chrome.storage?.onChanged?.addListener(listener)
+    return () => {
+      active = false
+      chrome.storage?.onChanged?.removeListener(listener)
+    }
+  }, [])
+
+  useEffect(() => {
+    if (reminderTarget && !reminderDialogMounted) {
+      setReminderDialogMounted(true)
+    }
+    if (!reminderTarget) {
+      setReminderSurfaceMounted(false)
+    }
+  }, [reminderTarget, reminderDialogMounted])
+
+  useEffect(() => {
+    if (snapshotTarget && !snapshotDialogMounted) {
+      setSnapshotDialogMounted(true)
+    }
+    if (!snapshotTarget) {
+      setSnapshotSurfaceMounted(false)
+    }
+  }, [snapshotTarget, snapshotDialogMounted])
+
+  useEffect(() => {
+    setPopupBookmarkQrOpen(qrSurfaceMounted || reminderSurfaceMounted || snapshotSurfaceMounted || tabGroupConfirm !== null)
+    return () => {
+      setPopupBookmarkQrOpen(false)
+    }
+  }, [qrSurfaceMounted, reminderSurfaceMounted, snapshotSurfaceMounted, tabGroupConfirm])
+
+  useEffect(() => {
+    const pendingQr = qrTarget !== null && !qrSurfaceMounted
+    const pendingReminder = reminderTarget !== null && !reminderSurfaceMounted
+    const pendingSnapshot = snapshotTarget !== null && !snapshotSurfaceMounted
+    if (!pendingQr && !pendingReminder && !pendingSnapshot) {
+      return
+    }
+    const handlePendingEscape = (event: globalThis.KeyboardEvent) => {
+      if (event.key !== 'Escape') {
+        return
+      }
+      event.preventDefault()
+      event.stopPropagation()
+      if (pendingQr) {
+        const triggerElement = qrTarget?.triggerElement
+        setQrTarget(null)
+        restoreTargetFocus(triggerElement)
+      }
+      if (pendingReminder) {
+        const triggerElement = reminderTarget?.triggerElement
+        setReminderTarget(null)
+        restoreTargetFocus(triggerElement)
+      }
+      if (pendingSnapshot) {
+        const triggerElement = snapshotTarget?.triggerElement
+        setSnapshotTarget(null)
+        restoreTargetFocus(triggerElement)
+      }
+    }
+    document.addEventListener('keydown', handlePendingEscape, true)
+    return () => {
+      document.removeEventListener('keydown', handlePendingEscape, true)
+    }
+  }, [qrTarget, qrSurfaceMounted, reminderTarget, reminderSurfaceMounted, snapshotTarget, snapshotSurfaceMounted, restoreTargetFocus])
   const openFolderContextMenu = useCallback((
     row: PopupContentFolderRowViewModel,
     clientX: number,
@@ -1296,14 +1327,51 @@ export function PopupContent({
   ) => {
     setFolderContextMenu(null)
     setBookmarkContextMenu({
+      anchorRect: null,
       bookmarkId: row.bookmarkId,
+      highlightQuery: row.kind === 'result' ? row.highlightQuery : '',
       isSearch: row.kind === 'result',
+      openedFromTrigger: false,
       parentId: String(row.parentId || ''),
       selected: Boolean(row.selected),
       title: row.title,
       triggerElement,
+      url: row.url,
       x: clientX,
       y: clientY
+    })
+  }, [])
+  const toggleBookmarkContextMenuFromTrigger = useCallback((
+    row: PopupContentMainRowViewModel,
+    triggerElement: HTMLElement
+  ) => {
+    setFolderContextMenu(null)
+    setBookmarkContextMenu((current) => {
+      if (current && current.openedFromTrigger && current.bookmarkId === row.bookmarkId) {
+        return null
+      }
+      const rect = triggerElement.getBoundingClientRect()
+      return {
+        anchorRect: {
+          left: rect.left,
+          top: rect.top,
+          right: rect.right,
+          bottom: rect.bottom,
+          width: rect.width,
+          height: rect.height
+        },
+        bookmarkId: row.bookmarkId,
+        highlightQuery: row.kind === 'result' ? row.highlightQuery : '',
+        isSearch: row.kind === 'result',
+        openedFromTrigger: true,
+        parentId: String(row.parentId || ''),
+        selected: Boolean(row.selected),
+        title: row.title,
+        triggerElement,
+        url: row.url,
+        x: rect.right,
+        y: rect.bottom + 4
+      }
     })
   }, [])
   const closeBookmarkContextMenu = useCallback((restoreFocus = false) => {
@@ -1314,6 +1382,36 @@ export function PopupContent({
       return null
     })
   }, [])
+  const resolveFolderTabCount = useCallback((folderId: string): number => {
+    const sidebarMatch = sidebarRows.find((row) => !row.root && row.folderId === folderId)
+    if (sidebarMatch) {
+      const parsedCount = Number.parseInt(sidebarMatch.countLabel, 10)
+      if (Number.isFinite(parsedCount)) {
+        return parsedCount
+      }
+    }
+    if (folderManagement && folderManagement.folderId === folderId) {
+      return Math.max(folderManagement.directBookmarkCount, mode === 'tree' ? mainRows.length : 0)
+    }
+    return 0
+  }, [folderManagement, mainRows.length, mode, sidebarRows])
+  const requestFolderOpenTabGroup = useCallback((
+    folderId: string,
+    folderTitle: string,
+    triggerElement?: HTMLElement | null
+  ) => {
+    const tabCount = resolveFolderTabCount(folderId)
+    if (tabCount > FOLDER_OPEN_TAB_GROUP_CONFIRM_THRESHOLD) {
+      setTabGroupConfirm({
+        folderId,
+        folderTitle: folderTitle || '未命名文件夹',
+        tabCount,
+        triggerElement
+      })
+      return
+    }
+    handlers?.onFolderOpenTabGroup?.(folderId)
+  }, [handlers, resolveFolderTabCount])
   const folderSortMenuActions = useMemo<OptionMenuAction[]>(() => {
     if (!folderManagement) return []
     return POPUP_FOLDER_SORT_OPTIONS.map((option) => ({
@@ -1328,9 +1426,34 @@ export function PopupContent({
     const resolveTrigger = () => document.getElementById('popup-folder-actions-menu')
     const actions: OptionMenuAction[] = [
       {
+        id: 'folder-open-tab-group',
+        label: '在标签页组中打开',
+        icon: 'ExternalLink',
+        onSelect: () =>
+          requestFolderOpenTabGroup(
+            folderManagement.folderId,
+            folderManagement.folderTitle,
+            resolveTrigger()
+          )
+      },
+      {
+        id: 'folder-save-window-tabs',
+        label: '保存当前窗口标签页',
+        icon: 'Layers',
+        disabled: !folderManagement.canCreate,
+        onSelect: () => handlers?.onFolderSaveWindowTabs?.(folderManagement.folderId)
+      },
+      {
+        id: 'folder-copy-markdown',
+        label: '复制为 Markdown',
+        icon: 'FileText',
+        onSelect: () => handlers?.onFolderCopyMarkdown?.(folderManagement.folderId)
+      },
+      {
         id: 'folder-create',
         label: '新建子文件夹',
         icon: 'FolderPlus',
+        separatorBefore: true,
         disabled: !folderManagement.canCreate,
         onSelect: () => handlers?.onFolderCreate?.(folderManagement.folderId, resolveTrigger())
       }
@@ -1360,7 +1483,7 @@ export function PopupContent({
       )
     }
     return actions
-  }, [folderManagement, handlers])
+  }, [folderManagement, handlers, requestFolderOpenTabGroup])
   const reorderDrag = usePopupBookmarkReorderDrag({
     active: reorderActive,
     busy: Boolean(state.reorder?.busy),
@@ -1375,6 +1498,37 @@ export function PopupContent({
     onSwipeSelect: handlers?.onBookmarkSwipeSelect,
     rows: mainRows
   })
+  const sidePanel = isSidePanelSurface()
+  const folderPaneRef = useRef<HTMLElement | null>(null)
+  const [splitterDragging, setSplitterDragging] = useState(false)
+  const [pendingSidepanelHeight, setPendingSidepanelHeight] = useState<number | null | undefined>(undefined)
+  const [pendingSidepanelCollapsed, setPendingSidepanelCollapsed] = useState<boolean | undefined>(undefined)
+  useEffect(() => {
+    setPendingSidepanelHeight(undefined)
+  }, [state.sidepanelFolderHeight])
+  useEffect(() => {
+    setPendingSidepanelCollapsed(undefined)
+  }, [state.sidepanelFolderCollapsed])
+  const handleSidepanelCollapsedChange = useCallback((nextCollapsed: boolean) => {
+    setPendingSidepanelCollapsed(nextCollapsed)
+    handlers?.onSidepanelFolderPrefsChange?.({ collapsed: nextCollapsed })
+  }, [handlers])
+  const persistedSidepanelCollapsed = pendingSidepanelCollapsed ?? Boolean(state.sidepanelFolderCollapsed)
+  const folderDrop = usePopupBookmarkFolderDrop({
+    busy: Boolean(multiSelect?.busy || state.reorder?.busy),
+    enabled: !isLoading && !reorderActive && !state.mainState && mainRows.length > 0,
+    folderRows: sidebarRows,
+    folderTreeRef,
+    mainRows,
+    onDropBookmarks: handlers?.onMoveBookmarksToFolder,
+    onExpandFolder: handlers?.onExpandFolderForDrop,
+    selectionMode: multiSelectActive
+  })
+  const tempExpandedForDrag = resolveSidepanelAutoExpandOnDrag(sidePanel, persistedSidepanelCollapsed, folderDrop.dragging)
+  const effectiveSidepanelCollapsed = sidePanel ? (tempExpandedForDrag ? false : persistedSidepanelCollapsed) : false
+  const effectiveSidepanelHeight = pendingSidepanelHeight !== undefined
+    ? pendingSidepanelHeight
+    : (state.sidepanelFolderHeight ?? null)
   const activeMainIndex = selection?.activeResultIndex ?? state.activeResultIndex ?? mainRows.findIndex((row) => row.active)
   const activeFolderIndex = selection?.activeFolderIndex ?? state.activeFolderIndex ?? sidebarRows.findIndex((row) => row.keyboardActive)
   const mainWindowed = mode === 'tree' && !state.mainState && mainRows.length > POPUP_VIRTUALIZATION_THRESHOLD
@@ -1427,14 +1581,27 @@ export function PopupContent({
         <MemoPopupContentSkeleton mode={mode} title={title} />
       </div>
       <div className={cx(workspaceContentLayerClass, isLoading ? workspaceContentLoadingClass : '')}>
-        <div className={workspaceClass} ref={workspaceRef}
-          style={{ '--sidepanel-folder-height': `${58 + sidebarRows.length * POPUP_FOLDER_ROW_HEIGHT}px` } as CSSProperties}>
+        <div
+          className={workspaceClass}
+          ref={workspaceRef}
+          data-has-splitter={sidePanel ? 'true' : undefined}
+          data-splitter-dragging={splitterDragging ? 'true' : undefined}
+          data-folder-dragging={folderDrop.dragging ? 'true' : undefined}
+          style={{
+            '--sidepanel-folder-height': `${effectiveSidepanelHeight ?? (58 + sidebarRows.length * POPUP_FOLDER_ROW_HEIGHT)}px`,
+            '--sidepanel-folder-max-height': effectiveSidepanelHeight !== null ? '58dvh' : '46%'
+          } as CSSProperties}
+        >
           <PopupFolderPane
             activeIndex={activeFolderIndex}
+            collapsedPreference={persistedSidepanelCollapsed}
             filter={state.folderFilter}
             folderManagement={folderManagement}
+            folderPaneRef={folderPaneRef}
             folderTreeRef={folderTreeRef}
             handlers={handlers}
+            onCollapsedChange={handleSidepanelCollapsedChange}
+            tempExpandedForDrag={tempExpandedForDrag}
           >
               {folderWindow.before > 0 ? (
                 <div
@@ -1448,6 +1615,7 @@ export function PopupContent({
               {visibleSidebarRows.map((row) => (
                 <MemoPopupFolderRow
                   activeFolderRef={activeFolderRef}
+                  dropOver={folderDrop.dropTargetFolderId === row.folderId}
                   handlers={handlers}
                   onContextMenu={openFolderContextMenu}
                   onFolderFilter={handlers?.onFolderFilter}
@@ -1471,6 +1639,19 @@ export function PopupContent({
                 <div className={folderFilterEmptyClass} data-folder-filter-empty="" role="presentation" aria-hidden="true">未找到文件夹</div>
               ) : null}
           </PopupFolderPane>
+          {sidePanel ? (
+            <SidepanelFolderSplitter
+              collapsed={persistedSidepanelCollapsed || tempExpandedForDrag}
+              currentHeight={effectiveSidepanelHeight}
+              folderPaneRef={folderPaneRef}
+              onDraggingChange={setSplitterDragging}
+              onHeightPreview={(height) => setPendingSidepanelHeight(height)}
+              onHeightCommit={(height) => {
+                setPendingSidepanelHeight(height)
+                handlers?.onSidepanelFolderPrefsChange?.({ height })
+              }}
+            />
+          ) : null}
           <section
             className={mainPaneClass}
             aria-label={title}
@@ -1572,7 +1753,10 @@ export function PopupContent({
               className={mainListClass}
               data-swipe-selecting={swipeSelect.swiping ? 'true' : undefined}
               ref={mainListRef}
-              onPointerDown={swipeSelect.onListPointerDown}
+              onPointerDown={(event) => {
+                swipeSelect.onListPointerDown(event)
+                folderDrop.onListPointerDown(event)
+              }}
               aria-label={mode === 'search' ? '书签搜索结果' : reorderActive ? `${state.reorder?.folderTitle || '当前文件夹'}直属书签排序` : undefined}
             >
               {state.mainState ? (
@@ -1591,12 +1775,19 @@ export function PopupContent({
                   ) : null}
                   <ul className="popup-row-layer m-0 list-none p-0" role="presentation">
                   {visibleMainRows.map((row) => {
+                    const rowContextMenuOpen = Boolean(
+                      bookmarkContextMenu?.openedFromTrigger && bookmarkContextMenu.bookmarkId === row.bookmarkId
+                    )
+                    const activeTagKey = state.activeTagFilters?.length ? state.activeTagFilters.join('\u0000') : ''
                     if (row.kind === 'bookmark') {
                       return (
                         <MemoPopupBookmarkRow
                           activeResultRef={activeResultRef}
+                          activeTagKey={activeTagKey}
+                          contextMenuOpen={rowContextMenuOpen}
                           handlers={handlers}
                           onContextMenu={openBookmarkContextMenu}
+                          onToggleContextMenu={toggleBookmarkContextMenuFromTrigger}
                           reorder={reorderActive ? reorderDrag.getRowProps(row) : undefined}
                           scopeFolderId={state.reorder?.folderId}
                           selectionMode={multiSelectActive}
@@ -1609,8 +1800,11 @@ export function PopupContent({
                     return (
                       <MemoPopupSearchResultRow
                         activeResultRef={activeResultRef}
+                        activeTagKey={activeTagKey}
+                        contextMenuOpen={rowContextMenuOpen}
                         handlers={handlers}
                         onContextMenu={openBookmarkContextMenu}
+                        onToggleContextMenu={toggleBookmarkContextMenuFromTrigger}
                         selectionMode={multiSelectActive}
                         deferActions={Boolean(heldDirection && row.active)}
                         row={row}
@@ -1652,11 +1846,13 @@ export function PopupContent({
             role="presentation"
           ></div>
           {reorderDrag.ghost}
+          <PopupDragGhost ghostRef={folderDrop.ghostElementRef} preview={folderDrop.preview} />
           {folderContextMenu ? (
             <PopupFolderContextMenu
               handlers={handlers}
               menu={folderContextMenu}
               onClose={closeFolderContextMenu}
+              onRequestOpenTabGroup={requestFolderOpenTabGroup}
             />
           ) : null}
           {bookmarkContextMenu ? (
@@ -1665,6 +1861,10 @@ export function PopupContent({
               menu={bookmarkContextMenu}
               multiSelectActive={multiSelectActive}
               onClose={closeBookmarkContextMenu}
+              hasSnapshot={snapshotBookmarkIds.has(bookmarkContextMenu.bookmarkId)}
+              onOpenQr={setQrTarget}
+              onOpenReminder={setReminderTarget}
+              onOpenSnapshot={setSnapshotTarget}
               scopeFolderId={state.reorder?.folderId}
             />
           ) : null}
@@ -1675,6 +1875,180 @@ export function PopupContent({
           <MemoPopupWorkspaceBackdrop mode={mode} title={title} />
         </div>
       )}
+      {qrDialogMounted ? (
+        <Suspense fallback={null}>
+          <LazyBookmarkQrDialog
+            open={qrTarget !== null}
+            onOpenChange={(nextOpen) => {
+              if (!nextOpen) {
+                const triggerElement = qrTarget?.triggerElement
+                setQrTarget(null)
+                restoreTargetFocus(triggerElement)
+              }
+            }}
+            onMountedChange={setQrSurfaceMounted}
+            portalContainer={resolvedPortalContainer}
+            title={qrTarget?.title ?? ''}
+            url={qrTarget?.url ?? ''}
+            compact={!embeddedInOptions}
+          />
+        </Suspense>
+      ) : null}
+      {reminderDialogMounted ? (
+        <Suspense fallback={null}>
+          <LazyBookmarkReminderDialog
+            open={reminderTarget !== null}
+            onOpenChange={(nextOpen) => {
+              if (!nextOpen) {
+                const triggerElement = reminderTarget?.triggerElement
+                setReminderTarget(null)
+                restoreTargetFocus(triggerElement)
+              }
+            }}
+            onMountedChange={setReminderSurfaceMounted}
+            onScheduled={(item, updatedExisting) => {
+              dispatchPopupChromeAction(
+                'show-mutation-notice',
+                `${updatedExisting ? '已更新回看提醒' : '已设定回看提醒'}：${formatReminderRelativeLabel(item.remindAt)}`
+              )
+            }}
+            portalContainer={resolvedPortalContainer}
+            bookmarkId={reminderTarget?.bookmarkId}
+            title={reminderTarget?.title ?? ''}
+            url={reminderTarget?.url ?? ''}
+            compact={!embeddedInOptions}
+          />
+        </Suspense>
+      ) : null}
+      {snapshotDialogMounted ? (
+        <Suspense fallback={null}>
+          <LazyBookmarkSnapshotDialog
+            open={snapshotTarget !== null}
+            onOpenChange={(nextOpen) => {
+              if (!nextOpen) {
+                const triggerElement = snapshotTarget?.triggerElement
+                setSnapshotTarget(null)
+                restoreTargetFocus(triggerElement)
+              }
+            }}
+            onMountedChange={setSnapshotSurfaceMounted}
+            portalContainer={resolvedPortalContainer}
+            bookmarkId={snapshotTarget?.bookmarkId ?? ''}
+            title={snapshotTarget?.title ?? ''}
+            url={snapshotTarget?.url ?? ''}
+            highlightQuery={snapshotTarget?.highlightQuery ?? ''}
+            compact={!embeddedInOptions}
+            onOpenAiSettings={
+              hostEnvironment.onOpenSnapshotSettings
+                ? () => {
+                    setSnapshotTarget(null)
+                    hostEnvironment.onOpenSnapshotSettings?.()
+                  }
+                : undefined
+            }
+          />
+        </Suspense>
+      ) : null}
+      <PopupBookmarkPeekHost
+        activeResultRef={activeResultRef}
+        contextMenuOpen={Boolean(bookmarkContextMenu || folderContextMenu)}
+        dialogOpen={Boolean(qrTarget || reminderTarget || snapshotTarget || tabGroupConfirm)}
+        highlightQuery={mainRows[0]?.kind === 'result' ? mainRows[0].highlightQuery : ''}
+        mainListRef={mainListRef}
+        mainRows={mainRows}
+        portalContainer={resolvedPortalContainer ?? null}
+        reorderActive={reorderActive}
+        selectionMode={multiSelectActive}
+        onFilterTag={(tag) => handlers?.onFilterTag?.(tag)}
+        onOpenQuickTag={(bookmark) => openPopupQuickTag(bookmark)}
+        onOpenReminder={(bookmark) => setReminderTarget(bookmark)}
+        onOpenSnapshot={(target) => setSnapshotTarget(target)}
+        onRestoreFocus={restoreTargetFocus}
+      />
+      <PopupQuickTagHost
+        contextMenuOpen={Boolean(bookmarkContextMenu || folderContextMenu)}
+        dialogOpen={Boolean(qrTarget || reminderTarget || snapshotTarget || tabGroupConfirm)}
+        mainListRef={mainListRef}
+        mainRows={mainRows}
+        portalContainer={resolvedPortalContainer ?? null}
+        reorderActive={reorderActive}
+        selectionMode={multiSelectActive}
+        onTagIndexChange={(nextIndex) => handlers?.onTagIndexChange?.(nextIndex)}
+        onRestoreFocus={restoreTargetFocus}
+      />
+      {tabGroupConfirm ? (
+        <DialogOverlay
+          open
+          onOpenChange={(nextOpen) => {
+            if (!nextOpen) {
+              const triggerElement = tabGroupConfirm.triggerElement
+              setTabGroupConfirm(null)
+              restoreTargetFocus(triggerElement)
+            }
+          }}
+          modal
+          keepMounted={false}
+          portalContainer={resolvedPortalContainer}
+          className="fixed inset-0 z-[10100] flex items-center justify-center"
+        >
+          <DialogBackdrop className="absolute inset-0 bg-ds-overlay" />
+          <DialogPanel
+            id="popup-tab-group-confirm-dialog"
+            className="relative z-10 flex max-h-[calc(100%_-_24px)] w-full max-w-[min(340px,calc(100%_-_24px))] flex-col overflow-hidden rounded-ds-card border border-ds-border bg-ds-surface-2 ds-inset-card text-ds-text-primary shadow-ds-dialog outline-none"
+          >
+            <DialogHeader className="flex shrink-0 items-center justify-between gap-2 pb-3">
+              <DialogTitle
+                as="h2"
+                className="m-0 min-w-0 truncate text-base font-semibold leading-snug text-ds-text-primary"
+              >
+                在标签页组中打开
+              </DialogTitle>
+              <CloseButton
+                label="关闭批量打开确认弹窗"
+                variant="ghost"
+                size="icon-sm"
+                iconSize={16}
+                onClick={() => {
+                  const triggerElement = tabGroupConfirm.triggerElement
+                  setTabGroupConfirm(null)
+                  restoreTargetFocus(triggerElement)
+                }}
+              />
+            </DialogHeader>
+            <DialogBody className="ds-scrollbar min-h-0 flex-1 overflow-y-auto overscroll-contain text-xs leading-relaxed text-ds-text-secondary">
+              <p className="m-0">
+                即将打开「{tabGroupConfirm.folderTitle}」内的 {tabGroupConfirm.tabCount} 个标签页，是否继续？
+              </p>
+            </DialogBody>
+            <DialogFooter className="mt-4 flex shrink-0 items-center justify-end gap-2">
+              <Button
+                type="button"
+                size="sm"
+                variant="secondary"
+                onClick={() => {
+                  const triggerElement = tabGroupConfirm.triggerElement
+                  setTabGroupConfirm(null)
+                  restoreTargetFocus(triggerElement)
+                }}
+              >
+                取消
+              </Button>
+              <Button
+                type="button"
+                size="sm"
+                variant="primary"
+                onClick={() => {
+                  const targetFolderId = tabGroupConfirm.folderId
+                  setTabGroupConfirm(null)
+                  handlers?.onFolderOpenTabGroup?.(targetFolderId)
+                }}
+              >
+                继续打开 ({tabGroupConfirm.tabCount})
+              </Button>
+            </DialogFooter>
+          </DialogPanel>
+        </DialogOverlay>
+      ) : null}
     </div>
   )
 }
@@ -1970,7 +2344,7 @@ function PopupWorkspaceBackdrop({
           <span className="inline-flex h-7 w-7 flex-none" aria-hidden="true" />
         </header>
       </div>
-      <div className={mainPaneClass}>
+      <div className={skeletonMainPaneClass}>
         <header className={paneHeaderClass}>
           <span className={paneHeaderTitleClass}>
             {title} <span className={paneTitleMetaClass}>·</span>
@@ -2024,7 +2398,7 @@ function PopupContentSkeleton({
           ))}
         </div>
       </aside>
-      <section className={mainPaneClass} aria-label={`${title}加载占位`}>
+      <section className={skeletonMainPaneClass} aria-label={`${title}加载占位`}>
         <header className={paneHeaderClass}>
           <span className={paneHeaderTitleClass}>
             <span className="invisible">{title} · </span>
@@ -2146,69 +2520,6 @@ function PopupMainLoadingSkeleton({ label }: { label: string }) {
   )
 }
 
-function PopupFolderRow({
-  activeFolderRef,
-  handlers,
-  onContextMenu,
-  onFolderFilter,
-  row
-}: {
-  activeFolderRef?: RefObject<HTMLDivElement | null>
-  handlers?: PopupContentActionHandlers
-  onContextMenu?: (
-    row: PopupContentFolderRowViewModel,
-    clientX: number,
-    clientY: number,
-    triggerElement: HTMLElement | null
-  ) => void
-  onFolderFilter?: (folderId: string) => void
-  row: PopupContentFolderRowViewModel
-}) {
-  const { active: keyboardActive } = usePopupRowNavigation('folders', row.index, Boolean(row.keyboardActive))
-  const style = { '--depth': row.depth } as CSSProperties
-
-  return (
-    <div className={folderRowClass} data-folder-row-id={row.folderId} data-popup-row-index={row.index} style={style} ref={keyboardActive ? activeFolderRef : undefined}>
-      <Button
-        className={cx(
-          folderCardClass,
-          row.active ? folderCardActiveClass : '',
-          // Ancestors of a match stay clickable but recede, so the tree keeps
-          // its shape without competing with the actual hits.
-          row.dimmed ? folderCardDimmedClass : ''
-        )}
-        type="button"
-        role="treeitem"
-        aria-expanded={row.expanded}
-        aria-level={row.depth + 1}
-        aria-selected={keyboardActive ? 'true' : 'false'}
-        style={getFolderDepthStyle(row.depth)}
-        aria-current={row.active ? 'page' : undefined}
-        title={row.subtitle}
-        onFocus={() => handlers?.onFolderFocus?.(row.index)}
-        onKeyDown={(event) => {
-          handleContentNavigationKeyDown(event, handlers)
-        }}
-        onContextMenu={(event: ReactMouseEvent<HTMLButtonElement>) => {
-          event.preventDefault()
-          event.stopPropagation()
-          onContextMenu?.(row, event.clientX, event.clientY, event.currentTarget)
-        }}
-        onClick={() => onFolderFilter?.(row.root ? 'all' : row.folderId)}
-        unstyled
-      >
-        <span className={row.depth === 0 ? rootFolderBranchClass : folderBranchClass} aria-hidden="true"></span>
-        <span className={folderMainClass}>
-          <span className={folderTitleClass}>{row.title}</span>
-          <span className={cx(folderCountClass, row.active ? folderCountActiveClass : '')} title={`${row.countLabel} 个书签`}>
-            {row.countLabel}
-          </span>
-        </span>
-      </Button>
-    </div>
-  )
-}
-
 function useRowFlag(id: string) {
   const [flag, setFlag] = useState({ id, value: false })
   const setValue = useCallback((value: boolean) => setFlag(current =>
@@ -2252,6 +2563,7 @@ function PopupBookmarkFavicon({ url }: { url: string }) {
           alt=""
           width={16}
           height={16}
+          draggable={false}
           loading="lazy"
           decoding="async"
           className="block size-4 rounded-ds-xs object-contain"
@@ -2266,8 +2578,11 @@ function PopupBookmarkFavicon({ url }: { url: string }) {
 
 function PopupBookmarkRow({
   activeResultRef,
+  activeTagKey = '',
+  contextMenuOpen = false,
   handlers,
   onContextMenu,
+  onToggleContextMenu,
   reorder,
   scopeFolderId,
   selectionMode = false,
@@ -2275,6 +2590,7 @@ function PopupBookmarkRow({
   row
 }: {
   activeResultRef?: RefObject<HTMLLIElement | null>
+  contextMenuOpen?: boolean
   handlers?: PopupContentActionHandlers
   onContextMenu?: (
     row: PopupContentMainRowViewModel,
@@ -2282,6 +2598,8 @@ function PopupBookmarkRow({
     clientY: number,
     triggerElement: HTMLElement | null
   ) => void
+  onToggleContextMenu?: (row: PopupContentMainRowViewModel, triggerElement: HTMLElement) => void
+  activeTagKey?: string
   reorder?: PopupBookmarkReorderRowProps
   scopeFolderId?: string
   selectionMode?: boolean
@@ -2291,6 +2609,7 @@ function PopupBookmarkRow({
   const { active, deferActions } = usePopupRowNavigation('bookmarks', row.index, Boolean(row.active), fallbackDeferActions)
   const selected = Boolean(selectionMode && row.selected)
   const optionsSurface = isOptionsSurface()
+  const showOpenTab = Boolean(!reorder && !selectionMode && row.openTab)
   const style = {
     '--depth': row.depth,
     height: `${POPUP_BOOKMARK_ROW_HEIGHT}px`,
@@ -2303,6 +2622,7 @@ function PopupBookmarkRow({
       className={cx(mainRowClass, row.index === 0 && 'border-t-0')}
       data-active={active ? 'true' : undefined}
       data-bookmark-id={row.bookmarkId}
+      data-has-open-tab={showOpenTab ? 'true' : undefined}
       data-popup-row-index={row.index}
       data-reorder-source={reorder?.dragging ? 'true' : undefined}
       data-reorder-shift={reorder?.shiftY ? 'true' : undefined}
@@ -2339,6 +2659,15 @@ function PopupBookmarkRow({
           if (!reorder) handleContentNavigationKeyDown(event, handlers)
         }}
         onClick={(event) => {
+          const tagChip = (event.target as HTMLElement | null)?.closest<HTMLElement>('[data-popup-tag-chip]')
+          if (tagChip && !selectionMode && !reorder) {
+            const tag = tagChip.dataset.popupTagChip
+            if (tag) {
+              event.stopPropagation()
+              handlers?.onFilterTag?.(tag)
+              return
+            }
+          }
           if (selectionMode) {
             handlers?.onBookmarkToggleSelect?.(row.bookmarkId, event.shiftKey)
             return
@@ -2361,11 +2690,22 @@ function PopupBookmarkRow({
           <PopupBookmarkFavicon url={row.url} />
         ) : null}
         <span className={rowMainClass}>
-          <span className={rowTitleClass} title={row.title}>{row.title}</span>
+          <span className="flex min-w-0 items-center">
+            <span className={rowTitleClass} title={row.title}>{row.title}</span>
+            {isParameterizedBookmarkUrl(row.url) ? (
+              <span className={parameterizedRowBadgeClass} data-parameterized-badge="true" title="参数化动态书签">{'{…}'}</span>
+            ) : null}
+            {formatOpenCountBadge(row.openCount) ? (
+              <span className={openCountBadgeClass} data-open-count-badge={row.openCount} title={`已打开 ${row.openCount} 次`}>{formatOpenCountBadge(row.openCount)}</span>
+            ) : null}
+          </span>
           <PopupRowMetadata
+            activeTagKey={activeTagKey}
             domain={getPopupBookmarkDomain(row.url, row.displayUrl)}
             folder={row.parentId === scopeFolderId ? '' : getPopupFolderLabel(row.path)}
+            notes={row.notes}
             path={row.path}
+            tags={row.tags}
             url={row.url}
           />
         </span>
@@ -2394,10 +2734,17 @@ function PopupBookmarkRow({
         <PopupRowActions
           active={active}
           bookmarkId={row.bookmarkId}
+          bookmarkTitle={row.title || row.url}
+          contextMenuOpen={contextMenuOpen}
           label={row.menuLabel}
           mountQuickActions={actionsMounted || (active && !deferActions)}
           menu={row.menu}
           onMenuAction={handlers?.onMenuAction}
+          onSwitchOpenTab={handlers?.onSwitchOpenTab}
+          onToggleContextMenu={
+            onToggleContextMenu ? (triggerElement) => onToggleContextMenu(row, triggerElement) : undefined
+          }
+          openTab={row.openTab}
         />
       ) : null}
     </li>
@@ -2406,13 +2753,17 @@ function PopupBookmarkRow({
 
 function PopupSearchResultRow({
   activeResultRef,
+  activeTagKey = '',
+  contextMenuOpen = false,
   handlers,
   onContextMenu,
+  onToggleContextMenu,
   selectionMode = false,
   deferActions: fallbackDeferActions = false,
   row
 }: {
   activeResultRef?: RefObject<HTMLLIElement | null>
+  contextMenuOpen?: boolean
   handlers?: PopupContentActionHandlers
   onContextMenu?: (
     row: PopupContentMainRowViewModel,
@@ -2420,6 +2771,8 @@ function PopupSearchResultRow({
     clientY: number,
     triggerElement: HTMLElement | null
   ) => void
+  onToggleContextMenu?: (row: PopupContentMainRowViewModel, triggerElement: HTMLElement) => void
+  activeTagKey?: string
   selectionMode?: boolean
   deferActions?: boolean
   row: PopupContentSearchResultViewModel
@@ -2430,11 +2783,15 @@ function PopupSearchResultRow({
   const [actionsMounted, setActionsMounted] = useRowFlag(row.bookmarkId)
   const { presentation } = row
   const reasons = presentation.reasonTokens
+  const showOpenTab = Boolean(!selectionMode && row.openTab)
+  const style = {
+    height: presentation.rowHeight
+  } as CSSProperties
 
   return (
     <li
       className={cx(mainRowClass, row.index === 0 && 'border-t-0')}
-      style={{ height: presentation.rowHeight }}
+      style={style}
       id={getPopupSearchResultId(row.bookmarkId)}
       role="row"
       aria-rowindex={row.index + 1}
@@ -2443,6 +2800,7 @@ function PopupSearchResultRow({
       aria-description={row.reasonTitle || undefined}
       data-active={active ? 'true' : undefined}
       data-bookmark-id={row.bookmarkId}
+      data-has-open-tab={showOpenTab ? 'true' : undefined}
       data-popup-row-index={row.index}
       data-selected={selected ? 'true' : undefined}
       onFocusCapture={() => setActionsMounted(true)}
@@ -2470,6 +2828,15 @@ function PopupSearchResultRow({
           handleContentNavigationKeyDown(event, handlers)
         }}
         onClick={(event) => {
+          const tagChip = (event.target as HTMLElement | null)?.closest<HTMLElement>('[data-popup-tag-chip]')
+          if (tagChip && !selectionMode) {
+            const tag = tagChip.dataset.popupTagChip
+            if (tag) {
+              event.stopPropagation()
+              handlers?.onFilterTag?.(tag)
+              return
+            }
+          }
           if (selectionMode) {
             handlers?.onBookmarkToggleSelect?.(row.bookmarkId, event.shiftKey)
             return
@@ -2495,13 +2862,24 @@ function PopupSearchResultRow({
           <PopupBookmarkFavicon url={row.url} />
         ) : null}
         <span className={resultCopyClass}>
-          <span className={rowTitleClass} title={row.title}>
-            <HighlightedText terms={presentation.titleTerms} text={row.title} />
+          <span className="flex min-w-0 items-center">
+            <span className={rowTitleClass} title={row.title}>
+              <HighlightedText terms={presentation.titleTerms} text={row.title} />
+            </span>
+            {isParameterizedBookmarkUrl(row.url) ? (
+              <span className={parameterizedRowBadgeClass} data-parameterized-badge="true" title="参数化动态书签">{'{…}'}</span>
+            ) : null}
+            {formatOpenCountBadge(row.openCount) ? (
+              <span className={openCountBadgeClass} data-open-count-badge={row.openCount} title={`已打开 ${row.openCount} 次`}>{formatOpenCountBadge(row.openCount)}</span>
+            ) : null}
           </span>
           <PopupRowMetadata
+            activeTagKey={activeTagKey}
             domain={<HighlightedText terms={presentation.domainTerms} text={presentation.domain} />}
             folder={presentation.folder ? <HighlightedText terms={presentation.folderTerms} text={presentation.folder} /> : null}
+            notes={row.notes}
             path={row.path}
+            tags={row.tags}
             url={row.url}
           />
           {reasons.length ? (
@@ -2517,10 +2895,17 @@ function PopupSearchResultRow({
         <PopupRowActions
           active={active}
           bookmarkId={row.bookmarkId}
+          bookmarkTitle={row.title || row.url}
+          contextMenuOpen={contextMenuOpen}
           label={row.menuLabel}
           mountQuickActions={actionsMounted || (active && !deferActions)}
           menu={row.menu}
           onMenuAction={handlers?.onMenuAction}
+          onSwitchOpenTab={handlers?.onSwitchOpenTab}
+          onToggleContextMenu={
+            onToggleContextMenu ? (triggerElement) => onToggleContextMenu(row, triggerElement) : undefined
+          }
+          openTab={row.openTab}
           title="操作菜单"
         />
       ) : null}
@@ -2530,18 +2915,26 @@ function PopupSearchResultRow({
 }
 
 function PopupRowMetadata({
+  activeTagKey = '',
   domain,
   folder,
+  notes,
   path,
+  tags,
   url
 }: {
+  activeTagKey?: string
   domain: ReactNode
   folder: ReactNode
+  notes?: string
   path?: string
+  tags?: readonly string[]
   url: string
 }) {
+  const visibleTags = tags?.length ? tags.slice(0, 2) : null
+  const activeTagList = activeTagKey ? activeTagKey.split('\u0000') : null
   return (
-    <span className={rowMetadataClass} title={[url, path].filter(Boolean).join('\n')}>
+    <span className={rowMetadataClass} title={[url, path, notes].filter(Boolean).join('\n')}>
       <span className={rowDomainClass} title={url}>{domain}</span>
       {folder ? (
         <>
@@ -2549,18 +2942,50 @@ function PopupRowMetadata({
           <span className={rowFolderClass} title={path}>{folder}</span>
         </>
       ) : null}
+      {visibleTags ? (
+        <span className="inline-flex min-w-0 shrink-0 items-center gap-1">
+          {visibleTags.map((tag, index) => {
+            const isActive = Boolean(activeTagList?.includes(tag.toLowerCase()))
+            return (
+              <span
+                key={tag}
+                data-popup-tag-chip={tag}
+                data-active={isActive ? 'true' : undefined}
+                title={isActive ? `取消筛选 #${tag}` : `按 #${tag} 筛选`}
+                className={cx(
+                  rowTagChipClass,
+                  isActive && rowTagChipActiveClass,
+                  index === 1 && '@max-[400px]/popup:hidden'
+                )}
+              >
+                <span className="min-w-0 truncate">#{tag}</span>
+              </span>
+            )
+          })}
+        </span>
+      ) : null}
+      {notes ? (
+        <>
+          <span className="shrink-0" aria-hidden="true">·</span>
+          <span className={rowNoteClass} title={notes}>
+            <Icon name="StickyNote" size={11} className="shrink-0 text-ds-text-muted" aria-hidden="true" />
+            <span className="min-w-0 truncate">{notes}</span>
+          </span>
+        </>
+      ) : null}
     </span>
   )
 }
 
 const MemoPopupContentSkeleton = memo(PopupContentSkeleton)
-const MemoPopupFolderRow = memo(PopupFolderRow)
 const MemoPopupBookmarkRow = memo(PopupBookmarkRow, arePopupBookmarkRowPropsEqual)
 const MemoPopupSearchResultRow = memo(PopupSearchResultRow, arePopupSearchResultRowPropsEqual)
 
 function arePopupBookmarkRowPropsEqual(
   previous: {
     activeResultRef?: RefObject<HTMLLIElement | null>
+    activeTagKey?: string
+    contextMenuOpen?: boolean
     handlers?: PopupContentActionHandlers
     onContextMenu?: (
       row: PopupContentMainRowViewModel,
@@ -2568,6 +2993,7 @@ function arePopupBookmarkRowPropsEqual(
       clientY: number,
       triggerElement: HTMLElement | null
     ) => void
+    onToggleContextMenu?: (row: PopupContentMainRowViewModel, triggerElement: HTMLElement) => void
     reorder?: PopupBookmarkReorderRowProps
     scopeFolderId?: string
     selectionMode?: boolean
@@ -2576,6 +3002,7 @@ function arePopupBookmarkRowPropsEqual(
   },
   next: {
     activeResultRef?: RefObject<HTMLLIElement | null>
+    contextMenuOpen?: boolean
     handlers?: PopupContentActionHandlers
     onContextMenu?: (
       row: PopupContentMainRowViewModel,
@@ -2583,6 +3010,8 @@ function arePopupBookmarkRowPropsEqual(
       clientY: number,
       triggerElement: HTMLElement | null
     ) => void
+    onToggleContextMenu?: (row: PopupContentMainRowViewModel, triggerElement: HTMLElement) => void
+    activeTagKey?: string
     reorder?: PopupBookmarkReorderRowProps
     scopeFolderId?: string
     selectionMode?: boolean
@@ -2591,9 +3020,12 @@ function arePopupBookmarkRowPropsEqual(
   }
 ) {
   return previous.activeResultRef === next.activeResultRef &&
+    previous.activeTagKey === next.activeTagKey &&
+    previous.contextMenuOpen === next.contextMenuOpen &&
     previous.deferActions === next.deferActions &&
     previous.handlers === next.handlers &&
     previous.onContextMenu === next.onContextMenu &&
+    previous.onToggleContextMenu === next.onToggleContextMenu &&
     previous.reorder === next.reorder &&
     previous.scopeFolderId === next.scopeFolderId &&
     previous.selectionMode === next.selectionMode &&
@@ -2603,6 +3035,8 @@ function arePopupBookmarkRowPropsEqual(
 function arePopupSearchResultRowPropsEqual(
   previous: {
     activeResultRef?: RefObject<HTMLLIElement | null>
+    activeTagKey?: string
+    contextMenuOpen?: boolean
     handlers?: PopupContentActionHandlers
     onContextMenu?: (
       row: PopupContentMainRowViewModel,
@@ -2610,12 +3044,14 @@ function arePopupSearchResultRowPropsEqual(
       clientY: number,
       triggerElement: HTMLElement | null
     ) => void
+    onToggleContextMenu?: (row: PopupContentMainRowViewModel, triggerElement: HTMLElement) => void
     selectionMode?: boolean
     deferActions?: boolean
     row: PopupContentSearchResultViewModel
   },
   next: {
     activeResultRef?: RefObject<HTMLLIElement | null>
+    contextMenuOpen?: boolean
     handlers?: PopupContentActionHandlers
     onContextMenu?: (
       row: PopupContentMainRowViewModel,
@@ -2623,15 +3059,20 @@ function arePopupSearchResultRowPropsEqual(
       clientY: number,
       triggerElement: HTMLElement | null
     ) => void
+    onToggleContextMenu?: (row: PopupContentMainRowViewModel, triggerElement: HTMLElement) => void
+    activeTagKey?: string
     selectionMode?: boolean
     deferActions?: boolean
     row: PopupContentSearchResultViewModel
   }
 ) {
   return previous.activeResultRef === next.activeResultRef &&
+    previous.activeTagKey === next.activeTagKey &&
+    previous.contextMenuOpen === next.contextMenuOpen &&
     previous.deferActions === next.deferActions &&
     previous.handlers === next.handlers &&
     previous.onContextMenu === next.onContextMenu &&
+    previous.onToggleContextMenu === next.onToggleContextMenu &&
     previous.selectionMode === next.selectionMode &&
     areSearchResultRowsEqual(previous.row, next.row)
 }
@@ -2648,10 +3089,14 @@ function areBookmarkRowsEqual(
     previous.displayUrl === next.displayUrl &&
     previous.index === next.index &&
     previous.menuLabel === next.menuLabel &&
+    previous.notes === next.notes &&
+    Number(previous.openCount || 0) === Number(next.openCount || 0) &&
     previous.parentId === next.parentId &&
     previous.path === next.path &&
     previous.title === next.title &&
     previous.url === next.url &&
+    areOpenTabsEqual(previous.openTab, next.openTab) &&
+    areStringArraysEqual(previous.tags, next.tags) &&
     areActionMenusEqual(previous.menu, next.menu)
 }
 
@@ -2668,6 +3113,8 @@ function areSearchResultRowsEqual(
     previous.highlightQuery === next.highlightQuery &&
     previous.index === next.index &&
     previous.menuLabel === next.menuLabel &&
+    previous.notes === next.notes &&
+    Number(previous.openCount || 0) === Number(next.openCount || 0) &&
     previous.parentId === next.parentId &&
     previous.path === next.path &&
     previous.reasonLabel === next.reasonLabel &&
@@ -2675,8 +3122,19 @@ function areSearchResultRowsEqual(
     previous.presentation === next.presentation &&
     previous.title === next.title &&
     previous.url === next.url &&
+    areOpenTabsEqual(previous.openTab, next.openTab) &&
+    areStringArraysEqual(previous.tags, next.tags) &&
     areStringArraysEqual(previous.reasonTokens, next.reasonTokens) &&
     areActionMenusEqual(previous.menu, next.menu)
+}
+
+function areOpenTabsEqual(
+  previous: PopupOpenTabInfo | null | undefined,
+  next: PopupOpenTabInfo | null | undefined
+): boolean {
+  if (previous === next) return true
+  if (!previous || !next) return !previous && !next
+  return previous.tabId === next.tabId && previous.windowId === next.windowId
 }
 
 function areActionMenusEqual(
@@ -2695,7 +3153,9 @@ function areActionMenusEqual(
   })
 }
 
-function areStringArraysEqual(previous: string[], next: string[]) {
+function areStringArraysEqual(previous: readonly string[] | undefined, next: readonly string[] | undefined) {
+  if (previous === next) return true
+  if (!previous || !next) return !previous?.length && !next?.length
   return previous.length === next.length && previous.every((item, index) => item === next[index])
 }
 
@@ -2727,20 +3187,63 @@ function handleContentNavigationKeyDown(
 interface PopupRowActionsProps {
   active?: boolean
   bookmarkId: string
+  bookmarkTitle: string
+  contextMenuOpen?: boolean
   label: string
   mountQuickActions: boolean
   menu: PopupActionMenuViewModel
   onMenuAction?: (bookmarkId: string, action: string, returnFocusElement?: HTMLElement | null) => void
+  onSwitchOpenTab?: (tabId: number, windowId: number, bookmarkId: string) => void
+  onToggleContextMenu?: (triggerElement: HTMLElement) => void
+  openTab?: PopupOpenTabInfo | null
   title?: string
+}
+
+function PopupOpenTabButton({
+  bookmarkId,
+  bookmarkTitle,
+  onSwitchOpenTab,
+  openTab
+}: {
+  bookmarkId: string
+  bookmarkTitle: string
+  onSwitchOpenTab?: (tabId: number, windowId: number, bookmarkId: string) => void
+  openTab: PopupOpenTabInfo
+}) {
+  return (
+    <button
+      type="button"
+      className={openTabPillClass}
+      data-action="switch-open-tab"
+      data-tab-id={openTab.tabId}
+      data-window-id={openTab.windowId}
+      aria-label={`切换到已打开的标签页：${bookmarkTitle}`}
+      title="此书签已在标签页中打开，点击直接切换"
+      onPointerDown={(event) => {
+        event.stopPropagation()
+      }}
+      onClick={(event) => {
+        event.stopPropagation()
+        onSwitchOpenTab?.(openTab.tabId, openTab.windowId, bookmarkId)
+      }}
+    >
+      已打开
+    </button>
+  )
 }
 
 function PopupRowActions({
   active = false,
   bookmarkId,
+  bookmarkTitle,
+  contextMenuOpen = false,
   label,
   mountQuickActions,
   menu,
   onMenuAction,
+  onSwitchOpenTab,
+  onToggleContextMenu,
+  openTab,
   title
 }: PopupRowActionsProps) {
   const [focusExpanded, setFocusExpanded] = useRowFlag(bookmarkId)
@@ -2751,7 +3254,7 @@ function PopupRowActions({
         return ['edit', 'copy-url', 'open-current-tab', 'delete'].includes(item.action)
       })
     : []
-  const expanded = (active || focusExpanded || pinnedExpanded) && !forcedCollapsed
+  const expanded = (active || focusExpanded || pinnedExpanded || contextMenuOpen) && !forcedCollapsed
   const triggerLabel = title || label || '显示书签快捷操作'
 
   return (
@@ -2761,7 +3264,7 @@ function PopupRowActions({
       data-active={active ? 'true' : undefined}
       data-collapsed={forcedCollapsed ? 'true' : undefined}
       data-open={expanded ? 'true' : 'false'}
-      data-pinned={pinnedExpanded && !forcedCollapsed ? 'true' : undefined}
+      data-pinned={(pinnedExpanded || contextMenuOpen) && !forcedCollapsed ? 'true' : undefined}
       onBlur={(event) => {
         const nextTarget = event.relatedTarget
         if (!(nextTarget instanceof Node) || !event.currentTarget.contains(nextTarget)) {
@@ -2815,15 +3318,32 @@ function PopupRowActions({
           </Button>
         ))}
       </div>
+      {openTab ? (
+        <PopupOpenTabButton
+          bookmarkId={bookmarkId}
+          bookmarkTitle={bookmarkTitle}
+          onSwitchOpenTab={onSwitchOpenTab}
+          openTab={openTab}
+        />
+      ) : null}
       <Button
         className={rowActionTriggerClass}
         type="button"
         aria-label={triggerLabel}
-        aria-expanded={expanded}
-        aria-pressed={pinnedExpanded && !forcedCollapsed}
+        aria-haspopup="menu"
+        aria-expanded={contextMenuOpen || expanded}
+        aria-pressed={contextMenuOpen || (pinnedExpanded && !forcedCollapsed)}
         title={triggerLabel}
         onClick={(event) => {
-          if (pinnedExpanded && !forcedCollapsed) {
+          if (contextMenuOpen) {
+            onToggleContextMenu?.(event.currentTarget)
+            setPinnedExpanded(false)
+            setFocusExpanded(false)
+            setForcedCollapsed(true)
+            event.currentTarget.blur()
+            return
+          }
+          if (!onToggleContextMenu && pinnedExpanded && !forcedCollapsed) {
             setPinnedExpanded(false)
             setFocusExpanded(false)
             setForcedCollapsed(true)
@@ -2833,6 +3353,7 @@ function PopupRowActions({
 
           setPinnedExpanded(true)
           setForcedCollapsed(false)
+          onToggleContextMenu?.(event.currentTarget)
         }}
         unstyled
       >
@@ -2868,11 +3389,13 @@ interface PopupFolderContextMenuState {
 function PopupFolderContextMenu({
   handlers,
   menu,
-  onClose
+  onClose,
+  onRequestOpenTabGroup
 }: {
   handlers?: PopupContentActionHandlers
   menu: PopupFolderContextMenuState
   onClose: (restoreFocus?: boolean) => void
+  onRequestOpenTabGroup?: (folderId: string, folderTitle: string, triggerElement?: HTMLElement | null) => void
 }) {
   const menuRef = useRef<HTMLDivElement | null>(null)
   const [position, setPosition] = useState({ left: menu.x, top: menu.y })
@@ -2907,32 +3430,62 @@ function PopupFolderContextMenu({
       const items = [...(menuRef.current?.querySelectorAll<HTMLButtonElement>('[role="menuitem"]:not(:disabled)') || [])]
       if (!items.length) return
       const currentIndex = items.findIndex((item) => item === document.activeElement)
+      const focusMenuItem = (item: HTMLButtonElement | undefined) => {
+        if (!item) return
+        item.focus({ preventScroll: true })
+        item.scrollIntoView({ block: 'nearest' })
+      }
       if (event.key === 'ArrowDown') {
         event.preventDefault()
-        items[(currentIndex + 1 + items.length) % items.length]?.focus({ preventScroll: true })
+        focusMenuItem(items[(currentIndex + 1 + items.length) % items.length])
       } else if (event.key === 'ArrowUp') {
         event.preventDefault()
-        items[(currentIndex - 1 + items.length) % items.length]?.focus({ preventScroll: true })
+        focusMenuItem(items[(currentIndex - 1 + items.length) % items.length])
       } else if (event.key === 'Home') {
         event.preventDefault()
-        items[0]?.focus({ preventScroll: true })
+        focusMenuItem(items[0])
       } else if (event.key === 'End') {
         event.preventDefault()
-        items[items.length - 1]?.focus({ preventScroll: true })
+        focusMenuItem(items[items.length - 1])
       }
     }
     const handleDismiss = () => onClose(false)
     document.addEventListener('pointerdown', handlePointerDown, true)
     document.addEventListener('keydown', handleKeyDown, true)
-    window.addEventListener('scroll', handleDismiss, true)
     window.addEventListener('blur', handleDismiss)
     return () => {
       document.removeEventListener('pointerdown', handlePointerDown, true)
       document.removeEventListener('keydown', handleKeyDown, true)
-      window.removeEventListener('scroll', handleDismiss, true)
       window.removeEventListener('blur', handleDismiss)
     }
   }, [onClose])
+
+  useEffect(() => {
+    const handleScroll = (event: Event) => {
+      const target = event.target
+      if (target instanceof Node && menuRef.current?.contains(target)) {
+        return
+      }
+      onClose(false)
+    }
+    let attached = false
+    let innerFrameId = 0
+    const outerFrameId = window.requestAnimationFrame(() => {
+      innerFrameId = window.requestAnimationFrame(() => {
+        attached = true
+        window.addEventListener('scroll', handleScroll, true)
+      })
+    })
+    return () => {
+      window.cancelAnimationFrame(outerFrameId)
+      if (innerFrameId) {
+        window.cancelAnimationFrame(innerFrameId)
+      }
+      if (attached) {
+        window.removeEventListener('scroll', handleScroll, true)
+      }
+    }
+  }, [menu.folderId, menu.x, menu.y, onClose])
 
   if (typeof document === 'undefined') return null
 
@@ -2947,7 +3500,7 @@ function PopupFolderContextMenu({
       id="popup-folder-context-menu"
       role="menu"
       aria-label={`文件夹「${menu.title}」操作`}
-      className="popup-folder-context-menu fixed z-[10000] w-[192px] max-w-[calc(100vw_-_16px)] rounded-ds-menu border border-ds-border bg-ds-surface-2 ds-inset-menu [filter:var(--ds-filter-popover)] outline-none"
+      className="popup-folder-context-menu ds-scrollbar fixed z-[10000] max-h-[calc(100%_-_16px)] w-[192px] max-w-[calc(100%_-_16px)] overflow-y-auto overscroll-contain rounded-ds-menu border border-ds-border bg-ds-surface-2 ds-inset-menu [filter:var(--ds-filter-popover)] outline-none"
       style={{ left: `${position.left}px`, top: `${position.top}px` }}
     >
       <button
@@ -2960,8 +3513,51 @@ function PopupFolderContextMenu({
         <Icon name="FolderPlus" size={14} aria-hidden="true" className="shrink-0" />
         <span>{menu.isRootAll ? '新建文件夹' : '新建子文件夹'}</span>
       </button>
+      <button
+        type="button"
+        role="menuitem"
+        data-folder-context-action="save-window-tabs"
+        className="curator-menu-item flex min-h-9 w-full cursor-pointer items-center gap-2.5 rounded-ds-sm px-2.5 py-2 text-left text-[13px] font-medium text-ds-text-primary outline-none hover:bg-ds-hover focus-visible:bg-ds-hover"
+        onClick={() => runAction(() => handlers?.onFolderSaveWindowTabs?.(menu.folderId))}
+      >
+        <Icon name="Layers" size={14} aria-hidden="true" className="shrink-0" />
+        <span>保存窗口标签页</span>
+      </button>
+      {!menu.isRootAll ? (
+        <>
+          <button
+            type="button"
+            role="menuitem"
+            data-folder-context-action="open-tab-group"
+            className="curator-menu-item flex min-h-9 w-full cursor-pointer items-center gap-2.5 rounded-ds-sm px-2.5 py-2 text-left text-[13px] font-medium text-ds-text-primary outline-none hover:bg-ds-hover focus-visible:bg-ds-hover"
+            onClick={() =>
+              runAction(() => {
+                if (onRequestOpenTabGroup) {
+                  onRequestOpenTabGroup(menu.folderId, menu.title, menu.triggerElement)
+                } else {
+                  handlers?.onFolderOpenTabGroup?.(menu.folderId)
+                }
+              })
+            }
+          >
+            <Icon name="ExternalLink" size={14} aria-hidden="true" className="shrink-0" />
+            <span>标签页组打开</span>
+          </button>
+          <button
+            type="button"
+            role="menuitem"
+            data-folder-context-action="copy-markdown"
+            className="curator-menu-item flex min-h-9 w-full cursor-pointer items-center gap-2.5 rounded-ds-sm px-2.5 py-2 text-left text-[13px] font-medium text-ds-text-primary outline-none hover:bg-ds-hover focus-visible:bg-ds-hover"
+            onClick={() => runAction(() => handlers?.onFolderCopyMarkdown?.(menu.folderId))}
+          >
+            <Icon name="FileText" size={14} aria-hidden="true" className="shrink-0" />
+            <span>复制为 Markdown</span>
+          </button>
+        </>
+      ) : null}
       {menu.canManage ? (
         <>
+          <div role="separator" className="my-1 h-px bg-ds-border-subtle" />
           <button
             type="button"
             role="menuitem"
@@ -3001,12 +3597,23 @@ function PopupFolderContextMenu({
 }
 
 interface PopupBookmarkContextMenuState {
+  anchorRect?: {
+    left: number
+    top: number
+    right: number
+    bottom: number
+    width: number
+    height: number
+  } | null
   bookmarkId: string
+  highlightQuery?: string
   isSearch: boolean
+  openedFromTrigger?: boolean
   parentId: string
   selected: boolean
   title: string
   triggerElement: HTMLElement | null
+  url: string
   x: number
   y: number
 }
@@ -3016,33 +3623,83 @@ function PopupBookmarkContextMenu({
   menu,
   multiSelectActive,
   onClose,
+  hasSnapshot = false,
+  onOpenQr,
+  onOpenReminder,
+  onOpenSnapshot,
   scopeFolderId
 }: {
   handlers?: PopupContentActionHandlers
   menu: PopupBookmarkContextMenuState
   multiSelectActive: boolean
   onClose: (restoreFocus?: boolean) => void
+  hasSnapshot?: boolean
+  onOpenQr?: (target: { title: string; url: string; triggerElement?: HTMLElement | null }) => void
+  onOpenSnapshot?: (target: { bookmarkId: string; title: string; url: string; highlightQuery?: string; triggerElement?: HTMLElement | null }) => void
+  onOpenReminder?: (target: {
+    bookmarkId: string
+    title: string
+    url: string
+    triggerElement?: HTMLElement | null
+  }) => void
   scopeFolderId?: string
 }) {
   const menuRef = useRef<HTMLDivElement | null>(null)
-  const [position, setPosition] = useState({ left: menu.x, top: menu.y })
+  const [layout, setLayout] = useState<{ left: number; top: number; maxHeight: number | null }>({
+    left: menu.x,
+    top: menu.y,
+    maxHeight: null
+  })
 
   useLayoutEffect(() => {
     const element = menuRef.current
     if (!element) return
     const rect = element.getBoundingClientRect()
     const padding = 8
-    const nextLeft = Math.max(padding, Math.min(menu.x, window.innerWidth - rect.width - padding))
-    const nextTop = Math.max(padding, Math.min(menu.y, window.innerHeight - rect.height - padding))
-    setPosition({ left: Math.round(nextLeft), top: Math.round(nextTop) })
+    const gap = 4
+    const containerWidth = document.documentElement.clientWidth || window.innerWidth
+    const containerHeight = document.documentElement.clientHeight || window.innerHeight
+    if (menu.anchorRect) {
+      const desiredLeft = menu.anchorRect.right - rect.width
+      const nextLeft = Math.max(padding, Math.min(desiredLeft, containerWidth - rect.width - padding))
+      const spaceBelow = containerHeight - menu.anchorRect.bottom - gap - padding
+      const spaceAbove = menu.anchorRect.top - gap - padding
+      const placeBelow = spaceBelow >= rect.height || spaceBelow >= spaceAbove
+      const availableHeight = Math.max(120, Math.floor(placeBelow ? spaceBelow : spaceAbove))
+      const clampedHeight = Math.min(rect.height, availableHeight)
+      const nextTop = placeBelow
+        ? Math.max(padding, Math.min(menu.anchorRect.bottom + gap, containerHeight - clampedHeight - padding))
+        : Math.max(padding, menu.anchorRect.top - gap - clampedHeight)
+      setLayout({
+        left: Math.round(nextLeft),
+        top: Math.round(nextTop),
+        maxHeight: availableHeight
+      })
+    } else {
+      const nextLeft = Math.max(padding, Math.min(menu.x, containerWidth - rect.width - padding))
+      const nextTop = Math.max(padding, Math.min(menu.y, containerHeight - rect.height - padding))
+      setLayout({
+        left: Math.round(nextLeft),
+        top: Math.round(nextTop),
+        maxHeight: null
+      })
+    }
     const firstItem = element.querySelector<HTMLButtonElement>('[role="menuitem"]:not(:disabled)')
     firstItem?.focus({ preventScroll: true })
-  }, [menu.bookmarkId, menu.x, menu.y])
+  }, [menu.anchorRect, menu.bookmarkId, menu.x, menu.y])
 
   useEffect(() => {
     const handlePointerDown = (event: PointerEvent) => {
       const target = event.target
       if (target instanceof Node && menuRef.current?.contains(target)) {
+        return
+      }
+      if (
+        menu.openedFromTrigger &&
+        menu.triggerElement &&
+        target instanceof Node &&
+        menu.triggerElement.contains(target)
+      ) {
         return
       }
       onClose(false)
@@ -3059,36 +3716,69 @@ function PopupBookmarkContextMenu({
       const items = Array.from(element.querySelectorAll<HTMLButtonElement>('[role="menuitem"]:not(:disabled)'))
       if (!items.length) return
       const activeIndex = items.indexOf(document.activeElement as HTMLButtonElement)
+      const focusMenuItem = (item: HTMLButtonElement | undefined) => {
+        if (!item) return
+        item.focus({ preventScroll: true })
+        item.scrollIntoView({ block: 'nearest' })
+      }
       if (event.key === 'ArrowDown') {
         event.preventDefault()
-        items[(activeIndex + 1 + items.length) % items.length]?.focus({ preventScroll: true })
+        focusMenuItem(items[(activeIndex + 1 + items.length) % items.length])
       } else if (event.key === 'ArrowUp') {
         event.preventDefault()
-        items[(activeIndex - 1 + items.length) % items.length]?.focus({ preventScroll: true })
+        focusMenuItem(items[(activeIndex - 1 + items.length) % items.length])
       } else if (event.key === 'Home') {
         event.preventDefault()
-        items[0]?.focus({ preventScroll: true })
+        focusMenuItem(items[0])
       } else if (event.key === 'End') {
         event.preventDefault()
-        items[items.length - 1]?.focus({ preventScroll: true })
+        focusMenuItem(items[items.length - 1])
       }
     }
     const handleDismiss = () => onClose(false)
     document.addEventListener('pointerdown', handlePointerDown, true)
     document.addEventListener('keydown', handleKeyDown, true)
-    window.addEventListener('scroll', handleDismiss, true)
     window.addEventListener('blur', handleDismiss)
     return () => {
       document.removeEventListener('pointerdown', handlePointerDown, true)
       document.removeEventListener('keydown', handleKeyDown, true)
-      window.removeEventListener('scroll', handleDismiss, true)
       window.removeEventListener('blur', handleDismiss)
     }
-  }, [onClose])
+  }, [menu.openedFromTrigger, menu.triggerElement, onClose])
+
+  useEffect(() => {
+    const handleScroll = (event: Event) => {
+      const target = event.target
+      if (target instanceof Node && menuRef.current?.contains(target)) {
+        return
+      }
+      onClose(false)
+    }
+    let attached = false
+    let innerFrameId = 0
+    const outerFrameId = window.requestAnimationFrame(() => {
+      innerFrameId = window.requestAnimationFrame(() => {
+        attached = true
+        window.addEventListener('scroll', handleScroll, true)
+      })
+    })
+    return () => {
+      window.cancelAnimationFrame(outerFrameId)
+      if (innerFrameId) {
+        window.cancelAnimationFrame(innerFrameId)
+      }
+      if (attached) {
+        window.removeEventListener('scroll', handleScroll, true)
+      }
+    }
+  }, [menu.bookmarkId, menu.x, menu.y, onClose])
 
   if (typeof document === 'undefined') return null
 
   const canLocate = Boolean(menu.parentId && (menu.isSearch || !scopeFolderId || menu.parentId !== scopeFolderId))
+  const canShareQr = isShareableQrUrl(menu.url)
+  const canReadLater = Boolean(normalizeReadLaterUrl(menu.url))
+  const canScheduleReminder = Boolean(normalizeSafeReminderUrl(menu.url))
   const runAction = (callback: () => void) => {
     onClose(false)
     callback()
@@ -3100,8 +3790,12 @@ function PopupBookmarkContextMenu({
       id="popup-bookmark-context-menu"
       role="menu"
       aria-label={`书签「${menu.title}」操作`}
-      className="popup-folder-context-menu fixed z-[10000] w-[196px] max-w-[calc(100vw_-_16px)] rounded-ds-menu border border-ds-border bg-ds-surface-2 ds-inset-menu [filter:var(--ds-filter-popover)] outline-none"
-      style={{ left: `${position.left}px`, top: `${position.top}px` }}
+      className="popup-folder-context-menu ds-scrollbar fixed z-[10000] max-h-[calc(100%_-_16px)] w-[196px] max-w-[calc(100%_-_16px)] overflow-y-auto overscroll-contain rounded-ds-menu border border-ds-border bg-ds-surface-2 ds-inset-menu [filter:var(--ds-filter-popover)] outline-none"
+      style={{
+        left: `${layout.left}px`,
+        top: `${layout.top}px`,
+        ...(layout.maxHeight !== null ? { maxHeight: `min(calc(100% - 16px), ${layout.maxHeight}px)` } : null)
+      }}
     >
       <button
         type="button"
@@ -3176,6 +3870,91 @@ function PopupBookmarkContextMenu({
         <Icon name="Copy" size={14} aria-hidden="true" className="shrink-0" />
         <span>复制链接</span>
       </button>
+      {canShareQr ? (
+        <button
+          type="button"
+          role="menuitem"
+          data-bookmark-context-action="qr-code"
+          className="curator-menu-item flex min-h-9 w-full cursor-pointer items-center gap-2.5 rounded-ds-sm px-2.5 py-2 text-left text-[13px] font-medium text-ds-text-primary outline-none hover:bg-ds-hover focus-visible:bg-ds-hover"
+          onClick={() =>
+            runAction(() =>
+              onOpenQr?.({
+                title: menu.title || menu.url,
+                url: menu.url,
+                triggerElement: menu.triggerElement
+              })
+            )
+          }
+        >
+          <Icon name="QrCode" size={14} aria-hidden="true" className="shrink-0" />
+          <span>手机扫码</span>
+        </button>
+      ) : null}
+      {canReadLater ? (
+        <button
+          type="button"
+          role="menuitem"
+          data-bookmark-context-action="read-later"
+          className="curator-menu-item flex min-h-9 w-full cursor-pointer items-center gap-2.5 rounded-ds-sm px-2.5 py-2 text-left text-[13px] font-medium text-ds-text-primary outline-none hover:bg-ds-hover focus-visible:bg-ds-hover"
+          onClick={() => runAction(() => handlers?.onMenuAction?.(menu.bookmarkId, 'read-later', menu.triggerElement))}
+        >
+          <Icon name="Clock" size={14} aria-hidden="true" className="shrink-0" />
+          <span>加入稍后阅读</span>
+        </button>
+      ) : null}
+      {canScheduleReminder ? (
+        <button
+          type="button"
+          role="menuitem"
+          data-bookmark-context-action="schedule-reminder"
+          className="curator-menu-item flex min-h-9 w-full cursor-pointer items-center gap-2.5 rounded-ds-sm px-2.5 py-2 text-left text-[13px] font-medium text-ds-text-primary outline-none hover:bg-ds-hover focus-visible:bg-ds-hover"
+          onClick={() =>
+            runAction(() =>
+              onOpenReminder?.({
+                bookmarkId: menu.bookmarkId,
+                title: menu.title,
+                url: menu.url,
+                triggerElement: menu.triggerElement
+              })
+            )
+          }
+        >
+          <Icon name="Bell" size={14} aria-hidden="true" className="shrink-0" />
+          <span>定时回看提醒</span>
+        </button>
+      ) : null}
+      {hasSnapshot ? (
+        <button
+          type="button"
+          role="menuitem"
+          data-bookmark-context-action="read-snapshot"
+          className="curator-menu-item flex min-h-9 w-full cursor-pointer items-center gap-2.5 rounded-ds-sm px-2.5 py-2 text-left text-[13px] font-medium text-ds-text-primary outline-none hover:bg-ds-hover focus-visible:bg-ds-hover"
+          onClick={() =>
+            runAction(() =>
+              onOpenSnapshot?.({
+                bookmarkId: menu.bookmarkId,
+                title: menu.title,
+                url: menu.url,
+                highlightQuery: menu.highlightQuery,
+                triggerElement: menu.triggerElement
+              })
+            )
+          }
+        >
+          <Icon name="FileText" size={14} aria-hidden="true" className="shrink-0" />
+          <span>阅读本地快照</span>
+        </button>
+      ) : null}
+      <button
+        type="button"
+        role="menuitem"
+        data-bookmark-context-action="copy-markdown"
+        className="curator-menu-item flex min-h-9 w-full cursor-pointer items-center gap-2.5 rounded-ds-sm px-2.5 py-2 text-left text-[13px] font-medium text-ds-text-primary outline-none hover:bg-ds-hover focus-visible:bg-ds-hover"
+        onClick={() => runAction(() => handlers?.onMenuAction?.(menu.bookmarkId, 'copy-markdown', menu.triggerElement))}
+      >
+        <Icon name="FileText" size={14} aria-hidden="true" className="shrink-0" />
+        <span>复制为 Markdown</span>
+      </button>
       <button
         type="button"
         role="menuitem"
@@ -3202,76 +3981,4 @@ function PopupBookmarkContextMenu({
   )
 }
 
-function PopupSelectionDock({
-  handlers,
-  selection
-}: {
-  handlers?: PopupContentActionHandlers
-  selection: PopupSelectionViewModel
-}) {
-  const hasSelected = selection.selectedCount > 0
 
-  return (
-    <div
-      id="popup-selection-dock"
-      className="popup-selection-dock"
-      role="region"
-      aria-label="书签批量操作"
-    >
-      <span className="popup-selection-dock-count" aria-live="polite">
-        {hasSelected ? (
-          <>已选 <strong className="t-number-value font-semibold text-ds-text-primary">{selection.selectedCount}</strong> 项</>
-        ) : (
-          <span className="@max-[460px]/popup:hidden">点选或拖滑选择</span>
-        )}
-        {!hasSelected ? <span className="hidden @max-[460px]/popup:inline">未选择</span> : null}
-      </span>
-      <div className="flex flex-none items-center gap-1.5 @max-[460px]/popup:gap-1">
-        <Button
-          id="popup-selection-toggle-all"
-          className="popup-selection-dock-btn popup-selection-dock-secondary"
-          type="button"
-          disabled={selection.busy || selection.totalCount === 0}
-          onClick={() => handlers?.onToggleSelectAll?.()}
-          unstyled
-        >
-          {selection.allSelected ? '取消全选' : '全选'}
-        </Button>
-        <Button
-          id="popup-selection-move"
-          className="popup-selection-dock-btn popup-selection-dock-primary"
-          type="button"
-          disabled={selection.busy || !hasSelected}
-          onClick={(event) => handlers?.onBatchMoveSelected?.(event.currentTarget)}
-          unstyled
-        >
-          <Icon name="Move" size={13} aria-hidden="true" />
-          <span>移动到…</span>
-        </Button>
-        <Button
-          id="popup-selection-delete"
-          className="popup-selection-dock-btn popup-selection-dock-danger"
-          type="button"
-          disabled={selection.busy || !hasSelected}
-          onClick={() => handlers?.onBatchDeleteSelected?.()}
-          unstyled
-        >
-          <Icon name="Trash2" size={13} aria-hidden="true" />
-          <span>删除</span>
-        </Button>
-        <Button
-          id="popup-selection-exit"
-          className={paneHeaderIconActionClass}
-          type="button"
-          aria-label="退出多选"
-          title="退出多选 (Esc)"
-          disabled={selection.busy}
-          onClick={() => handlers?.onSelectionModeChange?.(false)}
-          unstyled
-        >
-          <Icon name="X" size={14} aria-hidden="true" />
-        </Button>
-      </div>
-    </div>
-  )
-}

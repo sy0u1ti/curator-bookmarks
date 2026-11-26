@@ -46,7 +46,7 @@ const placeholderTitleClass = 'text-ds-text-primary'
 const placeholderStatusClass = 'text-ds-text-muted'
 
 const currentPageActionsBaseClass =
-  'flex h-7 w-36 items-center rounded-ds-sm justify-self-end @max-[520px]/popup:w-full @max-[520px]/popup:justify-self-stretch'
+  'flex h-7 w-36 items-center rounded-ds-sm justify-self-end @max-[520px]/popup:w-auto @max-[520px]/popup:min-w-0 @max-[520px]/popup:flex-1 @max-[520px]/popup:justify-self-stretch'
 const currentPageActionsClass = cx(currentPageActionsBaseClass, 'bg-ds-text-primary text-ds-text-inverse')
 const savedPageActionsClass = cx(currentPageActionsBaseClass, 'bg-ds-surface-3 text-ds-text-primary')
 const placeholderPageActionsClass = cx(currentPageActionsBaseClass, 'pointer-events-none bg-ds-surface-2 text-ds-text-disabled')
@@ -59,6 +59,32 @@ const currentPageActionClass = [
   'disabled:cursor-default disabled:bg-transparent disabled:opacity-45'
 ].join(' ')
 const currentPagePinnedActionClass = cx(currentPageActionClass, 'text-ds-success-text')
+const sameDomainPillBaseClass = [
+  'inline-flex h-[18px] shrink-0 cursor-pointer items-center gap-1 rounded-full border px-1.5 text-[11px] font-medium leading-none outline-none',
+  'transition-[border-color,background-color,color,scale] duration-ds-fast ease-ds-standard',
+  'focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ds-focus active:scale-[var(--ds-press-scale)]'
+].join(' ')
+const sameDomainPillIdleClass = cx(
+  sameDomainPillBaseClass,
+  'border-ds-border bg-ds-surface-2 text-ds-text-secondary hover:border-ds-border-hover hover:bg-ds-hover hover:text-ds-text-primary'
+)
+const sameDomainPillActiveClass = cx(
+  sameDomainPillBaseClass,
+  'border-ds-border-hover bg-ds-selected text-ds-text-primary hover:bg-ds-active'
+)
+const readLaterButtonBaseClass = [
+  'inline-flex h-7 w-7 shrink-0 cursor-pointer items-center justify-center rounded-ds-sm border outline-none',
+  'transition-[border-color,background-color,color,scale,opacity] duration-ds-fast ease-ds-standard',
+  'focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ds-focus active:scale-[var(--ds-press-scale)] disabled:cursor-default disabled:opacity-45'
+].join(' ')
+const readLaterButtonIdleClass = cx(
+  readLaterButtonBaseClass,
+  'border-ds-border bg-ds-surface-2 text-ds-text-secondary hover:border-ds-border-hover hover:bg-ds-hover hover:text-ds-text-primary'
+)
+const readLaterButtonActiveClass = cx(
+  readLaterButtonBaseClass,
+  'border-ds-success bg-ds-success-soft text-ds-success-text hover:border-ds-success'
+)
 const placeholderPageActionClass = cx(currentPageActionClass, 'disabled:opacity-100')
 const currentPageActionDividerClass = 'h-3.5 w-px flex-none bg-current opacity-20'
 const currentPageActionIconClass = 'flex-none'
@@ -370,13 +396,27 @@ function PopupSmartPageCardContent({
         </span>
         <div className={pageCopyClass}>
           <p className={pageTitleClass} title={page.title}>{page.title}</p>
-          <div className={cx(pageStatusClass, 'flex items-center gap-2')}>
-            <span className="truncate" title={page.statusTitle}>{page.status}</span>
+          <div className={cx(pageStatusClass, 'flex items-center gap-1.5')}>
+            <span className="min-w-0 truncate" title={page.statusTitle}>{page.status}</span>
+            {page.sameDomain && (page.sameDomainCount ?? 0) > 0 ? (
+              <button
+                type="button"
+                data-current-page-action="filter-site"
+                aria-pressed={Boolean(page.sameDomainActive)}
+                aria-label={page.sameDomainActive ? `取消筛选同站书签（${page.sameDomain}）` : `筛选 ${page.sameDomainCount} 条同站书签（${page.sameDomain}）`}
+                title={page.sameDomainActive ? `取消同站筛选：site:${page.sameDomain} (Alt+S)` : `筛选同站书签：site:${page.sameDomain} (Alt+S)`}
+                onClick={(event) => handlers?.onCurrentPageAction?.('filter-site', event.currentTarget)}
+                className={page.sameDomainActive ? sameDomainPillActiveClass : sameDomainPillIdleClass}
+              >
+                <Icon name="Globe" size={11} aria-hidden="true" className="shrink-0" />
+                <span className="tabular-nums">同站 {page.sameDomainCount}</span>
+              </button>
+            ) : null}
             {accessory}
           </div>
         </div>
       </div>
-      <div className="popup-page-actions">
+      <div className="popup-page-actions @max-[520px]/popup:w-full">
       {page.bookmarked ? (
         <Toolbar className={savedPageActionsClass} aria-label="当前页快捷操作" unstyled>
           <Button
@@ -432,6 +472,21 @@ function PopupSmartPageCardContent({
           </Button>
         </Toolbar>
       )}
+      {page.canReadLater ? (
+        <Button
+          type="button"
+          data-current-page-action="toggle-read-later"
+          aria-pressed={Boolean(page.readLaterQueued)}
+          aria-label={page.readLaterQueued ? '从稍后阅读清单移除当前页' : '将当前页加入稍后阅读清单'}
+          title={page.readLaterQueued ? '已在稍后阅读，点击移除 (Alt+L)' : '加入稍后阅读 (Alt+L)'}
+          disabled={Boolean(page.readLaterPending)}
+          onClick={(event) => handlers?.onCurrentPageAction?.('toggle-read-later', event.currentTarget)}
+          className={page.readLaterQueued ? readLaterButtonActiveClass : readLaterButtonIdleClass}
+          unstyled
+        >
+          <Icon name="Clock" size={14} aria-hidden="true" />
+        </Button>
+      ) : null}
       {actionAccessory}
       </div>
     </>

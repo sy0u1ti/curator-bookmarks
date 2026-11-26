@@ -8,6 +8,7 @@ import {
   getNextFolderPickerFocusIndex,
   isPopupContentNavigationKey,
   isBookmarkRowKeyboardActive,
+  resolveOptionsDocumentKeydownScope,
   shouldBlurMainSearchForNavigation,
   shouldDelegatePopupDocumentNavigation,
   shouldFocusFolderFilterFromMainSearch
@@ -34,6 +35,9 @@ function run(): void {
   testContentHostReobservesActiveKeyboardRows()
   testFolderFilterOwnsItsKeyboardModel()
   testStartupFocusHandoffRespectsEarlierUserFocus()
+  testOptionsDocumentKeydownScopeAndBoundaries()
+  testControllerOptionsKeyboardActivationAndOverlayGuards()
+  testSearchHelpPopoverLazyLoadsWithoutViewportClipping()
 }
 
 function testReturningFromFoldersRestoresFirstBookmarkWhenSelectionWasCleared(): void {
@@ -231,7 +235,7 @@ function testControllerDelegatesFocusedInteractiveTargets(): void {
 }
 
 function testMainFolderTreeHasTreeItemSemantics(): void {
-  const source = readFileSync('src/popup/components/PopupContent.tsx', 'utf8')
+  const source = readFileSync('src/popup/components/PopupFolderPane.tsx', 'utf8')
 
   assert(source.includes('role="treeitem"'), 'main popup folder rows should expose treeitem semantics')
   assert(source.includes('aria-level={row.depth + 1}'), 'main popup folder rows should expose their tree depth')
@@ -285,7 +289,7 @@ function testContentHostReobservesActiveKeyboardRows(): void {
 
 function testFolderFilterOwnsItsKeyboardModel(): void {
   const controller = readFileSync('src/popup/popup-controller.ts', 'utf8')
-  const content = readFileSync('src/popup/components/PopupContent.tsx', 'utf8')
+  const content = readFileSync('src/popup/components/PopupFolderPane.tsx', 'utf8')
   const filter = readFileSync('src/popup/popup-folder-filter.ts', 'utf8')
   const keyboardShortcut = controller.slice(
     controller.indexOf('function handleFolderFilterFocusShortcut('),
@@ -330,6 +334,147 @@ function testStartupFocusHandoffRespectsEarlierUserFocus(): void {
   assert(
     chrome.includes('POPUP_PREBOOT_SHELL_ID') && chrome.includes('active.closest('),
     'the focus guard must ignore the preboot shell and the document body'
+  )
+}
+
+function testOptionsDocumentKeydownScopeAndBoundaries(): void {
+  const baseOutsideTarget = {
+    insidePopupRoot: false,
+    isDocumentSurface: false,
+    insideActiveBookmarksMain: false,
+    activeBookmarksNavLink: false,
+    editable: false,
+    interactive: false
+  }
+
+  assert(
+    resolveOptionsDocumentKeydownScope('ArrowDown', { ...baseOutsideTarget, insidePopupRoot: true }) === 'allow',
+    'targets inside #popup-root must remain eligible for popup keyboard handling'
+  )
+  assert(
+    resolveOptionsDocumentKeydownScope('ArrowDown', { ...baseOutsideTarget, isDocumentSurface: true }) === 'allow',
+    'document body focus on options #bookmarks should allow immediate arrow navigation'
+  )
+  assert(
+    resolveOptionsDocumentKeydownScope('ArrowDown', { ...baseOutsideTarget, insideActiveBookmarksMain: true }) === 'allow' &&
+      resolveOptionsDocumentKeydownScope('ArrowUp', { ...baseOutsideTarget, insideActiveBookmarksMain: true }) === 'allow' &&
+      resolveOptionsDocumentKeydownScope('Enter', { ...baseOutsideTarget, insideActiveBookmarksMain: true }) === 'allow',
+    'non-interactive focus on #options-main or #bookmarks-title should allow immediate bookmark navigation and Enter'
+  )
+  assert(
+    resolveOptionsDocumentKeydownScope('ArrowDown', {
+      ...baseOutsideTarget,
+      insideActiveBookmarksMain: true,
+      interactive: true
+    }) === 'ignore' &&
+      resolveOptionsDocumentKeydownScope('ArrowDown', {
+        ...baseOutsideTarget,
+        insideActiveBookmarksMain: true,
+        editable: true
+      }) === 'ignore',
+    'interactive or editable elements outside #popup-root inside #options-main must not be intercepted'
+  )
+
+  const activeBookmarksNavTarget = {
+    ...baseOutsideTarget,
+    activeBookmarksNavLink: true,
+    interactive: true
+  }
+  assert(
+    resolveOptionsDocumentKeydownScope('ArrowDown', activeBookmarksNavTarget) === 'activate-bookmarks-from-nav' &&
+      resolveOptionsDocumentKeydownScope('ArrowUp', activeBookmarksNavTarget) === 'activate-bookmarks-from-nav',
+    'unmodified ArrowDown and ArrowUp from the active #bookmarks sidebar link should activate bookmark navigation'
+  )
+  for (const preservedKey of ['Enter', ' ', 'Tab', 'ArrowLeft', 'ArrowRight', 'Escape', '/']) {
+    assert(
+      resolveOptionsDocumentKeydownScope(preservedKey, activeBookmarksNavTarget) === 'ignore',
+      `active #bookmarks sidebar link must preserve native handling for ${preservedKey}`
+    )
+  }
+  for (const modifier of [
+    { altKey: true },
+    { ctrlKey: true },
+    { metaKey: true },
+    { shiftKey: true }
+  ]) {
+    assert(
+      resolveOptionsDocumentKeydownScope('ArrowDown', activeBookmarksNavTarget, modifier) === 'ignore',
+      'modified arrow keys on the active #bookmarks sidebar link must not be hijacked'
+    )
+  }
+
+  assert(
+    resolveOptionsDocumentKeydownScope('ArrowDown', { ...baseOutsideTarget, interactive: true }) === 'ignore' &&
+      resolveOptionsDocumentKeydownScope('ArrowDown', { ...baseOutsideTarget, editable: true, interactive: true }) === 'ignore',
+    'other sidebar navigation links and the options settings search input must never be intercepted'
+  )
+}
+
+function testControllerOptionsKeyboardActivationAndOverlayGuards(): void {
+  const controller = readFileSync('src/popup/popup-controller.ts', 'utf8')
+  const popupApp = readFileSync('src/popup/PopupApp.tsx', 'utf8')
+
+  assert(
+    controller.includes('resolveOptionsDocumentKeydownScope(') &&
+      controller.includes("optionsScope === 'activate-bookmarks-from-nav'") &&
+      controller.includes('focusEmbeddedBookmarkShell(event.target)'),
+    'options document keydown must activate bookmark navigation and hand focus to the embedded shell'
+  )
+  assert(
+    controller.includes('if (!hasOpenModal() && hasOpenFloatingOverlay())') &&
+      controller.includes('#search-help-popover[data-open]:not([data-ending-style])') &&
+      controller.includes('#popup-folder-context-menu') &&
+      controller.includes('#popup-bookmark-context-menu') &&
+      controller.includes('[role="dialog"][data-open]:not([data-ending-style])'),
+    'open popovers, menus, context menus, and external dialogs must block document-level bookmark shortcuts without breaking popup modals'
+  )
+  assert(
+    controller.includes('function handleSearchFocusShortcut(') &&
+      controller.slice(
+        controller.indexOf('function handleSearchFocusShortcut('),
+        controller.indexOf('function handleFolderFilterFocusShortcut(')
+      ).includes('isOptionsSurface()') &&
+      controller.slice(
+        controller.indexOf('function handleSearchFocusShortcut('),
+        controller.indexOf('function handleFolderFilterFocusShortcut(')
+      ).includes("'options-settings-search'"),
+    'Ctrl/Cmd+K in options must remain owned by the settings search input'
+  )
+  assert(
+    popupApp.includes('tabIndex={-1}') && popupApp.includes('outline-none'),
+    'embedded options bookmark shell must accept programmatic focus without an extraneous outline'
+  )
+  const resetSessionBlock = controller.slice(
+    controller.indexOf('function resetPopupSessionStateForNextOpen()'),
+    controller.indexOf('function maybeWarmPopupSnapshotFullTextForSearch()')
+  )
+  assert(
+    resetSessionBlock.includes("state.keyboardPane = 'bookmarks'") &&
+      resetSessionBlock.includes('state.activeResultIndex = -1') &&
+      resetSessionBlock.includes('state.activeFolderKeyboardIndex = -1'),
+    'leaving and re-entering options #bookmarks must reset keyboard pane and highlight indexes cleanly'
+  )
+}
+
+function testSearchHelpPopoverLazyLoadsWithoutViewportClipping(): void {
+  const chrome = readFileSync('src/popup/components/PopupChromeHost.tsx', 'utf8')
+  const popover = readFileSync('src/popup/components/PopupSearchHelpPopover.tsx', 'utf8')
+
+  assert(
+    chrome.includes("import('./PopupSearchHelpPopover')") &&
+      chrome.includes('lazy(loadPopupSearchHelpPopoverModule)') &&
+      !chrome.includes("import { PopupSearchHelpPopover } from './PopupSearchHelpPopover'"),
+    'search help popover must lazy-load via React.lazy so initial popup render stays lean'
+  )
+  assert(
+    popover.includes('keepMounted={keepMounted}') &&
+      popover.includes('align="end"') &&
+      !popover.includes('max-h-[min(460px') &&
+      !popover.includes('100vh') &&
+      !popover.includes('100vw') &&
+      !popover.includes('100cqi') &&
+      popover.includes('var(--available-height'),
+    'search help popover must lazy-mount body on first open, align to the trigger end, and size against Base UI available space without viewport units or clipping'
   )
 }
 

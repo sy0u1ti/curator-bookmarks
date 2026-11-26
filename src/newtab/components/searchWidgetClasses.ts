@@ -1,7 +1,7 @@
 import type { SearchWidgetNaturalButtonState } from '../newtab-search-widget-store'
 import { cx } from '../../ui/base/utils'
 
-export const SEARCH_SLOT_CLASS = 'newtab-search-slot relative z-[2] mt-[var(--search-offset-y)] h-[var(--search-height)] w-full justify-self-center [--search-effective-width:var(--search-auto-width,min(max(var(--search-min-width),var(--search-width)),100%))] [--search-height:40px] [--search-control-size:clamp(calc(24px_+_mod(var(--search-height),2px)),calc(var(--search-height)_-_16px),calc(36px_-_mod(var(--search-height),2px)))] [--search-control-inset:calc((var(--search-height)_-_var(--search-control-size))/2)] [--search-radius:calc(var(--ds-radius-control)_+_var(--search-control-inset))] [--search-offset-y:0px] [--search-width:44vw]'
+export const SEARCH_SLOT_CLASS = 'newtab-search-slot relative z-[40] mt-[var(--search-offset-y)] h-[var(--search-height)] w-full max-w-[1229px] justify-self-center [--search-effective-width:var(--search-auto-width,min(max(var(--search-min-width),var(--search-width)),100%))] [--search-height:40px] [--search-control-size:clamp(calc(24px_+_mod(var(--search-height),2px)),calc(var(--search-height)_-_16px),calc(36px_-_mod(var(--search-height),2px)))] [--search-control-inset:calc((var(--search-height)_-_var(--search-control-size))/2)] [--search-radius:calc(var(--ds-radius-control)_+_var(--search-control-inset))] [--search-offset-y:0px] [--search-width:44vw]'
 export const SEARCH_SLOT_PENDING_LAYOUT_CLASS = 'opacity-0 invisible pointer-events-none'
 export const SEARCH_SHELL_CLASS = 'newtab-search-shell relative mx-auto w-[var(--search-effective-width)]'
 export const SEARCH_FORM_CLASS = 'newtab-search group relative z-[1] flex h-[var(--search-height)] w-full items-center gap-2 border-0 bg-transparent py-0 pr-[var(--search-control-inset)] pl-4 outline-none'
@@ -27,7 +27,7 @@ export const SEARCH_CHIPS_CLASS = 'newtab-search-chips flex flex-wrap gap-[5px] 
 export const SEARCH_SECTION_LABEL_CLASS = 'newtab-search-section-label px-2 pt-0.5 pb-px text-xs font-bold leading-[1.3] text-[rgba(245,245,247,0.9)] empty:hidden'
 export const SEARCH_SUGGESTIONS_CLASS = 'newtab-search-suggestions grid gap-1'
 export const SEARCH_HINT_CLASS = 'newtab-search-hint px-2 pt-[3px] pb-0.5 text-xs font-[560] leading-[1.4] text-[rgba(245,245,247,0.9)] empty:hidden'
-const SEARCH_CHIP_CLASS = 'newtab-search-chip inline-flex min-h-[22px] max-w-full items-center overflow-hidden text-ellipsis whitespace-nowrap rounded-[var(--ui-radius-pill)] border border-[var(--ui-divider)] bg-[rgba(245,245,247,0.055)] px-[7px] text-xs font-[680] leading-[1.2] text-[var(--ui-text-secondary)]'
+const SEARCH_CHIP_CLASS = 'newtab-search-chip inline-flex h-[22px] min-h-[22px] shrink-0 max-w-[200px] items-center overflow-hidden text-ellipsis whitespace-nowrap rounded-[var(--ui-radius-pill)] border border-[var(--ui-divider)] bg-[rgba(245,245,247,0.055)] px-[7px] text-xs font-[680] leading-[1.2] text-[var(--ui-text-secondary)]'
 
 const SEARCH_SUGGESTION_ACTIVE_CLASS = '[&.active]:bg-[var(--newtab-glass-slider-fill)] [&.active]:text-[var(--ui-text-primary)] [&.active]:shadow-[inset_0_0_0_1px_var(--newtab-glass-slider-fill)] [&.active:hover]:bg-[var(--newtab-glass-slider-fill)] [&.active:focus-visible]:bg-[var(--newtab-glass-slider-fill)] [&_.newtab-search-suggestion-mark]:border-[rgba(245,245,247,0.24)] [&_.newtab-search-suggestion-mark]:bg-[rgba(245,245,247,0.14)] [&_.newtab-search-suggestion-mark]:text-[rgba(245,245,247,0.96)] [&_.newtab-search-suggestion-meta]:text-[rgba(245,245,247,0.86)]'
 const SEARCH_SUGGESTION_MARK_CLASS = 'newtab-search-suggestion-mark grid h-[30px] w-[30px] place-items-center rounded-ds-sm border border-[rgba(245,245,247,0.1)] bg-[rgba(245,245,247,0.07)] text-xs font-extrabold leading-none text-[rgba(245,245,247,0.9)]'
@@ -49,19 +49,30 @@ export function getSearchNaturalButtonClass(state: SearchWidgetNaturalButtonStat
   )
 }
 
-export function getSearchChipClass(kind: string): string {
-  return cx(SEARCH_CHIP_CLASS, kind === 'exclude' && 'text-[var(--ui-danger)]')
+const SEARCH_CHIP_REMOVABLE_CLASS = 'group/chip cursor-pointer gap-1 pl-[7px] pr-[5px] outline-none transition-colors duration-[var(--ui-motion-fast)] ease-[var(--ui-ease-standard)] hover:border-[rgba(245,245,247,0.22)] hover:bg-[rgba(245,245,247,0.11)] hover:text-[var(--ui-text-primary)] focus-visible:border-[rgba(245,245,247,0.28)] focus-visible:bg-[rgba(245,245,247,0.12)] focus-visible:text-[var(--ui-text-primary)]'
+
+export function getSearchChipClass(kind: string, value?: string, removable = false): string {
+  return cx(
+    SEARCH_CHIP_CLASS,
+    removable && SEARCH_CHIP_REMOVABLE_CLASS,
+    kind === 'exclude' && 'text-[var(--ui-danger)]',
+    kind === 'has' && value === 'broken' && 'border-ds-danger/40 bg-ds-danger-soft text-ds-danger-text'
+  )
 }
 
 export function getSearchSuggestionClass({
   active,
-  command
+  command,
+  compact = false
 }: {
   active: boolean
   command: boolean
+  compact?: boolean
 }): string {
   return cx(
-    'newtab-search-suggestion grid min-h-11 w-full cursor-pointer grid-cols-[30px_minmax(0,1fr)] items-center gap-2.5 rounded-[var(--ui-radius-control)] bg-transparent px-2 py-1.5 text-left text-[rgba(245,245,247,0.86)] transition-[background-color,color] duration-[var(--ui-motion-fast)] ease-[var(--ui-ease-standard)] hover:bg-[var(--ui-surface-hover)] hover:text-[var(--ui-text-primary)] focus-visible:bg-[var(--ui-surface-hover)] focus-visible:text-[var(--ui-text-primary)] focus-visible:outline-none motion-reduce:transition-none',
+    compact
+      ? 'newtab-search-suggestion newtab-search-suggestion-compact grid h-[30px] min-h-[30px] w-full cursor-pointer grid-cols-[16px_minmax(0,1fr)_auto] items-center gap-2 rounded-[var(--ui-radius-control)] bg-transparent px-2 py-0 text-left text-xs leading-none text-[rgba(245,245,247,0.86)] transition-[background-color,color] duration-[var(--ui-motion-fast)] ease-[var(--ui-ease-standard)] hover:bg-[var(--ui-surface-hover)] hover:text-[var(--ui-text-primary)] focus-visible:bg-[var(--ui-surface-hover)] focus-visible:text-[var(--ui-text-primary)] focus-visible:outline-none motion-reduce:transition-none'
+      : 'newtab-search-suggestion grid min-h-11 w-full cursor-pointer grid-cols-[30px_minmax(0,1fr)] items-center gap-2.5 rounded-[var(--ui-radius-control)] bg-transparent px-2 py-1.5 text-left text-[rgba(245,245,247,0.86)] transition-[background-color,color] duration-[var(--ui-motion-fast)] ease-[var(--ui-ease-standard)] hover:bg-[var(--ui-surface-hover)] hover:text-[var(--ui-text-primary)] focus-visible:bg-[var(--ui-surface-hover)] focus-visible:text-[var(--ui-text-primary)] focus-visible:outline-none motion-reduce:transition-none',
     command && 'command',
     active && 'active',
     active && SEARCH_SUGGESTION_ACTIVE_CLASS

@@ -24,6 +24,7 @@ export interface BookmarkIconShellProps {
   customIcon: boolean
   fallbackLabel: string
   favicon: BookmarkIconShellFavicon
+  parameterized?: boolean
   ref?: Ref<HTMLSpanElement>
 }
 
@@ -41,11 +42,15 @@ function addSourceToSet(current: Set<string>, source: string): Set<string> {
   return next
 }
 
+const BOOKMARK_PARAMETERIZED_BADGE_CLASS =
+  'pointer-events-none absolute right-0.5 bottom-0.5 z-[2] inline-flex h-[14px] items-center rounded-ds-xs border border-[rgba(245,245,247,0.22)] bg-[rgba(15,17,22,0.82)] px-1 font-mono text-[9px] font-semibold leading-none text-[rgba(245,245,247,0.92)]'
+
 export function BookmarkIconShell({
   className,
   customIcon,
   fallbackLabel,
   favicon,
+  parameterized = false,
   ref
 }: BookmarkIconShellProps) {
   const [failedSources, setFailedSources] = useState(() => new Set<string>())
@@ -146,6 +151,15 @@ export function BookmarkIconShell({
       >
         {fallbackLabel}
       </span>
+      {parameterized ? (
+        <span
+          className={BOOKMARK_PARAMETERIZED_BADGE_CLASS}
+          data-parameterized-badge="true"
+          aria-hidden="true"
+        >
+          {'{…}'}
+        </span>
+      ) : null}
     </span>
   )
 }

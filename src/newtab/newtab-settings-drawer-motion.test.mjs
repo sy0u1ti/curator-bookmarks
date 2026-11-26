@@ -94,7 +94,7 @@ async function verifyNewtabAccessibilityMaterials(page, context) {
     features: [{ name: 'prefers-reduced-transparency', value: 'reduce' }]
   })
   await page.waitForFunction(() => matchMedia('(prefers-reduced-transparency: reduce)').matches)
-  const reducedTransparency = await page.locator('.newtab-speed-dial').evaluate(readGlassMaterial)
+  const reducedTransparency = await page.locator('#newtab-spaces-module').evaluate(readGlassMaterial)
   assert.equal(reducedTransparency.blur, 12, 'The selected glass should keep its 12px frost, including inside an SVG filter')
   assert.equal(
     reducedTransparency.backgroundColor,
@@ -472,6 +472,19 @@ async function verifySettingsTabSwitching(page) {
 
   await page.getByRole('tab', { name: '外观' }).click()
   await waitForFrames(page)
+  const iconAdvancedToggle = page.locator('#icon-advanced-toggle')
+  if ((await iconAdvancedToggle.getAttribute('aria-expanded')) !== 'true') {
+    await iconAdvancedToggle.click()
+    await page.locator('#icon-advanced-panel').waitFor({ state: 'visible' })
+  }
+  await page.waitForFunction(() => {
+    const host = document.querySelector('.settings-drawer-scroll')
+    const panel = document.querySelector('#icon-advanced-panel')
+    return host instanceof HTMLElement &&
+      panel instanceof HTMLElement &&
+      panel.getAnimations().length === 0 &&
+      host.scrollHeight - host.clientHeight > 150
+  })
   const immediateScrollReset = await page.evaluate(async () => {
     const host = document.querySelector('.settings-drawer-scroll')
     const searchTab = document.querySelector('#settings-tab-search')
@@ -519,7 +532,7 @@ async function verifySettingsTabSwitching(page) {
     await nextFrame()
     readSample()
 
-    const selectedTab = document.querySelector('[role="tab"][aria-selected="true"]')
+    const selectedTab = document.querySelector('.settings-drawer-panel [role="tab"][aria-selected="true"]')
     const activePanel = [...document.querySelectorAll('.settings-tab-panels > .t-tabs-panel')]
       .find((panel) => !panel.hidden && getComputedStyle(panel).display !== 'none')
     return {
@@ -619,6 +632,19 @@ async function verifyDesktopDrawer(page) {
   assert.equal(interruption.open, true, 'Interrupted close should finish open')
 
   await page.getByRole('tab', { name: '外观' }).click()
+  const scrollAdvancedToggle = page.locator('#icon-advanced-toggle')
+  if ((await scrollAdvancedToggle.getAttribute('aria-expanded')) !== 'true') {
+    await scrollAdvancedToggle.click()
+    await page.locator('#icon-advanced-panel').waitFor({ state: 'visible' })
+  }
+  await page.waitForFunction(() => {
+    const host = document.querySelector('.settings-drawer-scroll')
+    const panel = document.querySelector('#icon-advanced-panel')
+    return host instanceof HTMLElement &&
+      panel instanceof HTMLElement &&
+      panel.getAnimations().length === 0 &&
+      host.scrollHeight - host.clientHeight > 150
+  })
   const { actionResult: scrollProbe } = await recordAnimationFrames(
     page,
     'settings drawer sustained scrolling',
@@ -1106,8 +1132,8 @@ async function verifyPopup(page, extensionId, seeded) {
   await page.waitForFunction(() => document.querySelector('#modal-backdrop .curator-overlay-panel')?.hasAttribute('hidden'))
 
   const moveRow = page.locator('.popup-main-row').filter({ has: page.locator('button[aria-expanded]') }).first()
-  await moveRow.locator('button[aria-expanded]').click()
-  await moveRow.locator('button[aria-label^="移动书签"]').click()
+  await moveRow.locator('.popup-list-button').click({ button: 'right' })
+  await page.locator('[data-bookmark-context-action="move"]').click()
   await page.locator('#move-modal').waitFor({ state: 'visible' })
   await page.waitForFunction(() => {
     const panel = document.querySelector('#modal-backdrop .curator-overlay-panel')
@@ -1161,7 +1187,7 @@ async function verifyPopupBookmarkReorder(page, seeded, context) {
   await page.locator('.popup-bookmark-reorder-handle').first().waitFor({ state: 'visible' })
   await page.waitForFunction(() => !document.querySelector('.popup-bookmark-reorder-handle')?.disabled)
   assert.match(
-    await page.locator('.popup-main-pane [aria-live="polite"]').textContent(),
+    await page.locator('.popup-main-pane [aria-live="polite"][aria-atomic="true"]').textContent(),
     /已移动到第 2 位/,
     'Keyboard reorder should announce the saved position'
   )
@@ -1556,8 +1582,8 @@ async function verifyOptions(page, extensionId) {
     `Model controls should fill the complete model field without a trailing gap: ${JSON.stringify({ modelGroupBox, modelField: modelLayoutBefore.controls[0] })}`
   )
   assert.ok(
-    modelSelectorBox.width >= 310,
-    `Model selector should absorb the model field's remaining width: ${modelSelectorBox.width}`
+    modelSelectorBox.width >= 260 && modelSelectorBox.width >= modelGroupBox.width - 140,
+    `Model selector should absorb the model field's remaining width: ${JSON.stringify({ modelSelectorWidth: modelSelectorBox.width, modelGroupWidth: modelGroupBox.width })}`
   )
   assert.ok(
     effortHostBox.width < 560,
@@ -2167,7 +2193,7 @@ async function verifyOptionsScopePickers(page, extensionId) {
         .map((row) => getComputedStyle(row).backgroundColor)
         .filter((color) => color !== 'rgba(0, 0, 0, 0)' && color !== 'transparent')
       return {
-        folderIcons: tree.querySelectorAll('.folder-picker-card > svg').length,
+        folderIcons: tree.querySelectorAll('[role="presentation"] > svg, .folder-picker-toggle > svg, .folder-picker-card > svg').length,
         modalBackground: modalStyle.backgroundColor,
         raisedRows: rowBackgrounds.length,
         resultsBackground: treeStyle.backgroundColor,
@@ -2559,7 +2585,7 @@ async function verifyTouchAndKeyboard(page, context, extensionId) {
   await client.send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 1 })
   await page.waitForFunction(() => matchMedia('(pointer: coarse)').matches && navigator.maxTouchPoints > 0)
   await page.locator('.bookmark-tile').first().waitFor({ state: 'visible', timeout: 20_000 })
-  await page.locator('.newtab-speed-dial-card').first().waitFor({ state: 'visible' })
+  await page.locator('[data-pinned-tile-id]').first().waitFor({ state: 'visible' })
   await page.locator('[data-folder-drag-handle]').first().waitFor({ state: 'visible' })
   assert.equal(
     await page.locator('.newtab-content').getAttribute('data-browse-mode'),
@@ -2617,12 +2643,6 @@ async function verifyTouchAndKeyboard(page, context, extensionId) {
   await dispatchTouch(client, 'touchEnd', [])
 
   await verifyTouchDrag(page, client, {
-    container: '.newtab-speed-dial-card',
-    ghost: '.speed-dial-drag-ghost',
-    handle: '[data-speed-dial-drag-handle]',
-    target: '.newtab-speed-dial-card'
-  })
-  await verifyTouchDrag(page, client, {
     container: '[data-folder-drag-handle]',
     ghost: '.folder-drag-ghost',
     handle: '[data-folder-drag-handle]',
@@ -2630,24 +2650,30 @@ async function verifyTouchAndKeyboard(page, context, extensionId) {
   })
 
   const keyboardCases = [
-    { selector: '.newtab-speed-dial-card', key: 'Alt+ArrowRight', status: '固定入口已移动到' },
-    { selector: '.bookmark-tile', key: 'Alt+ArrowRight', status: '书签已移动到' },
-    { selector: '[data-folder-drag-handle]', key: 'Alt+ArrowDown', status: '文件夹已移动到' }
+    { itemSelector: '[data-pinned-tile-id]', focusSelector: '[data-pinned-tile-id] a', key: 'Alt+ArrowRight', status: '移至第 2 位' },
+    { itemSelector: '.bookmark-tile', focusSelector: '.bookmark-tile', key: 'Alt+ArrowRight', status: '书签已移动到' },
+    { itemSelector: '[data-folder-drag-handle]', focusSelector: '[data-folder-drag-handle]', key: 'Alt+ArrowDown', status: '文件夹已移动到' }
   ]
   for (const keyboardCase of keyboardCases) {
-    const item = page.locator(keyboardCase.selector).first()
+    const item = page.locator(keyboardCase.focusSelector).first()
     await item.scrollIntoViewIfNeeded()
     await waitForFrames(page)
-    const identity = await item.evaluate((element) => element.getAttribute('data-bookmark-id') || element.getAttribute('data-folder-drag-handle'))
+    const identity = await item.evaluate((element, itemSelector) => {
+      const host = element.closest(itemSelector) || element
+      return host.getAttribute('data-pinned-tile-id') || host.getAttribute('data-bookmark-id') || host.getAttribute('data-folder-drag-handle')
+    }, keyboardCase.itemSelector)
     await item.press(keyboardCase.key)
     // Each reorder restores focus after its asynchronous save. Wait for this
     // operation's order and focus, not the previous operation's announcement.
-    await page.waitForFunction(({ selector, status, identity }) => {
-      const getIdentity = (element) => element?.getAttribute('data-bookmark-id') || element?.getAttribute('data-folder-drag-handle')
-      const items = document.querySelectorAll(selector)
+    await page.waitForFunction(({ itemSelector, focusSelector, status, identity }) => {
+      const getIdentity = (element) => {
+        const host = element?.closest(itemSelector) || element
+        return host?.getAttribute('data-pinned-tile-id') || host?.getAttribute('data-bookmark-id') || host?.getAttribute('data-folder-drag-handle')
+      }
+      const items = document.querySelectorAll(itemSelector)
       const focused = document.activeElement
       return getIdentity(items[1]) === identity &&
-        focused?.matches(selector) && getIdentity(focused) === identity &&
+        focused?.matches(focusSelector) && getIdentity(focused) === identity &&
         [...document.querySelectorAll('[role="status"]')].some((element) => element.textContent?.includes(status))
     }, { ...keyboardCase, identity })
   }

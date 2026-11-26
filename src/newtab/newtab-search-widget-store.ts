@@ -1,4 +1,6 @@
 import type { FocusEvent, FormEvent, KeyboardEvent } from 'react'
+import type { NewtabOpenTabsLensView } from './open-tabs-search.js'
+import type { SearchAutocompleteIconName } from '../shared/search-autocomplete.js'
 import { createUiViewStoreSlice, useUiViewStoreSlice } from '../shared/ui-view-store.js'
 
 const noop = () => undefined
@@ -55,6 +57,7 @@ export interface SearchWidgetComboboxState {
 
 export interface SearchWidgetInteractionState {
   onClear: () => void
+  onInputCursorChange?: () => void
   onInputFocus: () => void
   onInputInput: () => void
   onInputCompositionChange?: (composing: boolean) => void
@@ -67,17 +70,25 @@ export interface SearchWidgetInteractionState {
 export interface SearchChipViewModel {
   kind: string
   label: string
+  onRemove?: () => void
+  value?: string
 }
 
 export interface SearchSuggestionViewModel {
   active: boolean
+  alias?: string
   ariaLabel: string
   command: boolean
+  compact?: boolean
+  count?: number
   elementId: string
+  highlightTerm?: string
+  icon?: SearchAutocompleteIconName
   id: string
   mark: string
   meta: string
   onSelect: () => void
+  swatchColor?: string
   title: string
 }
 
@@ -99,6 +110,7 @@ export interface NewtabSearchWidgetView {
   hint: SearchHintState
   interactions: SearchWidgetInteractionState
   onNodesChange?: (nodes: NewtabSearchWidgetNodes) => void
+  openTabsLens?: NewtabOpenTabsLensView | null
   panel: SearchWidgetPanelState
   sectionLabel: string
   shell: SearchWidgetShellState

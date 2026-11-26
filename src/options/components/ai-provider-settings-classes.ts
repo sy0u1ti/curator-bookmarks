@@ -24,7 +24,7 @@ export const AI_PROVIDER_STATUS_BADGE_CLASS =
 
 export const AI_PROVIDER_STATUS_TONE_CLASS: Record<string, string> = {
   danger: 'border-ds-danger/35 bg-ds-danger-soft text-ds-danger-text',
-  muted: 'border-ds-border bg-ds-bg-page text-ds-text-secondary',
+  muted: 'border-ds-border bg-ds-page text-ds-text-secondary',
   success: 'border-ds-success/35 bg-ds-success-soft text-ds-success-text',
   warning: 'border-ds-warning/35 bg-ds-warning-soft text-ds-warning-text'
 }
@@ -35,7 +35,7 @@ export const AI_PROVIDER_FIELD_LABEL_CLASS =
   'text-xs font-medium leading-[1.2] tracking-[0] text-ds-text-secondary'
 
 export const AI_PROVIDER_INPUT_CLASS =
-  'min-h-[40px] w-full rounded-ds-sm border border-ds-border bg-ds-bg-page px-3.5 text-sm text-ds-text-primary placeholder:text-ds-text-muted transition-colors duration-ds-fast ease-ds-standard hover:border-ds-border-hover focus:border-ds-focus focus:bg-ds-bg-page'
+  'min-h-[40px] w-full rounded-ds-sm border border-ds-border bg-ds-page px-3.5 text-sm text-ds-text-primary placeholder:text-ds-text-muted transition-colors duration-ds-fast ease-ds-standard hover:border-ds-border-hover focus:border-ds-focus focus:bg-ds-page'
 
 export const AI_PROVIDER_MODEL_FIELD_CLASS = 'flex min-w-0 flex-col gap-3'
 
@@ -55,7 +55,7 @@ export const AI_PROVIDER_SELECT_HOST_CLASS = 'min-w-0'
 export const AI_PROVIDER_SELECT_ROOT_CLASS = 'w-full'
 
 export const AI_PROVIDER_SELECT_TRIGGER_CLASS =
-  'min-h-[40px] w-full rounded-ds-sm border-ds-border bg-ds-bg-page px-3.5 text-ds-text-primary hover:border-ds-border-hover hover:bg-ds-surface-2 focus-visible:shadow-ds-focus'
+  'min-h-[40px] w-full rounded-ds-sm border-ds-border bg-ds-page px-3.5 text-ds-text-primary hover:border-ds-border-hover hover:bg-ds-surface-2 focus-visible:shadow-ds-focus'
 
 export const AI_PROVIDER_FETCH_BUTTON_CLASS =
   'min-h-[40px] min-w-[116px] flex-none whitespace-nowrap px-3.5'
@@ -123,7 +123,7 @@ export const AI_PROVIDER_DIALOG_COPY_CLASS =
 export const AI_PROVIDER_DIALOG_FIELD_CLASS = 'mt-4 flex min-w-0 flex-col gap-2.5'
 
 export const AI_PROVIDER_TEXTAREA_CLASS =
-  'min-h-[132px] rounded-ds-sm border-ds-border bg-ds-bg-page px-3.5 py-3 text-ds-text-primary placeholder:text-ds-text-muted transition-colors duration-ds-fast ease-ds-standard hover:border-ds-border-hover focus:border-ds-focus focus:bg-ds-bg-page'
+  'min-h-[132px] rounded-ds-sm border-ds-border bg-ds-page px-3.5 py-3 text-ds-text-primary placeholder:text-ds-text-muted transition-colors duration-ds-fast ease-ds-standard hover:border-ds-border-hover focus:border-ds-focus focus:bg-ds-page'
 
 export const AI_PROVIDER_DIALOG_HINT_CLASS =
   'm-0 mt-3.5 text-[13px] leading-[1.7] text-ds-text-secondary'

@@ -33,22 +33,41 @@ import {
   createBookmark
 } from '../shared/bookmarks-api.js'
 import { buildBookmarkCatalogSnapshot } from '../shared/bookmark-catalog.js'
+import { withSuppressedAutoBookmarkMutations } from '../shared/auto-mutation-suppression.js'
 import {
+  buildDuplicateKey,
   normalizeText,
   normalizeUrl,
   displayUrl,
   extractDomain
 } from '../shared/text.js'
 import {
+  BOOKMARK_TAG_NOTES_LIMIT,
+  backfillMissingBookmarkMetadata,
   buildBookmarkTagExport,
   clearBookmarkTagIndex,
+  getEffectiveBookmarkTags,
   loadBookmarkTagIndex,
   mergeBookmarkTagImport,
+  normalizeBookmarkNotes,
+  normalizeBookmarkTagRecord,
   normalizeBookmarkTags,
   normalizeBookmarkTagIndex,
   saveBookmarkTagIndex,
-  upsertBookmarkTagsFromAnalysis
+  appendBookmarkNotes,
+  setBookmarkNotes,
+  syncBookmarkTagRecordUrl,
+  upsertBookmarkTagRecords,
+  upsertBookmarkTagsFromAnalysis,
+  type BookmarkMetadataBackfillEntry,
+  type BookmarkTagRecord
 } from '../shared/bookmark-tags.js'
+import {
+  canAppendWaybackRecoveryNote,
+  formatWaybackRecoveryNote,
+  hasWaybackRecoveryNoteForUrl,
+  normalizeWaybackSnapshotUrl
+} from '../shared/wayback-recovery.js'
 import {
   normalizeInboxSettings
 } from '../shared/inbox.js'
@@ -62,6 +81,7 @@ import {
   readAutoBackupPoint,
   type BackupRestoreMode
 } from '../shared/backup.js'
+import { clearNewtabLocalMirrorCaches } from '../shared/backup-restore-sync.js'
 import {
   AVAILABILITY_NAVIGATION_TIMEOUT_MIN_MS,
   assertAvailabilityEngineReady,
@@ -194,6 +214,8 @@ import { truncateText } from './shared-options/text.js'
 import { writeClipboardText as copyTextToClipboard } from '../shared/clipboard.js'
 import { downloadBlobFile, downloadJsonFile } from '../shared/download.js'
 import { buildBookmarkHtmlExport } from '../shared/bookmark-html.js'
+import { buildBookmarkMarkdownExport } from '../shared/bookmark-markdown.js'
+import { parseExternalBookmarksFile } from '../shared/bookmark-external-import.js'
 import {
   normalizeIgnoreRules,
   saveIgnoreRules,
@@ -384,10 +406,11 @@ let optionsHydrationStorageChanges: Record<string, unknown> | null = null
 let tagDataOperationPending = false
 let aiConnectionFeedback = IDLE_ACTION_FEEDBACK
 let aiModelsFeedback = IDLE_ACTION_FEEDBACK
-const exportFeedback: Record<'tags' | 'backup' | 'html', ActionFeedback> = {
+const exportFeedback: Record<'tags' | 'backup' | 'html' | 'markdown', ActionFeedback> = {
   tags: IDLE_ACTION_FEEDBACK,
   backup: IDLE_ACTION_FEEDBACK,
-  html: IDLE_ACTION_FEEDBACK
+  html: IDLE_ACTION_FEEDBACK,
+  markdown: IDLE_ACTION_FEEDBACK
 }
 let aiSettingsSaving = false
 let pendingExternalAiSettings: { value: unknown } | null = null
@@ -1107,6 +1130,257 @@ export function handleAvailabilityResultAction(detail: AvailabilityResultActionD
   if (action === 'ignore-bookmark' || action === 'ignore-domain' || action === 'ignore-folder') {
     void ignoreSingleAvailabilityResult(bookmarkId, action.replace('ignore-', ''))
   }
+}
+
+export async function replaceAvailabilityBookmarkWithWaybackSnapshot(input: {
+  bookmarkId: string
+  expectedCurrentUrl?: string
+  snapshotUrl: string
+  snapshotDate?: string
+}): Promise<{ ok: boolean; error?: string }> {
+  const bookmarkId = String(input?.bookmarkId || '').trim()
+  const safeSnapshotUrl = normalizeWaybackSnapshotUrl(input?.snapshotUrl)
+  if (!bookmarkId || !safeSnapshotUrl) {
+    return { ok: false, error: '时光机存档链接无效，无法替换。' }
+  }
+  if (isAvailabilityResultActionLocked()) {
+    return { ok: false, error: '当前有书签操作正在进行，请稍后重试。' }
+  }
+
+  const releaseMutationLock = await claimAvailabilityMutationLock()
+  if (!releaseMutationLock) {
+    return { ok: false, error: '书签正在被其他页面使用，暂时无法替换。' }
+  }
+
+  let previousUrl = ''
+  let bookmarkTitle = ''
+  let previousNotes = ''
+  let noteAppended = false
+  let noteSkippedDueToLimit = false
+  let bookmarkPath = ''
+  let removedFailedResult: any = null
+  let removedReviewResult: any = null
+  let removedSuppressedResult: any = null
+  let removedHistoryEntry: any = null
+
+  try {
+    const liveBookmark = await getBookmarkById(bookmarkId)
+    if (!liveBookmark || !liveBookmark.url) {
+      return { ok: false, error: '该书签已不存在，无法替换链接。' }
+    }
+    previousUrl = String(liveBookmark.url)
+    bookmarkTitle = String(liveBookmark.title || '未命名书签')
+    if (input.expectedCurrentUrl && previousUrl !== input.expectedCurrentUrl) {
+      return { ok: false, error: '书签链接已在其他位置被修改，请先重新检测。' }
+    }
+    if (previousUrl === safeSnapshotUrl) {
+      return { ok: false, error: '当前书签已指向该时光机存档链接。' }
+    }
+
+    const existingResult = getAvailabilityResultById(bookmarkId)
+    bookmarkPath = String(existingResult?.path || '')
+    removedFailedResult =
+      availabilityState.failedResults.find((item) => String(item.id) === bookmarkId) || null
+    removedReviewResult =
+      availabilityState.reviewResults.find((item) => String(item.id) === bookmarkId) || null
+    removedSuppressedResult =
+      managerState.suppressedResults.find((item) => String(item.id) === bookmarkId) || null
+    removedHistoryEntry =
+      managerState.currentHistoryEntries.find((item) => String(item.id) === bookmarkId) || null
+
+    await createAutoBackupBeforeDangerousOperation({
+      kind: 'redirect-url-update',
+      source: 'options',
+      reason: `时光机存档恢复书签：${bookmarkTitle}`,
+      targetBookmarkIds: [bookmarkId],
+      estimatedChangeCount: 1
+    })
+
+    await withSuppressedAutoBookmarkMutations(async () => {
+      let tagMetadataUpdated = false
+      const recoveryNote = formatWaybackRecoveryNote(previousUrl, input.snapshotDate)
+      if (recoveryNote) {
+        const noteResult = await appendBookmarkNotes(
+          {
+            bookmarkId,
+            url: safeSnapshotUrl,
+            title: bookmarkTitle,
+            path: bookmarkPath
+          },
+          (existingNotes) => {
+            previousNotes = existingNotes
+            if (hasWaybackRecoveryNoteForUrl(existingNotes, previousUrl)) {
+              return { appended: false, nextNotes: existingNotes }
+            }
+            if (!canAppendWaybackRecoveryNote(existingNotes, recoveryNote, BOOKMARK_TAG_NOTES_LIMIT)) {
+              noteSkippedDueToLimit = true
+              return { appended: false, nextNotes: existingNotes }
+            }
+            const nextNotes = existingNotes ? `${existingNotes}\n${recoveryNote}` : recoveryNote
+            return { appended: true, nextNotes }
+          }
+        )
+        noteAppended = noteResult.appended
+        tagMetadataUpdated = noteResult.appended
+      }
+      if (!tagMetadataUpdated) {
+        await syncBookmarkTagRecordUrl({
+          bookmarkId,
+          url: safeSnapshotUrl,
+          title: bookmarkTitle,
+          path: bookmarkPath
+        })
+        tagMetadataUpdated = true
+      }
+
+      try {
+        await updateBookmark(bookmarkId, { url: safeSnapshotUrl })
+      } catch (updateError) {
+        if (noteAppended) {
+          await setBookmarkNotes(
+            {
+              bookmarkId,
+              url: previousUrl,
+              title: bookmarkTitle,
+              path: bookmarkPath
+            },
+            previousNotes
+          ).catch(() => {})
+        } else if (tagMetadataUpdated) {
+          await syncBookmarkTagRecordUrl({
+            bookmarkId,
+            url: previousUrl,
+            title: bookmarkTitle,
+            path: bookmarkPath
+          }).catch(() => {})
+        }
+        throw updateError
+      }
+    })
+
+    removeAvailabilityResultById(bookmarkId, { removeHistoryEntry: true })
+    managerState.selectedAvailabilityIds.delete(bookmarkId)
+    const noticeSuffix = noteAppended
+      ? '，原地址已写入笔记。'
+      : noteSkippedDueToLimit
+        ? '（原笔记已接近字数上限，未追加原地址，请按需手动留存）。'
+        : '（笔记中已保留原地址）。'
+    setAvailabilityNotice(`已将“${bookmarkTitle}”替换为时光机存档链接${noticeSuffix}`, 'neutral')
+  } catch (error) {
+    const message = error instanceof Error ? `替换存档链接失败：${error.message}` : '替换存档链接失败。'
+    setAvailabilityNotice(message, 'error')
+    renderAvailabilitySection()
+    return { ok: false, error: message }
+  } finally {
+    releaseMutationLock()
+  }
+
+  try {
+    await hydrateAvailabilityCatalog({ preserveResults: true })
+  } catch {}
+  renderAvailabilitySection()
+
+  const restoreUrl = previousUrl
+  const restoreNotes = previousNotes
+  const didAppendNote = noteAppended
+  const restoreTitle = bookmarkTitle
+  const restorePath = bookmarkPath
+  const restoreFailedResult = removedFailedResult
+  const restoreReviewResult = removedReviewResult
+  const restoreSuppressedResult = removedSuppressedResult
+  const restoreHistoryEntry = removedHistoryEntry
+
+  showOptionsUndoToast({
+    title: '已替换为时光机存档链接',
+    detail: noteAppended
+      ? '原失效地址已保存在书签笔记中，可随时撤销恢复。'
+      : noteSkippedDueToLimit
+        ? '原笔记已接近字数上限，未追加原地址；仍可点击撤销恢复。'
+        : '笔记中已保留原失效地址，可随时撤销恢复。',
+    onUndo: async () => {
+      const releaseUndoLock = await claimAvailabilityMutationLock()
+      if (!releaseUndoLock) {
+        setAvailabilityNotice('书签正在被其他页面使用，暂时无法撤销。', 'error')
+        renderAvailabilitySection()
+        return
+      }
+      try {
+        const currentBookmark = await getBookmarkById(bookmarkId)
+        if (!currentBookmark || currentBookmark.url !== safeSnapshotUrl) {
+          setAvailabilityNotice('书签已被再次修改，跳过本次撤销。', 'neutral')
+          return
+        }
+        await withSuppressedAutoBookmarkMutations(async () => {
+          await updateBookmark(bookmarkId, { url: restoreUrl })
+          if (didAppendNote) {
+            await setBookmarkNotes(
+              {
+                bookmarkId,
+                url: restoreUrl,
+                title: restoreTitle,
+                path: restorePath
+              },
+              restoreNotes
+            )
+          } else {
+            await syncBookmarkTagRecordUrl({
+              bookmarkId,
+              url: restoreUrl,
+              title: restoreTitle,
+              path: restorePath
+            })
+          }
+        })
+        if (
+          restoreFailedResult &&
+          !availabilityState.failedResults.some((item) => String(item.id) === bookmarkId)
+        ) {
+          availabilityState.failedResults = [restoreFailedResult, ...availabilityState.failedResults]
+        }
+        if (
+          restoreReviewResult &&
+          !availabilityState.reviewResults.some((item) => String(item.id) === bookmarkId)
+        ) {
+          availabilityState.reviewResults = [restoreReviewResult, ...availabilityState.reviewResults]
+        }
+        if (
+          restoreSuppressedResult &&
+          !managerState.suppressedResults.some((item) => String(item.id) === bookmarkId)
+        ) {
+          managerState.suppressedResults = [
+            restoreSuppressedResult,
+            ...managerState.suppressedResults
+          ]
+        }
+        if (
+          restoreHistoryEntry &&
+          !managerState.currentHistoryEntries.some((item) => String(item.id) === bookmarkId)
+        ) {
+          managerState.currentHistoryEntries = [
+            restoreHistoryEntry,
+            ...managerState.currentHistoryEntries
+          ]
+        }
+        availabilityState.reviewCount = availabilityState.reviewResults.length
+        availabilityState.failedCount = availabilityState.failedResults.length
+        availabilityState.ignoredCount = managerState.suppressedResults.length
+        setAvailabilityNotice(`已撤销，恢复“${restoreTitle}”的原始链接。`, 'neutral')
+      } catch (error) {
+        setAvailabilityNotice(
+          error instanceof Error ? `撤销失败：${error.message}` : '撤销失败。',
+          'error'
+        )
+      } finally {
+        releaseUndoLock()
+        try {
+          await hydrateAvailabilityCatalog({ preserveResults: true })
+        } catch {}
+        renderAvailabilitySection()
+      }
+    }
+  })
+
+  return { ok: true }
 }
 
 export function handleAvailabilityPanelAction(detail: AvailabilityPanelActionDetail): void {
@@ -4393,8 +4667,10 @@ function renderBackupControls() {
       exportFeedback: exportFeedback.backup,
       exportStatus: backupRestoreState.exportStatus || '',
       htmlExportFeedback: exportFeedback.html,
+      markdownExportFeedback: exportFeedback.markdown,
       hasBackup,
       preview: backupRestoreState.preview,
+      restoring: Boolean(backupRestoreState.restoring),
       status: backupRestoreState.status || '',
       statusTone: backupRestoreState.statusTone
     },
@@ -4453,7 +4729,7 @@ async function handleBookmarkTagImport(file?: File) {
   aiNamingState.tagDataStatusTone = 'neutral'
   renderBackupControls()
   try {
-    const rawText = await readTextFile(file)
+    const rawText = await readTextFile(file, '标签数据文件读取失败。')
     const payload = JSON.parse(rawText)
     const bookmarks = await getCurrentBookmarksForTagData()
     const currentIndex = await loadBookmarkTagIndex()
@@ -4554,8 +4830,16 @@ export function handleBackupAction(detail: BackupActionDetail): void {
     void handleBookmarkHtmlExport()
     return
   }
+  if (detail?.action === 'export-markdown') {
+    void handleBookmarkMarkdownExport()
+    return
+  }
   if (detail?.action === 'import-backup') {
     void handleFullBackupImport(detail.file)
+    return
+  }
+  if (detail?.action === 'import-external') {
+    void handleExternalBookmarkImport(detail.file)
     return
   }
   if (detail?.action === 'restore' && detail.mode) {
@@ -4745,6 +5029,34 @@ async function handleFullBackupExport() {
   }
 }
 
+async function handleBookmarkMarkdownExport() {
+  if (backupRestoreState.restoring || backupRestoreState.exporting) return
+  backupRestoreState.exporting = true
+  exportFeedback.markdown = actionFeedback('pending')
+  backupRestoreState.exportStatus = '正在生成 Markdown 书签文档...'
+  renderBackupRestoreSection()
+  try {
+    const [tree, tagIndex] = await Promise.all([
+      getBookmarkTree(),
+      loadBookmarkTagIndex().catch(() => ({ records: {} }))
+    ])
+    const markdown = buildBookmarkMarkdownExport(tree, {
+      tagsByBookmarkId: tagIndex.records
+    })
+    downloadBlobFile(`curator-bookmarks-${new Date().toISOString().slice(0, 10)}.md`, new Blob([markdown], {
+      type: 'text/markdown;charset=utf-8'
+    }))
+    backupRestoreState.exportStatus = 'Markdown 书签已导出，可直接导入 Obsidian、Notion 等笔记工具。'
+    exportFeedback.markdown = actionFeedback('success')
+  } catch (error) {
+    backupRestoreState.exportStatus = error instanceof Error ? error.message : 'Markdown 书签导出失败，请重试。'
+    exportFeedback.markdown = actionFeedback('error')
+  } finally {
+    backupRestoreState.exporting = false
+    renderBackupRestoreSection()
+  }
+}
+
 async function handleBookmarkHtmlExport() {
   if (backupRestoreState.restoring || backupRestoreState.exporting) return
   backupRestoreState.exporting = true
@@ -4752,18 +5064,299 @@ async function handleBookmarkHtmlExport() {
   backupRestoreState.exportStatus = '正在生成通用书签文件...'
   renderBackupRestoreSection()
   try {
-    const tree = await getBookmarkTree()
-    const html = buildBookmarkHtmlExport(tree)
+    const [tree, tagIndex] = await Promise.all([
+      getBookmarkTree(),
+      typeof loadBookmarkTagIndex === 'function'
+        ? loadBookmarkTagIndex().catch(() => null)
+        : Promise.resolve(null)
+    ])
+    const rawRecords = tagIndex?.records as Record<string, BookmarkTagRecord> | undefined
+    let metadataByBookmarkId: Record<string, { tags?: readonly string[]; notes?: string }> | undefined
+    if (rawRecords && typeof rawRecords === 'object') {
+      metadataByBookmarkId = {}
+      for (const [bookmarkId, record] of Object.entries(rawRecords)) {
+        if (!record) continue
+        const tags = typeof getEffectiveBookmarkTags === 'function'
+          ? getEffectiveBookmarkTags(record)
+          : (record.manualTags?.length ? record.manualTags : record.tags)
+        const notes = record.notes
+        if ((tags && tags.length) || (notes && String(notes).trim())) {
+          metadataByBookmarkId[bookmarkId] = { tags, notes }
+        }
+      }
+    }
+    const html = buildBookmarkHtmlExport(
+      tree,
+      metadataByBookmarkId ? { metadataByBookmarkId } : undefined
+    )
     downloadBlobFile(`curator-bookmarks-${new Date().toISOString().slice(0, 10)}.html`, new Blob([html], {
       type: 'text/html;charset=utf-8'
     }))
-    backupRestoreState.exportStatus = 'HTML 书签已导出，可在其他浏览器的书签管理器中导入。'
+    backupRestoreState.exportStatus = 'HTML 书签已导出，已保留标签与备注，可在其他浏览器的书签管理器中导入。'
     exportFeedback.html = actionFeedback('success')
   } catch (error) {
     backupRestoreState.exportStatus = error instanceof Error ? error.message : 'HTML 书签导出失败，请重试。'
     exportFeedback.html = actionFeedback('error')
   } finally {
     backupRestoreState.exporting = false
+    renderBackupRestoreSection()
+  }
+}
+
+async function handleExternalBookmarkImport(file?: File) {
+  if (!file || backupRestoreState.reading || backupRestoreState.restoring || backupRestoreState.exporting) {
+    return
+  }
+
+  backupRestoreState.reading = true
+  backupRestoreState.status = '正在解析外部书签文件…'
+  backupRestoreState.statusTone = 'neutral'
+  renderBackupRestoreSection()
+
+  let importedCount = 0
+  let duplicateSkippedCount = 0
+  let persistedMetadataCount = 0
+  let backfilledMetadataCount = 0
+
+  try {
+    const rawText = await readTextFile(file, '外部书签文件读取失败。')
+    const parsed = parseExternalBookmarksFile(rawText, file.name)
+    if (!parsed.items.length) {
+      backupRestoreState.status = parsed.skippedCount > 0
+        ? `未找到可导入的 http/https 书签，已跳过 ${parsed.skippedCount} 条无效链接。`
+        : '未在文件中找到可导入的书签，请确认文件为 HTML、CSV 或 Markdown 格式。'
+      backupRestoreState.statusTone = 'error'
+      return
+    }
+
+    const now = Date.now()
+    const nowDate = new Date(now)
+    const dateLabel = `${nowDate.getFullYear()}-${String(nowDate.getMonth() + 1).padStart(2, '0')}-${String(nowDate.getDate()).padStart(2, '0')}`
+    const importFolderTitle = `外部导入 ${dateLabel}`
+
+    const tree = await getBookmarkTree()
+    const rootChildren = tree[0]?.children || []
+    const otherBookmarksRoot = rootChildren.find(node => node.id === '2' && typeof node.url !== 'string')
+    const fallbackRoot = rootChildren.find(node => typeof node.url !== 'string' && Boolean(node.id))
+    const targetParentId = otherBookmarksRoot?.id || fallbackRoot?.id || BOOKMARKS_BAR_ID
+    const targetParentTitle = otherBookmarksRoot?.title || fallbackRoot?.title || ''
+
+    const existingBookmarksByUrlKey = collectExistingBookmarksByUrlKey(tree)
+    const seenImportUrlKeys = new Set<string>()
+    const itemsToImport: typeof parsed.items = []
+    const metadataBackfillEntries: BookmarkMetadataBackfillEntry[] = []
+    for (const item of parsed.items) {
+      const exactUrl = item.url.trim()
+      const urlKey = buildDuplicateKey(exactUrl)
+      if (!urlKey) {
+        duplicateSkippedCount += 1
+        continue
+      }
+      const existingMatches = existingBookmarksByUrlKey.get(urlKey)
+      if (existingMatches?.length) {
+        duplicateSkippedCount += 1
+        const normalizedTags = normalizeBookmarkTags(item.tags)
+        const normalizedNotes = normalizeBookmarkNotes(item.notes)
+        if (normalizedTags.length || normalizedNotes) {
+          for (const existingBookmark of existingMatches) {
+            metadataBackfillEntries.push({
+              bookmark: {
+                id: existingBookmark.id,
+                url: existingBookmark.url,
+                title: existingBookmark.title,
+                path: existingBookmark.path
+              },
+              ...(normalizedTags.length ? { manualTags: normalizedTags } : {}),
+              ...(normalizedNotes ? { notes: normalizedNotes } : {})
+            })
+          }
+        }
+        continue
+      }
+      if (seenImportUrlKeys.has(urlKey)) {
+        duplicateSkippedCount += 1
+        continue
+      }
+      seenImportUrlKeys.add(urlKey)
+      itemsToImport.push({ ...item, url: exactUrl })
+    }
+
+    const TAG_FLUSH_BATCH_SIZE = 100
+    const flushMetadataBackfills = async (): Promise<number> => {
+      if (!metadataBackfillEntries.length) {
+        return 0
+      }
+      const updatedIds = new Set<string>()
+      for (let start = 0; start < metadataBackfillEntries.length; start += TAG_FLUSH_BATCH_SIZE) {
+        const chunk = metadataBackfillEntries.slice(start, start + TAG_FLUSH_BATCH_SIZE)
+        const backfillResult = await backfillMissingBookmarkMetadata(chunk, now)
+        aiNamingState.tagIndex = backfillResult.index
+        for (const updatedId of backfillResult.updatedBookmarkIds) {
+          updatedIds.add(updatedId)
+        }
+      }
+      return updatedIds.size
+    }
+
+    if (!itemsToImport.length) {
+      backfilledMetadataCount = await flushMetadataBackfills()
+      const invalidSuffix = parsed.skippedCount > 0 ? `，另有 ${parsed.skippedCount} 条无效链接` : ''
+      if (backfilledMetadataCount > 0) {
+        await hydrateAvailabilityCatalog({ preserveResults: true }).catch(() => {})
+        backupRestoreState.status = `全部书签已存在（已跳过 ${duplicateSkippedCount} 条重复链接），已补全 ${backfilledMetadataCount} 条标签/笔记${invalidSuffix}。`
+        backupRestoreState.statusTone = 'success'
+        return
+      }
+      backupRestoreState.status = `全部书签已存在，已跳过 ${duplicateSkippedCount} 条重复链接${invalidSuffix}。`
+      backupRestoreState.statusTone = 'neutral'
+      return
+    }
+
+    const totalToImport = itemsToImport.length
+    backupRestoreState.status = '正在创建自动备份…'
+    backupRestoreState.statusTone = 'neutral'
+    renderBackupRestoreSection()
+    await createAutoBackupBeforeDangerousOperation({
+      kind: 'external-import',
+      source: 'options',
+      reason: `外部书签导入 ${totalToImport} 条`,
+      estimatedChangeCount: totalToImport
+    })
+
+    backupRestoreState.status = `正在导入书签（0/${totalToImport}）…`
+    backupRestoreState.statusTone = 'neutral'
+    renderBackupRestoreSection()
+
+    const folderIdByKey = new Map<string, string>()
+    const folderDisplayPathById = new Map<string, string>()
+    const basePath = targetParentTitle ? `${targetParentTitle} / ${importFolderTitle}` : importFolderTitle
+    let pendingTagRecords: BookmarkTagRecord[] = []
+    const PROGRESS_UPDATE_INTERVAL = 25
+
+    const flushPendingTagRecords = async () => {
+      if (!pendingTagRecords.length) {
+        return
+      }
+      const batch = pendingTagRecords
+      pendingTagRecords = []
+      aiNamingState.tagIndex = await upsertBookmarkTagRecords(batch)
+      persistedMetadataCount += batch.length
+    }
+
+    let metadataFlushError: unknown = null
+    await withSuppressedAutoBookmarkMutations(async () => {
+      const importRootNode = await createBookmark({
+        parentId: targetParentId,
+        title: importFolderTitle
+      })
+      folderDisplayPathById.set(importRootNode.id, basePath)
+
+      try {
+        for (const item of itemsToImport) {
+          let currentParentId = importRootNode.id
+          for (const segment of item.folderPath) {
+            const cleanedSegment = segment.trim()
+            if (!cleanedSegment) continue
+            const folderKey = `${currentParentId}\u0000${cleanedSegment.toLowerCase()}`
+            let childFolderId = folderIdByKey.get(folderKey)
+            if (!childFolderId) {
+              const createdFolder = await createBookmark({
+                parentId: currentParentId,
+                title: cleanedSegment
+              })
+              childFolderId = createdFolder.id
+              folderIdByKey.set(folderKey, childFolderId)
+              const parentPath = folderDisplayPathById.get(currentParentId) || basePath
+              folderDisplayPathById.set(childFolderId, `${parentPath} / ${cleanedSegment}`)
+            }
+            currentParentId = childFolderId
+          }
+
+          const createdBookmark = await createBookmark({
+            parentId: currentParentId,
+            title: item.title,
+            url: item.url
+          })
+          importedCount += 1
+
+          const normalizedTags = normalizeBookmarkTags(item.tags)
+          const normalizedNotes = normalizeBookmarkNotes(item.notes)
+          if (normalizedTags.length || normalizedNotes) {
+            const tagRecord = normalizeBookmarkTagRecord({
+              bookmarkId: createdBookmark.id,
+              url: item.url,
+              title: item.title,
+              path: folderDisplayPathById.get(currentParentId) || basePath,
+              tags: [],
+              ...(normalizedTags.length ? { manualTags: normalizedTags, manualUpdatedAt: now } : {}),
+              ...(normalizedNotes ? { notes: normalizedNotes, notesUpdatedAt: now } : {}),
+              source: 'imported',
+              generatedAt: now,
+              updatedAt: now
+            })
+            if (tagRecord) {
+              pendingTagRecords.push(tagRecord)
+            }
+          }
+
+          if (pendingTagRecords.length >= TAG_FLUSH_BATCH_SIZE) {
+            await flushPendingTagRecords()
+          }
+
+          if (importedCount % PROGRESS_UPDATE_INTERVAL === 0 || importedCount === totalToImport) {
+            backupRestoreState.status = `正在导入书签（${importedCount}/${totalToImport}）…`
+            backupRestoreState.statusTone = 'neutral'
+            renderBackupRestoreSection()
+          }
+        }
+      } finally {
+        if (pendingTagRecords.length) {
+          try {
+            await flushPendingTagRecords()
+          } catch (flushError) {
+            metadataFlushError = flushError
+          }
+        }
+      }
+    }, { reason: 'options-external-import', ttlMs: 120_000 })
+
+    if (metadataFlushError) {
+      throw metadataFlushError
+    }
+
+    backfilledMetadataCount = await flushMetadataBackfills()
+
+    await hydrateAvailabilityCatalog({ preserveResults: true }).catch(() => {})
+    const metadataSummary = persistedMetadataCount > 0 && backfilledMetadataCount > 0
+      ? `（含 ${persistedMetadataCount} 条标签/笔记，另补全 ${backfilledMetadataCount} 条已有书签的标签/笔记）`
+      : persistedMetadataCount > 0
+        ? `（含 ${persistedMetadataCount} 条标签/笔记）`
+        : backfilledMetadataCount > 0
+          ? `（另补全 ${backfilledMetadataCount} 条已有书签的标签/笔记）`
+          : ''
+    const skippedParts: string[] = []
+    if (duplicateSkippedCount > 0) {
+      skippedParts.push(`已跳过 ${duplicateSkippedCount} 条重复链接`)
+    }
+    if (parsed.skippedCount > 0) {
+      skippedParts.push(`已跳过 ${parsed.skippedCount} 条无效链接`)
+    }
+    const skippedSummary = skippedParts.length > 0 ? `，${skippedParts.join('，')}` : ''
+    backupRestoreState.status = `已导入 ${importedCount} 条书签${metadataSummary}到「${importFolderTitle}」${skippedSummary}。`
+    backupRestoreState.statusTone = 'success'
+  } catch (error) {
+    const errorMessage = error instanceof Error ? error.message : '请重试。'
+    if (importedCount > 0) {
+      await hydrateAvailabilityCatalog({ preserveResults: true }).catch(() => {})
+      const metadataSuffix = persistedMetadataCount > 0 ? `（含 ${persistedMetadataCount} 条标签/笔记）` : ''
+      backupRestoreState.status = `已导入 ${importedCount} 条${metadataSuffix}，剩余失败：${errorMessage}`
+    } else {
+      backupRestoreState.status = error instanceof Error ? error.message : '外部书签导入失败，请重试。'
+    }
+    backupRestoreState.statusTone = 'error'
+  } finally {
+    backupRestoreState.reading = false
+    renderActiveOptionsSection()
     renderBackupRestoreSection()
   }
 }
@@ -4779,7 +5372,7 @@ async function handleFullBackupImport(file?: File) {
   renderBackupRestoreSection()
 
   try {
-    const rawText = await readTextFile(file)
+    const rawText = await readTextFile(file, '备份文件读取失败。')
     const backup = parseCuratorBackupFile(JSON.parse(rawText))
     const preview = await buildBackupRestorePreview(backup, file.name)
     backupRestoreState.fileName = file.name
@@ -4862,6 +5455,7 @@ async function handleFullBackupRestore(mode: BackupRestoreMode) {
     operationId = getOrCreateBackupRestoreOperationId(backup, mode)
     const result = await requestBackupRestore(operationId, backup, mode)
     clearBackupRestoreOperationIdentity(operationId)
+    clearNewtabLocalMirrorCaches()
     // Keep the completed preview readable without offering the same restore
     // again against the snapshot of the tree from before the operation.
     backupRestoreState.backup = null
@@ -4948,11 +5542,55 @@ async function getCurrentBookmarksForTagData() {
   return buildBookmarkCatalogSnapshot({ rootNode }).extracted.bookmarks
 }
 
-function readTextFile(file: File): Promise<string> {
+interface ExistingImportBookmarkMatch {
+  id: string
+  url: string
+  title: string
+  path: string
+}
+
+function collectExistingBookmarksByUrlKey(
+  nodes: readonly chrome.bookmarks.BookmarkTreeNode[]
+): Map<string, ExistingImportBookmarkMatch[]> {
+  const bookmarksByUrlKey = new Map<string, ExistingImportBookmarkMatch[]>()
+  const visit = (currentNode: chrome.bookmarks.BookmarkTreeNode, folderPath: string[]) => {
+    if (typeof currentNode.url === 'string' && currentNode.url.trim()) {
+      const duplicateKey = buildDuplicateKey(currentNode.url)
+      const bookmarkId = String(currentNode.id || '').trim()
+      if (duplicateKey && bookmarkId) {
+        const matches = bookmarksByUrlKey.get(duplicateKey) || []
+        matches.push({
+          id: bookmarkId,
+          url: currentNode.url.trim(),
+          title: String(currentNode.title || '').trim(),
+          path: folderPath.join(' / ')
+        })
+        bookmarksByUrlKey.set(duplicateKey, matches)
+      }
+      return
+    }
+    const folderTitle = String(currentNode.title || '').trim()
+    const nextFolderPath = folderTitle ? [...folderPath, folderTitle] : folderPath
+    for (const childNode of currentNode.children || []) {
+      visit(childNode, nextFolderPath)
+    }
+  }
+  for (const rootNode of nodes) {
+    visit(rootNode, [])
+  }
+  return bookmarksByUrlKey
+}
+
+const MAX_TEXT_IMPORT_FILE_BYTES = 20 * 1024 * 1024
+
+function readTextFile(file: File, errorMessage = '文件读取失败。'): Promise<string> {
+  if (typeof file?.size === 'number' && file.size > MAX_TEXT_IMPORT_FILE_BYTES) {
+    return Promise.reject(new Error('文件体积超过 20 MB 上限，请拆分后再导入。'))
+  }
   return new Promise((resolve, reject) => {
     const reader = new FileReader()
     reader.addEventListener('load', () => resolve(String(reader.result || '')))
-    reader.addEventListener('error', () => reject(new Error('标签数据文件读取失败。')))
+    reader.addEventListener('error', () => reject(new Error(errorMessage)))
     reader.readAsText(file)
   })
 }

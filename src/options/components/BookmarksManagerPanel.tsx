@@ -3,6 +3,7 @@ import '../../popup/popup.css'
 import { PopupEmbeddedBookmarkManager } from '../../popup/PopupApp'
 import { applyPopupBookmarkManagerTarget } from '../../popup/popup-controller'
 import { parseBookmarkManagerAnchor } from '../../shared/extension-surfaces'
+import { navigateToOptionsSectionHash } from '../options-section-store'
 
 export function BookmarksManagerPanel({
   sectionAnchor,
@@ -34,7 +35,11 @@ export function BookmarksManagerPanel({
         ref={setPortalContainer}
       >
         <div className="curator-react-root dark">
-          <PopupEmbeddedBookmarkManager portalContainer={portalContainer} />
+          <PopupEmbeddedBookmarkManager
+            portalContainer={portalContainer}
+            onOpenSnapshotSettings={() => navigateToOptionsSectionHash('#general:full-text')}
+            onOpenInboxSection={() => navigateToOptionsSectionHash('#inbox')}
+          />
         </div>
       </div>
     </section>

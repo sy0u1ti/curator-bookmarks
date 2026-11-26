@@ -1,4 +1,4 @@
-import { DEFAULT_SPRING, type SpringConfig } from './motion-spring'
+import { DEFAULT_SPRING, type SpringConfig } from './motion-spring.js'
 
 let cachedMatchMedia: typeof window.matchMedia | null = null
 let cachedReducedMotionQuery: MediaQueryList | null = null

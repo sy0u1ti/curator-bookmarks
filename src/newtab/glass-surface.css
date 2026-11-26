@@ -67,13 +67,10 @@
 }
 
 .newtab-search-natural.newtab-glass.active:not(.fallback) {
-  --glass-fill: var(--ds-accent);
-  border-color: var(--ds-accent);
   color: var(--ds-accent-contrast);
 }
 
 .newtab-search-natural.newtab-glass.fallback {
-  --glass-fill: var(--ds-warning-soft);
   color: var(--ds-warning-text);
 }
 
@@ -82,25 +79,17 @@
   --glass-shadow: var(--newtab-bookmark-current-shadow, var(--newtab-glass-drop-shadow));
 }
 
-/* Speed-dial cards sit inside the speed-dial lens; a second lens would only
-   re-filter that panel. */
-.newtab-speed-dial-card.newtab-glass:not(.speed-dial-drag-ghost) {
-  --glass-blur: 0px;
-  -webkit-backdrop-filter: none;
-  backdrop-filter: none;
-}
-
-:is(.bookmark-tile, .newtab-speed-dial-card, .newtab-quick-link).newtab-glass:focus-visible {
+:is(.bookmark-tile, .newtab-quick-link).newtab-glass:focus-visible {
   border-color: var(--newtab-glass-border-hover);
 }
 
-:is(.newtab-speed-dial-card, .newtab-quick-link).newtab-glass:focus-visible {
+.newtab-quick-link.newtab-glass:focus-visible {
   outline: var(--newtab-focus-outline);
   outline-offset: 2px;
 }
 
 @media (hover: hover) and (pointer: fine) {
-  :is(.newtab-speed-dial-card, .newtab-quick-link).newtab-glass:not(.curator-motion-disabled):not(.dragging):hover {
+  .newtab-quick-link.newtab-glass:not(.curator-motion-disabled):not(.dragging):hover {
     border-color: var(--newtab-glass-border-hover);
   }
 }
@@ -123,33 +112,77 @@
   backdrop-filter: none;
 }
 
-.newtab-search-chip-button.newtab-glass::before {
-  display: none;
+/* Let ::before own the chip surface so press scaling never moves the label or hit target. */
+.newtab-search-chip-button.newtab-glass {
+  --glass-fill: transparent;
+  --glass-highlight: 0;
+  background-color: transparent;
+  background-image: none;
+  border-color: transparent;
+  box-shadow: none;
 }
 
 .settings-drawer-panel,
 .settings-drawer-panel [data-drawer-content],
-[data-drawer-content] {
+[data-drawer-content],
+.newtab-glass[data-glass-tone="panel"],
+.newtab-widget-card {
   --ds-surface-1: rgba(255, 255, 255, 0.04);
   --ds-surface-2: rgba(255, 255, 255, 0.065);
   --ds-surface-3: rgba(255, 255, 255, 0.1);
   --ds-bg-app: rgba(0, 0, 0, 0.2);
+  --ds-bg-page: rgba(0, 0, 0, 0.2);
   --ds-hover: rgba(255, 255, 255, 0.09);
+  --ds-active: rgba(255, 255, 255, 0.14);
   --ds-border: rgba(255, 255, 255, 0.22);
+  --ds-border-subtle: rgba(255, 255, 255, 0.12);
   --ds-border-hover: rgba(255, 255, 255, 0.28);
   --ds-text-secondary: rgba(245, 245, 247, 0.84);
   --ds-text-muted: rgba(245, 245, 247, 0.7);
   --color-ds-app: var(--ds-bg-app);
+  --color-ds-page: var(--ds-bg-page);
   --color-ds-surface-1: var(--ds-surface-1);
   --color-ds-surface-2: var(--ds-surface-2);
   --color-ds-surface-3: var(--ds-surface-3);
   --color-ds-hover: var(--ds-hover);
+  --color-ds-active: var(--ds-active);
   --color-ds-border: var(--ds-border);
+  --color-ds-border-subtle: var(--ds-border-subtle);
   --color-ds-border-hover: var(--ds-border-hover);
   --color-ds-text-secondary: var(--ds-text-secondary);
   --color-ds-text-muted: var(--ds-text-muted);
   --tabs-bar-bg: rgba(255, 255, 255, 0.04);
   --tabs-pill-bg: rgba(255, 255, 255, 0.14);
+}
+
+.newtab-widget-card {
+  --ds-surface-1: rgba(255, 255, 255, 0.06);
+  --ds-surface-2: rgba(255, 255, 255, 0.1);
+  --ds-surface-3: rgba(255, 255, 255, 0.15);
+  --ds-hover: rgba(255, 255, 255, 0.12);
+  --ds-border: rgba(255, 255, 255, 0.18);
+  --ds-border-subtle: rgba(255, 255, 255, 0.11);
+  --color-ds-surface-1: var(--ds-surface-1);
+  --color-ds-surface-2: var(--ds-surface-2);
+  --color-ds-surface-3: var(--ds-surface-3);
+  --color-ds-hover: var(--ds-hover);
+  --color-ds-border: var(--ds-border);
+  --color-ds-border-subtle: var(--ds-border-subtle);
+}
+
+.newtab-widget-card.newtab-glass.glass-surface--fallback {
+  --glass-shadow: 0 10px 28px -12px rgba(0, 0, 0, 0.34), 0 2px 6px rgba(0, 0, 0, 0.16);
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.42);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .newtab-widget-card.newtab-glass:hover {
+    border-color: var(--newtab-glass-border-hover);
+  }
+}
+
+.newtab-widget-card :is(input, textarea, select) {
+  text-shadow: none;
 }
 
 [data-drawer-content] [data-highlighted] {

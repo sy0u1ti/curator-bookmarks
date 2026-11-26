@@ -47,7 +47,21 @@ export function initializeNewtabGlassSettings(): void {
   }).catch(() => publish(store.getState().settings, 'error'))
 
   chrome.storage.onChanged.addListener((changes, area) => {
-    if (area !== 'local' || !changes[STORAGE_KEYS.newTabGlassSettings] || store.getState().saveState === 'saving') return
+    if (area !== 'local' || store.getState().saveState === 'saving') return
+    if (changes[STORAGE_KEYS.backupRestoredAt]) {
+      try { localStorage.removeItem(GLASS_SETTINGS_CACHE_KEY) } catch { /* Best-effort mirror reset. */ }
+      if (!changes[STORAGE_KEYS.newTabGlassSettings]) {
+        const versionAtRead = generation
+        void getLocalStorage<Record<string, unknown>>([STORAGE_KEYS.newTabGlassSettings]).then(stored => {
+          if (generation !== versionAtRead || store.getState().saveState === 'saving') return
+          publish(normalizeGlassSettings(stored[STORAGE_KEYS.newTabGlassSettings]), 'idle')
+        }).catch((error) => {
+          console.warn('[Curator] 备份恢复后重新读取毛玻璃设置失败', error)
+        })
+        return
+      }
+    }
+    if (!changes[STORAGE_KEYS.newTabGlassSettings]) return
     const settings = normalizeGlassSettings(changes[STORAGE_KEYS.newTabGlassSettings].newValue)
     if (JSON.stringify(settings) !== JSON.stringify(store.getState().settings)) publish(settings, 'idle')
   })

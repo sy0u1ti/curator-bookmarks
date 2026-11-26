@@ -15,6 +15,16 @@ import {
   findBookmarksBar
 } from '../shared/bookmark-tree.js'
 import { buildBookmarkCatalogSnapshot, type BookmarkCatalogSnapshot } from '../shared/bookmark-catalog.js'
+import { createTab } from '../shared/bookmarks-api.js'
+import {
+  collectFolderBookmarkEntries,
+  formatBookmarkAsMarkdown,
+  formatBookmarksAsMarkdownList
+} from '../shared/bookmark-markdown.js'
+import {
+  openBookmarksInChromeTabGroup,
+  saveCurrentWindowTabsToChromeFolder
+} from '../shared/tab-session-bookmarks.js'
 import { buildBookmarkManagerHash } from '../shared/extension-surfaces.js'
 import { getLocalStorage, setLocalStorage, withLocalStorageTransaction, type LocalStorageTransaction } from '../shared/storage.js'
 import { consumeNewtabStartupData, getBookmarkTree } from './newtab-startup-data.js'
@@ -23,6 +33,20 @@ import { collectRemovedBookmarkNodeIds, persistNewtabWorkspaceMutation } from '.
 import { getMotionDurationMs, getMotionEasing, prefersReducedMotion } from '../shared/motion.js'
 import { isBookmarkMenuInteractionTarget } from './bookmark-menu-interactions.js'
 import { buildBookmarkMoveActions } from './bookmark-move-menu.js'
+import {
+  BOOKMARK_ROUTING_RULES_STORAGE_KEY,
+  loadBookmarkRoutingRules,
+  normalizeBookmarkRoutingRules,
+  type BookmarkRoutingRule
+} from '../shared/domain-rules.js'
+import {
+  collectWritableFoldersFromTree,
+  computeRecommendedFolders,
+  loadRecentTargetFolderIds,
+  normalizeRecentTargetFolderIds,
+  recordRecentTargetFolder,
+  type RecommendedFolderItem
+} from '../shared/folder-recommendations.js'
 import {
   POPUP_FOLDER_SORT_OPTIONS,
   collectFolderDescendantIds,
@@ -45,7 +69,24 @@ import {
   type FolderCandidateCacheState,
   type NewTabFolderCandidate
 } from './folder-candidate-cache.js'
-import { parseSearchQuery } from '../shared/search-query.js'
+import { BOOKMARK_REMINDERS_STORAGE_KEY } from '../shared/bookmark-reminders.js'
+import { parseSearchQuery, removeSearchChipFromQuery } from '../shared/search-query.js'
+import {
+  applySearchAutocompleteItem,
+  buildSearchAutocompleteSource,
+  getSearchAutocompleteSuggestions,
+  parseActiveSearchSyntaxToken,
+  type ActiveSearchSyntaxToken,
+  type SearchAutocompleteItem,
+  type SearchAutocompleteSource
+} from '../shared/search-autocomplete.js'
+import {
+  loadBookmarkSearchStatusSets,
+  queryUsesStatusSetsFilter,
+  type BookmarkSearchStatusSets
+} from '../shared/search-status-sets.js'
+import { createOpenTabsTracker } from '../popup/open-tabs-permission.js'
+import { matchBookmarkOpenTab, type PopupOpenTabInfo } from '../popup/popup-row-presentation.js'
 import { searchDateBucket } from '../shared/search/date.js'
 import type { NaturalSearchPlan } from '../popup/natural-search.js'
 import type {
@@ -94,6 +135,8 @@ import {
   getNaturalSearchBookmarkSuggestionsFromIndex,
   getNewTabSourceAnchorId,
   getAutoCenteredSearchOffsetY,
+  getBlockCenteredSearchOffsetY,
+  getFlowCenteredSearchOffsetY,
   getPopupSearchBookmarkSuggestionsFromIndex,
   prepareNewTabSearchIndex,
   schedulePreparedNewTabSearchWarmup,
@@ -155,14 +198,79 @@ import {
 import {
   buildNewTabModuleSettingRows,
   DEFAULT_NEW_TAB_MODULE_SETTINGS,
-  getVisibleNewTabModules,
+  deriveInitialSubTabHintsFromRawModuleSettings,
+  getNewTabUtilityModulesSignature,
+  getVisibleNewTabDockKeysByZone,
+  hasVisibleNewTabDockModules,
+  moveEnabledNewTabDockModule,
+  moveNewTabDockModuleAcrossZone,
+  moveNewTabDockModuleToZone,
   normalizeNewTabModuleSettings,
+  readPersistedModuleSubTab,
+  registerNewtabModuleOrderMoveAction,
+  registerNewtabModuleSizeChangeAction,
+  registerNewtabModuleZoneChangeAction,
+  setNewTabModuleSize,
+  writePersistedModuleSubTab,
+  type NewTabConsolidatedModuleKey,
+  type NewTabDockModuleSettingKey,
+  type NewTabMigratedSubTabHints,
+  type NewTabModuleMoveDirection,
   type NewTabModuleSettingKey,
-  type NewTabModuleSettings
+  type NewTabModuleSettings,
+  type NewTabWidgetSize,
+  type NewTabWidgetZone
 } from './module-settings.js'
-import { getSpeedDialFaviconLoadAttributes } from './speed-dial-load-attributes.js'
-import { buildSpeedDialItems, createSpeedDialEmptyState, getSpeedDialStatus } from './speed-dial.js'
-import type { SpeedDialItem } from './speed-dial-types.js'
+import {
+  disposeSharedFocusAmbientAudio,
+  requestMuteNewtabFocusAudio,
+  resetNewtabFocusAudioState
+} from './focus-audio-store.js'
+import { buildSpeedDialItems } from './speed-dial.js'
+import type { NewtabInstantSearchItem, NewtabSearchBang } from './search-instant.js'
+import {
+  CUSTOM_BANGS_STORAGE_KEY,
+  loadCustomSearchBangs,
+  normalizeCustomSearchBangRecords,
+  toNewtabSearchBangs
+} from './custom-bangs.js'
+import { getNewtabZenMode, setNewtabZenMode, toggleNewtabZenMode } from './newtab-zen-store.js'
+import {
+  isPrivacySensitiveNewTabModule,
+  NEWTAB_PRIVACY_MODE_STORAGE_KEY
+} from './newtab-privacy.js'
+import {
+  cancelWidgetDrag,
+  configureNewtabWidgetDragHost,
+  isWidgetDragActive,
+  shouldSuppressWidgetDragClick
+} from './newtab-widget-drag.js'
+import { requestNewtabDeferredHosts } from './NewtabApp.js'
+import {
+  NEWTAB_FOCUS_MODULE_TAB_EVENT,
+  type NewTabBookmarkItem,
+  type NewTabRecordOpenPayload
+} from './components/widgets/types.js'
+import {
+  applyNewtabPrivacyModeFromStartup,
+  getNewtabPrivacyMode,
+  hydrateNewtabPrivacyMode,
+  subscribeNewtabPrivacyMode,
+  subscribeNewtabPrivacySaveError,
+  toggleNewtabPrivacyMode
+} from './newtab-privacy-store.js'
+import {
+  closeNewtabShortcutsModal,
+  isNewtabShortcutsOpen,
+  openNewtabShortcutsModal
+} from './newtab-shortcuts-store.js'
+import {
+  closeWallpaperGalleryModal,
+  getWallpaperGalleryModalView,
+  openWallpaperGalleryModal
+} from './wallpaper-gallery-store.js'
+import { hasBlockingNewtabOverlay } from './newtab-overlay-guard.js'
+import { createNewtabOpenTabsLensController } from './open-tabs-search.js'
 import {
   createFolderDragSectionRectSnapshot,
   getFolderFlipDeltasFromSnapshots,
@@ -195,7 +303,6 @@ import {
 import {
   getActiveNewTabWorkspace,
   normalizeNewTabWorkspaceSettings,
-  updateNewTabWorkspace,
   type NewTabWorkspaceSettings
 } from '../shared/newtab-workspace-settings.js'
 import { mark as perfMark, measure as perfMeasure, measureNow } from '../shared/perf.js'
@@ -203,7 +310,6 @@ import { runIdle } from '../shared/idle.js'
 import { writeClipboardText } from '../shared/clipboard.js'
 import { readCustomIconFile } from './custom-icon-picker.js'
 import { loadCustomIcons, resolveCustomIcons, setBookmarkCustomIcon } from '../shared/repositories/custom-icon-repository.js'
-import type { SpeedDialCardViewModel } from './components/NewtabSpeedDialPanel.js'
 import {
   dispatchNewtabBookmarkContentView,
   getNewtabBookmarkContentNodes,
@@ -217,7 +323,15 @@ import {
   type BookmarkContentStyleState,
   type SourceNavigationState
 } from './newtab-bookmark-content-store.js'
-import { clearNewtabBookmarkPrebootSnapshot } from './newtab-bookmark-preboot.js'
+import {
+  clearNewtabBookmarkPrebootSnapshot,
+  hideNewtabBookmarkPreboot
+} from './newtab-bookmark-preboot.js'
+import {
+  clearNewtabLocalMirrorCaches,
+  isNewtabPrebootStaleForRestore
+} from '../shared/backup-restore-sync.js'
+import { NEWTAB_BOOKMARK_PREBOOT_LOCAL_KEY } from '../shared/newtab-privacy-mirror.js'
 import { computeCardAnchoredOrigin } from '../shared/anchor-origin.js'
 import {
   createDefaultSearchWidgetInteractionState,
@@ -265,26 +379,27 @@ import {
   registerNewtabSettingsDrawerActions,
   subscribeNewtabSettingsDrawerNodes
 } from './newtab-settings-drawer-store.js'
+import { isSettingsDrawerModalViewport } from './settings-drawer-mode.js'
 import {
+  dispatchNewtabWidgetsDockProps,
   getNewtabContentLayoutNodes,
   getNewtabContentView,
+  getNewtabWidgetsDockProps,
   dispatchNewtabContentView,
   patchNewtabContentView,
   registerNewtabContentShellActions,
-  subscribeNewtabContentLayoutNodes
+  subscribeNewtabContentLayoutNodes,
+  subscribeNewtabContentLayoutResize,
+  type NewtabContentHostProps
 } from './newtab-content-store.js'
 import { registerNewtabKeyboardActions } from './newtab-keyboard-store.js'
 import { registerNewtabLifecycleActions } from './newtab-lifecycle-store.js'
 import { registerNewtabWindowActions } from './newtab-window-store.js'
 import {
-  dispatchNewtabSpeedDialView,
-  getNewtabSpeedDialNodes,
-  getNewtabSpeedDialView,
-  patchNewtabSpeedDialView
-} from './newtab-speed-dial-store.js'
-import {
   dispatchNewtabDeleteToastView,
-  registerNewtabDeleteToastActions
+  dispatchNewtabNoticeToastView,
+  registerNewtabDeleteToastActions,
+  type NewtabNoticeToastView
 } from './newtab-delete-toast-store.js'
 import {
   dispatchNewtabBookmarkAddMenuClosing,
@@ -292,14 +407,51 @@ import {
   dispatchNewtabBookmarkEditMenuClosing,
   dispatchNewtabBookmarkEditMenuView,
   dispatchNewtabBookmarkFolderMenuClosing,
-  dispatchNewtabBookmarkFolderMenuView
+  dispatchNewtabBookmarkFolderMenuView,
+  dispatchNewtabBookmarkPeekTarget,
+  dispatchNewtabBookmarkQrTarget,
+  dispatchNewtabBookmarkQuicklinkTarget,
+  dispatchNewtabBookmarkQuickTagTarget,
+  dispatchNewtabBookmarkReminderTarget,
+  dispatchNewtabBookmarkSnapshotTarget,
+  getNewtabBookmarkMenusView,
+  isNewtabBookmarkPeekOpen,
+  isNewtabBookmarkQrOpen,
+  isNewtabBookmarkQuicklinkOpen,
+  isNewtabBookmarkQuickTagOpen,
+  isNewtabBookmarkReminderOpen,
+  isNewtabBookmarkSnapshotOpen
 } from './newtab-bookmark-menu-store.js'
+import {
+  isParameterizedBookmarkUrl,
+  parseParameterizedBookmarkUrl,
+  resolveFastPathQuicklinkMatch,
+  type ParameterizedBookmarkTemplate
+} from '../shared/parameterized-bookmark.js'
+import { isShareableQrUrl } from '../shared/qr-url.js'
+import {
+  hydrateBookmarkPeekEnabled,
+  isBookmarkPeekEffectivelyEnabled
+} from '../ui/components/bookmark-peek-enabled-store.js'
+import { enqueueReadLaterItem } from '../shared/read-later.js'
 import {
   registerNewtabBookmarkEventActions,
   type BookmarkChangeInfo,
   type BookmarkMoveInfo,
   type BookmarkRemoveInfo
 } from './newtab-bookmark-events-store.js'
+import {
+  collectExpandedQuickSlotBookmarks,
+  filterExpandedSectionsBySource,
+  reconcileActiveSourceFolderId,
+  resolveNextSourceFilterFolderId
+} from './source-filter-rail.js'
+import {
+  buildFolderPreviewIcons,
+  findBookmarkFolderDropTarget,
+  setActiveFolderDropOverElement,
+  type BookmarkFolderDropTarget
+} from './bookmark-folder-drop.js'
 import {
   registerNewtabIconSettingsActions,
   type NewtabIconSettingsFieldKey
@@ -341,14 +493,12 @@ import {
   createOptimizedBackgroundImageBlob,
   waitForBackgroundVideoSourceReady
 } from './background-media-capabilities.js'
-import { dispatchNewtabDragUiView } from './newtab-drag-ui-store.js'
+import { dispatchNewtabDragUiView, getNewtabDragUiView } from './newtab-drag-ui-store.js'
 import {
   dispatchBookmarkDragGhostView,
   dispatchFolderDragGhostView,
-  dispatchSpeedDialDragGhostView,
   patchBookmarkDragGhostView,
   patchFolderDragGhostView,
-  patchSpeedDialDragGhostView,
 } from './newtab-drag-layer-store.js'
 const FAVICON_SIZE = 64
 const BOOKMARK_DRAG_LONG_PRESS_MS = 320
@@ -410,6 +560,10 @@ interface NewTabCommandSuggestion {
   title: string
   subtitle: string
   keywords: string[]
+  mark?: string
+  swatchColor?: string
+  keepInputOpen?: boolean
+  privacySensitive?: boolean
   run: () => void | Promise<void>
 }
 
@@ -423,11 +577,24 @@ type NewTabCommandSearchSuggestion = {
   score: number
   order: number
   command: NewTabCommandSuggestion
+  instantItem?: NewtabInstantSearchItem
+}
+
+interface NewTabSyntaxAutocompleteSuggestion {
+  suggestionType: 'syntax-autocomplete'
+  id: string
+  title: string
+  url: string
+  folderTitle: string
+  folderPath: string
+  activeToken: ActiveSearchSyntaxToken
+  item: SearchAutocompleteItem
 }
 
 type NewTabSearchSuggestion =
   | (SearchBookmarkSuggestion & { suggestionType?: 'bookmark' })
   | NewTabCommandSearchSuggestion
+  | NewTabSyntaxAutocompleteSuggestion
 
 const SEARCH_SUGGESTION_LIMIT = 6
 const SEARCH_SUGGESTION_CACHE_LIMIT = 24
@@ -663,21 +830,8 @@ const state = {
   dragOriginalOrderIds: [] as string[],
   dragPendingInsertIndex: -1,
   dragSuppressClick: false,
-  speedDialDraggingBookmarkId: '',
-  speedDialDragPointerId: 0,
-  speedDialDragLongPressTimer: 0,
-  speedDialDragClientX: 0,
-  speedDialDragClientY: 0,
-  speedDialDragStartX: 0,
-  speedDialDragStartY: 0,
-  speedDialDragPointerType: '',
-  speedDialDragOffsetX: 0,
-  speedDialDragOffsetY: 0,
-  speedDialDragOriginalOrderIds: [] as string[],
-  speedDialDragPendingInsertIndex: -1,
-  speedDialDragSuppressClick: false,
-  reorderingSpeedDial: false,
-  speedDialReorderError: '',
+  speedDialOpeningTabGroup: false,
+  savingWindowTabs: false,
   draggingFolderId: '',
   folderDragPointerId: 0,
   folderDragLongPressTimer: 0,
@@ -703,7 +857,9 @@ const state = {
   generalSettings: { ...DEFAULT_GENERAL_SETTINGS },
   folderSettings: { ...DEFAULT_FOLDER_SETTINGS } as NewTabFolderSettings,
   moduleSettings: { ...DEFAULT_NEW_TAB_MODULE_SETTINGS } as NewTabModuleSettings,
+  initialSubTabHints: {} as NewTabMigratedSubTabHints,
   workspaceSettings: normalizeNewTabWorkspaceSettings(null) as NewTabWorkspaceSettings,
+  customSearchBangs: [] as NewtabSearchBang[],
   utilitySettingsHydrated: false,
   folderCandidateCache: {
     cacheKey: '',
@@ -743,10 +899,10 @@ let activeBackgroundObjectUrl = ''
 let lastAppliedBackgroundMediaSignature = ''
 let bookmarkDragGhostFrame = 0
 let bookmarkDropCommitFrame = 0
-let speedDialDragGhostFrame = 0
 let folderDragGhostFrame = 0
 let bookmarkDragGeneration = 0
-let speedDialDragGeneration = 0
+let activeBookmarkFolderDropTarget: BookmarkFolderDropTarget | null = null
+let navigationOptimisticBookmarkOrder: { bookmarks: chrome.bookmarks.BookmarkTreeNode[]; folderId: string } | null = null
 let folderDragGeneration = 0
 let folderDragSectionRectSnapshot: FolderDragSectionRectSnapshot | null = null
 let resizeLayoutFrame = 0
@@ -778,8 +934,6 @@ let backgroundMediaMutationVersion = 0
 let backgroundUiAppliedFromPreload = false
 let bookmarkDragSlotRects = new Map<string, DOMRect>()
 let bookmarkDragSlotOrderIds: string[] = []
-let speedDialDragSlotRects = new Map<string, DOMRect>()
-let speedDialDragSlotOrderIds: string[] = []
 let newTabDomContentLoadedRecorded = false
 let newTabSkeletonRenderRecorded = false
 let newTabFirstRenderRecorded = false
@@ -795,11 +949,18 @@ let searchIndexReadyPromise: Promise<void> = createSearchIndexReadyPromise()
 let lastRenderedContentKey = ''
 let unregisterNewtabContentShellActions: () => void = () => {}
 let unregisterNewtabContentLayoutNodes: () => void = () => {}
+let unregisterNewtabContentLayoutResize: () => void = () => {}
 let unregisterNewtabKeyboardActions: () => void = () => {}
 let unregisterNewtabLifecycleActions: () => void = () => {}
 let unregisterNewtabSettingsDrawerNodes: () => void = () => {}
 let unregisterNewtabWindowActions: () => void = () => {}
 let unregisterNewtabBookmarkEventActions: () => void = () => {}
+let unregisterNewtabModuleOrderMoveAction: () => void = () => {}
+let unregisterNewtabModuleZoneChangeAction: () => void = () => {}
+let unregisterNewtabModuleSizeChangeAction: () => void = () => {}
+let unregisterNewtabWidgetDragHost: () => void = () => {}
+let wallpaperGalleryReturnFocusElement: HTMLElement | null = null
+let shortcutsModalReturnFocusElement: HTMLElement | null = null
 
 function refreshBookmarkCatalog(
   rootNode: chrome.bookmarks.BookmarkTreeNode | null = state.rootNode,
@@ -844,6 +1005,61 @@ let addBookmarkMenuSession = 0
 let folderMenuSession = 0
 let folderMenuReturnFocus: HTMLElement | null = null
 let undoToastAutoDismissTimer = 0
+let noticeToastAutoDismissTimer = 0
+let activeNoticeToast: NewtabNoticeToastView | null = null
+type SearchInstantModule = typeof import('./search-instant.js')
+let cachedSearchInstantModule: SearchInstantModule | null = null
+let searchInstantModulePromise: Promise<SearchInstantModule> | null = null
+
+function loadSearchInstantModule(): Promise<SearchInstantModule> {
+  if (cachedSearchInstantModule) {
+    return Promise.resolve(cachedSearchInstantModule)
+  }
+  if (!searchInstantModulePromise) {
+    searchInstantModulePromise = import('./search-instant.js')
+      .then((module) => {
+        cachedSearchInstantModule = module
+        return module
+      })
+      .catch((error) => {
+        searchInstantModulePromise = null
+        throw error
+      })
+  }
+  return searchInstantModulePromise
+}
+
+function getActiveCustomSearchBangs(): NewtabSearchBang[] {
+  return getNewtabPrivacyMode() ? [] : state.customSearchBangs
+}
+
+function resolveLoadedInstantSearch(query: string): NewtabInstantSearchItem[] {
+  if (!cachedSearchInstantModule) {
+    return []
+  }
+  return cachedSearchInstantModule.resolveNewtabInstantSearch(query, getActiveCustomSearchBangs())
+}
+
+function captureActiveFocusElement(): HTMLElement | null {
+  if (typeof document === 'undefined') {
+    return null
+  }
+  const activeElement = document.activeElement
+  return activeElement instanceof HTMLElement && activeElement !== document.body
+    ? activeElement
+    : null
+}
+
+function restoreFocusElement(element: HTMLElement | null | undefined): void {
+  if (!element) {
+    return
+  }
+  window.requestAnimationFrame(() => {
+    if (element.isConnected) {
+      element.focus({ preventScroll: true })
+    }
+  })
+}
 let newTabStorageEventsBound = false
 let newTabNaturalSearchSettingsGeneration = 0
 let newTabNaturalSearchToggleVersion = 0
@@ -853,9 +1069,46 @@ let newTabRefreshStorageChanges: Record<string, unknown> | null = null
 const newTabHydrationStorageKeys = new Set<string>([
   ...NEWTAB_SYNCED_SETTING_KEYS,
   STORAGE_KEYS.newTabWorkspaceSettings,
+  NEWTAB_PRIVACY_MODE_STORAGE_KEY,
   STORAGE_KEYS.onboardingState
 ])
 let refreshNewTabSearchSuggestionsAfterAiSettingsChange: (() => void) | null = null
+let refreshNewTabSearchSuggestionsAfterCustomBangsChange: (() => void) | null = null
+let refreshNewTabSearchSuggestionsAfterOpenTabsChange: (() => void) | null = null
+let refreshNewTabSearchSuggestionsAfterStatusSetsChange: (() => void) | null = null
+let refreshNewTabSearchSuggestionsAfterActivityChange: (() => void) | null = null
+let triggerNewtabOpenTabsLens: (() => void) | null = null
+let newTabOpenTabsMap = new Map<string, PopupOpenTabInfo>()
+let newTabOpenTabsVersion = 0
+let newTabActivityVersion = 0
+let activeExpandedSourceFolderId: string | null = null
+function bumpNewTabActivityVersion(): void {
+  newTabActivityVersion += 1
+  searchSuggestionCache.clear()
+  naturalSearchSuggestionCache.clear()
+  refreshNewTabSearchSuggestionsAfterActivityChange?.()
+}
+const newTabOpenTabsTracker = createOpenTabsTracker({
+  onOpenTabsChange(openTabs) {
+    newTabOpenTabsMap = openTabs
+    newTabOpenTabsVersion += 1
+    searchSuggestionCache.clear()
+    naturalSearchSuggestionCache.clear()
+    refreshNewTabSearchSuggestionsAfterOpenTabsChange?.()
+  },
+  onPermissionChange(granted) {
+    if (!granted) {
+      newTabOpenTabsMap = new Map()
+    }
+    newTabOpenTabsVersion += 1
+    searchSuggestionCache.clear()
+    naturalSearchSuggestionCache.clear()
+    refreshNewTabSearchSuggestionsAfterOpenTabsChange?.()
+  }
+})
+let refreshNewTabSearchSuggestionsAfterPrivacyChange: (() => void) | null = null
+let privacyModeSubscriptionUnsubscribe: (() => void) | null = null
+let privacySaveErrorUnsubscribe: (() => void) | null = null
 
 export function startNewTabController(): void {
   if (newTabControllerStarted) {
@@ -868,6 +1121,34 @@ export function startNewTabController(): void {
   recordNewTabDomContentLoaded()
   bindEvents()
   bindNewTabStorageEvents()
+  void hydrateNewtabPrivacyMode()
+  void hydrateBookmarkPeekEnabled()
+  void newTabOpenTabsTracker.start()
+  privacyModeSubscriptionUnsubscribe = subscribeNewtabPrivacyMode((enabled) => {
+    if (!newTabControllerStarted) {
+      return
+    }
+    cancelWidgetDrag()
+    cancelBookmarkDrag({ keepSuppressClick: true })
+    if (enabled) {
+      closeBookmarkMenu({ animate: false })
+      closeAddBookmarkMenu({ animate: false })
+      closeFolderMenu({ animate: false })
+      dispatchNewtabBookmarkPeekTarget(null)
+      dispatchNewtabBookmarkQrTarget(null)
+      dispatchNewtabBookmarkQuicklinkTarget(null)
+      dispatchNewtabBookmarkQuickTagTarget(null)
+      dispatchNewtabBookmarkReminderTarget(null)
+      dispatchNewtabBookmarkSnapshotTarget(null)
+    }
+    refreshNewTabSearchSuggestionsAfterPrivacyChange?.()
+  })
+  privacySaveErrorUnsubscribe = subscribeNewtabPrivacySaveError((errorMessage) => {
+    if (!newTabControllerStarted) {
+      return
+    }
+    publishNewTabNotice('演示隐私护盾', `${errorMessage}，已恢复原状态。`, 'error')
+  })
   activeFaviconResolutionUnsubscribe = subscribeActiveFaviconResolution((origin, src) => {
     if (!newTabControllerStarted) return
     applyResolvedActiveFavicon(origin, src)
@@ -896,7 +1177,30 @@ function handleNewTabStorageChanged(
       if (newTabHydrationStorageKeys.has(key)) newTabRefreshStorageChanges[key] = change.newValue
     }
   }
+  if (areaName === 'local' && Object.prototype.hasOwnProperty.call(changes, STORAGE_KEYS.backupRestoredAt)) {
+    clearNewtabLocalMirrorCaches()
+    hideNewtabBookmarkPreboot({ clearSnapshot: true })
+    if (newTabControllerStarted) {
+      void refreshNewTab({ showLoading: false })
+    }
+  }
+  if (areaName === 'local' && Object.prototype.hasOwnProperty.call(changes, STORAGE_KEYS.newTabModuleSettings)) {
+    seedMigratedSubTabHints(
+      deriveInitialSubTabHintsFromRawModuleSettings(changes[STORAGE_KEYS.newTabModuleSettings].newValue)
+    )
+  }
   settingsPersistence.handleStorageChanges(changes, areaName)
+  if (areaName === 'local' && [
+    STORAGE_KEYS.contentSnapshotIndex,
+    STORAGE_KEYS.detectionHistory,
+    STORAGE_KEYS.pendingAvailabilityResults,
+    BOOKMARK_REMINDERS_STORAGE_KEY
+  ].some(key => changes[key])) {
+    invalidateNewTabSearchStatusSets()
+    searchSuggestionCache.clear()
+    naturalSearchSuggestionCache.clear()
+    refreshNewTabSearchSuggestionsAfterStatusSetsChange?.()
+  }
   if (areaName === 'local' && [STORAGE_KEYS.bookmarkTagIndex, STORAGE_KEYS.newTabActivity,
     STORAGE_KEYS.contentSnapshotSettings, STORAGE_KEYS.contentSnapshotIndex].some(key => changes[key])) {
     newTabSearchHydrationVersion += 1
@@ -916,7 +1220,23 @@ function handleNewTabStorageChanged(
   }
   if (areaName === 'local' && changes[STORAGE_KEYS.newTabWorkspaceSettings]) {
     state.workspaceSettings = normalizeNewTabWorkspaceSettings(changes[STORAGE_KEYS.newTabWorkspaceSettings].newValue)
-    if (!state.speedDialDraggingBookmarkId && !state.reorderingSpeedDial) refreshSpeedDialPanel()
+    syncRenderedWidgetsDockProps()
+  }
+  if (areaName === 'local' && changes[CUSTOM_BANGS_STORAGE_KEY]) {
+    state.customSearchBangs = toNewtabSearchBangs(
+      normalizeCustomSearchBangRecords(changes[CUSTOM_BANGS_STORAGE_KEY].newValue)
+    )
+    refreshNewTabSearchSuggestionsAfterCustomBangsChange?.()
+  }
+  if (areaName === 'local' && changes[BOOKMARK_ROUTING_RULES_STORAGE_KEY]) {
+    newtabMoveRoutingRules = normalizeBookmarkRoutingRules(changes[BOOKMARK_ROUTING_RULES_STORAGE_KEY].newValue)
+    if (state.activeMenuBookmarkId) renderBookmarkMenu({ focusFirst: false })
+    if (state.activeMenuFolderId) renderFolderMenu({ focusFirst: false })
+  }
+  if (areaName === 'local' && changes[STORAGE_KEYS.recentTargetFolderIds]) {
+    newtabRecentTargetFolderIds = normalizeRecentTargetFolderIds(changes[STORAGE_KEYS.recentTargetFolderIds].newValue)
+    if (state.activeMenuBookmarkId) renderBookmarkMenu({ focusFirst: false })
+    if (state.activeMenuFolderId) renderFolderMenu({ focusFirst: false })
   }
   if (areaName !== 'local' || !changes[STORAGE_KEYS.aiProviderSettings]) {
     return
@@ -991,9 +1311,19 @@ function applySyncedNewtabSetting(key: string, value: Record<string, unknown>): 
       break
     }
     case STORAGE_KEYS.newTabModuleSettings:
-      state.moduleSettings = normalizeNewTabModuleSettings(value)
+      {
+        const wasFocusEnabled = state.moduleSettings.focus
+        state.moduleSettings = normalizeNewTabModuleSettings(value)
+        if (wasFocusEnabled && !state.moduleSettings.focus) {
+          requestMuteNewtabFocusAudio()
+        }
+      }
+      invalidateNewTabLayoutStartupCaches()
       syncModuleSettingsControls()
+      syncRenderedWidgetsDockProps()
       scheduleRender()
+      scheduleAdaptiveNewTabLayoutUpdate()
+      break
   }
 }
 
@@ -1099,6 +1429,8 @@ function bindEvents(): void {
     }
   })
   registerNewtabDeleteToastActions({
+    onDismissDelete: dismissNewTabDeleteToast,
+    onDismissNotice: dismissNewTabNoticeToast,
     onOpenRecycle: openRecycleBin,
     onUndo: () => {
       void undoLastDeletedBookmark()
@@ -1106,6 +1438,35 @@ function bindEvents(): void {
   })
   registerNewtabModuleSettingsActions({
     onToggle: handleModuleSettingToggle
+  })
+  unregisterNewtabModuleOrderMoveAction()
+  unregisterNewtabModuleOrderMoveAction = registerNewtabModuleOrderMoveAction(handleModuleOrderMove)
+  unregisterNewtabModuleZoneChangeAction()
+  unregisterNewtabModuleZoneChangeAction = registerNewtabModuleZoneChangeAction(handleModuleZoneChange)
+  unregisterNewtabModuleSizeChangeAction()
+  unregisterNewtabModuleSizeChangeAction = registerNewtabModuleSizeChangeAction(handleModuleSizeChange)
+  unregisterNewtabWidgetDragHost()
+  unregisterNewtabWidgetDragHost = configureNewtabWidgetDragHost({
+    commitMove: handleWidgetDragCommitMove,
+    reorderInZone: handleModuleOrderMove,
+    moveAcrossZone: handleModuleZoneMoveAcross,
+    isInteractionBlocked: () =>
+      Boolean(
+        (isSettingsDrawerOpen() && isSettingsDrawerModalViewport()) ||
+        hasBlockingNewtabOverlay({ ignoreNonModalSettingsDrawer: true }) ||
+        state.activeMenuBookmarkId ||
+        state.addMenuOpen ||
+        state.activeMenuFolderId ||
+        state.draggingBookmarkId ||
+        state.draggingFolderId
+      ),
+    requestDeferredHosts: requestNewtabDeferredHosts,
+    getZoneModuleKeys: (zone) => {
+      const privacyMode = getNewtabPrivacyMode()
+      return getVisibleNewTabDockKeysByZone(state.moduleSettings)[zone].filter(
+        (key) => !privacyMode || !isPrivacySensitiveNewTabModule(key)
+      )
+    }
   })
   registerNewtabFolderSourceActions({
     onCandidateFocus: handleFolderCandidateFocus,
@@ -1142,6 +1503,12 @@ function bindEvents(): void {
     onFieldChange: handleBackgroundSettingFieldChange,
     onUrlCommit: () => {
       void handleBackgroundUrlCommit()
+    },
+    onApplyGalleryWallpaper: (url, title) => {
+      applyGalleryWallpaperUrl(url, title)
+    },
+    onRevertGalleryWallpaper: (snapshot) => {
+      revertGalleryWallpaperSnapshot(snapshot)
     }
   })
   unregisterNewtabContentShellActions()
@@ -1151,6 +1518,8 @@ function bindEvents(): void {
   })
   unregisterNewtabContentLayoutNodes()
   unregisterNewtabContentLayoutNodes = subscribeNewtabContentLayoutNodes(handleNewtabContentLayoutNodesChange)
+  unregisterNewtabContentLayoutResize()
+  unregisterNewtabContentLayoutResize = subscribeNewtabContentLayoutResize(scheduleAdaptiveNewTabLayoutUpdate)
   unregisterNewtabKeyboardActions()
   unregisterNewtabKeyboardActions = registerNewtabKeyboardActions({
     onDocumentKeyDown: handleDocumentKeydown
@@ -1158,7 +1527,11 @@ function bindEvents(): void {
   unregisterNewtabLifecycleActions()
   unregisterNewtabLifecycleActions = registerNewtabLifecycleActions({
     onPageHide: cleanupNewTabController,
-    onVisibilityChange: () => {}
+    onVisibilityChange: () => {
+      if (document.hidden) {
+        cancelBookmarkDrag({ keepSuppressClick: true })
+      }
+    }
   })
   unregisterNewtabWindowActions()
   unregisterNewtabWindowActions = registerNewtabWindowActions({
@@ -1191,10 +1564,10 @@ function handleNewtabShellContextMenu(event: ReactMouseEvent<HTMLDivElement>): v
   if (
     state.draggingBookmarkId ||
     state.dragSuppressClick ||
-    state.speedDialDraggingBookmarkId ||
-    state.speedDialDragSuppressClick ||
     state.draggingFolderId ||
-    state.folderDragSuppressClick
+    state.folderDragSuppressClick ||
+    isWidgetDragActive() ||
+    shouldSuppressWidgetDragClick()
   ) {
     event.preventDefault()
     return
@@ -1259,9 +1632,9 @@ function handleNewtabWindowResize(): void {
   closeBookmarkMenu()
   closeAddBookmarkMenu()
   closeFolderMenu()
-  cancelSpeedDialDrag()
   cancelBookmarkDrag()
   cancelFolderDrag()
+  cancelWidgetDrag()
   if (!resizeLayoutFrame) {
     resizeLayoutFrame = window.requestAnimationFrame(() => {
       resizeLayoutFrame = 0
@@ -1276,7 +1649,6 @@ let dragWindowListenersBound = false
 
 function hasActiveNewtabDragPointer(): boolean {
   return Boolean(
-    state.speedDialDraggingBookmarkId ||
     state.draggingBookmarkId ||
     state.draggingFolderId
   )
@@ -1298,15 +1670,14 @@ function syncDragWindowListeners(): void {
 }
 
 function handleNewtabWindowPointerUp(event: PointerEvent): void {
-  void finishSpeedDialDrag(event)
   void finishBookmarkDrag(event)
   void finishFolderDrag(event)
 }
 
 function handleNewtabWindowPointerCancel(): void {
-  cancelSpeedDialDrag({ keepSuppressClick: true })
   cancelBookmarkDrag({ keepSuppressClick: true })
   cancelFolderDrag({ keepSuppressClick: true })
+  cancelWidgetDrag()
 }
 
 function handleBookmarkContextMenu(
@@ -1318,8 +1689,6 @@ function handleBookmarkContextMenu(
   if (
     state.draggingBookmarkId ||
     state.dragSuppressClick ||
-    state.speedDialDraggingBookmarkId ||
-    state.speedDialDragSuppressClick ||
     state.draggingFolderId ||
     state.folderDragSuppressClick
   ) {
@@ -1336,7 +1705,126 @@ function handleBookmarkContextMenu(
 }
 
 function handleDocumentKeydown(event: KeyboardEvent): void {
+  const composing = event.isComposing || event.keyCode === 229
+  const isAltZ =
+    !composing &&
+    !event.repeat &&
+    event.altKey &&
+    !event.ctrlKey &&
+    !event.metaKey &&
+    !event.shiftKey &&
+    event.code === 'KeyZ'
+  const isAltP =
+    !composing &&
+    !event.repeat &&
+    event.altKey &&
+    !event.ctrlKey &&
+    !event.metaKey &&
+    !event.shiftKey &&
+    event.code === 'KeyP'
+
+  if (getNewtabZenMode()) {
+    if (event.key === 'Escape' || isAltZ) {
+      event.preventDefault()
+      setNewtabZenMode(false)
+    }
+    return
+  }
+
   if (event.key === 'Escape') {
+    if (cancelWidgetDrag()) {
+      event.preventDefault()
+      return
+    }
+    if (state.draggingBookmarkId || state.dragLongPressTimer) {
+      cancelBookmarkDrag({ keepSuppressClick: true })
+      event.preventDefault()
+      return
+    }
+    if (isNewtabBookmarkSnapshotOpen()) {
+      if (document.getElementById('bookmark-snapshot-dialog')) {
+        return
+      }
+      event.preventDefault()
+      const returnFocusElement = getNewtabBookmarkMenusView().snapshotTarget?.returnFocusElement
+      dispatchNewtabBookmarkSnapshotTarget(null)
+      restoreFocusElement(returnFocusElement)
+      return
+    }
+    if (isNewtabBookmarkPeekOpen()) {
+      if (document.getElementById('bookmark-peek-notes-input')) {
+        return
+      }
+      event.preventDefault()
+      const peek = getNewtabBookmarkMenusView().peekTarget
+      dispatchNewtabBookmarkPeekTarget(null)
+      if (peek?.trigger === 'keyboard') {
+        restoreFocusElement(peek.returnFocusElement || peek.anchorElement)
+      }
+      return
+    }
+    if (isNewtabBookmarkQuicklinkOpen()) {
+      if (document.getElementById('newtab-quicklink-popover')) {
+        return
+      }
+      event.preventDefault()
+      const returnFocusElement = getNewtabBookmarkMenusView().quicklinkTarget?.returnFocusElement
+      dispatchNewtabBookmarkQuicklinkTarget(null)
+      restoreFocusElement(returnFocusElement)
+      return
+    }
+    if (isNewtabBookmarkQuickTagOpen()) {
+      event.preventDefault()
+      const returnFocusElement = getNewtabBookmarkMenusView().quickTagTarget?.returnFocusElement
+      dispatchNewtabBookmarkQuickTagTarget(null)
+      restoreFocusElement(returnFocusElement)
+      return
+    }
+    if (isNewtabBookmarkReminderOpen()) {
+      if (document.getElementById('bookmark-reminder-dialog')) {
+        return
+      }
+      event.preventDefault()
+      const returnFocusElement = getNewtabBookmarkMenusView().reminderTarget?.returnFocusElement
+      dispatchNewtabBookmarkReminderTarget(null)
+      restoreFocusElement(returnFocusElement)
+      return
+    }
+    if (isNewtabBookmarkQrOpen()) {
+      if (document.getElementById('bookmark-qr-dialog')) {
+        return
+      }
+      event.preventDefault()
+      const returnFocusElement = getNewtabBookmarkMenusView().qrTarget?.returnFocusElement
+      dispatchNewtabBookmarkQrTarget(null)
+      restoreFocusElement(returnFocusElement)
+      return
+    }
+    if (getWallpaperGalleryModalView().open) {
+      if (document.getElementById('wallpaper-gallery-dialog')) {
+        return
+      }
+      event.preventDefault()
+      const fallbackTrigger = getNewtabSettingsDrawerNodes().trigger
+      const returnFocusElement = wallpaperGalleryReturnFocusElement?.isConnected
+        ? wallpaperGalleryReturnFocusElement
+        : fallbackTrigger
+      wallpaperGalleryReturnFocusElement = null
+      closeWallpaperGalleryModal()
+      restoreFocusElement(returnFocusElement)
+      return
+    }
+    if (isNewtabShortcutsOpen()) {
+      if (document.getElementById('newtab-shortcuts-dialog')) {
+        return
+      }
+      event.preventDefault()
+      const returnFocusElement = shortcutsModalReturnFocusElement
+      shortcutsModalReturnFocusElement = null
+      closeNewtabShortcutsModal()
+      restoreFocusElement(returnFocusElement)
+      return
+    }
     if (isSettingsDrawerOpen()) {
       event.preventDefault()
       closeSettingsDrawer()
@@ -1345,6 +1833,158 @@ function handleDocumentKeydown(event: KeyboardEvent): void {
     closeAddBookmarkMenu()
     closeFolderMenu()
     cancelFolderDrag()
+    return
+  }
+
+  const hasBlockingOverlay = hasBlockingNewtabOverlay()
+
+  if (isAltZ) {
+    if (!hasBlockingOverlay && !isEditableEventTarget(event.target)) {
+      event.preventDefault()
+      dispatchNewtabBookmarkPeekTarget(null)
+      dispatchNewtabBookmarkQuicklinkTarget(null)
+      dispatchNewtabBookmarkQuickTagTarget(null)
+      dispatchNewtabBookmarkSnapshotTarget(null)
+      cancelWidgetDrag()
+      cancelBookmarkDrag({ keepSuppressClick: true })
+      setNewtabZenMode(true)
+    }
+    return
+  }
+
+  if (isAltP) {
+    if (!hasBlockingOverlay && !isEditableEventTarget(event.target)) {
+      event.preventDefault()
+      void toggleNewtabPrivacyMode()
+    }
+    return
+  }
+
+  const isAltO =
+    !composing &&
+    !event.repeat &&
+    !event.ctrlKey &&
+    !event.metaKey &&
+    !event.shiftKey &&
+    event.altKey &&
+    event.code === 'KeyO'
+
+  if (isAltO) {
+    const searchInput = getNewtabSearchWidgetNodes().input
+    const allowedTarget = !isEditableEventTarget(event.target) || event.target === searchInput
+    if (!hasBlockingOverlay && !getNewtabPrivacyMode() && !getNewtabZenMode() && allowedTarget) {
+      event.preventDefault()
+      triggerNewtabOpenTabsLens?.()
+    }
+    return
+  }
+
+  const isAltI =
+    !composing &&
+    !event.repeat &&
+    !event.ctrlKey &&
+    !event.metaKey &&
+    !event.shiftKey &&
+    event.altKey &&
+    event.code === 'KeyI'
+
+  if (isAltI) {
+    if (
+      !hasBlockingOverlay &&
+      !getNewtabPrivacyMode() &&
+      !getNewtabZenMode() &&
+      !isEditableEventTarget(event.target) &&
+      (isBookmarkPeekEffectivelyEnabled() || isNewtabBookmarkPeekOpen())
+    ) {
+      event.preventDefault()
+      if (isNewtabBookmarkPeekOpen()) {
+        const peek = getNewtabBookmarkMenusView().peekTarget
+        dispatchNewtabBookmarkPeekTarget(null)
+        if (peek?.trigger === 'keyboard') {
+          restoreFocusElement(peek.returnFocusElement || peek.anchorElement)
+        }
+        return
+      }
+      const activeTile =
+        (document.activeElement instanceof Element
+          ? document.activeElement.closest<HTMLElement>('a.bookmark-tile[data-bookmark-id]')
+          : null) ||
+        document.querySelector<HTMLElement>('a.bookmark-tile[data-bookmark-id]:hover')
+      if (!activeTile) return
+      const bookmarkId = activeTile.getAttribute('data-bookmark-id') || ''
+      const bookmark = state.allBookmarkMap.get(bookmarkId) || getBookmarkById(bookmarkId)
+      if (!bookmark?.url) return
+      const folderId = activeTile.getAttribute('data-folder-id') || String(bookmark.parentId || '')
+      const folderPath = state.folderNodeMap.get(folderId)?.title || ''
+      requestNewtabDeferredHosts()
+      dispatchNewtabBookmarkPeekTarget({
+        bookmarkId,
+        title: String(bookmark.title || '').trim() || bookmark.url,
+        url: String(bookmark.url),
+        folderPath,
+        anchorElement: activeTile,
+        returnFocusElement: activeTile,
+        trigger: 'keyboard'
+      })
+    }
+    return
+  }
+
+  const isShortcutsToggleKey =
+    !composing &&
+    !event.repeat &&
+    !event.ctrlKey &&
+    !event.metaKey &&
+    !event.altKey &&
+    event.key === '?'
+
+  if (isShortcutsToggleKey) {
+    const hasOtherDomModal =
+      typeof document !== 'undefined' &&
+      Array.from(document.querySelectorAll('[aria-modal="true"]')).some(
+        (element) => element.id !== 'newtab-shortcuts-dialog'
+      )
+    const hasOtherBlockingOverlay =
+      hasBlockingNewtabOverlay({
+        ignoreShortcuts: true,
+        includeDomModals: false
+      }) || hasOtherDomModal
+    if (!hasOtherBlockingOverlay && !isEditableEventTarget(event.target)) {
+      event.preventDefault()
+      if (!isNewtabShortcutsOpen()) {
+        shortcutsModalReturnFocusElement = captureActiveFocusElement()
+        openNewtabShortcutsModal()
+      } else {
+        const returnFocusElement = shortcutsModalReturnFocusElement
+        shortcutsModalReturnFocusElement = null
+        closeNewtabShortcutsModal()
+        restoreFocusElement(returnFocusElement)
+      }
+      return
+    }
+  }
+
+  if (
+    !composing &&
+    !event.repeat &&
+    event.altKey &&
+    !event.ctrlKey &&
+    !event.metaKey &&
+    !event.shiftKey &&
+    !hasBlockingOverlay &&
+    !getNewtabPrivacyMode() &&
+    !isEditableEventTarget(event.target)
+  ) {
+    if (/^Digit[1-9]$/.test(event.code)) {
+      const slotIndex = Number(event.code.slice(5)) - 1
+      if (launchNewtabQuickSlotBookmark(slotIndex)) {
+        event.preventDefault()
+        return
+      }
+    }
+  }
+
+  if (hasBlockingOverlay) {
     return
   }
 
@@ -1390,12 +2030,13 @@ function getDocumentSearchFocusIntent(event: KeyboardEvent): NewtabSearchFocusIn
   if (!canUseNewtabSearchFocus({
     draggingBookmark: Boolean(state.draggingBookmarkId),
     draggingFolder: Boolean(state.draggingFolderId),
-    draggingSpeedDial: Boolean(state.speedDialDraggingBookmarkId),
+    draggingSpeedDial: isWidgetDragActive(),
     editableTarget: isEditableEventTarget(event.target),
-    enabled: state.searchSettings.enabled,
+    enabled: state.searchSettings.enabled && !getNewtabZenMode() && !hasBlockingNewtabOverlay(),
     menuOpen: Boolean(
       state.activeMenuBookmarkId ||
-      state.addMenuOpen
+      state.addMenuOpen ||
+      state.activeMenuFolderId
     ),
     settingsOpen: isSettingsDrawerOpen()
   })) {
@@ -1453,7 +2094,7 @@ function shouldToggleSearchFocusFromPointerDown(
     !state.searchSettings.enabled ||
     state.draggingBookmarkId ||
     state.draggingFolderId ||
-    state.speedDialDraggingBookmarkId ||
+    isWidgetDragActive() ||
     isSettingsDrawerOpen()
   ) {
     return false
@@ -1470,7 +2111,9 @@ function shouldToggleSearchFocusFromPointerDown(
     '[role="combobox"]',
     '[role="menuitem"]',
     '[role="option"]',
-    '[data-newtab-bookmark-menu-surface]'
+    '[data-newtab-bookmark-menu-surface]',
+    '[data-widget-module]',
+    '[data-widget-zone]'
   ].join(','))
 }
 
@@ -1921,6 +2564,140 @@ function handleBackgroundSettingFieldChange(
   commitBackgroundSettings(previousSettings, nextSettings)
 }
 
+function applyGalleryWallpaperUrl(url: string, title = ''): boolean {
+  const normalizedUrl = normalizeBackgroundImageUrl(url)
+  if (!normalizedUrl) {
+    return false
+  }
+  const previousSettings = state.backgroundSettings
+  setBackgroundStatus(title ? `已应用：${title}` : '已应用精选壁纸', 'info')
+  const nextSettings = normalizeBackgroundSettings({
+    ...state.backgroundSettings,
+    type: 'urls',
+    url: normalizedUrl
+  })
+  commitBackgroundSettings(previousSettings, nextSettings)
+  return true
+}
+
+function revertGalleryWallpaperSnapshot(snapshot: { type: string; url: string }): void {
+  const previousSettings = state.backgroundSettings
+  setBackgroundStatus('已恢复原背景', 'info')
+  const nextSettings = normalizeBackgroundSettings({
+    ...state.backgroundSettings,
+    type: snapshot.type,
+    url: snapshot.url
+  })
+  commitBackgroundSettings(previousSettings, nextSettings)
+}
+
+async function openCuratedWallpaperGalleryFromCommand(): Promise<void> {
+  wallpaperGalleryReturnFocusElement = captureActiveFocusElement()
+  closeSettingsDrawer()
+  openWallpaperGalleryModal()
+}
+
+async function applyRandomCuratedWallpaperFromCommand(): Promise<void> {
+  try {
+    const {
+      FEATURED_WALLPAPERS,
+      fetchWallpaperGalleryCategory,
+      loadWallpaperDailySettings,
+      pickNextWallpaper
+    } = await import('./wallpaper-gallery.js')
+    const dailySettings = await loadWallpaperDailySettings()
+    const preferredCategory = dailySettings.enabled ? dailySettings.category : 'bing'
+    let fetchErrorMessage = ''
+    let candidates = await fetchWallpaperGalleryCategory(preferredCategory).catch((error) => {
+      fetchErrorMessage = error instanceof Error ? error.message.trim() : '网络请求失败'
+      return []
+    })
+    if (!candidates.length) {
+      candidates = [...FEATURED_WALLPAPERS]
+    }
+    const picked = pickNextWallpaper(candidates, state.backgroundSettings.url)
+    if (!picked) {
+      const detail = fetchErrorMessage
+        ? `在线图库获取失败（${fetchErrorMessage}），且暂无可用候选壁纸。`
+        : '暂无可切换的精选壁纸，请稍后重试。'
+      setBackgroundStatus('暂无可切换的精选壁纸', 'error')
+      publishNewTabNotice('随机切换壁纸失败', detail, 'error')
+      return
+    }
+    const applied = applyGalleryWallpaperUrl(picked.fullUrl, picked.title)
+    if (!applied) {
+      setBackgroundStatus('精选壁纸地址无效，未能应用', 'error')
+      publishNewTabNotice('随机切换壁纸失败', '选中的壁纸地址无效，请重试或打开精选图库手动选择。', 'error')
+      return
+    }
+    if (fetchErrorMessage) {
+      publishNewTabNotice(
+        '已切换内置精选壁纸',
+        `在线图库暂时不可用（${fetchErrorMessage}），已改用内置精选壁纸。`,
+        'success'
+      )
+    }
+  } catch (error) {
+    console.warn('随机切换精选壁纸失败。', error)
+    const detail = error instanceof Error && error.message.trim()
+      ? error.message.trim()
+      : '请稍后重试，或打开精选图库手动选择。'
+    setBackgroundStatus('随机切换精选壁纸失败', 'error')
+    publishNewTabNotice('随机切换壁纸失败', detail, 'error')
+  }
+}
+
+async function runIdleDailyWallpaperRotation(refreshVersion: number): Promise<void> {
+  if (
+    refreshVersion !== newTabRefreshVersion ||
+    !newTabControllerStarted ||
+    state.backgroundSettings.type !== 'urls'
+  ) {
+    return
+  }
+  const startMutationVersion = backgroundSettingsMutationVersion
+  try {
+    const stored = await chrome.storage.local.get('curatorNewtabWallpaperDaily')
+    const rawDaily = stored?.curatorNewtabWallpaperDaily
+    if (!rawDaily || typeof rawDaily !== 'object' || (rawDaily as { enabled?: unknown }).enabled !== true) {
+      return
+    }
+    if (
+      refreshVersion !== newTabRefreshVersion ||
+      !newTabControllerStarted ||
+      state.backgroundSettings.type !== 'urls' ||
+      backgroundSettingsMutationVersion !== startMutationVersion
+    ) {
+      return
+    }
+    const { runDailyWallpaperRotationIfDue } = await import('./wallpaper-gallery.js')
+    if (
+      refreshVersion !== newTabRefreshVersion ||
+      !newTabControllerStarted ||
+      state.backgroundSettings.type !== 'urls' ||
+      backgroundSettingsMutationVersion !== startMutationVersion
+    ) {
+      return
+    }
+    await runDailyWallpaperRotationIfDue({
+      currentUrl: state.backgroundSettings.url,
+      applyWallpaper: async (item) => {
+        if (
+          refreshVersion !== newTabRefreshVersion ||
+          !newTabControllerStarted ||
+          state.backgroundSettings.type !== 'urls' ||
+          backgroundSettingsMutationVersion !== startMutationVersion
+        ) {
+          return false
+        }
+        return applyGalleryWallpaperUrl(item.fullUrl, `今日壁纸 · ${item.title}`)
+      }
+    })
+  } catch (error) {
+    console.warn('每日自动换壁纸执行失败。', error)
+  }
+}
+
 function commitBackgroundSettings(
   previousSettings: typeof DEFAULT_BACKGROUND_SETTINGS,
   nextSettings: typeof DEFAULT_BACKGROUND_SETTINGS
@@ -2097,6 +2874,7 @@ function openSettingsDrawer(options?: { focusFirstControl?: boolean; section?: S
 
 function runOpenSettingsDrawer(options?: { focusFirstControl?: boolean; section?: SettingsDrawerSection }): void {
   measureNow('newtab.openSettingsDrawer', () => {
+    cancelWidgetDrag()
     dispatchNewtabSettingsDrawerOpen(true)
     const focusFirstControl = options?.focusFirstControl !== false
     setActiveSettingsGroup(options?.section || state.activeSettingsGroup || 'source', { scrollToTop: false })
@@ -2149,11 +2927,75 @@ function isSettingsDrawerOpen(): boolean {
   return getNewtabSettingsDrawerView().open
 }
 
+let newtabMoveRoutingRules: BookmarkRoutingRule[] | null = null
+let newtabRecentTargetFolderIds: string[] | null = null
+let newtabMoveRecommendationLoadPromise: Promise<void> | null = null
+
+function ensureNewtabMoveRecommendationContext(): void {
+  if (newtabMoveRoutingRules !== null && newtabRecentTargetFolderIds !== null) return
+  if (newtabMoveRecommendationLoadPromise) return
+  const controllerSession = newTabControllerGeneration
+  newtabMoveRecommendationLoadPromise = Promise.all([
+    newtabMoveRoutingRules !== null ? Promise.resolve(newtabMoveRoutingRules) : loadBookmarkRoutingRules(),
+    newtabRecentTargetFolderIds !== null ? Promise.resolve(newtabRecentTargetFolderIds) : loadRecentTargetFolderIds()
+  ]).then(([rules, recentIds]) => {
+    if (controllerSession !== newTabControllerGeneration || !newTabControllerStarted) return
+    newtabMoveRoutingRules = rules
+    newtabRecentTargetFolderIds = recentIds
+    if (rules.length > 0 || recentIds.length > 0) {
+      if (state.activeMenuBookmarkId) renderBookmarkMenu({ focusFirst: false })
+      if (state.activeMenuFolderId) renderFolderMenu({ focusFirst: false })
+    }
+  }).catch((error) => {
+    console.warn('新标签页加载移动推荐上下文失败。', error)
+  }).finally(() => {
+    if (controllerSession === newTabControllerGeneration) {
+      newtabMoveRecommendationLoadPromise = null
+    }
+  })
+}
+
+async function recordNewtabRecentTargetFolder(folderId: string): Promise<void> {
+  const normalizedId = String(folderId || '').trim()
+  if (!normalizedId || normalizedId === '0') return
+  newtabRecentTargetFolderIds = normalizeRecentTargetFolderIds([
+    normalizedId,
+    ...(newtabRecentTargetFolderIds || [])
+  ])
+  const controllerSession = newTabControllerGeneration
+  try {
+    const next = await recordRecentTargetFolder(normalizedId)
+    if (controllerSession === newTabControllerGeneration && newTabControllerStarted) {
+      newtabRecentTargetFolderIds = next
+    }
+  } catch (error) {
+    console.warn('新标签页记录最近移动目标文件夹失败。', { folderId: normalizedId, error })
+  }
+}
+
+function computeNewtabMoveRecommendations(
+  targets: readonly { id?: string; title?: string; url?: string; domain?: string; parentId?: string }[],
+  excludedFolderIds?: ReadonlySet<string>
+): RecommendedFolderItem[] {
+  if (!state.rootNode) return []
+  const folders = collectWritableFoldersFromTree(state.rootNode.children || [])
+  return computeRecommendedFolders({
+    targets,
+    folders,
+    allBookmarks: state.allBookmarks,
+    rules: newtabMoveRoutingRules || [],
+    recentFolderIds: newtabRecentTargetFolderIds || [],
+    excludedFolderIds
+  })
+}
+
 function openBookmarkMenu(bookmarkId: string, clientX: number, clientY: number, anchor: HTMLElement): void {
   const bookmark = getBookmarkById(bookmarkId)
   if (!bookmark?.url) {
     return
   }
+  dispatchNewtabBookmarkQuicklinkTarget(null)
+  dispatchNewtabBookmarkQuickTagTarget(null)
 
   closeAddBookmarkMenu({ animate: false })
   closeFolderMenu({ animate: false })
@@ -2170,10 +3012,13 @@ function openBookmarkMenu(bookmarkId: string, clientX: number, clientY: number, 
   state.menuBusy = false
   state.menuError = ''
   state.menuStatus = ''
+  ensureNewtabMoveRecommendationContext()
   renderBookmarkMenu()
 }
 
 function openAddBookmarkMenu(clientX: number, clientY: number, folderId = ''): void {
+  dispatchNewtabBookmarkQuicklinkTarget(null)
+  dispatchNewtabBookmarkQuickTagTarget(null)
   closeBookmarkMenu({ animate: false })
   closeFolderMenu({ animate: false })
   addBookmarkMenuSession += 1
@@ -2234,6 +3079,10 @@ function openFolderMenu(folderId: string, clientX: number, clientY: number, anch
   if (!folder || folder.url !== undefined || folder.id === '0') {
     return
   }
+  dispatchNewtabBookmarkQuicklinkTarget(null)
+  dispatchNewtabBookmarkQuickTagTarget(null)
+  navigationOptimisticBookmarkOrder = null
+  clearBookmarkDragState()
   closeBookmarkMenu({ animate: false })
   closeAddBookmarkMenu({ animate: false })
   folderMenuSession += 1
@@ -2248,6 +3097,7 @@ function openFolderMenu(folderId: string, clientX: number, clientY: number, anch
   state.folderMenuBusy = false
   state.folderMenuError = ''
   state.folderMenuStatus = ''
+  ensureNewtabMoveRecommendationContext()
   renderFolderMenu()
 }
 
@@ -2306,7 +3156,6 @@ function closeBookmarkMenu({ animate = true, restoreFocus = false } = {}): void 
       if (session !== bookmarkMenuSession || state.activeMenuBookmarkId) return
       const target = anchor?.isConnected ? anchor : (
         getNewtabBookmarkContentNodes().tiles.get(bookmarkId) ||
-        getNewtabSpeedDialNodes().cards.get(bookmarkId) ||
         getNewtabSearchWidgetNodes().input
       )
       target?.focus({ preventScroll: true })
@@ -2342,705 +3191,9 @@ function finalizeAddBookmarkMenuClose(): void {
   }
 }
 
-function startSpeedDialDragFromReact(
-  bookmarkId: string,
-  card: HTMLElement,
-  event: DragStartPointerEvent
-): void {
-  finishPendingBookmarkDropVisualCommit()
-  if (
-    state.draggingBookmarkId ||
-    state.dragLongPressTimer ||
-    state.draggingFolderId ||
-    state.folderDragLongPressTimer
-  ) {
-    return
-  }
-
-  if (event.pointerType === 'mouse' && event.button !== 0) {
-    return
-  }
-
-  const normalizedBookmarkId = String(bookmarkId || '').trim()
-  if (!normalizedBookmarkId || !getBookmarkById(normalizedBookmarkId)) {
-    return
-  }
-
-  cancelSpeedDialDrag({ keepSuppressClick: true })
-  state.speedDialDragPointerId = event.pointerId
-  state.speedDialDragPointerType = event.pointerType
-  state.speedDialDraggingBookmarkId = normalizedBookmarkId
-  state.speedDialDragStartX = event.clientX
-  state.speedDialDragStartY = event.clientY
-  state.speedDialDragClientX = event.clientX
-  state.speedDialDragClientY = event.clientY
-  const rect = card.getBoundingClientRect()
-  state.speedDialDragOffsetX = event.clientX - rect.left
-  state.speedDialDragOffsetY = event.clientY - rect.top
-  syncDragWindowListeners()
-  if (event.pointerType !== 'mouse') {
-    dispatchNewtabDragUiView({ speedDialPendingId: normalizedBookmarkId })
-    state.speedDialDragLongPressTimer = window.setTimeout(() => {
-      beginSpeedDialDrag()
-    }, BOOKMARK_DRAG_LONG_PRESS_MS)
-  }
-}
-
-function handleSpeedDialDragPointerDown(
-  bookmarkId: string,
-  card: HTMLElement,
-  event: ReactPointerEvent<HTMLElement>
-): void {
-  startSpeedDialDragFromReact(bookmarkId, card, event.nativeEvent)
-}
-
-function beginSpeedDialDrag(): void {
-  if (!state.speedDialDraggingBookmarkId || !getBookmarkById(state.speedDialDraggingBookmarkId)) {
-    cancelSpeedDialDrag()
-    return
-  }
-
-  const originalOrderIds = getActiveWorkspacePinnedIds()
-    .filter((bookmarkId) => Boolean(getBookmarkById(bookmarkId)?.url))
-  if (originalOrderIds.length < 2 || !originalOrderIds.includes(state.speedDialDraggingBookmarkId)) {
-    cancelSpeedDialDrag()
-    return
-  }
-
-  closeBookmarkMenu()
-  closeAddBookmarkMenu()
-  state.speedDialDragLongPressTimer = 0
-  state.speedDialDragOriginalOrderIds = originalOrderIds
-  state.speedDialDragSuppressClick = true
-  const sourceCard = getActiveSpeedDialDragCard()
-  if (sourceCard) {
-    try {
-      sourceCard.setPointerCapture(state.speedDialDragPointerId)
-    } catch {
-      // The pointer may already be released when a synthetic test begins drag.
-    }
-  }
-  dispatchNewtabDragUiView({ speedDialDragging: true, speedDialPendingId: '' })
-  createSpeedDialDragGhost(sourceCard)
-  captureSpeedDialDragLayout()
-  patchSpeedDialDraggingState(state.speedDialDraggingBookmarkId, true)
-  dispatchNewtabDragUiView({ previewInitializing: true })
-  syncSpeedDialDragVisualPreview()
-  window.requestAnimationFrame(() => {
-    dispatchNewtabDragUiView({ previewInitializing: false })
-  })
-}
-
 function handleNewTabPointerMove(event: PointerEvent): void {
-  handleSpeedDialPointerMove(event)
   handleBookmarkPointerMove(event)
   handleFolderPointerMove(event)
-}
-
-function handleSpeedDialPointerMove(event: PointerEvent): void {
-  if (!state.speedDialDraggingBookmarkId || event.pointerId !== state.speedDialDragPointerId) {
-    return
-  }
-
-  state.speedDialDragClientX = event.clientX
-  state.speedDialDragClientY = event.clientY
-
-  if (!state.speedDialDragOriginalOrderIds.length) {
-    const distance = Math.hypot(
-      event.clientX - state.speedDialDragStartX,
-      event.clientY - state.speedDialDragStartY
-    )
-    if (state.speedDialDragPointerType === 'mouse') {
-      if (distance < POINTER_DRAG_START_THRESHOLD_PX) {
-        return
-      }
-      beginSpeedDialDrag()
-    } else {
-      if (distance >= TOUCH_DRAG_CANCEL_THRESHOLD_PX) {
-        cancelSpeedDialDrag()
-      }
-      return
-    }
-  }
-
-  if (!state.speedDialDragOriginalOrderIds.length) {
-    return
-  }
-
-  event.preventDefault()
-  updateSpeedDialDragGhost()
-  const insertIndex = getSpeedDialInsertIndex(event.clientX, event.clientY)
-  setSpeedDialDragPendingInsertIndex(insertIndex)
-}
-
-async function finishSpeedDialDrag(event: PointerEvent): Promise<void> {
-  if (!state.speedDialDraggingBookmarkId || event.pointerId !== state.speedDialDragPointerId) {
-    return
-  }
-
-  window.clearTimeout(state.speedDialDragLongPressTimer)
-  state.speedDialDragLongPressTimer = 0
-  state.speedDialDragPointerId = 0
-  window.cancelAnimationFrame(speedDialDragGhostFrame)
-  speedDialDragGhostFrame = 0
-
-  const wasDragging = Boolean(state.speedDialDragOriginalOrderIds.length)
-  const generation = speedDialDragGeneration
-  const bookmarkId = state.speedDialDraggingBookmarkId
-  const originalOrderIds = [...state.speedDialDragOriginalOrderIds]
-  const pendingInsertIndex = state.speedDialDragPendingInsertIndex >= 0
-    ? state.speedDialDragPendingInsertIndex
-    : getSpeedDialInsertIndex(event.clientX, event.clientY)
-  const finalOrderIds = wasDragging && pendingInsertIndex >= 0
-    ? buildBookmarkOrderAfterInsert(getActiveWorkspacePinnedIds(), bookmarkId, pendingInsertIndex)
-    : getActiveWorkspacePinnedIds()
-  if (wasDragging) {
-    await settleSpeedDialDragGhost(finalOrderIds)
-  }
-  if (generation !== speedDialDragGeneration) return
-
-  if (!wasDragging) {
-    clearSpeedDialDragState()
-    return
-  }
-
-  flushSync(() => {
-    if (pendingInsertIndex >= 0) applyDraggedSpeedDialInsertInState(pendingInsertIndex)
-    clearSpeedDialDragState({ deferVisualReset: true, keepSuppressClick: true })
-    render()
-  })
-  const committedCard = getNewtabSpeedDialNodes().cards.get(bookmarkId)
-  if (committedCard) void committedCard.offsetWidth
-  finishBookmarkDropVisualCommit()
-
-  if (areStringArraysEqual(originalOrderIds, finalOrderIds)) {
-    return
-  }
-
-  await persistSpeedDialOrder(originalOrderIds, finalOrderIds)
-}
-
-function cancelSpeedDialDrag({ keepSuppressClick = false } = {}): void {
-  if (!state.speedDialDraggingBookmarkId && !state.speedDialDragLongPressTimer) {
-    return
-  }
-
-  window.clearTimeout(state.speedDialDragLongPressTimer)
-  clearSpeedDialDragState({ keepSuppressClick })
-  render()
-}
-
-function clearSpeedDialDragState({ deferVisualReset = false, keepSuppressClick = false } = {}): void {
-  speedDialDragGeneration += 1
-  if (deferVisualReset) {
-    dispatchNewtabDragUiView({ speedDialPendingId: '', speedDialDragging: true, previewInitializing: true })
-  } else {
-    patchSpeedDialDraggingState(state.speedDialDraggingBookmarkId, false)
-  }
-  state.speedDialDraggingBookmarkId = ''
-  state.speedDialDragPointerId = 0
-  state.speedDialDragLongPressTimer = 0
-  state.speedDialDragClientX = 0
-  state.speedDialDragClientY = 0
-  state.speedDialDragStartX = 0
-  state.speedDialDragStartY = 0
-  state.speedDialDragPointerType = ''
-  state.speedDialDragOffsetX = 0
-  state.speedDialDragOffsetY = 0
-  state.speedDialDragOriginalOrderIds = []
-  state.speedDialDragPendingInsertIndex = -1
-  syncDragWindowListeners()
-  if (deferVisualReset) {
-    speedDialDragSlotRects = new Map()
-    speedDialDragSlotOrderIds = []
-  } else {
-    removeSpeedDialDragGhost()
-    clearSpeedDialDragVisualPreview()
-    dispatchNewtabDragUiView({
-      previewInitializing: false,
-      speedDialPendingId: '',
-      speedDialDragging: false
-    })
-  }
-
-  if (keepSuppressClick) {
-    state.speedDialDragSuppressClick = true
-    window.setTimeout(() => {
-      state.speedDialDragSuppressClick = false
-    }, 250)
-  } else {
-    state.speedDialDragSuppressClick = false
-  }
-}
-
-function patchSpeedDialDraggingState(bookmarkId: string, dragging: boolean): void {
-  const normalizedBookmarkId = String(bookmarkId || '').trim()
-  if (!normalizedBookmarkId) {
-    return
-  }
-
-  patchNewtabSpeedDialView((view) => {
-    if (view.content.type !== 'items') {
-      return view
-    }
-
-    let changed = false
-    const items = view.content.items.map((item) => {
-      if (String(item.id) !== normalizedBookmarkId || item.dragging === dragging) {
-        return item
-      }
-      changed = true
-      return {
-        ...item,
-        dragging
-      }
-    })
-    if (!changed) {
-      return view
-    }
-    return {
-      ...view,
-      content: {
-        ...view.content,
-        items
-      }
-    }
-  })
-}
-
-function createSpeedDialDragGhost(sourceCard = getActiveSpeedDialDragCard()): void {
-  removeSpeedDialDragGhost()
-
-  if (!sourceCard || !state.speedDialDraggingBookmarkId) {
-    return
-  }
-
-  const bookmark = getBookmarkById(state.speedDialDraggingBookmarkId)
-  if (!bookmark?.url) {
-    return
-  }
-  const item = getSpeedDialDragItemModel(state.speedDialDraggingBookmarkId, bookmark)
-  if (!item) {
-    return
-  }
-  const rect = sourceCard.getBoundingClientRect()
-
-  dispatchSpeedDialDragGhostView({
-    customIcon: item.customIcon,
-    detail: item.detail,
-    fallbackLabel: item.fallbackLabel,
-    favicon: item.favicon,
-    height: rect.height,
-    style: item.style,
-    title: item.title,
-    transform: 'translate3d(0, 0, 0)',
-    visible: false,
-    width: rect.width
-  })
-  updateSpeedDialDragGhost({ immediate: true })
-  patchSpeedDialDragGhostView((view) => ({
-    ...view,
-    visible: true
-  }))
-}
-
-function getSpeedDialDragItemModel(
-  bookmarkId: string,
-  bookmark: chrome.bookmarks.BookmarkTreeNode
-): SpeedDialCardViewModel | null {
-  const items = getNewtabSpeedDialView()?.content
-  if (items?.type === 'items') {
-    const item = items.items.find((item) => String(item.id) === String(bookmarkId))
-    if (item) {
-      return item
-    }
-  }
-
-  return createSpeedDialCardViewModel({
-    detail: getBookmarkDisplayTitle(bookmark),
-    domain: '',
-    fallbackLabel: getFallbackLabel(getBookmarkDisplayTitle(bookmark)),
-    id: bookmarkId,
-    pinnedOrder: 0,
-    title: getBookmarkDisplayTitle(bookmark),
-    url: String(bookmark.url || '')
-  }, bookmark)
-}
-
-function getActiveSpeedDialDragCard(): HTMLElement | null {
-  if (!state.speedDialDraggingBookmarkId) {
-    return null
-  }
-
-  return getNewtabSpeedDialNodes().cards.get(state.speedDialDraggingBookmarkId) || null
-}
-
-function updateSpeedDialDragGhost({ immediate = false } = {}): void {
-  if (immediate) {
-    updateSpeedDialDragGhostPosition()
-    return
-  }
-
-  if (speedDialDragGhostFrame) {
-    return
-  }
-
-  speedDialDragGhostFrame = window.requestAnimationFrame(() => {
-    speedDialDragGhostFrame = 0
-    updateSpeedDialDragGhostPosition()
-  })
-}
-
-function updateSpeedDialDragGhostPosition(): void {
-  const left = state.speedDialDragClientX - state.speedDialDragOffsetX
-  const top = state.speedDialDragClientY - state.speedDialDragOffsetY
-  patchSpeedDialDragGhostView((view) => ({
-    ...view,
-    transform: `translate3d(${left}px, ${top}px, 0)`
-  }))
-}
-
-function removeSpeedDialDragGhost(): void {
-  window.cancelAnimationFrame(speedDialDragGhostFrame)
-  speedDialDragGhostFrame = 0
-  dispatchSpeedDialDragGhostView(null)
-}
-
-function setSpeedDialDragPendingInsertIndex(insertIndex: number): void {
-  const nextInsertIndex = hasSpeedDialInsertChange(insertIndex) ? insertIndex : -1
-  if (state.speedDialDragPendingInsertIndex === nextInsertIndex) {
-    return
-  }
-
-  state.speedDialDragPendingInsertIndex = nextInsertIndex
-  syncSpeedDialDragVisualPreview()
-}
-
-function getSpeedDialInsertIndex(clientX: number, clientY: number): number {
-  const slots = getSpeedDialDragLayoutSlots()
-  if (!slots.length) {
-    return -1
-  }
-
-  return resolveBookmarkDragInsertIndex(
-    slots,
-    state.speedDialDraggingBookmarkId,
-    { x: clientX, y: clientY }
-  )
-}
-
-function hasSpeedDialInsertChange(insertIndex: number): boolean {
-  if (insertIndex < 0 || !state.speedDialDraggingBookmarkId) {
-    return false
-  }
-
-  const currentOrderIds = getActiveWorkspacePinnedIds()
-  const finalOrderIds = buildBookmarkOrderAfterInsert(
-    currentOrderIds,
-    state.speedDialDraggingBookmarkId,
-    insertIndex
-  )
-  return !areStringArraysEqual(currentOrderIds, finalOrderIds)
-}
-
-function getPreviewSpeedDialOrderIds(): string[] {
-  const currentOrderIds = getActiveWorkspacePinnedIds()
-  if (state.speedDialDragPendingInsertIndex < 0 || !state.speedDialDraggingBookmarkId) {
-    return currentOrderIds
-  }
-
-  return buildBookmarkOrderAfterInsert(
-    currentOrderIds,
-    state.speedDialDraggingBookmarkId,
-    state.speedDialDragPendingInsertIndex
-  )
-}
-
-function captureSpeedDialDragLayout(): void {
-  speedDialDragSlotRects = new Map()
-  speedDialDragSlotOrderIds = []
-
-  for (const { bookmarkId, card } of getSpeedDialCardEntries()) {
-    speedDialDragSlotOrderIds.push(bookmarkId)
-    speedDialDragSlotRects.set(bookmarkId, card.getBoundingClientRect())
-  }
-}
-
-function getSpeedDialGrid(): HTMLElement | null {
-  return getNewtabSpeedDialNodes().grid
-}
-
-function getSpeedDialCardEntries(): Array<{ bookmarkId: string; card: HTMLElement }> {
-  const nodes = getNewtabSpeedDialNodes()
-  const content = getNewtabSpeedDialView()?.content
-  const orderedIds = content?.type === 'items'
-    ? content.items.map((item) => String(item.id))
-    : getActiveWorkspacePinnedIds()
-
-  return orderedIds
-    .map((bookmarkId) => {
-      const card = nodes.cards.get(bookmarkId)
-      return card ? { bookmarkId, card } : null
-    })
-    .filter((entry): entry is { bookmarkId: string; card: HTMLElement } => Boolean(entry))
-}
-
-function getSpeedDialDragLayoutSlots(): BookmarkDragSlotRectLike[] {
-  if (speedDialDragSlotOrderIds.length && speedDialDragSlotRects.size) {
-    return speedDialDragSlotOrderIds
-      .map((bookmarkId) => {
-        const rect = speedDialDragSlotRects.get(bookmarkId)
-        return rect ? {
-          id: bookmarkId,
-          left: rect.left,
-          top: rect.top,
-          width: rect.width,
-          height: rect.height
-        } : null
-      })
-      .filter((slot): slot is BookmarkDragSlotRectLike => Boolean(slot))
-  }
-
-  return getSpeedDialCardEntries()
-    .map(({ bookmarkId, card }) => {
-      const rect = card.getBoundingClientRect()
-      return {
-        id: bookmarkId,
-        left: rect.left,
-        top: rect.top,
-        width: rect.width,
-        height: rect.height
-      }
-    })
-}
-
-function syncSpeedDialDragVisualPreview(): void {
-  const grid = getSpeedDialGrid()
-  if (!grid || !speedDialDragSlotOrderIds.length) {
-    return
-  }
-
-  const targetSlotByBookmarkId = new Map<string, DOMRect>()
-  const targetOrderIds = getPreviewSpeedDialOrderIds().filter((bookmarkId) => speedDialDragSlotRects.has(bookmarkId))
-  if (targetOrderIds.length !== speedDialDragSlotOrderIds.length) {
-    return
-  }
-
-  for (let index = 0; index < targetOrderIds.length; index += 1) {
-    const slotBookmarkId = speedDialDragSlotOrderIds[index]
-    const targetRect = speedDialDragSlotRects.get(slotBookmarkId)
-    if (!targetRect) {
-      return
-    }
-    targetSlotByBookmarkId.set(targetOrderIds[index], targetRect)
-  }
-
-  const previewStyleByBookmarkId = new Map<string, CSSProperties | undefined>()
-  for (const bookmarkId of targetOrderIds) {
-    const originalRect = speedDialDragSlotRects.get(bookmarkId)
-    const targetRect = targetSlotByBookmarkId.get(bookmarkId)
-    if (!originalRect || !targetRect) {
-      continue
-    }
-
-    const deltaX = targetRect.left - originalRect.left
-    const deltaY = targetRect.top - originalRect.top
-    const isDraggedCard = bookmarkId === state.speedDialDraggingBookmarkId
-    previewStyleByBookmarkId.set(
-      bookmarkId,
-      createDragPreviewStylePatch(deltaX, deltaY, isDraggedCard)
-    )
-  }
-
-  patchNewtabSpeedDialView((view) => {
-    if (view.content.type !== 'items') {
-      return view
-    }
-
-    let changed = false
-    const items = view.content.items.map((item) => {
-      const previewStyle = previewStyleByBookmarkId.get(String(item.id))
-      if (!previewStyleByBookmarkId.has(String(item.id))) {
-        return item
-      }
-      changed = true
-      return {
-        ...item,
-        style: mergeDragPreviewStyle(item.style, previewStyle)
-      }
-    })
-
-    return changed
-      ? {
-          ...view,
-          content: {
-            ...view.content,
-            items
-          }
-        }
-      : view
-  })
-}
-
-function clearSpeedDialDragVisualPreview(): void {
-  patchNewtabSpeedDialView((view) => {
-    if (view.content.type !== 'items') {
-      return view
-    }
-
-    let changed = false
-    const items = view.content.items.map((item) => {
-      const style = clearDragPreviewStyle(item.style)
-      if (style === item.style) {
-        return item
-      }
-      changed = true
-      return {
-        ...item,
-        style
-      }
-    })
-
-    return changed
-      ? {
-          ...view,
-          content: {
-            ...view.content,
-            items
-          }
-        }
-      : view
-  })
-  speedDialDragSlotRects = new Map()
-  speedDialDragSlotOrderIds = []
-}
-
-function applyDraggedSpeedDialInsertInState(insertIndex: number): string[] {
-  const currentOrderIds = getActiveWorkspacePinnedIds()
-  const finalOrderIds = buildBookmarkOrderAfterInsert(
-    currentOrderIds,
-    state.speedDialDraggingBookmarkId,
-    insertIndex
-  )
-  if (areStringArraysEqual(currentOrderIds, finalOrderIds)) {
-    return currentOrderIds
-  }
-
-  const activeWorkspace = getActiveNewTabWorkspace(state.workspaceSettings)
-  state.workspaceSettings = updateNewTabWorkspace(
-    state.workspaceSettings,
-    activeWorkspace.id,
-    { pinnedIds: finalOrderIds },
-    { validBookmarkIds: state.allBookmarkMap.keys() }
-  )
-  return getActiveWorkspacePinnedIds()
-}
-
-async function persistSpeedDialOrder(
-  originalBookmarkIds: string[],
-  finalBookmarkIds: string[]
-): Promise<void> {
-  if (areStringArraysEqual(originalBookmarkIds, finalBookmarkIds)) {
-    return
-  }
-
-  state.reorderingSpeedDial = true
-  state.speedDialReorderError = ''
-  syncSpeedDialReorderBusyState()
-  try {
-    state.workspaceSettings = await persistNewtabWorkspaceMutation({
-      type: 'reorder', originalIds: originalBookmarkIds, finalIds: finalBookmarkIds
-    })
-    refreshSpeedDialPanel()
-  } catch (error) {
-    const message = error instanceof Error ? error.message : '固定入口排序保存失败，请刷新后重试。'
-    const activeWorkspace = getActiveNewTabWorkspace(state.workspaceSettings)
-    state.workspaceSettings = updateNewTabWorkspace(
-      state.workspaceSettings,
-      activeWorkspace.id,
-      { pinnedIds: originalBookmarkIds },
-      { validBookmarkIds: state.allBookmarkMap.keys() }
-    )
-    state.speedDialReorderError = message
-    render()
-  } finally {
-    state.reorderingSpeedDial = false
-    syncSpeedDialReorderBusyState()
-  }
-}
-
-function syncSpeedDialReorderBusyState(): void {
-  const current = getNewtabSpeedDialView()
-  if (!current) {
-    return
-  }
-
-  const content = current.content.type === 'items'
-    ? {
-        ...current.content,
-        busy: state.reorderingSpeedDial
-      }
-    : current.content
-
-  dispatchNewtabSpeedDialView({
-    ...current,
-    ariaBusy: state.reorderingSpeedDial,
-    content,
-    meta: getSpeedDialStatus(state.reorderingSpeedDial, state.speedDialReorderError),
-    metaTone: state.speedDialReorderError ? 'error' : ''
-  })
-}
-
-async function settleSpeedDialDragGhost(finalOrderIds: string[]): Promise<void> {
-  const finalIndex = finalOrderIds.indexOf(state.speedDialDraggingBookmarkId)
-  const slotId = speedDialDragSlotOrderIds[finalIndex]
-  const targetRect = slotId ? speedDialDragSlotRects.get(slotId) : null
-  if (!targetRect) {
-    return
-  }
-  await settleNewtabDragGhost('.speed-dial-drag-ghost', targetRect.left, targetRect.top)
-}
-
-function handleSpeedDialReorderKeyDown(
-  bookmarkId: string,
-  event: ReactKeyboardEvent<HTMLElement>
-): void {
-  const direction = getKeyboardReorderDirection(event, 'horizontal')
-  if (!direction) {
-    return
-  }
-  event.preventDefault()
-  event.stopPropagation()
-  if (state.reorderingSpeedDial) {
-    return
-  }
-  void reorderSpeedDialByKeyboard(bookmarkId, direction)
-}
-
-async function reorderSpeedDialByKeyboard(bookmarkId: string, direction: -1 | 1): Promise<void> {
-  const originalIds = getActiveWorkspacePinnedIds()
-  const currentIndex = originalIds.indexOf(bookmarkId)
-  const nextIndex = currentIndex + direction
-  if (currentIndex < 0 || nextIndex < 0 || nextIndex >= originalIds.length) {
-    setFolderReorderStatus(direction < 0 ? '固定入口已在最前面。' : '固定入口已在最后面。', 'success')
-    return
-  }
-
-  const finalIds = swapArrayItems(originalIds, currentIndex, nextIndex)
-  const activeWorkspace = getActiveNewTabWorkspace(state.workspaceSettings)
-  state.workspaceSettings = updateNewTabWorkspace(
-    state.workspaceSettings,
-    activeWorkspace.id,
-    { pinnedIds: finalIds },
-    { validBookmarkIds: state.allBookmarkMap.keys() }
-  )
-  render()
-  focusSpeedDialCard(bookmarkId)
-  await persistSpeedDialOrder(originalIds, finalIds)
-  if (!state.speedDialReorderError) {
-    setFolderReorderStatus(`固定入口已移动到第 ${nextIndex + 1} 位。`, 'success')
-    focusSpeedDialCard(bookmarkId)
-  }
 }
 
 function startBookmarkDragFromReact(
@@ -3051,8 +3204,6 @@ function startBookmarkDragFromReact(
 ): void {
   finishPendingBookmarkDropVisualCommit()
   if (
-    state.speedDialDraggingBookmarkId ||
-    state.speedDialDragLongPressTimer ||
     state.draggingFolderId ||
     state.folderDragLongPressTimer
   ) {
@@ -3099,6 +3250,7 @@ function handleBookmarkDragPointerDown(
   tile: HTMLElement,
   event: ReactPointerEvent<HTMLElement>
 ): void {
+  dispatchNewtabBookmarkQuicklinkTarget(null)
   startBookmarkDragFromReact(bookmarkId, folderId, tile, event.nativeEvent)
 }
 
@@ -3164,6 +3316,20 @@ function handleBookmarkPointerMove(event: PointerEvent): void {
 
   event.preventDefault()
   updateBookmarkDragGhost()
+  const folderDropTarget = findBookmarkFolderDropTarget(
+    event.clientX,
+    event.clientY,
+    state.draggingBookmarkFolderId
+  )
+  setActiveFolderDropOverElement(
+    activeBookmarkFolderDropTarget?.element || null,
+    folderDropTarget?.element || null
+  )
+  activeBookmarkFolderDropTarget = folderDropTarget
+  if (folderDropTarget) {
+    setBookmarkDragPendingInsertIndex(-1)
+    return
+  }
   const insertIndex = getBookmarkInsertIndex(event.clientX, event.clientY)
   setBookmarkDragPendingInsertIndex(insertIndex)
 }
@@ -3181,7 +3347,16 @@ async function finishBookmarkDrag(event: PointerEvent): Promise<void> {
 
   const wasDragging = Boolean(state.dragOriginalOrderIds.length)
   const generation = bookmarkDragGeneration
+  const bookmarkId = state.draggingBookmarkId
   const folderId = state.draggingBookmarkFolderId
+  const dropTarget = wasDragging
+    ? (activeBookmarkFolderDropTarget || findBookmarkFolderDropTarget(event.clientX, event.clientY, folderId))
+    : null
+  clearActiveBookmarkFolderDropTarget()
+  if (wasDragging && dropTarget) {
+    await commitBookmarkDragMoveToFolder(bookmarkId, folderId, dropTarget.folderId)
+    return
+  }
   const originalOrderIds = [...state.dragOriginalOrderIds]
   const pendingInsertIndex = state.dragPendingInsertIndex >= 0
     ? state.dragPendingInsertIndex
@@ -3231,10 +3406,81 @@ function cancelBookmarkDrag({ keepSuppressClick = false } = {}): void {
   render()
 }
 
+function clearActiveBookmarkFolderDropTarget(): void {
+  if (!activeBookmarkFolderDropTarget) {
+    return
+  }
+  setActiveFolderDropOverElement(activeBookmarkFolderDropTarget.element, null)
+  activeBookmarkFolderDropTarget = null
+}
+
+async function commitBookmarkDragMoveToFolder(
+  bookmarkId: string,
+  sourceFolderId: string,
+  targetFolderId: string
+): Promise<void> {
+  const bookmark = getBookmarkById(bookmarkId)
+  const targetFolder = state.folderNodeMap.get(targetFolderId) || null
+  navigationOptimisticBookmarkOrder = null
+  clearBookmarkDragState({ keepSuppressClick: true })
+
+  if (!bookmark?.url) {
+    render()
+    return
+  }
+  const fromParentId = String(bookmark.parentId || sourceFolderId || '').trim()
+  if (!fromParentId || fromParentId === targetFolderId) {
+    render()
+    return
+  }
+  if (
+    bookmark.unmodifiable === 'managed' ||
+    !targetFolder ||
+    targetFolder.id === '0' ||
+    targetFolder.unmodifiable === 'managed'
+  ) {
+    console.warn('新标签页跨文件夹拖拽归档被受管只读拦截。', { bookmarkId, fromParentId, targetFolderId })
+    render()
+    publishNewTabNotice('移动失败', '当前书签或目标文件夹受系统保护，无法移动。', 'error')
+    return
+  }
+
+  const sourceChildren = state.folderNodeMap.get(fromParentId)?.children || []
+  const childIndex = sourceChildren.findIndex((child) => String(child.id) === bookmarkId)
+  const fromIndex = childIndex >= 0
+    ? childIndex
+    : (Number.isFinite(Number(bookmark.index)) ? Number(bookmark.index) : 0)
+  const bookmarkLabel = getBookmarkDisplayTitle(bookmark)
+  const targetFolderTitle = String(targetFolder.title || '未命名文件夹').trim() || '未命名文件夹'
+
+  try {
+    await moveBookmarkLazy(bookmarkId, targetFolderId)
+    await recordNewtabRecentTargetFolder(targetFolderId)
+    markSearchIndexDirty({ force: true })
+    await refreshNewTab({ showLoading: false })
+    publishNewTabUndoAction({
+      kind: 'move-bookmark',
+      bookmarkId,
+      bookmarkLabel,
+      fromParentId,
+      fromIndex,
+      toFolderTitle: targetFolderTitle
+    })
+  } catch (error) {
+    console.warn('新标签页跨文件夹拖拽归档失败。', { bookmarkId, fromParentId, targetFolderId, error })
+    render()
+    const detail = error instanceof Error && error.message
+      ? error.message
+      : '移动书签失败，请稍后重试。'
+    publishNewTabNotice('移动失败', detail, 'error')
+  }
+}
+
 function clearBookmarkDragState({
   deferVisualReset = false,
   keepSuppressClick = false
 } = {}): void {
+  clearActiveBookmarkFolderDropTarget()
   bookmarkDragGeneration += 1
   if (deferVisualReset) {
     dispatchNewtabDragUiView({
@@ -3284,15 +3530,12 @@ function clearBookmarkDragState({
 
 function finishBookmarkDropVisualCommit(): void {
   removeBookmarkDragGhost()
-  removeSpeedDialDragGhost()
   window.cancelAnimationFrame(bookmarkDropCommitFrame)
   bookmarkDropCommitFrame = window.requestAnimationFrame(() => {
     bookmarkDropCommitFrame = 0
     dispatchNewtabDragUiView({
       bookmarkPendingId: '',
       bookmarkDragging: false,
-      speedDialPendingId: '',
-      speedDialDragging: false,
       previewInitializing: false
     })
   })
@@ -3307,8 +3550,6 @@ function finishPendingBookmarkDropVisualCommit(): void {
   dispatchNewtabDragUiView({
     bookmarkPendingId: '',
     bookmarkDragging: false,
-    speedDialPendingId: '',
-    speedDialDragging: false,
     previewInitializing: false
   })
 }
@@ -3348,9 +3589,32 @@ function patchBookmarkTileDraggingState(bookmarkId: string, dragging: boolean): 
       }
     })
 
+    let navigation = view.navigation
+    if (navigation) {
+      let navChanged = false
+      const items = navigation.items.map((item) => {
+        if (String(item.id) !== normalizedBookmarkId || item.dragging === dragging) {
+          return item
+        }
+        navChanged = true
+        return {
+          ...item,
+          dragging
+        }
+      })
+      if (navChanged) {
+        changed = true
+        navigation = {
+          ...navigation,
+          items
+        }
+      }
+    }
+
     return changed
       ? {
           ...view,
+          navigation,
           sections
         }
       : view
@@ -3403,11 +3667,16 @@ function getBookmarkDragTileModel(
   bookmark: chrome.bookmarks.BookmarkTreeNode
 ): BookmarkTileViewModel | null {
   const content = getNewtabBookmarkContentView()
-  const item = content?.sections
+  const sectionItem = content?.sections
     .flatMap((section) => section.grid?.items || [])
     .find((item) => String(item.id) === String(bookmarkId))
-  if (item) {
-    return item
+  if (sectionItem) {
+    return sectionItem
+  }
+  const navigationItem = content?.navigation?.items
+    .find((item) => String(item.id) === String(bookmarkId))
+  if (navigationItem) {
+    return navigationItem
   }
 
   return createBookmarkTileViewModel(bookmark, folderId)
@@ -3479,17 +3748,29 @@ function getActiveBookmarkFolderSection(): NewTabFolderSection | null {
 }
 
 function getActiveBookmarkFolderBookmarks(): chrome.bookmarks.BookmarkTreeNode[] {
-  return getActiveBookmarkFolderSection()?.bookmarks || []
+  const section = getActiveBookmarkFolderSection()
+  if (section) {
+    return section.bookmarks
+  }
+  if (!state.draggingBookmarkFolderId) {
+    return []
+  }
+  const folderNode = state.folderNodeMap.get(state.draggingBookmarkFolderId)
+  return (folderNode?.children || []).filter((child) => Boolean(child.url))
 }
 
 function setActiveBookmarkFolderBookmarks(bookmarks: chrome.bookmarks.BookmarkTreeNode[]): void {
   const section = getActiveBookmarkFolderSection()
-  if (!section) {
-    return
+  if (section) {
+    section.bookmarks = bookmarks
+    refreshDerivedBookmarkState()
   }
-
-  section.bookmarks = bookmarks
-  refreshDerivedBookmarkState()
+  if (state.folderSettings.browseMode === 'navigation' && state.draggingBookmarkFolderId) {
+    navigationOptimisticBookmarkOrder = {
+      bookmarks,
+      folderId: state.draggingBookmarkFolderId
+    }
+  }
 }
 
 function getBookmarkInsertIndex(clientX: number, clientY: number): number {
@@ -3548,26 +3829,27 @@ function captureBookmarkDragLayout(): void {
 }
 
 function getActiveBookmarkGrid(): HTMLElement | null {
-  const section = getActiveBookmarkFolderSection()
-  if (!section) {
+  if (!state.draggingBookmarkFolderId) {
     return null
   }
 
-  return getNewtabBookmarkContentNodes().grids.get(section.id) || null
+  return getNewtabBookmarkContentNodes().grids.get(state.draggingBookmarkFolderId) || null
 }
 
 function getBookmarkTileEntries(): Array<{ bookmarkId: string; tile: HTMLElement }> {
-  const section = getActiveBookmarkFolderSection()
-  if (!section) {
+  const folderId = state.draggingBookmarkFolderId
+  if (!folderId) {
     return []
   }
 
   const nodes = getNewtabBookmarkContentNodes()
   const content = getNewtabBookmarkContentView()
-  const activeViewSection = content?.sections.find((viewSection) => viewSection.folderId === section.id) || null
-  const orderedIds = activeViewSection?.grid
-    ? activeViewSection.grid.items.map((item) => String(item.id))
-    : section.bookmarks.map((bookmark) => String(bookmark.id || ''))
+  const activeViewSection = content?.sections.find((viewSection) => viewSection.folderId === folderId) || null
+  const orderedIds = content?.navigation && content.navigation.folderId === folderId
+    ? content.navigation.items.map((item) => String(item.id))
+    : activeViewSection?.grid
+      ? activeViewSection.grid.items.map((item) => String(item.id))
+      : getActiveBookmarkFolderBookmarks().map((bookmark) => String(bookmark.id || ''))
 
   return orderedIds
     .map((bookmarkId) => {
@@ -3725,9 +4007,36 @@ function patchBookmarkTilePreviewStyles(previewStyleByBookmarkId: Map<string, CS
         : section
     })
 
+    let navigation = view.navigation
+    if (navigation) {
+      let navChanged = false
+      const items = navigation.items.map((item) => {
+        const itemId = String(item.id)
+        const style = previewStyleByBookmarkId.has(itemId)
+          ? mergeDragPreviewStyle(item.style, previewStyleByBookmarkId.get(itemId))
+          : clearDragPreviewStyle(item.style)
+        if (style === item.style) {
+          return item
+        }
+        navChanged = true
+        return {
+          ...item,
+          style
+        }
+      })
+      if (navChanged) {
+        changed = true
+        navigation = {
+          ...navigation,
+          items
+        }
+      }
+    }
+
     return changed
       ? {
           ...view,
+          navigation,
           sections
         }
       : view
@@ -3894,9 +4203,12 @@ async function persistBookmarkOrder(
     // error; the refresh below then re-reads the real tree either way.
     await restoreBookmarkOrderAfterFailure(folderId, originalBookmarkIds)
     await refreshNewTab({ showLoading: false })
+    console.warn('新标签页书签拖拽排序持久化失败。', { folderId, originalBookmarkIds, finalBookmarkIds, error })
     state.bookmarkReorderError = message
     render()
+    publishNewTabNotice('排序失败', message, 'error')
   } finally {
+    navigationOptimisticBookmarkOrder = null
     state.reorderingBookmarks = false
     syncBookmarkReorderBusyState()
   }
@@ -3945,6 +4257,7 @@ function syncPersistedBookmarkOrderInState(
     return false
   }
 
+  navigationOptimisticBookmarkOrder = null
   folderNode.children = nextChildren
   state.bookmarkCatalog = null
   state.folderData = refreshBookmarkCatalog(state.rootNode).extracted
@@ -4079,6 +4392,9 @@ function handleFolderReorderKeyDown(
   folderId: string,
   event: ReactKeyboardEvent<HTMLElement>
 ): void {
+  if (activeExpandedSourceFolderId !== null || state.folderSections.length < 2) {
+    return
+  }
   const direction = getKeyboardReorderDirection(event, 'vertical')
   if (!direction) {
     return
@@ -4157,12 +4473,6 @@ function focusBookmarkTile(bookmarkId: string): void {
   })
 }
 
-function focusSpeedDialCard(bookmarkId: string): void {
-  window.requestAnimationFrame(() => {
-    getNewtabSpeedDialNodes().cards.get(bookmarkId)?.focus({ preventScroll: true })
-  })
-}
-
 function focusFolderHeader(folderId: string): void {
   window.requestAnimationFrame(() => {
     getNewtabBookmarkContentNodes().folderHeaders.get(folderId)?.focus({ preventScroll: true })
@@ -4174,6 +4484,9 @@ function startFolderDragFromReact(
   header: HTMLElement,
   event: DragStartPointerEvent
 ): void {
+  if (activeExpandedSourceFolderId !== null || state.folderSections.length < 2) {
+    return
+  }
   finishPendingBookmarkDropVisualCommit()
   if (state.draggingBookmarkId || state.dragLongPressTimer) {
     return
@@ -4213,6 +4526,7 @@ function handleFolderDragPointerDown(
   header: HTMLElement,
   event: ReactPointerEvent<HTMLElement>
 ): void {
+  dispatchNewtabBookmarkQuicklinkTarget(null)
   startFolderDragFromReact(folderId, header, event.nativeEvent)
 }
 
@@ -4226,7 +4540,18 @@ function handleFolderHeaderClick(event: ReactMouseEvent<HTMLButtonElement>): voi
 }
 
 function beginFolderDrag(): void {
-  if (!state.draggingFolderId || !state.folderSections.some((section) => section.id === state.draggingFolderId)) {
+  if (
+    activeExpandedSourceFolderId !== null ||
+    state.folderSections.length < 2 ||
+    !state.draggingFolderId ||
+    !state.folderSections.some((section) => section.id === state.draggingFolderId)
+  ) {
+    cancelFolderDrag()
+    return
+  }
+
+  const rectSnapshot = getFolderSectionRects()
+  if (rectSnapshot.orderIds.length < 2) {
     cancelFolderDrag()
     return
   }
@@ -4237,7 +4562,7 @@ function beginFolderDrag(): void {
   state.folderDragLongPressTimer = 0
   state.folderDragOriginalOrderIds = state.folderSections.map((section) => section.id)
   state.folderDragOriginalSections = [...state.folderSections]
-  folderDragSectionRectSnapshot = getFolderSectionRects()
+  folderDragSectionRectSnapshot = rectSnapshot
   state.folderDragSuppressClick = true
   const sourceHeader = getActiveFolderDragHeader()
   if (sourceHeader) {
@@ -4770,22 +5095,26 @@ function patchBookmarkInPlace(
     renderBookmarkSections()
   }
 
-  const speedDialView = getNewtabSpeedDialView()
-  const updatedSpeedDial = speedDialView?.content.type === 'items' &&
-    speedDialView.content.items.some((item) => String(item.id) === bookmarkId)
-  if (updatedSpeedDial) {
-    refreshSpeedDialPanel()
-  }
+  syncRenderedWidgetsDockProps()
 
   return true
 }
 
 function handleBookmarkRemoved(bookmarkId: string, removeInfo: BookmarkRemoveInfo): void {
   bookmarkTreeEventVersion += 1
+  const removedIds = collectRemovedBookmarkNodeIds(bookmarkId, removeInfo.node)
+  const activeQuicklinkId = getNewtabBookmarkMenusView().quicklinkTarget?.bookmarkId
+  if (activeQuicklinkId && removedIds.includes(activeQuicklinkId)) {
+    dispatchNewtabBookmarkQuicklinkTarget(null)
+  }
+  const activePeekId = getNewtabBookmarkMenusView().peekTarget?.bookmarkId
+  if (activePeekId && removedIds.includes(activePeekId)) {
+    dispatchNewtabBookmarkPeekTarget(null)
+  }
   // Folder removal emits one event for its whole subtree. Resolve removals
   // against current persisted pins, which can be newer than this page's view.
   void persistNewtabWorkspaceMutation({
-    type: 'remove', bookmarkIds: collectRemovedBookmarkNodeIds(bookmarkId, removeInfo.node)
+    type: 'remove', bookmarkIds: removedIds
   }).catch((error) => console.warn('已删除书签的固定入口清理失败。', error))
   if (state.reorderingBookmarks) {
     scheduleBookmarkChangeRefresh()
@@ -4817,7 +5146,7 @@ function removeBookmarkFromLocalState(bookmarkId: string): boolean {
   if (removedAny) {
     markSearchIndexDirty({ force: true })
     renderBookmarkSections()
-    refreshSpeedDialPanel()
+    syncRenderedWidgetsDockProps()
   }
   return removedAny
 }
@@ -5206,6 +5535,122 @@ async function copyActiveMenuBookmarkUrl(): Promise<void> {
   }
 }
 
+async function copyActiveMenuBookmarkMarkdown(): Promise<void> {
+  if (state.menuBusy) return
+  const bookmark = getActiveMenuBookmark()
+  const markdown = bookmark?.url ? formatBookmarkAsMarkdown(bookmark) : ''
+  if (!markdown) {
+    closeBookmarkMenu()
+    return
+  }
+  const session = bookmarkMenuSession
+  try {
+    state.menuBusy = true
+    state.menuError = ''
+    state.menuStatus = ''
+    renderBookmarkMenu({ focusFirst: false })
+    await writeClipboardText(markdown)
+    if (!isCurrentBookmarkMenuSession(session)) return
+    state.menuBusy = false
+    state.menuError = ''
+    state.menuStatus = '已复制 Markdown 链接'
+    renderBookmarkMenu({ focusFirst: false, focusAction: 'copy-markdown' })
+  } catch (error) {
+    if (!isCurrentBookmarkMenuSession(session)) return
+    state.menuBusy = false
+    state.menuStatus = ''
+    state.menuError = error instanceof Error ? `复制失败：${error.message}` : '复制失败，请手动复制。'
+    renderBookmarkMenu({ focusFirst: false, focusAction: 'copy-markdown' })
+  }
+}
+
+async function copyActiveMenuFolderMarkdown(): Promise<void> {
+  if (state.folderMenuBusy) return
+  const folder = getActiveMenuFolder()
+  if (!folder) {
+    closeFolderMenu()
+    return
+  }
+  const directEntries = collectFolderBookmarkEntries(folder, { recursive: false })
+  const entries = directEntries.length
+    ? directEntries
+    : collectFolderBookmarkEntries(folder, { recursive: true })
+  if (!entries.length) {
+    state.folderMenuError = ''
+    state.folderMenuStatus = '当前文件夹没有可复制的书签'
+    renderFolderMenu({ focusFirst: false, focusAction: 'copy-folder-markdown' })
+    return
+  }
+  const session = folderMenuSession
+  try {
+    state.folderMenuBusy = true
+    state.folderMenuError = ''
+    state.folderMenuStatus = ''
+    renderFolderMenu({ focusFirst: false })
+    await writeClipboardText(formatBookmarksAsMarkdownList(entries))
+    if (!isCurrentFolderMenuSession(session)) return
+    state.folderMenuBusy = false
+    state.folderMenuError = ''
+    state.folderMenuStatus = `已复制 ${entries.length} 条 Markdown 书签`
+    renderFolderMenu({ focusFirst: false, focusAction: 'copy-folder-markdown' })
+  } catch (error) {
+    if (!isCurrentFolderMenuSession(session)) return
+    state.folderMenuBusy = false
+    state.folderMenuStatus = ''
+    state.folderMenuError = error instanceof Error ? `复制失败：${error.message}` : '复制失败，请重试。'
+    renderFolderMenu({ focusFirst: false, focusAction: 'copy-folder-markdown' })
+  }
+}
+
+async function openActiveMenuFolderInTabGroup(): Promise<void> {
+  if (state.folderMenuBusy) return
+  const folder = getActiveMenuFolder()
+  if (!folder) {
+    closeFolderMenu()
+    return
+  }
+  const folderTitle = String(folder.title || '未命名文件夹').trim() || '未命名文件夹'
+  const directEntries = collectFolderBookmarkEntries(folder, { recursive: false })
+  const entries = directEntries.length
+    ? directEntries
+    : collectFolderBookmarkEntries(folder, { recursive: true })
+  if (!entries.length) {
+    state.folderMenuError = ''
+    state.folderMenuStatus = '当前文件夹没有可打开的网页书签'
+    renderFolderMenu({ focusFirst: false, focusAction: 'open-folder-tab-group' })
+    return
+  }
+  const session = folderMenuSession
+  try {
+    state.folderMenuBusy = true
+    state.folderMenuError = ''
+    state.folderMenuStatus = ''
+    renderFolderMenu({ focusFirst: false })
+    const result = await openBookmarksInChromeTabGroup(
+      { bookmarks: entries, groupTitle: folderTitle },
+      createTab
+    )
+    if (!isCurrentFolderMenuSession(session)) return
+    state.folderMenuBusy = false
+    state.folderMenuError = ''
+    if (!result.openedCount) {
+      state.folderMenuStatus = '当前文件夹没有可打开的网页书签'
+    } else {
+      const suffix = result.truncatedCount > 0 ? `（已跳过 ${result.truncatedCount} 项）` : ''
+      state.folderMenuStatus = result.grouped
+        ? `已在标签页组打开 ${result.openedCount} 个书签${suffix}`
+        : `已后台打开 ${result.openedCount} 个书签${suffix}`
+    }
+    renderFolderMenu({ focusFirst: false, focusAction: 'open-folder-tab-group' })
+  } catch (error) {
+    if (!isCurrentFolderMenuSession(session)) return
+    state.folderMenuBusy = false
+    state.folderMenuStatus = ''
+    state.folderMenuError = error instanceof Error ? `批量打开失败：${error.message}` : '批量打开失败，请重试。'
+    renderFolderMenu({ focusFirst: false, focusAction: 'open-folder-tab-group' })
+  }
+}
+
 async function moveActiveMenuBookmark(folderId: string): Promise<void> {
   if (state.menuBusy) return
   const bookmark = getActiveMenuBookmark()
@@ -5232,6 +5677,7 @@ async function moveActiveMenuBookmark(folderId: string): Promise<void> {
   renderBookmarkMenu({ focusFirst: false })
   try {
     await moveBookmarkLazy(bookmark.id, folderId)
+    await recordNewtabRecentTargetFolder(folderId)
     // Native bookmark events update the tree without rehydrating settings or
     // committing the title, URL and icon drafts still being edited in this menu.
     if (!isCurrentBookmarkMenuSession(session)) return
@@ -5340,6 +5786,13 @@ function clearUndoToastAutoDismiss(): void {
   }
 }
 
+function clearNoticeToastAutoDismiss(): void {
+  if (noticeToastAutoDismissTimer) {
+    window.clearTimeout(noticeToastAutoDismissTimer)
+    noticeToastAutoDismissTimer = 0
+  }
+}
+
 function publishNewTabUndoAction(action: NewTabUndoActionState): void {
   clearUndoToastAutoDismiss()
   state.lastUndoAction = action
@@ -5357,6 +5810,48 @@ function publishNewTabUndoAction(action: NewTabUndoActionState): void {
       }
     }, 10000)
   }
+}
+
+function publishNewTabNotice(
+  title: string,
+  detail: string,
+  tone: 'success' | 'error' = 'success',
+  action?: { label: string; onAction: () => void }
+): void {
+  clearNoticeToastAutoDismiss()
+  const noticeView: NewtabNoticeToastView = {
+    title,
+    detail,
+    tone,
+    ...(action ? { actionLabel: action.label, onAction: action.onAction } : {})
+  }
+  activeNoticeToast = noticeView
+  dispatchNewtabNoticeToastView(noticeView)
+  noticeToastAutoDismissTimer = window.setTimeout(() => {
+    noticeToastAutoDismissTimer = 0
+    if (activeNoticeToast === noticeView) {
+      activeNoticeToast = null
+      dispatchNewtabNoticeToastView(null)
+    }
+  }, 4500)
+}
+
+function dismissNewTabDeleteToast(): void {
+  if (state.deleteToastBusy) {
+    return
+  }
+  clearUndoToastAutoDismiss()
+  state.lastUndoAction = null
+  state.deleteToastStatus = ''
+  state.deleteToastTitle = ''
+  state.deleteToastTone = 'success'
+  renderDeleteToast()
+}
+
+function dismissNewTabNoticeToast(): void {
+  clearNoticeToastAutoDismiss()
+  activeNoticeToast = null
+  dispatchNewtabNoticeToastView(null)
 }
 
 async function undoLastDeletedBookmark(): Promise<void> {
@@ -5736,6 +6231,7 @@ async function moveActiveMenuFolder(targetParentId: string): Promise<void> {
   renderFolderMenu({ focusFirst: false })
   try {
     await moveBookmarkLazy(folder.id, targetParentId)
+    await recordNewtabRecentTargetFolder(targetParentId)
     if (controllerSession !== newTabControllerGeneration || !newTabControllerStarted) return
     if (fromParentId) {
       publishNewTabUndoAction({
@@ -5894,6 +6390,16 @@ function renderFolderMenu({ focusFirst = true, focusAction = '' } = {}): void {
       ariaLabel: `在全部书签中打开：${folderTitle}`,
       disabled: state.folderMenuBusy
     }),
+    createMenuActionViewModel('在标签页组中打开', 'external-link', openActiveMenuFolderInTabGroup, {
+      actionId: 'open-folder-tab-group',
+      ariaLabel: `在标签页组中打开文件夹：${folderTitle}`,
+      disabled: state.folderMenuBusy
+    }),
+    createMenuActionViewModel('复制为 Markdown', 'file-text', copyActiveMenuFolderMarkdown, {
+      actionId: 'copy-folder-markdown',
+      ariaLabel: `复制文件夹为 Markdown：${folderTitle}`,
+      disabled: state.folderMenuBusy
+    }),
     {
       ...createMenuActionViewModel('移动到', 'move', () => {}, {
         actionId: 'move-folder',
@@ -5906,7 +6412,8 @@ function renderFolderMenu({ focusFirst = true, focusAction = '' } = {}): void {
         (targetParentId) => {
           if (isCurrentFolderMenuSession(session)) return moveActiveMenuFolder(targetParentId)
         },
-        blockedMoveIds
+        blockedMoveIds,
+        computeNewtabMoveRecommendations([], new Set([...blockedMoveIds, String(folder.parentId || '')].filter(Boolean)))
       )
     },
     createMenuActionViewModel(
@@ -6038,13 +6545,37 @@ async function refreshNewTab({ showLoading = true }: RefreshNewTabOptions = {}):
             : data.stored[STORAGE_KEYS.newTabCustomIcons]
         }))
         .catch(error => { console.warn('新标签页图标读取失败，保留已有图标。', error); return null }),
-      loadActiveFaviconStore().catch(error => { console.warn('新标签页网站图标缓存读取失败。', error) })
+      loadActiveFaviconStore().catch(error => { console.warn('新标签页网站图标缓存读取失败。', error) }),
+      loadCustomSearchBangs()
+        .then((records) => {
+          state.customSearchBangs = toNewtabSearchBangs(records)
+        })
+        .catch(() => {})
     ])
     if (refreshVersion !== newTabRefreshVersion || !newTabControllerStarted) return
     settingsRecoveryError = startup.settingsRecoveryError || ''
     const tree = startup.tree
     state.rootNode = tree[0] || null
+    const rawStoredModuleSettings = STORAGE_KEYS.newTabModuleSettings in newTabRefreshStorageChanges
+      ? newTabRefreshStorageChanges[STORAGE_KEYS.newTabModuleSettings]
+      : startup.stored[STORAGE_KEYS.newTabModuleSettings]
+    const backupRestoredAt = startup.stored[STORAGE_KEYS.backupRestoredAt]
+    if (typeof backupRestoredAt === 'number' && Number.isFinite(backupRestoredAt) && backupRestoredAt > 0) {
+      let prebootUpdatedAt: unknown = undefined
+      try {
+        const rawPreboot = window.localStorage.getItem(NEWTAB_BOOKMARK_PREBOOT_LOCAL_KEY)
+        if (rawPreboot) {
+          prebootUpdatedAt = (JSON.parse(rawPreboot) as { updatedAt?: unknown } | null)?.updatedAt
+        }
+      } catch {
+        prebootUpdatedAt = undefined
+      }
+      if (isNewtabPrebootStaleForRestore(backupRestoredAt, prebootUpdatedAt)) {
+        hideNewtabBookmarkPreboot({ clearSnapshot: true })
+      }
+    }
     const stored = settingsPersistence.hydrate({ ...startup.stored, ...newTabRefreshStorageChanges })
+    applyNewtabPrivacyModeFromStartup(stored[NEWTAB_PRIVACY_MODE_STORAGE_KEY])
     if (backgroundMutationVersionAtStart === backgroundSettingsMutationVersion) {
       preloadBackgroundSettings(stored[STORAGE_KEYS.newTabBackgroundSettings])
     }
@@ -6072,6 +6603,9 @@ async function refreshNewTab({ showLoading = true }: RefreshNewTabOptions = {}):
     state.workspaceSettings = normalizeNewTabWorkspaceSettings(stored[STORAGE_KEYS.newTabWorkspaceSettings], {
       validBookmarkIds: state.allBookmarkMap.keys()
     })
+    seedMigratedSubTabHints(
+      deriveInitialSubTabHintsFromRawModuleSettings(rawStoredModuleSettings)
+    )
     state.moduleSettings = normalizeNewTabModuleSettings(stored[STORAGE_KEYS.newTabModuleSettings])
     if (backgroundMutationVersionAtStart === backgroundSettingsMutationVersion) {
       state.backgroundSettings = preloadedBackgroundSettings || state.backgroundSettings
@@ -6116,6 +6650,9 @@ async function refreshNewTab({ showLoading = true }: RefreshNewTabOptions = {}):
       void hydrateNewTabSearchAndTags(refreshVersion)
     })
     runIdle(() => {
+      void runIdleDailyWallpaperRotation(refreshVersion)
+    }, { timeout: 2500 })
+    runIdle(() => {
       if (refreshVersion !== newTabRefreshVersion || !newTabControllerStarted) return
       const toggleVersion = newTabNaturalSearchToggleVersion
       void refreshNewTabNaturalSearchAiConfiguredState().then((configured) => {
@@ -6155,6 +6692,7 @@ async function hydrateNewTabSearchAndTags(refreshVersion = newTabRefreshVersion)
     state.searchSnapshotIndex = normalizeNewTabContentSnapshotIndex(snapshotIndex)
     state.searchSnapshotSettings = snapshotSettings
     state.activity = activity
+    bumpNewTabActivityVersion()
     state.workspaceSettings = normalizeNewTabWorkspaceSettings(state.workspaceSettings, {
       validBookmarkIds: state.allBookmarkMap.keys(),
       legacyPinnedIds: state.activity.pinnedIds
@@ -6299,16 +6837,29 @@ function render(): void {
     lastRenderedShellKey === shellKey &&
     renderBookmarkSections()
   ) {
+    syncRenderedWidgetsDockProps()
     scheduleAdaptiveNewTabLayoutUpdate()
     recordNewTabFirstBookmarksRendered()
     return
   }
 
+  const previousView = getNewtabContentView()
   cancelScheduledAdaptiveNewTabLayoutUpdate()
   if (contentState.type !== 'bookmarks') {
     dispatchNewtabBookmarkContentView(null)
   }
-  dispatchNewtabContentView(createContentStateView(contentState))
+  const nextView = createContentStateView(contentState)
+  const viewToDispatch =
+    previousView?.type === 'page' &&
+    nextView.type === 'page' &&
+    previousView.iconVerticalCenter === nextView.iconVerticalCenter
+      ? {
+          ...nextView,
+          primaryCollisionOffsetY: previousView.primaryCollisionOffsetY
+        }
+      : nextView
+  dispatchNewtabContentView(viewToDispatch)
+  syncRenderedWidgetsDockProps()
   lastRenderedContentKey = contentKey
   lastRenderedShellKey = shellKey
   scheduleAdaptiveNewTabLayoutUpdate()
@@ -6369,7 +6920,9 @@ function getContentStateSignature(contentState: NewTabContentState): string {
 
 function getNewTabShellSignature(): string {
   return [
+    state.utilitySettingsHydrated,
     onboardingCompleted,
+    getNewTabUtilityModulesSignature(state.moduleSettings),
     state.searchSettings.enabled,
     state.searchSettings.webSearchEnabled,
     state.searchSettings.openInNewTab,
@@ -6381,6 +6934,234 @@ function getNewTabShellSignature(): string {
     state.searchSettings.offsetY,
     state.searchSettings.background
   ].join('|')
+}
+
+function hasBookmarkAwareDockModule(settings: NewTabModuleSettings): boolean {
+  return Boolean(
+    settings.spaces ||
+      settings.digest ||
+      settings.rss ||
+      settings.reminders
+  )
+}
+
+function handleWidgetBookmarkOpen(payload: NewTabRecordOpenPayload): void {
+  const bookmark = getBookmarkById(payload.id)
+  if (bookmark) {
+    void recordBookmarkOpen(bookmark)
+  }
+}
+
+function handleWidgetBookmarkOpenById(bookmarkId: string): void {
+  const bookmark = getBookmarkById(bookmarkId)
+  if (bookmark) {
+    void recordBookmarkOpen(bookmark)
+  }
+}
+
+function seedMigratedSubTabHints(migratedHints: NewTabMigratedSubTabHints): void {
+  const entries = Object.entries(migratedHints) as Array<[NewTabConsolidatedModuleKey, string | undefined]>
+  if (entries.length === 0) {
+    return
+  }
+  let nextHints: NewTabMigratedSubTabHints | null = null
+  for (const [moduleKey, hint] of entries) {
+    if (!hint || readPersistedModuleSubTab(moduleKey) !== null) {
+      continue
+    }
+    writePersistedModuleSubTab(moduleKey, hint)
+    if (!nextHints) {
+      nextHints = { ...state.initialSubTabHints }
+    }
+    ;(nextHints as Record<string, string>)[moduleKey] = hint
+  }
+  if (nextHints) {
+    state.initialSubTabHints = nextHints
+  }
+}
+
+function handleConsumeInitialSubTabHint(module: NewTabConsolidatedModuleKey): void {
+  if (!(module in state.initialSubTabHints)) {
+    return
+  }
+  const nextHints: NewTabMigratedSubTabHints = { ...state.initialSubTabHints }
+  delete nextHints[module]
+  state.initialSubTabHints = nextHints
+  syncRenderedWidgetsDockProps()
+}
+
+function handleWidgetBookmarkMenuOpen(
+  bookmark: NewTabBookmarkItem,
+  event: ReactMouseEvent<HTMLElement>
+): void {
+  handleBookmarkContextMenu(bookmark.id, event)
+}
+
+function handleWidgetBookmarkCreated(): void {
+  bookmarkTreeEventVersion += 1
+  scheduleBookmarkChangeRefresh()
+}
+
+function handleOpenInboxFromWidget(): void {
+  openOptionsHash('#inbox')
+}
+
+function buildNewtabWidgetsDockProps(): NewtabContentHostProps | null {
+  if (!hasVisibleNewTabDockModules(state.moduleSettings)) {
+    return null
+  }
+  const openInNewTab = state.generalSettings.openBookmarksInNewTab
+  const sharedBookmarks = hasBookmarkAwareDockModule(state.moduleSettings)
+    ? state.allBookmarks
+    : undefined
+  return {
+    clock: state.moduleSettings.clock,
+    spaces: state.moduleSettings.spaces,
+    digest: state.moduleSettings.digest,
+    reminders: state.moduleSettings.reminders,
+    rss: state.moduleSettings.rss,
+    focus: state.moduleSettings.focus,
+    countdown: state.moduleSettings.countdown,
+    worldClock: state.moduleSettings.worldClock,
+    weather: state.moduleSettings.weather,
+    notes: state.moduleSettings.notes,
+    calculator: state.moduleSettings.calculator,
+    quote: state.moduleSettings.quote,
+    order: state.moduleSettings.order,
+    placement: state.moduleSettings.placement,
+    size: state.moduleSettings.size,
+    initialSubTabHints: state.initialSubTabHints,
+    onConsumeInitialTabHint: handleConsumeInitialSubTabHint,
+    sharedBookmarks,
+    spaceBookmarks: state.moduleSettings.spaces ? state.allBookmarks : undefined,
+    digestBookmarks: state.moduleSettings.digest ? state.allBookmarks : undefined,
+    openInNewTab,
+    openSpaceInNewTab: openInNewTab,
+    openDigestInNewTab: openInNewTab,
+    openRssInNewTab: openInNewTab,
+    openRemindersInNewTab: openInNewTab,
+    workspaceSettings: state.workspaceSettings,
+    onOpenBookmarkMenu: handleWidgetBookmarkMenuOpen,
+    onRecordOpen: handleWidgetBookmarkOpen,
+    onBookmarkCreated: handleWidgetBookmarkCreated,
+    onOpenInbox: handleOpenInboxFromWidget
+  }
+}
+
+function areWidgetsDockPropsEqual(
+  left: NewtabContentHostProps | null,
+  right: NewtabContentHostProps | null
+): boolean {
+  if (left === right) {
+    return true
+  }
+  if (!left || !right) {
+    return false
+  }
+  return (
+    left.clock === right.clock &&
+    left.spaces === right.spaces &&
+    left.digest === right.digest &&
+    left.reminders === right.reminders &&
+    left.rss === right.rss &&
+    left.focus === right.focus &&
+    left.countdown === right.countdown &&
+    left.worldClock === right.worldClock &&
+    left.weather === right.weather &&
+    left.notes === right.notes &&
+    left.calculator === right.calculator &&
+    left.quote === right.quote &&
+    left.order === right.order &&
+    left.placement === right.placement &&
+    left.size === right.size &&
+    left.initialSubTabHints === right.initialSubTabHints &&
+    left.onConsumeInitialTabHint === right.onConsumeInitialTabHint &&
+    left.sharedBookmarks === right.sharedBookmarks &&
+    left.spaceBookmarks === right.spaceBookmarks &&
+    left.digestBookmarks === right.digestBookmarks &&
+    left.openInNewTab === right.openInNewTab &&
+    left.openSpaceInNewTab === right.openSpaceInNewTab &&
+    left.openDigestInNewTab === right.openDigestInNewTab &&
+    left.openRssInNewTab === right.openRssInNewTab &&
+    left.openRemindersInNewTab === right.openRemindersInNewTab &&
+    left.workspaceSettings === right.workspaceSettings &&
+    left.onOpenBookmarkMenu === right.onOpenBookmarkMenu &&
+    left.onRecordOpen === right.onRecordOpen &&
+    left.onBookmarkCreated === right.onBookmarkCreated &&
+    left.onOpenInbox === right.onOpenInbox
+  )
+}
+
+function syncRenderedWidgetsDockProps(): void {
+  const nextDockProps = buildNewtabWidgetsDockProps()
+  if (!areWidgetsDockPropsEqual(getNewtabWidgetsDockProps(), nextDockProps)) {
+    dispatchNewtabWidgetsDockProps(nextDockProps)
+  }
+  if (!hasVisibleNewTabDockModules(state.moduleSettings)) {
+    return
+  }
+  const openInNewTab = state.generalSettings.openBookmarksInNewTab
+  const nextSharedBookmarks = hasBookmarkAwareDockModule(state.moduleSettings)
+    ? state.allBookmarks
+    : undefined
+  const nextSpaceBookmarks = state.moduleSettings.spaces ? state.allBookmarks : undefined
+  const nextDigestBookmarks = state.moduleSettings.digest ? state.allBookmarks : undefined
+  patchNewtabContentView((view) => {
+    if (view.type !== 'page') {
+      return view
+    }
+    let changed = false
+    const nextModules = view.modules.map((module) => {
+      if (module.kind !== 'widgets-dock') {
+        return module
+      }
+      if (
+        module.sharedBookmarks === nextSharedBookmarks &&
+        module.spaceBookmarks === nextSpaceBookmarks &&
+        module.digestBookmarks === nextDigestBookmarks &&
+        module.openInNewTab === openInNewTab &&
+        module.openSpaceInNewTab === openInNewTab &&
+        module.openRssInNewTab === openInNewTab &&
+        module.openRemindersInNewTab === openInNewTab &&
+        module.openDigestInNewTab === openInNewTab &&
+        module.workspaceSettings === state.workspaceSettings &&
+        module.widgetPlacement === state.moduleSettings.placement &&
+        module.widgetSize === state.moduleSettings.size &&
+        module.moduleOrder === state.moduleSettings.order &&
+        module.initialSubTabHints === state.initialSubTabHints &&
+        module.onConsumeInitialTabHint === handleConsumeInitialSubTabHint
+      ) {
+        return module
+      }
+      changed = true
+      return {
+        ...module,
+        moduleOrder: state.moduleSettings.order,
+        widgetPlacement: state.moduleSettings.placement,
+        widgetSize: state.moduleSettings.size,
+        initialSubTabHints: state.initialSubTabHints,
+        onConsumeInitialTabHint: handleConsumeInitialSubTabHint,
+        sharedBookmarks: nextSharedBookmarks,
+        spaceBookmarks: nextSpaceBookmarks,
+        digestBookmarks: nextDigestBookmarks,
+        openInNewTab,
+        openSpaceInNewTab: openInNewTab,
+        openRssInNewTab: openInNewTab,
+        openRemindersInNewTab: openInNewTab,
+        openDigestInNewTab: openInNewTab,
+        workspaceSettings: state.workspaceSettings
+      }
+    })
+    return changed ? { ...view, modules: nextModules } : view
+  })
+}
+
+function invalidateNewTabLayoutStartupCaches(): void {
+  clearNewtabBookmarkPrebootSnapshot()
+  try {
+    window.localStorage.removeItem(getAutoSearchOffsetCacheKey())
+  } catch {
+  }
 }
 
 function renderDeleteToast(): void {
@@ -6540,12 +7321,31 @@ function scheduleAutoSearchLayoutReveal(): void {
       scheduleAutoSearchLayoutReveal()
       return
     }
-    writeCachedAutoSearchOffsetY(view.shell.offsetY)
+    if (!getNewtabDragUiView().widgetDragging) {
+      writeCachedAutoSearchOffsetY(view.shell.offsetY)
+    }
     setAutoSearchLayoutPending(false)
   })
 }
 
+function scheduleVerticalCenterContentSettle(primaryContent: HTMLElement): void {
+  if (verticalCenterContentSettleFrame) {
+    return
+  }
+  verticalCenterContentSettleFrame = window.requestAnimationFrame(() => {
+    verticalCenterContentSettleFrame = window.requestAnimationFrame(() => {
+      verticalCenterContentSettleFrame = 0
+      settledVerticalCenterContent = primaryContent
+      runBatchedAdaptiveLayoutUpdate()
+    })
+  })
+}
+
 function runBatchedAdaptiveLayoutUpdate(): void {
+  if (getNewtabDragUiView().widgetDragging) {
+    return
+  }
+
   const layoutNodes = getNewtabContentLayoutNodes()
   const contentView = getNewtabContentView()
   const page = layoutNodes.page
@@ -6553,11 +7353,40 @@ function runBatchedAdaptiveLayoutUpdate(): void {
   const slot = registeredSlot && page?.contains(registeredSlot)
     ? registeredSlot
     : null
+  const hasIconVerticalCenter =
+    contentView?.type === 'page' &&
+    contentView.iconVerticalCenter === 'true'
+  const iconVerticalCenter =
+    hasIconVerticalCenter &&
+    page?.dataset.effectiveIconVerticalCenter !== 'false'
+  const flowIconVerticalCenter =
+    hasIconVerticalCenter &&
+    !iconVerticalCenter
+  const primaryContent = iconVerticalCenter ? layoutNodes.primaryContent : null
+  const collisionUtilityStack = iconVerticalCenter ? layoutNodes.utilityStack : null
+  const currentCollisionOffset = contentView?.type === 'page'
+    ? contentView.primaryCollisionOffsetY
+    : 0
+
   if (!page || !slot) {
     resetAutoSearchLayoutSettle()
     state.searchOffsetBounds = { ...SEARCH_OFFSET_BOUNDS_FALLBACK }
     state.searchWidthBounds = { ...SEARCH_WIDTH_BOUNDS_FALLBACK }
-    patchNewtabPageCollisionOffset(0)
+    if (!page || !iconVerticalCenter) {
+      patchNewtabPageCollisionOffset(0)
+    } else if (primaryContent && settledVerticalCenterContent !== primaryContent) {
+      scheduleVerticalCenterContentSettle(primaryContent)
+    } else {
+      const primaryContentRect = primaryContent?.getBoundingClientRect()
+      const collisionUtilityRect = collisionUtilityStack?.getBoundingClientRect()
+      const collisionOffset = collisionUtilityRect && primaryContentRect
+        ? getVerticalCenterCollisionOffset({
+            utilityBottom: collisionUtilityRect.bottom,
+            contentTop: primaryContentRect.top - currentCollisionOffset
+          })
+        : 0
+      patchNewtabPageCollisionOffset(collisionOffset)
+    }
     syncSearchWidthControl()
     syncSearchOffsetControl()
     return
@@ -6566,52 +7395,58 @@ function runBatchedAdaptiveLayoutUpdate(): void {
   const previousModule = slot.previousElementSibling instanceof HTMLElement
     ? slot.previousElementSibling
     : null
-  const iconVerticalCenter = contentView?.type === 'page' && contentView.iconVerticalCenter === 'true'
-  const primaryContent = iconVerticalCenter ? layoutNodes.primaryContent : null
-  const collisionUtilityStack = iconVerticalCenter ? layoutNodes.utilityStack : null
 
   if (primaryContent && settledVerticalCenterContent !== primaryContent) {
-    // Until one frame after this content block first paints, its
-    // content-visibility sections report contain-intrinsic-size placeholder
-    // heights (verified by probe), so the vertically centered anchor — and any
-    // offset centered against it — measures wrong and would visibly snap later.
-    // Keep the current (cache-trusted) position and re-run after first paint.
-    if (!verticalCenterContentSettleFrame) {
-      verticalCenterContentSettleFrame = window.requestAnimationFrame(() => {
-        verticalCenterContentSettleFrame = window.requestAnimationFrame(() => {
-          verticalCenterContentSettleFrame = 0
-          settledVerticalCenterContent = primaryContent
-          runBatchedAdaptiveLayoutUpdate()
-        })
-      })
-    }
+    scheduleVerticalCenterContentSettle(primaryContent)
     return
   }
 
   const viewportWidth = getNewtabViewportWidth()
-  const shellRect = layoutNodes.shell?.getBoundingClientRect()
+  const shell = layoutNodes.shell
+  const shellRect = shell?.getBoundingClientRect()
+  const shellScrollTop = shell?.scrollTop ?? 0
+  const shellStyle = shell ? getComputedStyle(shell) : null
+  const shellPadTop = shellStyle ? (Number.parseFloat(shellStyle.paddingTop) || 0) : 0
+  const shellPadBottom = shellStyle ? (Number.parseFloat(shellStyle.paddingBottom) || 0) : 0
   const slotRect = slot.getBoundingClientRect()
+  const slotTop = slotRect.top + shellScrollTop
+  const slotBottom = slotRect.bottom + shellScrollTop
   const previousModuleRect = previousModule?.getBoundingClientRect()
-  const nextModuleRect = iconVerticalCenter
-    ? getSearchAutoVerticalCenterNextModule(slot, layoutNodes.primarySlot)?.getBoundingClientRect()
-    : null
+  const previousModuleBottom = previousModuleRect ? previousModuleRect.bottom + shellScrollTop : undefined
+  const aboveZone =
+    layoutNodes.aboveZoneRef &&
+    layoutNodes.utilityStack?.contains(layoutNodes.aboveZoneRef) &&
+    layoutNodes.aboveZoneRef.dataset.widgetZoneEmpty !== 'true'
+      ? layoutNodes.aboveZoneRef
+      : null
+  const belowZone =
+    layoutNodes.belowZoneRef &&
+    layoutNodes.belowZoneRef.dataset.widgetZoneEmpty !== 'true'
+      ? layoutNodes.belowZoneRef
+      : null
+  const footerZone =
+    layoutNodes.footerZoneRef &&
+    layoutNodes.footerZoneRef.dataset.widgetZoneEmpty !== 'true'
+      ? layoutNodes.footerZoneRef
+      : null
   const primaryContentRect = primaryContent?.getBoundingClientRect()
+  const primaryBaseTop = primaryContentRect
+    ? primaryContentRect.top + shellScrollTop - currentCollisionOffset
+    : undefined
   const collisionUtilityRect = collisionUtilityStack?.getBoundingClientRect()
-  const currentCollisionOffset = contentView?.type === 'page'
-    ? contentView.primaryCollisionOffsetY
-    : 0
+  const collisionUtilityBottom = collisionUtilityRect ? collisionUtilityRect.bottom + shellScrollTop : undefined
   const currentOffsetY = getCurrentSearchOffsetY(slot)
 
   const viewportTop = shellRect?.top ?? 0
-  const viewportBottom = shellRect?.bottom ?? getNewtabViewportHeight()
+  const viewportBottom = shell ? viewportTop + shell.clientHeight : getNewtabViewportHeight()
   const bounds = getAdaptiveSearchOffsetBounds({
     currentOffsetY,
-    searchTop: slotRect.top,
-    searchBottom: slotRect.bottom,
+    searchTop: slotTop,
+    searchBottom: slotBottom,
     viewportTop,
     viewportBottom,
-    previousModuleBottom: previousModuleRect?.bottom,
-    primaryContentTop: primaryContentRect?.top,
+    previousModuleBottom,
+    primaryContentTop: primaryBaseTop,
     minimumGap: NEWTAB_LAYOUT_SAFE_GAP,
     absoluteMin: SEARCH_OFFSET_ABSOLUTE_MIN,
     absoluteMax: SEARCH_OFFSET_ABSOLUTE_MAX
@@ -6622,23 +7457,10 @@ function runBatchedAdaptiveLayoutUpdate(): void {
     automaticWidth: Boolean(getComputedStyle(slot).getPropertyValue('--search-auto-width').trim())
   })
 
-  let collisionOffset = 0
-  if (iconVerticalCenter) {
-    if (collisionUtilityRect && primaryContentRect) {
-      collisionOffset = getVerticalCenterCollisionOffset({
-        utilityBottom: collisionUtilityRect.bottom,
-        // The rect already includes the slot's current translateY. Remove that
-        // rendered offset so repeated measurements solve against one stable
-        // baseline instead of alternating between the shifted and base tops.
-        contentTop: primaryContentRect.top - currentCollisionOffset
-      })
-    }
-  }
-
   state.searchOffsetBounds = bounds
   state.searchWidthBounds = widthBounds
   const nextSearchWidth = clampNumber(state.searchSettings.width, widthBounds.min, widthBounds.max, DEFAULT_SEARCH_SETTINGS.width)
-  let nextSearchOffsetY = getCurrentSearchOffsetY(slot)
+  let nextSearchOffsetY = currentOffsetY
   if (!state.searchSettings.autoVerticalCenter) {
     nextSearchOffsetY = clampNumber(
       state.searchSettings.offsetY,
@@ -6646,21 +7468,97 @@ function runBatchedAdaptiveLayoutUpdate(): void {
       bounds.max,
       DEFAULT_SEARCH_SETTINGS.offsetY
     )
+  } else if (flowIconVerticalCenter) {
+    const pageContentTop = viewportTop + shellPadTop
+    const visiblePageHeight = shell
+      ? Math.max(0, shell.clientHeight - shellPadTop - shellPadBottom)
+      : Math.max(0, viewportBottom - viewportTop - shellPadTop - shellPadBottom)
+    const utilityStackRect = layoutNodes.utilityStack?.getBoundingClientRect()
+    const utilityStackBottom = utilityStackRect ? utilityStackRect.bottom + shellScrollTop : undefined
+    const primarySlotRect = layoutNodes.primarySlot?.getBoundingClientRect()
+    const primarySlotBottom = primarySlotRect ? primarySlotRect.bottom + shellScrollTop : undefined
+    const belowZoneRect = belowZone?.getBoundingClientRect()
+    const belowZoneBottom = belowZoneRect ? belowZoneRect.bottom + shellScrollTop : undefined
+    const footerZoneRect = footerZone?.getBoundingClientRect()
+    const baseSearchTop = slotTop - currentOffsetY
+    const aboveSlotInUtility = Math.max(0, baseSearchTop - pageContentTop)
+    const belowSlotInUtility = utilityStackBottom !== undefined
+      ? Math.max(slotRect.height, utilityStackBottom - slotTop)
+      : slotRect.height
+    const baseUtilityHeight = aboveSlotInUtility + belowSlotInUtility
+    const primaryHeight = primarySlotRect ? primarySlotRect.height : 0
+    const belowHeight = belowZoneRect
+      ? (primarySlotBottom !== undefined && belowZoneBottom !== undefined
+          ? Math.max(belowZoneRect.height, belowZoneBottom - primarySlotBottom)
+          : belowZoneRect.height)
+      : 0
+    const footerHeight = footerZoneRect ? footerZoneRect.height : 0
+    const baseFreeSpace = Math.max(
+      0,
+      visiblePageHeight - baseUtilityHeight - primaryHeight - belowHeight - footerHeight
+    )
+    const availableTop = previousModuleBottom !== undefined
+      ? Math.max(pageContentTop, previousModuleBottom + NEWTAB_LAYOUT_SAFE_GAP)
+      : pageContentTop
+    nextSearchOffsetY = getFlowCenteredSearchOffsetY({
+      baseSearchTop,
+      availableTop,
+      baseFreeSpace,
+      minOffsetY: bounds.min,
+      maxOffsetY: bounds.max
+    })
+  } else if (iconVerticalCenter && aboveZone) {
+    const pageContentTop = viewportTop + shellPadTop
+    const baseSearchTop = slotTop - currentOffsetY
+    const aboveZoneBottom = aboveZone.getBoundingClientRect().bottom + shellScrollTop
+    const blockHeight = Math.max(slotRect.height, aboveZoneBottom - slotTop)
+    const availableTop = previousModuleBottom !== undefined
+      ? Math.max(pageContentTop, previousModuleBottom + NEWTAB_LAYOUT_SAFE_GAP)
+      : pageContentTop
+    const availableBottom = Number.isFinite(primaryBaseTop)
+      ? Number(primaryBaseTop) - NEWTAB_LAYOUT_SAFE_GAP
+      : viewportBottom - NEWTAB_LAYOUT_SAFE_GAP
+    nextSearchOffsetY = getBlockCenteredSearchOffsetY({
+      baseSearchTop,
+      blockHeight,
+      availableTop,
+      availableBottom,
+      minOffsetY: bounds.min,
+      maxOffsetY: bounds.max
+    })
+  } else if (!hasIconVerticalCenter && (contentView?.type === 'page' && (contentView.contentState === 'bookmarks' || Boolean(aboveZone) || Boolean(belowZone) || Boolean(footerZone)))) {
+    nextSearchOffsetY = clampNumber(0, bounds.min, bounds.max, 0)
   } else {
+    const fallbackNextModule = iconVerticalCenter
+      ? getSearchAutoVerticalCenterNextModule(slot, layoutNodes.primarySlot)
+      : null
+    const fallbackNextModuleRect = fallbackNextModule?.getBoundingClientRect()
+    const nextModuleTop = iconVerticalCenter && Number.isFinite(primaryBaseTop) && fallbackNextModule === primaryContent
+      ? primaryBaseTop
+      : fallbackNextModuleRect ? fallbackNextModuleRect.top + shellScrollTop : undefined
     nextSearchOffsetY = getAutoCenteredSearchOffsetY({
       currentOffsetY,
-      searchTop: slotRect.top,
-      searchBottom: slotRect.bottom,
+      searchTop: slotTop,
+      searchBottom: slotBottom,
       viewportTop,
       viewportBottom,
-      previousModuleBottom: previousModuleRect?.bottom,
-      nextModuleTop: nextModuleRect?.top,
+      previousModuleBottom,
+      nextModuleTop,
       minimumGap: NEWTAB_LAYOUT_SAFE_GAP,
       minOffsetY: bounds.min,
       maxOffsetY: bounds.max,
       fallbackOffsetY: currentOffsetY
     })
   }
+
+  let collisionOffset = 0
+  if (iconVerticalCenter && collisionUtilityBottom !== undefined && primaryBaseTop !== undefined) {
+    collisionOffset = getVerticalCenterCollisionOffset({
+      utilityBottom: collisionUtilityBottom + (nextSearchOffsetY - currentOffsetY),
+      contentTop: primaryBaseTop
+    })
+  }
+
   const nextSearchLayoutReady = getNextAutoSearchLayoutReadyState({
     autoVerticalCenter: state.searchSettings.autoVerticalCenter,
     offsetY: nextSearchOffsetY,
@@ -6781,11 +7679,59 @@ function createNewTabLayout(primaryContent: NewTabPageModule): NewTabContentView
     modules.push(onboarding)
   }
 
+  if (state.moduleSettings.clock) {
+    modules.push({
+      id: 'clock',
+      kind: 'clock',
+      placement: 'utility'
+    })
+  }
+
   if (initializeSearchWidget()) {
     modules.push({
       id: 'search',
       kind: 'search',
       placement: 'utility'
+    })
+  }
+
+  if (hasVisibleNewTabDockModules(state.moduleSettings)) {
+    const sharedBookmarks = hasBookmarkAwareDockModule(state.moduleSettings)
+      ? state.allBookmarks
+      : undefined
+    modules.push({
+      id: 'widgets-dock',
+      kind: 'widgets-dock',
+      placement: 'utility',
+      moduleOrder: state.moduleSettings.order,
+      widgetPlacement: state.moduleSettings.placement,
+      widgetSize: state.moduleSettings.size,
+      initialSubTabHints: state.initialSubTabHints,
+      onConsumeInitialTabHint: handleConsumeInitialSubTabHint,
+      showClock: state.moduleSettings.clock,
+      showWorldClock: state.moduleSettings.worldClock,
+      showWeather: state.moduleSettings.weather,
+      showSpaces: state.moduleSettings.spaces,
+      showNotes: state.moduleSettings.notes,
+      showFocus: state.moduleSettings.focus,
+      showCountdown: state.moduleSettings.countdown,
+      showDigest: state.moduleSettings.digest,
+      showRss: state.moduleSettings.rss,
+      showReminders: state.moduleSettings.reminders,
+      showQuote: state.moduleSettings.quote,
+      showCalculator: state.moduleSettings.calculator,
+      sharedBookmarks,
+      spaceBookmarks: state.moduleSettings.spaces ? state.allBookmarks : undefined,
+      digestBookmarks: state.moduleSettings.digest ? state.allBookmarks : undefined,
+      openInNewTab: state.generalSettings.openBookmarksInNewTab,
+      openSpaceInNewTab: state.generalSettings.openBookmarksInNewTab,
+      openRssInNewTab: state.generalSettings.openBookmarksInNewTab,
+      openRemindersInNewTab: state.generalSettings.openBookmarksInNewTab,
+      openDigestInNewTab: state.generalSettings.openBookmarksInNewTab,
+      workspaceSettings: state.workspaceSettings,
+      onRecordDigestOpen: handleWidgetBookmarkOpenById,
+      onBookmarkCreated: handleWidgetBookmarkCreated,
+      onOpenInbox: handleOpenInboxFromWidget
     })
   }
 
@@ -6836,6 +7782,11 @@ function initializeSearchWidget(): boolean {
   const settings = state.searchSettings
   if (!settings.enabled) {
     refreshNewTabSearchSuggestionsAfterAiSettingsChange = null
+    refreshNewTabSearchSuggestionsAfterCustomBangsChange = null
+    refreshNewTabSearchSuggestionsAfterPrivacyChange = null
+    refreshNewTabSearchSuggestionsAfterOpenTabsChange = null
+    refreshNewTabSearchSuggestionsAfterStatusSetsChange = null
+    refreshNewTabSearchSuggestionsAfterActivityChange = null
     setAutoSearchLayoutPending(false)
     dispatchNewtabSearchWidgetView(null)
     return false
@@ -6859,8 +7810,93 @@ function initializeSearchWidget(): boolean {
   let webSearchRequestId = 0
   let visibleSuggestionQuery = ''
   let visibleSuggestionIndex = state.preparedSearchIndex
+  let dismissedSyntaxTokenKey = ''
+  let lastRenderedSyntaxTokenKey = ''
   const suggestionIdentity = (item: NewTabSearchSuggestion) => `${item.suggestionType}:${item.id}`
+  const applyRemovedChipQuery = (nextQuery: string) => {
+    const input = getSearchInput()
+    if (!input) return
+    const trailingToken = parseActiveSearchSyntaxToken(nextQuery, nextQuery.length)
+    dismissedSyntaxTokenKey = trailingToken && trailingToken.query.length > 0 ? trailingToken.key : ''
+    input.value = nextQuery
+    syncSearchInputActions(input)
+    input.focus({ preventScroll: true })
+    input.setSelectionRange(nextQuery.length, nextQuery.length)
+    if (nextQuery.trim()) {
+      scheduleSuggestionsRender({ immediate: true })
+    } else {
+      hideSuggestions()
+    }
+  }
+  const getSyntaxAutocompleteSuggestions = (query: string): NewTabSyntaxAutocompleteSuggestion[] => {
+    if (getNewtabPrivacyMode()) return []
+    const input = getSearchInput()
+    const cursor = input && input.value === query ? (input.selectionStart ?? query.length) : query.length
+    const result = getSearchAutocompleteSuggestions(query, cursor, getNewTabSyntaxAutocompleteSource())
+    if (!result.active || !result.items.length || result.active.key === dismissedSyntaxTokenKey) {
+      return []
+    }
+    const activeToken = result.active
+    return result.items.map((item) => ({
+      suggestionType: 'syntax-autocomplete',
+      id: item.id,
+      title: item.label,
+      url: '',
+      folderTitle: '',
+      folderPath: '',
+      activeToken,
+      item
+    }))
+  }
   const ownsWidget = () => widgetGeneration === searchWidgetGeneration && newTabControllerStarted
+  const openTabsLens = createNewtabOpenTabsLensController({
+    getBookmarks: () => state.allBookmarks,
+    onViewChange: (openTabsLensView) => {
+      if (!ownsWidget()) return
+      patchNewtabSearchWidgetView({ openTabsLens: openTabsLensView })
+      if (openTabsLensView) {
+        showSearchPanel()
+        openSearchCombobox()
+      }
+    },
+    onNotice: (title, detail, tone) => publishNewTabNotice(title, detail, tone),
+    onBookmarksChanged: () => refreshNewTab({ showLoading: false }),
+    onHidePanel: () => hideSuggestions()
+  })
+  triggerNewtabOpenTabsLens = () => {
+    if (!ownsWidget()) return
+    if (getNewtabPrivacyMode()) {
+      openTabsLens.clear()
+      return
+    }
+    const input = getSearchInput()
+    if (!input) return
+    if (openTabsLens.isActive()) {
+      input.value = ''
+      syncSearchInputActions(input)
+      hideSuggestions()
+      input.focus({ preventScroll: true })
+      return
+    }
+    input.value = '/tabs '
+    syncSearchInputActions(input)
+    input.focus({ preventScroll: true })
+    input.setSelectionRange(input.value.length, input.value.length)
+    scheduleSuggestionsRender({ immediate: true })
+  }
+  const getDisplayedInstantItems = (query: string): NewtabInstantSearchItem[] => {
+    if (visibleSuggestionQuery !== query) {
+      return []
+    }
+    if (getNewtabPrivacyMode() && query.trim().startsWith('!')) {
+      return []
+    }
+    return searchSuggestions.flatMap((suggestion) =>
+      isCommandSuggestion(suggestion) && suggestion.instantItem
+        ? [suggestion.instantItem]
+        : []
+    )
+  }
 
   const getSearchNodes = (): NewtabSearchWidgetNodes => getNewtabSearchWidgetNodes()
   const getSearchInput = (): HTMLInputElement | null => getSearchNodes().input
@@ -6902,10 +7938,26 @@ function initializeSearchWidget(): boolean {
             return
           }
           input.value = ''
+          dismissedSearchQuery = null
+          dismissedSyntaxTokenKey = ''
+          lastRenderedSyntaxTokenKey = ''
           patchNewtabSearchWidgetView({ webSearchError: '' })
           syncSearchInputActions(input)
-          hideSuggestions()
-          input.focus()
+          input.focus({ preventScroll: true })
+          scheduleSuggestionsRender({ immediate: true })
+        },
+        onInputCursorChange: () => {
+          if (searchInputComposing || !hasSearchInteraction()) {
+            return
+          }
+          const input = getSearchInput()
+          if (!input || !input.value.trim()) {
+            return
+          }
+          const nextSyntaxKey = getSyntaxAutocompleteSuggestions(input.value)[0]?.activeToken.key ?? ''
+          if (nextSyntaxKey !== lastRenderedSyntaxTokenKey) {
+            scheduleSuggestionsRender({ immediate: true })
+          }
         },
         onInputFocus: () => {
           scheduleSuggestionsRender({ immediate: true })
@@ -6915,6 +7967,7 @@ function initializeSearchWidget(): boolean {
           if (!input) {
             return
           }
+          dismissedSyntaxTokenKey = ''
           syncSearchInputActions(input)
           patchNewtabSearchWidgetView({ webSearchError: '' })
           scheduleSuggestionsRender()
@@ -6935,25 +7988,47 @@ function initializeSearchWidget(): boolean {
           }
           if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
             event.preventDefault()
+            if (openTabsLens.moveActive(event.key === 'ArrowDown' ? 1 : -1)) {
+              return
+            }
             moveActiveSuggestion(event.key === 'ArrowDown' ? 1 : -1)
             return
           }
 
-          if (event.key === 'Enter' && activeSuggestionIndex >= 0 && !event.metaKey && !event.ctrlKey &&
-            visibleSuggestionQuery === input.value && visibleSuggestionIndex === state.preparedSearchIndex && state.searchIndexReady) {
-            const suggestion = searchSuggestions[activeSuggestionIndex]
-            if (suggestion) {
-              event.preventDefault()
-              input.value = suggestion.title
-              syncSearchInputActions(input)
-              hideSuggestions()
-              openSearchSuggestion(suggestion)
-            }
+          if (event.key === 'Enter' && !event.metaKey && !event.ctrlKey && openTabsLens.activateCurrent()) {
+            event.preventDefault()
             return
+          }
+
+          if (event.key === 'Tab' && !event.shiftKey && !event.metaKey && !event.ctrlKey && !event.altKey) {
+            const candidate = activeSuggestionIndex >= 0 ? searchSuggestions[activeSuggestionIndex] : searchSuggestions[0]
+            if (candidate && isSyntaxAutocompleteSuggestion(candidate) && activateSearchSuggestion(candidate)) {
+              event.preventDefault()
+              return
+            }
+          }
+
+          if (event.key === 'Enter' && activeSuggestionIndex >= 0 && !event.metaKey && !event.ctrlKey) {
+            const suggestion = searchSuggestions[activeSuggestionIndex]
+            if (suggestion && activateSearchSuggestion(suggestion)) {
+              event.preventDefault()
+              return
+            }
           }
 
           if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) {
             event.preventDefault()
+            const activeSuggestion = activeSuggestionIndex >= 0 ? searchSuggestions[activeSuggestionIndex] : null
+            if (activeSuggestion && !isCommandSuggestion(activeSuggestion) && !isSyntaxAutocompleteSuggestion(activeSuggestion) && activeSuggestion.expandedUrl) {
+              const bookmark = state.allBookmarkMap.get(String(activeSuggestion.id)) || getBookmarkById(activeSuggestion.id)
+              if (bookmark) void recordBookmarkOpen(bookmark)
+              hideSuggestions()
+              openSearchTarget(activeSuggestion.expandedUrl, true)
+              return
+            }
+            if (tryOpenFastPathQuicklinkFromSearch(input.value, true)) {
+              return
+            }
             hideSuggestions()
             if (state.searchSettings.webSearchEnabled === false) {
               return
@@ -6973,6 +8048,17 @@ function initializeSearchWidget(): boolean {
           }
 
           event.preventDefault()
+          const firstSyntax = searchSuggestions.find(isSyntaxAutocompleteSuggestion)
+          if (firstSyntax && dismissedSyntaxTokenKey !== firstSyntax.activeToken.key) {
+            dismissedSyntaxTokenKey = firstSyntax.activeToken.key
+            const remaining = searchSuggestions.filter((item) => !isSyntaxAutocompleteSuggestion(item))
+            if (remaining.length > 0) {
+              renderSuggestions(remaining, { preserveActive: false, query: input.value })
+            } else {
+              hideSuggestions()
+            }
+            return
+          }
           if (searchSuggestions.length || searchPanelVisible || suggestionDebounceTimer) {
             hideSuggestions()
             return
@@ -6994,6 +8080,7 @@ function initializeSearchWidget(): boolean {
             const slot = getSearchSlot()
             if (slot && !hasSearchInteraction()) {
               hideSuggestions()
+              dismissedSearchQuery = null
             }
           }, 0)
         },
@@ -7001,11 +8088,75 @@ function initializeSearchWidget(): boolean {
           const input = getSearchInput()
           event.preventDefault()
           if (searchInputComposing) return
-          hideSuggestions()
-          if (!input || state.searchSettings.webSearchEnabled === false) {
+          if (!input) {
+            hideSuggestions()
             return
           }
-          executeWebSearch(input.value)
+          const submittedQuery = input.value
+          if (openTabsLens.activateCurrent()) {
+            return
+          }
+          if (activeSuggestionIndex >= 0 && visibleSuggestionQuery === submittedQuery) {
+            const activeSuggestion = searchSuggestions[activeSuggestionIndex]
+            if (activeSuggestion && activateSearchSuggestion(activeSuggestion, { expectedQuery: submittedQuery })) {
+              return
+            }
+          }
+          if (tryOpenFastPathQuicklinkFromSearch(submittedQuery, false)) {
+            return
+          }
+          const trimmedSubmittedQuery = submittedQuery.trim()
+          if (/^[:：/>》]/.test(trimmedSubmittedQuery)) {
+            const candidateSuggestions = visibleSuggestionQuery === submittedQuery
+              ? searchSuggestions
+              : getNewTabCommandSuggestions(submittedQuery)
+            const topCommand = candidateSuggestions.find(isCommandSuggestion)
+            if (topCommand) {
+              runCommandSuggestion(topCommand, input)
+              return
+            }
+          }
+          const submitWithInstantItems = (instantItems: NewtabInstantSearchItem[]) => {
+            const topInstantItem = instantItems[0]
+            if (topInstantItem?.kind === 'bang') {
+              hideSuggestions()
+              openSearchTarget(topInstantItem.url)
+              return
+            }
+            if (topInstantItem?.kind === 'copy' && topInstantItem.submitOnEnter !== false) {
+              void copyInstantSearchResult(topInstantItem.copyValue)
+              return
+            }
+            hideSuggestions()
+            if (state.searchSettings.webSearchEnabled === false) {
+              return
+            }
+            executeWebSearch(submittedQuery)
+          }
+          const displayedInstantItems = getDisplayedInstantItems(submittedQuery)
+          if (displayedInstantItems.length > 0) {
+            submitWithInstantItems(displayedInstantItems)
+            return
+          }
+          if (cachedSearchInstantModule || !submittedQuery.trim()) {
+            submitWithInstantItems(resolveLoadedInstantSearch(submittedQuery))
+            return
+          }
+          void loadSearchInstantModule()
+            .then((instantModule) => {
+              if (!ownsWidget() || getSearchInput()?.value !== submittedQuery) {
+                return
+              }
+              submitWithInstantItems(
+                instantModule.resolveNewtabInstantSearch(submittedQuery, getActiveCustomSearchBangs())
+              )
+            })
+            .catch(() => {
+              if (!ownsWidget() || getSearchInput()?.value !== submittedQuery) {
+                return
+              }
+              submitWithInstantItems([])
+            })
         },
         onToggleNatural: () => {
           const input = getSearchInput()
@@ -7072,16 +8223,109 @@ function initializeSearchWidget(): boolean {
     suggestionDebounceTimer = 0
     searchSuggestions = []
     visibleSuggestionQuery = ''
+    lastRenderedSyntaxTokenKey = ''
     activeSuggestionIndex = -1
+    openTabsLens.clear()
     patchNewtabSearchWidgetView({
       chips: [],
       hint: { type: 'empty' },
+      openTabsLens: null,
       sectionLabel: '书签匹配',
       suggestions: []
     })
     setSearchSuggestionsListVisible(true)
     hideSearchPanel()
     closeSearchCombobox()
+  }
+
+  const runCommandSuggestion = (
+    commandSuggestion: NewTabCommandSearchSuggestion,
+    input: HTMLInputElement
+  ): void => {
+    if (commandSuggestion.command.keepInputOpen) {
+      void commandSuggestion.command.run()
+      return
+    }
+    input.value = ''
+    syncSearchInputActions(input)
+    hideSuggestions()
+    openSearchSuggestion(commandSuggestion)
+  }
+
+  const tryOpenFastPathQuicklinkFromSearch = (rawQuery: string, forceNewTab = false): boolean => {
+    if (getNewtabPrivacyMode()) {
+      return false
+    }
+    const match = resolveFastPathQuicklinkMatch(rawQuery, state.allBookmarks)
+    if (!match) {
+      return false
+    }
+    const bookmark = state.allBookmarkMap.get(match.bookmarkId) || getBookmarkById(match.bookmarkId)
+    if (bookmark) {
+      void recordBookmarkOpen(bookmark)
+    }
+    hideSuggestions()
+    openSearchTarget(match.expandedUrl, forceNewTab)
+    return true
+  }
+
+  const activateSearchSuggestion = (
+    selectedSuggestion: NewTabSearchSuggestion,
+    options: { expectedQuery?: string } = {}
+  ): boolean => {
+    const currentInput = getSearchInput()
+    if (!currentInput || !ownsWidget()) {
+      return false
+    }
+    const queryToMatch = options.expectedQuery ?? currentInput.value
+    if (currentInput.value !== queryToMatch || visibleSuggestionQuery !== queryToMatch) {
+      return false
+    }
+    const syntaxSuggestion = isSyntaxAutocompleteSuggestion(selectedSuggestion) ? selectedSuggestion : null
+    const commandSuggestion = isCommandSuggestion(selectedSuggestion) ? selectedSuggestion : null
+    if (
+      !syntaxSuggestion &&
+      !commandSuggestion &&
+      (visibleSuggestionIndex !== state.preparedSearchIndex || !state.searchIndexReady)
+    ) {
+      return false
+    }
+    if (!searchSuggestions.some(item => suggestionIdentity(item) === suggestionIdentity(selectedSuggestion))) {
+      return false
+    }
+    if (syntaxSuggestion) {
+      const liveCursor = currentInput.selectionStart ?? currentInput.value.length
+      const liveActive = parseActiveSearchSyntaxToken(currentInput.value, liveCursor)
+      if (!liveActive || liveActive.key !== syntaxSuggestion.activeToken.key) {
+        return false
+      }
+      const { nextQuery, nextCursor } = applySearchAutocompleteItem(
+        currentInput.value,
+        syntaxSuggestion.activeToken,
+        syntaxSuggestion.item
+      )
+      dismissedSyntaxTokenKey = ''
+      currentInput.value = nextQuery
+      syncSearchInputActions(currentInput)
+      currentInput.focus({ preventScroll: true })
+      currentInput.setSelectionRange(nextCursor, nextCursor)
+      scheduleSuggestionsRender({ immediate: true })
+      return true
+    }
+    if (commandSuggestion) {
+      runCommandSuggestion(commandSuggestion, currentInput)
+      return true
+    }
+    currentInput.value = selectedSuggestion.title
+    syncSearchInputActions(currentInput)
+    hideSuggestions()
+    openSearchSuggestion(selectedSuggestion)
+    return true
+  }
+
+  const queryUsesOpenTabFilter = (rawQuery: string): boolean => {
+    const parsed = parseSearchQuery(rawQuery)
+    return Boolean(parsed.hasFilters?.includes('open') || parsed.excludedHasFilters?.includes('open'))
   }
 
   const renderSuggestions = (suggestionList: NewTabSearchSuggestion[], {
@@ -7099,8 +8343,10 @@ function initializeSearchWidget(): boolean {
     if (!ownsWidget() || input.value !== query) return
     const previousActive = preserveActive && activeSuggestionIndex >= 0 ? searchSuggestions[activeSuggestionIndex] : null
     const advancedSearch = isNewTabAdvancedSearchQuery(trimmedQuery)
-    const chips = createNewTabSearchChips(trimmedQuery)
+    const chips = createNewTabSearchChips(query, applyRemovedChipQuery)
     searchSuggestions = suggestionList
+    const firstSyntaxSuggestion = suggestionList.find(isSyntaxAutocompleteSuggestion)
+    lastRenderedSyntaxTokenKey = firstSyntaxSuggestion ? firstSyntaxSuggestion.activeToken.key : ''
     visibleSuggestionQuery = query
     visibleSuggestionIndex = state.preparedSearchIndex
     if (!searchSuggestions.length) {
@@ -7139,32 +8385,36 @@ function initializeSearchWidget(): boolean {
     }
 
     setSearchSuggestionsListVisible(true)
-    const sectionLabel = searchSuggestions.some(isCommandSuggestion)
-      ? '书签与命令'
-      : advancedSearch
-        ? '语法搜索匹配'
-        : '关键词书签匹配'
+    const privacyModeActive = getNewtabPrivacyMode()
+    const sectionLabel = privacyModeActive
+      ? '快捷命令'
+      : searchSuggestions.some(isSyntaxAutocompleteSuggestion)
+        ? '语法补全'
+        : searchSuggestions.some(isCommandSuggestion)
+          ? '书签与命令'
+          : advancedSearch
+            ? '语法搜索匹配'
+            : '关键词书签匹配'
     activeSuggestionIndex = previousActive
       ? searchSuggestions.findIndex(item => suggestionIdentity(item) === suggestionIdentity(previousActive)) : -1
+    if (
+      activeSuggestionIndex < 0 &&
+      searchSuggestions[0] &&
+      (isSyntaxAutocompleteSuggestion(searchSuggestions[0]) ||
+        (!isCommandSuggestion(searchSuggestions[0]) && searchSuggestions[0].expandedUrl))
+    ) {
+      activeSuggestionIndex = 0
+    }
 
     const onSelectSuggestion = (selectedSuggestion: NewTabSearchSuggestion) => {
-      const currentInput = getSearchInput()
-      if (!currentInput || !ownsWidget() || currentInput.value !== query || visibleSuggestionQuery !== query ||
-        visibleSuggestionIndex !== state.preparedSearchIndex || !state.searchIndexReady ||
-        !searchSuggestions.some(item => suggestionIdentity(item) === suggestionIdentity(selectedSuggestion))) {
-        return
-      }
-      currentInput.value = selectedSuggestion.title
-      syncSearchInputActions(currentInput)
-      hideSuggestions()
-      openSearchSuggestion(selectedSuggestion)
+      activateSearchSuggestion(selectedSuggestion, { expectedQuery: query })
     }
 
     patchNewtabSearchWidgetView({
       chips,
       hint: {
         type: 'text',
-        text: getSearchSuggestionHintText()
+        text: privacyModeActive ? getPrivacyCommandHintText() : getSearchSuggestionHintText()
       },
       sectionLabel,
       suggestions: searchSuggestions.map((suggestion, index) =>
@@ -7198,14 +8448,32 @@ function initializeSearchWidget(): boolean {
     suggestionRequestId = requestId
     window.clearTimeout(suggestionDebounceTimer)
     abortNewTabNaturalSearchRequest()
-    if (!query.trim()) { hideSuggestions(); return }
+    if (!query.trim()) {
+      openTabsLens.clear()
+      hideSuggestions()
+      return
+    }
     if (visibleSuggestionQuery !== query) {
       searchSuggestions = []
       activeSuggestionIndex = -1
       setActiveSearchDescendant('')
-      patchNewtabSearchWidgetView({ suggestions: [], hint: { type: 'empty' }, chips: createNewTabSearchChips(query) })
+      patchNewtabSearchWidgetView({
+        suggestions: [],
+        hint: { type: 'empty' },
+        chips: createNewTabSearchChips(query, applyRemovedChipQuery)
+      })
     }
     if (searchInputComposing) return
+    if (!cachedSearchInstantModule) {
+      void loadSearchInstantModule()
+        .then(() => {
+          if (!ownsWidget() || requestId !== suggestionRequestId || getSearchInput()?.value !== query) {
+            return
+          }
+          scheduleSuggestionsRender({ preserveActive: true, immediate: true })
+        })
+        .catch(() => undefined)
+    }
     const requestedIndex = state.preparedSearchIndex
     const isCurrent = () => ownsWidget() && requestId === suggestionRequestId && getSearchInput()?.value === query &&
       state.searchIndexReady && requestedIndex === state.preparedSearchIndex
@@ -7215,8 +8483,60 @@ function initializeSearchWidget(): boolean {
       if (!currentInput) {
         return
       }
+      if (getNewtabPrivacyMode()) {
+        openTabsLens.clear()
+        const commandOnlySuggestions = getNewTabCommandSuggestions(query, getDisplayedInstantItems(query))
+        if (commandOnlySuggestions.length > 0) {
+          renderSuggestions(commandOnlySuggestions, { preserveActive, query })
+        } else {
+          searchSuggestions = []
+          visibleSuggestionQuery = query
+          activeSuggestionIndex = -1
+          patchNewtabSearchWidgetView({
+            chips: [],
+            openTabsLens: null,
+            hint: {
+              type: 'text',
+              text: state.searchSettings.webSearchEnabled === false
+                ? '隐私护盾已开启 · 本地书签建议已隐藏'
+                : '隐私护盾已开启 · 本地书签建议已隐藏，按 Enter 可直接网页搜索'
+            },
+            sectionLabel: '隐私护盾',
+            suggestions: []
+          })
+          setSearchSuggestionsListVisible(false)
+          showSearchPanel()
+          openSearchCombobox()
+          setActiveSearchDescendant('')
+        }
+        return
+      }
+      if (openTabsLens.syncQuery(query)) {
+        searchSuggestions = []
+        visibleSuggestionQuery = query
+        activeSuggestionIndex = -1
+        patchNewtabSearchWidgetView({
+          chips: [],
+          hint: { type: 'empty' },
+          sectionLabel: '',
+          suggestions: []
+        })
+        setSearchSuggestionsListVisible(false)
+        setActiveSearchDescendant('')
+        showSearchPanel()
+        openSearchCombobox()
+        return
+      }
       if (!state.searchIndexReady && query.trim()) {
-        renderSearchIndexPreparingState(query)
+        const preReadySuggestions = [
+          ...getSyntaxAutocompleteSuggestions(query),
+          ...getNewTabCommandSuggestions(query, getDisplayedInstantItems(query))
+        ]
+        if (preReadySuggestions.length > 0) {
+          renderSuggestions(preReadySuggestions, { preserveActive, query })
+        } else {
+          renderSearchIndexPreparingState(query)
+        }
         void state.searchIndexReadyPromise.then(() => {
           const latestInput = getSearchInput()
           if (requestId !== suggestionRequestId || latestInput?.value !== query) {
@@ -7240,7 +8560,13 @@ function initializeSearchWidget(): boolean {
           return
         }
 
-        renderSuggestions(mergeNewTabCommandSuggestions(query, directSuggestions), { preserveActive, query })
+        renderSuggestions(
+          [
+            ...getSyntaxAutocompleteSuggestions(query),
+            ...mergeNewTabCommandSuggestions(query, directSuggestions, getDisplayedInstantItems(query))
+          ],
+          { preserveActive, query }
+        )
         if (!shouldLoadNaturalSearchSuggestions(query, directSuggestions)) {
           return
         }
@@ -7254,7 +8580,13 @@ function initializeSearchWidget(): boolean {
           }
 
           updateNaturalButton()
-          renderSuggestions(mergeNewTabCommandSuggestions(query, naturalSuggestions), { preserveActive: true, query })
+          renderSuggestions(
+            [
+              ...getSyntaxAutocompleteSuggestions(query),
+              ...mergeNewTabCommandSuggestions(query, naturalSuggestions, getDisplayedInstantItems(query))
+            ],
+            { preserveActive: true, query }
+          )
         }).catch(() => {
           // Keep the popup-aligned suggestions visible if the optional natural-search chunk fails to load.
         }).finally(() => {
@@ -7291,7 +8623,7 @@ function initializeSearchWidget(): boolean {
     searchSuggestions = []
     activeSuggestionIndex = -1
     patchNewtabSearchWidgetView({
-      chips: createNewTabSearchChips(trimmedQuery),
+      chips: createNewTabSearchChips(query, applyRemovedChipQuery),
       hint: {
         type: 'text',
         text: '正在准备索引…'
@@ -7308,6 +8640,123 @@ function initializeSearchWidget(): boolean {
   refreshNewTabSearchSuggestionsAfterAiSettingsChange = () => {
     updateNaturalButton()
     scheduleSuggestionsRender({ preserveActive: true, immediate: true, passive: true })
+  }
+
+  refreshNewTabSearchSuggestionsAfterCustomBangsChange = () => {
+    const input = getSearchInput()
+    const currentQuery = input?.value ?? ''
+    visibleSuggestionQuery = ''
+    searchSuggestions = []
+    activeSuggestionIndex = -1
+    if (!currentQuery.trim()) {
+      return
+    }
+    if (searchPanelVisible || dismissedSearchQuery !== currentQuery) {
+      scheduleSuggestionsRender({
+        preserveActive: true,
+        immediate: true,
+        passive: !searchPanelVisible
+      })
+    }
+  }
+
+  refreshNewTabSearchSuggestionsAfterOpenTabsChange = () => {
+    const input = getSearchInput()
+    const currentQuery = input?.value ?? ''
+    if (!currentQuery.trim()) {
+      return
+    }
+    const usesOpen =
+      queryUsesOpenTabFilter(currentQuery) ||
+      Boolean(
+        state.searchSettings.naturalSearchEnabled &&
+          (state.naturalSearchPlan?.query.hasFilters?.includes('open') ||
+            state.naturalSearchPlan?.query.excludedHasFilters?.includes('open'))
+      )
+    if (!usesOpen) {
+      return
+    }
+    visibleSuggestionQuery = ''
+    searchSuggestions = []
+    activeSuggestionIndex = -1
+    if (searchPanelVisible || dismissedSearchQuery !== currentQuery) {
+      scheduleSuggestionsRender({
+        preserveActive: true,
+        immediate: true,
+        passive: !searchPanelVisible
+      })
+    }
+  }
+
+  refreshNewTabSearchSuggestionsAfterStatusSetsChange = () => {
+    const input = getSearchInput()
+    const currentQuery = input?.value ?? ''
+    if (!currentQuery.trim()) {
+      return
+    }
+    const parsed = parseSearchQuery(currentQuery)
+    const usesStatusSets =
+      queryUsesStatusSetsFilter(parsed) ||
+      Boolean(
+        state.searchSettings.naturalSearchEnabled &&
+          state.naturalSearchPlan &&
+          queryUsesStatusSetsFilter(state.naturalSearchPlan.query)
+      )
+    if (!usesStatusSets) {
+      return
+    }
+    visibleSuggestionQuery = ''
+    searchSuggestions = []
+    activeSuggestionIndex = -1
+    if (searchPanelVisible || dismissedSearchQuery !== currentQuery) {
+      scheduleSuggestionsRender({
+        preserveActive: true,
+        immediate: true,
+        passive: !searchPanelVisible
+      })
+    }
+  }
+
+  refreshNewTabSearchSuggestionsAfterActivityChange = () => {
+    if (!searchPanelVisible) return
+    const input = getSearchInput()
+    const currentQuery = input?.value ?? ''
+    if (!currentQuery.trim()) return
+    visibleSuggestionQuery = ''
+    searchSuggestions = []
+    activeSuggestionIndex = -1
+    scheduleSuggestionsRender({
+      preserveActive: true,
+      immediate: true,
+      passive: false
+    })
+  }
+
+  refreshNewTabSearchSuggestionsAfterPrivacyChange = () => {
+    const input = getSearchInput()
+    const currentQuery = input?.value ?? ''
+    visibleSuggestionQuery = ''
+    searchSuggestions = []
+    activeSuggestionIndex = -1
+    if (!currentQuery.trim()) {
+      hideSuggestions()
+      return
+    }
+    if (getNewtabPrivacyMode()) {
+      openTabsLens.clear()
+      scheduleSuggestionsRender({
+        preserveActive: false,
+        immediate: true,
+        passive: !searchPanelVisible
+      })
+      return
+    }
+    if (searchPanelVisible) {
+      scheduleSuggestionsRender({
+        preserveActive: false,
+        immediate: true
+      })
+    }
   }
 
   const moveActiveSuggestion = (direction: 1 | -1) => {
@@ -7399,13 +8848,79 @@ function initializeSearchWidget(): boolean {
       ? '' : '；Cmd/Ctrl+Enter 在新标签页搜索网页'
     return `按 ↓ 选择书签，选中后 Enter 打开${webShortcut}；${mode}${fallback}`
   }
+
+  function getPrivacyCommandHintText(): string {
+    const webShortcut = state.searchSettings.webSearchEnabled === false
+      ? '' : '；Cmd/Ctrl+Enter 在新标签页搜索网页'
+    return `按 ↓ 选择快捷命令，Enter 执行${webShortcut}；隐私护盾已隐藏本地书签`
+  }
 }
 
-function createNewTabSearchChips(query: string): SearchChipViewModel[] {
-  return parseSearchQuery(query).chips.map((chip) => ({
-    kind: chip.kind,
-    label: chip.label
-  }))
+let cachedNewTabSyntaxSource: {
+  bookmarks: typeof state.allBookmarks
+  rootNode: typeof state.rootNode
+  tagIndex: typeof state.bookmarkTagIndex
+  source: SearchAutocompleteSource
+} | null = null
+
+function getNewTabSyntaxAutocompleteSource(): SearchAutocompleteSource {
+  if (
+    cachedNewTabSyntaxSource &&
+    cachedNewTabSyntaxSource.bookmarks === state.allBookmarks &&
+    cachedNewTabSyntaxSource.rootNode === state.rootNode &&
+    cachedNewTabSyntaxSource.tagIndex === state.bookmarkTagIndex
+  ) {
+    return cachedNewTabSyntaxSource.source
+  }
+  const folders: Array<{ id: string; title: string; path: string; count: number }> = []
+  const countNodeBookmarks = (node: chrome.bookmarks.BookmarkTreeNode, parentPath: string): number => {
+    if (node.url) return 1
+    const title = String(node.title || '').trim()
+    const path = parentPath && title ? `${parentPath} / ${title}` : title || parentPath
+    let total = 0
+    for (const child of node.children || []) {
+      total += countNodeBookmarks(child, path)
+    }
+    if (node.id && node.id !== '0' && title) {
+      folders.push({ id: String(node.id), title, path, count: total })
+    }
+    return total
+  }
+  if (state.rootNode) {
+    countNodeBookmarks(state.rootNode, '')
+  }
+  const source = buildSearchAutocompleteSource({
+    bookmarks: state.allBookmarks.map((bookmark) => ({
+      id: String(bookmark.id),
+      url: bookmark.url,
+      parentId: bookmark.parentId
+    })),
+    folders,
+    tagIndex: state.bookmarkTagIndex
+  })
+  cachedNewTabSyntaxSource = {
+    bookmarks: state.allBookmarks,
+    rootNode: state.rootNode,
+    tagIndex: state.bookmarkTagIndex,
+    source
+  }
+  return source
+}
+
+function createNewTabSearchChips(
+  query: string,
+  onApplyQuery?: (nextQuery: string) => void
+): SearchChipViewModel[] {
+  const rawQuery = String(query || '')
+  return parseSearchQuery(rawQuery).chips.map((chip, index) => {
+    const nextQuery = onApplyQuery ? removeSearchChipFromQuery(rawQuery, index) : rawQuery
+    return {
+      kind: chip.kind,
+      label: chip.label,
+      onRemove: onApplyQuery && nextQuery !== rawQuery ? () => onApplyQuery(nextQuery) : undefined,
+      value: chip.value
+    }
+  })
 }
 
 function isNewTabAdvancedSearchQuery(query: string): boolean {
@@ -7480,6 +8995,24 @@ function createSearchSuggestionViewModel(
   active: boolean,
   onSelect: (suggestion: NewTabSearchSuggestion) => void
 ): SearchSuggestionViewModel {
+  if (isSyntaxAutocompleteSuggestion(suggestion)) {
+    return {
+      active,
+      alias: suggestion.item.alias,
+      ariaLabel: `补全搜索语法：${suggestion.title}`,
+      command: false,
+      compact: true,
+      count: suggestion.item.count,
+      elementId: getSearchSuggestionElementId(index),
+      highlightTerm: suggestion.item.highlightTerm,
+      icon: suggestion.item.icon,
+      id: getSearchSuggestionKey(suggestion, index),
+      mark: '',
+      meta: '',
+      onSelect: () => onSelect(suggestion),
+      title: suggestion.title
+    }
+  }
   const command = isCommandSuggestion(suggestion)
   const source = command ? suggestion.command.subtitle : suggestion.folderPath || suggestion.folderTitle
   const meta = source && suggestion.url
@@ -7492,17 +9025,22 @@ function createSearchSuggestionViewModel(
     command,
     elementId: getSearchSuggestionElementId(index),
     id: getSearchSuggestionKey(suggestion, index),
-    mark: command ? '>' : getFallbackLabel(suggestion.title),
+    mark: command ? (suggestion.command.mark || '>') : getFallbackLabel(suggestion.title),
     meta,
     onSelect: () => {
       onSelect(suggestion)
     },
+    swatchColor: command ? suggestion.command.swatchColor : undefined,
     title: suggestion.title
   }
 }
 
 function getSearchSuggestionKey(suggestion: NewTabSearchSuggestion, index: number): string {
-  const type = isCommandSuggestion(suggestion) ? 'command' : 'bookmark'
+  const type = isSyntaxAutocompleteSuggestion(suggestion)
+    ? 'syntax'
+    : isCommandSuggestion(suggestion)
+      ? 'command'
+      : 'bookmark'
   return `${type}:${suggestion.id}:${index}`
 }
 
@@ -7618,28 +9156,47 @@ function isSearchWidgetShellStateEqual(
 
 function mergeNewTabCommandSuggestions(
   query: string,
-  bookmarkSuggestions: SearchBookmarkSuggestion[]
+  bookmarkSuggestions: SearchBookmarkSuggestion[],
+  existingInstantItems?: readonly NewtabInstantSearchItem[]
 ): NewTabSearchSuggestion[] {
-  const commandSuggestions = getNewTabCommandSuggestions(query)
+  const commandSuggestions = getNewTabCommandSuggestions(query, existingInstantItems)
   if (!commandSuggestions.length) {
     return bookmarkSuggestions
   }
 
+  const limit = /^[:：/>》]$/.test(normalizeNewTabSearchText(query))
+    ? NEWTAB_COMMAND_SUGGESTIONS.length
+    : SEARCH_SUGGESTION_LIMIT + NEWTAB_COMMAND_SUGGESTION_LIMIT
   return [
     ...commandSuggestions,
     ...bookmarkSuggestions
-  ].slice(0, SEARCH_SUGGESTION_LIMIT + NEWTAB_COMMAND_SUGGESTION_LIMIT)
+  ].slice(0, limit)
 }
 
-function getNewTabCommandSuggestions(query: string): NewTabSearchSuggestion[] {
+function getNewTabCommandSuggestions(
+  query: string,
+  existingInstantItems?: readonly NewtabInstantSearchItem[]
+): NewTabSearchSuggestion[] {
   const normalizedQuery = normalizeNewTabSearchText(query)
   if (!normalizedQuery) {
     return []
   }
 
-  return NEWTAB_COMMAND_SUGGESTIONS
+  const instantItems = existingInstantItems && existingInstantItems.length > 0
+    ? existingInstantItems
+    : resolveLoadedInstantSearch(query)
+  const instantSuggestions = instantItems.map((item, order) =>
+    createInstantSearchCommandSuggestion(item, order)
+  )
+
+  const isCommandPaletteTrigger = /^[:：/>》]$/.test(normalizedQuery)
+  const privacyModeActive = getNewtabPrivacyMode()
+  const builtinSuggestions = NEWTAB_COMMAND_SUGGESTIONS
     .map((command, order) => {
-      const score = getNewTabCommandScore(normalizedQuery, command)
+      if (privacyModeActive && command.privacySensitive) {
+        return null
+      }
+      const score = isCommandPaletteTrigger ? 90 - order : getNewTabCommandScore(normalizedQuery, command)
       if (score < 0) {
         return null
       }
@@ -7651,13 +9208,157 @@ function getNewTabCommandSuggestions(query: string): NewTabSearchSuggestion[] {
         folderTitle: '命令',
         folderPath: command.subtitle,
         score: NEWTAB_COMMAND_SCORE - score,
-        order,
+        order: instantSuggestions.length + order,
         command
       }
     })
     .filter((suggestion): suggestion is NewTabCommandSearchSuggestion => Boolean(suggestion))
     .sort((left, right) => left.score - right.score || left.order - right.order)
-    .slice(0, NEWTAB_COMMAND_SUGGESTION_LIMIT)
+    .slice(0, isCommandPaletteTrigger ? NEWTAB_COMMAND_SUGGESTIONS.length : NEWTAB_COMMAND_SUGGESTION_LIMIT)
+
+  return [...instantSuggestions, ...builtinSuggestions]
+}
+
+function createInstantSearchCommandSuggestion(
+  item: NewtabInstantSearchItem,
+  order: number
+): NewTabCommandSearchSuggestion {
+  if (item.kind === 'bang') {
+    return {
+      suggestionType: 'command',
+      id: item.id,
+      title: item.title,
+      url: item.url,
+      folderTitle: '直达搜索',
+      folderPath: item.meta,
+      score: NEWTAB_COMMAND_SCORE - 220 + order,
+      order,
+      instantItem: item,
+      command: {
+        id: item.id,
+        title: item.title,
+        subtitle: item.meta,
+        keywords: [item.bangKey],
+        mark: item.mark,
+        run: () => openSearchTarget(item.url)
+      }
+    }
+  }
+
+  if (item.kind === 'bang-help') {
+    return {
+      suggestionType: 'command',
+      id: item.id,
+      title: item.title,
+      url: '',
+      folderTitle: '快捷语法',
+      folderPath: item.meta,
+      score: NEWTAB_COMMAND_SCORE - 210 + order,
+      order,
+      instantItem: item,
+      command: {
+        id: item.id,
+        title: item.title,
+        subtitle: item.meta,
+        keywords: [item.bangKey],
+        mark: item.mark,
+        keepInputOpen: true,
+        run: () => fillSearchInputWithPrefix(item.prefix)
+      }
+    }
+  }
+
+  return {
+    suggestionType: 'command',
+    id: item.id,
+    title: item.title,
+    url: '',
+    folderTitle: '即时工具',
+    folderPath: item.meta,
+    score: NEWTAB_COMMAND_SCORE - 230 + order,
+    order,
+    instantItem: item,
+    command: {
+      id: item.id,
+      title: item.title,
+      subtitle: item.meta,
+      keywords: [],
+      mark: item.mark,
+      swatchColor: item.swatchColor,
+      keepInputOpen: true,
+      run: () => copyInstantSearchResult(item.copyValue)
+    }
+  }
+}
+
+function fillSearchInputWithPrefix(prefix: string): void {
+  const input = getNewtabSearchWidgetNodes().input
+  if (!input) {
+    return
+  }
+  input.value = prefix
+  input.focus()
+  input.setSelectionRange(prefix.length, prefix.length)
+  input.dispatchEvent(new Event('input', { bubbles: true }))
+}
+
+async function copyInstantSearchResult(copyValue: string): Promise<void> {
+  try {
+    await writeClipboardText(copyValue)
+    patchNewtabSearchWidgetView({
+      hint: {
+        type: 'text',
+        text: `已复制到剪贴板：${copyValue}`
+      }
+    })
+  } catch {
+    patchNewtabSearchWidgetView({
+      hint: {
+        type: 'text',
+        text: '复制失败，请手动选中复制。'
+      }
+    })
+  }
+}
+
+function launchNewtabQuickSlotBookmark(slotIndex: number): boolean {
+  if (slotIndex < 0) {
+    return false
+  }
+  if (state.folderSettings.browseMode === 'expanded' && activeExpandedSourceFolderId) {
+    const visibleBookmarks = collectExpandedQuickSlotBookmarks(state.folderSections, activeExpandedSourceFolderId)
+    const target = visibleBookmarks[slotIndex]
+    if (!target?.url) {
+      return false
+    }
+    void recordBookmarkOpen(target)
+    openSearchTarget(String(target.url))
+    return true
+  }
+  const activeWorkspace = getActiveNewTabWorkspace(state.workspaceSettings)
+  const pinnedItems = state.moduleSettings.spaces
+    ? buildSpeedDialItems({
+        pinnedIds: activeWorkspace.pinnedIds,
+        bookmarks: state.allBookmarkMap
+      })
+    : []
+  const pinnedId = pinnedItems[slotIndex]?.id
+  const pinnedBookmark = pinnedId ? state.allBookmarkMap.get(pinnedId) : undefined
+  if (pinnedBookmark?.url) {
+    void recordBookmarkOpen(pinnedBookmark)
+    openSearchTarget(String(pinnedBookmark.url))
+    return true
+  }
+  if (state.folderSettings.browseMode === 'expanded') {
+    const visibleBookmarks = collectExpandedQuickSlotBookmarks(state.folderSections, null)
+    const fallback = visibleBookmarks[slotIndex]
+    if (fallback?.url) {
+      void recordBookmarkOpen(fallback)
+      openSearchTarget(String(fallback.url))
+      return true
+    }
+  }
+  return false
 }
 
 function getNewTabCommandScore(normalizedQuery: string, command: NewTabCommandSuggestion): number {
@@ -7676,8 +9377,8 @@ function getNewTabCommandScore(normalizedQuery: string, command: NewTabCommandSu
   if (terms.length && terms.every((term) => haystack.includes(term))) {
     return 70
   }
-  if (/^[:：/>]/.test(normalizedQuery)) {
-    const commandQuery = normalizeNewTabSearchText(normalizedQuery.replace(/^[:：/>]+/, ''))
+  if (/^[:：/>》]/.test(normalizedQuery)) {
+    const commandQuery = normalizeNewTabSearchText(normalizedQuery.replace(/^[:：/>》]+/, ''))
     return commandQuery && haystack.includes(commandQuery) ? 90 : -1
   }
   return -1
@@ -7705,6 +9406,76 @@ const NEWTAB_COMMAND_SUGGESTIONS: NewTabCommandSuggestion[] = [
     run: () => openOptionsHash('#bookmarks')
   },
   {
+    id: 'open-random-bookmark',
+    title: '随机重温一条书签',
+    subtitle: '从书签库随机打开一条久未访问的收藏，重新发现好内容',
+    keywords: ['random', 'serendipity', '随机', '重温', '漫游', '逛书签', '惊喜'],
+    mark: '🎲',
+    privacySensitive: true,
+    run: () => openRandomNewtabBookmark()
+  },
+  {
+    id: 'toggle-zen-mode',
+    title: '切换专注壁纸模式',
+    subtitle: '隐藏页面元素欣赏壁纸，快捷键 Alt+Z 或按 Esc 恢复',
+    keywords: ['zen', '禅', '壁纸模式', '隐藏', '专注壁纸', '清净'],
+    mark: '✦',
+    run: () => {
+      toggleNewtabZenMode()
+    }
+  },
+  {
+    id: 'toggle-privacy-shield',
+    title: '切换演示隐私护盾',
+    subtitle: '共享屏幕时一键遮蔽个人书签、私人小组件与本地搜索建议，快捷键 Alt+P',
+    keywords: ['privacy', 'shield', 'mask', 'demo', 'share', '隐私', '护盾', '遮蔽', '防偷窥', '演示', '共享屏幕', '老板键'],
+    mark: '🛡',
+    run: () => {
+      void toggleNewtabPrivacyMode()
+    }
+  },
+  {
+    id: 'open-wallpaper-gallery',
+    title: '打开精选壁纸图库',
+    subtitle: '浏览必应 4K、Windows 聚焦、二次元风景/插画与星空自然壁纸',
+    keywords: ['wallpaper', 'gallery', 'anime', 'bing', '壁纸', '图库', '精选图库', '二次元', '动漫', '换壁纸'],
+    mark: '🖼',
+    run: () => {
+      void openCuratedWallpaperGalleryFromCommand()
+    }
+  },
+  {
+    id: 'random-curated-wallpaper',
+    title: '随机换一张精选壁纸',
+    subtitle: '手气不错：立刻切换一张高清精选壁纸',
+    keywords: ['random', 'wallpaper', '随机壁纸', '换一张', '手气不错', '换背景'],
+    mark: '✨',
+    run: () => {
+      void applyRandomCuratedWallpaperFromCommand()
+    }
+  },
+  {
+    id: 'open-insights',
+    title: '打开书签库洞察',
+    subtitle: '查看书签健康度、高频域名与月度增长统计',
+    keywords: ['insights', 'stats', '洞察', '统计', '健康度', '分析'],
+    run: () => openOptionsHash('#insights')
+  },
+  {
+    id: 'open-url-cleaner',
+    title: '打开链接参数净化',
+    subtitle: '扫描并清理书签里的 utm 等追踪参数',
+    keywords: ['clean', 'utm', 'tracking', '净化', '追踪参数', '链接清理'],
+    run: () => openOptionsHash('#url-cleaner')
+  },
+  {
+    id: 'open-routing-rules',
+    title: '打开自动归类规则',
+    subtitle: '按域名、标题或网址规则自动整理书签与标签',
+    keywords: ['rules', 'auto', '规则', '自动归类', '自动分类'],
+    run: () => openOptionsHash('#rules')
+  },
+  {
     id: 'open-settings',
     title: '打开设置',
     subtitle: '调整来源、布局、背景、搜索栏和 AI 设置',
@@ -7717,8 +9488,187 @@ const NEWTAB_COMMAND_SUGGESTIONS: NewTabCommandSuggestion[] = [
     subtitle: '查看待整理和自动分析记录',
     keywords: ['inbox', '收件箱', '待整理', '未分类', '临时收藏', '稍后整理'],
     run: () => openOptionsHash('#bookmark-history')
+  },
+  {
+    id: 'toggle-clock-widget',
+    title: '切换时钟与问候显示',
+    subtitle: '开启或隐藏新标签页顶部的极简玻璃时钟',
+    keywords: ['clock', 'time', '时钟', '时间', '问候'],
+    mark: '⏱',
+    run: () => handleModuleSettingToggle('clock', !state.moduleSettings.clock)
+  },
+  {
+    id: 'toggle-notes-widget',
+    title: '切换便签与片段',
+    subtitle: '开启或隐藏本地自动保存便签与常用代码指令片段',
+    keywords: ['notes', 'memo', 'snippet', 'snippets', 'code', 'prompt', 'template', '便签', '随手记', '笔记', '片段', '代码', '指令', '模板', '提示词'],
+    mark: '✎',
+    privacySensitive: true,
+    run: () => handleModuleSettingToggle('notes', !state.moduleSettings.notes)
+  },
+  {
+    id: 'toggle-focus-widget',
+    title: '切换专注与习惯',
+    subtitle: '开启或隐藏今日待办清单、25/5 番茄钟计时器与每日习惯打卡',
+    keywords: ['focus', 'todo', 'pomodoro', 'habits', 'habit', 'streak', 'checkin', '番茄', '待办', '专注', '计时', '习惯', '打卡', '坚持', '连击'],
+    mark: '◎',
+    privacySensitive: true,
+    run: () => handleModuleSettingToggle('focus', !state.moduleSettings.focus)
+  },
+  {
+    id: 'toggle-countdown-widget',
+    title: '切换倒计时与时间进度',
+    subtitle: '开启或隐藏今日/本月/今年进度条与重要日程倒计时',
+    keywords: ['countdown', 'progress', 'days', '倒计时', '进度', '纪念日', '日程', '今年'],
+    mark: '◷',
+    privacySensitive: true,
+    run: () => handleModuleSettingToggle('countdown', !state.moduleSettings.countdown)
+  },
+  {
+    id: 'toggle-world-clock-widget',
+    title: '切换世界时钟',
+    subtitle: '开启或隐藏离线全球城市时钟、本地时差与工作时段提示',
+    keywords: ['world', 'worldclock', 'timezone', 'utc', 'city', '世界时钟', '时区', '跨时区', '城市'],
+    mark: '◔',
+    run: () => handleModuleSettingToggle('worldClock', !state.moduleSettings.worldClock)
+  },
+  {
+    id: 'toggle-rss-widget',
+    title: '切换本地 RSS 订阅',
+    subtitle: '开启或隐藏纯本地 RSS / Atom 订阅聚合，按需刷新并可转存稍后阅读或书签',
+    keywords: ['rss', 'atom', 'feed', 'blog', 'subscribe', '订阅', '聚合', '博客', '资讯'],
+    mark: '◉',
+    privacySensitive: true,
+    run: () => handleModuleSettingToggle('rss', !state.moduleSettings.rss)
+  },
+  {
+    id: 'toggle-reminders-widget',
+    title: '切换定时回看提醒',
+    subtitle: '开启或隐藏书签定时回看卡片，支持到期系统通知与一键推迟',
+    keywords: ['reminder', 'reminders', 'alarm', 'schedule', '提醒', '定时', '回看', '闹钟'],
+    mark: '⏰',
+    privacySensitive: true,
+    run: () => handleModuleSettingToggle('reminders', !state.moduleSettings.reminders)
+  },
+  {
+    id: 'toggle-quote-widget',
+    title: '切换每日一言与座右铭',
+    subtitle: '开启或隐藏离线精选语录与个人座右铭玻璃卡片',
+    keywords: ['quote', 'motto', 'daily', 'inspiration', '一言', '每日一言', '语录', '座右铭', '名言'],
+    mark: '❝',
+    privacySensitive: true,
+    run: () => handleModuleSettingToggle('quote', !state.moduleSettings.quote)
+  },
+  {
+    id: 'toggle-calculator-widget',
+    title: '切换快捷计算与换算',
+    subtitle: '开启或隐藏离线表达式计算、单位、色值与时间戳换算玻璃卡片',
+    keywords: ['calc', 'calculator', 'convert', 'unit', 'px', 'rem', 'hex', 'rgb', 'timestamp', '计算器', '计算', '换算', '单位', '色值', '时间戳'],
+    mark: '≡',
+    privacySensitive: true,
+    run: () => handleModuleSettingToggle('calculator', !state.moduleSettings.calculator)
+  },
+  {
+    id: 'toggle-digest-widget',
+    title: '切换书签动态',
+    subtitle: '开启或隐藏每日重温与近期收藏、待整理速览和常访站点',
+    keywords: ['digest', 'rediscover', 'recent', 'inbox', 'glance', 'frequent', 'history', 'unbookmarked', 'discover', '书签动态', '每日重温', '近期收藏', '待整理速览', '常访', '未收藏', '高频', '重温', '回顾'],
+    mark: '↻',
+    privacySensitive: true,
+    run: () => handleModuleSettingToggle('digest', !state.moduleSettings.digest)
+  },
+  {
+    id: 'toggle-spaces-widget',
+    title: '切换场景工作区',
+    subtitle: '开启或隐藏固定入口、多场景工作区与稍后阅读，支持整组打开与 Alt+Shift+1~6 切换',
+    keywords: ['spaces', 'scene', 'workspace', 'speeddial', 'pinned', 'readlater', 'read-later', 'reading', 'queue', '场景', '工作区', '场景工作区', '固定入口', '稍后阅读', '待读', '整组打开'],
+    mark: '⧉',
+    privacySensitive: true,
+    run: () => handleModuleSettingToggle('spaces', !state.moduleSettings.spaces)
+  },
+  {
+    id: 'toggle-weather-widget',
+    title: '切换天气与预报显示',
+    subtitle: '开启或隐藏当前城市的实时天气与未来 3 天预报玻璃卡片',
+    keywords: ['weather', 'tianqi', 'forecast', '天气', '预报', '温度', '气象'],
+    mark: '☀',
+    privacySensitive: true,
+    run: () => handleModuleSettingToggle('weather', !state.moduleSettings.weather)
+  },
+  {
+    id: 'open-shortcuts-modal',
+    title: '打开快捷键与指令速查表',
+    subtitle: '查看新标签页快捷键、搜索栏开发者小工具与全局效率指令（快捷键 ?）',
+    keywords: ['shortcuts', 'keys', 'help', 'cheat', '快捷键', '帮助', '速查', '?'],
+    mark: '⌨',
+    run: () => {
+      shortcutsModalReturnFocusElement = captureActiveFocusElement()
+      closeSettingsDrawer()
+      openNewtabShortcutsModal()
+    }
+  },
+  {
+    id: 'open-tag-manager',
+    title: '打开书签标签管理中心',
+    subtitle: '查看全库手动与 AI 标签，支持一键重命名、合并与批量删除',
+    keywords: ['tags', 'tag-manager', 'rename', 'merge', '标签管理', '重命名标签', '合并标签'],
+    mark: '#',
+    run: () => openOptionsHash('#insights:tags')
+  },
+  {
+    id: 'open-url-bulk-replace',
+    title: '打开书签网址批量查找替换',
+    subtitle: '批量替换旧域名或协议，支持正则表达式、预览差异与一键撤销',
+    keywords: ['replace', 'regex', 'migrate', '批量替换', '查找替换', '域名迁移'],
+    mark: '⇄',
+    run: () => openOptionsHash('#url-cleaner:replace')
+  },
+  {
+    id: 'open-speed-dial-tab-group',
+    title: '以标签页组打开固定入口',
+    subtitle: '一键将当前工作区全部固定入口在新标签页组中打开',
+    keywords: ['speeddial', 'group', 'tabs', '固定入口', '标签页组', '打开全部', '批量打开'],
+    mark: '⊞',
+    privacySensitive: true,
+    run: () => {
+      void openSpeedDialBookmarksInTabGroup({ showNotice: true })
+    }
+  },
+  {
+    id: 'save-window-tabs-to-bookmarks',
+    title: '保存当前窗口标签页到书签',
+    subtitle: '将当前浏览器窗口的所有网页标签页归档为书签快照文件夹',
+    keywords: ['save', 'tabs', 'window', 'session', 'snapshot', '保存标签页', '当前窗口', '标签页快照'],
+    mark: '⤓',
+    run: () => {
+      void saveCurrentWindowTabsFromNewtab()
+    }
   }
 ]
+
+function openRandomNewtabBookmark(): void {
+  if (getNewtabPrivacyMode()) {
+    return
+  }
+  const httpBookmarks = state.allBookmarks.filter(
+    (bookmark) => typeof bookmark.url === 'string' && /^https?:\/\//i.test(bookmark.url)
+  )
+  if (!httpBookmarks.length) {
+    return
+  }
+  const openedRecords = state.activity.records || {}
+  const stalePool = httpBookmarks.filter((bookmark) => {
+    const record = openedRecords[String(bookmark.id)]
+    return !record || record.openCount === 0
+  })
+  const pool = stalePool.length > 0 ? stalePool : httpBookmarks
+  const picked = pool[Math.floor(Math.random() * pool.length)]
+  if (!picked?.url) {
+    return
+  }
+  void recordBookmarkOpen(picked)
+  openSearchTarget(String(picked.url))
+}
 
 function abortNewTabNaturalSearchRequest(): void {
   state.naturalSearchAbortController?.abort()
@@ -7782,11 +9732,27 @@ function getSearchBookmarkSuggestions(query: string): Promise<SearchBookmarkSugg
     return cached.promise
   }
 
-  const suggestionsPromise = getPopupSearchBookmarkSuggestionsFromIndex(
-    query,
-    state.preparedSearchIndex,
-    SEARCH_SUGGESTION_LIMIT
-  )
+  const parsedQuery = parseSearchQuery(query)
+  const usesOpenFilter = Boolean(parsedQuery.hasFilters?.includes('open') || parsedQuery.excludedHasFilters?.includes('open'))
+  const usesStatusSets = queryUsesStatusSetsFilter(parsedQuery)
+  const suggestionsPromise = (async () => {
+    if (usesOpenFilter && newTabOpenTabsTracker.isPermissionGranted()) {
+      await newTabOpenTabsTracker.refresh()
+      newTabOpenTabsMap = newTabOpenTabsTracker.getOpenTabs()
+    }
+    const statusSets = usesStatusSets ? await ensureNewTabSearchStatusSets() : undefined
+    const baseSuggestions = await getPopupSearchBookmarkSuggestionsFromIndex(
+      query,
+      state.preparedSearchIndex,
+      SEARCH_SUGGESTION_LIMIT,
+      {
+        ...(usesOpenFilter ? { openTabMatcher: (url) => Boolean(matchBookmarkOpenTab(url, newTabOpenTabsMap)) } : {}),
+        ...(statusSets ? { statusSets } : {}),
+        activityRecords: state.activity.records
+      }
+    )
+    return prependNewTabFastPathQuicklinkSuggestion(query, baseSuggestions)
+  })()
   setSearchSuggestionCacheEntry(searchSuggestionCache, cacheKey, suggestionsPromise)
   return suggestionsPromise
 }
@@ -7820,16 +9786,32 @@ function getNaturalSearchBookmarkSuggestions(
     .then(async (plan) => {
       throwIfNewTabNaturalSearchRequestStale(settingsGeneration)
       if (options.isActive && !options.isActive()) throw new DOMException('搜索已失效', 'AbortError')
+      const planUsesOpen = Boolean(
+        plan.query.hasFilters?.includes('open') || plan.query.excludedHasFilters?.includes('open')
+      )
+      const planUsesStatusSets = queryUsesStatusSetsFilter(plan.query)
+      if (planUsesOpen && newTabOpenTabsTracker.isPermissionGranted()) {
+        await newTabOpenTabsTracker.refresh()
+        newTabOpenTabsMap = newTabOpenTabsTracker.getOpenTabs()
+      }
+      const statusSets = planUsesStatusSets ? await ensureNewTabSearchStatusSets() : undefined
       const suggestions = await getNaturalSearchBookmarkSuggestionsFromIndex(
         query,
         state.preparedSearchIndex,
         SEARCH_SUGGESTION_LIMIT,
-        { naturalSearchPlan: plan }
+        {
+          naturalSearchPlan: plan,
+          ...(planUsesOpen
+            ? { openTabMatcher: (url) => Boolean(matchBookmarkOpenTab(url, newTabOpenTabsMap)) }
+            : {}),
+          ...(statusSets ? { statusSets } : {}),
+          activityRecords: state.activity.records
+        }
       )
       throwIfNewTabNaturalSearchRequestStale(settingsGeneration)
       if (options.isActive && !options.isActive()) throw new DOMException('搜索已失效', 'AbortError')
       if (plan.source !== 'ai') naturalSearchSuggestionCache.delete(cacheKey)
-      return suggestions
+      return prependNewTabFastPathQuicklinkSuggestion(query, suggestions)
     })
   setSearchSuggestionCacheEntry(naturalSearchSuggestionCache, cacheKey, suggestionsPromise)
   return suggestionsPromise
@@ -8062,6 +10044,13 @@ function normalizeNewTabBookmarkTagRecord(raw: unknown, fallbackBookmarkId: stri
     record.manualTags = manualTags
     record.manualUpdatedAt = normalizeNewTabTimestamp(source.manualUpdatedAt) || updatedAt
   }
+  const notes = typeof source.notes === 'string'
+    ? source.notes.replace(/\r\n?/g, '\n').trim().slice(0, 1000)
+    : ''
+  if (notes) {
+    record.notes = notes
+    record.notesUpdatedAt = normalizeNewTabTimestamp(source.notesUpdatedAt) || updatedAt
+  }
 
   return record
 }
@@ -8213,6 +10202,9 @@ function getSearchSuggestionCacheKey(query: string): string {
     state.preparedSearchIndex.entries.length,
     state.bookmarkTagIndex?.updatedAt || 0,
     state.searchSnapshotIndex?.updatedAt || 0,
+    newTabOpenTabsVersion,
+    newTabSearchStatusSetsVersion,
+    newTabActivityVersion,
     state.searchSettings.naturalSearchEnabled ? 'ai' : 'local',
     // The executable grammar preserves literal Unicode and punctuation. NFKC
     // would alias distinct quoted terms even though their result sets differ.
@@ -8242,11 +10234,20 @@ function formatSearchSuggestionUrl(url: string): string {
   }
 }
 
+function isSyntaxAutocompleteSuggestion(
+  suggestion: NewTabSearchSuggestion
+): suggestion is NewTabSyntaxAutocompleteSuggestion {
+  return suggestion.suggestionType === 'syntax-autocomplete'
+}
+
 function isCommandSuggestion(suggestion: NewTabSearchSuggestion): suggestion is NewTabCommandSearchSuggestion {
   return suggestion.suggestionType === 'command'
 }
 
 function openSearchSuggestion(suggestion: NewTabSearchSuggestion): void {
+  if (isSyntaxAutocompleteSuggestion(suggestion)) {
+    return
+  }
   if (isCommandSuggestion(suggestion)) {
     suggestion.command.run()
     return
@@ -8255,32 +10256,122 @@ function openSearchSuggestion(suggestion: NewTabSearchSuggestion): void {
   openBookmarkSuggestion(suggestion)
 }
 
+function prependNewTabFastPathQuicklinkSuggestion(
+  query: string,
+  suggestions: SearchBookmarkSuggestion[]
+): SearchBookmarkSuggestion[] {
+  if (getNewtabPrivacyMode()) {
+    return suggestions
+  }
+  const match = resolveFastPathQuicklinkMatch(query, state.allBookmarks)
+  if (!match) {
+    return suggestions
+  }
+  const topSuggestion: SearchBookmarkSuggestion = {
+    id: match.bookmarkId,
+    title: match.title,
+    url: match.expandedUrl,
+    expandedUrl: match.expandedUrl,
+    folderTitle: `动态参数 · ${match.placeholder.label}=${match.argument}`,
+    folderPath: `动态参数 · ${match.placeholder.label}=${match.argument}`,
+    score: 1_000_000,
+    order: -1
+  }
+  return [topSuggestion, ...suggestions.filter((item) => item.id !== match.bookmarkId)].slice(
+    0,
+    SEARCH_SUGGESTION_LIMIT
+  )
+}
+
+function openNewTabResolvedBookmarkUrl(
+  bookmark: chrome.bookmarks.BookmarkTreeNode,
+  url: string,
+  openInNewTab: boolean
+): void {
+  void recordBookmarkOpen(bookmark)
+  if (openInNewTab) {
+    const opened = window.open(url, '_blank', 'noopener')
+    if (opened) {
+      opened.opener = null
+    }
+    return
+  }
+  window.location.assign(url)
+}
+
+function openNewTabQuicklinkPopover(
+  bookmark: chrome.bookmarks.BookmarkTreeNode,
+  template: ParameterizedBookmarkTemplate,
+  {
+    anchorElement,
+    returnFocusElement,
+    openInNewTab
+  }: {
+    anchorElement: HTMLElement | null
+    returnFocusElement: HTMLElement | null
+    openInNewTab: boolean
+  }
+): void {
+  dispatchNewtabBookmarkQuickTagTarget(null)
+  closeBookmarkMenu({ animate: false })
+  closeAddBookmarkMenu({ animate: false })
+  closeFolderMenu({ animate: false })
+  const bookmarkId = String(bookmark.id || '')
+  const title = String(bookmark.title || '').trim() || template.rawUrl
+  dispatchNewtabBookmarkQuicklinkTarget({
+    anchorElement,
+    bookmarkId,
+    openInNewTab,
+    placeholders: template.placeholders,
+    returnFocusElement,
+    title,
+    url: template.rawUrl,
+    onSubmit: (expandedUrl, nextOpenInNewTab) => {
+      dispatchNewtabBookmarkQuicklinkTarget(null)
+      openNewTabResolvedBookmarkUrl(bookmark, expandedUrl, nextOpenInNewTab)
+    }
+  })
+}
+
 function openBookmarkSuggestion(suggestion: SearchBookmarkSuggestion): void {
   const bookmark = state.allBookmarkMap.get(String(suggestion.id)) || getBookmarkById(suggestion.id)
   if (!bookmark) {
     return
   }
+  if (suggestion.expandedUrl) {
+    void recordBookmarkOpen(bookmark)
+    openSearchTarget(suggestion.expandedUrl)
+    return
+  }
+  const rawUrl = String(bookmark.url || suggestion.url || '')
+  const template = parseParameterizedBookmarkUrl(rawUrl)
+  if (template) {
+    const searchInput = getNewtabSearchWidgetNodes().input
+    openNewTabQuicklinkPopover(bookmark, template, {
+      anchorElement: searchInput,
+      returnFocusElement: searchInput,
+      openInNewTab: state.generalSettings.openBookmarksInNewTab
+    })
+    return
+  }
 
   void recordBookmarkOpen(bookmark)
-  openSearchTarget(String(bookmark.url || suggestion.url))
+  openSearchTarget(rawUrl)
 }
 
 function createBookmarkSections(sections: NewTabFolderSection[]): NewTabBookmarksModule {
-  let speedDial = false
-  for (const moduleKey of getVisibleNewTabModules(state.moduleSettings)) {
-    const module = createConfigurableNewTabModule(moduleKey)
-    if (module === 'speedDial') {
-      speedDial = true
-    }
-  }
-
   if (state.folderSettings.browseMode === 'navigation') {
-    return createBookmarkNavigationModule(speedDial)
+    return createBookmarkNavigationModule()
   }
 
+  activeExpandedSourceFolderId =
+    state.generalSettings.showSourceNavigation && sections.length >= 2
+      ? reconcileActiveSourceFolderId(activeExpandedSourceFolderId, sections.map((section) => section.id))
+      : null
   const sourceNavigation = createSourceNavigation(sections)
+  const visibleSections = filterExpandedSectionsBySource(sections, activeExpandedSourceFolderId)
   let renderedBookmarkIndex = 0
-  const sectionModels: BookmarkFolderSectionViewModel[] = sections.map((section) => {
+  const sectionModels: BookmarkFolderSectionViewModel[] = visibleSections.map((section) => {
     const dragging = section.id === state.draggingFolderId && Boolean(state.folderDragOriginalOrderIds.length)
     const sectionModel: BookmarkFolderSectionViewModel = {
       anchorId: getNewTabSourceAnchorId(section.id),
@@ -8339,8 +10430,7 @@ function createBookmarkSections(sections: NewTabFolderSection[]): NewTabBookmark
         }
       : null,
     sections: sectionModels,
-    sourceNavigation,
-    speedDial
+    sourceNavigation
   }
 
   dispatchNewtabBookmarkContentView(viewModel)
@@ -8356,9 +10446,7 @@ function createBookmarkSections(sections: NewTabFolderSection[]): NewTabBookmark
 // 顶部一条面包屑。根层（path 空）用选中的来源文件夹作为子文件夹卡片；进入后
 // 用该文件夹的直接子文件夹 + 直属书签。全程复用同一套书签卡片视觉，且不再有
 // 任何竖向分组 section（形变从结构上消失）。
-function createBookmarkNavigationModule(
-  speedDial: boolean
-): NewTabBookmarksModule {
+function createBookmarkNavigationModule(): NewTabBookmarksModule {
   const level = resolveBookmarkNavigationLevel()
   const folderCards: BookmarkFolderCardViewModel[] = level.folders.map((folder) => ({
     bookmarkCount: getFolderBookmarkCounts(folder).totalBookmarkCount,
@@ -8371,6 +10459,16 @@ function createBookmarkNavigationModule(
       event.stopPropagation()
       enterBookmarkNavigationFolder(String(folder.id))
     },
+    previewIcons: buildFolderPreviewIcons(folder.children, (bookmark) => {
+      const bookmarkId = String(bookmark.id)
+      const url = String(bookmark.url || '')
+      const title = String(bookmark.title || '').trim() || url
+      const customIcon = state.customIcons[bookmarkId]
+      return {
+        fallbackLabel: getFallbackLabel(title),
+        src: customIcon || getFaviconUrl(url, bookmarkId)
+      }
+    }),
     title: String(folder.title || '未命名文件夹').trim() || '未命名文件夹'
   }))
 
@@ -8384,6 +10482,7 @@ function createBookmarkNavigationModule(
     breadcrumb: level.breadcrumb,
     chunkSize: BOOKMARK_TILE_RENDER_CHUNK_SIZE,
     folderCards,
+    folderId: level.folderId,
     initialVisibleCount,
     items
   }
@@ -8401,8 +10500,7 @@ function createBookmarkNavigationModule(
         }
       : null,
     sections: [],
-    sourceNavigation: null,
-    speedDial
+    sourceNavigation: null
   }
 
   dispatchNewtabBookmarkContentView(viewModel)
@@ -8497,10 +10595,14 @@ function resolveBookmarkNavigationLevel(): BookmarkNavigationLevel {
   }
 
   const children = currentNode.children || []
+  const currentFolderId = String(currentNode.id)
+  const optimisticBookmarks = navigationOptimisticBookmarkOrder?.folderId === currentFolderId
+    ? navigationOptimisticBookmarkOrder.bookmarks
+    : null
   return {
     breadcrumb,
-    bookmarks: children.filter((child) => Boolean(child.url)),
-    folderId: String(currentNode.id),
+    bookmarks: optimisticBookmarks || children.filter((child) => Boolean(child.url)),
+    folderId: currentFolderId,
     folders: children.filter((child) => !child.url),
     title: String(currentNode.title || '未命名文件夹').trim() || '未命名文件夹'
   }
@@ -8562,13 +10664,6 @@ function createBookmarkContentStyleState(): BookmarkContentStyleState {
   }
 }
 
-function createConfigurableNewTabModule(key: NewTabModuleSettingKey): 'speedDial' | null {
-  if (key === 'speedDial') {
-    return createSpeedDialPanel()
-  }
-  return null
-}
-
 function getActiveWorkspacePinnedIds(): string[] {
   return getActiveNewTabWorkspace(state.workspaceSettings).pinnedIds
 }
@@ -8596,109 +10691,116 @@ function getSpeedDialPinActionCopyLocal(isPinned: boolean): {
       }
 }
 
-function createSpeedDialPanel(): 'speedDial' | null {
-  if (!state.moduleSettings.speedDial) {
-    dispatchNewtabSpeedDialView(null)
-    return null
-  }
-
-  hydrateSpeedDialPanel()
-  return 'speedDial'
-}
-
-function hydrateSpeedDialPanel(): void {
-  if (!state.moduleSettings.speedDial) {
+async function openSpeedDialBookmarksInTabGroup(
+  _options: { showNotice?: boolean } = {}
+): Promise<void> {
+  if (getNewtabPrivacyMode()) {
     return
   }
+  if (state.speedDialOpeningTabGroup) {
+    return
+  }
+
   const activeWorkspace = getActiveNewTabWorkspace(state.workspaceSettings)
   const items = buildSpeedDialItems({
     pinnedIds: activeWorkspace.pinnedIds,
     bookmarks: state.allBookmarkMap
   })
-  renderSpeedDialPanel(items)
-}
-
-function refreshSpeedDialPanel(): void {
-  if (state.moduleSettings.speedDial) {
-    hydrateSpeedDialPanel()
-  } else {
-    dispatchNewtabSpeedDialView(null)
-  }
-}
-
-function renderSpeedDialPanel(
-  items: SpeedDialItem[]
-): void {
-  if (!items.length) {
-    dispatchNewtabSpeedDialView({
-      ariaBusy: false,
-      content: {
-        type: 'empty',
-        state: createSpeedDialEmptyState()
-      },
-      meta: getSpeedDialStatus(false, state.speedDialReorderError),
-      metaTone: state.speedDialReorderError ? 'error' : ''
-    })
+  if (items.length === 0) {
+    const emptyMessage = '当前还没有固定入口书签。'
+    publishNewTabNotice('固定入口', emptyMessage, 'error')
     return
   }
 
-  const cardModels: SpeedDialCardViewModel[] = []
-  for (const item of items) {
-    const bookmark = getBookmarkById(item.id)
-    if (!bookmark?.url) {
-      continue
-    }
-    const renderIndex = cardModels.length
-    cardModels.push(createSpeedDialCardViewModel(item, bookmark, renderIndex))
-  }
+  const session = newTabControllerGeneration
+  state.speedDialOpeningTabGroup = true
 
-  dispatchNewtabSpeedDialView({
-    ariaBusy: false,
-    content: {
-      type: 'items',
-      busy: state.reorderingSpeedDial,
-      items: cardModels
-    },
-    meta: getSpeedDialStatus(state.reorderingSpeedDial, state.speedDialReorderError),
-    metaTone: state.speedDialReorderError ? 'error' : ''
-  })
+  try {
+    const result = await openBookmarksInChromeTabGroup(
+      {
+        bookmarks: items.map((item) => ({ title: item.title, url: item.url })),
+        groupTitle: activeWorkspace.name || '固定入口'
+      },
+      createTab
+    )
+    if (session !== newTabControllerGeneration || !newTabControllerStarted) {
+      return
+    }
+    state.speedDialOpeningTabGroup = false
+    if (!result.openedCount) {
+      const noOpenableMessage = '固定入口中没有可打开的网页书签。'
+      publishNewTabNotice('固定入口', noOpenableMessage, 'error')
+    } else {
+      const suffix = result.truncatedCount > 0 ? `（已跳过 ${result.truncatedCount} 项）` : ''
+      const message = result.grouped
+        ? `已在标签页组打开 ${result.openedCount} 个固定入口${suffix}`
+        : `已后台打开 ${result.openedCount} 个固定入口${suffix}`
+      publishNewTabNotice('固定入口', message, 'success')
+    }
+  } catch (error) {
+    if (session !== newTabControllerGeneration || !newTabControllerStarted) {
+      return
+    }
+    state.speedDialOpeningTabGroup = false
+    const errorMessage = error instanceof Error ? error.message : '打开固定入口标签页组失败，请重试。'
+    publishNewTabNotice('打开固定入口失败', errorMessage, 'error')
+  }
 }
 
-function createSpeedDialCardViewModel(
-  item: SpeedDialItem,
-  bookmark: chrome.bookmarks.BookmarkTreeNode,
-  renderIndex = 0
-): SpeedDialCardViewModel {
-  const customIcon = state.customIcons[String(item.id)]
-  const faviconLoadAttributes = getSpeedDialFaviconLoadAttributes(renderIndex)
-  return {
-    customIcon: Boolean(customIcon),
-    detail: item.detail,
-    dragging: String(item.id) === state.speedDialDraggingBookmarkId && Boolean(state.speedDialDragOriginalOrderIds.length),
-    fallbackLabel: item.fallbackLabel,
-    favicon: {
-      fetchpriority: faviconLoadAttributes.fetchpriority,
-      loading: faviconLoadAttributes.loading,
-      pageUrl: item.url,
-      src: customIcon || getFaviconUrl(item.url, item.id)
-    },
-    id: item.id,
-    onContextMenu: (event) => {
-      handleBookmarkContextMenu(item.id, event)
-    },
-    onDragPointerDown: (event) => {
-      const card = getNewtabSpeedDialNodes().cards.get(String(item.id)) || event.currentTarget
-      handleSpeedDialDragPointerDown(item.id, card, event)
-    },
-    onReorderKeyDown: (event) => {
-      handleSpeedDialReorderKeyDown(String(item.id), event)
-    },
-    onNavigate: (event) => {
-      handleBookmarkNavigation(event, bookmark, item.url)
-    },
-    title: item.title,
-    url: item.url
+async function saveCurrentWindowTabsFromNewtab(): Promise<void> {
+  if (state.savingWindowTabs) {
+    return
   }
+
+  const session = newTabControllerGeneration
+  state.savingWindowTabs = true
+  try {
+    const rootNode = state.rootNode || (await getBookmarkTree())[0] || null
+    const bookmarksBar = findBookmarksBar(rootNode)
+    const result = await saveCurrentWindowTabsToChromeFolder(
+      { parentId: bookmarksBar?.id || BOOKMARKS_BAR_ID },
+      createBookmarkLazy
+    )
+    if (session !== newTabControllerGeneration || !newTabControllerStarted) {
+      return
+    }
+    publishNewTabNotice(
+      '已保存标签页快照',
+      `已保存 ${result.savedCount} 个标签页到「${result.folderTitle}」`,
+      'success'
+    )
+    void refreshNewTab({ showLoading: false })
+  } catch (error) {
+    if (session !== newTabControllerGeneration || !newTabControllerStarted) {
+      return
+    }
+    publishNewTabNotice(
+      '保存标签页失败',
+      error instanceof Error ? error.message : '保存当前窗口标签页失败，请重试。',
+      'error'
+    )
+  } finally {
+    if (session === newTabControllerGeneration) {
+      state.savingWindowTabs = false
+    }
+  }
+}
+
+function handleSelectExpandedSourceFolder(folderId: string | null): void {
+  const nextFolderId = resolveNextSourceFilterFolderId(activeExpandedSourceFolderId, folderId)
+  if (nextFolderId === activeExpandedSourceFolderId) {
+    return
+  }
+  cancelFolderDrag()
+  cancelBookmarkDrag({ keepSuppressClick: true })
+  closeBookmarkMenu({ animate: false })
+  closeAddBookmarkMenu({ animate: false })
+  closeFolderMenu({ animate: false })
+  dispatchNewtabBookmarkPeekTarget(null)
+  dispatchNewtabBookmarkQuicklinkTarget(null)
+  dispatchNewtabBookmarkQuickTagTarget(null)
+  activeExpandedSourceFolderId = nextFolderId
+  render()
 }
 
 function createSourceNavigation(sections: NewTabFolderSection[]): SourceNavigationState | null {
@@ -8711,8 +10813,12 @@ function createSourceNavigation(sections: NewTabFolderSection[]): SourceNavigati
     return null
   }
 
+  const totalBookmarkCount = items.reduce((sum, item) => sum + item.bookmarkCount, 0)
   return {
-    items
+    activeFolderId: activeExpandedSourceFolderId,
+    items,
+    onSelectFolder: handleSelectExpandedSourceFolder,
+    totalBookmarkCount
   }
 }
 
@@ -8776,6 +10882,7 @@ function createBookmarkTileViewModel(
     onNavigate: (event) => {
       handleBookmarkNavigation(event, bookmark, url)
     },
+    parameterized: isParameterizedBookmarkUrl(url),
     title,
     url
   }
@@ -8784,6 +10891,8 @@ function createBookmarkTileViewModel(
 function cleanupNewTabController(): void {
   searchWidgetGeneration += 1
   dismissedSearchQuery = null
+  clearUndoToastAutoDismiss()
+  dismissNewTabNoticeToast()
   state.deleteToastBusy = false
   state.deleteToastTitle = ''
   state.deleteToastTone = 'success'
@@ -8794,6 +10903,8 @@ function cleanupNewTabController(): void {
     try { window.localStorage.removeItem(getAutoSearchOffsetCacheKey()) } catch { /* Startup caches are optional. */ }
   }
   settingsPersistence.flushOnExit()
+  disposeSharedFocusAmbientAudio()
+  resetNewtabFocusAudioState()
   newTabControllerStarted = false
   newTabControllerGeneration += 1
   searchIndexBuildVersion += 1
@@ -8811,7 +10922,32 @@ function cleanupNewTabController(): void {
   newTabMetadataRefreshTimer = undefined
   closeBookmarkMenu({ animate: false })
   closeAddBookmarkMenu({ animate: false })
+  dispatchNewtabBookmarkPeekTarget(null)
+  dispatchNewtabBookmarkQuicklinkTarget(null)
+  dispatchNewtabBookmarkQuickTagTarget(null)
+  dispatchNewtabBookmarkSnapshotTarget(null)
   refreshNewTabSearchSuggestionsAfterAiSettingsChange = null
+  refreshNewTabSearchSuggestionsAfterCustomBangsChange = null
+  refreshNewTabSearchSuggestionsAfterPrivacyChange = null
+  refreshNewTabSearchSuggestionsAfterOpenTabsChange = null
+  refreshNewTabSearchSuggestionsAfterStatusSetsChange = null
+  refreshNewTabSearchSuggestionsAfterActivityChange = null
+  triggerNewtabOpenTabsLens = null
+  newTabOpenTabsTracker.stop()
+  newTabOpenTabsMap = new Map()
+  newTabOpenTabsVersion = 0
+  newTabSearchStatusSets = null
+  newTabSearchStatusSetsPromise = null
+  newtabMoveRoutingRules = null
+  newtabRecentTargetFolderIds = null
+  newtabMoveRecommendationLoadPromise = null
+  newTabSearchStatusSetsVersion = 0
+  newTabActivityVersion = 0
+  activeExpandedSourceFolderId = null
+  privacyModeSubscriptionUnsubscribe?.()
+  privacyModeSubscriptionUnsubscribe = null
+  privacySaveErrorUnsubscribe?.()
+  privacySaveErrorUnsubscribe = null
   if (newTabStorageEventsBound) {
     chrome.storage.onChanged.removeListener(handleNewTabStorageChanged)
     newTabStorageEventsBound = false
@@ -8822,6 +10958,8 @@ function cleanupNewTabController(): void {
   unregisterNewtabContentShellActions = () => {}
   unregisterNewtabContentLayoutNodes()
   unregisterNewtabContentLayoutNodes = () => {}
+  unregisterNewtabContentLayoutResize()
+  unregisterNewtabContentLayoutResize = () => {}
   unregisterNewtabKeyboardActions()
   unregisterNewtabKeyboardActions = () => {}
   unregisterNewtabLifecycleActions()
@@ -8833,6 +10971,18 @@ function cleanupNewTabController(): void {
   syncDragWindowListeners()
   unregisterNewtabBookmarkEventActions()
   unregisterNewtabBookmarkEventActions = () => {}
+  unregisterNewtabModuleOrderMoveAction()
+  unregisterNewtabModuleOrderMoveAction = () => {}
+  unregisterNewtabModuleZoneChangeAction()
+  unregisterNewtabModuleZoneChangeAction = () => {}
+  unregisterNewtabModuleSizeChangeAction()
+  unregisterNewtabModuleSizeChangeAction = () => {}
+  unregisterNewtabWidgetDragHost()
+  unregisterNewtabWidgetDragHost = () => {}
+  cancelWidgetDrag()
+  dispatchNewtabWidgetsDockProps(null)
+  wallpaperGalleryReturnFocusElement = null
+  shortcutsModalReturnFocusElement = null
   window.clearTimeout(backgroundStartupCacheTimer)
   backgroundStartupCacheTimer = 0
   backgroundStartupCacheRequestId += 1
@@ -8850,8 +11000,6 @@ function cleanupNewTabController(): void {
   bookmarkChangeRefreshTimer = 0
   window.clearTimeout(state.dragLongPressTimer)
   state.dragLongPressTimer = 0
-  window.clearTimeout(state.speedDialDragLongPressTimer)
-  state.speedDialDragLongPressTimer = 0
   window.clearTimeout(state.folderDragLongPressTimer)
   state.folderDragLongPressTimer = 0
   window.cancelAnimationFrame(resizeLayoutFrame)
@@ -8871,7 +11019,6 @@ function cleanupNewTabController(): void {
   resetAutoSearchLayoutSettle()
   setAutoSearchLayoutPending(false)
   removeBookmarkDragGhost()
-  removeSpeedDialDragGhost()
   removeFolderDragGhost()
   setActiveBackgroundObjectUrl('')
   clearBackgroundMedia()
@@ -8899,32 +11046,38 @@ function handleBookmarkNavigation(
     return
   }
 
+  const parameterizedTemplate = parseParameterizedBookmarkUrl(url)
+  if (parameterizedTemplate && event.button === 0) {
+    event.preventDefault()
+    event.stopPropagation()
+    const anchor = event.currentTarget instanceof HTMLElement ? event.currentTarget : null
+    const openInNewTab = event.altKey
+      ? false
+      : event.metaKey || event.ctrlKey || event.shiftKey
+        ? true
+        : state.generalSettings.openBookmarksInNewTab
+    openNewTabQuicklinkPopover(currentBookmark, parameterizedTemplate, {
+      anchorElement: anchor,
+      returnFocusElement: anchor,
+      openInNewTab
+    })
+    return
+  }
+
   if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) {
     void recordBookmarkOpen(currentBookmark)
     return
   }
 
   event.preventDefault()
-  if (state.generalSettings.openBookmarksInNewTab) {
-    const opened = window.open(url, '_blank', 'noopener')
-    if (opened) {
-      opened.opener = null
-    }
-    void recordBookmarkOpen(currentBookmark)
-    return
-  }
-
-  void recordBookmarkOpen(currentBookmark)
-  window.location.assign(url)
+  openNewTabResolvedBookmarkUrl(currentBookmark, url, state.generalSettings.openBookmarksInNewTab)
 }
 
 function shouldSuppressNewtabActionClick(): boolean {
   return Boolean(
     state.dragSuppressClick ||
-    state.speedDialDragSuppressClick ||
     state.folderDragSuppressClick ||
     state.draggingBookmarkId ||
-    state.speedDialDraggingBookmarkId ||
     state.draggingFolderId
   )
 }
@@ -9024,12 +11177,50 @@ function getAllSectionBookmarks(): chrome.bookmarks.BookmarkTreeNode[] {
   return state.folderSections.flatMap((section) => section.bookmarks)
 }
 
+let newTabSearchStatusSets: BookmarkSearchStatusSets | null = null
+let newTabSearchStatusSetsPromise: Promise<BookmarkSearchStatusSets> | null = null
+let newTabSearchStatusSetsVersion = 0
+
+function invalidateNewTabSearchStatusSets(): void {
+  newTabSearchStatusSetsVersion += 1
+  newTabSearchStatusSets = null
+  newTabSearchStatusSetsPromise = null
+}
+
+function ensureNewTabSearchStatusSets(): Promise<BookmarkSearchStatusSets> {
+  if (newTabSearchStatusSets) {
+    return Promise.resolve(newTabSearchStatusSets)
+  }
+  if (newTabSearchStatusSetsPromise) {
+    return newTabSearchStatusSetsPromise
+  }
+  const version = newTabSearchStatusSetsVersion
+  const promise = loadBookmarkSearchStatusSets(state.allBookmarks)
+    .then((sets) => {
+      if (version === newTabSearchStatusSetsVersion) {
+        newTabSearchStatusSets = sets
+        newTabSearchStatusSetsPromise = null
+      }
+      return sets
+    })
+    .catch((error) => {
+      if (version === newTabSearchStatusSetsVersion) {
+        newTabSearchStatusSetsPromise = null
+      }
+      console.warn('[newtab-controller] loadBookmarkSearchStatusSets failed', error)
+      throw error
+    })
+  newTabSearchStatusSetsPromise = promise
+  return promise
+}
+
 function refreshDerivedBookmarkState(): void {
   state.folderNode = state.folderSections[0]?.node || null
   state.bookmarks = getAllSectionBookmarks()
   state.bookmarkMap = new Map(state.bookmarks.map((bookmark) => [String(bookmark.id), bookmark]))
   state.allBookmarks = buildAllBookmarks(state.rootNode)
   state.allBookmarkMap = new Map(state.allBookmarks.map((bookmark) => [String(bookmark.id), bookmark]))
+  invalidateNewTabSearchStatusSets()
 }
 
 function rebuildNewTabSearchIndex(): void {
@@ -9099,6 +11290,7 @@ async function recordBookmarkOpen(bookmark: chrome.bookmarks.BookmarkTreeNode): 
       [bookmarkId]: nextRecord
     }
   }, state.allBookmarks)
+  bumpNewTabActivityVersion()
 
   await saveNewTabActivityRecord(nextRecord).catch((error) => {
     console.warn('新标签页打开记录保存失败。', error)
@@ -9113,7 +11305,7 @@ async function removeBookmarkFromActivity(bookmarkId: string): Promise<void> {
 
   const session = newTabControllerGeneration
   const activity = await saveNewTabActivityRemoval(normalizedId)
-  if (session === newTabControllerGeneration && newTabControllerStarted) state.activity = activity
+  if (session === newTabControllerGeneration && newTabControllerStarted) { state.activity = activity; bumpNewTabActivityVersion() }
 }
 
 async function removeBookmarkFromWorkspacePins(bookmarkId: string): Promise<void> {
@@ -9123,6 +11315,7 @@ async function removeBookmarkFromWorkspacePins(bookmarkId: string): Promise<void
   }
 
   state.workspaceSettings = await persistNewtabWorkspaceMutation({ type: 'pin', bookmarkId: normalizedId, pinned: false })
+  syncRenderedWidgetsDockProps()
 }
 
 async function saveNewTabActivityRecord(record: NewTabActivityRecord): Promise<void> {
@@ -9138,7 +11331,7 @@ async function saveNewTabActivityRecord(record: NewTabActivityRecord): Promise<v
       lastOpenedAt: Math.max(previous?.lastOpenedAt || 0, record.lastOpenedAt)
     }, repository.normalizeNewTabActivityRepositoryState, transaction)
   })
-  if (session === newTabControllerGeneration && newTabControllerStarted) state.activity = normalizeNewTabActivityForCurrentBookmarks(activity)
+  if (session === newTabControllerGeneration && newTabControllerStarted) { state.activity = normalizeNewTabActivityForCurrentBookmarks(activity); bumpNewTabActivityVersion() }
 }
 
 async function saveNewTabActivityRemoval(bookmarkId: string): Promise<NewTabActivityState> {
@@ -9166,6 +11359,7 @@ function normalizeNewTabActivityForCurrentBookmarks(rawActivity: unknown): NewTa
 
 async function saveNewTabModuleSettings(): Promise<void> {
   state.moduleSettings = normalizeNewTabModuleSettings(state.moduleSettings)
+  invalidateNewTabLayoutStartupCaches()
   await saveSettingsWithFeedback({
     [STORAGE_KEYS.newTabModuleSettings]: state.moduleSettings
   })
@@ -9284,6 +11478,119 @@ function renderBookmarkMenu({ focusFirst = true, focusAction = '' } = {}): void 
           }),
           feedback: bookmarkCopyFeedback
         },
+        ...(isShareableQrUrl(bookmark.url)
+          ? [
+              createMenuActionViewModel('加入稍后阅读', 'clock', async () => {
+                const targetUrl = String(bookmark.url || '').trim()
+                const targetTitle = String(bookmark.title || bookmarkLabel || targetUrl).trim()
+                closeBookmarkMenu({ animate: false })
+                const result = await enqueueReadLaterItem({
+                  title: targetTitle,
+                  url: targetUrl,
+                  bookmarkId: bookmark.id
+                })
+                if (!result.ok || !result.item) {
+                  publishNewTabNotice('加入稍后阅读失败', result.error || '无法保存稍后阅读记录。', 'error')
+                  return
+                }
+                const enableAction = {
+                  label: state.moduleSettings.spaces ? '查看队列' : '显示队列',
+                  onAction: () => {
+                    writePersistedModuleSubTab('spaces', '__read_later__')
+                    state.initialSubTabHints = {
+                      ...state.initialSubTabHints,
+                      spaces: '__read_later__'
+                    }
+                    if (!state.moduleSettings.spaces) {
+                      handleModuleSettingToggle('spaces', true)
+                    } else {
+                      syncRenderedWidgetsDockProps()
+                    }
+                    window.dispatchEvent(
+                      new CustomEvent(NEWTAB_FOCUS_MODULE_TAB_EVENT, {
+                        detail: { module: 'spaces', tab: '__read_later__' }
+                      })
+                    )
+                  }
+                }
+                publishNewTabNotice(
+                  result.duplicate ? '已在稍后阅读队列' : '已加入稍后阅读',
+                  targetTitle,
+                  'success',
+                  enableAction
+                )
+              }, {
+                actionId: 'add-read-later',
+                ariaLabel: `加入稍后阅读：${bookmarkLabel}`
+              }),
+              createMenuActionViewModel('定时回看提醒', 'bell', () => {
+                const targetUrl = String(bookmark.url || '').trim()
+                const targetTitle = String(bookmark.title || bookmarkLabel || targetUrl).trim()
+                const returnFocusElement = bookmarkMenuReturnFocus
+                closeBookmarkMenu({ animate: false })
+                dispatchNewtabBookmarkReminderTarget({
+                  bookmarkId: bookmark.id,
+                  title: targetTitle,
+                  url: targetUrl,
+                  returnFocusElement,
+                  onScheduled: (scheduledTitle, updatedExisting) => {
+                    const enableAction = !state.moduleSettings.reminders
+                      ? {
+                          label: '显示提醒',
+                          onAction: () => {
+                            void handleModuleSettingToggle('reminders', true)
+                          }
+                        }
+                      : undefined
+                    publishNewTabNotice(
+                      updatedExisting ? '已更新回看提醒' : '已设定回看提醒',
+                      scheduledTitle,
+                      'success',
+                      enableAction
+                    )
+                  }
+                })
+              }, {
+                actionId: 'schedule-reminder',
+                ariaLabel: `设定定时回看提醒：${bookmarkLabel}`
+              }),
+              createMenuActionViewModel('手机扫码', 'qr-code', () => {
+                const targetUrl = String(bookmark.url || '').trim()
+                const targetTitle = String(bookmark.title || bookmarkLabel || targetUrl).trim()
+                const returnFocusElement = bookmarkMenuReturnFocus
+                closeBookmarkMenu({ animate: false })
+                dispatchNewtabBookmarkQrTarget({
+                  title: targetTitle,
+                  url: targetUrl,
+                  returnFocusElement
+                })
+              }, {
+                actionId: 'share-qr',
+                ariaLabel: `手机扫码打开：${bookmarkLabel}`
+              })
+            ]
+          : []),
+        createMenuActionViewModel('快速标签', 'tag', () => {
+          const targetUrl = String(bookmark.url || '').trim()
+          const targetTitle = String(bookmark.title || bookmarkLabel || targetUrl).trim()
+          const returnFocusElement = bookmarkMenuReturnFocus
+          closeBookmarkMenu({ animate: false })
+          dispatchNewtabBookmarkQuickTagTarget({
+            bookmarkId: bookmark.id,
+            title: targetTitle,
+            url: targetUrl,
+            path: '',
+            anchorElement: returnFocusElement,
+            returnFocusElement
+          })
+        }, {
+          actionId: 'quick-tag',
+          ariaLabel: `快速标签：${bookmarkLabel}`
+        }),
+        createMenuActionViewModel('复制为 Markdown', 'file-text', copyActiveMenuBookmarkMarkdown, {
+          actionId: 'copy-markdown',
+          ariaLabel: `复制书签为 Markdown：${bookmarkLabel}`
+        }),
         createMenuActionViewModel('刷新图标', 'refresh', refreshActiveMenuIcon, {
           actionId: 'refresh-icon',
           ariaLabel: `刷新书签图标：${bookmarkLabel}`
@@ -9306,7 +11613,9 @@ function renderBookmarkMenu({ focusFirst = true, focusAction = '' } = {}): void 
             bookmark.parentId || '',
             folderId => {
               if (isCurrentBookmarkMenuSession(session)) return moveActiveMenuBookmark(folderId)
-            }
+            },
+            undefined,
+            computeNewtabMoveRecommendations([bookmark])
           )
         },
         createMenuActionViewModel(
@@ -10161,12 +12470,6 @@ async function cacheBackgroundUrlImage(
   }
 
   const permissionGranted = await ensureBackgroundImageFetchPermission(normalizedUrl)
-  if (!permissionGranted) {
-    state.backgroundUrlCacheStatus = '未授权该图片域名，首屏缓存可能无法准备。'
-    updateBackgroundStartupCacheStatus(settings)
-    syncBackgroundSettingsControls()
-    return
-  }
 
   let cacheTask = backgroundUrlCacheTaskByUrl.get(normalizedUrl)
   if (!cacheTask) {
@@ -10200,9 +12503,14 @@ async function cacheBackgroundUrlImage(
     state.backgroundUrlCacheStatus = `已缓存 ${formatBytes(durableBlob.size)}`
     syncBackgroundSettingsControls()
   } catch (error) {
-    state.backgroundUrlCacheStatus = '首屏缓存准备失败'
-    syncBackgroundSettingsControls()
-    console.warn('新标签页背景首屏缓存准备失败。', error)
+    if (!permissionGranted) {
+      state.backgroundUrlCacheStatus = '在线壁纸已显示（首屏离线缓存未就绪）'
+      syncBackgroundSettingsControls()
+    } else {
+      state.backgroundUrlCacheStatus = '首屏缓存准备失败'
+      syncBackgroundSettingsControls()
+      console.warn('新标签页背景首屏缓存准备失败。', error)
+    }
   } finally {
     if (backgroundUrlCacheTaskByUrl.get(normalizedUrl) === cacheTask) {
       backgroundUrlCacheTaskByUrl.delete(normalizedUrl)
@@ -11011,7 +13319,9 @@ function createModuleSettingRowViewModel(
     description: setting.description,
     enabled: setting.enabled,
     key: setting.key,
-    label: setting.label
+    label: setting.label,
+    ...(setting.zone ? { zone: setting.zone } : {}),
+    ...(setting.size ? { size: setting.size } : {})
   }
 }
 
@@ -11020,15 +13330,135 @@ function handleModuleSettingToggle(key: NewTabModuleSettingKey, enabled: boolean
     return
   }
 
+  const wasFocusEnabled = state.moduleSettings.focus
   state.moduleSettings = normalizeNewTabModuleSettings({
     ...state.moduleSettings,
     [key]: enabled
   })
+  if (wasFocusEnabled && !state.moduleSettings.focus) {
+    requestMuteNewtabFocusAudio()
+  }
   void saveNewTabModuleSettings().catch((error) => {
     console.warn('新标签页模块设置保存失败。', error)
   })
   syncNewTabModernSettingsControls()
+  syncRenderedWidgetsDockProps()
   scheduleRender()
+  scheduleAdaptiveNewTabLayoutUpdate()
+}
+
+function handleModuleOrderMove(
+  key: NewTabDockModuleSettingKey,
+  direction: NewTabModuleMoveDirection
+): void {
+  const nextOrder = moveEnabledNewTabDockModule(state.moduleSettings, key, direction)
+  const orderUnchanged =
+    nextOrder.length === state.moduleSettings.order.length &&
+    nextOrder.every((item, index) => item === state.moduleSettings.order[index])
+  if (orderUnchanged) {
+    return
+  }
+  state.moduleSettings = normalizeNewTabModuleSettings({
+    ...state.moduleSettings,
+    order: nextOrder
+  })
+  invalidateNewTabLayoutStartupCaches()
+  void saveNewTabModuleSettings().catch((error) => {
+    console.warn('新标签页模块排序保存失败。', error)
+  })
+  syncNewTabModernSettingsControls()
+  syncRenderedWidgetsDockProps()
+  scheduleRender()
+  scheduleAdaptiveNewTabLayoutUpdate()
+}
+
+function handleWidgetDragCommitMove(
+  draggedKey: NewTabDockModuleSettingKey,
+  targetZone: NewTabWidgetZone,
+  targetIndex: number
+): void {
+  const { order, placement } = moveNewTabDockModuleToZone(
+    state.moduleSettings,
+    draggedKey,
+    targetZone,
+    targetIndex
+  )
+  const unchanged =
+    placement[draggedKey] === state.moduleSettings.placement[draggedKey] &&
+    order.length === state.moduleSettings.order.length &&
+    order.every((item, index) => item === state.moduleSettings.order[index])
+  if (unchanged) {
+    return
+  }
+  state.moduleSettings = normalizeNewTabModuleSettings({
+    ...state.moduleSettings,
+    order,
+    placement
+  })
+  invalidateNewTabLayoutStartupCaches()
+  void saveNewTabModuleSettings().catch((error) => {
+    console.warn('新标签页模块分区与排序保存失败。', error)
+  })
+  syncNewTabModernSettingsControls()
+  syncRenderedWidgetsDockProps()
+  scheduleRender()
+  scheduleAdaptiveNewTabLayoutUpdate()
+}
+
+function handleModuleZoneChange(
+  key: NewTabDockModuleSettingKey,
+  targetZone: NewTabWidgetZone
+): void {
+  if (state.moduleSettings.placement[key] === targetZone) {
+    return
+  }
+  const targetSiblingsCount = getVisibleNewTabDockKeysByZone(state.moduleSettings)[targetZone]
+    .filter((item) => item !== key).length
+  handleWidgetDragCommitMove(key, targetZone, targetSiblingsCount)
+}
+
+function handleModuleSizeChange(
+  key: NewTabDockModuleSettingKey,
+  nextSize: NewTabWidgetSize
+): void {
+  if (state.moduleSettings.size[key] === nextSize) {
+    return
+  }
+  state.moduleSettings = normalizeNewTabModuleSettings({
+    ...state.moduleSettings,
+    size: setNewTabModuleSize(state.moduleSettings, key, nextSize)
+  })
+  invalidateNewTabLayoutStartupCaches()
+  void saveNewTabModuleSettings().catch((error) => {
+    console.warn('新标签页模块尺寸保存失败。', error)
+  })
+  syncNewTabModernSettingsControls()
+  syncRenderedWidgetsDockProps()
+  scheduleRender()
+  scheduleAdaptiveNewTabLayoutUpdate()
+}
+
+function handleModuleZoneMoveAcross(
+  key: NewTabDockModuleSettingKey,
+  direction: 'up' | 'down'
+): void {
+  const moved = moveNewTabDockModuleAcrossZone(state.moduleSettings, key, direction)
+  if (!moved.changed) {
+    return
+  }
+  state.moduleSettings = normalizeNewTabModuleSettings({
+    ...state.moduleSettings,
+    order: moved.order,
+    placement: moved.placement
+  })
+  invalidateNewTabLayoutStartupCaches()
+  void saveNewTabModuleSettings().catch((error) => {
+    console.warn('新标签页模块跨区移动保存失败。', error)
+  })
+  syncNewTabModernSettingsControls()
+  syncRenderedWidgetsDockProps()
+  scheduleRender()
+  scheduleAdaptiveNewTabLayoutUpdate()
 }
 
 function createFolderSourceView() {

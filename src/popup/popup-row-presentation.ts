@@ -8,6 +8,89 @@ import { getSearchHighlightTerms } from '../shared/search/highlight.js'
 export const POPUP_BOOKMARK_ROW_HEIGHT = 60
 export const POPUP_SEARCH_DETAIL_ROW_HEIGHT = 68
 
+export interface PopupOpenTabInfo {
+  tabId: number
+  windowId: number
+}
+
+export interface PopupOpenTabCandidate {
+  id?: number | null
+  windowId?: number | null
+  url?: string | null
+  pendingUrl?: string | null
+  active?: boolean
+}
+
+export function normalizeOpenTabUrl(rawUrl: unknown): string {
+  const trimmed = String(rawUrl || '').trim()
+  if (!trimmed) {
+    return ''
+  }
+  try {
+    const parsed = new URL(trimmed)
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+      return ''
+    }
+    const pathname = parsed.pathname === '/' ? '' : parsed.pathname
+    return `${parsed.origin}${pathname}${parsed.search}`
+  } catch {
+    return ''
+  }
+}
+
+export function buildOpenTabsByNormalizedUrl(
+  tabs: readonly PopupOpenTabCandidate[] | null | undefined
+): Map<string, PopupOpenTabInfo> {
+  const result = new Map<string, PopupOpenTabInfo>()
+  if (!Array.isArray(tabs)) {
+    return result
+  }
+  for (const tab of tabs) {
+    if (!tab || typeof tab.id !== 'number' || !Number.isFinite(tab.id) || typeof tab.windowId !== 'number' || !Number.isFinite(tab.windowId)) {
+      continue
+    }
+    const normalizedUrl = normalizeOpenTabUrl(tab.url || tab.pendingUrl)
+    if (!normalizedUrl) {
+      continue
+    }
+    const existing = result.get(normalizedUrl)
+    if (!existing || tab.active) {
+      result.set(normalizedUrl, { tabId: tab.id, windowId: tab.windowId })
+    }
+  }
+  return result
+}
+
+export function matchBookmarkOpenTab(
+  bookmarkUrl: unknown,
+  openTabsByNormalizedUrl: ReadonlyMap<string, PopupOpenTabInfo>
+): PopupOpenTabInfo | null {
+  if (!openTabsByNormalizedUrl.size) {
+    return null
+  }
+  const normalizedUrl = normalizeOpenTabUrl(bookmarkUrl)
+  if (!normalizedUrl) {
+    return null
+  }
+  return openTabsByNormalizedUrl.get(normalizedUrl) ?? null
+}
+
+export function areOpenTabMapsEqual(
+  left: ReadonlyMap<string, PopupOpenTabInfo>,
+  right: ReadonlyMap<string, PopupOpenTabInfo>
+): boolean {
+  if (left.size !== right.size) {
+    return false
+  }
+  for (const [key, leftValue] of left) {
+    const rightValue = right.get(key)
+    if (!rightValue || leftValue.tabId !== rightValue.tabId || leftValue.windowId !== rightValue.windowId) {
+      return false
+    }
+  }
+  return true
+}
+
 export interface PopupSearchRowPresentation {
   domain: string
   folder: string
@@ -140,13 +223,14 @@ export function buildPopupSearchRowPresentation({
       if (!titleTerms.size && !domainTerms.length && !leafTerms.size) reasonTokens.add('近似匹配')
     } else {
       const labels: Record<string, string> = {
-        主题: '标签命中', 别名: '别名命中', 摘要: '摘要命中', 网页内容: '正文命中', 类型: '类型命中'
+        主题: '标签命中', 别名: '别名命中', 备注: '备注命中', 摘要: '摘要命中', 网页内容: '正文命中', 类型: '类型命中'
       }
       const label = field.startsWith('标签') ? '标签命中' : labels[field]
       if (label) reasonTokens.add(label)
     }
   }
   if (matchReasons.some(reason => /^(标签|主题)：/.test(reason))) reasonTokens.add('标签命中')
+  for (const reason of matchReasons) { if (reason.startsWith('动态参数：')) reasonTokens.add(reason) }
   return {
     domain, folder, titleTerms: [...titleTerms], domainTerms,
     folderTerms: folder ? [...leafTerms] : [],

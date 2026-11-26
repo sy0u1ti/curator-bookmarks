@@ -18,8 +18,13 @@ import { PopupSyncIsland } from './components/PopupSyncIsland'
 import { usePopupSyncMonitor } from './popup-sync-state'
 import { PopupSmartClassifierHost } from './components/PopupSmartClassifierHost'
 import { PopupContentHost } from './components/PopupContentHost'
+import { PopupInboxTriagePanel, setPopupInboxOpen, usePopupInboxOpen } from './components/PopupInboxBar'
+import { setPopupOpenTabsOpen, usePopupOpenTabsOpen } from './popup-open-tabs-state'
+import { PopupOpenTabsPanel } from './components/PopupOpenTabsPanel'
+import { PopupHostEnvironmentProvider } from './components/PopupContent'
 import { PopupEmbeddedActivityOverlay } from './components/PopupActivityHost'
 import { InputCaretHost } from '../ui/input-caret/InputCaretHost'
+import { usePopupBookmarkQrOpen } from './popup-qr-store'
 
 const appShellBaseClass = [
   'group relative flex h-full flex-col overflow-hidden border border-ds-border bg-ds-app text-ds-text-primary',
@@ -28,7 +33,7 @@ const appShellBaseClass = [
 const appShellDefaultClass = 'gap-2'
 const appShellSmartClass = 'gap-2'
 const embeddedShellClass = [
-  'group relative flex h-full min-h-0 flex-col gap-3 overflow-hidden bg-transparent text-ds-text-primary',
+  'group relative flex h-full min-h-0 flex-col gap-3 overflow-hidden bg-transparent text-ds-text-primary outline-none',
   '[font-family:var(--font-sans)] tracking-normal [hanging-punctuation:allow-end] [line-break:strict] [text-autospace:normal] [text-spacing-trim:trim-start]'
 ].join(' ')
 
@@ -59,10 +64,22 @@ export function PopupApp({ portalContainer }: { portalContainer?: HTMLElement | 
   )
 }
 
-export function PopupEmbeddedBookmarkManager({ portalContainer }: { portalContainer?: HTMLElement | null }) {
+export function PopupEmbeddedBookmarkManager({
+  portalContainer,
+  onOpenSnapshotSettings,
+  onOpenInboxSection
+}: {
+  portalContainer?: HTMLElement | null
+  onOpenSnapshotSettings?: () => void
+  onOpenInboxSection?: () => void
+}) {
   usePopupController()
+  const inboxOpen = usePopupInboxOpen()
+  const openTabsOpen = usePopupOpenTabsOpen()
   const modalsView = usePopupModalsView()
+  const qrOpen = usePopupBookmarkQrOpen()
   const modalOpen = modalsView.open
+  const shellInert = modalOpen || qrOpen
 
   useEffect(() => {
     const unsubscribeStorageChanges = subscribeToPopupStorageChanges()
@@ -75,20 +92,31 @@ export function PopupEmbeddedBookmarkManager({ portalContainer }: { portalContai
       unsubscribeStorageChanges()
       document.removeEventListener('keydown', dispatchPopupDocumentKeyDown)
       document.removeEventListener('pointerdown', cancelPendingSearchActivation, true)
+      setPopupInboxOpen(false)
+      setPopupOpenTabsOpen(false)
     }
   }, [])
 
   return (
-    <>
+    <PopupHostEnvironmentProvider
+      embeddedInOptions
+      portalContainer={portalContainer ?? null}
+      onOpenSnapshotSettings={onOpenSnapshotSettings}
+    >
       <div
         id="popup-app-shell"
         className={embeddedShellClass}
-        aria-hidden={modalOpen ? 'true' : 'false'}
-        inert={modalOpen}
+        tabIndex={-1}
+        aria-hidden={shellInert ? 'true' : 'false'}
+        inert={shellInert}
       >
         <PopupChromeHost embedded="options" />
-        <div className="min-h-0 flex-1 overflow-hidden">
-          <PopupContentHost />
+        <div className="relative min-h-0 flex-1 overflow-hidden">
+          <div className="h-full min-h-0" inert={inboxOpen || openTabsOpen || undefined} aria-hidden={inboxOpen || openTabsOpen || undefined}>
+            <PopupContentHost />
+          </div>
+          {inboxOpen ? <PopupInboxTriagePanel className="absolute inset-0 z-10" onOpenFullInbox={onOpenInboxSection} /> : null}
+          {openTabsOpen ? <PopupOpenTabsPanel className="absolute inset-0 z-10" /> : null}
         </div>
         <PopupEmbeddedActivityOverlay />
       </div>
@@ -96,7 +124,7 @@ export function PopupEmbeddedBookmarkManager({ portalContainer }: { portalContai
         open={modalOpen}
         portalContainer={portalContainer ?? undefined}
       />
-    </>
+    </PopupHostEnvironmentProvider>
   )
 }
 
@@ -139,7 +167,9 @@ function PopupShell({ portalContainer }: { portalContainer?: HTMLElement | null 
   usePopupSyncMonitor()
   const modalsView = usePopupModalsView()
   const smartClassifierView = usePopupSmartClassifierView()
+  const qrOpen = usePopupBookmarkQrOpen()
   const modalOpen = modalsView.open
+  const shellInert = modalOpen || qrOpen
   const smartActive = ['loading', 'results', 'error', 'permission'].includes(smartClassifierView.status)
   useEffect(() => {
     const unsubscribeStorageChanges = subscribeToPopupStorageChanges()
@@ -156,6 +186,8 @@ function PopupShell({ portalContainer }: { portalContainer?: HTMLElement | null 
       document.removeEventListener('keydown', dispatchPopupDocumentKeyDown)
       document.removeEventListener('pointerdown', cancelPendingSearchActivation, true)
       window.removeEventListener('pagehide', dispatchPopupPageHide)
+      setPopupInboxOpen(false)
+      setPopupOpenTabsOpen(false)
     }
   }, [])
 
@@ -165,12 +197,12 @@ function PopupShell({ portalContainer }: { portalContainer?: HTMLElement | null 
   )
 
   return (
-    <>
+    <PopupHostEnvironmentProvider embeddedInOptions={false} portalContainer={portalContainer ?? null}>
       <main
         id="popup-app-shell"
         className={appShellClassName}
-        aria-hidden={modalOpen ? 'true' : 'false'}
-        inert={modalOpen}
+        aria-hidden={shellInert ? 'true' : 'false'}
+        inert={shellInert}
       >
         <PopupChromeHost smartActive={smartActive}>
           {smartActive ? <PopupSmartClassifierHost mode="workflow" /> : null}
@@ -185,7 +217,7 @@ function PopupShell({ portalContainer }: { portalContainer?: HTMLElement | null 
         portalContainer={portalContainer ?? undefined}
       />
 
-    </>
+    </PopupHostEnvironmentProvider>
   )
 }
 

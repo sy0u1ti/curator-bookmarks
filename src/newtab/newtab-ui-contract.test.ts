@@ -8,17 +8,24 @@ import {
 } from './newtab-background-types.js'
 import {
   DEFAULT_NEW_TAB_MODULE_SETTINGS,
-  normalizeNewTabModuleSettings
+  moveEnabledNewTabDockModule,
+  moveNewTabDockModuleAcrossZone,
+  moveNewTabDockModuleToZone,
+  normalizeNewTabModuleSettings,
+  type NewTabModuleSettingKey
 } from './module-settings.js'
+import { PRIVACY_SENSITIVE_MODULES } from './newtab-privacy.js'
 
 const newtabCss = readFileSync('src/newtab/newtab.css', 'utf8')
 const globalsCss = readFileSync('src/styles/globals.css', 'utf8')
 const bookmarkContent = readFileSync('src/newtab/components/NewtabBookmarkContent.tsx', 'utf8')
+const bookmarkFolderCard = readFileSync('src/newtab/components/NewtabBookmarkFolderCard.tsx', 'utf8')
 const searchWidget = readFileSync('src/newtab/components/NewtabSearchWidget.tsx', 'utf8')
 const searchWidgetClasses = readFileSync('src/newtab/components/searchWidgetClasses.ts', 'utf8')
 const glassCss = readFileSync('src/newtab/glass-surface.css', 'utf8')
 const glassSettings = readFileSync('src/newtab/glass-settings.ts', 'utf8')
-const speedDial = readFileSync('src/newtab/components/NewtabSpeedDialPanel.tsx', 'utf8')
+const spacesPinnedTab = readFileSync('src/newtab/components/widgets/SpacesPinnedTab.tsx', 'utf8')
+const widgetTypes = readFileSync('src/newtab/components/widgets/types.ts', 'utf8')
 const bookmarkIconShell = readFileSync('src/newtab/components/BookmarkIconShell.tsx', 'utf8')
 const activeFavicon = readFileSync('src/newtab/active-favicon.ts', 'utf8')
 const bookmarkPreboot = readFileSync('src/newtab/newtab-bookmark-preboot.ts', 'utf8')
@@ -37,9 +44,15 @@ const instantWallpaperBoot = readFileSync('src/newtab/instant-wallpaper-boot.ts'
 const instantWallpaper = readFileSync('src/newtab/instant-wallpaper.ts', 'utf8')
 const newtabHtml = readFileSync('src/newtab/newtab.html', 'utf8')
 const bookmarkTileClasses = readFileSync('src/newtab/components/bookmarkTileClasses.ts', 'utf8')
-const speedDialClasses = readFileSync('src/newtab/components/speedDialClasses.ts', 'utf8')
 const backgroundLayer = readFileSync('src/newtab/components/NewtabBackgroundLayer.tsx', 'utf8')
 const newtabButtonClasses = readFileSync('src/newtab/components/newtabButtonClass.ts', 'utf8')
+const wallpaperGalleryModal = readFileSync('src/newtab/components/WallpaperGalleryModal.tsx', 'utf8')
+const shortcutsModal = readFileSync('src/newtab/components/NewtabShortcutsModal.tsx', 'utf8')
+const dialogGlassSurface = readFileSync('src/newtab/components/NewtabDialogGlassSurface.tsx', 'utf8')
+const bookmarkMenusHost = readFileSync('src/newtab/components/BookmarkMenusHost.tsx', 'utf8')
+const bookmarkPeekHost = readFileSync('src/newtab/components/NewtabBookmarkPeekHost.tsx', 'utf8')
+const customBangsSection = readFileSync('src/newtab/components/CustomBangsSection.tsx', 'utf8')
+const contentHost = readFileSync('src/newtab/components/NewtabContentHost.tsx', 'utf8')
 
 assert.deepEqual(
   NEWTAB_BACKGROUND_TYPE_OPTIONS.map(([value]) => value),
@@ -61,29 +74,34 @@ assert.ok(
 )
 
 assert.equal(
-  DEFAULT_NEW_TAB_MODULE_SETTINGS.speedDial,
+  DEFAULT_NEW_TAB_MODULE_SETTINGS.spaces,
   false,
-  'A fresh profile should start with the fixed-entry module hidden.'
+  'A fresh profile should start with Spaces hidden.'
 )
 assert.equal(
-  normalizeNewTabModuleSettings(undefined).speedDial,
+  normalizeNewTabModuleSettings(undefined).spaces,
   false,
   'Missing module settings should use the new-user default.'
 )
 assert.equal(
-  normalizeNewTabModuleSettings({ speedDial: true }).speedDial,
+  normalizeNewTabModuleSettings({ speedDial: true }).spaces,
   true,
-  'An existing explicit preference must stay enabled.'
+  'A legacy speedDial preference must migrate into Spaces.'
 )
 assert.equal(
-  normalizeNewTabModuleSettings({ workspaces: true }).speedDial,
+  normalizeNewTabModuleSettings({ workspaces: true }).spaces,
   true,
-  'A legacy stored workspace preference must stay enabled.'
+  'A legacy stored workspace preference must migrate into Spaces.'
 )
 assert.equal(
-  normalizeNewTabModuleSettings({ speedDial: false }).speedDial,
+  normalizeNewTabModuleSettings({ speedDial: false }).spaces,
   false,
   'An existing explicit off preference must stay off.'
+)
+assert.equal(
+  normalizeNewTabModuleSettings({ version: 2, spaces: false, speedDial: true }).spaces,
+  false,
+  'An explicit v2 settings payload must not be overridden by legacy keys.'
 )
 
 const stableNewtabFontStack = '"Geist", "Geist Sans", "SF Pro Text", -apple-system, BlinkMacSystemFont, "Segoe UI Variable Text", "Segoe UI", system-ui, "PingFang SC", "Microsoft YaHei UI", "Microsoft YaHei", "Hiragino Sans GB", "Helvetica Neue", Arial, sans-serif'
@@ -382,11 +400,10 @@ assert.ok(
 )
 
 assert.ok(
-    speedDial.includes('固定入口') &&
-    speedDial.includes('state.state.detail') &&
-    !speedDial.includes('onOpen') &&
-    speedDial.includes('data-content-type'),
-  'The empty fixed-entry module should provide a compact guidance state.'
+    spacesPinnedTab.includes('暂无固定入口') &&
+    spacesPinnedTab.includes('设为固定入口') &&
+    spacesPinnedTab.includes('data-pinned-tile-id'),
+  'The consolidated Spaces pinned-entry tab should provide a compact guidance state and pinned tile hooks.'
 )
 
 assert.ok(
@@ -546,7 +563,7 @@ assert.ok(
 
 assert.ok(
   !bookmarkTileClasses.includes('backdrop-filter:blur') &&
-    !speedDialClasses.includes('speed-dial-card-filter') &&
+    !spacesPinnedTab.includes('backdrop-filter:blur') &&
     bookmarkTileRule.includes('-webkit-backdrop-filter: var(--newtab-glass-filter)') &&
     bookmarkTileRule.includes('backdrop-filter: var(--newtab-glass-filter)'),
   'Bookmark cards should use the unified glass blur in their resting state instead of appearing only translucent.'
@@ -603,7 +620,8 @@ assert.ok(
   controller.includes('getActiveFaviconSource(url)') &&
     controller.includes('loadActiveFaviconStore()') &&
     controller.includes('clearActiveFaviconSource(String(bookmark.url') &&
-    controller.includes('pageUrl: item.url') &&
+    spacesPinnedTab.includes('buildWidgetBookmarkFavicon(item.url') &&
+    widgetTypes.includes('pageUrl,') &&
     controller.includes('pageUrl: url'),
   'The bookmark controller must prefer cached active site icons and refresh them with the icon refresh action.'
 )
@@ -652,7 +670,7 @@ assert.ok(
 )
 
 const bookmarkIconHoverRule = newtabCss.match(
-  /:is\(\.bookmark-tile, \.newtab-speed-dial-card\):not\(\.curator-motion-disabled\):not\(\.dragging\):hover :is\(\.bookmark-icon-shell, \.bookmark-folder-card-icon\)\s*\{([^}]*)\}/s
+  /\.bookmark-tile:not\(\.curator-motion-disabled\):not\(\.dragging\):hover :is\(\.bookmark-icon-shell, \.bookmark-folder-card-icon\)\s*\{([^}]*)\}/s
 )?.[1] || ''
 
 assert.ok(
@@ -668,14 +686,14 @@ assert.ok(
 
 assert.ok(
   !bookmarkTileClasses.includes('--bookmark-card-rgb') &&
-    !speedDialClasses.includes('--bookmark-card-rgb') &&
+    !spacesPinnedTab.includes('--bookmark-card-rgb') &&
     !bookmarkIconShell.includes('--bookmark-card-rgb') &&
     !bookmarkPreboot.includes('--bookmark-card-rgb') &&
     !newtabCss.includes('--bookmark-card-rgb') &&
     !controller.includes('newTabFaviconAccentCache') &&
     !controller.includes('getHostnameAccentColor') &&
     !controller.includes('getCachedFaviconAccentCssRgb'),
-  'New Tab bookmark and Speed Dial cards should use one neutral glass treatment without website-derived theme colors.'
+  'New Tab bookmark and pinned-entry cards should use one neutral glass treatment without website-derived theme colors.'
 )
 
 assert.ok(
@@ -688,7 +706,7 @@ assert.ok(
 )
 
 assert.ok(
-  /function BookmarkFolderCard[\s\S]+?getBookmarkTileClass\(/.test(bookmarkContent),
+  /function BookmarkFolderCard[\s\S]+?getBookmarkTileClass\(/.test(bookmarkFolderCard),
   'Navigation-mode folder cards must reuse the shared glass bookmark tile treatment for a unified look.'
 )
 
@@ -717,9 +735,118 @@ assert.ok(
   bookmarkFocusRule.includes('transform: none') &&
     newtabCss.includes('.bookmark-tile:focus-visible::before') &&
     newtabCss.includes('--newtab-bookmark-focus-inset') &&
-    glassCss.includes(':is(.bookmark-tile, .newtab-speed-dial-card, .newtab-quick-link).newtab-glass:focus-visible') &&
-    newtabCss.includes(':is(.bookmark-tile, .newtab-speed-dial-card):not(.curator-motion-disabled):not(.dragging):active :is(.bookmark-icon-shell, .bookmark-folder-card-icon)'),
+    glassCss.includes(':is(.bookmark-tile, .newtab-quick-link).newtab-glass:focus-visible') &&
+    newtabCss.includes('.bookmark-tile:not(.curator-motion-disabled):not(.dragging):active :is(.bookmark-icon-shell, .bookmark-folder-card-icon)'),
   'Bookmark keyboard focus should use an unclipped inset treatment without moving the card.'
 )
+
+assert.ok(
+  newtabApp.includes('z-[10015]') &&
+    settingsDrawer.includes('z-[10020]') &&
+    wallpaperGalleryModal.includes('z-[10100]') &&
+    !wallpaperGalleryModal.includes('z-[220]') &&
+    shortcutsModal.includes('z-[10100]') &&
+    !shortcutsModal.includes('z-[220]') &&
+    /\.newtab-delete-toast\s*\{[\s\S]*?z-index:\s*10200;/.test(newtabCss),
+  'New Tab overlay z-index hierarchy must layer backdrop (10015) -> settings drawer (10020) -> modals (10100) -> delete/notice toast (10200).'
+)
+
+assert.ok(
+  shortcutsModal.includes('bg-black/45') &&
+    !shortcutsModal.includes('backdrop-blur') &&
+    shortcutsModal.includes('NewtabDialogGlassSurface') &&
+    bookmarkMenusHost.includes('NewtabDialogGlassSurface') &&
+    bookmarkPeekHost.includes('NewtabDialogGlassSurface') &&
+    dialogGlassSurface.includes('NewtabGlassSurface') &&
+    !shortcutsModal.includes('bg-ds-surface-1/90') &&
+    !shortcutsModal.includes('点击空白处或按 Esc 关闭') &&
+    !wallpaperGalleryModal.includes('点击应用 · Esc 关闭') &&
+    customBangsSection.includes('rounded-ds-xs border border-ds-border-subtle bg-ds-surface-1') &&
+    !contentHost.includes('newtab-privacy-shield-card') &&
+    newtabApp.includes('newtab-privacy-exit-pill'),
+  'New Tab modals and privacy shield must obey the single-lens glass, concentric radius, and Razor contracts.'
+)
+
+assert.ok(
+  controller.includes('function getActiveCustomSearchBangs()') &&
+    controller.includes('getNewtabPrivacyMode() ? [] : state.customSearchBangs') &&
+    controller.includes('hasBlockingNewtabOverlay') &&
+    controller.includes('closeWallpaperGalleryModal()') &&
+    controller.includes('restoreFocusElement(returnFocusElement)') &&
+    controller.includes('sharedBookmarks') &&
+    /<LazyNewtabSpacesModule[\s\S]*?bookmarks=\{dock\?\.spaceBookmarks \?\? sharedBookmarks\}/.test(contentHost) &&
+    /<LazyNewtabDigestModule[\s\S]*?bookmarks=\{dock\?\.digestBookmarks \?\? sharedBookmarks\}/.test(contentHost) &&
+    /<LazyNewtabRssModule\s+bookmarks=\{sharedBookmarks\}/.test(contentHost) &&
+    /<LazyNewtabRemindersModule\s+bookmarks=\{sharedBookmarks\}/.test(contentHost) &&
+    controller.includes("publishNewTabNotice('随机切换壁纸失败'"),
+  'New Tab controller must isolate custom bangs in privacy mode, centralize overlay blocking and Escape focus restore, share one bookmark snapshot to bookmark-aware dock widgets, and surface random wallpaper errors.'
+)
+
+{
+  const sensitiveToggleCommands: Array<[string, NewTabModuleSettingKey]> = [
+    ['toggle-notes-widget', 'notes'],
+    ['toggle-focus-widget', 'focus'],
+    ['toggle-countdown-widget', 'countdown'],
+    ['toggle-rss-widget', 'rss'],
+    ['toggle-reminders-widget', 'reminders'],
+    ['toggle-quote-widget', 'quote'],
+    ['toggle-calculator-widget', 'calculator'],
+    ['toggle-digest-widget', 'digest'],
+    ['toggle-spaces-widget', 'spaces'],
+    ['toggle-weather-widget', 'weather']
+  ]
+  for (const [commandId, moduleKey] of sensitiveToggleCommands) {
+    assert.equal(
+      PRIVACY_SENSITIVE_MODULES.has(moduleKey),
+      true,
+      `${moduleKey} must be in PRIVACY_SENSITIVE_MODULES`
+    )
+    const commandBlockPattern = new RegExp(`id:\\s*'${commandId}'[\\s\\S]{0,400}?privacySensitive:\\s*true`)
+    assert.ok(
+      commandBlockPattern.test(controller),
+      `Command ${commandId} must set privacySensitive: true`
+    )
+  }
+}
+
+{
+  const initialSettings = normalizeNewTabModuleSettings({
+    notes: true,
+    focus: true,
+    rss: true
+  })
+  const movedUpOrder = moveEnabledNewTabDockModule(initialSettings, 'notes', 'up')
+  assert.equal(movedUpOrder.length, DEFAULT_NEW_TAB_MODULE_SETTINGS.order.length)
+  assert.ok(
+    movedUpOrder.indexOf('notes') < movedUpOrder.indexOf('focus'),
+    'Moving an enabled dock widget up must swap past disabled widgets to precede the previous enabled dock widget.'
+  )
+  const movedBackOrder = moveEnabledNewTabDockModule(
+    { ...initialSettings, order: movedUpOrder },
+    'notes',
+    'down'
+  )
+  assert.ok(
+    movedBackOrder.indexOf('notes') > movedBackOrder.indexOf('focus'),
+    'Moving an enabled dock widget down must swap it after the next enabled dock widget.'
+  )
+  assert.deepEqual(
+    moveEnabledNewTabDockModule(initialSettings, 'rss', 'up'),
+    initialSettings.order,
+    'Moving the first enabled dock widget up must be a no-op.'
+  )
+  const movedAcross = moveNewTabDockModuleAcrossZone(initialSettings, 'notes', 'down')
+  assert.equal(movedAcross.changed, true)
+  assert.equal(movedAcross.targetZone, 'footer')
+  const movedExplicit = moveNewTabDockModuleToZone(initialSettings, 'focus', 'above', 0)
+  assert.equal(movedExplicit.placement.focus, 'above')
+  assert.ok(
+    settingsDrawer.includes('data-module-zone-group') &&
+      settingsDrawer.includes('dispatchNewtabModuleZoneChange') &&
+      contentHost.includes('handleWidgetCardPointerDown') &&
+      controller.includes('configureNewtabWidgetDragHost'),
+    'SettingsDrawer must expose per-widget zone selectors and NewtabContentHost must wire direct long-press widget dragging.'
+  )
+}
 
 console.log('newtab UI contract tests passed')

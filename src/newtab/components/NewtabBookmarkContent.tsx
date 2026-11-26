@@ -1,4 +1,5 @@
 import { NewtabGlassSurface } from './NewtabGlassSurface'
+import { NewtabSourceFilterRail } from './NewtabSourceFilterRail'
 import {
   memo,
   useCallback,
@@ -18,7 +19,6 @@ import {
   type BookmarkContentStyleState,
   type BookmarkContentViewModel,
   type BookmarkBreadcrumbItemViewModel,
-  type BookmarkFolderCardViewModel,
   type BookmarkFolderGridViewModel,
   type BookmarkFolderSectionViewModel,
   type BookmarkNavigationViewModel,
@@ -27,7 +27,6 @@ import {
   type FolderSectionHeaderState,
   type PortalPanelState,
   type QuickAccessPanelState,
-  type SourceNavigationState,
   setNewtabBookmarkFolderHeaderNode,
   setNewtabBookmarkFolderSectionNode,
   setNewtabBookmarkGridNode,
@@ -43,17 +42,16 @@ import {
   scheduleNewtabBookmarkPrebootHandoff,
   writeNewtabBookmarkPrebootSnapshotFromView
 } from '../newtab-bookmark-preboot'
+import { getNewtabPrivacyMode } from '../newtab-privacy-store'
 import { BookmarkIconShell } from './BookmarkIconShell'
-import { SpeedDialPanelHost } from './NewtabSpeedDialPanel'
 import {
   BOOKMARK_DRAG_HANDLE_CLASS,
-  BOOKMARK_FOLDER_CARD_COUNT_CLASS,
-  BOOKMARK_FOLDER_CARD_GRID_CLASS,
-  BOOKMARK_FOLDER_CARD_ICON_CLASS,
   BOOKMARK_MENU_TRIGGER_CLASS,
   getBookmarkTileClass,
   getBookmarkTitleClass
 } from './bookmarkTileClasses'
+import { BookmarkFolderCard } from './NewtabBookmarkFolderCard'
+import { getGridWindowPadding, useBookmarkGridWindow } from './useBookmarkGridWindow'
 import {
   FOLDER_SECTION_COUNT_CLASS,
   FOLDER_SECTION_TITLE_CLASS,
@@ -79,15 +77,7 @@ const BOOKMARK_BREADCRUMB_BUTTON_CURRENT_CLASS = 'border-[var(--newtab-glass-sli
 const EMPTY_FOLDER_COPY_CLASS = 'bookmark-folder-empty justify-self-start mt-1 mb-0 text-xs leading-[1.5] text-[rgba(245,245,247,0.9)]'
 const EMPTY_FOLDER_ACTIONS_CLASS = 'bookmark-folder-empty-actions flex flex-wrap gap-2'
 const EMPTY_FOLDER_BUTTON_CLASS = getNewtabButtonClass('secondary', '!min-h-[34px] !px-3 !text-xs')
-const SOURCE_NAVIGATION_CLASS = 'source-navigation mb-3.5 inline-grid max-w-full grid-cols-[auto_minmax(0,1fr)] items-center justify-self-start gap-2'
-const SOURCE_NAVIGATION_LABEL_CLASS = 'source-navigation-label inline-flex h-[26px] items-center whitespace-nowrap rounded-[var(--ui-radius-control)] border border-[var(--newtab-glass-stroke)] [border-width:var(--newtab-glass-stroke-width)] bg-[var(--newtab-glass-bg-fill)] px-2 text-xs font-[680] leading-none text-[rgba(245,245,247,0.88)] shadow-none [filter:var(--newtab-glass-drop)] [-webkit-backdrop-filter:var(--newtab-glass-backdrop-filter)] [backdrop-filter:var(--newtab-glass-backdrop-filter)]'
-const SOURCE_NAVIGATION_LIST_CLASS = 'source-navigation-list flex min-w-0 max-w-full flex-wrap gap-1.5'
-const SOURCE_NAVIGATION_LINK_CLASS = 'curator-motion-chip source-navigation-link inline-flex h-[26px] max-w-[min(180px,100%)] items-center justify-start gap-1.5 rounded-[var(--ui-radius-control)] border border-[var(--newtab-glass-stroke)] [border-width:var(--newtab-glass-stroke-width)] bg-[var(--newtab-glass-bg-fill)] px-2 text-left leading-normal text-[rgba(245,245,247,0.9)] no-underline shadow-none [filter:var(--newtab-glass-drop)] [-webkit-backdrop-filter:var(--newtab-glass-backdrop-filter)] [backdrop-filter:var(--newtab-glass-backdrop-filter)] hover:border-[var(--newtab-glass-slider-fill)] hover:text-[var(--ui-text-primary)] focus-visible:border-[var(--newtab-glass-slider-fill)] focus-visible:text-[var(--ui-text-primary)] focus-visible:[outline:2px_solid_rgba(245,245,247,0.12)] focus-visible:outline-offset-0'
-const SOURCE_NAVIGATION_TITLE_CLASS = 'source-navigation-title min-w-0 overflow-hidden text-ellipsis whitespace-nowrap text-xs font-[650] leading-none'
-const SOURCE_NAVIGATION_COUNT_CLASS = 'source-navigation-count inline-flex shrink-0 items-center justify-center self-center text-xs font-[760] leading-[1.2] tabular-nums text-[var(--ui-accent-text)]'
 const FOLDER_SECTION_ADD_CLASS = 'curator-compact-hit-target curator-motion-chip folder-section-add inline-flex h-[22px] min-h-[22px] w-[22px] min-w-[22px] flex-none items-center justify-center gap-0 rounded-ds-sm border border-[var(--newtab-glass-stroke)] [border-width:var(--newtab-glass-stroke-width)] bg-[var(--newtab-glass-bg-fill)] p-0 leading-none text-[rgba(245,245,247,0.9)] cursor-pointer shadow-none [filter:var(--newtab-glass-drop)] [-webkit-backdrop-filter:var(--newtab-glass-backdrop-filter)] [backdrop-filter:var(--newtab-glass-backdrop-filter)] hover:border-[var(--newtab-glass-slider-fill)] hover:text-[var(--ui-text-primary)] focus-visible:border-[var(--newtab-glass-slider-fill)] focus-visible:text-[var(--ui-text-primary)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-[3px] focus-visible:outline-[rgba(245,245,247,0.26)]'
-const BOOKMARK_GRID_WINDOW_OVERSCAN_ROWS = 3
-const BOOKMARK_GRID_WINDOW_MARGIN_PX = 240
 // 曾用 CSS paint containment（content_visibility 占位 + intrinsic-size 估高）做离屏分组
 // 优化，但它让离屏分组首帧按 320px 假高占位、下一帧塌缩到真实高度，整页竖向重排——
 // 书签卡片被往上拽即"形变"。现在由 useBookmarkGridWindow 做行级窗口化（可见行 +
@@ -99,6 +89,7 @@ const BOOKMARK_REORDER_STATUS_CLASS = 'bookmark-reorder-status mt-1.5 mb-0 text-
 const BOOKMARK_REORDER_STATUS_WARNING_CLASS = 'text-ds-warning-text'
 const BOOKMARK_REORDER_STATUS_SUCCESS_CLASS = 'text-ds-success-text'
 const BOOKMARK_REORDER_STATUS_ERROR_CLASS = 'text-ds-danger-text'
+
 const PORTAL_PANEL_CLASS = 'newtab-portal quick-only [--portal-card-min-height:42px] [--portal-card-gap:8px] mb-[18px] grid w-full grid-cols-1 items-stretch gap-3 rounded-ds-lg border border-[var(--newtab-glass-stroke)] [border-width:var(--newtab-glass-stroke-width)] bg-[var(--newtab-glass-bg-fill)] ds-inset-panel shadow-none [filter:var(--newtab-glass-drop)] [-webkit-backdrop-filter:var(--newtab-glass-backdrop-filter)] [backdrop-filter:var(--newtab-glass-backdrop-filter)]'
 const QUICK_ACCESS_CLASS = 'newtab-quick-access grid w-full content-stretch gap-[var(--portal-card-gap)]'
 const QUICK_GROUP_CLASS = 'newtab-quick-group grid min-w-0 grid-cols-[minmax(0,1fr)] items-start gap-2.5'
@@ -175,6 +166,11 @@ function BookmarkContent({
       if (cancelled) {
         return
       }
+      if (getNewtabPrivacyMode()) {
+        clearNewtabBookmarkPrebootSnapshot()
+        hideNewtabBookmarkPreboot({ clearSnapshot: true })
+        return
+      }
       // 导航模式的根层是文件夹卡片、层级可变，与快照的「展开网格」结构不兼容。
       // 此模式不写快照并清空旧快照，避免切换模式后刷新回放陈旧的展开结构（=形变）。
       // 阶段1 已保证导航视图 React 首帧稳定，无需 preboot 遮盖。
@@ -183,8 +179,16 @@ function BookmarkContent({
         hideNewtabBookmarkPreboot({ clearSnapshot: true })
         return
       }
+      if (state.sourceNavigation?.activeFolderId) {
+        return
+      }
       revealFrame = window.requestAnimationFrame(() => {
         settleFrame = window.requestAnimationFrame(() => {
+          if (cancelled || getNewtabPrivacyMode()) {
+            clearNewtabBookmarkPrebootSnapshot()
+            hideNewtabBookmarkPreboot({ clearSnapshot: true })
+            return
+          }
           const snapshot = writeNewtabBookmarkPrebootSnapshotFromView(state, {
             sectionsElement: sectionsRootRef.current,
             viewportHeight: window.innerHeight,
@@ -236,7 +240,6 @@ function BookmarkContent({
       data-browse-mode={state.browseMode}
       aria-busy={state.content.reordering ? 'true' : 'false'}
     >
-      {state.speedDial ? <SpeedDialPanelHost /> : null}
       {state.portal ? <PortalPanel state={state.portal} /> : null}
       {state.browseMode === 'navigation' && state.navigation ? (
         <BookmarkNavigationView
@@ -249,9 +252,7 @@ function BookmarkContent({
       ) : (
         <>
           {state.sourceNavigation ? (
-            <nav className={SOURCE_NAVIGATION_CLASS} aria-label="书签来源导航">
-              <SourceNavigation onFocusSource={focusSource} state={state.sourceNavigation} />
-            </nav>
+            <NewtabSourceFilterRail onFocusSource={focusSource} state={state.sourceNavigation} />
           ) : null}
           <div className={BOOKMARK_FOLDER_SECTIONS_CLASS} ref={sectionsRootRef}>
             {state.sections.map((section) => (
@@ -266,20 +267,20 @@ function BookmarkContent({
                 key={section.folderId}
               />
             ))}
-            {state.reorderStatus ? (
-              <p
-                className={getBookmarkReorderStatusClass(state.reorderStatus.tone)}
-                data-tone={state.reorderStatus.tone}
-                role="status"
-                aria-live="polite"
-                aria-atomic="true"
-              >
-                {state.reorderStatus.message}
-              </p>
-            ) : null}
           </div>
         </>
       )}
+      {state.reorderStatus ? (
+        <p
+          className={getBookmarkReorderStatusClass(state.reorderStatus.tone)}
+          data-tone={state.reorderStatus.tone}
+          role="status"
+          aria-live="polite"
+          aria-atomic="true"
+        >
+          {state.reorderStatus.message}
+        </p>
+      ) : null}
     </section>
   )
 }
@@ -348,7 +349,7 @@ function BookmarkFolderSection({
       tabIndex={-1}
     >
       <div className={getFolderSectionHeaderRowClass({
-        forceVisible: dragUi.folderOrderDragging,
+        forceVisible: dragUi.folderOrderDragging || dragUi.bookmarkDragging,
         hideNames: hideFolderNames
       })}>
         <FolderSectionHeader pending={dragUi.folderPendingId === section.folderId} state={{
@@ -400,7 +401,7 @@ function BookmarkFolderGrid({
     setNewtabBookmarkGridNode(grid.folderId, element)
   }, [grid.folderId])
   const { gridWindow, setGridElement } = useBookmarkGridWindow({
-    dragging: dragUi.bookmarkDragging || dragUi.folderOrderDragging || dragUi.speedDialDragging,
+    dragging: dragUi.bookmarkDragging || dragUi.folderOrderDragging,
     fixedLayout,
     initialWindowSize: initialVisibleCount,
     metricsKey,
@@ -441,305 +442,6 @@ function BookmarkFolderGrid({
       ))}
     </nav>
   )
-}
-
-interface BookmarkGridWindow {
-  columns: number
-  end: number
-  pitch: number
-  rowGap: number
-  start: number
-}
-
-interface BookmarkGridMetrics {
-  columns: number
-  measuredTileHeight: number
-  pitch: number
-  rowGap: number
-}
-
-interface ShellViewportSnapshot {
-  clientHeight: number
-  shellTop: number
-}
-
-interface ShellViewportCoordinator {
-  frame: number
-  observer: ResizeObserver | null
-  schedule: () => void
-  subscribers: Set<(snapshot: ShellViewportSnapshot) => void>
-}
-
-const shellViewportCoordinators = new WeakMap<HTMLElement, ShellViewportCoordinator>()
-
-function subscribeShellViewport(
-  shell: HTMLElement,
-  listener: (snapshot: ShellViewportSnapshot) => void
-): () => void {
-  let coordinator = shellViewportCoordinators.get(shell)
-  if (!coordinator) {
-    const subscribers = new Set<(snapshot: ShellViewportSnapshot) => void>()
-    const entry: ShellViewportCoordinator = {
-      frame: 0,
-      observer: null,
-      schedule: () => {
-        if (entry.frame) return
-        entry.frame = window.requestAnimationFrame(() => {
-          entry.frame = 0
-          if (document.hidden || !shell.isConnected) return
-          const rect = shell.getBoundingClientRect()
-          const snapshot: ShellViewportSnapshot = {
-            clientHeight: shell.clientHeight || window.innerHeight || 800,
-            shellTop: rect.top
-          }
-          for (const subscriber of subscribers) {
-            subscriber(snapshot)
-          }
-        })
-      },
-      subscribers
-    }
-    shell.addEventListener('scroll', entry.schedule, { passive: true })
-    window.addEventListener('resize', entry.schedule)
-    if (typeof ResizeObserver !== 'undefined') {
-      entry.observer = new ResizeObserver(entry.schedule)
-      entry.observer.observe(shell)
-    }
-    shellViewportCoordinators.set(shell, entry)
-    coordinator = entry
-  }
-  coordinator.subscribers.add(listener)
-  return () => {
-    coordinator.subscribers.delete(listener)
-    if (coordinator.subscribers.size > 0) return
-    if (coordinator.frame) {
-      window.cancelAnimationFrame(coordinator.frame)
-      coordinator.frame = 0
-    }
-    shell.removeEventListener('scroll', coordinator.schedule)
-    window.removeEventListener('resize', coordinator.schedule)
-    coordinator.observer?.disconnect()
-    shellViewportCoordinators.delete(shell)
-  }
-}
-
-/** Row-level windowing for a bookmark grid: only the rows around the viewport
- * stay mounted, and spacer padding keeps the page height exact so scrolling
- * never jumps. Replaces the old grow-only incremental renderer, which kept
- * every tile it had ever shown (thousands of nodes at large catalogs).
- */
-function useBookmarkGridWindow({
-  dragging,
-  fixedLayout,
-  initialWindowSize,
-  metricsKey,
-  onGridElement,
-  showTitles,
-  totalSlots
-}: {
-  dragging: boolean
-  fixedLayout: boolean
-  initialWindowSize: number
-  metricsKey: string
-  onGridElement?: (element: HTMLElement | null) => void
-  showTitles: boolean
-  totalSlots: number
-}): { gridWindow: BookmarkGridWindow; setGridElement: (element: HTMLElement | null) => void } {
-  const elementRef = useRef<HTMLElement | null>(null)
-  const metricsRef = useRef<BookmarkGridMetrics | null>(null)
-  const [gridWindow, setGridWindow] = useState<BookmarkGridWindow>(() => ({
-    columns: 1,
-    end: Math.max(0, initialWindowSize),
-    pitch: 0,
-    rowGap: 0,
-    start: 0
-  }))
-  const draggingRef = useRef(dragging)
-
-  useLayoutEffect(() => {
-    draggingRef.current = dragging
-  }, [dragging])
-
-  const setGridElement = useCallback((element: HTMLElement | null) => {
-    elementRef.current = element
-    metricsRef.current = null
-    onGridElement?.(element)
-  }, [onGridElement])
-
-  const readMetrics = useCallback((element: HTMLElement, gridWidth: number): BookmarkGridMetrics => {
-    const cached = metricsRef.current
-    if (cached && cached.measuredTileHeight > 0) {
-      return cached
-    }
-    const firstTile = element.querySelector<HTMLElement>(':scope > .bookmark-tile:not(.bookmark-drag-ghost)')
-    const measuredTileHeight = firstTile?.offsetHeight || 0
-    if (cached && measuredTileHeight === 0) {
-      return cached
-    }
-    const styles = getComputedStyle(element)
-    const configuredColumns = Math.max(1, Math.round(Number(styles.getPropertyValue('--icon-columns')) || 1))
-    const rowGap = Number.parseFloat(styles.rowGap) || 0
-    const shellSize = Number.parseFloat(styles.getPropertyValue('--icon-shell-size')) || 48
-    const pitch = (measuredTileHeight || shellSize + (showTitles ? 18 : 16)) + rowGap
-    const columnGap = Number.parseFloat(styles.getPropertyValue('--icon-column-gap')) || 0
-    const tileWidth = Number.parseFloat(styles.getPropertyValue('--icon-tile-width')) || 0
-    const columns = fixedLayout
-      ? configuredColumns
-      : Math.max(1, tileWidth > 0 && gridWidth > 0
-        ? Math.floor((gridWidth + columnGap) / (tileWidth + columnGap))
-        : configuredColumns)
-    const nextMetrics: BookmarkGridMetrics = {
-      columns,
-      measuredTileHeight,
-      pitch,
-      rowGap
-    }
-    metricsRef.current = nextMetrics
-    return nextMetrics
-  }, [fixedLayout, showTitles])
-
-  const measureWindow = useCallback((shellSnapshot?: ShellViewportSnapshot) => {
-    const element = elementRef.current
-    if (!element || document.hidden) {
-      return
-    }
-    const gridRect = element.getBoundingClientRect()
-    const { columns, pitch, rowGap } = readMetrics(element, gridRect.width)
-    const totalRows = Math.max(1, Math.ceil(totalSlots / columns))
-    let viewportHeight = shellSnapshot?.clientHeight || window.innerHeight || 800
-    let viewTop = 0
-    let gridHeight = totalRows * pitch
-    if (shellSnapshot) {
-      viewTop = shellSnapshot.shellTop - gridRect.top
-      gridHeight = gridRect.height || gridHeight
-    } else {
-      const shell = element.closest<HTMLElement>('.newtab-shell')
-      if (shell) {
-        const shellRect = shell.getBoundingClientRect()
-        viewportHeight = shell.clientHeight || viewportHeight
-        viewTop = shellRect.top - gridRect.top
-        gridHeight = gridRect.height || gridHeight
-      }
-    }
-    const viewBottom = viewTop + viewportHeight
-    // A small margin mounts the next grid just before it scrolls into view
-    // without rendering whole screens of off-screen tiles at startup.
-    const margin = BOOKMARK_GRID_WINDOW_MARGIN_PX
-    let startRow: number
-    let endRow: number
-    if (viewBottom < -margin || viewTop > gridHeight + margin) {
-      // Far outside the viewport: keep the layout height, mount no tiles.
-      startRow = 0
-      endRow = 0
-    } else {
-      startRow = Math.max(0, Math.floor(Math.max(0, viewTop) / pitch) - BOOKMARK_GRID_WINDOW_OVERSCAN_ROWS)
-      endRow = Math.min(
-        totalRows,
-        Math.ceil(Math.max(0, viewBottom) / pitch) + BOOKMARK_GRID_WINDOW_OVERSCAN_ROWS
-      )
-    }
-    let start = Math.max(0, Math.min(startRow * columns, totalSlots))
-    let end = Math.min(totalSlots, Math.max(start, endRow * columns))
-    if (initialWindowSize > 0) {
-      // The preboot snapshot covers the first rendered grid; keep its window
-      // pinned to the top so the handoff always finds matching tiles.
-      start = 0
-      end = Math.max(end, Math.min(totalSlots, initialWindowSize))
-    }
-    setGridWindow((previous) => {
-      const next: BookmarkGridWindow = draggingRef.current
-        // A drag keeps every tile it has mounted: insertion-index math walks
-        // the rendered tiles, so the window may only grow until the drop.
-        ? { columns, end: Math.max(previous.end, end), pitch, rowGap, start: Math.min(previous.start, start) }
-        : { columns, end, pitch, rowGap, start }
-      if (
-        previous.start === next.start &&
-        previous.end === next.end &&
-        previous.pitch === next.pitch &&
-        previous.rowGap === next.rowGap &&
-        previous.columns === next.columns
-      ) {
-        return previous
-      }
-      return next
-    })
-  }, [initialWindowSize, readMetrics, totalSlots])
-
-  useLayoutEffect(() => {
-    metricsRef.current = null
-    const allPinnedVisible = initialWindowSize >= totalSlots
-    if (allPinnedVisible) {
-      setGridWindow((previous) => {
-        if (previous.start === 0 && previous.end === totalSlots) {
-          return previous
-        }
-        return {
-          columns: previous.columns,
-          end: totalSlots,
-          pitch: previous.pitch,
-          rowGap: previous.rowGap,
-          start: 0
-        }
-      })
-      return
-    }
-    const element = elementRef.current
-    if (!element) {
-      return
-    }
-    const shell = element.closest<HTMLElement>('.newtab-shell')
-    let resizeFrame = 0
-    const scheduleElementResize = () => {
-      metricsRef.current = null
-      if (resizeFrame) return
-      resizeFrame = window.requestAnimationFrame(() => {
-        resizeFrame = 0
-        measureWindow()
-      })
-    }
-    measureWindow()
-    const unsubscribeShell = shell
-      ? subscribeShellViewport(shell, (snapshot) => {
-          measureWindow(snapshot)
-        })
-      : null
-    const handleWindowResize = !shell ? scheduleElementResize : null
-    if (handleWindowResize) {
-      window.addEventListener('resize', handleWindowResize)
-    }
-    const observer = typeof ResizeObserver === 'undefined'
-      ? null
-      : new ResizeObserver(scheduleElementResize)
-    observer?.observe(element)
-    return () => {
-      if (resizeFrame) {
-        window.cancelAnimationFrame(resizeFrame)
-      }
-      unsubscribeShell?.()
-      if (handleWindowResize) {
-        window.removeEventListener('resize', handleWindowResize)
-      }
-      observer?.disconnect()
-    }
-  }, [initialWindowSize, measureWindow, metricsKey, totalSlots])
-
-  return { gridWindow, setGridElement }
-}
-
-function getGridWindowPadding(gridWindow: BookmarkGridWindow, totalSlots: number): CSSProperties | undefined {
-  const columns = Math.max(1, gridWindow.columns)
-  const pitch = gridWindow.pitch
-  const totalRows = Math.ceil(totalSlots / columns)
-  const startRow = Math.floor(gridWindow.start / columns)
-  const mountedRows = Math.max(0, Math.ceil(gridWindow.end / columns) - startRow)
-  // The last grid row carries no trailing gap, so the exact content height is
-  // one gap short of totalRows * pitch; keeping that exact avoids a few pixels
-  // of page-height drift as grids mount and unmount.
-  const contentHeight = Math.max(0, totalRows * pitch - gridWindow.rowGap)
-  const paddingTop = startRow * pitch
-  const mountedHeight = mountedRows > 0 ? mountedRows * pitch - gridWindow.rowGap : 0
-  const paddingBottom = Math.max(0, contentHeight - paddingTop - mountedHeight)
-  return paddingTop || paddingBottom ? { paddingBottom, paddingTop } : undefined
 }
 
 function getInitialVisibleCount(grid: BookmarkFolderGridViewModel): number {
@@ -804,6 +506,7 @@ const BookmarkTile = memo(function BookmarkTile({
         customIcon={state.customIcon}
         fallbackLabel={state.fallbackLabel}
         favicon={state.favicon}
+        parameterized={state.parameterized}
         ref={setIconRef}
       />
       <span className={getBookmarkTitleClass()} hidden={!showTitles}>{state.title}</span>
@@ -863,14 +566,33 @@ function BookmarkNavigationView({
   // slot list (folder cards first), so both are windowed together.
   const totalSlots = folderCardCount + totalBookmarks
   const initialVisibleCount = Math.min(totalBookmarks, Math.max(0, navigation.initialVisibleCount))
+  const registerGridNode = useCallback((element: HTMLElement | null) => {
+    if (navigation.folderId) {
+      setNewtabBookmarkGridNode(navigation.folderId, element)
+    }
+  }, [navigation.folderId])
   const { gridWindow, setGridElement } = useBookmarkGridWindow({
-    dragging: dragUi.bookmarkDragging || dragUi.folderOrderDragging || dragUi.speedDialDragging,
+    dragging:
+      dragUi.bookmarkDragging ||
+      dragUi.folderOrderDragging ||
+      dragUi.widgetDragging,
     fixedLayout,
     initialWindowSize: folderCardCount + initialVisibleCount,
     metricsKey,
+    onGridElement: registerGridNode,
     showTitles,
     totalSlots
   })
+
+  useEffect(() => {
+    const folderId = navigation.folderId
+    if (!folderId) {
+      return
+    }
+    return () => {
+      setNewtabBookmarkGridNode(folderId, null)
+    }
+  }, [navigation.folderId])
 
   const visibleFolderCards = useMemo(
     () => navigation.folderCards.slice(gridWindow.start, Math.min(gridWindow.end, folderCardCount)),
@@ -901,6 +623,7 @@ function BookmarkNavigationView({
       ) : (
         <nav
           className={getBookmarkGridClass({ fixedLayout })}
+          data-bookmark-grid-folder-id={navigation.folderId || undefined}
           aria-label={navigation.ariaLabel}
           ref={setGridElement}
           style={getGridWindowPadding(gridWindow, totalSlots)}
@@ -936,6 +659,7 @@ function BookmarkBreadcrumbItem({
       <NewtabGlassSurface as={Button} tone="chip"
         className={getBookmarkBreadcrumbButtonClass(isLast)}
         type="button"
+        data-folder-drop-id={!isLast && crumb.folderId ? crumb.folderId : undefined}
         aria-current={isLast ? 'page' : undefined}
         onClick={crumb.onNavigate}
         unstyled
@@ -945,36 +669,6 @@ function BookmarkBreadcrumbItem({
       </NewtabGlassSurface>
       {isLast ? null : <span className={BOOKMARK_BREADCRUMB_SEP_CLASS} aria-hidden="true">/</span>}
     </>
-  )
-}
-
-function BookmarkFolderCard({
-  folder,
-  showTitles
-}: {
-  folder: BookmarkFolderCardViewModel
-  showTitles: boolean
-}) {
-  return (
-    <NewtabGlassSurface as="button"
-      className={showTitles
-        ? `${getBookmarkTileClass({ showTitles })} ${BOOKMARK_FOLDER_CARD_GRID_CLASS}`
-        : getBookmarkTileClass({ showTitles })}
-      type="button"
-      title={folder.title}
-      data-folder-card-id={folder.folderId}
-      aria-label={`进入文件夹「${folder.title}」，${folder.bookmarkCount} 个书签`}
-      onClick={folder.onOpen}
-      onContextMenu={folder.onContextMenu}
-    >
-      <span className={BOOKMARK_FOLDER_CARD_ICON_CLASS} aria-hidden="true">
-        <Icon name="Folder" size={20} />
-      </span>
-      <span className={getBookmarkTitleClass()} hidden={!showTitles}>{folder.title}</span>
-      <span className={BOOKMARK_FOLDER_CARD_COUNT_CLASS} aria-hidden="true">
-        <NumberPop text={folder.bookmarkCount} />
-      </span>
-    </NewtabGlassSurface>
   )
 }
 
@@ -996,7 +690,9 @@ function QuickAccessPanel({ state }: { state: QuickAccessPanelState }) {
           <div className={QUICK_HEADING_CLASS}>{group.label}</div>
           <div className={QUICK_LIST_CLASS}>
             {group.items.map((item) => (
-              <NewtabGlassSurface as="a" tone="chip"
+              <NewtabGlassSurface
+                as="a"
+                tone="chip"
                 className={QUICK_LINK_CLASS}
                 href={item.url}
                 title={`${item.title} · ${item.detail}`}
@@ -1120,38 +816,4 @@ function FolderSectionHeader({ pending, state }: { pending: boolean; state: Fold
   )
 }
 
-function SourceNavigation({
-  onFocusSource,
-  state
-}: {
-  onFocusSource: (anchorId: string) => void
-  state: SourceNavigationState
-}) {
-  return (
-    <>
-      <NewtabGlassSurface as="span" tone="chip" className={SOURCE_NAVIGATION_LABEL_CLASS}>来源</NewtabGlassSurface>
-      <div className={SOURCE_NAVIGATION_LIST_CLASS}>
-        {state.items.map((item) => (
-          <NewtabGlassSurface as={Button} tone="chip"
-            className={SOURCE_NAVIGATION_LINK_CLASS}
-            data-source-navigation-target={item.anchorId}
-            title={item.path}
-            draggable={false}
-            aria-label={`跳转到「${item.title}」，${item.bookmarkCount} 个书签`}
-            type="button"
-            onClick={() => {
-              onFocusSource(item.anchorId)
-            }}
-            unstyled
-            key={item.id}
-          >
-            <span className={SOURCE_NAVIGATION_TITLE_CLASS}>{item.title}</span>
-            <span className={SOURCE_NAVIGATION_COUNT_CLASS}>
-              <NumberPop text={item.bookmarkCount} />
-            </span>
-          </NewtabGlassSurface>
-        ))}
-      </div>
-    </>
-  )
-}
+

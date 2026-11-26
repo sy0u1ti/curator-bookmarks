@@ -1,5 +1,15 @@
+let inFlightBookmarkTreePromise: Promise<chrome.bookmarks.BookmarkTreeNode[]> | null = null
+
+function invalidateInFlightBookmarkTree(): void {
+  inFlightBookmarkTreePromise = null
+}
+
 export function getBookmarkTree(): Promise<chrome.bookmarks.BookmarkTreeNode[]> {
-  return new Promise((resolve, reject) => {
+  if (inFlightBookmarkTreePromise) {
+    return inFlightBookmarkTreePromise
+  }
+
+  const requestPromise = new Promise<chrome.bookmarks.BookmarkTreeNode[]>((resolve, reject) => {
     chrome.bookmarks.getTree((tree) => {
       const error = chrome.runtime.lastError
       if (error) {
@@ -9,7 +19,14 @@ export function getBookmarkTree(): Promise<chrome.bookmarks.BookmarkTreeNode[]> 
 
       resolve(tree)
     })
+  }).finally(() => {
+    if (inFlightBookmarkTreePromise === requestPromise) {
+      inFlightBookmarkTreePromise = null
+    }
   })
+
+  inFlightBookmarkTreePromise = requestPromise
+  return requestPromise
 }
 
 export function getBookmarkById(
@@ -71,6 +88,7 @@ export function moveBookmark(
   parentId: string,
   index?: number
 ): Promise<chrome.bookmarks.BookmarkTreeNode> {
+  invalidateInFlightBookmarkTree()
   return new Promise((resolve, reject) => {
     const destination: chrome.bookmarks.MoveDestination = { parentId }
     if (Number.isFinite(index)) {
@@ -93,6 +111,7 @@ export function updateBookmark(
   bookmarkId: string,
   changes: chrome.bookmarks.UpdateChanges
 ): Promise<chrome.bookmarks.BookmarkTreeNode> {
+  invalidateInFlightBookmarkTree()
   return new Promise((resolve, reject) => {
     chrome.bookmarks.update(bookmarkId, changes, (node) => {
       const error = chrome.runtime.lastError
@@ -107,6 +126,7 @@ export function updateBookmark(
 }
 
 export function removeBookmark(bookmarkId: string): Promise<void> {
+  invalidateInFlightBookmarkTree()
   return new Promise((resolve, reject) => {
     chrome.bookmarks.remove(bookmarkId, () => {
       const error = chrome.runtime.lastError
@@ -121,6 +141,7 @@ export function removeBookmark(bookmarkId: string): Promise<void> {
 }
 
 export function removeBookmarkTree(bookmarkId: string): Promise<void> {
+  invalidateInFlightBookmarkTree()
   return new Promise((resolve, reject) => {
     chrome.bookmarks.removeTree(bookmarkId, () => {
       const error = chrome.runtime.lastError
@@ -141,6 +162,7 @@ interface CreateBookmarkPayload extends chrome.bookmarks.CreateDetails {
 export function createBookmark(
   payload: CreateBookmarkPayload
 ): Promise<chrome.bookmarks.BookmarkTreeNode> {
+  invalidateInFlightBookmarkTree()
   return new Promise((resolve, reject) => {
     const { recycleId: _recycleId, ...rest } = payload || ({} as CreateBookmarkPayload)
     const normalizedPayload: chrome.bookmarks.CreateDetails = { ...rest }

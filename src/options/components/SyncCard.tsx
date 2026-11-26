@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState, type CSSProperties } from 'react'
 import { AiProviderCard } from '../../ui/ai/AiProviderCard'
 import { Button } from '../../ui/base/Button'
 import { Checkbox } from '../../ui/base/Checkbox'
@@ -6,6 +6,8 @@ import { DialogBody, DialogFooter, DialogHeader } from '../../ui/base/Dialog'
 import { Input } from '../../ui/base/Input'
 import { Popover } from '../../ui/base/Popover'
 import { StableLabel, StatusMessage } from '../../ui/base/StatusMessage'
+import { cx } from '../../ui/base/utils'
+import { MotionDisclosure } from '../../ui/motion/MotionDisclosure'
 import { Icon } from '../../ui/icons/Icon'
 import { downloadBlobFile, downloadJsonFile } from '../../shared/download'
 import { formatDateTime } from '../../shared/format'
@@ -68,6 +70,7 @@ const errorText = (reason: unknown, fallback: string) => reason instanceof Error
 
 export function SyncCard() {
   const [profiles, setProfiles] = useState<SyncProfileView[]>([])
+  const [retainedProfiles, setRetainedProfiles] = useState<SyncProfileView[]>([])
   const [status, setStatus] = useState<{ text: string; failed: boolean }>({ text: '', failed: false })
   const [loadFailure, setLoadFailure] = useState<{ text: string; needsReload: boolean } | null>(null)
   const [loading, setLoading] = useState(false)
@@ -105,6 +108,8 @@ export function SyncCard() {
     }
   }, [refresh])
   const hasProfiles = profiles.length > 0
+  if (hasProfiles && profiles !== retainedProfiles) setRetainedProfiles(profiles)
+  const renderedProfiles = hasProfiles ? profiles : retainedProfiles
   useEffect(() => {
     if (!hasProfiles) return
     const timer = setInterval(() => tick(value => value + 1), 60000)
@@ -204,7 +209,7 @@ export function SyncCard() {
         status={
           <div className={BACKUP_ROW_ACTIONS_CLASS}>
             {profiles.length > 1 ? (
-              <Button size="sm" variant="secondary" disabled={busy || anySyncing} aria-label="同步全部"
+              <Button size="sm" variant="secondary" className="sync-header-action-enter" disabled={busy || anySyncing} aria-label="同步全部"
                 onClick={runAll}>
                 <Icon name="RefreshCw" size={14} aria-hidden="true" />
                 全部同步
@@ -239,20 +244,28 @@ export function SyncCard() {
               }} />
           </div>
         }
-        headerClassName={profiles.length ? AI_SETTINGS_HEADER_CLASS : AI_SETTINGS_HEADER_BORDERLESS_CLASS}
+        headerClassName={cx(
+          'transition-[border-color] duration-ds-fast ease-ds-standard',
+          hasProfiles ? AI_SETTINGS_HEADER_CLASS : AI_SETTINGS_HEADER_BORDERLESS_CLASS
+        )}
         copyClassName={BACKUP_CARD_COPY_CLASS}
         iconName={false}
         bodyClassName={AI_SETTINGS_BODY_CLASS}
       >
-        {profiles.length ? (
+        <MotionDisclosure open={hasProfiles} className="sync-profiles-disclosure">
           <ul className="m-0 grid list-none divide-y divide-ds-border-subtle p-0" aria-label="同步项">
-            {profiles.map(profile => {
+            {renderedProfiles.map((profile, index) => {
               const title = getSyncProfileTitle(profile)
               const state = getSyncProfileStatus(profile, formatDateTime)
               const active = state.state === 'syncing' || state.state === 'scheduled'
               const service = SYNC_ADAPTERS[profile.data.type]?.label || profile.data.type
               return (
-                <li key={profile.id} className="relative" aria-busy={state.state === 'syncing' || undefined}>
+                <li
+                  key={profile.id}
+                  className="sync-profile-item relative"
+                  style={{ '--sync-row-index': index } as CSSProperties}
+                  aria-busy={state.state === 'syncing' || undefined}
+                >
                   <BackupRow
                     title={title}
                     detail={<>
@@ -319,7 +332,7 @@ export function SyncCard() {
               )
             })}
           </ul>
-        ) : null}
+        </MotionDisclosure>
       </AiProviderCard>
 
       <SyncDialog open={editor.open} form labelledBy="sync-editor-title" onClose={() => setEditor(current => ({ ...current, open: false }))}>

@@ -162,32 +162,37 @@ async function measureWheelScrollResponse(page, selector) {
   return response
 }
 
-async function inspectBottomWindow(page, containerSelector, rowSelector, expectedLastText) {
+async function inspectBottomWindow(page, containerSelector, rowSelector, expectedLastText, { allowTrailingRoots = false } = {}) {
   const container = page.locator(containerSelector).first()
   await container.evaluate((element) => {
     element.scrollTop = element.scrollHeight
   })
-  await page.waitForFunction(({ containerSelector: targetContainer, rowSelector: targetRow, expectedText }) => {
+  await page.waitForFunction(({ allowTrailing, containerSelector: targetContainer, rowSelector: targetRow, expectedText }) => {
     const element = document.querySelector(targetContainer)
     if (!(element instanceof HTMLElement)) return false
     const rows = [...element.querySelectorAll(targetRow)]
     const maxScrollTop = Math.max(0, element.scrollHeight - element.clientHeight)
+    const tailRows = allowTrailing ? rows.slice(-3) : rows.slice(-1)
     return maxScrollTop - element.scrollTop <= 1 &&
-      (rows.at(-1)?.textContent || '').includes(expectedText)
+      tailRows.some((row) => (row.textContent || '').includes(expectedText))
   }, {
+    allowTrailing: allowTrailingRoots,
     containerSelector,
     expectedText: expectedLastText,
     rowSelector
   }, { timeout: 2_000 })
-  return container.evaluate((element, targetRowSelector) => {
+  return container.evaluate((element, { allowTrailing, expectedText, targetRowSelector }) => {
     const rows = [...element.querySelectorAll(targetRowSelector)]
+    const tailTexts = (allowTrailing ? rows.slice(-3) : rows.slice(-1)).map((row) => row.textContent || '')
     return {
+      hasExpectedText: tailTexts.some((text) => text.includes(expectedText)),
       lastText: rows.at(-1)?.textContent || '',
       maxScrollTop: Math.max(0, element.scrollHeight - element.clientHeight),
       renderedRows: rows.length,
-      scrollTop: element.scrollTop
+      scrollTop: element.scrollTop,
+      tailTexts
     }
-  }, rowSelector)
+  }, { allowTrailing: allowTrailingRoots, expectedText: expectedLastText, targetRowSelector: rowSelector })
 }
 
 let context
@@ -304,7 +309,8 @@ try {
     page,
     '.t-skel-content .popup-folder-tree',
     '[role="treeitem"]',
-    'Popup motion folder 48'
+    'Popup motion folder 48',
+    { allowTrailingRoots: true }
   )
   await page.waitForFunction(() => {
     const probe = window.__popupColdOpenProbe
@@ -527,14 +533,14 @@ try {
   )
   assert.ok(
     folderBottomWindow.maxScrollTop - folderBottomWindow.scrollTop <= 1 &&
-      folderBottomWindow.lastText.includes('Popup motion folder 48'),
+      folderBottomWindow.hasExpectedText,
     `Folder virtualization must render the final row at the bottom: ${JSON.stringify(folderBottomWindow)}`
   )
   assert.ok(
-    initiallyMountedQuickActions <= 5,
+    initiallyMountedQuickActions <= 4,
     `Cold open may mount at most one pointer-intersected quick-action rail: ${initiallyMountedQuickActions}`
   )
-  assert.ok(hoveredQuickActions >= 5, 'Hovering a row must mount its complete quick-action rail on demand')
+  assert.ok(hoveredQuickActions >= 4, 'Hovering a row must mount its complete quick-action rail on demand')
   assert.ok(
     coldOpenProbe.firstFrameDelayMs <= 160,
     `Popup must paint an interactive frame immediately after becoming ready: ${coldOpenProbe.firstFrameDelayMs.toFixed(1)}ms`

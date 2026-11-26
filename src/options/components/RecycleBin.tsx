@@ -18,7 +18,7 @@ import type { RecycleEntryViewModel } from './recycle-bin-types.js'
 
 const RECYCLE_RESULTS_SECTION_CLASS = `${OPTION_LIST_SECTION_CLASS} mt-3`
 const RECYCLE_FILTER_BAR_CLASS =
-  'grid gap-2.5 border-b border-ds-border-subtle bg-ds-bg-page/45 px-5 py-3.5 max-[760px]:px-4'
+  'grid gap-2.5 border-b border-ds-border-subtle bg-ds-page/45 px-5 py-3.5 max-[760px]:px-4'
 // Row spacing lives on .t-list-exit-inner so a removed card collapses its gap too.
 const RECYCLE_ENTRY_LIST_CLASS = 'flex flex-col divide-y divide-ds-border-subtle [--list-exit-gap:0px]'
 const RECYCLE_PAGE_SIZE = 30

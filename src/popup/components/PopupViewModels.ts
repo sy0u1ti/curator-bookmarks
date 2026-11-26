@@ -1,9 +1,22 @@
-import type { PopupSearchRowPresentation } from '../popup-row-presentation'
+import type { PopupOpenTabInfo, PopupSearchRowPresentation } from '../popup-row-presentation'
 
 export interface PopupEmptyActionViewModel {
   action: string
   label: string
   primary?: boolean
+}
+
+export interface PopupModalErrorActionViewModel {
+  action: string
+  activityId: string
+  disabled?: boolean
+  label: string
+}
+
+declare module '../popup-controller-store' {
+  interface PopupModalsView {
+    errorAction?: PopupModalErrorActionViewModel | null
+  }
 }
 
 export type PopupEmptyStateViewModel =
@@ -68,9 +81,13 @@ export interface PopupContentBookmarkRowViewModel {
   kind: 'bookmark'
   menu: PopupActionMenuViewModel
   menuLabel: string
+  notes?: string
+  openCount?: number
+  openTab?: PopupOpenTabInfo | null
   parentId: string
   path?: string
   selected?: boolean
+  tags?: readonly string[]
   title: string
   url: string
 }
@@ -103,6 +120,9 @@ export interface PopupContentSearchResultViewModel {
   kind: 'result'
   menu: PopupActionMenuViewModel
   menuLabel: string
+  notes?: string
+  openCount?: number
+  openTab?: PopupOpenTabInfo | null
   parentId?: string
   path: string
   reasonLabel: string
@@ -110,6 +130,7 @@ export interface PopupContentSearchResultViewModel {
   reasonTokens: string[]
   presentation: PopupSearchRowPresentation
   selected?: boolean
+  tags?: readonly string[]
   title: string
   url: string
 }
@@ -157,6 +178,7 @@ export interface PopupFolderManagementViewModel {
 export interface PopupContentViewModel {
   activeResultIndex?: number
   activeFolderIndex?: number
+  activeTagFilters?: readonly string[]
   emptyLabel?: string
   folderFilter?: {
     ariaLabel: string
@@ -184,17 +206,26 @@ export interface PopupContentViewModel {
   rows: PopupContentRowViewModel[]
   selection?: PopupSelectionViewModel
   sidebarRows?: PopupContentFolderRowViewModel[]
+  sidepanelFolderCollapsed?: boolean
+  sidepanelFolderHeight?: number | null
   title?: string
 }
 
 export interface PopupSmartPageViewModel {
   bookmarked: boolean
   canClassify: boolean
+  canReadLater?: boolean
   classificationStatusTitle: string
   favicon: string
+  matchedViaTrackingClean?: boolean
   pinLabel: string
   pinPending: boolean
   pinned: boolean
+  readLaterPending?: boolean
+  readLaterQueued?: boolean
+  sameDomain?: string
+  sameDomainActive?: boolean
+  sameDomainCount?: number
   status: string
   statusTitle: string
   title: string

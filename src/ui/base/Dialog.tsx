@@ -8,6 +8,7 @@ import {
   useMemo,
   useRef,
   type ComponentPropsWithoutRef,
+  type ComponentPropsWithRef,
   type ReactNode,
   type Ref,
   type RefObject
@@ -94,7 +95,7 @@ type DialogTitleElement = 'h1' | 'h2' | 'h3' | 'h4' | 'h5' | 'h6'
 
 export interface DialogOverlayProps extends Omit<ComponentPropsWithoutRef<'div'>, 'onChange'> {
   open: boolean
-  onOpenChange?: (open: boolean, event?: Event) => void
+  onOpenChange?: (open: boolean, event?: Event, cancel?: () => void) => void
   onOpenChangeComplete?: BaseDialogRootProps['onOpenChangeComplete']
   triggerId?: string | null
   modal?: BaseDialogRootProps['modal']
@@ -121,7 +122,7 @@ export function DialogOverlay({
     <BaseDialog.Root
       open={open}
       onOpenChange={(nextOpen, eventDetails) => {
-        onOpenChange?.(nextOpen, eventDetails.event)
+        onOpenChange?.(nextOpen, eventDetails.event, () => eventDetails.cancel())
       }}
       onOpenChangeComplete={onOpenChangeComplete}
       triggerId={triggerId}
@@ -233,7 +234,7 @@ export function DialogHeader({ className, ...props }: ComponentPropsWithoutRef<'
   return <div className={cx('curator-dialog-header', className)} {...props} />
 }
 
-export function DialogBody({ className, ...props }: ComponentPropsWithoutRef<'div'>) {
+export function DialogBody({ className, ...props }: ComponentPropsWithRef<'div'>) {
   return <div className={cx('curator-dialog-body', className)} {...props} />
 }
 

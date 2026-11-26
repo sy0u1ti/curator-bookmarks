@@ -1,0 +1,19 @@
+import { createUiViewStoreSlice, useUiViewStoreSlice } from '../shared/ui-view-store.js'
+import { setPopupOpenTabsOpen } from './popup-open-tabs-state.js'
+
+const popupInboxOpenStore = createUiViewStoreSlice<boolean>('popup', 'inbox-open', false)
+
+export function isPopupInboxOpen(): boolean {
+  return popupInboxOpenStore.getState()
+}
+
+export function setPopupInboxOpen(open: boolean): void {
+  if (open) setPopupOpenTabsOpen(false)
+  if (popupInboxOpenStore.getState() !== open) {
+    popupInboxOpenStore.setState(open)
+  }
+}
+
+export function usePopupInboxOpen(): boolean {
+  return useUiViewStoreSlice(popupInboxOpenStore, (open) => open)
+}

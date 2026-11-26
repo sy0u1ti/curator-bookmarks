@@ -26,7 +26,7 @@ export const AI_ANALYSIS_STATUS_BADGE_CLASS =
 
 const AI_ANALYSIS_STATUS_TONE_CLASS: Record<string, string> = {
   danger: 'border-ds-danger/35 bg-ds-danger-soft text-ds-danger-text',
-  muted: 'border-ds-border bg-ds-bg-page text-ds-text-secondary',
+  muted: 'border-ds-border bg-ds-page text-ds-text-secondary',
   ready: 'border-ds-success/35 bg-ds-success-soft text-ds-success-text',
   success: 'border-ds-success/35 bg-ds-success-soft text-ds-success-text',
   warning: 'border-ds-warning/35 bg-ds-warning-soft text-ds-warning-text'

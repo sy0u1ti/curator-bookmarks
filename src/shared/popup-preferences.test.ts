@@ -17,7 +17,9 @@ function testStoredValues(): void {
     naturalSearchEnabled: true
   }), {
     animatedCaret: false,
-    naturalSearchEnabled: true
+    naturalSearchEnabled: true,
+    sidepanelFolderCollapsed: false,
+    sidepanelFolderHeight: null
   })
 
   assert.deepEqual(normalizePopupPreferences({
@@ -27,10 +29,14 @@ function testStoredValues(): void {
 
   assert.deepEqual(normalizePopupPreferences({
     animatedSearchCaret: false,
-    naturalSearchEnabled: true
+    naturalSearchEnabled: true,
+    sidepanelFolderCollapsed: true,
+    sidepanelFolderHeight: 240
   }), {
     animatedCaret: false,
-    naturalSearchEnabled: true
+    naturalSearchEnabled: true,
+    sidepanelFolderCollapsed: true,
+    sidepanelFolderHeight: 240
   })
 }
 

@@ -15,7 +15,8 @@ import {
   normalizeBookmarkTagIndex,
   restoreBookmarkTagIndexSnapshot,
   saveBookmarkTagIndex,
-  type BookmarkTagIndex
+  type BookmarkTagIndex,
+  type BookmarkTagRestoreScope
 } from './bookmark-tags.js'
 import {
   loadNewTabActivityFromRepository,
@@ -29,9 +30,18 @@ import {
   type LocalStorageTransaction
 } from './storage.js'
 import { buildDuplicateKey } from './text.js'
-import { buildBackupReferences, buildNewTabStoragePayload, NEWTAB_BACKUP_FIELDS, remapNewTabBackup } from './backup-newtab.js'
+import { buildBackupReferences, buildNewTabStoragePayload, NEWTAB_BACKUP_FIELDS, normalizeNewTabBackup, remapNewTabBackup } from './backup-newtab.js'
+import { writeNewtabPrivacyLocalMirror } from './newtab-privacy-mirror.js'
+import {
+  normalizeRssCacheState,
+  normalizeRssFeedsState,
+  RSS_CACHE_STORAGE_KEY
+} from './rss-feed.js'
 import { collectCustomIconReferences, prepareCustomIconReferences, resolveCustomIconState } from './repositories/custom-icon-repository.js'
 import { BACKUP_PREFERENCE_FIELDS, buildBackupPreferencesPayload, normalizeBackupPreferences } from './backup-preferences.js'
+import { remapRecentTargetFolderIds } from './backup-restore-sync.js'
+import { normalizeBookmarkRemindersState } from './bookmark-reminders.js'
+import { normalizeReadLaterState } from './read-later.js'
 import { remapRecoveryCollections } from './recovery-references.js'
 
 const BACKUP_SCHEMA_VERSION = 1
@@ -61,6 +71,7 @@ export type DangerousOperationKind =
   | 'redirect-url-update'
   | 'batch-tag-update'
   | 'tag-import'
+  | 'external-import'
   | 'restore'
   | 'sync-download'
 
@@ -152,6 +163,10 @@ export interface BackupRestorePreview {
     ignoreRules: number
     redirectEntries: number
     newTabSections: number
+    reminderEntries: number
+    readLaterEntries: number
+    routingRules: number
+    workspaceEntries: number
   }
   warnings: string[]
   modes: Array<{
@@ -279,6 +294,9 @@ export async function createCuratorBackupFile(
     })),
     portableIcons(stored[STORAGE_KEYS.newTabCustomIcons], '新标签页')
   ])
+  const normalizedNewTab = normalizeNewTabBackup(
+    Object.fromEntries(Object.entries(NEWTAB_BACKUP_FIELDS).map(([field, key]) => [field, stored[key]]))
+  )
 
   return {
     app: BACKUP_APP,
@@ -310,7 +328,7 @@ export async function createCuratorBackupFile(
       ignoreRules: normalizeIgnoreRulesForBackup(stored[STORAGE_KEYS.ignoreRules]),
       redirectCache: stored[STORAGE_KEYS.redirectCache] ?? null,
       newTab: {
-        ...Object.fromEntries(Object.entries(NEWTAB_BACKUP_FIELDS).map(([field, key]) => [field, stored[key] ?? null])),
+        ...Object.fromEntries(Object.keys(NEWTAB_BACKUP_FIELDS).map((field) => [field, normalizedNewTab[field] ?? null])),
         customIcons,
         activity: newTabActivity
       },
@@ -375,7 +393,7 @@ export function parseCuratorBackupFile(payload: unknown): CuratorBackupFileV1 {
       recycleBin: normalizeUnknownArray(source.storage.recycleBin),
       ignoreRules: normalizeIgnoreRulesForBackup(source.storage.ignoreRules),
       redirectCache: source.storage.redirectCache ?? null,
-      newTab: normalizeObject(source.storage.newTab),
+      newTab: normalizeNewTabBackup(source.storage.newTab),
       preferences: normalizeBackupPreferences(source.storage.preferences),
       popupPreferences: source.storage.popupPreferences ?? null,
       aiRejectedSuggestions: normalizeUnknownArray(source.storage.aiRejectedSuggestions),
@@ -435,7 +453,11 @@ export async function buildBackupRestorePreview(
       recycleEntries: backup.storage.recycleBin.length,
       ignoreRules: countIgnoreRules(backup.storage.ignoreRules),
       redirectEntries: countRedirectEntries(backup.storage.redirectCache),
-      newTabSections: countPresentObjectValues(backup.storage.newTab)
+      newTabSections: Object.keys(buildNewTabStoragePayload(backup.storage.newTab)).length,
+      reminderEntries: backup.storage.newTab?.bookmarkReminders ? normalizeBookmarkRemindersState(backup.storage.newTab.bookmarkReminders).items.length : 0,
+      readLaterEntries: backup.storage.newTab?.readLaterQueue ? normalizeReadLaterState(backup.storage.newTab.readLaterQueue).items.length : 0,
+      routingRules: Array.isArray(backup.storage.preferences?.routingRules) ? backup.storage.preferences.routingRules.length : 0,
+      workspaceEntries: countWorkspaceEntries(backup.storage.newTab)
     },
     warnings,
     modes: [
@@ -759,10 +781,21 @@ async function applyCuratorBackupRestore(
   }
 
   if (mode === 'tagsOnly' || mode === 'safeFull' || mode === 'bookmarksOnly') {
+    const tagStrategy = backup.source === 'auto' ? 'restore' : 'merge'
+    const restoreScope = tagStrategy === 'restore'
+      ? buildAutoBackupTagRestoreScope(backup.chromeBookmarks?.tree, copiedIds, tagImportBookmarks)
+      : undefined
     const tagImport = mergeBookmarkTagImport(snapshot.previousTagIndex, {
       records: tagImportRecords
-    }, tagImportBookmarks)
-    const tagUpdatedAt = Date.now()
+    }, tagImportBookmarks, {
+      strategy: tagStrategy,
+      ...(restoreScope ? { restoreScope } : {})
+    })
+    const tagUpdatedAt = Math.max(
+      Date.now(),
+      Number(snapshot.previousTagIndex.updatedAt || 0) + 1,
+      Number(tagImport.index.updatedAt || 0)
+    )
     const tagTargetIndex = normalizeBookmarkTagIndex({
       ...tagImport.index,
       updatedAt: tagUpdatedAt
@@ -785,6 +818,35 @@ async function applyCuratorBackupRestore(
     if (Object.keys(newTabPayload).length) {
       await hooks.beforeStorageChange?.(newTabPayload)
       await setLocalStorage(newTabPayload, { transaction })
+      if (Object.prototype.hasOwnProperty.call(newTabPayload, NEWTAB_BACKUP_FIELDS.privacyMode)) {
+        writeNewtabPrivacyLocalMirror(Boolean(newTabPayload[NEWTAB_BACKUP_FIELDS.privacyMode]))
+      }
+      if (Object.prototype.hasOwnProperty.call(newTabPayload, NEWTAB_BACKUP_FIELDS.rssFeeds)) {
+        const restoredFeeds = normalizeRssFeedsState(newTabPayload[NEWTAB_BACKUP_FIELDS.rssFeeds])
+        const validFeedIds = new Set(restoredFeeds.feeds.map((feed) => feed.id))
+        const storedCache = await getLocalStorage([RSS_CACHE_STORAGE_KEY])
+        const existingCache = normalizeRssCacheState(storedCache[RSS_CACHE_STORAGE_KEY])
+        const prunedEntries: typeof existingCache.entries = {}
+        let cacheChanged = false
+        for (const [feedId, entry] of Object.entries(existingCache.entries)) {
+          if (validFeedIds.has(feedId)) {
+            prunedEntries[feedId] = entry
+          } else {
+            cacheChanged = true
+          }
+        }
+        if (cacheChanged) {
+          await setLocalStorage(
+            {
+              [RSS_CACHE_STORAGE_KEY]: normalizeRssCacheState({
+                version: 1,
+                entries: prunedEntries
+              })
+            },
+            { transaction }
+          )
+        }
+      }
       result.restored.newTabSections = Object.keys(newTabPayload).length
     }
   }
@@ -799,8 +861,15 @@ async function applyCuratorBackupRestore(
       const icons = await prepareCustomIconReferences({ icon: entry.customIcon })
       return { ...entry, customIcon: icons.icon }
     }))
+    const preferencesPayload = buildBackupPreferencesPayload(backup.storage.preferences)
+    if (Object.prototype.hasOwnProperty.call(preferencesPayload, STORAGE_KEYS.recentTargetFolderIds)) {
+      preferencesPayload[STORAGE_KEYS.recentTargetFolderIds] = remapRecentTargetFolderIds(
+        preferencesPayload[STORAGE_KEYS.recentTargetFolderIds],
+        references.folders
+      )
+    }
     const localPayload: Record<string, unknown> = {
-      ...buildBackupPreferencesPayload(backup.storage.preferences),
+      ...preferencesPayload,
       [STORAGE_KEYS.recycleBin]: recycleBin,
       [STORAGE_KEYS.ignoreRules]: collections.ignoreRules,
       [STORAGE_KEYS.redirectCache]: backup.storage.redirectCache,
@@ -954,6 +1023,9 @@ function getBackupRestoreStorageKeys(
   const keys = mode === 'newTabOnly' || mode === 'safeFull'
     ? Object.keys(buildNewTabStoragePayload(backup.storage.newTab))
     : []
+  if (keys.includes(NEWTAB_BACKUP_FIELDS.rssFeeds)) {
+    keys.push(RSS_CACHE_STORAGE_KEY)
+  }
   if (mode === 'tagsOnly' || mode === 'safeFull' || mode === 'bookmarksOnly') {
     keys.push(STORAGE_KEYS.bookmarkTagIndex)
   }
@@ -991,6 +1063,9 @@ async function restoreLocalStorageSnapshot(
   }
   if (missingKeys.length) {
     await removeLocalStorage(missingKeys, { transaction })
+  }
+  if (keys.includes(NEWTAB_BACKUP_FIELDS.privacyMode)) {
+    writeNewtabPrivacyLocalMirror(Boolean(payload[NEWTAB_BACKUP_FIELDS.privacyMode]))
   }
 }
 
@@ -1453,6 +1528,48 @@ function extractBackupBookmarkNodes(tree: chrome.bookmarks.BookmarkTreeNode[]): 
   return output
 }
 
+function buildAutoBackupTagRestoreScope(
+  tree: chrome.bookmarks.BookmarkTreeNode[] | undefined,
+  copiedIds: Map<string, string>,
+  fallbackBookmarks: Array<{ id?: unknown; url?: unknown }>
+): BookmarkTagRestoreScope {
+  const bookmarkIds = new Set<string>()
+  const duplicateKeys = new Set<string>()
+  const backupBookmarks = Array.isArray(tree)
+    ? extractBackupBookmarkNodes(tree).filter((node) => typeof node.url === 'string' && node.url.trim().length > 0)
+    : []
+
+  if (backupBookmarks.length > 0) {
+    for (const node of backupBookmarks) {
+      const nodeId = String(node.id || '').trim()
+      if (nodeId) {
+        bookmarkIds.add(nodeId)
+        const copiedId = copiedIds.get(nodeId)
+        if (copiedId) {
+          bookmarkIds.add(copiedId)
+        }
+      }
+      const duplicateKey = buildDuplicateKey(node.url)
+      if (duplicateKey) {
+        duplicateKeys.add(duplicateKey)
+      }
+    }
+    return { bookmarkIds, duplicateKeys }
+  }
+
+  for (const bookmark of fallbackBookmarks) {
+    const bookmarkId = String(bookmark.id || '').trim()
+    if (bookmarkId) {
+      bookmarkIds.add(bookmarkId)
+    }
+    const duplicateKey = buildDuplicateKey(bookmark.url)
+    if (duplicateKey) {
+      duplicateKeys.add(duplicateKey)
+    }
+  }
+  return { bookmarkIds, duplicateKeys }
+}
+
 function extractBackupBookmarkInstances(tree: chrome.bookmarks.BookmarkTreeNode[]): Array<{ id: string; title: string; url: string; path: string }> {
   const output: Array<{ id: string; title: string; url: string; path: string }> = []
   const visit = (node: chrome.bookmarks.BookmarkTreeNode, folderPath = '') => {
@@ -1486,13 +1603,20 @@ function countIgnoreRules(rules: CuratorBackupFileV1['storage']['ignoreRules']):
   return rules.bookmarks.length + rules.domains.length + rules.folders.length
 }
 
+function countWorkspaceEntries(newTab: Record<string, unknown>): number {
+  const spacesRecord = normalizeObject(newTab.spaces)
+  const spacesList = normalizeUnknownArray(spacesRecord.spaces)
+  if (spacesList.length) {
+    return spacesList.length
+  }
+  const workspaceRecord = normalizeObject(newTab.workspaceSettings)
+  const workspaces = normalizeUnknownArray(workspaceRecord.workspaces)
+  return workspaces.filter((entry) => normalizeUnknownArray(normalizeObject(entry).pinnedIds).length > 0).length
+}
+
 function countRedirectEntries(cache: unknown): number {
   const source = normalizeObject(cache)
   return Array.isArray(source.results) ? source.results.length : 0
-}
-
-function countPresentObjectValues(value: Record<string, unknown>): number {
-  return Object.values(value).filter((item) => item !== undefined && item !== null).length
 }
 
 function hasApiKeyLikeField(value: unknown): boolean {

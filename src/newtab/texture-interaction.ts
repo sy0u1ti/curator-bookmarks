@@ -2,14 +2,16 @@ const CONTENT_SELECTOR = [
   'a', 'button', 'input', 'textarea', 'select', '[contenteditable]',
   '[role="dialog"]', '[role="menu"]', '[role="listbox"]',
   '[data-drawer-content]', '.newtab-search-slot',
-  '.bookmark-folder-section', '.newtab-speed-dial-panel',
+  '.bookmark-folder-section',
+  '.newtab-widget-card', '#newtab-clock-module', '[data-widget-zone]',
   '.bookmark-navigation', '.base-toast'
 ].join(',')
 
 export function acceptsTexturePointer(event: PointerEvent): boolean {
   if (!(event.target instanceof Element) || event.target.closest(CONTENT_SELECTOR)) return false
+  if (document.body?.classList.contains('newtab-widget-dragging')) return false
   const app = document.querySelector('.newtab-app')
-  if (app?.matches('.settings-open,.bookmark-dragging,.folder-order-dragging,.speed-dial-dragging')) return false
+  if (app?.matches('.settings-open,.bookmark-dragging,.folder-order-dragging,.newtab-widget-dragging')) return false
   const focused = document.activeElement
   return !(focused instanceof HTMLInputElement && focused.value.trim())
 }

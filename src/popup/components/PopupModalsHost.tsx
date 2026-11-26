@@ -8,12 +8,14 @@ import { CollapsiblePanel, CollapsibleRoot, CollapsibleTrigger } from '../../ui/
 import { Input } from '../../ui/base/Input'
 import { cx } from '../../ui/base/utils'
 import {
+  dispatchPopupFolderPickerAction,
   dispatchPopupModalAction,
   usePopupModalsView,
   type PopupModalsView
 } from '../popup-controller-store'
 import { focusFolderPickerEdge } from '../popup-keyboard-navigation'
 import { PopupFolderPickerHost } from './PopupFolderPickerHost'
+import { PopupMoveRecommendations } from './PopupMoveRecommendations'
 import type { PopupFolderPickerState } from './PopupViewModels'
 
 const folderSearchShellClass = [
@@ -53,12 +55,20 @@ const modalDangerButtonClass = [
 ].join(' ')
 const modalCompactButtonClass =
   cx(modalSecondaryButtonClass, 'min-h-[30px] min-w-0 flex-none px-2.5 py-0 text-xs')
+const modalErrorActionButtonClass = [
+  'inline-flex min-h-[26px] max-h-[30px] shrink-0 items-center justify-center whitespace-nowrap rounded-ds-sm border border-ds-danger/45 bg-ds-danger-soft px-2 py-1 text-center text-xs font-semibold leading-none text-ds-danger-text shadow-none',
+  'transition-[border-color,background-color,color,scale] duration-ds-fast ease-ds-standard',
+  'hover:border-ds-danger hover:bg-ds-danger/25 hover:text-ds-danger-text',
+  'focus-visible:border-ds-danger focus-visible:bg-ds-danger/25 focus-visible:text-ds-danger-text focus-visible:outline focus-visible:outline-2 focus-visible:outline-ds-focus focus-visible:outline-offset-2',
+  'active:scale-[0.985] motion-reduce:active:scale-100',
+  'disabled:pointer-events-none disabled:opacity-50 data-[disabled]:pointer-events-none data-[disabled]:opacity-50'
+].join(' ')
 const modalCloseButtonClass = [
   'inline-flex size-8 shrink-0 items-center justify-center rounded-ds-sm border-0 bg-transparent p-0 text-ds-text-secondary shadow-none',
   'transition-[border-color,background-color,color,scale] duration-ds-fast ease-ds-standard',
   'hover:border-ds-border-hover hover:bg-ds-hover hover:text-ds-text-primary',
   'focus-visible:border-ds-border-hover focus-visible:bg-ds-hover focus-visible:text-ds-text-primary focus-visible:outline focus-visible:outline-2 focus-visible:outline-ds-focus focus-visible:outline-offset-2',
-  'active:scale-[var(--ds-press-scale)]',
+  'active:scale-[var(--ds-press-scale)] motion-reduce:active:scale-100',
   'disabled:pointer-events-none disabled:opacity-50 data-[disabled]:pointer-events-none data-[disabled]:opacity-50'
 ].join(' ')
 const modalFormClass = 'flex flex-col gap-3'
@@ -122,10 +132,43 @@ const modalListClass = [
 ].join(' ')
 const modalCompactListClass = cx(modalListClass, 'max-h-[170px]')
 const editFolderPickerClass = 'edit-folder-picker flex min-h-0 flex-col gap-1.5'
-const modalEditCardClass = cx(modalStandardCardClass, 'popup-edit-modal gap-3')
-const modalEditFormClass = 'flex flex-col gap-2'
+const modalEditCardClass = cx(modalStandardCardClass, 'popup-edit-modal gap-2.5')
+const modalEditFormClass = 'popup-edit-form ds-scrollbar flex min-h-0 flex-col gap-2 overflow-y-auto overscroll-contain'
 const modalEditInlineFieldClass = 'grid grid-cols-[36px_minmax(0,1fr)] items-center gap-2'
+const modalEditTopFieldClass = 'grid grid-cols-[36px_minmax(0,1fr)] items-start gap-2'
 const modalEditCompactInputClass = cx(modalInputClass, 'h-[34px] min-h-[34px] px-2.5')
+const modalTagFieldBoxClass = [
+  'ds-scrollbar flex min-h-[34px] max-h-[58px] w-full flex-wrap items-center gap-1 overflow-y-auto rounded-ds-sm border border-ds-border bg-ds-surface-2 px-2 py-1 text-ds-text-primary',
+  'transition-[border-color,background-color] duration-ds-fast ease-ds-standard',
+  'hover:border-ds-border-hover focus-within:border-ds-focus focus-within:bg-ds-hover'
+].join(' ')
+const modalTagInlineInputClass =
+  'min-w-[88px] flex-1 border-0 bg-transparent px-0.5 py-0.5 text-[13px] leading-[1.35] text-ds-text-primary outline-none placeholder:text-ds-text-muted disabled:opacity-50'
+const modalTagChipClass =
+  'inline-flex max-w-full items-center gap-1 rounded-full border border-ds-border bg-ds-surface-3 py-0.5 pl-2 pr-1 text-xs font-medium leading-tight text-ds-text-primary'
+const modalTagChipRemoveClass = [
+  'inline-flex size-4 shrink-0 items-center justify-center rounded-full border-0 bg-transparent p-0 text-ds-text-muted',
+  'transition-colors duration-ds-fast ease-ds-standard',
+  'hover:bg-ds-active hover:text-ds-text-primary',
+  'focus-visible:outline focus-visible:outline-2 focus-visible:outline-ds-focus focus-visible:outline-offset-1',
+  'disabled:pointer-events-none disabled:opacity-45'
+].join(' ')
+const modalTagSuggestionClass = [
+  'inline-flex max-w-full items-center gap-1 rounded-full border border-ds-border bg-ds-surface-2 px-2 py-0.5 text-xs font-medium leading-tight text-ds-text-secondary',
+  'transition-[border-color,background-color,color] duration-ds-fast ease-ds-standard',
+  'hover:border-ds-border-hover hover:bg-ds-hover hover:text-ds-text-primary',
+  'focus-visible:outline focus-visible:outline-2 focus-visible:outline-ds-focus focus-visible:outline-offset-1',
+  'disabled:pointer-events-none disabled:opacity-45'
+].join(' ')
+const modalTagSuggestionSelectedClass =
+  'border-ds-accent/55 bg-ds-accent-soft text-ds-text-primary hover:border-ds-accent hover:bg-ds-accent-soft hover:text-ds-text-primary'
+const modalEditNotesTextareaClass = [
+  'ds-scrollbar min-h-[48px] max-h-[60px] w-full resize-none rounded-ds-sm border border-ds-border bg-ds-surface-2 px-2.5 py-1.5 text-[13px] leading-[1.45] text-ds-text-primary outline-none',
+  'transition-[border-color,background-color] duration-ds-fast ease-ds-standard',
+  'placeholder:text-ds-text-muted',
+  'hover:border-ds-border-hover focus:border-ds-focus focus:bg-ds-hover',
+  'disabled:opacity-50'
+].join(' ')
 const modalEditFolderBarClass =
   'relative flex min-h-[40px] items-center gap-2 rounded-ds-sm border-0 bg-ds-surface-2 px-2.5 py-1.5 shadow-none'
 
@@ -150,6 +193,7 @@ export function PopupModalsHost() {
   const editFolderSearchRef = useRef<HTMLInputElement | null>(null)
   const folderTitleRef = useRef<HTMLInputElement | null>(null)
   const folderCancelRef = useRef<HTMLButtonElement | null>(null)
+  const batchTagInputRef = useRef<HTMLInputElement | null>(null)
 
   useLayoutEffect(() => {
     if (liveState.open) {
@@ -170,6 +214,7 @@ export function PopupModalsHost() {
       previousActiveRef.current = activeKey
       focusInitialModalControl(liveState.active, liveState.folder.mode, {
         aiProviderSettingsRef,
+        batchTagInputRef,
         editTitleRef,
         folderCancelRef,
         folderTitleRef,
@@ -191,7 +236,9 @@ export function PopupModalsHost() {
         disabled={
           (state.smartFolder.open && state.smartFolder.saving) ||
           (state.folder.open && state.folder.saving) ||
-          (state.move.open && state.move.busy)
+          (state.move.open && state.move.busy) ||
+          (state.batchTag.open && state.batchTag.saving) ||
+          (state.edit.open && state.edit.closeDisabled)
         }
         onClick={() => dispatchPopupModalAction('close')}
         unstyled
@@ -200,6 +247,7 @@ export function PopupModalsHost() {
       {state.folder.open ? <FolderDialogModal cancelRef={folderCancelRef} titleRef={folderTitleRef} view={state.folder} /> : null}
       {state.smartFolder.open ? <SmartFolderModal titleRef={smartFolderTitleRef} searchRef={smartFolderSearchRef} view={state.smartFolder} /> : null}
       {state.aiProvider.open ? <AiProviderPromptModal settingsButtonRef={aiProviderSettingsRef} /> : null}
+      {state.batchTag.open ? <BatchTagModal inputRef={batchTagInputRef} view={state.batchTag} /> : null}
       {state.edit.open ? <EditBookmarkModal key={editSession.key} folderSearchRef={editFolderSearchRef} titleRef={editTitleRef} view={state.edit} /> : null}
     </div>
   )
@@ -218,10 +266,38 @@ function PopupModalFeedback({
   inline?: boolean
   overlay?: boolean
 }) {
-  const { error } = usePopupModalsView()
+  const { error, errorAction } = usePopupModalsView()
   const text = message || error
   if (!text) return null
+  const activeAction = !message && errorAction ? errorAction : null
+  const actionButton = activeAction ? (
+    <Button
+      id="popup-modal-error-action"
+      className={modalErrorActionButtonClass}
+      type="button"
+      disabled={Boolean(activeAction.disabled)}
+      onClick={() => dispatchPopupModalAction('modal-error-action')}
+      unstyled
+    >
+      {activeAction.label}
+    </Button>
+  ) : null
   if (inline) {
+    if (actionButton) {
+      return (
+        <div className={cx('flex max-h-[34px] min-w-0 items-center gap-2', className)}>
+          <StatusMessage
+            id={id}
+            tone="error"
+            style={{ blockSize: 'auto', maxBlockSize: '34px' }}
+            className="m-0 min-w-0 flex-1 text-xs leading-[1.4]"
+          >
+            {text}
+          </StatusMessage>
+          {actionButton}
+        </div>
+      )
+    }
     return (
       <StatusMessage
         id={id}
@@ -241,14 +317,32 @@ function PopupModalFeedback({
           className
         )}
       >
+        <div className="flex min-w-0 items-center gap-2">
+          <StatusMessage
+            id={id}
+            tone="error"
+            style={{ blockSize: 'auto', maxBlockSize: 'calc(3 * 1lh)' }}
+            className="m-0 min-w-0 flex-1 text-xs leading-normal"
+          >
+            {text}
+          </StatusMessage>
+          {actionButton}
+        </div>
+      </div>
+    )
+  }
+  if (actionButton) {
+    return (
+      <div className={cx('flex min-w-0 shrink-0 items-center gap-2', className)}>
         <StatusMessage
           id={id}
           tone="error"
           style={{ blockSize: 'auto', maxBlockSize: 'calc(3 * 1lh)' }}
-          className="m-0 shrink-0 text-xs leading-normal"
+          className="m-0 min-w-0 flex-1 text-xs leading-normal"
         >
           {text}
         </StatusMessage>
+        {actionButton}
       </div>
     )
   }
@@ -474,6 +568,12 @@ function MoveBookmarkModal({
           </Button>
         </div>
       )}
+      <PopupMoveRecommendations
+        visible={!view.createOpen && !view.query.trim()}
+        busy={view.busy}
+        items={view.recommendations}
+        onSelect={(folderId) => dispatchPopupFolderPickerAction({ action: 'select', folderId, mode: 'move' })}
+      />
       <div className="relative flex min-h-0 flex-1 flex-col">
         <PopupFolderPickerHost id="move-folder-list" className={cx(modalListClass, error && 'pb-14')} mode="move" />
         <PopupModalFeedback overlay />
@@ -787,7 +887,11 @@ function EditBookmarkModal({
   view: PopupModalsView['edit']
 }) {
   const modalRef = useRef<HTMLElement | null>(null)
-  const { error } = usePopupModalsView()
+  const { error, errorAction } = usePopupModalsView()
+  const metadataLoadFailed =
+    !view.metadataLoaded &&
+    errorAction?.action === 'retry-edit-metadata' &&
+    !errorAction.disabled
 
   useLayoutEffect(() => {
     const modal = modalRef.current
@@ -798,23 +902,44 @@ function EditBookmarkModal({
     const fixedBlocks = flowChildren.map(element =>
       element.classList.contains('edit-folder-accordion') ? element.firstElementChild : element
     ).filter((element): element is HTMLElement => element instanceof HTMLElement)
+    const formBlock = modal.querySelector<HTMLElement>('.popup-edit-form')
     const measure = () => {
       const style = getComputedStyle(modal)
+      const rowGap = Number.parseFloat(style.rowGap) || 0
+      const chromePadding =
+        (Number.parseFloat(style.paddingTop) || 0) +
+        (Number.parseFloat(style.paddingBottom) || 0) +
+        (Number.parseFloat(style.borderTopWidth) || 0) +
+        (Number.parseFloat(style.borderBottomWidth) || 0)
+      const containerHeight = modal.parentElement?.clientHeight || window.innerHeight
+      const verticalMargin = 32
+      const minPickerHeight = 160
+      const nonFormHeight =
+        fixedBlocks.reduce((total, element) => total + (element === formBlock ? 0 : element.offsetHeight), 0) +
+        Math.max(0, flowChildren.length - 1) * rowGap +
+        chromePadding
+      if (formBlock) {
+        const maxFormHeight = Math.max(96, containerHeight - verticalMargin - nonFormHeight - minPickerHeight)
+        modal.style.setProperty('--popup-edit-form-max-height', `${Math.floor(maxFormHeight)}px`)
+      }
       const height = fixedBlocks.reduce((total, element) => total + element.offsetHeight, 0) +
-        Math.max(0, flowChildren.length - 1) * Number.parseFloat(style.rowGap) +
-        Number.parseFloat(style.paddingTop) + Number.parseFloat(style.paddingBottom) +
-        Number.parseFloat(style.borderTopWidth) + Number.parseFloat(style.borderBottomWidth)
+        Math.max(0, flowChildren.length - 1) * rowGap +
+        chromePadding
       const value = `${height}px`
       if (modal.style.getPropertyValue('--popup-edit-rest-height') !== value) {
         modal.style.setProperty('--popup-edit-rest-height', value)
       }
-      const panelHeight = Math.floor(Math.max(0, Math.min(320, window.innerHeight - height - 52)) / 2) * 2
+      const availablePanelHeight = Math.max(0, containerHeight - height - verticalMargin)
+      const panelHeight = Math.floor(Math.min(320, availablePanelHeight) / 2) * 2
       modal.style.setProperty('--popup-edit-panel-height', `${panelHeight}px`)
       modal.style.setProperty('--popup-edit-open-shift', `${panelHeight / 2}px`)
     }
     measure()
     const observer = new ResizeObserver(measure)
     fixedBlocks.forEach(element => observer.observe(element))
+    if (modal.parentElement) {
+      observer.observe(modal.parentElement)
+    }
     window.addEventListener('resize', measure)
     return () => {
       observer.disconnect()
@@ -865,6 +990,95 @@ function EditBookmarkModal({
             onValueChange={(nextValue) => dispatchPopupModalAction('edit-url-change', nextValue)}
             onKeyDown={handleEditInputKeydown}
             unstyled
+          />
+        </label>
+        <div className={modalEditTopFieldClass}>
+          <label className={cx(modalLabelClass, 'pt-2')} htmlFor="edit-tags-input">标签</label>
+          <div className="flex min-w-0 flex-col gap-1.5">
+            <div className={modalTagFieldBoxClass}>
+              {view.manualTags.map((tag) => (
+                <span key={tag} className={modalTagChipClass}>
+                  <span className="min-w-0 truncate">{tag}</span>
+                  <button
+                    type="button"
+                    className={modalTagChipRemoveClass}
+                    aria-label={`移除标签 ${tag}`}
+                    disabled={view.tagsDisabled}
+                    onClick={() => dispatchPopupModalAction('edit-tag-remove', tag)}
+                  >
+                    <Icon name="X" size={11} aria-hidden="true" />
+                  </button>
+                </span>
+              ))}
+              <Input
+                id="edit-tags-input"
+                className={modalTagInlineInputClass}
+                type="text"
+                spellCheck={false}
+                autoComplete="off"
+                placeholder={
+                  metadataLoadFailed
+                    ? '标签加载失败，请重试'
+                    : !view.metadataLoaded
+                      ? '正在加载标签…'
+                      : view.manualTags.length
+                        ? '继续添加标签…'
+                        : '输入标签，回车或逗号添加'
+                }
+                value={view.tagInput}
+                disabled={view.tagsDisabled}
+                onValueChange={(nextValue) => dispatchPopupModalAction('edit-tag-input-change', nextValue)}
+                onKeyDown={(event) => handleEditTagInputKeydown(event, view.tagInput, view.manualTags, view.saveDisabled)}
+                unstyled
+              />
+            </div>
+            <div
+              className="flex h-6 min-h-6 items-center gap-1 overflow-x-auto overflow-y-hidden whitespace-nowrap [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+              aria-label="可选已有标签"
+            >
+              {view.suggestedTags.length ? (
+                view.suggestedTags.map((tag) => (
+                  <button
+                    key={tag}
+                    type="button"
+                    className={cx(modalTagSuggestionClass, 'shrink-0')}
+                    disabled={view.tagsDisabled}
+                    onClick={() => dispatchPopupModalAction('edit-tag-add', tag)}
+                  >
+                    <Icon name="Plus" size={10} className="shrink-0" aria-hidden="true" />
+                    <span className="min-w-0 truncate">{tag}</span>
+                  </button>
+                ))
+              ) : (
+                <span className="text-xs text-ds-text-muted">
+                  {metadataLoadFailed
+                    ? '已有标签加载失败'
+                    : !view.metadataLoaded
+                      ? '正在加载常用标签…'
+                      : '回车或逗号可添加标签'}
+                </span>
+              )}
+            </div>
+          </div>
+        </div>
+        <label className={modalEditTopFieldClass} htmlFor="edit-notes-input">
+          <span className={cx(modalLabelClass, 'pt-2')}>备注</span>
+          <textarea
+            id="edit-notes-input"
+            className={modalEditNotesTextareaClass}
+            rows={2}
+            maxLength={1000}
+            placeholder={
+              metadataLoadFailed
+                ? '备注加载失败，请重试'
+                : !view.metadataLoaded
+                  ? '正在加载备注…'
+                  : '添加个人备注，支持关键词搜索'
+            }
+            value={view.notes}
+            disabled={view.notesDisabled}
+            onChange={(event) => dispatchPopupModalAction('edit-notes-change', event.target.value)}
+            onKeyDown={handleEditNotesKeydown}
           />
         </label>
       </div>
@@ -998,6 +1212,7 @@ function handleEditInputKeydown(event: React.KeyboardEvent<HTMLInputElement>) {
 
 interface ModalFocusRefs {
   aiProviderSettingsRef: RefObject<HTMLElement | null>
+  batchTagInputRef: RefObject<HTMLInputElement | null>
   editTitleRef: RefObject<HTMLInputElement | null>
   folderCancelRef: RefObject<HTMLButtonElement | null>
   folderTitleRef: RefObject<HTMLInputElement | null>
@@ -1030,6 +1245,10 @@ function focusInitialModalControl(
     focusElement(refs.aiProviderSettingsRef)
     return
   }
+  if (active === 'batch-tag') {
+    focusElement(refs.batchTagInputRef)
+    return
+  }
   if (active === 'edit') {
     focusElement(refs.editTitleRef, true)
   }
@@ -1046,4 +1265,205 @@ function focusElement(ref: RefObject<HTMLElement | null>, select = false) {
       element.select()
     }
   })
+}
+
+function handleEditTagInputKeydown(
+  event: React.KeyboardEvent<HTMLInputElement>,
+  tagInput: string,
+  manualTags: string[],
+  saveDisabled: boolean
+) {
+  if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return
+  if ((event.ctrlKey || event.metaKey) && event.key === 'Enter') {
+    event.preventDefault()
+    if (!saveDisabled) {
+      dispatchPopupModalAction('save-edit')
+    }
+    return
+  }
+  if (event.key === 'Enter') {
+    event.preventDefault()
+    if (tagInput.trim()) {
+      dispatchPopupModalAction('edit-tag-commit')
+    } else if (!saveDisabled) {
+      dispatchPopupModalAction('save-edit')
+    }
+    return
+  }
+  if (event.key === ',' || event.key === '，') {
+    event.preventDefault()
+    if (tagInput.trim()) {
+      dispatchPopupModalAction('edit-tag-commit')
+    }
+    return
+  }
+  if (event.key === 'Backspace' && !tagInput && manualTags.length) {
+    event.preventDefault()
+    dispatchPopupModalAction('edit-tag-remove', manualTags[manualTags.length - 1])
+  }
+}
+
+function handleEditNotesKeydown(event: React.KeyboardEvent<HTMLTextAreaElement>) {
+  if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return
+  if ((event.ctrlKey || event.metaKey) && event.key === 'Enter') {
+    event.preventDefault()
+    dispatchPopupModalAction('save-edit')
+  }
+}
+
+function BatchTagModal({
+  inputRef,
+  view
+}: {
+  inputRef: RefObject<HTMLInputElement | null>
+  view: PopupModalsView['batchTag']
+}) {
+  const selectedKeys = new Set(view.tags.map((tag) => tag.toLowerCase()))
+
+  return (
+    <section
+      id="batch-tag-modal"
+      className={cx(modalStandardCardClass, 'gap-3.5')}
+      aria-labelledby="batch-tag-modal-title"
+      tabIndex={-1}
+    >
+      <header className={modalHeaderCompactClass}>
+        <div className={modalHeaderCopyClass}>
+          <p className={modalEyebrowClass}>已选 {view.bookmarkCount} 个书签</p>
+          <h2 id="batch-tag-modal-title" className={modalTitleClass}>批量添加标签</h2>
+        </div>
+        <Button
+          id="close-batch-tag-modal"
+          className={modalCloseButtonClass}
+          type="button"
+          aria-label="关闭批量标签弹窗"
+          disabled={view.saving}
+          onClick={() => dispatchPopupModalAction('close')}
+          unstyled
+        >
+          <Icon name="X" size={16} aria-hidden="true" />
+        </Button>
+      </header>
+      <div className={modalFormClass}>
+        <div className={modalFieldClass}>
+          <label className={modalLabelClass} htmlFor="batch-tag-input">要添加的标签</label>
+          <div className={modalTagFieldBoxClass}>
+            {view.tags.map((tag) => (
+              <span key={tag} className={modalTagChipClass}>
+                <span className="min-w-0 truncate">{tag}</span>
+                <button
+                  type="button"
+                  className={modalTagChipRemoveClass}
+                  aria-label={`移除待添加标签 ${tag}`}
+                  disabled={view.saving}
+                  onClick={() => dispatchPopupModalAction('batch-tag-remove', tag)}
+                >
+                  <Icon name="X" size={11} aria-hidden="true" />
+                </button>
+              </span>
+            ))}
+            <Input
+              ref={inputRef}
+              id="batch-tag-input"
+              className={modalTagInlineInputClass}
+              type="text"
+              spellCheck={false}
+              autoComplete="off"
+              aria-describedby={view.error ? 'batch-tag-modal-error' : undefined}
+              placeholder={view.tags.length ? '继续输入标签…' : '输入标签，用逗号或回车分隔'}
+              value={view.input}
+              disabled={view.saving}
+              onValueChange={(nextValue) => dispatchPopupModalAction('batch-tag-input-change', nextValue)}
+              onKeyDown={(event) => {
+                if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return
+                if ((event.ctrlKey || event.metaKey) && event.key === 'Enter') {
+                  event.preventDefault()
+                  dispatchPopupModalAction('save-batch-tag')
+                  return
+                }
+                if (event.key === 'Enter') {
+                  event.preventDefault()
+                  if (view.input.trim()) {
+                    dispatchPopupModalAction('batch-tag-commit')
+                  } else if (!view.saveDisabled) {
+                    dispatchPopupModalAction('save-batch-tag')
+                  }
+                  return
+                }
+                if (event.key === ',' || event.key === '，') {
+                  event.preventDefault()
+                  if (view.input.trim()) {
+                    dispatchPopupModalAction('batch-tag-commit')
+                  }
+                  return
+                }
+                if (event.key === 'Backspace' && !view.input && view.tags.length) {
+                  event.preventDefault()
+                  dispatchPopupModalAction('batch-tag-remove', view.tags[view.tags.length - 1])
+                }
+              }}
+              unstyled
+            />
+          </div>
+        </div>
+        {view.libraryTags.length ? (
+          <div className={modalFieldClass}>
+            <span className={modalLabelClass}>从已有标签选择</span>
+            <div
+              className="ds-scrollbar flex max-h-[124px] flex-wrap gap-1.5 overflow-y-auto"
+              role="group"
+              aria-label="已有标签"
+            >
+              {view.libraryTags.map((tag) => {
+                const selected = selectedKeys.has(tag.toLowerCase())
+                return (
+                  <button
+                    key={tag}
+                    type="button"
+                    className={cx(
+                      modalTagSuggestionClass,
+                      selected ? modalTagSuggestionSelectedClass : ''
+                    )}
+                    aria-pressed={selected}
+                    disabled={view.saving}
+                    onClick={() => dispatchPopupModalAction('batch-tag-toggle', tag)}
+                  >
+                    <Icon name={selected ? 'Check' : 'Plus'} size={11} className="shrink-0" aria-hidden="true" />
+                    <span className="min-w-0 truncate">{tag}</span>
+                  </button>
+                )
+              })}
+            </div>
+          </div>
+        ) : null}
+      </div>
+      <footer className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-2.5">
+        <div className="min-w-0">
+          <PopupModalFeedback id="batch-tag-modal-error" message={view.error} inline />
+        </div>
+        <div className="flex items-center justify-end gap-2">
+          <Button
+            id="cancel-batch-tag"
+            className={modalSecondaryButtonClass}
+            type="button"
+            disabled={view.saving}
+            onClick={() => dispatchPopupModalAction('close')}
+            unstyled
+          >
+            取消
+          </Button>
+          <Button
+            id="save-batch-tag"
+            className={modalPrimaryButtonClass}
+            type="button"
+            disabled={view.saveDisabled}
+            onClick={() => dispatchPopupModalAction('save-batch-tag')}
+            unstyled
+          >
+            {view.saveLabel}
+          </Button>
+        </div>
+      </footer>
+    </section>
+  )
 }

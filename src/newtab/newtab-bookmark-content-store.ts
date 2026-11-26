@@ -7,6 +7,7 @@ import {
 import { createUiViewStoreSlice, useUiViewStoreSlice } from '../shared/ui-view-store.js'
 import type { NewTabSourceNavigationItem } from './content-state'
 import type { BookmarkIconShellFavicon } from './components/BookmarkIconShell'
+import type { FolderPreviewIcon } from './bookmark-folder-drop'
 
 export interface EmptyFolderState {
   folderId: string
@@ -15,7 +16,10 @@ export interface EmptyFolderState {
 }
 
 export interface SourceNavigationState {
+  activeFolderId: string | null
   items: NewTabSourceNavigationItem[]
+  onSelectFolder: (folderId: string | null) => void
+  totalBookmarkCount: number
 }
 
 export interface QuickAccessLinkViewModel {
@@ -54,6 +58,7 @@ export interface BookmarkTileViewModel {
   onOpenMenu: (event: ReactMouseEvent<HTMLElement>) => void
   onReorderKeyDown: (event: ReactKeyboardEvent<HTMLElement>) => void
   onNavigate: (event: ReactMouseEvent<HTMLAnchorElement>) => void
+  parameterized?: boolean
   style?: CSSProperties
   title: string
   url: string
@@ -96,7 +101,6 @@ export interface BookmarkContentViewModel {
   reorderStatus: BookmarkReorderStatusViewModel | null
   sections: BookmarkFolderSectionViewModel[]
   sourceNavigation: SourceNavigationState | null
-  speedDial: boolean
 }
 
 export interface BookmarkFolderSectionViewModel {
@@ -130,6 +134,7 @@ export interface BookmarkFolderCardViewModel {
   folderId: string
   onContextMenu?: (event: ReactMouseEvent<HTMLButtonElement>) => void
   onOpen: (event: ReactMouseEvent<HTMLButtonElement>) => void
+  previewIcons?: FolderPreviewIcon[]
   title: string
 }
 
@@ -145,6 +150,7 @@ export interface BookmarkNavigationViewModel {
   breadcrumb: BookmarkBreadcrumbItemViewModel[]
   chunkSize: number
   folderCards: BookmarkFolderCardViewModel[]
+  folderId: string
   initialVisibleCount: number
   items: BookmarkTileViewModel[]
 }

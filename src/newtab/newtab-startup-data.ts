@@ -1,5 +1,6 @@
 import { STORAGE_KEYS } from '../shared/constants.js'
 import { getLocalStorage } from '../shared/storage.js'
+import { NEWTAB_PRIVACY_MODE_STORAGE_KEY } from './newtab-privacy.js'
 import { reconcilePendingNewtabSettings } from './newtab-settings-persistence.js'
 import {
   consumeStartupData,
@@ -16,7 +17,9 @@ const NEWTAB_STARTUP_STORAGE_KEYS = [
   STORAGE_KEYS.newTabFolderSettings,
   STORAGE_KEYS.newTabWorkspaceSettings,
   STORAGE_KEYS.newTabModuleSettings,
-  STORAGE_KEYS.onboardingState
+  NEWTAB_PRIVACY_MODE_STORAGE_KEY,
+  STORAGE_KEYS.onboardingState,
+  STORAGE_KEYS.backupRestoredAt
 ]
 
 export interface NewtabStartupData {

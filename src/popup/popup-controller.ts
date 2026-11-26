@@ -8,6 +8,32 @@ import {
 } from '../shared/extension-surfaces.js'
 import { getPopupSearchResultId, isPopupKeyboardHelpOpen, publishPopupSearchAccessibility, setPopupKeyboardHelpOpen } from './popup-workspace-state.js'
 import { isPopupSyncOpen } from './popup-sync-state.js'
+import { isPopupInboxOpen, setPopupInboxOpen } from './popup-inbox-state.js'
+import { isPopupOpenTabsOpen, setPopupOpenTabsOpen } from './popup-open-tabs-state.js'
+import {
+  closePopupQuickTag,
+  isPopupQuickTagOpen,
+  openPopupQuickTag,
+  resetPopupQuickTagState,
+  syncPopupQuickTagIndex
+} from './popup-quick-tag-state.js'
+import { toggleTagSearchFilterQuery } from '../shared/quick-tag-picker.js'
+import {
+  BOOKMARK_ROUTING_RULES_STORAGE_KEY,
+  loadBookmarkRoutingRules,
+  normalizeBookmarkRoutingRules,
+  type BookmarkRoutingRule
+} from '../shared/domain-rules.js'
+import {
+  collectWritableFoldersFromTree,
+  computeRecommendedFolders,
+  loadRecentTargetFolderIds,
+  normalizeRecentTargetFolderIds,
+  recordRecentTargetFolder,
+  type RecommendedFolderItem
+} from '../shared/folder-recommendations.js'
+import { publishPopupLiveBookmarksSnapshot, resetPopupLiveBookmarksSnapshot } from './popup-live-bookmarks-store.js'
+import { isPopupBookmarkQrOpen } from './popup-qr-store.js'
 import {
   AUTO_ANALYZE_STATUS_ACTIVE_EXPIRE_MS,
   AUTO_ANALYZE_STATUS_FINAL_EXPIRE_MS,
@@ -31,9 +57,11 @@ import {
   normalizeText
 } from '../shared/text.js'
 import { normalizeBookmarkSaveUrl } from '../shared/bookmark-save-url.js'
+import { normalizeNewTabModuleSettings } from '../newtab/module-settings.js'
 import {
   createBookmark,
   createTab,
+  getBookmarkById,
   getBookmarkTree,
   moveBookmark,
   removeBookmark,
@@ -41,13 +69,53 @@ import {
 } from '../shared/bookmarks-api.js'
 import { getLocalStorage, removeLocalStorage, setLocalStorage, withLocalStorageTransaction } from '../shared/storage.js'
 import { requestBookmarkSave } from '../shared/messages.js'
-import { loadBookmarkTagIndex, normalizeBookmarkTags } from '../shared/bookmark-tags.js'
+import {
+  READ_LATER_STORAGE_KEY,
+  enqueueReadLaterItem,
+  mutateReadLaterState,
+  normalizeReadLaterState,
+  normalizeReadLaterUrl,
+  removeReadLaterItem,
+  type ReadLaterItem
+} from '../shared/read-later.js'
+import {
+  buildCanonicalBookmarkDuplicateKeyMap,
+  countSameDomainBookmarks,
+  findActiveReadLaterMatch,
+  findCurrentPageBookmarkMatch,
+  isSiteFilterActiveInQuery,
+  resolveCleanHttpUrl,
+  toggleSiteDomainFilterQuery
+} from './current-page-context.js'
+import {
+  addManualTagsToBookmarksDetailed,
+  collectBookmarkLibraryTags,
+  getEffectiveBookmarkTags,
+  loadBookmarkTagIndex,
+  normalizeBookmarkNotes,
+  normalizeBookmarkTags,
+  restoreManualTagsSnapshot,
+  setBookmarkManualMetadata,
+  type BookmarkTagIndex,
+  type BookmarkTagMutationUndoEntry
+} from '../shared/bookmark-tags.js'
 import {
   buildBookmarkCatalogSnapshot,
   type BookmarkCatalogSnapshot
 } from '../shared/bookmark-catalog.js'
 import {
+  collectFolderBookmarkEntries,
+  formatBookmarkAsMarkdown,
+  formatBookmarksAsMarkdownList
+} from '../shared/bookmark-markdown.js'
+import {
+  openBookmarksInChromeTabGroup,
+  restoreTabSessionFolderInChrome,
+  saveCurrentWindowTabsToChromeFolder
+} from '../shared/tab-session-bookmarks.js'
+import {
   MAX_POPUP_SEARCH_RESULTS,
+  applyBookmarkActivityFrecency,
   deferSearchAccelerationWarmup,
   POPUP_SEARCH_ASYNC_THRESHOLD,
   getQueryTerms,
@@ -58,10 +126,34 @@ import {
   type PopupSearchBookmark,
   type PopupSearchResult
 } from './search.js'
-import { parseSearchQuery, type ParsedSearchQuery } from '../shared/search-query.js'
+import { BOOKMARK_REMINDERS_STORAGE_KEY } from '../shared/bookmark-reminders.js'
+import type { NewTabActivityRepositoryRecord } from '../shared/repositories/activity-repository.js'
+import { parseSearchQuery, removeSearchChipFromQuery, type ParsedSearchQuery } from '../shared/search-query.js'
+import { buildSearchAutocompleteSource } from '../shared/search-autocomplete.js'
+import {
+  loadBookmarkSearchStatusSets,
+  queryUsesStatusSetsFilter,
+  type BookmarkSearchStatusSets
+} from '../shared/search-status-sets.js'
+import {
+  buildSelectedGroupTitle,
+  enqueueSelectedBookmarksToReadLater,
+  executeSelectedBookmarksGroupOpen
+} from './popup-batch-open.js'
+import {
+  parseParameterizedBookmarkUrl,
+  resolveFastPathQuicklinkMatch,
+  type FastPathQuicklinkMatch,
+  type ParameterizedBookmarkTemplate
+} from '../shared/parameterized-bookmark.js'
 import { searchDateBucket } from '../shared/search/date.js'
 import { yieldSearchTask } from '../shared/search/scheduler.js'
-import { buildPopupSearchRowPresentation } from './popup-row-presentation.js'
+import {
+  buildPopupSearchRowPresentation,
+  matchBookmarkOpenTab,
+  type PopupOpenTabInfo
+} from './popup-row-presentation.js'
+import { createOpenTabsTracker } from './open-tabs-permission.js'
 import {
   DEFAULT_NEW_TAB_WORKSPACE_ID,
   getActiveNewTabWorkspace,
@@ -80,6 +172,7 @@ import {
 } from './search-index.js'
 import { requiresPinyinTokens } from '../shared/search/pinyin-query.js'
 import { state } from './state.js'
+import { sendInboxUndoLastMove } from '../shared/inbox-client.js'
 import { popupActivities } from './popup-activity-store.js'
 import type { PopupActivity } from './popup-activity.js'
 import {
@@ -93,16 +186,22 @@ import {
   type PopupEmptyStateViewModel,
   type PopupFolderPickerState,
   type PopupFolderTreeOptionViewModel,
+  type PopupModalErrorActionViewModel,
   type PopupSmartClassifierViewModel
 } from './components/PopupViewModels.js'
 import {
   dispatchPopupAutoAnalyzeStatusChange,
   dispatchPopupChromeChange,
+  dispatchPopupQuicklinkView,
   dispatchPopupSearchFocusRequest,
+  getPopupQuicklinkView,
+  type PopupQuicklinkDisposition,
   dispatchPopupContentChange,
   getPopupContentSnapshot,
   dispatchPopupFolderPickerChange,
   dispatchPopupModalsChange,
+  dispatchPopupOpenTabsPermissionChange,
+  dispatchPopupSearchAutocompleteSource,
   dispatchPopupSearchChipsChange,
   dispatchPopupSmartClassifierChange,
   registerPopupActionHandlers,
@@ -135,7 +234,7 @@ import {
 } from './popup-hydration.js'
 import { registerPopupBrowserEventActions } from './popup-browser-events-store.js'
 import { getPopupSearchFocusPlan } from './popup-search-focus.js'
-import { normalizePopupPreferences } from '../shared/popup-preferences.js'
+import { clampSidepanelFolderHeight, normalizePopupPreferences } from '../shared/popup-preferences.js'
 import {
   collectFolderFilterVisibility,
   folderFilterMatchesTarget,
@@ -149,14 +248,18 @@ import {
   createPopupNavigationBatch,
   getBookmarkPaneKeyboardIndex,
   getFolderPaneKeyboardIndex,
+  resolveOptionsDocumentKeydownScope,
   shouldBlurMainSearchForNavigation,
   shouldDelegatePopupDocumentNavigation,
   shouldFocusFolderFilterFromMainSearch,
+  type OptionsDocumentKeyboardTargetInfo,
+  type OptionsDocumentKeydownScope,
   type PopupKeyboardTargetInfo
 } from './popup-keyboard-navigation.js'
 import {
   getPopupEditBookmarkDraftState,
-  getPopupEditBookmarkSavePlan
+  getPopupEditBookmarkSavePlan,
+  syncPopupEditBookmarkDraft
 } from './edit-bookmark-draft.js'
 import {
   getPopupBookmarkMoveDestinationIndex,
@@ -248,6 +351,31 @@ const folderNavigationBatch = createPopupNavigationBatch(flushQueuedActiveFolder
 let keyboardNavigationSettleTimer = 0
 let popupActionStateVersion = 0
 let popupSelectionVersion = 0
+let popupReadLaterItems: ReadLaterItem[] = []
+let popupReadLaterVersion = 0
+let popupReadLaterPending = false
+let popupCanonicalDuplicateKeyMap: Map<string, any> = new Map()
+let currentPageMatchedViaTrackingClean = false
+let editMetadataRequestId = 0
+let openTabsByNormalizedUrl = new Map<string, PopupOpenTabInfo>()
+let popupOpenTabsVersion = 0
+const openTabsTracker = createOpenTabsTracker({
+  onOpenTabsChange: (nextOpenTabs) => {
+    openTabsByNormalizedUrl = nextOpenTabs
+    popupOpenTabsVersion += 1
+    syncOpenTabFlagsOnBookmarks()
+    if (state.debouncedQuery && queryUsesOpenTabFilter(state.debouncedQuery)) {
+      state.searchCache.clear()
+      runSearch()
+    }
+    if (!state.isLoading && state.contentRenderedViewModel) {
+      renderMainContent({ preserveScroll: true })
+    }
+  },
+  onPermissionChange: (granted) => {
+    dispatchPopupOpenTabsPermissionChange(granted)
+  }
+})
 
 type PopupUndoPayload =
   | { kind: 'folder-delete'; blueprint: DeletedFolderBlueprint }
@@ -267,14 +395,24 @@ type PopupUndoPayload =
       previousUrl: string
       previousParentId: string
       previousIndex: number
-      detailsChanged: boolean
+      previousManualTags: string[]
+      previousNotes: string
+      titleChanged: boolean
+      urlChanged: boolean
       parentChanged: boolean
+      manualTagsChanged: boolean
+      notesChanged: boolean
     }
   | { kind: 'batch-delete'; recycleIds: string[] }
   | {
       kind: 'batch-move'
       entries: Array<{ bookmarkId: string; parentId: string; index: number }>
       createdFolderId?: string
+    }
+  | {
+      kind: 'batch-tag'
+      entries: BookmarkTagMutationUndoEntry[]
+      updatedCount: number
     }
   | { kind: 'folder-sort'; folderId: string; folderTitle: string; previousIds: string[] }
 
@@ -295,6 +433,12 @@ interface BookmarkRowMemo {
   displayUrl: unknown
   path: unknown
   parentId: unknown
+  notes: string
+  tags: readonly string[]
+  tagIndex: BookmarkTagIndex | null
+  openCount: number
+  openTabTabId: number | null
+  openTabWindowId: number | null
   labelTitle: unknown
   labelDisplayUrl: unknown
 }
@@ -333,6 +477,7 @@ interface PopupRefreshBaseData {
 interface PopupRefreshDeferredData {
   tagIndex: Awaited<ReturnType<typeof loadBookmarkTagIndex>> | null
   snapshotState: Awaited<ReturnType<typeof loadPopupSearchIndexSnapshotState>>
+  activityRecords: Record<string, NewTabActivityRepositoryRecord> | null
 }
 function abortNaturalSearchRequest() {
   state.naturalSearchAbortController?.abort()
@@ -374,7 +519,38 @@ function rememberPopupUndoPayload(activityId: string, payload: PopupUndoPayload)
     popupUndoPayloads.delete(oldestKey)
   }
 }
+function discardOrphanedModalUndoPayload(action: PopupModalErrorActionViewModel | null): void {
+  const activityId = action?.activityId
+  if (!activityId || action.action !== 'undo-edit-bookmark') {
+    return
+  }
+  if (popupActivities.get(activityId) || isPopupActionPending('undo-edit-bookmark', activityId)) {
+    return
+  }
+  popupUndoPayloads.delete(activityId)
+}
+function clearModalError(): void {
+  discardOrphanedModalUndoPayload(state.modalErrorAction)
+  state.modalError = ''
+  state.modalErrorAction = null
+}
+function setModalError(
+  message: string,
+  action: PopupModalErrorActionViewModel | null = null
+): void {
+  if (state.modalErrorAction?.activityId !== action?.activityId) {
+    discardOrphanedModalUndoPayload(state.modalErrorAction)
+  }
+  state.modalError = message
+  state.modalErrorAction = action
+}
 let popupActivityWriteQueue: Promise<void> = Promise.resolve()
+let popupActivityRecords: Record<string, NewTabActivityRepositoryRecord> = {}
+let popupActivityVersion = 0
+
+function syncPopupActivityFrecencyOnBookmarks(): void {
+  applyBookmarkActivityFrecency(state.allBookmarks, popupActivityRecords)
+}
 
 async function recordPopupBookmarkOpen(bookmark: { id?: string; title?: string; url?: string } | null | undefined): Promise<void> {
   const bookmarkId = String(bookmark?.id || '').trim()
@@ -404,8 +580,13 @@ async function recordPopupBookmarkOpen(bookmark: { id?: string; title?: string; 
           repository.normalizeNewTabActivityRepositoryState,
           transaction
         )
+        popupActivityRecords = { ...popupActivityRecords, [bookmarkId]: nextRecord }
+        popupActivityVersion += 1
+        syncPopupActivityFrecencyOnBookmarks()
+        state.searchCache.clear()
       })
-    } catch {
+    } catch (error) {
+      console.warn('[popup-controller] recordPopupBookmarkOpen failed', error)
     }
   })
   popupActivityWriteQueue = queued.then(() => {}, () => {})
@@ -427,11 +608,72 @@ let pendingInitialPinnedStorage: {
 } | null = null
 let pendingBookmarkManagerTarget: BookmarkManagerTarget | null = null
 let popupBaseRefreshInFlight = false
+let popupMoveRoutingRules: BookmarkRoutingRule[] | null = null
+let popupRecentTargetFolderIds: string[] | null = null
+let popupMoveRecommendationLoadPromise: Promise<void> | null = null
+
+function ensurePopupMoveRecommendationContext(): void {
+  if (popupMoveRoutingRules !== null && popupRecentTargetFolderIds !== null) return
+  if (popupMoveRecommendationLoadPromise) return
+  const session = popupSessionId
+  popupMoveRecommendationLoadPromise = Promise.all([
+    popupMoveRoutingRules !== null ? Promise.resolve(popupMoveRoutingRules) : loadBookmarkRoutingRules(),
+    popupRecentTargetFolderIds !== null ? Promise.resolve(popupRecentTargetFolderIds) : loadRecentTargetFolderIds()
+  ]).then(([rules, recentIds]) => {
+    if (session !== popupSessionId) return
+    popupMoveRoutingRules = rules
+    popupRecentTargetFolderIds = recentIds
+    if ((rules.length > 0 || recentIds.length > 0) && isMoveDialogOpen()) renderModals()
+  }).catch((error) => {
+    console.warn('[popup-controller] load move recommendation context failed', error)
+  }).finally(() => {
+    if (session === popupSessionId) {
+      popupMoveRecommendationLoadPromise = null
+    }
+  })
+}
+
+async function recordPopupRecentTargetFolder(folderId: string): Promise<void> {
+  const normalizedId = String(folderId || '').trim()
+  if (!normalizedId || normalizedId === ROOT_ID) return
+  popupRecentTargetFolderIds = normalizeRecentTargetFolderIds([
+    normalizedId,
+    ...(popupRecentTargetFolderIds || [])
+  ])
+  const session = popupSessionId
+  try {
+    const next = await recordRecentTargetFolder(normalizedId)
+    if (session === popupSessionId) {
+      popupRecentTargetFolderIds = next
+    }
+  } catch (error) {
+    console.warn('[popup-controller] record recent target folder failed', { folderId: normalizedId, error })
+  }
+}
+
+function computePopupMoveRecommendations(
+  targets: readonly { id?: string; title?: string; url?: string; domain?: string; parentId?: string }[],
+  excludedFolderIds?: ReadonlySet<string>
+): RecommendedFolderItem[] {
+  if (state.moveCreateOpen || state.moveSearchQuery.trim() || !state.rawTreeRoot) {
+    return []
+  }
+  const folders = collectWritableFoldersFromTree(state.rawTreeRoot.children || [])
+  return computeRecommendedFolders({
+    targets,
+    folders,
+    allBookmarks: state.allBookmarks,
+    rules: popupMoveRoutingRules || [],
+    recentFolderIds: popupRecentTargetFolderIds || [],
+    excludedFolderIds
+  })
+}
 const POPUP_COLD_START_STORAGE_KEYS = [
   STORAGE_KEYS.popupPreferences,
   STORAGE_KEYS.aiProviderSettings,
   STORAGE_KEYS.autoAnalyzeStatus,
-  STORAGE_KEYS.newTabWorkspaceSettings
+  STORAGE_KEYS.newTabWorkspaceSettings,
+  READ_LATER_STORAGE_KEY
 ] as const
 
 export function usePopupController(): void {
@@ -463,13 +705,19 @@ export function startPopupController(): () => void {
   // 首屏数据就要白等一百多毫秒。
   const initialNaturalSearchEnabled = state.naturalSearchEnabled
   const initialNaturalSearchAiConfigured = state.naturalSearchAiConfigured
+  const initialSidepanelFolderCollapsed = state.sidepanelFolderCollapsed
+  const initialSidepanelFolderHeight = state.sidepanelFolderHeight
   void hydratePopupPreferences(coldStartStoragePromise).finally(() => {
     if (session !== popupSessionId || !popupControllerStarted) return
     if (
       state.naturalSearchEnabled !== initialNaturalSearchEnabled ||
-      state.naturalSearchAiConfigured !== initialNaturalSearchAiConfigured
+      state.naturalSearchAiConfigured !== initialNaturalSearchAiConfigured ||
+      state.sidepanelFolderCollapsed !== initialSidepanelFolderCollapsed ||
+      state.sidepanelFolderHeight !== initialSidepanelFolderHeight
     ) render()
   })
+  void hydrateReadLaterState(coldStartStoragePromise)
+  void openTabsTracker.start()
   void refreshData({ initial: true, preserveSearch: true }).finally(() => {
     if (session !== popupSessionId || !popupControllerStarted) return
     perfMark('popup.interactive')
@@ -507,6 +755,7 @@ export function applyPopupBookmarkManagerTarget(target: BookmarkManagerTarget): 
   if (!folderId && !bookmarkId && !query) {
     return
   }
+  setPopupInboxOpen(false)
   pendingBookmarkManagerTarget = {
     ...(folderId ? { folderId } : null),
     ...(bookmarkId ? { bookmarkId } : null),
@@ -592,6 +841,8 @@ async function hydratePopupPreferences(prefetchedStoragePromise?: Promise<Record
     if (version !== popupPreferencesVersion) return
     const preferences = normalizePopupPreferences(stored[STORAGE_KEYS.popupPreferences])
     state.naturalSearchEnabled = preferences.naturalSearchEnabled
+    state.sidepanelFolderCollapsed = preferences.sidepanelFolderCollapsed
+    state.sidepanelFolderHeight = preferences.sidepanelFolderHeight
   } catch {
     return
   }
@@ -602,6 +853,195 @@ async function hydratePopupPreferences(prefetchedStoragePromise?: Promise<Record
     void savePopupPreferences().catch(() => {})
   }
 }
+async function hydrateReadLaterState(prefetchedStoragePromise?: Promise<Record<string, unknown> | null>) {
+  const version = ++popupReadLaterVersion
+  try {
+    const prefetchedStorage = prefetchedStoragePromise ? await prefetchedStoragePromise : null
+    const stored = prefetchedStorage ?? await getLocalStorage([READ_LATER_STORAGE_KEY])
+    if (version !== popupReadLaterVersion || !popupControllerStarted) return
+    popupReadLaterItems = normalizeReadLaterState(stored?.[READ_LATER_STORAGE_KEY]).items
+    renderSmartClassifier()
+  } catch (error) {
+    console.warn('读取稍后阅读状态失败。', error)
+  }
+}
+let popupSearchStatusSets: BookmarkSearchStatusSets | null = null
+let popupSearchStatusSetsPromise: Promise<BookmarkSearchStatusSets> | null = null
+let popupSearchStatusSetsVersion = 0
+let pendingBatchOpenGroupBookmarkIds: string[] = []
+let activePopupFastPathMatch: FastPathQuicklinkMatch | null = null
+
+function closePopupQuicklinkBar(options: { restoreFocus?: boolean } = {}): void {
+  const current = getPopupQuicklinkView()
+  if (!current) {
+    return
+  }
+  const returnFocusTarget = options.restoreFocus ? current.returnFocusElement ?? null : null
+  dispatchPopupQuicklinkView(null)
+  if (options.restoreFocus) {
+    window.requestAnimationFrame(() => {
+      if (returnFocusTarget && returnFocusTarget.isConnected && !returnFocusTarget.closest('[hidden], [inert]')) {
+        returnFocusTarget.focus({ preventScroll: true })
+        return
+      }
+      focusSearchInput()
+    })
+  }
+}
+
+function openPopupQuicklinkBar(
+  bookmark: { id?: string; title?: string; url?: string },
+  template: ParameterizedBookmarkTemplate,
+  disposition: PopupQuicklinkDisposition
+): void {
+  const bookmarkId = String(bookmark.id || '')
+  if (!bookmarkId) {
+    return
+  }
+  const returnFocusElement = document.activeElement instanceof HTMLElement ? document.activeElement : null
+  setPopupInboxOpen(false)
+  setPopupOpenTabsOpen(false)
+  closePopupQuickTag()
+  dispatchPopupQuicklinkView({
+    bookmarkId,
+    disposition,
+    placeholders: template.placeholders,
+    returnFocusElement,
+    title: bookmark.title || '未命名书签',
+    url: template.rawUrl,
+    onCancel: () => {
+      closePopupQuicklinkBar({ restoreFocus: true })
+    },
+    onSubmit: (expandedUrl, submitDisposition) => {
+      closePopupQuicklinkBar({ restoreFocus: false })
+      if (submitDisposition === 'current-tab') {
+        void openBookmarkInCurrentTab(bookmarkId, expandedUrl)
+        return
+      }
+      void openBookmark(bookmarkId, submitDisposition === 'background', expandedUrl)
+    }
+  })
+}
+
+function mergeFastPathMatchIntoResults(
+  results: PopupSearchResult[],
+  bookmarks: PopupSearchBookmark[],
+  fastPathMatch: FastPathQuicklinkMatch | null
+): PopupSearchResult[] {
+  if (!fastPathMatch) {
+    return results
+  }
+  const bookmark = bookmarks.find((item) => item.id === fastPathMatch.bookmarkId)
+  if (!bookmark) {
+    return results
+  }
+  const previewReason = `动态参数：${fastPathMatch.expandedUrl.replace(/^https?:\/\//i, '')}`
+  const fastResult: PopupSearchResult = {
+    ...bookmark,
+    displayUrl: fastPathMatch.expandedUrl.replace(/^https?:\/\//i, ''),
+    score: 1_000_000,
+    matchReasons: [previewReason]
+  }
+  return [fastResult, ...results.filter((item) => item.id !== fastPathMatch.bookmarkId)]
+}
+
+function invalidatePopupSearchStatusSets(): void {
+  popupSearchStatusSetsVersion += 1
+  popupSearchStatusSets = null
+  popupSearchStatusSetsPromise = null
+  state.searchCache.clear()
+}
+
+function syncStatusSetsFlagsOnBookmarks(statusSets: BookmarkSearchStatusSets): void {
+  for (const bookmark of state.allBookmarks) {
+    bookmark.hasSnapshot = statusSets.snapshotIds.has(bookmark.id)
+    bookmark.hasReminder = statusSets.reminderIds.has(bookmark.id)
+    bookmark.isDuplicate = statusSets.duplicateIds.has(bookmark.id)
+    bookmark.isBroken = statusSets.brokenIds.has(bookmark.id)
+  }
+}
+
+function loadPopupSearchStatusSetsAsync(): Promise<BookmarkSearchStatusSets> {
+  if (popupSearchStatusSets) {
+    return Promise.resolve(popupSearchStatusSets)
+  }
+  if (popupSearchStatusSetsPromise) {
+    return popupSearchStatusSetsPromise
+  }
+  const version = popupSearchStatusSetsVersion
+  const session = popupSessionId
+  const promise = loadBookmarkSearchStatusSets(state.allBookmarks)
+    .then((sets) => {
+      if (version === popupSearchStatusSetsVersion && session === popupSessionId) {
+        popupSearchStatusSets = sets
+        popupSearchStatusSetsPromise = null
+        syncStatusSetsFlagsOnBookmarks(sets)
+      }
+      return sets
+    })
+    .catch((error) => {
+      if (version === popupSearchStatusSetsVersion) {
+        popupSearchStatusSetsPromise = null
+      }
+      throw error
+    })
+  popupSearchStatusSetsPromise = promise
+  return promise
+}
+
+function ensurePopupSearchStatusSetsForQuery(parsed: ParsedSearchQuery): boolean {
+  if (!queryUsesStatusSetsFilter(parsed)) {
+    return true
+  }
+  if (popupSearchStatusSets) {
+    syncStatusSetsFlagsOnBookmarks(popupSearchStatusSets)
+    return true
+  }
+  const session = popupSessionId
+  const version = popupSearchStatusSetsVersion
+  const runId = state.searchRunId
+  void loadPopupSearchStatusSetsAsync()
+    .then(() => {
+      if (session !== popupSessionId || version !== popupSearchStatusSetsVersion || !popupControllerStarted) {
+        return
+      }
+      state.searchCache.clear()
+      if (state.searchRunId === runId && state.debouncedQuery.trim()) {
+        runSearch()
+        renderMainContent()
+      }
+    })
+    .catch((error) => {
+      if (session !== popupSessionId || !popupControllerStarted) return
+      console.warn('[popup-controller] loadBookmarkSearchStatusSets failed', error)
+      state.searchPending = false
+      state.searchPreparationError = error instanceof Error ? error.message : '读取书签状态索引失败。'
+      renderMainContent()
+    })
+  return false
+}
+
+function syncOpenTabFlagsOnBookmarks(): void {
+  for (const bookmark of state.allBookmarks) {
+    bookmark.openTab = Boolean(matchBookmarkOpenTab(bookmark.url, openTabsByNormalizedUrl))
+  }
+}
+function queryUsesOpenTabFilter(rawQuery: string): boolean {
+  const parsed = parseSearchQuery(rawQuery)
+  return Boolean(parsed.hasFilters?.includes('open') || parsed.excludedHasFilters?.includes('open'))
+}
+export async function requestOpenTabsPermission(): Promise<boolean> {
+  const granted = await openTabsTracker.requestPermission()
+  if (granted) {
+    showMutationNotice('已开启“已打开”标签页状态提示')
+  } else {
+    showActivity({
+      type: 'info',
+      message: '未授予标签页权限，暂不显示“已打开”标记。'
+    })
+  }
+  return granted
+}
 async function savePopupPreferences() {
   await withLocalStorageTransaction(async (transaction) => {
     const stored = await getLocalStorage([STORAGE_KEYS.popupPreferences])
@@ -609,7 +1049,9 @@ async function savePopupPreferences() {
     await setLocalStorage({
       [STORAGE_KEYS.popupPreferences]: {
         ...preferences,
-        naturalSearchEnabled: state.naturalSearchEnabled
+        naturalSearchEnabled: state.naturalSearchEnabled,
+        sidepanelFolderCollapsed: state.sidepanelFolderCollapsed,
+        sidepanelFolderHeight: state.sidepanelFolderHeight
       }
     }, { transaction })
   })
@@ -747,6 +1189,21 @@ function handlePopupStorageChanged(
       }
     }
   }
+  if ([
+    STORAGE_KEYS.contentSnapshotIndex,
+    STORAGE_KEYS.detectionHistory,
+    STORAGE_KEYS.pendingAvailabilityResults,
+    BOOKMARK_REMINDERS_STORAGE_KEY
+  ].some(key => changes[key])) {
+    invalidatePopupSearchStatusSets()
+    const usesStatusSets =
+      queryUsesStatusSetsFilter(parseSearchQuery(state.debouncedQuery)) ||
+      Boolean(state.naturalSearchPlan?.query && queryUsesStatusSetsFilter(state.naturalSearchPlan.query))
+    if (state.debouncedQuery.trim() && usesStatusSets) {
+      runSearch()
+      renderMainContent()
+    }
+  }
   if ([STORAGE_KEYS.bookmarkTagIndex, STORAGE_KEYS.contentSnapshotIndex, STORAGE_KEYS.contentSnapshotSettings]
     .some(key => changes[key])) {
     clearTimeout(popupMetadataRefreshTimer)
@@ -754,6 +1211,23 @@ function handlePopupStorageChanged(
       popupMetadataRefreshTimer = undefined
       refreshPopupBookmarks()
     }, 100)
+  }
+  if (changes[STORAGE_KEYS.newTabActivity]) {
+    const session = popupSessionId
+    void loadActivityRepositoryModule()
+      .then((repo) => repo.loadNewTabActivityFromRepository(repo.normalizeNewTabActivityRepositoryState))
+      .then((loaded) => {
+        if (session !== popupSessionId || !popupControllerStarted) return
+        popupActivityRecords = loaded.records
+        popupActivityVersion += 1
+        syncPopupActivityFrecencyOnBookmarks()
+        state.searchCache.clear()
+        if (state.debouncedQuery.trim()) runSearch()
+        render()
+      })
+      .catch((error) => {
+        console.warn('[popup-controller] reload activity on storage change failed', error)
+      })
   }
   if (changes[STORAGE_KEYS.newTabWorkspaceSettings]) {
     pendingInitialPinnedStorage = null
@@ -764,14 +1238,37 @@ function handlePopupStorageChanged(
     state.newTabPinnedIds = new Set(getActiveNewTabWorkspace(settings).pinnedIds)
     renderSmartClassifier()
   }
+  if (changes[READ_LATER_STORAGE_KEY]) {
+    popupReadLaterVersion += 1
+    popupReadLaterItems = normalizeReadLaterState(changes[READ_LATER_STORAGE_KEY].newValue).items
+    renderSmartClassifier()
+  }
+  if (changes[BOOKMARK_ROUTING_RULES_STORAGE_KEY]) {
+    popupMoveRoutingRules = normalizeBookmarkRoutingRules(changes[BOOKMARK_ROUTING_RULES_STORAGE_KEY].newValue)
+    if (isMoveDialogOpen()) renderModals()
+  }
+  if (changes[STORAGE_KEYS.recentTargetFolderIds]) {
+    popupRecentTargetFolderIds = normalizeRecentTargetFolderIds(changes[STORAGE_KEYS.recentTargetFolderIds].newValue)
+    if (isMoveDialogOpen()) renderModals()
+  }
   if (changes[STORAGE_KEYS.popupPreferences]) {
     const next = normalizePopupPreferences(changes[STORAGE_KEYS.popupPreferences].newValue)
-    if (next.naturalSearchEnabled !== state.naturalSearchEnabled) {
+    const naturalChanged = next.naturalSearchEnabled !== state.naturalSearchEnabled
+    const sidepanelChanged =
+      next.sidepanelFolderCollapsed !== state.sidepanelFolderCollapsed ||
+      next.sidepanelFolderHeight !== state.sidepanelFolderHeight
+    if (naturalChanged || sidepanelChanged) {
       popupPreferencesVersion += 1
       state.naturalSearchEnabled = next.naturalSearchEnabled
-      abortNaturalSearchRequest()
-      runSearch()
-      render()
+      state.sidepanelFolderCollapsed = next.sidepanelFolderCollapsed
+      state.sidepanelFolderHeight = next.sidepanelFolderHeight
+      if (naturalChanged) {
+        abortNaturalSearchRequest()
+        runSearch()
+        render()
+      } else {
+        renderMainContent({ preserveScroll: true })
+      }
     }
   }
   if (changes[STORAGE_KEYS.aiProviderSettings]) {
@@ -836,17 +1333,44 @@ function handleChromeAction(detail: PopupChromeActionDetail) {
     return
   }
   if (action === 'search-change') {
+    closePopupQuicklinkBar({ restoreFocus: false })
+    setPopupInboxOpen(false)
+    setPopupOpenTabsOpen(false)
     setSearchQuery(String(detail?.value || ''))
     return
   }
+  if (action === 'apply-search-query') {
+    closePopupQuicklinkBar({ restoreFocus: false })
+    setPopupInboxOpen(false)
+    setPopupOpenTabsOpen(false)
+    setSearchQuery(String(detail?.value || ''), { immediate: true })
+    focusSearchInput()
+    return
+  }
+  if (action === 'request-open-tabs-permission') {
+    void requestOpenTabsPermission()
+    return
+  }
   if (action === 'clear-search') {
+    closePopupQuicklinkBar({ restoreFocus: false })
+    setPopupInboxOpen(false)
+    setPopupOpenTabsOpen(false)
     setSearchQuery('', { immediate: true })
     showViewNotice('已清空搜索')
     focusSearchInput()
     return
   }
   if (action === 'toggle-natural-search') {
+    setPopupInboxOpen(false)
+    setPopupOpenTabsOpen(false)
     void toggleNaturalLanguageSearch(detail.returnFocusElement || null)
+    return
+  }
+  if (action === 'show-mutation-notice') {
+    const message = String(detail?.value || '').trim()
+    if (message) {
+      showMutationNotice(message)
+    }
   }
 }
 
@@ -1046,6 +1570,9 @@ async function refreshData({ initial = false, preserveSearch = true } = {}) {
   const refreshRunId = popupRefreshRunId + 1
   popupRefreshRunId = refreshRunId
   popupBaseRefreshInFlight = true
+  if (!initial) {
+    void openTabsTracker.refresh()
+  }
   perfMark('popup.refreshData.start')
   // 已经向用户呈现过内容（会话快照或上一轮数据）时静默刷新：
   // 不再把可见内容拉回骨架 + 渐隐态，数据就绪后直接原地替换。
@@ -1186,6 +1713,7 @@ function applyPopupBaseRefreshData(
   reconcileBookmarkReorderModeAfterRefresh()
   resetSearchForPopupRefresh(preserveSearch)
   reconcileSelectionState()
+  syncOpenEditModalBookmarkFields()
   if (pendingBookmarkManagerTarget) {
     flushPendingBookmarkManagerTarget()
   }
@@ -1212,15 +1740,25 @@ function applyPopupIndexedBookmarkData({
   indexedBookmarks: ReturnType<typeof buildLightPopupSearchIndex>
 }): void {
   state.allBookmarks = indexedBookmarks
+  syncPopupActivityFrecencyOnBookmarks()
+  invalidatePopupSearchStatusSets()
   state.allFolders = catalog.extracted.folders
   state.bookmarkMap = new Map(indexedBookmarks.map((bookmark) => [bookmark.id, bookmark]))
+  publishPopupLiveBookmarksSnapshot(indexedBookmarks, catalog.extracted.folders)
+  const activeQuicklink = getPopupQuicklinkView()
+  if (activeQuicklink && !state.bookmarkMap.has(activeQuicklink.bookmarkId)) {
+    closePopupQuicklinkBar({ restoreFocus: false })
+  }
   state.bookmarkDuplicateKeyMap = buildPopupBookmarkDuplicateKeyMap(indexedBookmarks)
+  popupCanonicalDuplicateKeyMap = buildCanonicalBookmarkDuplicateKeyMap(indexedBookmarks)
   popupFolderBookmarkCounts = buildPopupFolderBookmarkCounts(indexedBookmarks)
   state.folderMap = catalog.extracted.folderMap
   // Folder titles and paths may have changed; cached pinyin tokens would be stale.
   folderFilterPinyinCache.clear()
   popupBookmarkCatalog = catalog
   state.searchTagIndex = catalog.tagIndex
+  syncPopupQuickTagIndex(catalog.tagIndex)
+  publishPopupSearchAutocompleteSource()
   state.searchSnapshotState = catalog.snapshotState
   state.searchCache.setVersion(catalog.version)
   resetPopupSearchEnhancementReadiness()
@@ -1232,6 +1770,8 @@ function applyPopupIndexedBookmarkEnhancements(catalog: BookmarkCatalogSnapshot)
   clearPopupContentRowCaches()
   popupBookmarkCatalog = catalog
   state.searchTagIndex = catalog.tagIndex
+  syncPopupQuickTagIndex(catalog.tagIndex)
+  publishPopupSearchAutocompleteSource()
   state.searchSnapshotState = catalog.snapshotState
   state.searchCache.setVersion(catalog.version)
   resetPopupSearchEnhancementReadiness()
@@ -1321,11 +1861,17 @@ function hydratePopupDeferredRefreshData(baseData: PopupRefreshBaseData): Promis
   return indexHydration
 }
 async function loadPopupSearchEnhancementData(): Promise<PopupRefreshDeferredData> {
-  const [tagIndex, snapshotState] = await Promise.all([
+  const [tagIndex, snapshotState, activityState] = await Promise.all([
     loadBookmarkTagIndex().catch(() => null),
-    loadPopupSearchIndexSnapshotState()
+    loadPopupSearchIndexSnapshotState(),
+    loadActivityRepositoryModule()
+      .then((repo) => repo.loadNewTabActivityFromRepository(repo.normalizeNewTabActivityRepositoryState))
+      .catch((error) => {
+        console.warn('[popup-controller] loadNewTabActivity failed', error)
+        return null
+      })
   ])
-  return { tagIndex, snapshotState }
+  return { tagIndex, snapshotState, activityRecords: activityState ? activityState.records : null }
 }
 function applyPopupSearchEnhancementData(
   baseData: PopupRefreshBaseData,
@@ -1342,6 +1888,12 @@ function applyPopupSearchEnhancementData(
     extracted: baseData.catalog.extracted
   })
   applyPopupIndexedBookmarkEnhancements(catalog)
+  if (deferredData.activityRecords) {
+    popupActivityRecords = deferredData.activityRecords
+    popupActivityVersion += 1
+    syncPopupActivityFrecencyOnBookmarks()
+  }
+  hydrateOpenEditModalMetadata(deferredData.tagIndex)
   state.searchMetadataPending = false
   perfMark('popup.searchIndexReady.end')
   perfMeasure('popup.searchIndexReady', 'popup.bookmarkTreeLoaded', 'popup.searchIndexReady.end')
@@ -1471,11 +2023,13 @@ async function ensureCurrentTabStateHydrated(): Promise<void> {
 }
 function applyCurrentTabBookmarkMatch() {
   const currentUrl = String(state.currentTab?.url || '').trim()
-  const normalizedCurrentUrl = normalizeBookmarkSaveUrl(currentUrl)
-  const matchedBookmark = normalizedCurrentUrl
-    ? state.bookmarkDuplicateKeyMap.get(normalizedCurrentUrl)
-    : null
-  state.currentPageBookmarkId = matchedBookmark?.id || null
+  const matched = findCurrentPageBookmarkMatch(
+    currentUrl,
+    state.bookmarkDuplicateKeyMap,
+    popupCanonicalDuplicateKeyMap
+  )
+  state.currentPageBookmarkId = matched?.bookmark.id || null
+  currentPageMatchedViaTrackingClean = Boolean(matched?.matchedViaTrackingClean)
   if (!isSmartClassifiableUrl(currentUrl)) {
     state.smartStatus = 'unavailable'
     state.smartRecommendations = []
@@ -1530,6 +2084,9 @@ function cleanupPopupController() {
   pendingInitialPinnedStorage = null
   pendingBookmarkManagerTarget = null
   popupBaseRefreshInFlight = false
+  popupMoveRoutingRules = null
+  popupRecentTargetFolderIds = null
+  popupMoveRecommendationLoadPromise = null
   popupCopyFeedback.clear()
   popupPreferencesVersion += 1
   popupAiConfigVersion += 1
@@ -1541,11 +2098,27 @@ function cleanupPopupController() {
   popupRefreshRunId++
   currentTabHydrationRunId++
   setPopupKeyboardHelpOpen(false)
+  setPopupOpenTabsOpen(false)
+  resetPopupQuickTagState()
+  resetPopupLiveBookmarksSnapshot()
   publishPopupSearchAccessibility({ query: '', count: 0, activeId: '', pending: false })
   unregisterPopupActionHandlers?.()
   unregisterPopupActionHandlers = null
   unregisterPopupBrowserEventActions?.()
   unregisterPopupBrowserEventActions = null
+  openTabsTracker.stop()
+  openTabsByNormalizedUrl = new Map()
+  invalidatePopupSearchStatusSets()
+  pendingBatchOpenGroupBookmarkIds = []
+  popupOpenTabsVersion = 0
+  popupActivityRecords = {}
+  popupActivityVersion = 0
+  dispatchPopupOpenTabsPermissionChange(false)
+  popupReadLaterItems = []
+  popupReadLaterVersion += 1
+  popupReadLaterPending = false
+  popupCanonicalDuplicateKeyMap = new Map()
+  currentPageMatchedViaTrackingClean = false
   popupControllerStarted = false
   state.searchRunId += 1
   resetPopupSearchEnhancementReadiness()
@@ -1565,12 +2138,14 @@ function cleanupPopupController() {
   state.moveTargetMode = 'bookmark'
   resetFolderDialogState()
   resetMoveCreateState()
+  resetBatchTagDialogState()
   state.selectionMode = false
   state.selectedBookmarkIds = new Set()
   state.selectionAnchorBookmarkId = ''
   state.bookmarkReorderMode = false
+  editMetadataRequestId += 1
+  clearModalError()
   renderModals()
-  state.modalError = ''
   state.contentRenderedViewModel = null
   clearPopupContentRowCaches()
   folderFilterPinyinCache.clear()
@@ -1580,6 +2155,7 @@ function cleanupPopupController() {
   folderFilterRestoreIndex = -1
   state.filteredBookmarksCacheKey = ''
   state.filteredBookmarksCache = []
+  activePopupFastPathMatch = null
   resetPopupSessionStateForNextOpen()
   resetPopupViewStore()
   state.searchMetadataPending = false
@@ -1595,7 +2171,11 @@ function resetPopupSessionStateForNextOpen() {
   state.moveTargetBookmarkIds = []
   resetMoveCreateState()
   resetFolderDialogState()
+  resetBatchTagDialogState()
   resetSelectionState()
+  clearEditDraft()
+  state.modalError = ''
+  state.modalErrorAction = null
   state.batchActionBusy = false
   state.folderSortBusy = false
   popupUndoPayloads.clear()
@@ -1626,6 +2206,9 @@ function resetPopupSessionStateForNextOpen() {
   state.folderFilterQuery = ''
   state.folderFilterFocusRequestId = 0
   state.folderFilterFocusSelect = false
+  state.keyboardPane = 'bookmarks'
+  state.activeResultIndex = -1
+  state.activeFolderKeyboardIndex = -1
   resetBookmarkReorderModeState()
   if (state.pendingActionIds.size) {
     state.pendingActionIds.clear()
@@ -1704,6 +2287,9 @@ function getActiveTab(): Promise<chrome.tabs.Tab | null> {
 }
 function setSearchQuery(value, { immediate = false } = {}) {
   cancelPendingSearchActivation()
+  if (String(value || '').trim() && isPopupOpenTabsOpen()) {
+    setPopupOpenTabsOpen(false)
+  }
   if (String(value || '').trim() !== state.debouncedQuery) {
     state.searchRunId += 1
     abortNaturalSearchRequest()
@@ -1865,6 +2451,7 @@ function runSearch() {
   state.naturalSearchSetupRequired = false
   state.naturalSearchError = ''
   if (!normalizedQuery) {
+    activePopupFastPathMatch = null
     state.searchResults = []
     state.activeResultIndex = -1
     state.searchPending = false
@@ -1889,15 +2476,26 @@ function runSearch() {
   try {
     const cacheKey = getSearchCacheKey(normalizedQuery)
     const cachedResults = state.searchCache.get(cacheKey)
+    if (parsed.hasFilters?.includes('open') || parsed.excludedHasFilters?.includes('open')) {
+      syncOpenTabFlagsOnBookmarks()
+    }
+    if (!ensurePopupSearchStatusSetsForQuery(parsed)) {
+      state.searchPending = true
+      state.searchResults = []
+      syncActiveSearchResultIndex()
+      return
+    }
     const bookmarks = getFilteredBookmarks()
+    const fastPathMatch = resolveFastPathQuicklinkMatch(query, bookmarks)
+    activePopupFastPathMatch = fastPathMatch
     if (cachedResults) {
       state.searchPending = false
-      state.searchResults = cachedResults.slice(0, MAX_POPUP_SEARCH_RESULTS)
+      state.searchResults = mergeFastPathMatchIntoResults(cachedResults, bookmarks, fastPathMatch).slice(0, MAX_POPUP_SEARCH_RESULTS)
       syncActiveSearchResultIndex()
       return
     }
     if (bookmarks.length < POPUP_SEARCH_ASYNC_THRESHOLD) {
-      const results = searchBookmarks(parsed, bookmarks)
+      const results = mergeFastPathMatchIntoResults(searchBookmarks(parsed, bookmarks), bookmarks, fastPathMatch)
       cacheSearchResults(cacheKey, results)
       state.searchPending = false
       state.searchResults = results.slice(0, MAX_POPUP_SEARCH_RESULTS)
@@ -1913,14 +2511,16 @@ function runSearch() {
       MAX_POPUP_SEARCH_RESULTS
     )
     if (firstBatch.complete) {
-      cacheSearchResults(cacheKey, firstBatch.results)
+      const merged = mergeFastPathMatchIntoResults(firstBatch.results, bookmarks, fastPathMatch)
+      cacheSearchResults(cacheKey, merged)
       state.searchPending = false
-      state.searchResults = firstBatch.results
+      state.searchResults = merged.slice(0, MAX_POPUP_SEARCH_RESULTS)
       syncActiveSearchResultIndex()
       return
     }
-    if (firstBatch.results.length) {
-      state.searchResults = firstBatch.results.slice(0, MAX_POPUP_SEARCH_RESULTS)
+    const mergedFirst = mergeFastPathMatchIntoResults(firstBatch.results, bookmarks, fastPathMatch)
+    if (mergedFirst.length) {
+      state.searchResults = mergedFirst.slice(0, MAX_POPUP_SEARCH_RESULTS)
       syncActiveSearchResultIndex()
       render()
     }
@@ -1932,9 +2532,10 @@ function runSearch() {
         if (state.searchRunId !== runId) {
           return
         }
-        cacheSearchResults(cacheKey, results)
+        const merged = mergeFastPathMatchIntoResults(results, bookmarks, fastPathMatch)
+        cacheSearchResults(cacheKey, merged)
         state.searchPending = false
-        state.searchResults = results.slice(0, MAX_POPUP_SEARCH_RESULTS)
+        state.searchResults = merged.slice(0, MAX_POPUP_SEARCH_RESULTS)
         syncActiveSearchResultIndex()
         render()
       })
@@ -2015,14 +2616,25 @@ async function runNaturalSearch(query, normalizedQuery, runId) {
     }
     state.naturalSearchPlan = plan
     state.searchHighlightQuery = plan.highlightQuery || normalizedQuery
+    if (plan.query.hasFilters.includes('open') || plan.query.excludedHasFilters?.includes('open')) {
+      syncOpenTabFlagsOnBookmarks()
+    }
+    if (queryUsesStatusSetsFilter(plan.query)) {
+      await loadPopupSearchStatusSetsAsync()
+      if (state.searchRunId !== runId) return
+    }
     ensurePinyinEnrichmentForQuery(plan.query)
-    const results = await naturalSearch.searchNaturalBookmarksCooperatively(plan, getFilteredBookmarks(), {
+    const filteredBookmarks = getFilteredBookmarks()
+    const fastPathMatch = resolveFastPathQuicklinkMatch(query, filteredBookmarks)
+    activePopupFastPathMatch = fastPathMatch
+    const rawResults = await naturalSearch.searchNaturalBookmarksCooperatively(plan, filteredBookmarks, {
       isActive: () => state.searchRunId === runId, yieldWork
     })
     const searchRunStillCurrent = state.searchRunId === runId
     if (!searchRunStillCurrent) {
       return
     }
+    const results = mergeFastPathMatchIntoResults(rawResults, filteredBookmarks, fastPathMatch)
     cacheSearchResults(cacheKey, results)
     state.searchPending = false
     state.naturalSearchPending = false
@@ -2191,7 +2803,7 @@ function flushPendingSearchActivation(): void {
   if (!intent) return
   if (
     intent.query !== state.searchQuery.trim() || intent.query !== state.debouncedQuery ||
-    intent.folderId !== state.selectedFolderFilterId || hasOpenModal() || isPopupKeyboardHelpOpen() || isPopupSyncOpen() || hasBlockingPopupActionPending()
+    intent.folderId !== state.selectedFolderFilterId || hasOpenModal() || isPopupKeyboardHelpOpen() || isPopupSyncOpen() || isPopupInboxOpen() || hasBlockingPopupActionPending()
   ) {
     cancelPendingSearchActivation()
     return
@@ -2242,15 +2854,41 @@ function getPopupChromeViewModel(): PopupChromeView {
     viewCaption: getViewCaptionText()
   }
 }
+function publishPopupSearchAutocompleteSource() {
+  dispatchPopupSearchAutocompleteSource(
+    buildSearchAutocompleteSource({
+      bookmarks: state.allBookmarks,
+      folders: state.allFolders.map((folder) => ({
+        id: folder.id,
+        title: folder.title,
+        path: folder.path,
+        count: popupFolderBookmarkCounts.get(folder.id) || 0
+      })),
+      tagIndex: state.searchTagIndex
+    })
+  )
+}
 function renderSearchTools() {
-  const parsed = state.naturalSearchPlan?.rawQuery === normalizeQuery(state.searchQuery)
-    ? state.naturalSearchPlan.query : parseSearchQuery(state.searchQuery)
+  const isNaturalPlan = state.naturalSearchPlan?.rawQuery === normalizeQuery(state.searchQuery)
+  const parsed = isNaturalPlan ? state.naturalSearchPlan!.query : parseSearchQuery(state.searchQuery)
+  const rawQuery = state.searchQuery
+  const literalParsed = isNaturalPlan ? parseSearchQuery(rawQuery) : parsed
   const chips = parsed.chips
   dispatchPopupSearchChipsChange(
-    chips.map((chip): PopupSearchChipView => ({
-      kind: String(chip.kind || ''),
-      label: String(chip.label || '')
-    }))
+    chips.map((chip, index): PopupSearchChipView => {
+      const literalChip = literalParsed.chips[index]
+      let removeQuery: string | undefined
+      if (literalChip && literalChip.kind === chip.kind && literalChip.value === chip.value) {
+        const nextQuery = removeSearchChipFromQuery(rawQuery, index)
+        if (nextQuery !== rawQuery) removeQuery = nextQuery
+      }
+      return {
+        kind: String(chip.kind || ''),
+        label: String(chip.label || ''),
+        removeQuery,
+        value: String(chip.value || '')
+      }
+    })
   )
 }
 function getSearchInputPlaceholder() {
@@ -2484,16 +3122,29 @@ function getPopupSmartPageViewModel() {
     return null
   }
 
+  const sameDomain = countSameDomainBookmarks(url, state.allBookmarks)
+  const sameDomainActive =
+    sameDomain.count > 0 && isSiteFilterActiveInQuery(state.searchQuery, sameDomain.domain)
+  const canReadLater = Boolean(normalizeReadLaterUrl(url))
+  const readLaterQueued = Boolean(canReadLater && findActiveReadLaterMatch(url, popupReadLaterItems))
+
   if (!bookmark) {
     return {
       bookmarked: false,
       canClassify: pagePolicy.canClassify,
+      canReadLater,
       classificationStatusTitle: pagePolicy.classificationMessage,
       fallbackIcon: getSmartFallbackIconLabel(title),
       favicon,
+      matchedViaTrackingClean: false,
       pinLabel: '',
       pinPending: false,
       pinned: false,
+      readLaterPending: popupReadLaterPending,
+      readLaterQueued,
+      sameDomain: sameDomain.domain,
+      sameDomainActive,
+      sameDomainCount: sameDomain.count,
       status: pagePolicy.canClassify ? '未保存' : '未保存，仅可手动保存',
       statusTitle: pagePolicy.classificationMessage,
       title
@@ -2501,17 +3152,28 @@ function getPopupSmartPageViewModel() {
   }
 
   const pinned = state.newTabPinnedIds.has(String(bookmark.id))
+  const formattedPath = bookmark.path ? formatBookmarkPath(bookmark.path) : ''
+  const baseStatus = formattedPath ? `已保存到 ${formattedPath}` : '已保存'
   return {
     bookmarked: true,
     canClassify: pagePolicy.canClassify,
+    canReadLater,
     classificationStatusTitle: pagePolicy.classificationMessage,
     fallbackIcon: getSmartFallbackIconLabel(title),
     favicon,
+    matchedViaTrackingClean: currentPageMatchedViaTrackingClean,
     pinLabel: pinned ? '已固定' : '固定',
     pinPending: isPopupActionPending('pin-newtab', bookmark.id),
     pinned,
-    status: bookmark.path ? `已保存到 ${formatBookmarkPath(bookmark.path)}` : '已保存',
-    statusTitle: bookmark.path || '',
+    readLaterPending: popupReadLaterPending,
+    readLaterQueued,
+    sameDomain: sameDomain.domain,
+    sameDomainActive,
+    sameDomainCount: sameDomain.count,
+    status: currentPageMatchedViaTrackingClean ? `${baseStatus} · 已去追踪` : baseStatus,
+    statusTitle: currentPageMatchedViaTrackingClean
+      ? `${formattedPath ? formattedPath + ' · ' : ''}已忽略追踪参数匹配到同源书签`
+      : bookmark.path || '',
     title
   }
 }
@@ -2607,7 +3269,7 @@ function renderMainContent({ preserveScroll, navigation }: { preserveScroll?: bo
   // There is no scroll position to preserve until real content has appeared.
   // Reading scrollTop on the empty shell forces layout during controller boot.
   const shouldPreserveScroll = state.hasPresentedContent &&
-    (preserveScroll ?? (isPopupSyncOpen() || !hasQuery || Boolean(state.isLoading)))
+    (preserveScroll ?? (isPopupSyncOpen() || isPopupInboxOpen() || !hasQuery || Boolean(state.isLoading)))
   const hasSearchRows = hasQuery && !state.isLoading && !mainState
   const activeSearchResult = hasSearchRows ? state.searchResults[state.activeResultIndex] : null
   publishPopupSearchAccessibility({
@@ -2743,9 +3405,15 @@ function isSameContentViewModel(left: unknown, right: unknown): boolean {
 }
 
 function replaceContentViewModel(
-  nextViewModel: PopupContentViewModel,
+  rawViewModel: PopupContentViewModel,
   { preserveScroll = false, navigation }: { preserveScroll?: boolean; navigation?: 'repeat' } = {}
 ) {
+  const activeTagFilters = /[:：]/.test(state.searchQuery)
+    ? parseSearchQuery(state.searchQuery).tagFilters
+    : undefined
+  const nextViewModel: PopupContentViewModel = activeTagFilters?.length
+    ? { ...rawViewModel, activeTagFilters }
+    : rawViewModel
   if (!nextViewModel.loading && ((nextViewModel.rows?.length ?? 0) || (nextViewModel.mainRows?.length ?? 0) || (nextViewModel.sidebarRows?.length ?? 0))) {
     state.hasPresentedContent = true
   }
@@ -2825,6 +3493,8 @@ function getPopupContentViewModel({
       rows: mainRows,
       selection,
       sidebarRows,
+      sidepanelFolderCollapsed: state.sidepanelFolderCollapsed,
+      sidepanelFolderHeight: state.sidepanelFolderHeight,
       title: state.naturalSearchEnabled ? 'AI 匹配结果' : '搜索结果'
     }
   }
@@ -2859,6 +3529,8 @@ function getPopupContentViewModel({
     rows,
     selection,
     sidebarRows,
+    sidepanelFolderCollapsed: state.sidepanelFolderCollapsed,
+    sidepanelFolderHeight: state.sidepanelFolderHeight,
     title: reorderActive ? '调整顺序' : currentRootTitle
   }
 }
@@ -3225,7 +3897,7 @@ function getTreeBookmarkRows(): PopupContentBookmarkRowViewModel[] {
   }
   const baseDepth = selectedFolder ? (state.folderMap.get(rootId)?.depth || 1) : 1
   return treeBookmarkRowsCache.getRows(
-    [bookmarks, rootId, baseDepth, state.bookmarkMap, popupActionStateVersion, popupSelectionVersion],
+    [bookmarks, rootId, baseDepth, state.bookmarkMap, state.searchTagIndex, popupActionStateVersion, popupSelectionVersion, popupOpenTabsVersion, popupActivityVersion],
     () => bookmarks.map((bookmark, index) => {
       const depth = Math.max(1, Number(bookmark.ancestorIds?.length || baseDepth) - baseDepth + 1)
       return buildBookmarkRowViewModel(bookmark, depth, false, index)
@@ -3241,9 +3913,22 @@ function clearPopupContentRowCaches(): void {
   editFolderPickerCache = null
 }
 
+const EMPTY_ROW_TAGS: readonly string[] = Object.freeze([])
+function getBookmarkRowTagsPreview(bookmarkId: unknown): readonly string[] {
+  const id = String(bookmarkId || '').trim()
+  if (!id || !state.searchTagIndex) return EMPTY_ROW_TAGS
+  const tags = getEffectiveBookmarkTags(state.searchTagIndex.records?.[id])
+  return tags.length ? tags : EMPTY_ROW_TAGS
+}
 function buildBookmarkRowViewModel(bookmark, depth, active = false, index = -1): PopupContentBookmarkRowViewModel {
   const labelSource = state.bookmarkMap.get(String(bookmark.id || ''))
   const selected = Boolean(state.selectionMode && state.selectedBookmarkIds.has(String(bookmark.id || '')))
+  const notes = getBookmarkRowNotesPreview(bookmark.id)
+  const tags = getBookmarkRowTagsPreview(bookmark.id)
+  const openCount = Number(labelSource?.openCount ?? bookmark.openCount ?? 0)
+  const openTab = matchBookmarkOpenTab(bookmark.url, openTabsByNormalizedUrl)
+  const openTabTabId = openTab?.tabId ?? null
+  const openTabWindowId = openTab?.windowId ?? null
   const memo = bookmarkRowMemos.get(bookmark)
   // Compared field by field: this runs for every row of large folders.
   if (
@@ -3259,6 +3944,11 @@ function buildBookmarkRowViewModel(bookmark, depth, active = false, index = -1):
     memo.displayUrl === bookmark.displayUrl &&
     memo.path === bookmark.path &&
     memo.parentId === bookmark.parentId &&
+    memo.notes === notes &&
+    memo.tagIndex === state.searchTagIndex &&
+    memo.openCount === openCount &&
+    memo.openTabTabId === openTabTabId &&
+    memo.openTabWindowId === openTabWindowId &&
     memo.labelTitle === labelSource?.title &&
     memo.labelDisplayUrl === labelSource?.displayUrl
   ) {
@@ -3274,9 +3964,13 @@ function buildBookmarkRowViewModel(bookmark, depth, active = false, index = -1):
     kind: 'bookmark',
     menu: buildActionMenuViewModel(bookmark.id),
     menuLabel: getBookmarkActionMenuLabel(bookmark),
+    notes: notes || undefined,
+    openCount: openCount > 0 ? openCount : undefined,
+    openTab,
     parentId: String(bookmark.parentId || ''),
     path: getFormattedBookmarkPath(bookmark.path) || bookmark.path || '',
     selected,
+    tags: tags.length ? tags : undefined,
     title: bookmark.title || '未命名书签',
     url: bookmark.url || ''
   }
@@ -3293,6 +3987,12 @@ function buildBookmarkRowViewModel(bookmark, depth, active = false, index = -1):
     displayUrl: bookmark.displayUrl,
     path: bookmark.path,
     parentId: bookmark.parentId,
+    notes,
+    tags,
+    tagIndex: state.searchTagIndex,
+    openCount,
+    openTabTabId,
+    openTabWindowId,
     labelTitle: labelSource?.title,
     labelDisplayUrl: labelSource?.displayUrl
   })
@@ -3318,8 +4018,11 @@ function getSearchResultRows(): PopupContentSearchResultViewModel[] {
   const literalKey = parsedHighlight.literalTerms.join('\u0000')
   const scopeFolderId = state.selectedFolderFilterId || ''
   return searchResultRowsCache.getRows(
-    [state.searchResults, highlightQuery, literalKey, scopeFolderId, state.bookmarkMap, popupActionStateVersion, popupSelectionVersion],
+    [state.searchResults, highlightQuery, literalKey, scopeFolderId, state.bookmarkMap, state.searchTagIndex, popupActionStateVersion, popupSelectionVersion, popupOpenTabsVersion, popupActivityVersion],
     () => state.searchResults.map((bookmark, index) => {
+      const notes = getBookmarkRowNotesPreview(bookmark.id)
+      const tags = getBookmarkRowTagsPreview(bookmark.id)
+      const openTab = matchBookmarkOpenTab(bookmark.url, openTabsByNormalizedUrl)
       const presentation = buildPopupSearchRowPresentation({
         title: bookmark.title || '未命名书签',
         url: bookmark.url || '',
@@ -3347,6 +4050,9 @@ function getSearchResultRows(): PopupContentSearchResultViewModel[] {
         kind: 'result',
         menu: buildActionMenuViewModel(bookmark.id),
         menuLabel: getBookmarkActionMenuLabel(bookmark),
+        notes: notes || undefined,
+        openCount: bookmark.openCount && bookmark.openCount > 0 ? bookmark.openCount : undefined,
+        openTab,
         parentId: String(bookmark.parentId || ''),
         path: bookmark.path || '未归档路径',
         reasonLabel: reasonTokens.length ? `命中原因：${reasonTokens.join('、')}` : '',
@@ -3354,6 +4060,7 @@ function getSearchResultRows(): PopupContentSearchResultViewModel[] {
         reasonTokens,
         presentation,
         selected: Boolean(state.selectionMode && state.selectedBookmarkIds.has(String(bookmark.id || ''))),
+        tags: tags.length ? tags : undefined,
         title: bookmark.title || '未命名书签',
         url: bookmark.url || ''
       }
@@ -3427,6 +4134,11 @@ function buildActionMenuViewModel(bookmarkId): PopupActionMenuViewModel {
   }
 }
 function renderModals() {
+  if (hasOpenModal()) {
+    closePopupQuicklinkBar({ restoreFocus: false })
+    closePopupQuickTag()
+    setPopupOpenTabsOpen(false)
+  }
   const viewModel = getPopupModalsViewModel()
   popupActivities.pause('modal', viewModel.open)
   dispatchPopupModalsChange(viewModel)
@@ -3435,8 +4147,10 @@ function renderModals() {
 function getPopupModalsViewModel(): PopupModalsView {
   return {
     error: state.modalError,
+    errorAction: state.modalErrorAction,
     active: getActivePopupModal(),
     aiProvider: getAiProviderPromptModalView(),
+    batchTag: getBatchTagModalView(),
     edit: getEditModalView(),
     folder: getFolderDialogView(),
     move: getMoveModalView(),
@@ -3457,6 +4171,9 @@ function getActivePopupModal(): PopupModalsView['active'] {
   }
   if (state.aiProviderPromptOpen) {
     return 'ai-provider'
+  }
+  if (state.batchTagTargetBookmarkIds.length) {
+    return 'batch-tag'
   }
   if (state.editTargetBookmarkId) {
     return 'edit'
@@ -3589,6 +4306,15 @@ function getMoveModalView(): PopupModalsView['move'] {
       open: Boolean(folderNode && folderInfo),
       path: folderInfo ? formatFolderPath(folderInfo, state.folderMap) || folderInfo.title : '',
       query: state.moveSearchQuery,
+      recommendations: folderNode
+        ? computePopupMoveRecommendations(
+            [],
+            new Set([
+              ...getMoveBlockedFolderIds(),
+              String(folderNode.parentId || '')
+            ].filter(Boolean))
+          )
+        : [],
       title: folderNode?.title || folderInfo?.title || ''
     }
   }
@@ -3597,8 +4323,11 @@ function getMoveModalView(): PopupModalsView['move'] {
     if (ids.length) {
       dispatchPopupFolderPickerChange('move', getBatchMoveFolderPickerState(ids))
     }
-    const firstBookmark = ids.length ? state.bookmarkMap.get(ids[0]) : null
-    const parentIds = new Set(ids.map((id) => String(state.bookmarkMap.get(id)?.parentId || '')))
+    const batchTargets = ids
+      .map((id) => state.bookmarkMap.get(id))
+      .filter((item): item is PopupSearchBookmark => Boolean(item))
+    const firstBookmark = batchTargets[0] || null
+    const parentIds = new Set(batchTargets.map((item) => String(item.parentId || '')))
     const sharedPath = parentIds.size === 1 && firstBookmark
       ? formatBookmarkPath(firstBookmark.path) || '未归档路径'
       : '来自多个文件夹'
@@ -3611,6 +4340,7 @@ function getMoveModalView(): PopupModalsView['move'] {
       open: ids.length > 0,
       path: sharedPath,
       query: state.moveSearchQuery,
+      recommendations: computePopupMoveRecommendations(batchTargets),
       title: `已选择 ${ids.length} 个书签`
     }
   }
@@ -3629,6 +4359,7 @@ function getMoveModalView(): PopupModalsView['move'] {
     open: Boolean(bookmark),
     path: bookmark ? formatBookmarkPath(bookmark.path) || '未归档路径' : '',
     query: state.moveSearchQuery,
+    recommendations: bookmark ? computePopupMoveRecommendations([bookmark]) : [],
     title: bookmark?.title || ''
   }
 }
@@ -3670,11 +4401,18 @@ function getEditModalView(): PopupModalsView['edit'] {
       folderPickerOpen: false,
       folderQuery: '',
       folderSearchDisabled: false,
+      manualTags: [],
+      metadataLoaded: false,
+      notes: '',
+      notesDisabled: false,
       open,
       path: '',
       pathChanged: false,
       saveDisabled: true,
       saveLabel: '未修改',
+      suggestedTags: [],
+      tagInput: '',
+      tagsDisabled: false,
       title: '',
       titleDisabled: false,
       url: '',
@@ -3694,8 +4432,14 @@ function getEditModalView(): PopupModalsView['edit'] {
     dispatchPopupFolderPickerChange('edit', getEditFolderPickerState(bookmark))
   }
   const bookmarkId = state.editTargetBookmarkId || state.editDraftBookmarkId
-  const saving = state.editSaving || isPopupActionPending('edit', bookmarkId || '')
+  const modalUndoPending = Boolean(
+    state.modalErrorAction?.action === 'undo-edit-bookmark' &&
+    state.modalErrorAction.activityId &&
+    isPopupActionPending('undo-edit-bookmark', state.modalErrorAction.activityId)
+  )
+  const saving = state.editSaving || modalUndoPending || isPopupActionPending('edit', bookmarkId || '')
   const dirty = Boolean(state.editDraftDirty)
+  const metadataLoaded = Boolean(state.editMetadataLoaded)
   return {
     cancelDisabled: saving,
     closeDisabled: saving,
@@ -3703,11 +4447,18 @@ function getEditModalView(): PopupModalsView['edit'] {
     folderPickerOpen: state.editFolderPickerOpen,
     folderQuery: state.editFolderSearchQuery,
     folderSearchDisabled: saving,
+    manualTags: state.editDraftManualTags,
+    metadataLoaded,
+    notes: state.editDraftNotes,
+    notesDisabled: saving || !metadataLoaded,
     open,
     path: draftPath || '未归档路径',
-    pathChanged: state.editDraftParentId !== String(bookmark.parentId || ''),
+    pathChanged: state.editDraftParentId !== state.editDraftBaseParentId,
     saveDisabled: saving || !dirty,
    saveLabel: '保存',
+    suggestedTags: getEditSuggestedTags(bookmark.id, state.editDraftManualTags, state.editDraftTagInput),
+    tagInput: state.editDraftTagInput,
+    tagsDisabled: saving || !metadataLoaded,
     title: state.editDraftTitle,
     titleDisabled: saving,
     url: state.editDraftUrl,
@@ -3715,12 +4466,153 @@ function getEditModalView(): PopupModalsView['edit'] {
   }
 }
 
+function getBookmarkRowNotesPreview(bookmarkId: unknown): string {
+  const id = String(bookmarkId || '').trim()
+  if (!id) return ''
+  const rawNotes = state.searchTagIndex?.records?.[id]?.notes
+  if (!rawNotes) return ''
+  return rawNotes.replace(/\s+/g, ' ').trim()
+}
+
+function getEditBookmarkTagRecord(bookmarkId: unknown) {
+  const id = String(bookmarkId || '').trim()
+  if (!id) return null
+  return state.searchTagIndex?.records?.[id] || null
+}
+
+function getEditSuggestedTags(
+  bookmarkId: string,
+  currentManualTags: string[],
+  tagInput: string
+): string[] {
+  const existingKeys = new Set(currentManualTags.map((tag) => tag.toLowerCase()))
+  const query = normalizeText(tagInput)
+  const record = getEditBookmarkTagRecord(bookmarkId)
+  const candidates = [
+    ...(record?.tags || []),
+    ...collectBookmarkLibraryTags(state.searchTagIndex, 24)
+  ]
+  const suggestions: string[] = []
+  const seenKeys = new Set<string>()
+  for (const tag of candidates) {
+    const key = tag.toLowerCase()
+    if (existingKeys.has(key) || seenKeys.has(key)) {
+      continue
+    }
+    if (query && !normalizeText(tag).includes(query)) {
+      continue
+    }
+    seenKeys.add(key)
+    suggestions.push(tag)
+    if (suggestions.length >= 5) {
+      break
+    }
+  }
+  return suggestions
+}
+
+function getBatchTagModalView(): PopupModalsView['batchTag'] {
+  const bookmarkCount = state.batchTagTargetBookmarkIds.length
+  const open = bookmarkCount > 0
+  if (!open) {
+    return {
+      bookmarkCount: 0,
+      error: '',
+      input: '',
+      libraryTags: [],
+      open: false,
+      saveDisabled: true,
+      saveLabel: '添加标签',
+      saving: false,
+      tags: []
+    }
+  }
+
+  const saving = state.batchTagSaving || state.batchActionBusy || hasBlockingPopupActionPending()
+  const pendingTags = normalizeBookmarkTags([...state.batchTagDraftTags, state.batchTagInput])
+  const query = normalizeText(state.batchTagInput)
+  const libraryTags = collectBookmarkLibraryTags(state.searchTagIndex, 20).filter((tag) => {
+    return !query || normalizeText(tag).includes(query)
+  })
+
+  return {
+    bookmarkCount,
+    error: state.batchTagError,
+    input: state.batchTagInput,
+    libraryTags,
+    open: true,
+    saveDisabled: saving || !pendingTags.length,
+    saveLabel: saving ? '保存中…' : '添加标签',
+    saving,
+    tags: state.batchTagDraftTags
+  }
+}
+
+function resetBatchTagDialogState(): void {
+  state.batchTagTargetBookmarkIds = []
+  state.batchTagDraftTags = []
+  state.batchTagInput = ''
+  state.batchTagError = ''
+  state.batchTagSaving = false
+}
+
+function splitTagInputByDelimiters(value: string): { committed: string[]; remaining: string } {
+  if (!/[,，、\n]/.test(value)) {
+    return { committed: [], remaining: value }
+  }
+  const segments = value.split(/[,，、\n]/)
+  const remaining = segments.pop() ?? ''
+  return {
+    committed: normalizeBookmarkTags(segments),
+    remaining
+  }
+}
+
+function applyUpdatedBookmarkTagIndexLocally(nextTagIndex: BookmarkTagIndex): void {
+  state.searchTagIndex = nextTagIndex
+  syncPopupQuickTagIndex(nextTagIndex)
+  if (state.rawTreeRoot) {
+    const catalog = buildBookmarkCatalogSnapshot({
+      rootNode: state.rawTreeRoot,
+      tagIndex: nextTagIndex,
+      snapshotState: state.searchSnapshotState,
+      includeFullText: false,
+      extracted: popupBookmarkCatalog?.extracted || null
+    })
+    applyPopupIndexedBookmarkEnhancements(catalog)
+  } else {
+    clearPopupContentRowCaches()
+    clearSearchCaches()
+  }
+  if (state.debouncedQuery) {
+    runSearch()
+  }
+}
+
 function resetEditDraft(bookmark) {
   clearEditDiscardGuard()
+  const metadataLoaded = state.searchTagIndex !== null
+  const tagRecord = metadataLoaded ? getEditBookmarkTagRecord(bookmark?.id) : null
+  const baseManualTags = [...(tagRecord?.manualTags || [])]
+  const baseNotes = normalizeBookmarkNotes(tagRecord?.notes)
+  const baseTitle = String(bookmark?.title || '')
+  const baseUrl = String(bookmark?.url || '')
+  const baseParentId = String(bookmark?.parentId || '')
   state.editDraftBookmarkId = String(bookmark?.id || '')
-  state.editDraftTitle = String(bookmark?.title || '')
-  state.editDraftUrl = String(bookmark?.url || '')
-  state.editDraftParentId = String(bookmark?.parentId || '')
+  state.editDraftBaseTitle = baseTitle
+  state.editDraftBaseUrl = baseUrl
+  state.editDraftBaseParentId = baseParentId
+  state.editDraftTitle = baseTitle
+  state.editDraftUrl = baseUrl
+  state.editDraftParentId = baseParentId
+  state.editMetadataLoaded = metadataLoaded
+  state.editDraftBaseManualTags = baseManualTags
+  state.editDraftBaseNotes = baseNotes
+  state.editDraftManualTags = [...baseManualTags]
+  state.editDraftTagInput = ''
+  state.editDraftNotes = baseNotes
+  state.editTagsDirty = false
+  state.editNotesDirty = false
   state.editFolderPickerOpen = false
   state.editFolderSearchQuery = ''
   state.editDraftDirty = false
@@ -3729,13 +4621,121 @@ function resetEditDraft(bookmark) {
 function clearEditDraft() {
   clearEditDiscardGuard()
   state.editDraftBookmarkId = ''
+  state.editDraftBaseTitle = ''
+  state.editDraftBaseUrl = ''
+  state.editDraftBaseParentId = ''
   state.editDraftTitle = ''
   state.editDraftUrl = ''
   state.editDraftParentId = ''
+  state.editMetadataLoaded = false
+  state.editDraftBaseManualTags = []
+  state.editDraftBaseNotes = ''
+  state.editDraftManualTags = []
+  state.editDraftTagInput = ''
+  state.editDraftNotes = ''
+  state.editTagsDirty = false
+  state.editNotesDirty = false
   state.editFolderPickerOpen = false
   state.editFolderSearchQuery = ''
   state.editDraftDirty = false
   state.editSaving = false
+}
+function syncOpenEditModalBookmarkFields(): void {
+  if (!state.editTargetBookmarkId || state.editSaving) {
+    return
+  }
+  const targetId = String(state.editTargetBookmarkId)
+  if (state.editDraftBookmarkId !== targetId) {
+    return
+  }
+  const latestBookmark = state.bookmarkMap.get(targetId)
+  if (!latestBookmark) {
+    return
+  }
+  const synced = syncPopupEditBookmarkDraft(
+    {
+      baseTitle: state.editDraftBaseTitle,
+      baseUrl: state.editDraftBaseUrl,
+      baseParentId: state.editDraftBaseParentId,
+      baseManualTags: state.editDraftBaseManualTags,
+      baseNotes: state.editDraftBaseNotes,
+      draftTitle: state.editDraftTitle,
+      draftUrl: state.editDraftUrl,
+      draftParentId: state.editDraftParentId,
+      draftManualTags: state.editDraftManualTags,
+      draftTagInput: state.editDraftTagInput,
+      draftNotes: state.editDraftNotes,
+      tagsDirty: state.editTagsDirty,
+      notesDirty: state.editNotesDirty
+    },
+    {
+      title: latestBookmark.title,
+      url: latestBookmark.url,
+      parentId: latestBookmark.parentId,
+      syncBookmarkFields: true
+    }
+  )
+  if (!synced.changed) {
+    return
+  }
+  state.editDraftBaseTitle = synced.baseTitle
+  state.editDraftBaseUrl = synced.baseUrl
+  state.editDraftBaseParentId = synced.baseParentId
+  state.editDraftTitle = synced.draftTitle
+  state.editDraftUrl = synced.draftUrl
+  state.editDraftParentId = synced.draftParentId
+  state.editDraftDirty = isCurrentEditDraftDirty()
+  editFolderPickerCache = null
+  dispatchPopupFolderPickerChange('edit', getEditFolderPickerState(latestBookmark))
+  renderModals()
+}
+function hydrateOpenEditModalMetadata(loadedTagIndex: BookmarkTagIndex | null): void {
+  if (!loadedTagIndex || !state.editTargetBookmarkId || state.editSaving) {
+    return
+  }
+  const targetId = String(state.editTargetBookmarkId)
+  if (state.editDraftBookmarkId !== targetId) {
+    return
+  }
+  const wasMetadataLoaded = Boolean(state.editMetadataLoaded)
+  const loadedRecord = loadedTagIndex.records[targetId]
+  const synced = syncPopupEditBookmarkDraft(
+    {
+      baseTitle: state.editDraftBaseTitle,
+      baseUrl: state.editDraftBaseUrl,
+      baseParentId: state.editDraftBaseParentId,
+      baseManualTags: state.editDraftBaseManualTags,
+      baseNotes: state.editDraftBaseNotes,
+      draftTitle: state.editDraftTitle,
+      draftUrl: state.editDraftUrl,
+      draftParentId: state.editDraftParentId,
+      draftManualTags: state.editDraftManualTags,
+      draftTagInput: state.editDraftTagInput,
+      draftNotes: state.editDraftNotes,
+      tagsDirty: state.editTagsDirty,
+      notesDirty: state.editNotesDirty
+    },
+    {
+      manualTags: loadedRecord?.manualTags || [],
+      notes: loadedRecord?.notes || '',
+      syncMetadataFields: true
+    }
+  )
+  state.editMetadataLoaded = true
+  state.editDraftBaseManualTags = synced.baseManualTags
+  state.editDraftBaseNotes = synced.baseNotes
+  state.editDraftManualTags = synced.draftManualTags
+  state.editDraftTagInput = synced.draftTagInput
+  state.editDraftNotes = synced.draftNotes
+  let clearedRetryError = false
+  if (state.modalErrorAction?.action === 'retry-edit-metadata') {
+    clearModalError()
+    clearedRetryError = true
+  }
+  state.editDraftDirty = isCurrentEditDraftDirty()
+  if (!wasMetadataLoaded || synced.changed || clearedRetryError) {
+    renderModals()
+  }
 }
 function updateEditDraftField(field: 'title' | 'url', value: string) {
   if (!state.editTargetBookmarkId || state.editSaving) {
@@ -3749,6 +4749,134 @@ function updateEditDraftField(field: 'title' | 'url', value: string) {
   }
   state.editDraftDirty = isCurrentEditDraftDirty()
   clearEditDiscardGuard()
+  renderModals()
+}
+function updateEditTagInput(value: string) {
+  if (!state.editTargetBookmarkId || state.editSaving || !state.editMetadataLoaded) {
+    return
+  }
+  state.editDraftBookmarkId = String(state.editTargetBookmarkId)
+  state.editTagsDirty = true
+  const { committed, remaining } = splitTagInputByDelimiters(value)
+  if (committed.length) {
+    state.editDraftManualTags = normalizeBookmarkTags([...state.editDraftManualTags, ...committed])
+  }
+  state.editDraftTagInput = remaining
+  state.editDraftDirty = isCurrentEditDraftDirty()
+  clearEditDiscardGuard()
+  renderModals()
+}
+function commitEditTagInput() {
+  if (!state.editTargetBookmarkId || state.editSaving || !state.editMetadataLoaded) {
+    return
+  }
+  const pendingTags = normalizeBookmarkTags(state.editDraftTagInput)
+  state.editDraftBookmarkId = String(state.editTargetBookmarkId)
+  state.editTagsDirty = true
+  if (pendingTags.length) {
+    state.editDraftManualTags = normalizeBookmarkTags([...state.editDraftManualTags, ...pendingTags])
+  }
+  state.editDraftTagInput = ''
+  state.editDraftDirty = isCurrentEditDraftDirty()
+  clearEditDiscardGuard()
+  renderModals()
+}
+function addEditManualTag(rawTag: string) {
+  if (!state.editTargetBookmarkId || state.editSaving || !state.editMetadataLoaded) {
+    return
+  }
+  const addedTags = normalizeBookmarkTags(rawTag)
+  if (!addedTags.length) {
+    return
+  }
+  state.editDraftBookmarkId = String(state.editTargetBookmarkId)
+  state.editTagsDirty = true
+  state.editDraftManualTags = normalizeBookmarkTags([...state.editDraftManualTags, ...addedTags])
+  if (state.editDraftTagInput && normalizeText(addedTags[0]).includes(normalizeText(state.editDraftTagInput))) {
+    state.editDraftTagInput = ''
+  }
+  state.editDraftDirty = isCurrentEditDraftDirty()
+  clearEditDiscardGuard()
+  renderModals()
+}
+function removeEditManualTag(rawTag: string) {
+  if (!state.editTargetBookmarkId || state.editSaving || !state.editMetadataLoaded) {
+    return
+  }
+  const targetKey = String(rawTag || '').trim().toLowerCase()
+  if (!targetKey) {
+    return
+  }
+  state.editDraftBookmarkId = String(state.editTargetBookmarkId)
+  state.editTagsDirty = true
+  state.editDraftManualTags = state.editDraftManualTags.filter(
+    (tag) => tag.toLowerCase() !== targetKey
+  )
+  state.editDraftDirty = isCurrentEditDraftDirty()
+  clearEditDiscardGuard()
+  renderModals()
+}
+function updateEditNotes(value: string) {
+  if (!state.editTargetBookmarkId || state.editSaving || !state.editMetadataLoaded) {
+    return
+  }
+  state.editDraftBookmarkId = String(state.editTargetBookmarkId)
+  state.editNotesDirty = true
+  state.editDraftNotes = value
+  state.editDraftDirty = isCurrentEditDraftDirty()
+  clearEditDiscardGuard()
+  renderModals()
+}
+function updateBatchTagInput(value: string) {
+  if (!state.batchTagTargetBookmarkIds.length || state.batchTagSaving) {
+    return
+  }
+  const { committed, remaining } = splitTagInputByDelimiters(value)
+  if (committed.length) {
+    state.batchTagDraftTags = normalizeBookmarkTags([...state.batchTagDraftTags, ...committed])
+  }
+  state.batchTagInput = remaining
+  state.batchTagError = ''
+  renderModals()
+}
+function commitBatchTagInput() {
+  if (!state.batchTagTargetBookmarkIds.length || state.batchTagSaving) {
+    return
+  }
+  const pendingTags = normalizeBookmarkTags(state.batchTagInput)
+  if (pendingTags.length) {
+    state.batchTagDraftTags = normalizeBookmarkTags([...state.batchTagDraftTags, ...pendingTags])
+  }
+  state.batchTagInput = ''
+  state.batchTagError = ''
+  renderModals()
+}
+function toggleBatchTag(rawTag: string) {
+  if (!state.batchTagTargetBookmarkIds.length || state.batchTagSaving) {
+    return
+  }
+  const normalizedTag = normalizeBookmarkTags(rawTag)[0]
+  if (!normalizedTag) {
+    return
+  }
+  const targetKey = normalizedTag.toLowerCase()
+  const exists = state.batchTagDraftTags.some((tag) => tag.toLowerCase() === targetKey)
+  state.batchTagDraftTags = exists
+    ? state.batchTagDraftTags.filter((tag) => tag.toLowerCase() !== targetKey)
+    : normalizeBookmarkTags([...state.batchTagDraftTags, normalizedTag])
+  state.batchTagError = ''
+  renderModals()
+}
+function removeBatchTag(rawTag: string) {
+  if (!state.batchTagTargetBookmarkIds.length || state.batchTagSaving) {
+    return
+  }
+  const targetKey = String(rawTag || '').trim().toLowerCase()
+  if (!targetKey) {
+    return
+  }
+  state.batchTagDraftTags = state.batchTagDraftTags.filter((tag) => tag.toLowerCase() !== targetKey)
+  state.batchTagError = ''
   renderModals()
 }
 function clearEditDiscardGuard() {
@@ -3778,18 +4906,25 @@ function shouldBlockDirtyEditClose() {
   return true
 }
 function isCurrentEditDraftDirty() {
-  const bookmark = state.editTargetBookmarkId
-    ? state.bookmarkMap.get(state.editTargetBookmarkId)
-    : null
-  if (!bookmark) {
+  if (!state.editTargetBookmarkId || !state.bookmarkMap.has(state.editTargetBookmarkId)) {
     return false
   }
   return (
     getPopupEditBookmarkDraftState({
-      bookmark,
+      bookmark: {
+        title: state.editDraftBaseTitle,
+        url: state.editDraftBaseUrl,
+        parentId: state.editDraftBaseParentId,
+        manualTags: state.editDraftBaseManualTags,
+        notes: state.editDraftBaseNotes
+      },
       draftTitle: state.editDraftTitle,
       draftUrl: state.editDraftUrl,
-      draftParentId: state.editDraftParentId
+      draftParentId: state.editDraftParentId,
+      draftManualTags: state.editDraftManualTags,
+      draftTagInput: state.editDraftTagInput,
+      draftNotes: state.editDraftNotes,
+      metadataLoaded: state.editMetadataLoaded
     }).dirty
   )
 }
@@ -4224,7 +5359,76 @@ function handleSmartClassifierAction(detail: PopupSmartClassifierActionDetail) {
     saveSmartRecommendation()
   }
 }
+async function toggleCurrentPageReadLater() {
+  if (popupReadLaterPending) return
+  const currentUrl = String(state.currentTab?.url || '').trim()
+  if (!normalizeReadLaterUrl(currentUrl)) {
+    showActivity({ type: 'error', message: '当前页面不支持稍后阅读。' })
+    return
+  }
+  const session = popupSessionId
+  popupReadLaterPending = true
+  renderSmartClassifier()
+  try {
+    const existing = findActiveReadLaterMatch(currentUrl, popupReadLaterItems)
+    if (existing) {
+      const removed = await mutateReadLaterState((currentState) => ({
+        nextState: removeReadLaterItem(currentState, existing.id),
+        shouldPersist: true
+      }))
+      if (session !== popupSessionId || !popupControllerStarted) return
+      if (!removed.ok) {
+        console.warn('移出稍后阅读失败。', removed.error)
+        showActivity({ type: 'error', message: '移出稍后阅读失败', detail: removed.error })
+        return
+      }
+      popupReadLaterItems = removed.state.items
+      showActivity({ id: 'popup-read-later', type: 'success', message: '已移出稍后阅读' })
+      return
+    }
+    const cleanUrl = resolveCleanHttpUrl(currentUrl)
+    const added = await enqueueReadLaterItem({
+      url: cleanUrl,
+      title: getCurrentPageTitle(),
+      ...(state.currentPageBookmarkId ? { bookmarkId: state.currentPageBookmarkId } : {})
+    })
+    if (session !== popupSessionId || !popupControllerStarted) return
+    if (!added.ok) {
+      console.warn('加入稍后阅读失败。', added.error)
+      showActivity({ type: 'error', message: '加入稍后阅读失败', detail: added.error })
+      return
+    }
+    popupReadLaterItems = added.state.items
+    showActivity({ id: 'popup-read-later', type: 'success', message: '已加入稍后阅读' })
+  } catch (error) {
+    if (session !== popupSessionId || !popupControllerStarted) return
+    const detail = error instanceof Error && error.message.trim() ? error.message.trim() : '稍后阅读状态更新失败'
+    console.warn('更新稍后阅读状态失败。', error)
+    showActivity({ type: 'error', message: '稍后阅读操作失败', detail })
+  } finally {
+    if (session === popupSessionId) {
+      popupReadLaterPending = false
+      if (popupControllerStarted) renderSmartClassifier()
+    }
+  }
+}
 function handleCurrentPageQuickAction(action, returnFocusElement: HTMLElement | null = null) {
+  if (action === 'filter-site') {
+    const currentUrl = String(state.currentTab?.url || '').trim()
+    const { domain, count } = countSameDomainBookmarks(currentUrl, state.allBookmarks)
+    if (!domain || count === 0) return
+    const { nextQuery } = toggleSiteDomainFilterQuery(state.searchQuery, domain)
+    setPopupInboxOpen(false)
+    setPopupOpenTabsOpen(false)
+    closePopupQuicklinkBar({ restoreFocus: false })
+    closePopupQuickTag()
+    setSearchQuery(nextQuery, { immediate: true })
+    return
+  }
+  if (action === 'toggle-read-later') {
+    void toggleCurrentPageReadLater()
+    return
+  }
   const bookmarkId = state.currentPageBookmarkId
   if (action === 'save') {
     openSmartFolderDialog(returnFocusElement)
@@ -4296,12 +5500,56 @@ function handleContentAction(detail: PopupContentActionDetail) {
     clearBookmarkSelection()
     return
   }
+  if (detail.action === 'filter-tag') {
+    const tag = String(detail.value || '').trim()
+    if (!tag) return
+    const { nextQuery } = toggleTagSearchFilterQuery(state.searchQuery, tag)
+    setPopupInboxOpen(false)
+    setPopupOpenTabsOpen(false)
+    closePopupQuicklinkBar({ restoreFocus: false })
+    closePopupQuickTag()
+    setSearchQuery(nextQuery, { immediate: true })
+    return
+  }
+  if (detail.action === 'tag-index-updated' && detail.tagIndex) {
+    applyUpdatedBookmarkTagIndexLocally(detail.tagIndex)
+    render()
+    return
+  }
   if (detail.action === 'batch-move-selected') {
     openBatchMoveDialog(detail.returnFocusElement || null)
     return
   }
+  if (detail.action === 'batch-tag-selected') {
+    openBatchTagDialog(detail.returnFocusElement || null)
+    return
+  }
+  if (detail.action === 'batch-open-group-selected') {
+    void openSelectedBookmarksInTabGroup({ allowOverLimit: false })
+    return
+  }
+  if (detail.action === 'batch-read-later-selected') {
+    void addSelectedBookmarksToReadLater()
+    return
+  }
+  if (detail.action === 'batch-copy-markdown-selected') {
+    void copySelectedBookmarksMarkdown()
+    return
+  }
   if (detail.action === 'batch-delete-selected') {
     void deleteSelectedBookmarks()
+    return
+  }
+  if (detail.action === 'folder-open-tab-group') {
+    void openFolderBookmarksInTabGroup(detail.folderId || '')
+    return
+  }
+  if (detail.action === 'folder-copy-markdown') {
+    void copyFolderBookmarksMarkdown(detail.folderId || '')
+    return
+  }
+  if (detail.action === 'folder-save-window-tabs') {
+    void saveWindowTabsToBookmarkFolder(detail.folderId || '')
     return
   }
   if (detail.action === 'folder-create') {
@@ -4391,6 +5639,49 @@ function handleContentAction(detail: PopupContentActionDetail) {
     toggleFolder(detail.folderId)
     return
   }
+  if (detail.action === 'expand-folder-for-drop') {
+    const folderId = String(detail.folderId || '').trim()
+    if (folderId && !state.expandedFolders.has(folderId)) {
+      state.expandedFolders.add(folderId)
+      renderMainContent({ preserveScroll: true })
+    }
+    return
+  }
+  if (detail.action === 'move-bookmarks-to-folder') {
+    const bookmarkIds = Array.isArray(detail.bookmarkIds) ? detail.bookmarkIds : []
+    const targetFolderId = String(detail.folderId || '').trim()
+    if (bookmarkIds.length > 0 && targetFolderId) {
+      void moveBookmarksToFolder(bookmarkIds, targetFolderId, {
+        closeDialog: false,
+        exitSelection: state.selectionMode
+      })
+    }
+    return
+  }
+  if (detail.action === 'update-sidepanel-folder-prefs') {
+    let changed = false
+    if (typeof detail.collapsed === 'boolean' && detail.collapsed !== state.sidepanelFolderCollapsed) {
+      state.sidepanelFolderCollapsed = detail.collapsed
+      changed = true
+    }
+    if (detail.height !== undefined) {
+      const nextHeight = detail.height === null
+        ? null
+        : clampSidepanelFolderHeight(detail.height, typeof window !== 'undefined' ? window.innerHeight : undefined)
+      if (nextHeight !== state.sidepanelFolderHeight) {
+        state.sidepanelFolderHeight = nextHeight
+        changed = true
+      }
+    }
+    if (changed) {
+      popupPreferencesVersion += 1
+      renderMainContent({ preserveScroll: true })
+      void savePopupPreferences().catch((error) => {
+        console.error('[Curator] 保存侧边栏文件夹布局偏好失败', error)
+      })
+    }
+    return
+  }
   if (detail.action === 'menu-action') {
     const bookmarkId = detail.bookmarkId || ''
     const action = detail.menuAction || ''
@@ -4410,6 +5701,14 @@ function handleContentAction(detail: PopupContentActionDetail) {
       void copyBookmarkUrl(bookmarkId)
       return
     }
+    if (action === 'copy-markdown') {
+      void copyBookmarkMarkdown(bookmarkId)
+      return
+    }
+    if (action === 'read-later') {
+      void addBookmarkToReadLater(bookmarkId)
+      return
+    }
     if (action === 'open-current-tab') {
       void openBookmarkInCurrentTab(bookmarkId)
       return
@@ -4421,6 +5720,10 @@ function handleContentAction(detail: PopupContentActionDetail) {
   }
   if (detail.action === 'open-bookmark') {
     void openBookmark(detail.bookmarkId || '')
+    return
+  }
+  if (detail.action === 'switch-open-tab') {
+    void switchToOpenTab(Number(detail.tabId), Number(detail.windowId), detail.bookmarkId || '')
     return
   }
   if (detail.action === 'locate-bookmark-folder') {
@@ -4505,8 +5808,17 @@ function handleFolderPickerAction(detail: PopupFolderPickerActionDetail) {
 function handleModalAction(detail: PopupModalActionDetail) {
   const action = String(detail.action || '')
   const value = String(detail.value || '')
-  if (action.endsWith('-change') || action.startsWith('save-')) state.modalError = ''
+  if (
+    (action.endsWith('-change') || action.startsWith('save-')) &&
+    !(action.endsWith('-change') && state.modalErrorAction?.action === 'retry-edit-metadata')
+  ) {
+    clearModalError()
+  }
 
+  if (action === 'modal-error-action') {
+    handleModalErrorAction()
+    return
+  }
   if (action === 'close') {
     closeDialogs()
     return
@@ -4528,7 +5840,7 @@ function handleModalAction(detail: PopupModalActionDetail) {
     state.moveSearchQuery = ''
     state.moveCreateParentId = resolveDefaultMoveCreateParentId()
     state.moveCreateError = ''
-    state.modalError = ''
+    clearModalError()
     renderModals()
     return
   }
@@ -4609,6 +5921,26 @@ function handleModalAction(detail: PopupModalActionDetail) {
     updateEditDraftField('url', value)
     return
   }
+  if (action === 'edit-tag-input-change') {
+    updateEditTagInput(value)
+    return
+  }
+  if (action === 'edit-tag-commit') {
+    commitEditTagInput()
+    return
+  }
+  if (action === 'edit-tag-add') {
+    addEditManualTag(value)
+    return
+  }
+  if (action === 'edit-tag-remove') {
+    removeEditManualTag(value)
+    return
+  }
+  if (action === 'edit-notes-change') {
+    updateEditNotes(value)
+    return
+  }
   if (action === 'edit-folder-picker-change') {
     setEditFolderPickerOpen(value === 'true')
     return
@@ -4619,6 +5951,50 @@ function handleModalAction(detail: PopupModalActionDetail) {
   }
   if (action === 'save-edit') {
     void saveEditedBookmark()
+    return
+  }
+  if (action === 'batch-tag-input-change') {
+    updateBatchTagInput(value)
+    return
+  }
+  if (action === 'batch-tag-commit') {
+    commitBatchTagInput()
+    return
+  }
+  if (action === 'batch-tag-toggle') {
+    toggleBatchTag(value)
+    return
+  }
+  if (action === 'batch-tag-remove') {
+    removeBatchTag(value)
+    return
+  }
+  if (action === 'save-batch-tag') {
+    void applyBatchTagsToSelectedBookmarks()
+    return
+  }
+}
+
+function handleModalErrorAction(): void {
+  const modalAction = state.modalErrorAction
+  if (!modalAction || modalAction.disabled) {
+    return
+  }
+  if (modalAction.action === 'retry-edit-metadata') {
+    loadEditModalMetadata()
+    return
+  }
+  if (modalAction.action === 'undo-edit-bookmark' && modalAction.activityId) {
+    void undoEditBookmark(
+      {
+        id: modalAction.activityId,
+        type: 'error',
+        message: state.modalError || '撤销修改',
+        action: 'undo-edit-bookmark',
+        actionLabel: modalAction.label
+      },
+      { fromModal: true }
+    )
   }
 }
 
@@ -4721,15 +6097,136 @@ function selectEditDraftFolder(folderId) {
   clearEditDiscardGuard()
   renderModals()
 }
+const OPEN_FLOATING_OVERLAY_SELECTOR = [
+  '#search-help-popover[data-open]:not([data-ending-style])',
+  '.curator-overlay-panel--popover[data-open]:not([data-ending-style])',
+  '.curator-overlay-panel--menu[data-open]:not([data-ending-style])',
+  '[role="menu"][data-open]:not([data-ending-style])',
+  '[role="listbox"][data-open]:not([data-ending-style])',
+  '[role="dialog"][data-open]:not([data-ending-style])',
+  '[role="alertdialog"][data-open]:not([data-ending-style])',
+  '#popup-folder-context-menu',
+  '#popup-bookmark-context-menu',
+  '#options-mobile-navigation[aria-hidden="false"]'
+].join(', ')
+
+function isPassiveHoverPeekOverlay(overlay: Element | null, activeElement: Element | null): boolean {
+  if (!overlay) return false
+  const peekEl =
+    overlay.id === 'bookmark-peek-popover'
+      ? overlay
+      : typeof overlay.querySelector === 'function'
+        ? overlay.querySelector('#bookmark-peek-popover')
+        : null
+  if (!peekEl || typeof peekEl.getAttribute !== 'function') return false
+  if (peekEl.getAttribute('data-peek-trigger') !== 'hover') return false
+  if (activeElement && typeof peekEl.contains === 'function' && peekEl.contains(activeElement)) {
+    return false
+  }
+  return true
+}
+
+function hasOpenFloatingOverlay(): boolean {
+  if (isPopupQuickTagOpen()) {
+    return true
+  }
+  if (typeof document === 'undefined') {
+    return false
+  }
+  const activeElement = document.activeElement ?? null
+  if (typeof document.querySelectorAll === 'function') {
+    for (const overlay of document.querySelectorAll(OPEN_FLOATING_OVERLAY_SELECTOR)) {
+      if (!isPassiveHoverPeekOverlay(overlay, activeElement)) {
+        return true
+      }
+    }
+    return false
+  }
+  if (typeof document.querySelector !== 'function') {
+    return false
+  }
+  const first = document.querySelector(OPEN_FLOATING_OVERLAY_SELECTOR)
+  return Boolean(first && !isPassiveHoverPeekOverlay(first, activeElement))
+}
+
+function getOptionsDocumentKeyboardTargetInfo(
+  target: EventTarget | null,
+  targetInfo: PopupKeyboardTargetInfo
+): OptionsDocumentKeyboardTargetInfo {
+  if (
+    target === null ||
+    (typeof window !== 'undefined' && target === window) ||
+    (typeof document !== 'undefined' && (
+      target === document ||
+      target === document.body ||
+      target === document.documentElement
+    ))
+  ) {
+    return {
+      insidePopupRoot: false,
+      isDocumentSurface: true,
+      insideActiveBookmarksMain: false,
+      activeBookmarksNavLink: false,
+      editable: false,
+      interactive: false
+    }
+  }
+
+  if (typeof Element === 'undefined' || !(target instanceof Element)) {
+    return {
+      insidePopupRoot: false,
+      isDocumentSurface: false,
+      insideActiveBookmarksMain: false,
+      activeBookmarksNavLink: false,
+      editable: targetInfo.editable,
+      interactive: targetInfo.interactive
+    }
+  }
+
+  const insidePopupRoot = Boolean(target.closest('#popup-root'))
+  const optionsMain = target.closest('#options-main')
+  const insideActiveBookmarksMain = Boolean(
+    optionsMain && optionsMain.getAttribute('data-section-key') === 'bookmarks'
+  )
+  const activeBookmarksNavLink = Boolean(
+    target.closest('aside[aria-label="设置导航"] a[data-options-section="bookmarks"][aria-current="page"]')
+  )
+
+  return {
+    insidePopupRoot,
+    isDocumentSurface: false,
+    insideActiveBookmarksMain,
+    activeBookmarksNavLink,
+    editable: targetInfo.editable,
+    interactive: targetInfo.interactive
+  }
+}
+
+function focusEmbeddedBookmarkShell(previousTarget: EventTarget | null): void {
+  const shell = typeof document !== 'undefined' && typeof document.getElementById === 'function'
+    ? document.getElementById('popup-app-shell')
+    : null
+  if (
+    typeof HTMLElement !== 'undefined' &&
+    shell instanceof HTMLElement &&
+    shell.hasAttribute('tabindex')
+  ) {
+    shell.focus({ preventScroll: true })
+    return
+  }
+  blurKeyboardEventTarget(previousTarget)
+}
+
 function handleDocumentKeydown(event) {
+  const targetInfo = getPopupKeyboardTargetInfo(event.target)
+  let optionsScope: OptionsDocumentKeydownScope = 'allow'
   if (isOptionsSurface()) {
-    const target = event.target
-    if (
-      target instanceof Element &&
-      target !== document.body &&
-      target !== document.documentElement &&
-      !target.closest('#popup-root')
-    ) {
+    optionsScope = resolveOptionsDocumentKeydownScope(
+      event.key,
+      getOptionsDocumentKeyboardTargetInfo(event.target, targetInfo),
+      event
+    )
+    if (optionsScope === 'ignore') {
       return
     }
     if (document.getElementById('options-mobile-navigation')?.getAttribute('aria-hidden') === 'false') {
@@ -4743,12 +6240,41 @@ function handleDocumentKeydown(event) {
   if (event.defaultPrevented) {
     return
   }
-  if (isPopupSyncOpen()) return
+  if (isPopupSyncOpen() || isPopupInboxOpen()) return
+  if (
+    isPopupBookmarkQrOpen() ||
+    document.getElementById('bookmark-qr-dialog') ||
+    document.getElementById('bookmark-reminder-dialog') ||
+    document.getElementById('bookmark-snapshot-dialog') ||
+    document.getElementById('popup-tab-group-confirm-dialog')
+  ) {
+    return
+  }
   if (isPopupKeyboardHelpOpen()) {
     if (event.key === 'Escape') { event.preventDefault(); setPopupKeyboardHelpOpen(false) }
     return
   }
   if (event.target instanceof HTMLElement && event.target.closest('#popup-keyboard-help-dialog')) return
+  if (!hasOpenModal() && hasOpenFloatingOverlay()) {
+    return
+  }
+  if (optionsScope === 'activate-bookmarks-from-nav') {
+    if (hasOpenModal() || isSmartOverlayActive()) {
+      return
+    }
+    if (!getKeyboardNavigationBookmarks().length) {
+      return
+    }
+    if (state.keyboardPane !== 'bookmarks') {
+      state.keyboardPane = 'bookmarks'
+      state.activeFolderKeyboardIndex = -1
+    }
+    if (handlePopupNavigationKey(event.key, event)) {
+      event.preventDefault()
+      focusEmbeddedBookmarkShell(event.target)
+    }
+    return
+  }
   if (!hasOpenModal() && !isSmartOverlayActive() && (
     ((event.ctrlKey || event.metaKey) && event.key === '/') ||
     (event.key === '?' && !event.ctrlKey && !event.metaKey && !isEditableTarget(event.target))
@@ -4765,6 +6291,68 @@ function handleDocumentKeydown(event) {
   }
   if (hasOpenModal()) {
     return
+  }
+  if (getPopupQuicklinkView()) {
+    return
+  }
+  if (
+    !event.repeat &&
+    !isSmartOverlayActive() &&
+    !isPopupSyncOpen() &&
+    !isPopupKeyboardHelpOpen() &&
+    event.altKey &&
+    !event.ctrlKey &&
+    !event.metaKey &&
+    !event.shiftKey &&
+    event.code === 'KeyO'
+  ) {
+    const searchInput = typeof document !== 'undefined' ? document.getElementById('search-input') : null
+    const rect = searchInput?.getBoundingClientRect()
+    if (searchInput && searchInput.isConnected && !searchInput.closest('[hidden]') && rect && rect.width > 0 && rect.height > 0) {
+      event.preventDefault()
+      const nextOpen = !isPopupOpenTabsOpen()
+      if (nextOpen) {
+        setPopupInboxOpen(false)
+        closePopupQuickTag()
+      }
+      setPopupOpenTabsOpen(nextOpen)
+      if (!nextOpen) {
+        window.requestAnimationFrame(() => {
+          document.getElementById('search-input')?.focus({ preventScroll: true })
+        })
+      }
+      return
+    }
+  }
+  if (isPopupOpenTabsOpen()) {
+    const isCommandSearch = (event.ctrlKey || event.metaKey) && String(event.key || '').toLowerCase() === 'k'
+    if (isCommandSearch && handleSearchFocusShortcut(event)) {
+      setPopupOpenTabsOpen(false)
+    }
+    return
+  }
+  if (
+    !isOptionsSurface() &&
+    !isSmartOverlayActive() &&
+    event.altKey &&
+    !event.ctrlKey &&
+    !event.metaKey &&
+    !event.shiftKey &&
+    (event.code === 'KeyL' || event.code === 'KeyS')
+  ) {
+    const currentUrl = String(state.currentTab?.url || '').trim()
+    if (getPopupCurrentPagePolicy(currentUrl).isWebPage) {
+      if (event.code === 'KeyL' && normalizeReadLaterUrl(currentUrl)) {
+        event.preventDefault()
+        handleCurrentPageQuickAction('toggle-read-later')
+        return
+      }
+      if (event.code === 'KeyS' && countSameDomainBookmarks(currentUrl, state.allBookmarks).count > 0) {
+        event.preventDefault()
+        handleCurrentPageQuickAction('filter-site')
+        return
+      }
+    }
   }
   if (handleFolderFilterFocusShortcut(event)) {
     return
@@ -4787,6 +6375,61 @@ function handleDocumentKeydown(event) {
     return
   }
   if (
+    !event.repeat &&
+    !event.ctrlKey &&
+    !event.metaKey &&
+    !event.altKey &&
+    !event.shiftKey &&
+    !event.isComposing &&
+    (event.code === 'KeyT' || String(event.key || '').toLowerCase() === 't') &&
+    !isEditableTarget(event.target) &&
+    !isSmartOverlayActive() &&
+    !state.selectionMode &&
+    !state.bookmarkReorderMode &&
+    !isPopupInboxOpen() &&
+    !isPopupSyncOpen() &&
+    !isPopupKeyboardHelpOpen() &&
+    !isPopupQuickTagOpen() &&
+    !state.searchPending &&
+    !state.naturalSearchPending &&
+    state.keyboardPane === 'bookmarks'
+  ) {
+    const focusedBookmarkId =
+      event.target instanceof HTMLElement
+        ? (event.target.closest('[data-bookmark-id]') as HTMLElement | null)?.dataset.bookmarkId || ''
+        : ''
+    if (targetInfo.interactive && !focusedBookmarkId) {
+      return
+    }
+    const bookmark =
+      (focusedBookmarkId ? state.bookmarkMap.get(focusedBookmarkId) : null) ||
+      getKeyboardNavigationBookmarks()[queuedActiveResultIndex ?? state.activeResultIndex]
+    if (bookmark && typeof document !== 'undefined') {
+      const selector = `.t-skel-content [data-bookmark-id="${CSS.escape(String(bookmark.id))}"]`
+      const anchor = document.querySelector<HTMLElement>(selector)
+      const rect = anchor?.getBoundingClientRect()
+      if (anchor && anchor.isConnected && !anchor.closest('[hidden]') && rect && rect.width > 0 && rect.height > 0) {
+        event.preventDefault()
+        const returnFocusElement =
+          (focusedBookmarkId && event.target instanceof HTMLElement ? event.target : null) ||
+          anchor.querySelector<HTMLElement>('.popup-list-button') ||
+          anchor
+        openPopupQuickTag(
+          {
+            bookmarkId: String(bookmark.id),
+            title: bookmark.title || '未命名书签',
+            url: bookmark.url || '',
+            path: bookmark.path || '',
+            anchorElement: anchor,
+            returnFocusElement
+          },
+          state.searchTagIndex
+        )
+        return
+      }
+    }
+  }
+  if (
     state.selectionMode &&
     (event.ctrlKey || event.metaKey) &&
     String(event.key || '').toLowerCase() === 'a' &&
@@ -4796,8 +6439,22 @@ function handleDocumentKeydown(event) {
     selectAllVisibleBookmarks()
     return
   }
+  if (
+    state.selectionMode &&
+    !state.bookmarkReorderMode &&
+    !event.repeat &&
+    !event.ctrlKey &&
+    !event.metaKey &&
+    !event.altKey &&
+    !event.shiftKey &&
+    String(event.key || '').toLowerCase() === 'g' &&
+    !targetInfo.editable
+  ) {
+    event.preventDefault()
+    void openSelectedBookmarksInTabGroup({ allowOverLimit: false })
+    return
+  }
 
-  const targetInfo = getPopupKeyboardTargetInfo(event.target)
   if (
     state.selectionMode &&
     event.key === ' ' &&
@@ -4849,6 +6506,18 @@ function handleEscapeAction() {
     closeDialogs()
     return true
   }
+  if (isPopupOpenTabsOpen()) {
+    setPopupOpenTabsOpen(false)
+    return true
+  }
+  if (isPopupQuickTagOpen()) {
+    closePopupQuickTag()
+    return true
+  }
+  if (getPopupQuicklinkView()) {
+    closePopupQuicklinkBar({ restoreFocus: true })
+    return true
+  }
   if (state.bookmarkReorderMode) {
     exitBookmarkReorderMode()
     return true
@@ -4886,6 +6555,15 @@ function handleSearchFocusShortcut(event) {
   const key = String(event.key || '')
   const isCommandSearch = (event.ctrlKey || event.metaKey) && key.toLowerCase() === 'k'
   const isSlashSearch = key === '/' && !event.ctrlKey && !event.metaKey && !event.altKey
+  if (
+    isCommandSearch &&
+    isOptionsSurface() &&
+    typeof document !== 'undefined' &&
+    typeof document.getElementById === 'function' &&
+    document.getElementById('options-settings-search')
+  ) {
+    return false
+  }
   if ((!isCommandSearch && !isSlashSearch) || (!isCommandSearch && isEditableTarget(event.target))) {
     return false
   }
@@ -5044,6 +6722,56 @@ function handlePopupNavigationKey(key: string, modifiers: { altKey?: boolean; ct
 
   return false
 }
+
+async function undoInboxMoveFromActivity(activity: PopupActivity): Promise<void> {
+  if (isPopupActionPending('undo-inbox-move', activity.id)) {
+    return
+  }
+  const session = popupSessionId
+  setPopupActionPending('undo-inbox-move', activity.id, true)
+  popupActivities.publish({
+    ...activity,
+    type: 'pending',
+    message: '正在撤销移动…',
+    action: '',
+    actionLabel: ''
+  })
+  try {
+    await sendInboxUndoLastMove()
+    if (session !== popupSessionId) {
+      return
+    }
+    await refreshData({ preserveSearch: true })
+    if (session !== popupSessionId) {
+      return
+    }
+    popupActivities.publish({
+      id: activity.id,
+      source: 'operation',
+      type: 'success',
+      message: '已撤销移动'
+    })
+  } catch (error) {
+    if (session !== popupSessionId) {
+      return
+    }
+    const detail = error instanceof Error && error.message.trim()
+      ? error.message.trim()
+      : '撤销移动失败，请重试。'
+    popupActivities.publish({
+      id: activity.id,
+      source: 'operation',
+      type: 'error',
+      message: '撤销失败',
+      detail
+    })
+  } finally {
+    if (session === popupSessionId) {
+      setPopupActionPending('undo-inbox-move', activity.id, false)
+    }
+  }
+}
+
 function handleActivityAction(detail: PopupActivityActionDetail) {
   const activityId = String(detail?.activityId || '')
   const action = String(detail?.action || '')
@@ -5065,6 +6793,10 @@ function handleActivityAction(detail: PopupActivityActionDetail) {
     void undoBatchMove(activity)
     return
   }
+  if (action === 'undo-batch-tag') {
+    void undoBatchTag(activity)
+    return
+  }
   if (action === 'undo-edit-bookmark') {
     void undoEditBookmark(activity)
     return
@@ -5079,6 +6811,17 @@ function handleActivityAction(detail: PopupActivityActionDetail) {
   }
   if (action === 'undo-sort-folder') {
     void undoFolderSort(activity)
+    return
+  }
+  if (action === 'undo-inbox-move') {
+    void undoInboxMoveFromActivity(activity)
+    return
+  }
+  if (action === 'confirm-batch-open-group') {
+    const bookmarkIds = pendingBatchOpenGroupBookmarkIds.slice()
+    pendingBatchOpenGroupBookmarkIds = []
+    popupActivities.remove(activity.id)
+    void openSelectedBookmarksInTabGroup({ allowOverLimit: true, bookmarkIds })
     return
   }
   if (action === 'open-bookmark-history') {
@@ -5145,26 +6888,86 @@ function toggleEditFolder(folderId) {
   }
 }
 function openMoveDialog(bookmarkId, returnFocusElement = null) {
-  state.modalError = ''
+  closePopupQuicklinkBar({ restoreFocus: false })
   if (hasBlockingPopupActionPending()) {
     return
   }
   if (shouldBlockDirtyEditClose()) {
     return
   }
+  clearModalError()
   rememberDialogReturnFocus(returnFocusElement)
+  editMetadataRequestId += 1
   state.editTargetBookmarkId = null
   resetFolderDialogState()
+  resetBatchTagDialogState()
   state.moveTargetMode = 'bookmark'
   state.moveTargetFolderId = null
   state.moveTargetBookmarkIds = []
   state.moveTargetBookmarkId = bookmarkId
   state.moveSearchQuery = ''
   resetMoveCreateState()
+  ensurePopupMoveRecommendationContext()
   render()
 }
+function loadEditModalMetadata(): void {
+  if (!state.editTargetBookmarkId || state.editSaving || state.editMetadataLoaded) {
+    return
+  }
+  if (state.searchTagIndex) {
+    if (state.modalErrorAction?.action === 'retry-edit-metadata') {
+      clearModalError()
+    }
+    hydrateOpenEditModalMetadata(state.searchTagIndex)
+    return
+  }
+  const requestId = ++editMetadataRequestId
+  const session = popupSessionId
+  const targetBookmarkId = String(state.editTargetBookmarkId)
+  if (state.modalErrorAction?.action === 'retry-edit-metadata') {
+    setModalError(state.modalError, {
+      ...state.modalErrorAction,
+      disabled: true,
+      label: '重试中…'
+    })
+    renderModals()
+  }
+  void loadBookmarkTagIndex()
+    .then((loadedTagIndex) => {
+      if (
+        session !== popupSessionId ||
+        requestId !== editMetadataRequestId ||
+        String(state.editTargetBookmarkId || '') !== targetBookmarkId
+      ) {
+        return
+      }
+      applyUpdatedBookmarkTagIndexLocally(loadedTagIndex)
+      renderMainContent({ preserveScroll: true })
+      if (state.modalErrorAction?.action === 'retry-edit-metadata') {
+        clearModalError()
+      }
+      hydrateOpenEditModalMetadata(loadedTagIndex)
+    })
+    .catch((error) => {
+      if (
+        session !== popupSessionId ||
+        requestId !== editMetadataRequestId ||
+        String(state.editTargetBookmarkId || '') !== targetBookmarkId ||
+        state.editMetadataLoaded
+      ) {
+        return
+      }
+      const detail = error instanceof Error && error.message ? `：${error.message}` : ''
+      setModalError(`标签和备注加载失败${detail}`, {
+        action: 'retry-edit-metadata',
+        activityId: '',
+        label: '重试加载'
+      })
+      renderModals()
+    })
+}
 function openEditDialog(bookmarkId, returnFocusElement = null) {
-  state.modalError = ''
+  closePopupQuicklinkBar({ restoreFocus: false })
   if (hasBlockingPopupActionPending()) {
     return
   }
@@ -5175,22 +6978,28 @@ function openEditDialog(bookmarkId, returnFocusElement = null) {
   if (!bookmark) {
     return
   }
+  clearModalError()
   rememberDialogReturnFocus(returnFocusElement)
   state.moveTargetBookmarkId = null
   state.moveTargetMode = 'bookmark'
   state.moveTargetFolderId = null
   state.moveTargetBookmarkIds = []
   resetFolderDialogState()
+  resetBatchTagDialogState()
+  editMetadataRequestId += 1
   state.editTargetBookmarkId = bookmarkId
   resetEditDraft(bookmark)
   // Prepare only the bounded visible window during the dialog's entrance,
   // so the first disclosure click does not have to mount the folder controls.
   dispatchPopupFolderPickerChange('edit', getEditFolderPickerState(bookmark))
   render()
+  if (!state.searchTagIndex) {
+    loadEditModalMetadata()
+  }
 }
 function closeDialogs(options: { force?: boolean } | Event = {}) {
   const force = (options as { force?: boolean })?.force === true
-  if (!force && (state.editSaving || state.folderDialogSaving || state.moveCreateSaving || hasBlockingPopupActionPending())) {
+  if (!force && (state.editSaving || state.folderDialogSaving || state.moveCreateSaving || state.batchTagSaving || hasBlockingPopupActionPending())) {
     return
   }
   if (!force && shouldBlockDirtyEditClose()) {
@@ -5201,9 +7010,11 @@ function closeDialogs(options: { force?: boolean } | Event = {}) {
   state.moveTargetFolderId = null
   state.moveTargetBookmarkIds = []
   state.moveSearchQuery = ''
-  state.modalError = ''
+  editMetadataRequestId += 1
+  clearModalError()
   resetMoveCreateState()
   resetFolderDialogState()
+  resetBatchTagDialogState()
   clearSmartFolderDraft()
   state.aiProviderPromptOpen = false
   state.editTargetBookmarkId = null
@@ -5224,6 +7035,7 @@ function resetBookmarkReorderModeState() {
 }
 
 function enterBookmarkReorderMode() {
+  closePopupQuicklinkBar({ restoreFocus: false })
   if (state.debouncedQuery || state.searchQuery.trim()) {
     showViewNotice('清空搜索后再调整书签顺序')
     return
@@ -5523,6 +7335,7 @@ function openSmartFolderDialog(returnFocusElement: HTMLElement | null = null) {
   }
   rememberDialogReturnFocus(returnFocusElement)
   state.moveTargetBookmarkId = null
+  editMetadataRequestId += 1
   state.editTargetBookmarkId = null
   state.smartFolderPickerOpen = true
   state.smartFolderSearchQuery = ''
@@ -5563,12 +7376,13 @@ function openAiProviderPromptDialog(returnFocusElement: HTMLElement | null = nul
   rememberDialogReturnFocus(returnFocusElement)
   state.moveTargetBookmarkId = null
   clearSmartFolderDraft()
+  editMetadataRequestId += 1
   state.editTargetBookmarkId = null
   state.aiProviderPromptOpen = true
   render()
 }
 function rememberDialogReturnFocus(preferredElement: HTMLElement | null = null) {
-  state.modalError = ''
+  clearModalError()
   popupDialogReturnFocusElement = preferredElement instanceof HTMLElement
     ? preferredElement
     : null
@@ -6013,6 +7827,7 @@ async function moveBookmarkToFolder(folderId) {
   renderModals()
   try {
     await moveBookmark(bookmark.id, folderId)
+    await recordPopupRecentTargetFolder(folderId)
     if (session !== popupSessionId) return
     closeDialogs({ force: true })
     await refreshData({ preserveSearch: true })
@@ -6035,6 +7850,10 @@ async function moveBookmarkToFolder(folderId) {
     }
   } catch (error) {
     if (session !== popupSessionId) return
+    await refreshData({ preserveSearch: true }).catch((refreshError) => {
+      console.warn('[popup-controller] refresh after bookmark move failure failed', refreshError)
+    })
+    if (session !== popupSessionId) return
     showActivity({
       type: 'error',
       message: error instanceof Error ? `移动失败：${error.message}` : '移动失败，请稍后重试。'
@@ -6050,64 +7869,146 @@ async function saveEditedBookmark() {
   const bookmark = state.editTargetBookmarkId
     ? state.bookmarkMap.get(state.editTargetBookmarkId)
     : null
-  if (!bookmark || state.editSaving || isPopupActionPending('edit', bookmark?.id || '')) {
+  if (
+    !bookmark ||
+    state.editSaving ||
+    hasBlockingPopupActionPending() ||
+    isPopupActionPending('edit', bookmark?.id || '')
+  ) {
     return
   }
-  const nextTitle = String(state.editDraftTitle).trim() || '未命名书签'
-  const nextUrl = String(state.editDraftUrl).trim()
+  const metadataLoaded = Boolean(state.editMetadataLoaded)
+  const previousManualTags = [...state.editDraftBaseManualTags]
+  const previousNotes = state.editDraftBaseNotes
   const savePlan = getPopupEditBookmarkSavePlan({
-    bookmark,
-    draftTitle: nextTitle,
-    draftUrl: nextUrl,
-    draftParentId: state.editDraftParentId
+    bookmark: {
+      title: state.editDraftBaseTitle,
+      url: state.editDraftBaseUrl,
+      parentId: state.editDraftBaseParentId,
+      manualTags: previousManualTags,
+      notes: previousNotes
+    },
+    draftTitle: state.editDraftTitle,
+    draftUrl: state.editDraftUrl,
+    draftParentId: state.editDraftParentId,
+    draftManualTags: state.editDraftManualTags,
+    draftTagInput: state.editDraftTagInput,
+    draftNotes: state.editDraftNotes,
+    metadataLoaded
   })
   state.editDraftDirty = savePlan.dirty
   if (!state.editDraftDirty) {
     renderModals()
     return
   }
-  if (!nextUrl) {
-    showActivity({
-      type: 'error',
-      message: '网址不能为空'
-    })
-    return
-  }
-  try {
-    new URL(nextUrl)
-  } catch (error) {
-    showActivity({
-      type: 'error',
-      message: '请输入有效的网址'
-    })
-    return
+  const trimmedUrl = String(state.editDraftUrl).trim()
+  if (savePlan.urlChanged || !trimmedUrl) {
+    if (!trimmedUrl) {
+      showActivity({
+        type: 'error',
+        message: '网址不能为空'
+      })
+      return
+    }
+    try {
+      new URL(trimmedUrl)
+    } catch (error) {
+      showActivity({
+        type: 'error',
+        message: '请输入有效的网址'
+      })
+      return
+    }
   }
   state.editSaving = true
   const session = popupSessionId
   const currentNode = findNodeById(state.rawTreeRoot, String(bookmark.id || ''))
-  const previousTitle = String(bookmark.title || '')
-  const previousUrl = String(bookmark.url || '')
-  const previousParentId = String(currentNode?.parentId || bookmark.parentId || '')
-  const previousIndex = typeof currentNode?.index === 'number' ? currentNode.index : 0
-  const targetFolderTitle = savePlan.parentChanged && savePlan.parentId
-    ? (state.folderMap.get(String(savePlan.parentId))?.title || '目标目录')
-    : ''
+  let previousTitle = String(currentNode?.title ?? bookmark.title ?? state.editDraftBaseTitle)
+  let previousUrl = String(currentNode?.url ?? bookmark.url ?? state.editDraftBaseUrl)
+  let previousParentId = String(currentNode?.parentId || bookmark.parentId || state.editDraftBaseParentId || '')
+  let previousIndex = typeof currentNode?.index === 'number' ? currentNode.index : 0
+  let resolvedPreviousManualTags = [...previousManualTags]
+  let resolvedPreviousNotes = previousNotes
+  let displayTitle = (
+    savePlan.titleChanged
+      ? String(savePlan.updateChanges?.title || '').trim() || '未命名书签'
+      : previousTitle
+  ).trim() || '未命名书签'
+  const targetFolder = savePlan.parentChanged && savePlan.parentId
+    ? state.folderMap.get(String(savePlan.parentId)) || null
+    : null
+  const targetFolderTitle = targetFolder?.title || (savePlan.parentChanged && savePlan.parentId ? '目标目录' : '')
   setPopupActionPending('edit', bookmark.id, true)
   renderModals()
   let detailsSaved = false
+  let movedSaved = false
+  let savedTagIndex: BookmarkTagIndex | null = null
   try {
+    const [latestNode, latestTagIndex] = await Promise.all([
+      getBookmarkById(String(bookmark.id || '')).catch(() => null),
+      metadataLoaded
+        ? loadBookmarkTagIndex().catch(() => state.searchTagIndex)
+        : Promise.resolve(state.searchTagIndex)
+    ])
+    if (session !== popupSessionId) return
+    const liveNode = latestNode || currentNode
+    previousTitle = String(liveNode?.title ?? bookmark.title ?? state.editDraftBaseTitle)
+    previousUrl = String(liveNode?.url ?? bookmark.url ?? state.editDraftBaseUrl)
+    previousParentId = String(liveNode?.parentId || bookmark.parentId || state.editDraftBaseParentId || '')
+    previousIndex = typeof liveNode?.index === 'number' ? liveNode.index : previousIndex
+    if (latestTagIndex) {
+      const latestTagRecord = latestTagIndex.records[String(bookmark.id || '')] || null
+      resolvedPreviousManualTags = [...(latestTagRecord?.manualTags || [])]
+      resolvedPreviousNotes = normalizeBookmarkNotes(latestTagRecord?.notes)
+    }
+    const effectiveTitle = savePlan.titleChanged
+      ? String(savePlan.updateChanges?.title || '').trim() || '未命名书签'
+      : previousTitle
+    const effectiveUrl = savePlan.urlChanged
+      ? String(savePlan.updateChanges?.url || trimmedUrl)
+      : previousUrl
+    displayTitle = effectiveTitle.trim() || '未命名书签'
+    const currentLiveFolder = previousParentId ? state.folderMap.get(previousParentId) || null : null
+    const nextPath = targetFolder
+      ? formatFolderPath(targetFolder, state.folderMap) || targetFolder.title
+      : (currentLiveFolder
+          ? formatFolderPath(currentLiveFolder, state.folderMap) || currentLiveFolder.title
+          : bookmark.path || '')
+
     if (savePlan.updateChanges) {
       await updateBookmark(bookmark.id, savePlan.updateChanges)
       detailsSaved = true
     }
     if (savePlan.parentChanged && savePlan.parentId) {
       await moveBookmark(bookmark.id, savePlan.parentId)
+      movedSaved = true
+    }
+    if (savePlan.metadataPatch) {
+      savedTagIndex = await setBookmarkManualMetadata(
+        {
+          id: bookmark.id,
+          title: effectiveTitle,
+          url: effectiveUrl,
+          path: nextPath
+        },
+        savePlan.metadataPatch
+      )
     }
     if (session !== popupSessionId) return
     state.editSaving = false
     setPopupActionPending('edit', bookmark.id, false)
     closeDialogs({ force: true })
-    await refreshData({ preserveSearch: true })
+    if (savePlan.updateChanges || savePlan.parentChanged) {
+      await refreshData({ preserveSearch: true })
+      if (session !== popupSessionId) return
+      if (savedTagIndex) {
+        applyUpdatedBookmarkTagIndexLocally(savedTagIndex)
+        renderMainContent({ preserveScroll: true })
+      }
+    } else if (savedTagIndex) {
+      applyUpdatedBookmarkTagIndexLocally(savedTagIndex)
+      render()
+    }
     if (session === popupSessionId) {
       const activityId = `bookmark-edit-${bookmark.id}-${Date.now()}-${Math.random().toString(16).slice(2, 8)}`
       rememberPopupUndoPayload(activityId, {
@@ -6117,29 +8018,97 @@ async function saveEditedBookmark() {
         previousUrl,
         previousParentId,
         previousIndex,
-        detailsChanged: Boolean(savePlan.updateChanges),
-        parentChanged: Boolean(savePlan.parentChanged && savePlan.parentId)
+        previousManualTags: resolvedPreviousManualTags,
+        previousNotes: resolvedPreviousNotes,
+        titleChanged: savePlan.titleChanged,
+        urlChanged: savePlan.urlChanged,
+        parentChanged: Boolean(savePlan.parentChanged && savePlan.parentId),
+        manualTagsChanged: savePlan.manualTagsChanged,
+        notesChanged: savePlan.notesChanged
       })
       const message = savePlan.parentChanged && targetFolderTitle
         ? (savePlan.updateChanges
-            ? `已更新并移动：${nextTitle} → ${targetFolderTitle}`
-            : `已更新：${nextTitle} 已移至 ${targetFolderTitle}`)
-        : `已更新：${nextTitle}`
+            ? `已更新并移动：${displayTitle} → ${targetFolderTitle}`
+            : `已更新：${displayTitle} 已移至 ${targetFolderTitle}`)
+        : `已更新：${displayTitle}`
       showMutationNoticeWithUndo({
         id: activityId,
         message,
-        subject: nextTitle,
+        subject: displayTitle,
         action: 'undo-edit-bookmark'
       })
     }
   } catch (error) {
     if (session !== popupSessionId) return
-    showActivity({
-      type: 'error',
-      message: detailsSaved
-        ? `名称和网址已保存，但移动失败：${error instanceof Error ? error.message : '请重新选择目录后保存。'}`
-        : error instanceof Error ? `保存失败：${error.message}` : '保存失败，请稍后重试。'
-    })
+    const errorMessage = error instanceof Error ? error.message : '请稍后重试。'
+    const detailsStepLabel = savePlan.titleChanged && savePlan.urlChanged
+      ? '名称和网址'
+      : savePlan.titleChanged
+        ? '名称'
+        : '网址'
+    const succeededSteps: string[] = []
+    if (detailsSaved) {
+      succeededSteps.push(detailsStepLabel)
+    }
+    if (movedSaved) {
+      succeededSteps.push('目录移动')
+    }
+    const failedStepLabel = savePlan.updateChanges && !detailsSaved
+      ? detailsStepLabel
+      : savePlan.parentChanged && savePlan.parentId && !movedSaved
+        ? '目录移动'
+        : savePlan.manualTagsChanged && savePlan.notesChanged
+          ? '标签和备注'
+          : savePlan.manualTagsChanged
+            ? '标签'
+            : '备注'
+    if (succeededSteps.length > 0) {
+      const titleSaved = Boolean(detailsSaved && savePlan.titleChanged)
+      const urlSaved = Boolean(detailsSaved && savePlan.urlChanged)
+      if (titleSaved && savePlan.updateChanges?.title !== undefined) {
+        state.editDraftBaseTitle = savePlan.updateChanges.title
+        state.editDraftTitle = savePlan.updateChanges.title
+      }
+      if (urlSaved && savePlan.updateChanges?.url !== undefined) {
+        state.editDraftBaseUrl = savePlan.updateChanges.url
+        state.editDraftUrl = savePlan.updateChanges.url
+      }
+      if (movedSaved && savePlan.parentId) {
+        state.editDraftBaseParentId = savePlan.parentId
+      }
+      state.editDraftDirty = isCurrentEditDraftDirty()
+      const activityId = `bookmark-edit-${bookmark.id}-${Date.now()}-${Math.random().toString(16).slice(2, 8)}`
+      rememberPopupUndoPayload(activityId, {
+        kind: 'bookmark-edit',
+        bookmarkId: String(bookmark.id),
+        previousTitle,
+        previousUrl,
+        previousParentId,
+        previousIndex,
+        previousManualTags: resolvedPreviousManualTags,
+        previousNotes: resolvedPreviousNotes,
+        titleChanged: titleSaved,
+        urlChanged: urlSaved,
+        parentChanged: movedSaved,
+        manualTagsChanged: false,
+        notesChanged: false
+      })
+      await refreshData({ preserveSearch: true }).catch(() => {})
+      if (session !== popupSessionId) return
+      showActivity({
+        id: activityId,
+        type: 'error',
+        message: `${succeededSteps.join('与')}已保存，但${failedStepLabel}保存失败：${errorMessage}`,
+        subject: displayTitle,
+        action: 'undo-edit-bookmark',
+        actionLabel: '撤销已保存部分'
+      })
+    } else {
+      showActivity({
+        type: 'error',
+        message: `保存${failedStepLabel}失败：${errorMessage}`
+      })
+    }
   } finally {
     if (session === popupSessionId) {
       state.editSaving = false
@@ -6149,6 +8118,9 @@ async function saveEditedBookmark() {
   }
 }
 async function deleteBookmark(bookmarkId: string) {
+  if (getPopupQuicklinkView()?.bookmarkId === bookmarkId) {
+    closePopupQuicklinkBar({ restoreFocus: false })
+  }
   const bookmark = bookmarkId ? state.bookmarkMap.get(bookmarkId) : null
   if (!bookmark || hasBlockingPopupActionPending() || isPopupActionPending('delete', bookmark.id)) {
     return
@@ -6243,14 +8215,31 @@ function activateBookmark(bookmarkId: string, disposition: BookmarkOpenDispositi
   if (disposition === 'current-tab') void openBookmarkInCurrentTab(bookmarkId)
   else void openBookmark(bookmarkId, disposition === 'background')
 }
-async function openBookmark(bookmarkId, background = false) {
+async function openBookmark(bookmarkId, background = false, resolvedUrl?: string) {
   cancelPendingSearchActivation()
   const bookmark = state.bookmarkMap.get(bookmarkId)
   if (!bookmark?.url || hasBlockingPopupActionPending()) {
     return
   }
+  let targetUrl = resolvedUrl || ''
+  if (!targetUrl) {
+    if (
+      activePopupFastPathMatch &&
+      activePopupFastPathMatch.bookmarkId === bookmarkId &&
+      state.searchQuery.trim()
+    ) {
+      targetUrl = activePopupFastPathMatch.expandedUrl
+    } else {
+      const template = parseParameterizedBookmarkUrl(bookmark.url)
+      if (template) {
+        openPopupQuicklinkBar(bookmark, template, background ? 'background' : 'foreground')
+        return
+      }
+      targetUrl = bookmark.url
+    }
+  }
   try {
-    await createTab({ url: bookmark.url, active: !background })
+    await createTab({ url: targetUrl, active: !background })
     if (background) {
       void recordPopupBookmarkOpen(bookmark)
       showActivity({ type: 'success', message: '已在后台打开' })
@@ -6259,30 +8248,76 @@ async function openBookmark(bookmarkId, background = false) {
       closeTransientPopup()
     }
   } catch (error) {
+    console.warn('Popup 打开书签失败。', error)
     showActivity({
       type: 'error',
       message: error instanceof Error ? `打开失败：${error.message}` : '打开失败，请稍后重试。'
     })
   }
 }
-async function openBookmarkInCurrentTab(bookmarkId) {
+async function openBookmarkInCurrentTab(bookmarkId, resolvedUrl?: string) {
   cancelPendingSearchActivation()
   const bookmark = state.bookmarkMap.get(bookmarkId)
   if (!bookmark?.url || hasBlockingPopupActionPending() || isPopupActionPending('open-current-tab', bookmarkId)) {
     return
   }
+  let targetUrl = resolvedUrl || ''
+  if (!targetUrl) {
+    if (
+      activePopupFastPathMatch &&
+      activePopupFastPathMatch.bookmarkId === bookmarkId &&
+      state.searchQuery.trim()
+    ) {
+      targetUrl = activePopupFastPathMatch.expandedUrl
+    } else {
+      const template = parseParameterizedBookmarkUrl(bookmark.url)
+      if (template) {
+        openPopupQuicklinkBar(bookmark, template, 'current-tab')
+        return
+      }
+      targetUrl = bookmark.url
+    }
+  }
   setPopupActionPending('open-current-tab', bookmarkId, true)
   try {
-    await updateCurrentTabUrl(bookmark.url)
+    await updateCurrentTabUrl(targetUrl)
     await settlePopupBookmarkOpenRecord(bookmark)
     closeTransientPopup()
   } catch (error) {
+    console.warn('Popup 在当前标签页打开书签失败。', error)
     showActivity({
       type: 'error',
       message: error instanceof Error ? `打开失败：${error.message}` : '打开失败，请稍后重试。'
     })
   } finally {
     setPopupActionPending('open-current-tab', bookmarkId, false)
+  }
+}
+async function switchToOpenTab(tabId: number, windowId: number, bookmarkId = ''): Promise<void> {
+  cancelPendingSearchActivation()
+  if (!Number.isFinite(tabId) || hasBlockingPopupActionPending()) {
+    return
+  }
+  try {
+    if (Number.isFinite(windowId) && typeof chrome !== 'undefined' && typeof chrome.windows?.update === 'function') {
+      await chrome.windows.update(windowId, { focused: true })
+    }
+    if (typeof chrome !== 'undefined' && typeof chrome.tabs?.update === 'function') {
+      await chrome.tabs.update(tabId, { active: true })
+    }
+    const bookmark = bookmarkId ? state.bookmarkMap.get(bookmarkId) : null
+    if (bookmark) {
+      await settlePopupBookmarkOpenRecord(bookmark)
+    }
+    if (!isSidePanelSurface() && !isOptionsSurface()) {
+      closeTransientPopup()
+    }
+  } catch (error) {
+    void openTabsTracker.refresh()
+    showActivity({
+      type: 'error',
+      message: error instanceof Error ? `切换标签页失败：${error.message}` : '切换标签页失败，该标签页可能已关闭。'
+    })
   }
 }
 
@@ -6452,6 +8487,7 @@ function locateBookmarkFolder(bookmarkId: string): void {
 }
 
 function enterSelectionMode(): void {
+  closePopupQuicklinkBar({ restoreFocus: false })
   if (state.bookmarkReorderMode) {
     resetBookmarkReorderModeState()
   }
@@ -6472,6 +8508,7 @@ function enterSelectionMode(): void {
 }
 
 function enterSelectionModeWithBookmark(bookmarkId: string): void {
+  closePopupQuicklinkBar({ restoreFocus: false })
   const id = String(bookmarkId || '')
   if (!id || state.batchActionBusy) {
     return
@@ -6599,7 +8636,6 @@ function toggleSelectAllVisibleBookmarks(): void {
 }
 
 function openBatchMoveDialog(returnFocusElement: HTMLElement | null = null): void {
-  state.modalError = ''
   if (hasBlockingPopupActionPending() || state.batchActionBusy) {
     return
   }
@@ -6614,33 +8650,170 @@ function openBatchMoveDialog(returnFocusElement: HTMLElement | null = null): voi
     return
   }
   rememberDialogReturnFocus(returnFocusElement)
+  editMetadataRequestId += 1
   state.editTargetBookmarkId = null
   resetFolderDialogState()
+  resetBatchTagDialogState()
   state.moveTargetMode = 'batch'
   state.moveTargetBookmarkId = null
   state.moveTargetFolderId = null
   state.moveTargetBookmarkIds = orderedSelectedIds
   state.moveSearchQuery = ''
   resetMoveCreateState()
+  ensurePopupMoveRecommendationContext()
   render()
 }
 
-async function moveSelectedBookmarksToFolder(targetFolderId: string): Promise<void> {
+function openBatchTagDialog(returnFocusElement: HTMLElement | null = null): void {
+  if (hasBlockingPopupActionPending() || state.batchActionBusy) {
+    return
+  }
+  if (shouldBlockDirtyEditClose()) {
+    return
+  }
+  const orderedSelectedIds = getVisibleSelectionBookmarkIds().filter((id) =>
+    state.selectedBookmarkIds.has(id) && state.bookmarkMap.has(id)
+  )
+  if (!orderedSelectedIds.length) {
+    showViewNotice('请先选择要打标签的书签')
+    return
+  }
+  rememberDialogReturnFocus(returnFocusElement)
+  editMetadataRequestId += 1
+  state.editTargetBookmarkId = null
+  state.moveTargetBookmarkId = null
+  state.moveTargetFolderId = null
+  state.moveTargetBookmarkIds = []
+  state.moveTargetMode = 'bookmark'
+  resetFolderDialogState()
+  resetMoveCreateState()
+  state.batchTagTargetBookmarkIds = orderedSelectedIds
+  state.batchTagDraftTags = []
+  state.batchTagInput = ''
+  state.batchTagError = ''
+  state.batchTagSaving = false
+  render()
+  if (!state.searchTagIndex) {
+    const session = popupSessionId
+    void loadBookmarkTagIndex().then((loadedTagIndex) => {
+      if (session !== popupSessionId) return
+      state.searchTagIndex = loadedTagIndex
+      publishPopupSearchAutocompleteSource()
+      if (state.batchTagTargetBookmarkIds.length) {
+        renderModals()
+      }
+    }).catch(() => {})
+  }
+}
+
+async function applyBatchTagsToSelectedBookmarks(): Promise<void> {
+  if (!state.batchTagTargetBookmarkIds.length || state.batchTagSaving || state.batchActionBusy || hasBlockingPopupActionPending()) {
+    return
+  }
+  const tagsToApply = normalizeBookmarkTags([...state.batchTagDraftTags, state.batchTagInput])
+  if (!tagsToApply.length) {
+    state.batchTagError = '请输入或选择至少一个标签'
+    renderModals()
+    return
+  }
+  const targetBookmarks = state.batchTagTargetBookmarkIds
+    .map((id) => state.bookmarkMap.get(id))
+    .filter((bookmark): bookmark is PopupSearchBookmark => Boolean(bookmark))
+  if (!targetBookmarks.length) {
+    closeDialogs({ force: true })
+    return
+  }
+
+  const session = popupSessionId
+  state.batchTagSaving = true
+  state.batchTagError = ''
+  state.batchActionBusy = true
+  setPopupActionPending('batch-tag', 'selection', true)
+  renderModals()
+  renderMainContent({ preserveScroll: true })
+
+  try {
+    const result = await addManualTagsToBookmarksDetailed(targetBookmarks, tagsToApply)
+    if (session !== popupSessionId) return
+    state.batchTagSaving = false
+    state.batchActionBusy = false
+    setPopupActionPending('batch-tag', 'selection', false)
+    applyUpdatedBookmarkTagIndexLocally(result.index)
+    closeDialogs({ force: true })
+    exitSelectionMode()
+    const updatedCount = result.updatedBookmarkIds.length
+    const truncatedCount = result.truncatedBookmarkIds.length
+    const truncatedSet = new Set(result.truncatedBookmarkIds)
+    const unchangedCount = result.skippedBookmarkIds.filter(
+      (bookmarkId) => !truncatedSet.has(bookmarkId)
+    ).length
+    if (updatedCount === 0) {
+      if (truncatedCount > 0) {
+        showMutationNotice(`所选 ${targetBookmarks.length} 个书签已达 12 标签上限，未新增标签`)
+      } else {
+        showMutationNotice(`所选 ${targetBookmarks.length} 个书签已包含这些标签，无需重复添加`)
+      }
+    } else {
+      const detailParts: string[] = []
+      if (truncatedCount > 0) {
+        detailParts.push(`${truncatedCount} 个因 12 标签上限被截断`)
+      }
+      if (unchangedCount > 0) {
+        detailParts.push(`${unchangedCount} 个已包含相同标签`)
+      }
+      const message = detailParts.length > 0
+        ? `已为 ${updatedCount} 个书签添加标签（${detailParts.join('，')}）`
+        : `已为 ${updatedCount} 个书签添加 ${tagsToApply.length} 个标签`
+      if (result.undoEntries.length > 0) {
+        const activityId = `batch-tag-${Date.now()}-${Math.random().toString(16).slice(2, 8)}`
+        rememberPopupUndoPayload(activityId, {
+          kind: 'batch-tag',
+          entries: result.undoEntries,
+          updatedCount
+        })
+        showMutationNoticeWithUndo({
+          id: activityId,
+          message,
+          action: 'undo-batch-tag'
+        })
+      } else {
+        showMutationNotice(message)
+      }
+    }
+  } catch (error) {
+    if (session !== popupSessionId) return
+    state.batchTagError = error instanceof Error ? `批量添加标签失败：${error.message}` : '批量添加标签失败，请稍后重试。'
+    renderModals()
+  } finally {
+    if (session === popupSessionId) {
+      state.batchTagSaving = false
+      state.batchActionBusy = false
+      setPopupActionPending('batch-tag', 'selection', false)
+      render()
+    }
+  }
+}
+
+async function moveBookmarksToFolder(
+  bookmarkIds: readonly string[],
+  targetFolderId: string,
+  { closeDialog = false, exitSelection = false }: { closeDialog?: boolean; exitSelection?: boolean } = {}
+): Promise<void> {
   const targetId = String(targetFolderId || '').trim()
   if (!targetId || state.batchActionBusy || hasBlockingPopupActionPending()) {
     return
   }
-  const orderedBookmarks = state.moveTargetBookmarkIds
-    .map((id) => state.bookmarkMap.get(id))
+  const orderedBookmarks = bookmarkIds
+    .map((id) => state.bookmarkMap.get(String(id || '')))
     .filter((bookmark): bookmark is PopupSearchBookmark => Boolean(bookmark))
   if (!orderedBookmarks.length) {
-    closeDialogs({ force: true })
+    if (closeDialog) closeDialogs({ force: true })
     return
   }
 
   const toMove = orderedBookmarks.filter((bookmark) => String(bookmark.parentId || '') !== targetId)
   if (!toMove.length) {
-    showMutationNotice('所选书签已在当前文件夹中')
+    showMutationNotice(orderedBookmarks.length === 1 ? '书签已在目标文件夹中' : '所选书签已在当前文件夹中')
     return
   }
 
@@ -6658,16 +8831,19 @@ async function moveSelectedBookmarksToFolder(targetFolderId: string): Promise<vo
   renderModals()
   renderMainContent({ preserveScroll: true })
 
+  const movedIds = new Set<string>()
   const movedEntries: typeof undoEntries = []
   try {
     for (let index = 0; index < toMove.length; index += 1) {
       const bookmark = toMove[index]
       await moveBookmark(String(bookmark.id), targetId)
+      movedIds.add(String(bookmark.id))
       movedEntries.push(undoEntries[index])
     }
+    if (movedEntries.length > 0) await recordPopupRecentTargetFolder(targetId)
     if (session !== popupSessionId) return
-    closeDialogs({ force: true })
-    exitSelectionMode()
+    if (closeDialog) closeDialogs({ force: true })
+    if (exitSelection) exitSelectionMode()
     await refreshData({ preserveSearch: true })
     if (session !== popupSessionId) return
     const activityId = `batch-move-${Date.now()}-${Math.random().toString(16).slice(2, 8)}`
@@ -6675,19 +8851,28 @@ async function moveSelectedBookmarksToFolder(targetFolderId: string): Promise<vo
     showActivity({
       id: activityId,
       type: 'success',
-      message: `已移动 ${movedEntries.length} 个书签到 ${targetLabel}`,
-      subject: `${movedEntries.length} 个书签`,
+      message: movedEntries.length === 1
+        ? `已移动到「${targetLabel}」`
+        : `已移动 ${movedEntries.length} 个书签到「${targetLabel}」`,
+      subject: movedEntries.length === 1 ? (toMove[0]?.title || '书签') : `${movedEntries.length} 个书签`,
       action: 'undo-move-batch',
       actionLabel: '撤销'
     })
   } catch (error) {
+    console.error('[Curator] 移动书签到文件夹失败', { targetId, movedCount: movedEntries.length, totalCount: toMove.length, error })
     if (session !== popupSessionId) return
-    if (movedEntries.length) {
-      await refreshData({ preserveSearch: true })
+    if (movedIds.size) {
+      for (const movedId of movedIds) {
+        state.selectedBookmarkIds.delete(movedId)
+      }
     }
+    await refreshData({ preserveSearch: true }).catch((refreshError) => {
+      console.warn('[popup-controller] refresh after batch move failure failed', refreshError)
+    })
+    if (session !== popupSessionId) return
     showActivity({
       type: 'error',
-      message: error instanceof Error ? `批量移动失败：${error.message}` : '批量移动失败，请稍后重试。'
+      message: error instanceof Error ? `移动失败：${error.message}` : '移动失败，请稍后重试。'
     })
   } finally {
     if (session === popupSessionId) {
@@ -6696,6 +8881,13 @@ async function moveSelectedBookmarksToFolder(targetFolderId: string): Promise<vo
       render()
     }
   }
+}
+
+async function moveSelectedBookmarksToFolder(targetFolderId: string): Promise<void> {
+  await moveBookmarksToFolder(state.moveTargetBookmarkIds, targetFolderId, {
+    closeDialog: true,
+    exitSelection: true
+  })
 }
 
 async function deleteSelectedBookmarks(): Promise<void> {
@@ -6765,7 +8957,6 @@ function openCreateFolderDialog(
   parentFolderId = '',
   returnFocusElement: HTMLElement | null = null
 ): void {
-  state.modalError = ''
   if (hasBlockingPopupActionPending() || shouldBlockDirtyEditClose()) {
     return
   }
@@ -6779,11 +8970,13 @@ function openCreateFolderDialog(
     return
   }
   rememberDialogReturnFocus(returnFocusElement)
+  editMetadataRequestId += 1
   state.editTargetBookmarkId = null
   state.moveTargetBookmarkId = null
   state.moveTargetFolderId = null
   state.moveTargetBookmarkIds = []
   state.moveTargetMode = 'bookmark'
+  resetBatchTagDialogState()
   state.folderDialogMode = 'create'
   state.folderDialogTargetId = String(targetNode.id)
   state.folderDialogInitialTargetId = String(targetNode.id)
@@ -6800,7 +8993,6 @@ function openRenameFolderDialog(
   folderId = '',
   returnFocusElement: HTMLElement | null = null
 ): void {
-  state.modalError = ''
   if (hasBlockingPopupActionPending() || shouldBlockDirtyEditClose()) {
     return
   }
@@ -6811,11 +9003,13 @@ function openRenameFolderDialog(
     return
   }
   rememberDialogReturnFocus(returnFocusElement)
+  editMetadataRequestId += 1
   state.editTargetBookmarkId = null
   state.moveTargetBookmarkId = null
   state.moveTargetFolderId = null
   state.moveTargetBookmarkIds = []
   state.moveTargetMode = 'bookmark'
+  resetBatchTagDialogState()
   state.folderDialogMode = 'rename'
   state.folderDialogTargetId = String(targetNode.id)
   state.folderDialogTitle = String(targetNode.title || '')
@@ -6828,7 +9022,6 @@ function openMoveFolderDialog(
   folderId = '',
   returnFocusElement: HTMLElement | null = null
 ): void {
-  state.modalError = ''
   if (hasBlockingPopupActionPending() || shouldBlockDirtyEditClose()) {
     return
   }
@@ -6839,14 +9032,17 @@ function openMoveFolderDialog(
     return
   }
   rememberDialogReturnFocus(returnFocusElement)
+  editMetadataRequestId += 1
   state.editTargetBookmarkId = null
   resetFolderDialogState()
+  resetBatchTagDialogState()
   state.moveTargetMode = 'folder'
   state.moveTargetBookmarkId = null
   state.moveTargetBookmarkIds = []
   state.moveTargetFolderId = String(targetNode.id)
   state.moveSearchQuery = ''
   resetMoveCreateState()
+  ensurePopupMoveRecommendationContext()
   render()
 }
 
@@ -6854,7 +9050,6 @@ function openDeleteFolderDialog(
   folderId = '',
   returnFocusElement: HTMLElement | null = null
 ): void {
-  state.modalError = ''
   if (hasBlockingPopupActionPending() || shouldBlockDirtyEditClose()) {
     return
   }
@@ -6865,11 +9060,13 @@ function openDeleteFolderDialog(
     return
   }
   rememberDialogReturnFocus(returnFocusElement)
+  editMetadataRequestId += 1
   state.editTargetBookmarkId = null
   state.moveTargetBookmarkId = null
   state.moveTargetFolderId = null
   state.moveTargetBookmarkIds = []
   state.moveTargetMode = 'bookmark'
+  resetBatchTagDialogState()
   state.folderDialogMode = 'delete'
   state.folderDialogTargetId = String(targetNode.id)
   state.folderDialogTitle = String(targetNode.title || '')
@@ -7032,7 +9229,7 @@ async function moveFolderToParent(targetParentId: string): Promise<void> {
     return
   }
   if (collectFolderDescendantIds(folderNode).has(destinationId)) {
-    state.modalError = '不能将文件夹移动到自身或其子文件夹内。'
+    setModalError('不能将文件夹移动到自身或其子文件夹内。')
     renderModals()
     return
   }
@@ -7046,6 +9243,7 @@ async function moveFolderToParent(targetParentId: string): Promise<void> {
   renderModals()
   try {
     await moveBookmark(folderId, destinationId)
+    await recordPopupRecentTargetFolder(destinationId)
     if (session !== popupSessionId) return
     closeDialogs({ force: true })
     await refreshData({ preserveSearch: true })
@@ -7070,6 +9268,10 @@ async function moveFolderToParent(targetParentId: string): Promise<void> {
       }
     }
   } catch (error) {
+    if (session !== popupSessionId) return
+    await refreshData({ preserveSearch: true }).catch((refreshError) => {
+      console.warn('[popup-controller] refresh after folder move failure failed', refreshError)
+    })
     if (session !== popupSessionId) return
     showActivity({
       type: 'error',
@@ -7149,6 +9351,7 @@ async function createFolderAndMove(): Promise<void> {
       const previousParentId = String(movingFolder.parentId || '')
       const previousIndex = typeof movingFolder.index === 'number' ? movingFolder.index : 0
       await moveBookmark(folderId, newFolderId)
+      await recordPopupRecentTargetFolder(newFolderId)
       if (session !== popupSessionId) return
       closeDialogs({ force: true })
       await refreshData({ preserveSearch: true })
@@ -7187,6 +9390,7 @@ async function createFolderAndMove(): Promise<void> {
       await moveBookmark(String(targets[index].id), newFolderId)
       movedEntries.push(undoEntries[index])
     }
+    if (movedEntries.length > 0) await recordPopupRecentTargetFolder(newFolderId)
     if (session !== popupSessionId) return
     closeDialogs({ force: true })
     if (mode === 'batch') {
@@ -7483,28 +9687,83 @@ async function undoBatchMove(activity: PopupActivity): Promise<void> {
   }
 }
 
-async function undoEditBookmark(activity: PopupActivity): Promise<void> {
+async function undoBatchTag(activity: PopupActivity): Promise<void> {
+  const payload = popupUndoPayloads.get(activity.id)
+  if (!payload || payload.kind !== 'batch-tag' || isPopupActionPending('undo-batch-tag', activity.id)) {
+    return
+  }
+  const session = popupSessionId
+  setPopupActionPending('undo-batch-tag', activity.id, true)
+  popupActivities.publish({
+    ...activity,
+    type: 'pending',
+    message: `正在撤销 ${payload.updatedCount} 个书签的标签变更…`
+  })
+  try {
+    const restoredTagIndex = await restoreManualTagsSnapshot(payload.entries)
+    if (session !== popupSessionId) return
+    popupUndoPayloads.delete(activity.id)
+    applyUpdatedBookmarkTagIndexLocally(restoredTagIndex)
+    render()
+    popupActivities.publish({
+      id: activity.id,
+      type: 'success',
+      message: `已撤销 ${payload.updatedCount} 个书签的标签变更`,
+      duration: 1800
+    })
+  } catch (error) {
+    if (session !== popupSessionId) return
+    popupActivities.publish({
+      ...activity,
+      type: 'error',
+      message: '撤销批量标签失败',
+      detail: error instanceof Error ? error.message : '请稍后重试。'
+    })
+  } finally {
+    if (session === popupSessionId) {
+      setPopupActionPending('undo-batch-tag', activity.id, false)
+    }
+  }
+}
+
+async function undoEditBookmark(
+  activity: PopupActivity,
+  options: { fromModal?: boolean } = {}
+): Promise<void> {
   const payload = popupUndoPayloads.get(activity.id)
   if (!payload || payload.kind !== 'bookmark-edit' || isPopupActionPending('undo-edit-bookmark', activity.id)) {
     return
   }
+  const fromModal = Boolean(options.fromModal)
   const session = popupSessionId
   setPopupActionPending('undo-edit-bookmark', activity.id, true)
-  popupActivities.publish({
-    ...activity,
-    type: 'pending',
-    message: `正在还原「${payload.previousTitle || '书签'}」…`
-  })
+  if (fromModal && hasOpenModal()) {
+    if (state.modalErrorAction?.activityId === activity.id) {
+      state.modalErrorAction = {
+        ...state.modalErrorAction,
+        disabled: true,
+        label: '还原中…'
+      }
+    }
+    renderModals()
+  } else {
+    popupActivities.publish({
+      ...activity,
+      type: 'pending',
+      message: `正在还原「${payload.previousTitle || '书签'}」…`
+    })
+  }
   try {
     const [root] = await getBookmarkTree()
     const currentNode = findNodeById(root, payload.bookmarkId)
     if (!currentNode || !currentNode.url) {
       throw new Error('目标书签已不存在。')
     }
-    if (payload.detailsChanged) {
+    const hasDetailChanges = payload.titleChanged || payload.urlChanged
+    if (hasDetailChanges) {
       await updateBookmark(payload.bookmarkId, {
-        title: payload.previousTitle,
-        url: payload.previousUrl
+        ...(payload.titleChanged ? { title: payload.previousTitle } : {}),
+        ...(payload.urlChanged ? { url: payload.previousUrl } : {})
       })
     }
     if (payload.parentChanged && payload.previousParentId) {
@@ -7520,29 +9779,90 @@ async function undoEditBookmark(activity: PopupActivity): Promise<void> {
         Math.max(0, Math.min(payload.previousIndex, maxIndex))
       )
     }
+    let restoredTagIndex: BookmarkTagIndex | null = null
+    if (payload.manualTagsChanged || payload.notesChanged) {
+      restoredTagIndex = await setBookmarkManualMetadata(
+        {
+          id: payload.bookmarkId,
+          title: payload.previousTitle,
+          url: payload.previousUrl
+        },
+        {
+          ...(payload.manualTagsChanged ? { manualTags: payload.previousManualTags } : {}),
+          ...(payload.notesChanged ? { notes: payload.previousNotes } : {})
+        }
+      )
+    }
     if (session !== popupSessionId) return
     popupUndoPayloads.delete(activity.id)
-    await refreshData({ preserveSearch: true })
+    if (
+      state.editTargetBookmarkId === payload.bookmarkId &&
+      state.editDraftBookmarkId === payload.bookmarkId
+    ) {
+      if (payload.titleChanged) {
+        state.editDraftBaseTitle = payload.previousTitle
+      }
+      if (payload.urlChanged) {
+        state.editDraftBaseUrl = payload.previousUrl
+      }
+      if (payload.parentChanged) {
+        state.editDraftBaseParentId = payload.previousParentId
+      }
+      state.editDraftDirty = isCurrentEditDraftDirty()
+    }
+    if (hasDetailChanges || payload.parentChanged) {
+      await refreshData({ preserveSearch: true })
+      if (session !== popupSessionId) return
+      if (restoredTagIndex) {
+        applyUpdatedBookmarkTagIndexLocally(restoredTagIndex)
+        renderMainContent({ preserveScroll: true })
+      }
+    } else if (restoredTagIndex) {
+      applyUpdatedBookmarkTagIndexLocally(restoredTagIndex)
+      render()
+    }
     if (session !== popupSessionId) return
-    popupActivities.publish({
-      id: activity.id,
-      type: 'success',
-      message: payload.parentChanged && !payload.detailsChanged
-        ? `已还原「${payload.previousTitle || '书签'}」的位置`
-        : `已撤销对「${payload.previousTitle || '书签'}」的修改`,
-      duration: 1800
-    })
+    const successMessage = payload.parentChanged && !hasDetailChanges
+      ? `已还原「${payload.previousTitle || '书签'}」的位置`
+      : `已撤销对「${payload.previousTitle || '书签'}」的修改`
+    if (fromModal && hasOpenModal()) {
+      if (state.modalErrorAction?.activityId === activity.id) {
+        clearModalError()
+      }
+      renderModals()
+      showViewNotice(successMessage)
+    } else {
+      popupActivities.publish({
+        id: activity.id,
+        type: 'success',
+        message: successMessage,
+        duration: 1800
+      })
+    }
   } catch (error) {
     if (session !== popupSessionId) return
-    popupActivities.publish({
-      ...activity,
-      type: 'error',
-      message: '撤销修改失败',
-      detail: error instanceof Error ? error.message : '请稍后重试。'
-    })
+    const detail = error instanceof Error ? error.message : '请稍后重试。'
+    if (fromModal && hasOpenModal()) {
+      setModalError(`撤销修改失败：${detail}`, {
+        action: 'undo-edit-bookmark',
+        activityId: activity.id,
+        label: '重试撤销'
+      })
+      renderModals()
+    } else {
+      popupActivities.publish({
+        ...activity,
+        type: 'error',
+        message: '撤销修改失败',
+        detail
+      })
+    }
   } finally {
     if (session === popupSessionId) {
       setPopupActionPending('undo-edit-bookmark', activity.id, false)
+      if (fromModal && hasOpenModal()) {
+        renderModals()
+      }
     }
   }
 }
@@ -7750,6 +10070,402 @@ async function copyBookmarkUrl(bookmarkId) {
       setPopupActionPending('copy-url', bookmarkId, false)
       renderMainContent({ preserveScroll: true })
     }
+  }
+}
+
+async function copyBookmarkMarkdown(bookmarkId: string): Promise<void> {
+  const bookmark = state.bookmarkMap.get(bookmarkId)
+  const markdown = bookmark?.url ? formatBookmarkAsMarkdown(bookmark) : ''
+  if (!markdown) {
+    showActivity({
+      type: 'error',
+      message: '复制失败：书签链接不存在。'
+    })
+    return
+  }
+  const session = popupSessionId
+  try {
+    await writeClipboardText(markdown)
+    if (session !== popupSessionId) return
+    showMutationNotice('已复制 Markdown 链接')
+  } catch (error) {
+    if (session !== popupSessionId) return
+    showActivity({
+      type: 'error',
+      message: error instanceof Error ? `复制失败：${error.message}` : '复制失败，请手动复制。'
+    })
+  }
+}
+
+let popupReadLaterWriteChain: Promise<void> = Promise.resolve()
+
+function addBookmarkToReadLater(bookmarkId: string): Promise<void> {
+  const bookmark = state.bookmarkMap.get(bookmarkId)
+  if (!bookmark?.url) {
+    showActivity({
+      type: 'error',
+      message: '加入失败：书签链接不存在。'
+    })
+    return Promise.resolve()
+  }
+  const session = popupSessionId
+  const task = popupReadLaterWriteChain.catch(() => undefined).then(async () => {
+    const result = await enqueueReadLaterItem({
+      url: bookmark.url,
+      title: bookmark.title,
+      bookmarkId: bookmark.id
+    })
+    if (session !== popupSessionId) return
+    if (!result.ok || !result.item) {
+      showActivity({
+        type: 'error',
+        message: result.error || '加入稍后阅读失败，请重试。'
+      })
+      return
+    }
+    let readLaterWidgetEnabled = false
+    try {
+      const storedModules = await getLocalStorage([STORAGE_KEYS.newTabModuleSettings])
+      const rawModules = storedModules[STORAGE_KEYS.newTabModuleSettings]
+      readLaterWidgetEnabled = normalizeNewTabModuleSettings(rawModules).spaces
+    } catch {
+      readLaterWidgetEnabled = true
+    }
+    if (session !== popupSessionId) return
+    const baseNotice = result.duplicate ? '已在稍后阅读清单顶部' : '已加入稍后阅读清单'
+    showMutationNotice(
+      readLaterWidgetEnabled
+        ? baseNotice
+        : `${baseNotice}（可在新标签页开启「场景工作区」查看稍后阅读）`
+    )
+  })
+  popupReadLaterWriteChain = task.catch(() => undefined)
+  return task
+}
+
+async function openSelectedBookmarksInTabGroup(options: {
+  allowOverLimit?: boolean
+  bookmarkIds?: string[]
+} = {}): Promise<void> {
+  if (state.batchActionBusy || hasBlockingPopupActionPending()) {
+    return
+  }
+  const sourceIds = options.bookmarkIds?.length
+    ? options.bookmarkIds
+    : getVisibleSelectionBookmarkIds().filter((id) => state.selectedBookmarkIds.has(id))
+  const orderedBookmarks = sourceIds
+    .map((id) => state.bookmarkMap.get(id))
+    .filter((bookmark): bookmark is PopupSearchBookmark => Boolean(bookmark?.url))
+  if (!orderedBookmarks.length) {
+    showViewNotice('请先选择要成组打开的书签')
+    return
+  }
+  const session = popupSessionId
+  state.batchActionBusy = true
+  setPopupActionPending('batch-open-group', 'selection', true)
+  renderMainContent({ preserveScroll: true })
+  try {
+    const groupTitle = buildSelectedGroupTitle(state.debouncedQuery || state.searchQuery, orderedBookmarks.length)
+    const result = await executeSelectedBookmarksGroupOpen(
+      {
+        bookmarks: orderedBookmarks,
+        groupTitle,
+        allowOverLimit: Boolean(options.allowOverLimit)
+      },
+      { createTab }
+    )
+    if (session !== popupSessionId) return
+    if (result.status === 'empty') {
+      showViewNotice('所选书签不含可打开的网页链接')
+      return
+    }
+    if (result.status === 'confirm-required') {
+      pendingBatchOpenGroupBookmarkIds = orderedBookmarks.map((b) => b.id)
+      showActivity({
+        id: 'confirm-batch-open-group',
+        type: 'info',
+        message: `将同时打开 ${result.totalSaveableCount} 个标签页（超过默认 ${result.maxTabs} 个上限）`,
+        action: 'confirm-batch-open-group',
+        actionLabel: '确认全部打开',
+        duration: 12000
+      })
+      return
+    }
+    if (result.openedCount === 0) {
+      showActivity({
+        type: 'error',
+        message: '成组打开失败：未能创建任何标签页。'
+      })
+      return
+    }
+    if (result.grouped) {
+      const failSuffix = result.failedCount > 0 ? `（${result.failedCount} 个失败）` : ''
+      showMutationNotice(`已在标签页组「${groupTitle}」打开 ${result.openedCount} 个书签${failSuffix}`)
+    } else {
+      showActivity({
+        type: 'info',
+        message: `已普通打开 ${result.openedCount} 个书签`,
+        detail: result.groupError || '标签页组 API 不可用，已回退普通标签页打开'
+      })
+    }
+  } catch (error) {
+    if (session !== popupSessionId) return
+    console.warn('[popup-controller] openSelectedBookmarksInTabGroup failed', error)
+    showActivity({
+      type: 'error',
+      message: error instanceof Error ? `成组打开失败：${error.message}` : '成组打开失败，请重试。'
+    })
+  } finally {
+    if (session === popupSessionId) {
+      state.batchActionBusy = false
+      setPopupActionPending('batch-open-group', 'selection', false)
+      renderMainContent({ preserveScroll: true })
+    }
+  }
+}
+
+async function addSelectedBookmarksToReadLater(): Promise<void> {
+  if (state.batchActionBusy || hasBlockingPopupActionPending()) {
+    return
+  }
+  const orderedBookmarks = getVisibleSelectionBookmarkIds()
+    .filter((id) => state.selectedBookmarkIds.has(id))
+    .map((id) => state.bookmarkMap.get(id))
+    .filter((bookmark): bookmark is PopupSearchBookmark => Boolean(bookmark?.url))
+  if (!orderedBookmarks.length) {
+    showViewNotice('请先选择要加入稍后阅读的书签')
+    return
+  }
+  const session = popupSessionId
+  state.batchActionBusy = true
+  setPopupActionPending('batch-read-later', 'selection', true)
+  renderMainContent({ preserveScroll: true })
+  try {
+    const result = await enqueueSelectedBookmarksToReadLater(orderedBookmarks)
+    if (session !== popupSessionId) return
+    if (result.addedCount > 0) {
+      const dupHint = result.duplicateCount > 0 ? `，${result.duplicateCount} 条已在队列` : ''
+      showMutationNotice(`已加入 ${result.addedCount} 条稍后阅读${dupHint}`)
+    } else if (result.duplicateCount > 0) {
+      showViewNotice(`所选 ${result.duplicateCount} 条书签均已在稍后阅读队列`)
+    } else {
+      showViewNotice('所选书签不含可加入稍后阅读的网页链接')
+    }
+  } catch (error) {
+    if (session !== popupSessionId) return
+    console.warn('[popup-controller] addSelectedBookmarksToReadLater failed', error)
+    showActivity({
+      type: 'error',
+      message: error instanceof Error ? `批量加入稍后阅读失败：${error.message}` : '批量加入稍后阅读失败，请重试。'
+    })
+  } finally {
+    if (session === popupSessionId) {
+      state.batchActionBusy = false
+      setPopupActionPending('batch-read-later', 'selection', false)
+      renderMainContent({ preserveScroll: true })
+    }
+  }
+}
+
+async function copySelectedBookmarksMarkdown(): Promise<void> {
+  const orderedBookmarks = getVisibleSelectionBookmarkIds()
+    .filter((id) => state.selectedBookmarkIds.has(id))
+    .map((id) => state.bookmarkMap.get(id))
+    .filter((bookmark): bookmark is PopupSearchBookmark => Boolean(bookmark?.url))
+  if (!orderedBookmarks.length) {
+    showViewNotice('请先选择要复制的书签')
+    return
+  }
+  const session = popupSessionId
+  try {
+    await writeClipboardText(formatBookmarksAsMarkdownList(orderedBookmarks))
+    if (session !== popupSessionId) return
+    showMutationNotice(`已复制 ${orderedBookmarks.length} 条 Markdown 书签`)
+  } catch (error) {
+    if (session !== popupSessionId) return
+    showActivity({
+      type: 'error',
+      message: error instanceof Error ? `复制失败：${error.message}` : '复制失败，请重试。'
+    })
+  }
+}
+
+function folderHasBookmarkSubfolders(
+  folderNode: chrome.bookmarks.BookmarkTreeNode | null | undefined
+): boolean {
+  if (!folderNode || !Array.isArray(folderNode.children)) {
+    return false
+  }
+  return folderNode.children.some(
+    (child) => !child.url && collectFolderBookmarkEntries(child, { recursive: true }).length > 0
+  )
+}
+
+function formatPopupFolderTreeAsMarkdown(
+  folderNode: chrome.bookmarks.BookmarkTreeNode
+): { markdown: string; count: number } {
+  const blocks: string[] = []
+  let totalCount = 0
+
+  const visitFolder = (
+    node: chrome.bookmarks.BookmarkTreeNode,
+    headingLevel: number,
+    includeHeading: boolean
+  ): void => {
+    const children = Array.isArray(node.children) ? node.children : []
+    const directLinks: string[] = []
+    const childFolders: chrome.bookmarks.BookmarkTreeNode[] = []
+
+    for (const child of children) {
+      if (!child) continue
+      if (typeof child.url === 'string') {
+        const formatted = formatBookmarkAsMarkdown({ title: child.title, url: child.url })
+        if (formatted) {
+          directLinks.push(`- ${formatted}`)
+          totalCount += 1
+        }
+      } else if (collectFolderBookmarkEntries(child, { recursive: true }).length > 0) {
+        childFolders.push(child)
+      }
+    }
+
+    if (!directLinks.length && !childFolders.length) {
+      return
+    }
+
+    if (includeHeading) {
+      const cleanedTitle = String(node.title || '未命名文件夹').replace(/\s+/g, ' ').trim() || '未命名文件夹'
+      const clampedLevel = Math.min(Math.max(headingLevel, 2), 6)
+      blocks.push(`${'#'.repeat(clampedLevel)} ${cleanedTitle}`)
+    }
+
+    if (directLinks.length) {
+      blocks.push(directLinks.join('\n'))
+    }
+
+    for (const childFolder of childFolders) {
+      visitFolder(childFolder, includeHeading ? headingLevel + 1 : 2, true)
+    }
+  }
+
+  const hasSubfolders = folderHasBookmarkSubfolders(folderNode)
+  visitFolder(folderNode, 2, hasSubfolders)
+  return {
+    markdown: blocks.join('\n\n'),
+    count: totalCount
+  }
+}
+
+async function copyFolderBookmarksMarkdown(folderId: string): Promise<void> {
+  const folderNode = folderId ? findNodeById(state.rawTreeRoot, folderId) : null
+  if (!folderNode) {
+    showViewNotice('当前文件夹没有可复制的书签')
+    return
+  }
+  const { markdown, count } = formatPopupFolderTreeAsMarkdown(folderNode)
+  if (!count || !markdown) {
+    showViewNotice('当前文件夹没有可复制的书签')
+    return
+  }
+  const session = popupSessionId
+  try {
+    await writeClipboardText(markdown)
+    if (session !== popupSessionId) return
+    showMutationNotice(`已复制 ${count} 条 Markdown 书签`)
+  } catch (error) {
+    if (session !== popupSessionId) return
+    showActivity({
+      type: 'error',
+      message: error instanceof Error ? `复制失败：${error.message}` : '复制失败，请重试。'
+    })
+  }
+}
+
+async function openFolderBookmarksInTabGroup(folderId: string): Promise<void> {
+  const folderNode = folderId ? findNodeById(state.rawTreeRoot, folderId) : null
+  if (!folderNode) {
+    showViewNotice('当前文件夹没有可打开的网页书签')
+    return
+  }
+  const folderTitle = String(folderNode.title || '未命名文件夹').trim() || '未命名文件夹'
+  const hasSubfolders = folderHasBookmarkSubfolders(folderNode)
+  const directEntries = hasSubfolders ? [] : collectFolderBookmarkEntries(folderNode, { recursive: false })
+  if (!hasSubfolders && !directEntries.length) {
+    showViewNotice('当前文件夹没有可打开的网页书签')
+    return
+  }
+  const session = popupSessionId
+  try {
+    if (hasSubfolders) {
+      const restored = await restoreTabSessionFolderInChrome(
+        { folder: folderNode },
+        createTab
+      )
+      if (session !== popupSessionId) return
+      if (!restored.openedCount) {
+        showViewNotice('当前文件夹没有可打开的网页书签')
+        return
+      }
+      const groupedCount =
+        restored.groups.filter((group) => group.grouped).length +
+        (restored.ungroupedOpenedCount > 0 && restored.ungroupedGrouped ? 1 : 0)
+      const suffix = restored.truncatedCount > 0 ? `（已跳过超出上限的 ${restored.truncatedCount} 项）` : ''
+      showMutationNotice(
+        groupedCount > 1
+          ? `已按 ${groupedCount} 个标签页组打开 ${restored.openedCount} 个书签${suffix}`
+          : groupedCount === 1
+            ? `已在标签页组打开 ${restored.openedCount} 个书签${suffix}`
+            : `已后台打开 ${restored.openedCount} 个书签${suffix}`
+      )
+    } else {
+      const result = await openBookmarksInChromeTabGroup(
+        { bookmarks: directEntries, groupTitle: folderTitle },
+        createTab
+      )
+      if (session !== popupSessionId) return
+      if (!result.openedCount) {
+        showViewNotice('当前文件夹没有可打开的网页书签')
+        return
+      }
+      const suffix = result.truncatedCount > 0 ? `（已跳过超出上限的 ${result.truncatedCount} 项）` : ''
+      showMutationNotice(
+        result.grouped
+          ? `已在标签页组打开 ${result.openedCount} 个书签${suffix}`
+          : `已后台打开 ${result.openedCount} 个书签${suffix}`
+      )
+    }
+  } catch (error) {
+    if (session !== popupSessionId) return
+    showActivity({
+      type: 'error',
+      message: error instanceof Error ? `批量打开失败：${error.message}` : '批量打开失败，请重试。'
+    })
+  }
+}
+
+async function saveWindowTabsToBookmarkFolder(folderId: string): Promise<void> {
+  const targetParentId = folderId && folderId !== 'all' && folderId !== ROOT_ID
+    ? folderId
+    : (findBookmarksBar(state.rawTreeRoot)?.id || BOOKMARKS_BAR_ID)
+  const session = popupSessionId
+  try {
+    const result = await saveCurrentWindowTabsToChromeFolder(
+      { parentId: targetParentId },
+      createBookmark,
+      removeBookmark
+    )
+    if (session !== popupSessionId) return
+    await refreshData({ preserveSearch: true })
+    if (session !== popupSessionId) return
+    showMutationNotice(`已保存 ${result.savedCount} 个标签页到「${result.folderTitle}」`)
+  } catch (error) {
+    if (session !== popupSessionId) return
+    await refreshData({ preserveSearch: true }).catch(() => {})
+    if (session !== popupSessionId) return
+    showActivity({
+      type: 'error',
+      message: error instanceof Error ? error.message : '保存当前窗口标签页失败，请重试。'
+    })
   }
 }
 async function loadAiProviderSettings() {
@@ -8129,7 +10845,7 @@ function getFilteredBookmarksForFolder(folderId) {
     : state.allBookmarks
 }
 function getSearchCacheKey(normalizedQuery) {
-  return `${searchDateBucket()}\u0000${state.selectedFolderFilterId || 'all'}\u0000${normalizedQuery}`
+  return `${searchDateBucket()}\u0000${state.selectedFolderFilterId || 'all'}\u0000${popupOpenTabsVersion}\u0000${popupSearchStatusSetsVersion}\u0000${popupActivityVersion}\u0000${normalizedQuery}`
 }
 function getNaturalSearchDateBucket() {
   return formatLocalDate(Date.now())
@@ -8281,6 +10997,7 @@ function hasOpenModal() {
       state.folderDialogMode ||
       state.smartFolderPickerOpen ||
       state.aiProviderPromptOpen ||
+      state.batchTagTargetBookmarkIds.length ||
       state.editTargetBookmarkId
   )
 }
@@ -8303,12 +11020,32 @@ function describeFolder(folder) {
   }
   return parts.join('，') || '空文件夹'
 }
+function isSupportedModalErrorAction(action: string | undefined): boolean {
+  if (!action) {
+    return false
+  }
+  if (action === 'retry-edit-metadata' || action === 'undo-edit-bookmark') {
+    return Boolean(state.editTargetBookmarkId)
+  }
+  return false
+}
+
 function showActivity(input: Omit<PopupActivity, 'id' | 'type'> & { id?: string; type?: PopupActivity['type'] }) {
-  // A form's own failure must remain inside its focus trap.
   if (input.type === 'error' && hasOpenModal()) {
-    state.modalError = input.detail || input.message
-    renderModals()
-    return
+    if (!input.action) {
+      setModalError(input.detail || input.message, null)
+      renderModals()
+      return
+    }
+    if (isSupportedModalErrorAction(input.action)) {
+      setModalError(input.detail || input.message, {
+        action: input.action,
+        activityId: input.id || '',
+        label: input.actionLabel || '重试'
+      })
+      renderModals()
+      return
+    }
   }
   popupActivities.publish({
     ...input,

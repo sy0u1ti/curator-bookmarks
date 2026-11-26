@@ -6,9 +6,11 @@ export function useSettingsSearchTarget(
   section: OptionsSectionKey,
   anchor: string,
   revision: number,
-  mainRef: RefObject<HTMLElement | null>
+  mainRef: RefObject<HTMLElement | null>,
+  enabled = true
 ): void {
   useLayoutEffect(() => {
+    if (!enabled) return
     const destination = resolveSettingsSearchTarget(section, anchor)
     const main = mainRef.current
     if (!destination || !main) return
@@ -80,5 +82,5 @@ export function useSettingsSearchTarget(
       focusTarget?.removeAttribute('data-settings-target')
       if (changedTabIndex) focusTarget?.removeAttribute('tabindex')
     }
-  }, [section, anchor, revision, mainRef])
+  }, [section, anchor, revision, mainRef, enabled])
 }

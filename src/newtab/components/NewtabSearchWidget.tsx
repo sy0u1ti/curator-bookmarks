@@ -13,8 +13,10 @@ import {
 import { Icon } from '../../ui/icons/Icon'
 import { Collapsible as BaseCollapsible } from '@base-ui/react/collapsible'
 import { Button } from '../../ui/base/Button'
+import { HighlightedText } from '../../ui/base/HighlightedText'
 import { Input } from '../../ui/base/Input'
 import { NewtabGlassSurface } from './NewtabGlassSurface'
+import { NewtabOpenTabsLens } from './NewtabOpenTabsLens'
 import { normalizeSearchHeight, SEARCH_WIDTH_MIN_PX } from '../search-layout'
 import {
   setNewtabSearchWidgetNodes,
@@ -179,6 +181,9 @@ function SearchWidgetInput({
       aria-activedescendant={combobox.activeDescendantId || undefined}
       onFocus={interactions.onInputFocus}
       onInput={interactions.onInputInput}
+      onClick={interactions.onInputCursorChange}
+      onKeyUp={interactions.onInputCursorChange}
+      onSelect={interactions.onInputCursorChange}
       onCompositionStart={() => interactions.onInputCompositionChange?.(true)}
       onCompositionEnd={() => interactions.onInputCompositionChange?.(false)}
       onKeyDown={interactions.onInputKeyDown}
@@ -280,6 +285,13 @@ function SearchWidgetSuggestionsPanel({ view }: { view: NewtabSearchWidgetView }
 // Keep the outgoing rows intact during the presence exit. The panel itself is
 // already inert/aria-hidden, so query and keyboard semantics still update now.
 const SearchWidgetSuggestionContent = memo(function SearchWidgetSuggestionContent({ view }: { view: NewtabSearchWidgetView }) {
+  if (view.openTabsLens) {
+    return (
+      <div className="newtab-search-panel-content">
+        <NewtabOpenTabsLens view={view.openTabsLens} />
+      </div>
+    )
+  }
   return (
     <div className="newtab-search-panel-content">
       <div className={SEARCH_CHIPS_CLASS} aria-label="当前搜索条件">
@@ -304,6 +316,7 @@ const SearchWidgetSuggestionContent = memo(function SearchWidgetSuggestionConten
   )
 }, (previous, next) => !next.view.panel.panelVisible || previous.view === next.view)
 
+
 function SearchChips({ chips }: { chips: SearchChipViewModel[] }) {
   if (!chips.length) {
     return null
@@ -311,11 +324,46 @@ function SearchChips({ chips }: { chips: SearchChipViewModel[] }) {
 
   return (
     <>
-      {chips.map((chip) => (
-        <span className={getSearchChipClass(chip.kind)} key={`${chip.kind}:${chip.label}`}>
-          {chip.label}
-        </span>
-      ))}
+      {chips.map((chip, index) => {
+        const key = `${chip.kind}:${chip.label}:${index}`
+        if (chip.onRemove) {
+          return (
+            <Button
+              type="button"
+              className={getSearchChipClass(chip.kind, chip.value, true)}
+              data-search-chip-kind={chip.kind}
+              data-search-chip-value={chip.value || undefined}
+              data-search-chip-removable="true"
+              aria-label={`移除筛选：${chip.label}`}
+              title={`点击移除：${chip.label}`}
+              onPointerDown={(event) => {
+                if (event.pointerType !== 'touch') event.preventDefault()
+              }}
+              onClick={chip.onRemove}
+              unstyled
+              key={key}
+            >
+              <span className="truncate">{chip.label}</span>
+              <Icon
+                name="X"
+                size={11}
+                className="shrink-0 opacity-55 transition-opacity duration-[var(--ui-motion-fast)] group-hover/chip:opacity-100 group-focus-visible/chip:opacity-100"
+                aria-hidden="true"
+              />
+            </Button>
+          )
+        }
+        return (
+          <span
+            className={getSearchChipClass(chip.kind, chip.value, false)}
+            data-search-chip-kind={chip.kind}
+            data-search-chip-value={chip.value || undefined}
+            key={key}
+          >
+            {chip.label}
+          </span>
+        )
+      })}
     </>
   )
 }
@@ -323,34 +371,85 @@ function SearchChips({ chips }: { chips: SearchChipViewModel[] }) {
 function SearchSuggestions({ suggestions }: { suggestions: SearchSuggestionViewModel[] }) {
   return (
     <>
-      {suggestions.map((suggestion) => (
-        <Button
-          id={suggestion.elementId}
-          className={getSearchSuggestionClass({
-            active: suggestion.active,
-            command: Boolean(suggestion.command)
-          })}
-          type="button"
-          role="option"
-          tabIndex={-1}
-          aria-selected={suggestion.active}
-          aria-label={suggestion.ariaLabel}
-          onPointerDown={(event) => {
-            event.preventDefault()
-          }}
-          onClick={suggestion.onSelect}
-          unstyled
-          key={suggestion.id}
-        >
-          <span className={getSearchSuggestionMarkClass(Boolean(suggestion.command))} aria-hidden="true">
-            {suggestion.mark}
-          </span>
-          <span className={SEARCH_SUGGESTION_COPY_CLASS}>
-            <strong className={SEARCH_SUGGESTION_TITLE_CLASS}>{suggestion.title}</strong>
-            <span className={SEARCH_SUGGESTION_META_CLASS}>{suggestion.meta}</span>
-          </span>
-        </Button>
-      ))}
+      {suggestions.map((suggestion) => {
+        if (suggestion.compact) {
+          const highlightTerms = suggestion.highlightTerm ? [suggestion.highlightTerm] : []
+          return (
+            <Button
+              id={suggestion.elementId}
+              className={getSearchSuggestionClass({
+                active: suggestion.active,
+                command: false,
+                compact: true
+              })}
+              type="button"
+              role="option"
+              tabIndex={-1}
+              aria-selected={suggestion.active}
+              aria-label={suggestion.ariaLabel}
+              data-syntax-autocomplete="true"
+              onPointerDown={(event) => {
+                event.preventDefault()
+              }}
+              onClick={suggestion.onSelect}
+              unstyled
+              key={suggestion.id}
+            >
+              <span className="inline-flex size-4 items-center justify-center text-[rgba(245,245,247,0.68)]" aria-hidden="true">
+                {suggestion.icon ? <Icon name={suggestion.icon} size={13} aria-hidden="true" /> : suggestion.mark}
+              </span>
+              <span className="flex min-w-0 items-center gap-1.5 overflow-hidden">
+                <span className="min-w-0 truncate font-medium text-current">
+                  <HighlightedText terms={highlightTerms} text={suggestion.title} />
+                </span>
+                {suggestion.alias ? (
+                  <span className="shrink-0 truncate text-[11px] font-normal text-[rgba(245,245,247,0.58)]">
+                    <HighlightedText terms={highlightTerms} text={suggestion.alias} />
+                  </span>
+                ) : null}
+              </span>
+              {typeof suggestion.count === 'number' ? (
+                <span className="shrink-0 text-[11px] font-medium text-[rgba(245,245,247,0.58)] [font-variant-numeric:tabular-nums]">
+                  {suggestion.count}
+                </span>
+              ) : <span />}
+            </Button>
+          )
+        }
+        return (
+          <Button
+            id={suggestion.elementId}
+            className={getSearchSuggestionClass({
+              active: suggestion.active,
+              command: Boolean(suggestion.command)
+            })}
+            type="button"
+            role="option"
+            tabIndex={-1}
+            aria-selected={suggestion.active}
+            aria-label={suggestion.ariaLabel}
+            onPointerDown={(event) => {
+              event.preventDefault()
+            }}
+            onClick={suggestion.onSelect}
+            unstyled
+            key={suggestion.id}
+          >
+            <span className={getSearchSuggestionMarkClass(Boolean(suggestion.command))} aria-hidden="true">
+              {suggestion.swatchColor ? (
+                <span
+                  className="inline-block size-3.5 shrink-0 rounded-full border border-ds-border-hover"
+                  style={{ backgroundColor: suggestion.swatchColor }}
+                />
+              ) : suggestion.mark}
+            </span>
+            <span className={SEARCH_SUGGESTION_COPY_CLASS}>
+              <strong className={SEARCH_SUGGESTION_TITLE_CLASS}>{suggestion.title}</strong>
+              <span className={SEARCH_SUGGESTION_META_CLASS}>{suggestion.meta}</span>
+            </span>
+          </Button>
+        )
+      })}
     </>
   )
 }

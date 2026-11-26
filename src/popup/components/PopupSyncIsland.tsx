@@ -7,6 +7,9 @@ import { popupActivities, usePopupActivity } from '../popup-activity-store'
 import { isPopupSyncOpen, setPopupSyncOpen, usePopupSyncOpen, usePopupSyncStatus } from '../popup-sync-state'
 import { PopupSmartClassifierHost } from './PopupSmartClassifierHost'
 import { PopupContentHost } from './PopupContentHost'
+import { PopupInboxTriagePanel, setPopupInboxOpen, usePopupInboxOpen } from './PopupInboxBar'
+import { setPopupOpenTabsOpen, usePopupOpenTabsOpen } from '../popup-open-tabs-state'
+import { PopupOpenTabsPanel } from './PopupOpenTabsPanel'
 import '../popup-sync.css'
 
 type SyncWorkspace = ComponentType<{
@@ -47,6 +50,8 @@ export function PopupSyncTrigger() {
 /** The bookmark DOM keeps its size and identity while the island reveals over it. */
 export function PopupSyncIsland({ hidden }: { hidden: boolean }) {
   const open = usePopupSyncOpen()
+  const inboxOpen = usePopupInboxOpen()
+  const openTabsOpen = usePopupOpenTabsOpen()
   const { status, error } = usePopupSyncStatus()
   const activity = usePopupActivity()
   const [Workspace, setWorkspace] = useState<SyncWorkspace | null>(() => workspace)
@@ -82,6 +87,10 @@ export function PopupSyncIsland({ hidden }: { hidden: boolean }) {
   useEffect(() => {
     if (hidden && open) close(false)
   }, [hidden, open])
+  useEffect(() => {
+    if ((open || hidden) && inboxOpen) setPopupInboxOpen(false)
+    if ((open || hidden) && openTabsOpen) setPopupOpenTabsOpen(false)
+  }, [open, hidden, inboxOpen, openTabsOpen])
   useEffect(() => {
     const focus = (event: FocusEvent) => {
       if (isPopupSyncOpen() && (event.target as HTMLElement)?.closest('#search-input')) close(false)
@@ -128,7 +137,11 @@ export function PopupSyncIsland({ hidden }: { hidden: boolean }) {
         : 'RefreshCw'
   return <section ref={root} className="popup-sync-stage" hidden={hidden} data-sync-open={open ? 'true' : 'false'}>
     <div className="popup-sync-bookmarks" inert={open} aria-hidden={open || undefined}>
-      <PopupContentHost />
+      <div className="h-full min-h-0" inert={inboxOpen || openTabsOpen || undefined} aria-hidden={inboxOpen || openTabsOpen || undefined}>
+        <PopupContentHost />
+      </div>
+      {inboxOpen ? <PopupInboxTriagePanel className="absolute inset-0 z-10" /> : null}
+      {openTabsOpen ? <PopupOpenTabsPanel className="absolute inset-0 z-10" /> : null}
     </div>
     <div className="popup-sync-surface">
       <div className="popup-sync-page" inert={open} aria-hidden={open || undefined}>

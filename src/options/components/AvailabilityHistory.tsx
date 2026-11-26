@@ -47,7 +47,7 @@ const HISTORY_RUN_IDENTITY_CLASS =
 const HISTORY_RUN_TITLE_CLASS =
   'text-sm font-medium leading-[1.4] text-ds-text-primary'
 const HISTORY_RUN_LATEST_TAG_CLASS =
-  'inline-flex h-5 items-center rounded-full border border-ds-border bg-ds-bg-page px-2 text-xs font-medium leading-none text-ds-text-secondary'
+  'inline-flex h-5 items-center rounded-full border border-ds-border bg-ds-page px-2 text-xs font-medium leading-none text-ds-text-secondary'
 const HISTORY_RUN_SCOPE_CLASS =
   'text-xs text-ds-text-muted [overflow-wrap:anywhere]'
 const HISTORY_RUN_TIME_CLASS =
@@ -67,7 +67,7 @@ const HISTORY_TREND_BAR_CLASS =
 const HISTORY_RUN_DELTA_CLASS =
   'text-xs leading-[1.55] text-ds-text-muted tabular-nums'
 const HISTORY_DETAILS_WELL_CLASS =
-  'mt-3 rounded-ds-sm border border-ds-border-subtle bg-ds-bg-page/75 p-4 max-[760px]:p-3.5'
+  'mt-3 rounded-ds-sm border border-ds-border-subtle bg-ds-page/75 p-4 max-[760px]:p-3.5'
 const HISTORY_RUN_SECTION_CLASS = 'min-w-0'
 const HISTORY_RUN_SECTION_HEADER_CLASS =
   'flex items-center justify-between gap-2 pb-2 text-xs font-medium text-ds-text-secondary'

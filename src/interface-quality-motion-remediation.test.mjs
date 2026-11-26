@@ -23,9 +23,8 @@ const settingsDrawer = read('src/newtab/components/SettingsDrawer.tsx')
 const settingsDrawerMode = read('src/newtab/settings-drawer-mode.ts')
 const bookmarkClasses = read('src/newtab/components/bookmarkTileClasses.ts')
 const folderClasses = read('src/newtab/components/folderSectionClasses.ts')
-const speedDialClasses = read('src/newtab/components/speedDialClasses.ts')
 const bookmarkContent = read('src/newtab/components/NewtabBookmarkContent.tsx')
-const speedDial = read('src/newtab/components/NewtabSpeedDialPanel.tsx')
+const spacesPinnedTab = read('src/newtab/components/widgets/SpacesPinnedTab.tsx')
 const newtabController = read('src/newtab/newtab-controller.ts')
 const popupChips = read('src/popup/components/PopupSearchChips.tsx')
 const popupActivity = read('src/popup/components/PopupActivityHost.tsx')
@@ -255,12 +254,10 @@ assert.ok(
 assert.ok(
   bookmarkClasses.includes('touch-pan-y') &&
     bookmarkClasses.includes('h-10 w-10') &&
-    speedDialClasses.includes('touch-pan-y') &&
-    speedDialClasses.includes('h-10 w-10') &&
+    spacesPinnedTab.includes('touch-pan-y') &&
     folderClasses.includes('curator-compact-hit-target') &&
-    bookmarkContent.includes('data-bookmark-drag-handle') &&
-    speedDial.includes('data-speed-dial-drag-handle'),
-  'Coarse pointers need dedicated 40px drag affordances while card bodies retain vertical panning.'
+    bookmarkContent.includes('data-bookmark-drag-handle'),
+  'Coarse pointers need dedicated 40px drag affordances while bookmark and pinned tiles retain vertical panning.'
 )
 
 assert.ok(
@@ -274,9 +271,9 @@ assert.ok(
 assert.ok(
   bookmarkContent.includes('aria-keyshortcuts') &&
     bookmarkContent.includes('aria-live="polite"') &&
-    speedDial.includes('aria-keyshortcuts') &&
+    spacesPinnedTab.includes('aria-keyshortcuts') &&
+    spacesPinnedTab.includes('handleTileKeyDown') &&
     newtabController.includes('reorderBookmarkByKeyboard') &&
-    newtabController.includes('reorderSpeedDialByKeyboard') &&
     newtabController.includes('reorderFolderByKeyboard'),
   'Every New Tab reorder path must have keyboard commands, focus follow-through, and announcements.'
 )

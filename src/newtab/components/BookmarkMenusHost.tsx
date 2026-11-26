@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type RefObject } from 'react'
+import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type RefObject } from 'react'
 import { Icon, type IconName } from '../../ui/icons/Icon'
 import { Button } from '../../ui/base/Button'
 import { StatusMessage } from '../../ui/base/StatusMessage'
@@ -9,8 +9,17 @@ import { InlineMenuList, type InlineMenuAction } from '../../ui/base/Menu'
 import { Select } from '../../ui/base/Select'
 import { cx } from '../../ui/base/utils'
 import { computeMenuAnchorOrigin } from '../../shared/anchor-origin'
-import { NewtabGlassSurface } from './NewtabGlassSurface'
+import { BookmarkQuickTagPopover } from '../../ui/components/BookmarkQuickTagPopover'
+import { NewtabDialogGlassSurface } from './NewtabDialogGlassSurface'
+import { NewtabFloatingSurface, NewtabGlassSurface } from './NewtabGlassSurface'
+import { NewtabQuicklinkPopover } from './NewtabQuicklinkPopover'
+import { useNewtabZenMode } from '../newtab-zen-store'
+import { NewtabBookmarkPeekHost } from './NewtabBookmarkPeekHost'
 import {
+  dispatchNewtabBookmarkQrTarget,
+  dispatchNewtabBookmarkQuicklinkTarget,
+  dispatchNewtabBookmarkQuickTagTarget,
+  dispatchNewtabBookmarkReminderTarget,
   useNewtabBookmarkMenusView,
   type NewtabBookmarkAddMenuView,
   type NewtabBookmarkEditMenuView,
@@ -26,17 +35,35 @@ import type {
   BookmarkMenuTextFieldViewModel
 } from '../bookmark-menu-view-models'
 
+const LazyBookmarkQrDialog = lazy(() =>
+  import('../../ui/components/BookmarkQrDialog').then((module) => ({
+    default: module.BookmarkQrDialog
+  }))
+)
+
+const LazyBookmarkReminderDialog = lazy(() =>
+  import('../../ui/components/BookmarkReminderDialog').then((module) => ({
+    default: module.BookmarkReminderDialog
+  }))
+)
+
 const MENU_ACTION_ICON_BY_ACTION: Record<BookmarkMenuActionIcon, IconName> = {
+  bell: 'Bell',
+  clock: 'Clock',
   copy: 'Copy',
+  'external-link': 'ExternalLink',
+  'file-text': 'FileText',
   folder: 'Folder',
   'folder-open': 'FolderOpen',
   'folder-plus': 'FolderPlus',
   move: 'Move',
   pin: 'Pin',
   plus: 'Plus',
+  'qr-code': 'QrCode',
   refresh: 'RefreshCw',
   save: 'Save',
   sort: 'ArrowUpDown',
+  tag: 'Tag',
   trash: 'Trash2'
 }
 
@@ -62,12 +89,116 @@ const MENU_WARNING_STATUS_CLASS = `${MENU_FEEDBACK_CLASS} bookmark-menu-status b
 
 export function BookmarkMenusHost() {
   const menus = useNewtabBookmarkMenusView()
+  const zenMode = useNewtabZenMode()
+  const [qrDialogMounted, setQrDialogMounted] = useState(false)
+  const [reminderDialogMounted, setReminderDialogMounted] = useState(false)
+
+  useEffect(() => {
+    if (menus.qrTarget && !qrDialogMounted) {
+      setQrDialogMounted(true)
+    }
+  }, [menus.qrTarget, qrDialogMounted])
+
+  useEffect(() => {
+    if (zenMode && menus.quickTagTarget) {
+      dispatchNewtabBookmarkQuickTagTarget(null)
+    }
+  }, [zenMode, menus.quickTagTarget])
+
+  useEffect(() => {
+    if (menus.reminderTarget && !reminderDialogMounted) {
+      setReminderDialogMounted(true)
+    }
+  }, [menus.reminderTarget, reminderDialogMounted])
 
   return (
     <>
       {menus.edit ? <BookmarkEditMenuHost key={`edit:${menus.edit.sessionId}`} view={menus.edit} /> : null}
       {menus.add ? <BookmarkAddMenuHost key={`add:${menus.add.sessionId}`} view={menus.add} /> : null}
       {menus.folder ? <BookmarkFolderMenuHost key={`folder:${menus.folder.sessionId}`} view={menus.folder} /> : null}
+      {qrDialogMounted ? (
+        <NewtabDialogGlassSurface>
+          <Suspense fallback={null}>
+            <LazyBookmarkQrDialog
+            open={Boolean(menus.qrTarget)}
+            onOpenChange={(nextOpen) => {
+              if (!nextOpen) {
+                const returnFocusElement = menus.qrTarget?.returnFocusElement
+                dispatchNewtabBookmarkQrTarget(null)
+                if (returnFocusElement) {
+                  window.requestAnimationFrame(() => {
+                    if (returnFocusElement.isConnected) {
+                      returnFocusElement.focus({ preventScroll: true })
+                    }
+                  })
+                }
+              }
+            }}
+              title={menus.qrTarget?.title ?? ''}
+              url={menus.qrTarget?.url ?? ''}
+            />
+          </Suspense>
+        </NewtabDialogGlassSurface>
+      ) : null}
+      {reminderDialogMounted ? (
+        <NewtabDialogGlassSurface>
+          <Suspense fallback={null}>
+            <LazyBookmarkReminderDialog
+            open={Boolean(menus.reminderTarget)}
+            onOpenChange={(nextOpen) => {
+              if (!nextOpen) {
+                const returnFocusElement = menus.reminderTarget?.returnFocusElement
+                dispatchNewtabBookmarkReminderTarget(null)
+                if (returnFocusElement) {
+                  window.requestAnimationFrame(() => {
+                    if (returnFocusElement.isConnected) {
+                      returnFocusElement.focus({ preventScroll: true })
+                    }
+                  })
+                }
+              }
+            }}
+            bookmarkId={menus.reminderTarget?.bookmarkId}
+            title={menus.reminderTarget?.title ?? ''}
+            url={menus.reminderTarget?.url ?? ''}
+              onScheduled={(item, updatedExisting) => {
+                menus.reminderTarget?.onScheduled?.(item.title, updatedExisting)
+              }}
+            />
+          </Suspense>
+        </NewtabDialogGlassSurface>
+      ) : null}
+      <NewtabQuicklinkPopover
+        target={menus.quicklinkTarget}
+        onClose={() => {
+          const returnFocusElement = menus.quicklinkTarget?.returnFocusElement
+          dispatchNewtabBookmarkQuicklinkTarget(null)
+          if (returnFocusElement) {
+            window.requestAnimationFrame(() => {
+              if (returnFocusElement.isConnected) {
+                returnFocusElement.focus({ preventScroll: true })
+              }
+            })
+          }
+        }}
+      />
+      <BookmarkQuickTagPopover
+        target={menus.quickTagTarget}
+        surface="newtab"
+        SurfaceComponent={NewtabFloatingSurface}
+        onClose={(options) => {
+          const returnFocusElement = menus.quickTagTarget?.returnFocusElement
+          dispatchNewtabBookmarkQuickTagTarget(null)
+          if (options?.restoreFocus && returnFocusElement) {
+            window.requestAnimationFrame(() => {
+              if (returnFocusElement.isConnected) {
+                returnFocusElement.focus({ preventScroll: true })
+              }
+            })
+          }
+        }}
+      />
+      <NewtabBookmarkPeekHost />
     </>
   )
 }
@@ -699,7 +830,16 @@ function toInlineMenuAction(
 ): InlineMenuAction {
   return {
     id: action.id,
-    label: action.feedback ? <CopyActionContent feedback={action.feedback} label={action.label} /> : action.label,
+    label: action.feedback
+      ? <CopyActionContent feedback={action.feedback} label={action.label} />
+      : action.hint
+        ? (
+          <span className="flex min-w-0 flex-1 items-center justify-between gap-2">
+            <span className="min-w-0 truncate">{action.label}</span>
+            <span className="shrink-0 text-[11px] text-ds-text-muted">{action.hint}</span>
+          </span>
+        )
+        : action.label,
     icon: action.feedback ? undefined : MENU_ACTION_ICON_BY_ACTION[action.icon],
     children: action.children ? () => action.children!().map(child => toInlineMenuAction(child, actionRefs)) : undefined,
     disabled: action.disabled,

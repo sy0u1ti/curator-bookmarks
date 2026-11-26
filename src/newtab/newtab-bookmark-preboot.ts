@@ -6,6 +6,7 @@ import { readFaviconContrast } from './favicon-contrast.js'
 
 export const NEWTAB_BOOKMARK_PREBOOT_ROOT_ID = 'newtab-bookmark-preboot'
 export const NEWTAB_BOOKMARK_PREBOOT_STORAGE_KEY = 'curatorNewTabBookmarkPreboot'
+export const NEWTAB_PRIVACY_MODE_PREBOOT_MIRROR_KEY = 'curatorNewTabPrivacyModeMirror'
 
 const NEWTAB_BOOKMARK_PREBOOT_STYLE_ID = 'newtab-bookmark-preboot-style'
 const NEWTAB_BOOKMARK_PREBOOT_VERSION = 8
@@ -134,11 +135,24 @@ export interface NewtabBookmarkPrebootFaviconLoadAttributes {
 type BookmarkPrebootStorage = Pick<Storage, 'getItem' | 'removeItem' | 'setItem'>
 type BookmarkPrebootWindow = Pick<Window, 'innerHeight' | 'innerWidth'>
 
+function isNewtabPrivacyMirrorEnabled(storage: BookmarkPrebootStorage): boolean {
+  try {
+    const rawValue = storage.getItem(NEWTAB_PRIVACY_MODE_PREBOOT_MIRROR_KEY)
+    return rawValue === '1' || rawValue === 'true'
+  } catch {
+    return false
+  }
+}
+
 export function installNewtabBookmarkPreboot(
   documentRef: Document = document,
   windowRef: Window = window,
   storage: BookmarkPrebootStorage = window.localStorage
 ): void {
+  if (isNewtabPrivacyMirrorEnabled(storage)) {
+    clearNewtabBookmarkPrebootSnapshot(storage)
+    return
+  }
   const snapshot = readNewtabBookmarkPrebootSnapshot(storage)
   if (!snapshot || !isFreshNewtabBookmarkPrebootSnapshot(snapshot)) {
     return
@@ -156,6 +170,10 @@ export function writeNewtabBookmarkPrebootSnapshotFromView(
   options: NewtabBookmarkPrebootSnapshotOptions = {},
   storage: BookmarkPrebootStorage = window.localStorage
 ): NewtabBookmarkPrebootSnapshot | null {
+  if (isNewtabPrivacyMirrorEnabled(storage)) {
+    clearNewtabBookmarkPrebootSnapshot(storage)
+    return null
+  }
   const snapshot = createNewtabBookmarkPrebootSnapshot(view, options)
   if (!snapshot) {
     clearNewtabBookmarkPrebootSnapshot(storage)

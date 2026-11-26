@@ -1,3 +1,5 @@
+import { NEWTAB_GLASS_SETTINGS_LOCAL_CACHE_KEY } from '../shared/newtab-privacy-mirror.js'
+
 export interface NewtabGlassSettings {
   tint: number
   blur: number
@@ -6,7 +8,7 @@ export interface NewtabGlassSettings {
   highlight: number
 }
 export type NewtabGlassSettingKey = keyof NewtabGlassSettings
-export const GLASS_SETTINGS_CACHE_KEY = 'curator-newtab-glass-v1'
+export const GLASS_SETTINGS_CACHE_KEY = NEWTAB_GLASS_SETTINGS_LOCAL_CACHE_KEY
 
 // GlassSurface's Frosted path is controlled entirely by CSS.
 export const DEFAULT_GLASS_SETTINGS: Readonly<NewtabGlassSettings> = {

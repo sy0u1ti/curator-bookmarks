@@ -46,6 +46,8 @@ export interface NewtabBackgroundSettingsActions {
   onFileSelect: (mediaType: 'image' | 'video', file: File) => void
   onFieldChange: (key: NewtabBackgroundSettingsFieldKey, value: number | string | boolean) => void
   onUrlCommit: () => void
+  onApplyGalleryWallpaper?: (url: string, title?: string) => void
+  onRevertGalleryWallpaper?: (snapshot: { type: string; url: string }) => void
 }
 
 const EMPTY_VIEW: NewtabBackgroundSettingsView = {
@@ -68,7 +70,9 @@ const EMPTY_VIEW: NewtabBackgroundSettingsView = {
 const EMPTY_ACTIONS: NewtabBackgroundSettingsActions = {
   onFileSelect: () => {},
   onFieldChange: () => {},
-  onUrlCommit: () => {}
+  onUrlCommit: () => {},
+  onApplyGalleryWallpaper: () => {},
+  onRevertGalleryWallpaper: () => {}
 }
 
 let backgroundSettingsActions: NewtabBackgroundSettingsActions = EMPTY_ACTIONS
@@ -143,4 +147,24 @@ export function dispatchNewtabBackgroundFileSelect(
   file: File
 ): void {
   backgroundSettingsActions.onFileSelect(mediaType, file)
+}
+
+export function dispatchNewtabApplyGalleryWallpaper(url: string, title = ''): void {
+  if (backgroundSettingsActions.onApplyGalleryWallpaper) {
+    backgroundSettingsActions.onApplyGalleryWallpaper(url, title)
+    return
+  }
+  backgroundSettingsActions.onFieldChange('type', 'urls')
+  backgroundSettingsActions.onFieldChange('url', url)
+}
+
+export function dispatchNewtabRevertGalleryWallpaper(snapshot: { type: string; url: string }): void {
+  if (backgroundSettingsActions.onRevertGalleryWallpaper) {
+    backgroundSettingsActions.onRevertGalleryWallpaper(snapshot)
+    return
+  }
+  backgroundSettingsActions.onFieldChange('type', snapshot.type)
+  if (snapshot.type === 'urls') {
+    backgroundSettingsActions.onFieldChange('url', snapshot.url)
+  }
 }

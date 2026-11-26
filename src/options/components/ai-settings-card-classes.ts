@@ -24,13 +24,13 @@ export const AI_SETTINGS_SUBTITLE_CLASS =
   'mt-1 mb-0 text-[13px] leading-[1.55] text-ds-text-secondary'
 
 export const AI_SETTINGS_STATUS_BADGE_CLASS =
-  'inline-flex min-h-6 w-fit flex-none items-center justify-center rounded-full border border-ds-border bg-ds-bg-page px-2.5 text-xs font-medium leading-none tracking-[0] text-ds-text-secondary'
+  'inline-flex min-h-6 w-fit flex-none items-center justify-center rounded-full border border-ds-border bg-ds-page px-2.5 text-xs font-medium leading-none tracking-[0] text-ds-text-secondary'
 
 export const AI_SETTINGS_INLINE_STATUS_CLASS =
   'inline-flex min-h-6 w-fit flex-none items-center justify-center rounded-full border px-2.5 text-xs font-medium leading-none tracking-[0]'
 
 export const AI_SETTINGS_STATUS_TONE_CLASS = {
-  muted: 'border-ds-border bg-ds-bg-page text-ds-text-secondary',
+  muted: 'border-ds-border bg-ds-page text-ds-text-secondary',
   success: 'border-ds-success/35 bg-ds-success-soft text-ds-success-text',
   warning: 'border-ds-warning/35 bg-ds-warning-soft text-ds-warning-text'
 } as const
@@ -39,7 +39,7 @@ export const AI_SETTINGS_ROW_CLASS =
   'grid min-h-[58px] grid-cols-[minmax(0,1fr)_auto] items-center gap-6 px-5 py-4 transition-colors duration-ds-fast ease-ds-standard hover:bg-ds-hover/50 max-[760px]:gap-4 max-[760px]:px-4'
 
 export const AI_SETTINGS_FOOTER_CLASS =
-  'flex flex-wrap items-center justify-end gap-2.5 border-t border-ds-border-subtle bg-ds-bg-page/65 px-5 py-3.5 max-[760px]:px-4'
+  'flex flex-wrap items-center justify-end gap-2.5 border-t border-ds-border-subtle bg-ds-page/65 px-5 py-3.5 max-[760px]:px-4'
 
 export const AI_SETTINGS_COPY_CLASS = 'min-w-0'
 

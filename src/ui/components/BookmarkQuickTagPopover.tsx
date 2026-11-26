@@ -1,0 +1,487 @@
+import { Popover as BasePopover } from '@base-ui/react/popover'
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ComponentPropsWithRef,
+  type ComponentType,
+  type KeyboardEvent
+} from 'react'
+import {
+  BOOKMARK_TAG_TAGS_LIMIT,
+  loadBookmarkTagIndex,
+  normalizeBookmarkTags,
+  saveManualBookmarkTags,
+  type BookmarkTagIndex
+} from '../../shared/bookmark-tags'
+import {
+  collectQuickTagOptions,
+  resolveQuickTagCreateCandidate,
+  toggleQuickTagValue
+} from '../../shared/quick-tag-picker'
+import { StatusMessage } from '../base/StatusMessage'
+import { cx } from '../base/utils'
+import { Icon } from '../icons/Icon'
+
+export interface BookmarkQuickTagTarget {
+  bookmarkId: string
+  title: string
+  url: string
+  path?: string
+  anchorElement: HTMLElement | null
+  returnFocusElement?: HTMLElement | null
+}
+
+export interface BookmarkQuickTagPopoverProps {
+  target: BookmarkQuickTagTarget | null
+  surface: 'popup' | 'newtab'
+  tagIndex?: BookmarkTagIndex | null
+  portalContainer?: HTMLElement | null
+  SurfaceComponent?: ComponentType<ComponentPropsWithRef<'div'>>
+  onTagIndexChange?: (nextIndex: BookmarkTagIndex) => void
+  onClose: (options?: { restoreFocus?: boolean }) => void
+}
+
+const POPUP_SURFACE_CLASS =
+  'bookmark-quick-tag-popover grid w-[min(232px,calc(100vw_-_20px))] gap-2 rounded-ds-md border border-ds-border bg-ds-surface-2 p-2.5 text-ds-text-primary shadow-ds-popover outline-none'
+const NEWTAB_SURFACE_CLASS =
+  'bookmark-quick-tag-popover grid w-[min(240px,calc(100vw_-_24px))] gap-2 rounded-ds-lg border border-[var(--newtab-glass-stroke)] p-2.5 text-[var(--ui-text-primary)] shadow-[var(--ui-shadow-panel)] outline-none'
+const HEADER_CLASS = 'flex min-w-0 items-center justify-between gap-1.5'
+const HEADER_COPY_CLASS = 'flex min-w-0 flex-1 items-center gap-1.5'
+const TITLE_CLASS = 'truncate text-xs font-semibold leading-tight text-current'
+const COUNT_CLASS = 'shrink-0 font-mono text-[10px] leading-none tabular-nums text-ds-text-muted'
+const CLOSE_BTN_CLASS =
+  'inline-flex h-6 w-6 shrink-0 cursor-pointer items-center justify-center rounded-ds-sm border-0 bg-transparent p-0 text-ds-text-muted outline-none transition-colors duration-ds-fast hover:bg-ds-hover hover:text-ds-text-primary focus-visible:outline focus-visible:outline-2 focus-visible:outline-ds-focus'
+const INPUT_CLASS =
+  'h-7 w-full min-w-0 rounded-ds-sm border border-ds-border bg-ds-page px-2 text-xs text-ds-text-primary placeholder:text-ds-text-muted outline-none focus:border-ds-accent focus:shadow-[inset_0_0_0_2px_var(--ds-accent-soft)]'
+const LIST_CLASS = 'ds-scrollbar grid max-h-[192px] gap-0.5 overflow-y-auto'
+const OPTION_CLASS =
+  'flex h-7 w-full min-w-0 cursor-pointer items-center gap-2 rounded-ds-sm border-0 bg-transparent px-1.5 text-left text-xs text-ds-text-primary outline-none transition-colors duration-ds-fast hover:bg-ds-hover data-[highlighted=true]:bg-ds-hover disabled:cursor-default disabled:opacity-50'
+const CHECKBOX_CLASS =
+  'inline-flex h-3.5 w-3.5 shrink-0 items-center justify-center rounded-ds-xs border border-ds-border bg-transparent text-transparent transition-colors duration-ds-fast data-[checked=true]:border-ds-accent data-[checked=true]:bg-ds-accent data-[checked=true]:text-ds-accent-contrast'
+
+function BookmarkQuickTagBody({
+  target,
+  surface,
+  tagIndex: externalTagIndex,
+  SurfaceComponent,
+  onTagIndexChange,
+  onClose
+}: {
+  target: BookmarkQuickTagTarget
+  surface: 'popup' | 'newtab'
+  tagIndex?: BookmarkTagIndex | null
+  SurfaceComponent?: ComponentType<ComponentPropsWithRef<'div'>>
+  onTagIndexChange?: (nextIndex: BookmarkTagIndex) => void
+  onClose: (options?: { restoreFocus?: boolean }) => void
+}) {
+  const [localIndex, setLocalIndex] = useState<BookmarkTagIndex | null>(externalTagIndex ?? null)
+  const [manualTags, setManualTags] = useState<string[]>(() =>
+    normalizeBookmarkTags(externalTagIndex?.records?.[target.bookmarkId]?.manualTags, BOOKMARK_TAG_TAGS_LIMIT)
+  )
+  const [query, setQuery] = useState('')
+  const [activeIndex, setActiveIndex] = useState(0)
+  const [error, setError] = useState('')
+  const [loading, setLoading] = useState(!externalTagIndex)
+  const inputRef = useRef<HTMLInputElement | null>(null)
+  const listRef = useRef<HTMLDivElement | null>(null)
+  const composingRef = useRef(false)
+  const manualTagsRef = useRef<string[]>(manualTags)
+  const lastSavedTagsRef = useRef<string[]>(manualTags)
+  const activeBookmarkIdRef = useRef<string>(target.bookmarkId)
+  const writeQueueRef = useRef<Promise<void>>(Promise.resolve())
+  const pendingWritesRef = useRef(0)
+  const externalTagIndexRef = useRef(externalTagIndex)
+
+  manualTagsRef.current = manualTags
+  activeBookmarkIdRef.current = target.bookmarkId
+  externalTagIndexRef.current = externalTagIndex
+
+  useEffect(() => {
+    setQuery('')
+    setActiveIndex(0)
+    setError('')
+    const currentExternal = externalTagIndexRef.current
+    const record = currentExternal?.records?.[target.bookmarkId]
+    const initialTags = normalizeBookmarkTags(record?.manualTags, BOOKMARK_TAG_TAGS_LIMIT)
+    setLocalIndex(currentExternal ?? null)
+    setManualTags(initialTags)
+    manualTagsRef.current = initialTags
+    lastSavedTagsRef.current = initialTags
+
+    if (currentExternal) {
+      setLoading(false)
+      return
+    }
+    let cancelled = false
+    setLoading(true)
+    void loadBookmarkTagIndex()
+      .then((loaded) => {
+        if (cancelled) return
+        setLocalIndex(loaded)
+        if (pendingWritesRef.current === 0) {
+          const loadedTags = normalizeBookmarkTags(
+            loaded.records?.[target.bookmarkId]?.manualTags,
+            BOOKMARK_TAG_TAGS_LIMIT
+          )
+          setManualTags(loadedTags)
+          manualTagsRef.current = loadedTags
+          lastSavedTagsRef.current = loadedTags
+        }
+        setLoading(false)
+      })
+      .catch((reason) => {
+        if (cancelled) return
+        console.warn('[BookmarkQuickTagPopover] loadBookmarkTagIndex failed', reason)
+        setError(reason instanceof Error ? reason.message : '标签库读取失败，请重试。')
+        setLoading(false)
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [target.bookmarkId])
+
+  useEffect(() => {
+    if (!externalTagIndex || pendingWritesRef.current > 0) return
+    setLocalIndex(externalTagIndex)
+    const synced = normalizeBookmarkTags(
+      externalTagIndex.records?.[target.bookmarkId]?.manualTags,
+      BOOKMARK_TAG_TAGS_LIMIT
+    )
+    setManualTags(synced)
+    manualTagsRef.current = synced
+    lastSavedTagsRef.current = synced
+  }, [externalTagIndex, target.bookmarkId])
+
+  const record = localIndex?.records?.[target.bookmarkId] ?? null
+  const options = useMemo(
+    () => collectQuickTagOptions(localIndex, record, manualTags, query, 40),
+    [localIndex, record, manualTags, query]
+  )
+  const createCandidate = useMemo(
+    () => resolveQuickTagCreateCandidate(query, options, manualTags),
+    [query, options, manualTags]
+  )
+  const totalItems = options.length + (createCandidate ? 1 : 0)
+
+  useEffect(() => {
+    setActiveIndex((prev) => {
+      if (totalItems <= 0) return 0
+      return Math.min(prev, totalItems - 1)
+    })
+  }, [totalItems])
+
+  useEffect(() => {
+    const activeNode = listRef.current?.querySelector<HTMLElement>('[data-highlighted="true"]')
+    activeNode?.scrollIntoView({ block: 'nearest' })
+  }, [activeIndex, query])
+
+  const persistTags = useCallback(
+    (nextTags: string[]) => {
+      const bookmarkId = target.bookmarkId
+      const payload = {
+        bookmarkId,
+        url: target.url,
+        title: target.title,
+        path: target.path || ''
+      }
+      setManualTags(nextTags)
+      manualTagsRef.current = nextTags
+      setError('')
+      pendingWritesRef.current += 1
+      writeQueueRef.current = writeQueueRef.current
+        .catch(() => {})
+        .then(async () => {
+          try {
+            const savedIndex = await saveManualBookmarkTags(payload, nextTags)
+            onTagIndexChange?.(savedIndex)
+            if (activeBookmarkIdRef.current === bookmarkId) {
+              setLocalIndex(savedIndex)
+              const persisted = normalizeBookmarkTags(
+                savedIndex.records?.[bookmarkId]?.manualTags,
+                BOOKMARK_TAG_TAGS_LIMIT
+              )
+              lastSavedTagsRef.current = persisted
+              if (pendingWritesRef.current === 1) {
+                setManualTags(persisted)
+                manualTagsRef.current = persisted
+              }
+            }
+          } catch (reason) {
+            console.warn('[BookmarkQuickTagPopover] saveManualBookmarkTags failed', reason)
+            if (activeBookmarkIdRef.current === bookmarkId) {
+              setManualTags(lastSavedTagsRef.current)
+              manualTagsRef.current = lastSavedTagsRef.current
+              setError(reason instanceof Error ? reason.message : '标签保存失败，已回滚。')
+            }
+          } finally {
+            pendingWritesRef.current = Math.max(0, pendingWritesRef.current - 1)
+          }
+        })
+    },
+    [onTagIndexChange, target.bookmarkId, target.path, target.title, target.url]
+  )
+
+  const handleToggleTag = useCallback(
+    (tag: string) => {
+      const result = toggleQuickTagValue(manualTagsRef.current, tag)
+      if ('error' in result) {
+        setError(result.error)
+        return
+      }
+      persistTags(result.nextTags)
+    },
+    [persistTags]
+  )
+
+  const handleCreateCandidate = useCallback(() => {
+    if (!createCandidate) return
+    if (!createCandidate.canCreate) {
+      setError(createCandidate.error)
+      return
+    }
+    const result = toggleQuickTagValue(manualTagsRef.current, query)
+    if ('error' in result) {
+      setError(result.error)
+      return
+    }
+    setQuery('')
+    setActiveIndex(0)
+    persistTags(result.nextTags)
+    inputRef.current?.focus({ preventScroll: true })
+  }, [createCandidate, persistTags, query])
+
+  const handleInputKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
+    if (composingRef.current || event.nativeEvent.isComposing) {
+      return
+    }
+    if (event.key === 'Escape') {
+      event.preventDefault()
+      event.stopPropagation()
+      event.nativeEvent.stopPropagation()
+      event.nativeEvent.stopImmediatePropagation()
+      onClose({ restoreFocus: true })
+      return
+    }
+    if (event.key === 'ArrowDown') {
+      if (totalItems > 0) {
+        event.preventDefault()
+        setActiveIndex((prev) => (prev + 1) % totalItems)
+      }
+      return
+    }
+    if (event.key === 'ArrowUp') {
+      if (totalItems > 0) {
+        event.preventDefault()
+        setActiveIndex((prev) => (prev - 1 + totalItems) % totalItems)
+      }
+      return
+    }
+    if (event.key === 'Enter') {
+      event.preventDefault()
+      if (activeIndex < options.length) {
+        handleToggleTag(options[activeIndex].tag)
+      } else if (createCandidate) {
+        handleCreateCandidate()
+      }
+      return
+    }
+    if (event.key === ' ' && !query && activeIndex < options.length) {
+      event.preventDefault()
+      handleToggleTag(options[activeIndex].tag)
+    }
+  }
+
+  const surfaceClass = surface === 'newtab' ? NEWTAB_SURFACE_CLASS : POPUP_SURFACE_CLASS
+  const content = (
+    <>
+      <div className={HEADER_CLASS}>
+        <div className={HEADER_COPY_CLASS}>
+          <Icon name="Tag" size={12} className="shrink-0 text-ds-text-muted" aria-hidden="true" />
+          <span className={TITLE_CLASS} title={target.title}>
+            {target.title || '快速标签'}
+          </span>
+        </div>
+        <span className={COUNT_CLASS} data-quick-tag-count="true">
+          {manualTags.length}/{BOOKMARK_TAG_TAGS_LIMIT}
+        </span>
+        <button
+          type="button"
+          className={CLOSE_BTN_CLASS}
+          aria-label="关闭快速标签"
+          onClick={() => onClose({ restoreFocus: true })}
+        >
+          <Icon name="X" size={13} aria-hidden="true" />
+        </button>
+      </div>
+
+      <input
+        ref={inputRef}
+        id="bookmark-quick-tag-input"
+        type="text"
+        value={query}
+        maxLength={32}
+        autoComplete="off"
+        spellCheck={false}
+        placeholder="搜索或新建标签"
+        aria-label="搜索或新建标签"
+        className={INPUT_CLASS}
+        onChange={(event) => {
+          setQuery(event.target.value)
+          setActiveIndex(0)
+          if (error) setError('')
+        }}
+        onCompositionStart={() => {
+          composingRef.current = true
+        }}
+        onCompositionEnd={() => {
+          composingRef.current = false
+        }}
+        onKeyDown={handleInputKeyDown}
+      />
+
+      <div ref={listRef} role="listbox" aria-label="书签标签列表" className={LIST_CLASS}>
+        {loading && !options.length ? (
+          <div className="px-2 py-2 text-center text-[11px] text-ds-text-muted">加载标签…</div>
+        ) : null}
+        {options.map((option, idx) => {
+          const highlighted = idx === activeIndex
+          return (
+            <button
+              key={option.tag}
+              type="button"
+              role="option"
+              aria-selected={option.checked}
+              data-quick-tag-option={option.tag}
+              data-checked={option.checked ? 'true' : undefined}
+              data-highlighted={highlighted ? 'true' : undefined}
+              className={OPTION_CLASS}
+              onMouseEnter={() => setActiveIndex(idx)}
+              onMouseDown={(event) => event.preventDefault()}
+              onClick={() => handleToggleTag(option.tag)}
+            >
+              <span className={CHECKBOX_CLASS} data-checked={option.checked ? 'true' : undefined} aria-hidden="true">
+                <Icon name="Check" size={10} aria-hidden="true" />
+              </span>
+              <span className="min-w-0 flex-1 truncate">#{option.tag}</span>
+              {option.aiSuggested ? (
+                <span className="shrink-0 rounded-ds-xs border border-ds-border-subtle px-1 font-mono text-[9px] leading-tight text-ds-text-muted">
+                  AI
+                </span>
+              ) : null}
+              {option.count > 1 ? (
+                <span className="shrink-0 font-mono text-[10px] tabular-nums text-ds-text-muted">
+                  {option.count}
+                </span>
+              ) : null}
+            </button>
+          )
+        })}
+
+        {createCandidate ? (
+          <button
+            type="button"
+            role="option"
+            aria-selected={false}
+            disabled={!createCandidate.canCreate}
+            data-quick-tag-create="true"
+            data-highlighted={activeIndex === options.length ? 'true' : undefined}
+            className={cx(OPTION_CLASS, createCandidate.canCreate && 'text-ds-accent-text')}
+            onMouseEnter={() => setActiveIndex(options.length)}
+            onMouseDown={(event) => event.preventDefault()}
+            onClick={handleCreateCandidate}
+          >
+            <Icon name="Plus" size={12} className="shrink-0" aria-hidden="true" />
+            <span className="min-w-0 flex-1 truncate">新建「{createCandidate.tag}」</span>
+          </button>
+        ) : null}
+
+        {!loading && !options.length && !createCandidate ? (
+          <div className="px-2 py-2 text-center text-[11px] text-ds-text-muted">输入名称回车新建标签</div>
+        ) : null}
+      </div>
+
+      {error || (createCandidate && !createCandidate.canCreate) ? (
+        <StatusMessage tone="error" className="text-[11px] leading-snug">
+          {error || createCandidate?.error}
+        </StatusMessage>
+      ) : null}
+    </>
+  )
+
+  return (
+    <BasePopover.Popup
+      id="bookmark-quick-tag-popover"
+      role="dialog"
+      aria-label={`快速标签：${target.title || '书签'}`}
+      data-overlay-surface="quick-tag"
+      initialFocus={inputRef}
+      finalFocus={false}
+      onKeyDown={(event) => {
+        if (event.key === 'Escape') {
+          event.preventDefault()
+          event.stopPropagation()
+          event.nativeEvent.stopPropagation()
+          event.nativeEvent.stopImmediatePropagation()
+          onClose({ restoreFocus: true })
+        }
+      }}
+      render={
+        SurfaceComponent ? (
+          <SurfaceComponent className={surfaceClass} />
+        ) : (
+          <div className={surfaceClass} />
+        )
+      }
+    >
+      {content}
+    </BasePopover.Popup>
+  )
+}
+
+export function BookmarkQuickTagPopover({
+  target,
+  surface,
+  tagIndex,
+  portalContainer,
+  SurfaceComponent,
+  onTagIndexChange,
+  onClose
+}: BookmarkQuickTagPopoverProps) {
+  const open = Boolean(target && target.anchorElement && target.anchorElement.isConnected)
+  return (
+    <BasePopover.Root
+      open={open}
+      onOpenChange={(nextOpen, details) => {
+        if (!nextOpen) {
+          const restoreFocus = details?.reason !== 'outside-press'
+          onClose({ restoreFocus })
+        }
+      }}
+    >
+      <BasePopover.Portal container={portalContainer ?? undefined}>
+        <BasePopover.Positioner
+          anchor={target?.anchorElement ?? undefined}
+          side="bottom"
+          align="start"
+          sideOffset={6}
+          collisionPadding={10}
+          className="z-[10060] outline-none"
+        >
+          {target ? (
+            <BookmarkQuickTagBody
+              target={target}
+              surface={surface}
+              tagIndex={tagIndex}
+              SurfaceComponent={SurfaceComponent}
+              onTagIndexChange={onTagIndexChange}
+              onClose={onClose}
+            />
+          ) : null}
+        </BasePopover.Positioner>
+      </BasePopover.Portal>
+    </BasePopover.Root>
+  )
+}

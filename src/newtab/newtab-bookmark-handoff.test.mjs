@@ -16,7 +16,8 @@ const PREBOOT_VERSION = Number(
 
 const TITLE_SETTLE_DELAY_MS = 1_600
 const EXPECTED_GLASS_BACKGROUND = 'rgba(0, 0, 0, 0.13)'
-const EXPECTED_GLASS_FILTER = 'blur(12px)'
+const EXPECTED_GLASS_FILTER = 'blur(12px) saturate(1.4) brightness(1)'
+const EXPECTED_PANEL_GLASS_FILTER = 'blur(16px) saturate(1.15) brightness(1)'
 const visualCaptureDir = process.env.CURATOR_NEWTAB_HANDOFF_CAPTURE_DIR
 const CAPTURE_WALLPAPER_DATA_URL = 'data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSIzMiIgaGVpZ2h0PSIzMiI+PHJlY3Qgd2lkdGg9IjMyIiBoZWlnaHQ9IjMyIiBmaWxsPSIjZmZmIi8+PHBhdGggZD0iTTAgMGgxNnYxNkgwek0xNiAxNmgxNnYxNkgxNnoiIGZpbGw9IiMwMDAiLz48L3N2Zz4='
 const CAPTURE_WALLPAPER_URL = 'https://example.com/curator-handoff-checker.svg'
@@ -394,12 +395,10 @@ try {
   const frames = await page.evaluate(() => window.__curatorBookmarkHandoffFrames || [])
   const backgroundLifecycleDiagnostics = assertPersistentBackgroundLifecycle(frames, 'first refresh')
   const startupGlassDiagnostics = assertStableStartupGlass(frames, 'first refresh')
-  const glassPresentedAt = await page.evaluate(() =>
-    performance.getEntriesByName('newtab.glassPresented', 'mark').at(-1)?.startTime ?? null
-  )
+  const firstLiveGlassFrame = frames.find((frame) => frame.liveSurface?.painted)
   const firstInteractiveFrame = frames.find((frame) => frame.liveInteractive)
-  const interactionHandoffMs = firstInteractiveFrame && glassPresentedAt !== null
-    ? firstInteractiveFrame.now - glassPresentedAt
+  const interactionHandoffMs = firstInteractiveFrame && firstLiveGlassFrame
+    ? firstInteractiveFrame.now - firstLiveGlassFrame.now
     : null
   const visibleFrames = frames.filter((frame) => frame.visible)
   const visibleTopValues = visibleFrames.map((frame) => frame.visible.absoluteTop)
@@ -764,9 +763,9 @@ async function seedBookmarks(worker) {
         url: `https://example.com/curator-handoff-probe/${index + 1}`
       }))
     }
-    // Enough rows to overflow the 463px viewport regardless of tile padding tweaks,
+    // Enough rows to overflow the 463px viewport regardless of onboarding/padding tweaks,
     // so the frozen-title scroll check always has room to scroll.
-    for (let index = 0; index < 12; index += 1) {
+    for (let index = 0; index < 18; index += 1) {
       bookmarks.push(await chrome.bookmarks.create({
         parentId: secondaryFolder.id,
         title: `Next section ${index + 1}`,
@@ -935,11 +934,14 @@ function assertStableStartupGlass(frames, label) {
       .map((frame) => frame.glassSurfaces?.[name])
       .filter((surface) => surface?.painted)
     const finalBackground = visible.at(-1)?.backgroundColor ?? ''
+    const expectedFilter = name === 'onboarding'
+      ? EXPECTED_PANEL_GLASS_FILTER
+      : (name.startsWith('sourceNavigation') || name.startsWith('folder') || name.startsWith('breadcrumb') ? 'none' : EXPECTED_GLASS_FILTER)
     const mismatched = visible.filter((surface) =>
       surface.backgroundColor !== finalBackground ||
       getColorAlpha(surface.backgroundColor) <= 0.001 ||
-      // Chips are tint-only by design; they must still never change material.
-      surface.backdropFilter !== (name.startsWith('sourceNavigation') || name.startsWith('folder') || name.startsWith('breadcrumb') ? 'none' : EXPECTED_GLASS_FILTER) ||
+      // Chips are tint-only by design; panels use their higher-contrast blur while keeping one material.
+      surface.backdropFilter !== expectedFilter ||
       Math.abs(surface.effectiveOpacity - 1) > 0.001
     )
     diagnostics[name] = {

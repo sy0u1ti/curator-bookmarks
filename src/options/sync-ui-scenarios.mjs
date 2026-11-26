@@ -20,12 +20,16 @@ export async function runSyncInterfaceChecks(page, url, directory) {
     if (!id) throw new Error(`Missing field: ${label}`)
     return `input[id="${id}"]`
   }
+  const settleSyncCard = () => page.evaluate(() => Promise.allSettled(
+    (document.querySelector('#settings-sync')?.getAnimations({ subtree: true }) || []).map(animation => animation.finished)
+  ))
   const scene = async (name) => {
     await page.evaluate(name => window.__sync.scene(name), name)
     await page.waitForFunction(count => document.querySelectorAll('#settings-sync li').length === count, {
       empty: 0, many: 3
     }[name] ?? 1)
-    await page.waitForTimeout(80)
+    await settleSyncCard()
+    await page.waitForTimeout(40)
   }
   // Where the controls a user is aiming at are, and whether anything spills out of the page.
   const measure = () => page.evaluate(() => {
@@ -61,7 +65,35 @@ export async function runSyncInterfaceChecks(page, url, directory) {
     check((await page.evaluate(() => document.querySelectorAll('#settings-sync ul').length)) === 0, `${width}: no empty list at rest`)
     await screenshot(`sync-${width}-empty`)
 
-    await scene('idle')
+    const arrivalMotion = await page.evaluate(() => {
+      window.__sync.scene('idle')
+      return new Promise((resolve) => {
+        const start = performance.now()
+        const poll = () => {
+          const panel = document.querySelector('#settings-sync .sync-profiles-disclosure')
+          const row = document.querySelector('#settings-sync .sync-profile-item')
+          if (panel && row) {
+            requestAnimationFrame(() => {
+              const panelAnims = panel.getAnimations().map(a => a.transitionProperty || a.animationName || '')
+              const rowAnims = row.getAnimations().map(a => a.transitionProperty || a.animationName || '')
+              resolve({ panelAnims, rowAnims })
+            })
+            return
+          }
+          if (performance.now() - start > 1500) { resolve({ panelAnims: [], rowAnims: [] }); return }
+          requestAnimationFrame(poll)
+        }
+        requestAnimationFrame(poll)
+      })
+    })
+    check(
+      arrivalMotion.panelAnims.includes('grid-template-rows') &&
+      arrivalMotion.rowAnims.includes('opacity') &&
+      arrivalMotion.rowAnims.includes('transform'),
+      `${width}: sync channels must animate height, opacity, and transform on async arrival (got ${JSON.stringify(arrivalMotion)})`
+    )
+    await settleSyncCard()
+    await page.waitForTimeout(40)
     const idle = await measure()
     check(idle.status.includes('上次同步'), `${width}: an idle profile shows when it last synced`)
     check(await page.evaluate(() => document.querySelector('#settings-sync li').textContent.includes('双向合并')), `${width}: the saved merge direction is visible`)
@@ -134,6 +166,13 @@ export async function runSyncInterfaceChecks(page, url, directory) {
     check(forceBefore === await page.evaluate(() => window.__sync.calls.filter(call => call.type === 'sync:run' && call.mode === 'force').length), `${width}: cancelled force sync does nothing`)
 
     await scene('many')
+    const staggerDelays = await page.evaluate(() =>
+      [...document.querySelectorAll('#settings-sync .sync-profile-item')].map(node => parseFloat(getComputedStyle(node).transitionDelay) || 0)
+    )
+    check(
+      staggerDelays.length === 3 && staggerDelays[0] === 0 && staggerDelays[1] > 0 && staggerDelays[2] > staggerDelays[1],
+      `${width}: multiple sync channels must stagger monotonically (${JSON.stringify(staggerDelays)})`
+    )
     const many = await measure()
     check(many.spill === 0 && many.scroll <= 0, `${width}/many: content overflows (${many.spill} nodes, ${many.scroll}px)`)
     check(await page.evaluate(() => Boolean(document.querySelector('#settings-sync button[aria-label="同步全部"]'))), `${width}: several profiles can be synced at once`)

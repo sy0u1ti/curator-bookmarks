@@ -33,6 +33,18 @@ export function DrawerOverlay({
     <BaseDrawer.Root
       open={open}
       onOpenChange={(nextOpen, eventDetails) => {
+        if (
+          !nextOpen &&
+          eventDetails.reason === 'escape-key' &&
+          typeof document !== 'undefined' &&
+          (eventDetails.event?.defaultPrevented ||
+            document.body.classList.contains('newtab-widget-dragging') ||
+            document.body.dataset.newtabWidgetResizing === 'true' ||
+            document.body.dataset.newtabPinnedDragging === 'true')
+        ) {
+          eventDetails.cancel()
+          return
+        }
         onOpenChange?.(nextOpen, eventDetails.event)
       }}
       triggerId={triggerId}

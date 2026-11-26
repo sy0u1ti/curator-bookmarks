@@ -98,6 +98,10 @@ test('Popup sibling surfaces and their placeholders share one radius role', asyn
 })
 
 test('production component classes use design radii rather than a second Tailwind scale', async () => {
+  const tailwind = await read('src/styles/tailwind.css')
+  const definedDsRadii = new Set(
+    [...tailwind.matchAll(/--radius-ds-([\w-]+):/g)].map(([, token]) => token)
+  )
   async function walk(directory) {
     const entries = await readdir(directory, { withFileTypes: true })
     return (await Promise.all(entries.map(entry => entry.isDirectory()
@@ -109,6 +113,42 @@ test('production component classes use design radii rather than a second Tailwin
       const source = await readFile(file, 'utf8')
       assert.doesNotMatch(source, /\brounded-(?:sm|md|lg|xl|2xl)(?![-\w])|\brounded-\[\d+px\]/,
         `${file} bypasses the shared radius scale`)
+      for (const [, token] of source.matchAll(/\brounded-ds-([\w-]+)/g)) {
+        assert.ok(definedDsRadii.has(token), `${file} references undefined radius token rounded-ds-${token}`)
+      }
     }
+  }
+})
+
+test('production source files avoid unregistered *-ds-bg-* Tailwind color utilities', async () => {
+  const tailwind = await read('src/styles/tailwind.css')
+  assert.match(tailwind, /--color-ds-page:\s*var\(--ds-bg-page\);/)
+  assert.match(tailwind, /--color-ds-app:\s*var\(--ds-bg-app\);/)
+  assert.doesNotMatch(tailwind, /--color-ds-bg-/)
+
+  async function walk(directory) {
+    const entries = await readdir(directory, { withFileTypes: true })
+    const files = []
+    for (const entry of entries) {
+      const fullPath = path.join(directory, entry.name)
+      if (entry.isDirectory()) {
+        if (entry.name === 'vendor') continue
+        files.push(...await walk(fullPath))
+      } else {
+        files.push(fullPath)
+      }
+    }
+    return files
+  }
+
+  for (const file of await walk('src')) {
+    if (!/\.(ts|tsx|js|jsx|mjs|css|html)$/.test(file)) continue
+    if (/\.(test|spec|fixture)\./.test(file) || /(?:-scenarios|-browser)[^/\\]*\.mjs$/.test(file)) continue
+    const source = await readFile(file, 'utf8')
+    assert.doesNotMatch(
+      source,
+      /(?<![-\w])(?:bg|text|border)-ds-bg-[\w-]+/,
+      `${file} uses unregistered *-ds-bg-* Tailwind utility; use *-ds-page or *-ds-app`
+    )
   }
 })

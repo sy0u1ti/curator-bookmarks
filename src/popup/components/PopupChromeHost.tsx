@@ -1,12 +1,26 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
 import { Icon } from '../../ui/icons/Icon'
 import { Button } from '../../ui/base/Button'
 import { Input } from '../../ui/base/Input'
 import {
   dispatchPopupChromeAction,
   usePopupChromeView,
+  usePopupQuicklinkView,
+  usePopupSearchAutocompleteSource,
+  usePopupSearchChips,
   usePopupSearchFocusRequest
 } from '../popup-controller-store'
+import {
+  applySearchAutocompleteItem,
+  getSearchAutocompleteSuggestions,
+  parseActiveSearchSyntaxToken,
+  type SearchAutocompleteItem
+} from '../../shared/search-autocomplete'
+import {
+  getPopupSearchAutocompleteOptionId,
+  POPUP_SEARCH_AUTOCOMPLETE_ID,
+  PopupSearchAutocomplete
+} from './PopupSearchAutocomplete'
 import {
   applyPopupPrebootSnapshotToInput,
   completePopupPrebootSearchAdoption,
@@ -17,26 +31,30 @@ import {
   readPopupPrebootSearchSnapshot
 } from '../popup-preboot-input'
 import { PopupSearchChips } from './PopupSearchChips'
+import { PopupQuicklinkBar } from './PopupQuicklinkBar'
+import { PopupInboxPill, usePopupInboxPendingCount } from './PopupInboxBar'
+import { usePopupInboxOpen } from '../popup-inbox-state'
+import { usePopupOpenTabsOpen } from '../popup-open-tabs-state'
+import { PopupOpenTabsTrigger } from './PopupOpenTabsPanel'
 import { PopupKeyboardHelpButton, PopupWorkspaceTools } from './PopupWorkspaceTools'
 import { usePopupSearchInputAria } from '../popup-workspace-state'
 
-const searchHelpToggleClass = 'w-8 min-w-8 !p-0'
+let searchHelpPopoverPromise: Promise<{
+  default: (typeof import('./PopupSearchHelpPopover'))['PopupSearchHelpPopover']
+}> | null = null
 
-type PopupSearchHelpPopoverComponent = (typeof import('./PopupSearchHelpPopover'))['PopupSearchHelpPopover']
-
-let popupSearchHelpPopoverComponent: PopupSearchHelpPopoverComponent | null = null
-let popupSearchHelpPopoverPromise: Promise<PopupSearchHelpPopoverComponent> | null = null
-
-function loadPopupSearchHelpPopover(): Promise<PopupSearchHelpPopoverComponent> {
-  if (popupSearchHelpPopoverComponent) {
-    return Promise.resolve(popupSearchHelpPopoverComponent)
-  }
-  popupSearchHelpPopoverPromise ||= import('./PopupSearchHelpPopover').then((module) => {
-    popupSearchHelpPopoverComponent = module.PopupSearchHelpPopover
-    return module.PopupSearchHelpPopover
-  })
-  return popupSearchHelpPopoverPromise
+function loadPopupSearchHelpPopoverModule() {
+  searchHelpPopoverPromise ||= import('./PopupSearchHelpPopover').then((module) => ({
+    default: module.PopupSearchHelpPopover
+  }))
+  return searchHelpPopoverPromise
 }
+
+const LazyPopupSearchHelpPopover = lazy(loadPopupSearchHelpPopoverModule)
+const searchHelpToggleClass = 'w-8 min-w-8 !p-0'
+const searchChipsRowClass = 'flex h-[26px] min-h-[26px] max-h-[26px] items-center gap-1.5 overflow-hidden'
+const searchChipsScrollRailClass = 'flex h-[26px] min-w-0 flex-1 flex-nowrap items-center gap-1.5 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden @max-[420px]/popup:gap-1'
+
 const heroBaseClass =
   'hero relative z-[5] -mx-3.5 flex h-[37px] min-h-[37px] flex-[0_0_37px] items-center overflow-visible border-0 bg-transparent px-3.5 @max-[520px]/popup:-mx-2.5 @max-[520px]/popup:px-2.5'
 const heroBrandClass =
@@ -59,7 +77,7 @@ const commandPanelDefaultClass =
   'flex-none'
 const commandPanelSmartClass =
   'min-h-0 flex-auto grid-rows-[minmax(0,1fr)] border-0 bg-transparent p-0'
-const searchBlockClass = 'flex flex-col gap-2'
+const searchBlockClass = 'relative flex flex-col gap-2'
 const searchShellClass = [
   'popup-search-shell group/search flex h-10 min-h-10 w-full cursor-text items-center gap-2 popup-surface border-0 bg-ds-surface-2 py-0 pl-3 pr-1 text-ds-text-primary @max-[520px]/popup:flex-wrap @max-[520px]/popup:items-stretch @max-[520px]/popup:py-1.5 @max-[520px]/popup:pl-2.5',
   // The focus ring is an inset shadow so it grows inward from the edge instead of popping in.
@@ -253,8 +271,116 @@ export function PopupChromeHost({
 }) {
   const isEmbeddedOptions = embedded === 'options'
   const state = usePopupChromeView()
+  const quicklinkOpen = Boolean(usePopupQuicklinkView())
+  const searchChips = usePopupSearchChips()
+  const autocompleteSource = usePopupSearchAutocompleteSource()
+  const inboxPendingCount = usePopupInboxPendingCount()
+  const inboxOpen = usePopupInboxOpen()
+  const openTabsOpen = usePopupOpenTabsOpen()
+  const showSearchMetaRow = searchChips.length > 0 || inboxPendingCount > 0 || inboxOpen
   const searchAria = usePopupSearchInputAria(state.search.query)
   const searchInputRef = usePopupSearchInput(state.search.query, smartActive, isEmbeddedOptions)
+  const [searchFocused, setSearchFocused] = useState(false)
+  const [searchCursor, setSearchCursor] = useState(() => state.search.query.length)
+  const [activeAutocompleteIndex, setActiveAutocompleteIndex] = useState(0)
+  const [dismissedTokenKey, setDismissedTokenKey] = useState('')
+  const searchComposingRef = useRef(false)
+  const lastLocalInputQueryRef = useRef(state.search.query)
+  const pendingSelectionRef = useRef<{ query: string; cursor: number } | null>(null)
+
+  useLayoutEffect(() => {
+    const pending = pendingSelectionRef.current
+    const input = searchInputRef.current
+    if (pending && input && state.search.query === pending.query) {
+      pendingSelectionRef.current = null
+      lastLocalInputQueryRef.current = state.search.query
+      input.focus({ preventScroll: true })
+      input.setSelectionRange(pending.cursor, pending.cursor)
+      return
+    }
+    if (state.search.query === lastLocalInputQueryRef.current) return
+    lastLocalInputQueryRef.current = state.search.query
+    const nextLength = state.search.query.length
+    setSearchCursor(nextLength)
+    const trailing = parseActiveSearchSyntaxToken(state.search.query, nextLength)
+    setDismissedTokenKey(trailing && trailing.query.length > 0 ? trailing.key : '')
+    if (input && document.activeElement === input) {
+      input.setSelectionRange(nextLength, nextLength)
+    }
+  }, [searchInputRef, state.search.query])
+
+  const autocomplete = useMemo(() => {
+    if (!searchFocused || quicklinkOpen || inboxOpen || openTabsOpen) {
+      return { active: null, items: [] as SearchAutocompleteItem[] }
+    }
+    return getSearchAutocompleteSuggestions(state.search.query, searchCursor, autocompleteSource)
+  }, [autocompleteSource, inboxOpen, openTabsOpen, quicklinkOpen, searchCursor, searchFocused, state.search.query])
+
+  const activeTokenKey = autocomplete.active?.key || ''
+  useEffect(() => {
+    setActiveAutocompleteIndex(0)
+  }, [activeTokenKey])
+
+  const autocompleteOpen = Boolean(
+    autocomplete.active &&
+    autocomplete.items.length > 0 &&
+    dismissedTokenKey !== activeTokenKey
+  )
+  const safeAutocompleteIndex = autocompleteOpen
+    ? Math.min(activeAutocompleteIndex, autocomplete.items.length - 1)
+    : 0
+
+  const handleSelectAutocompleteItem = useCallback((item: SearchAutocompleteItem) => {
+    if (!autocomplete.active) return
+    const { nextQuery, nextCursor } = applySearchAutocompleteItem(state.search.query, autocomplete.active, item)
+    lastLocalInputQueryRef.current = nextQuery
+    setDismissedTokenKey('')
+    setActiveAutocompleteIndex(0)
+    setSearchCursor(nextCursor)
+    pendingSelectionRef.current = { query: nextQuery, cursor: nextCursor }
+    dispatchPopupChromeAction('apply-search-query', nextQuery)
+  }, [autocomplete.active, state.search.query])
+
+  const syncSearchCursorFromInput = useCallback((input: HTMLInputElement | null, fallbackLength?: number) => {
+    const fallback = typeof fallbackLength === 'number' ? fallbackLength : (input?.value.length ?? 0)
+    setSearchCursor(input?.selectionStart ?? fallback)
+  }, [])
+
+  const handleSearchInputKeyDown = useCallback((event: KeyboardEvent<HTMLInputElement>) => {
+    if (searchComposingRef.current || event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return
+    if (!autocompleteOpen || !autocomplete.active) return
+    if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+      event.preventDefault()
+      event.stopPropagation()
+      const delta = event.key === 'ArrowDown' ? 1 : -1
+      setActiveAutocompleteIndex((current) => (current + delta + autocomplete.items.length) % autocomplete.items.length)
+      return
+    }
+    if (event.key === 'Tab' || (event.key === 'Enter' && !event.ctrlKey && !event.metaKey && !event.altKey)) {
+      const selected = autocomplete.items[safeAutocompleteIndex]
+      if (!selected) return
+      event.preventDefault()
+      event.stopPropagation()
+      handleSelectAutocompleteItem(selected)
+      return
+    }
+    if (event.key === 'Escape') {
+      event.preventDefault()
+      event.stopPropagation()
+      setDismissedTokenKey(autocomplete.active.key)
+    }
+  }, [autocomplete.active, autocomplete.items, autocompleteOpen, handleSelectAutocompleteItem, safeAutocompleteIndex])
+
+  const effectiveSearchAria = autocompleteOpen
+    ? {
+        ...searchAria,
+        role: 'combobox' as const,
+        'aria-autocomplete': 'list' as const,
+        'aria-expanded': true,
+        'aria-controls': POPUP_SEARCH_AUTOCOMPLETE_ID,
+        'aria-activedescendant': getPopupSearchAutocompleteOptionId(safeAutocompleteIndex)
+      }
+    : searchAria
 
   const commandPanelClassName = [
     commandPanelBaseClass,
@@ -287,6 +413,7 @@ export function PopupChromeHost({
           </div>
           {smartActive ? null : (
             <div className={heroActionsClass}>
+              <PopupOpenTabsTrigger />
               <SearchHelpControl />
               <PopupWorkspaceTools />
               <Button
@@ -317,8 +444,9 @@ export function PopupChromeHost({
                     书签管理
                   </h2>
                 </div>
-                <div className="options-bookmarks-search-stage">
-                  <div className="flex min-w-0 items-center gap-2">
+                <div className="options-bookmarks-search-stage relative">
+                  <div className="flex min-w-0 items-center gap-2" inert={quicklinkOpen || undefined} aria-hidden={quicklinkOpen || undefined}>
+                    <div className="relative min-w-0 flex-1">
                     <label className={searchShellClass} htmlFor="search-input">
                       <Icon name="Search" className={searchIconClass} size={16} aria-hidden="true" />
                       <Input
@@ -326,13 +454,33 @@ export function PopupChromeHost({
                         id="search-input"
                         className={searchInputClass}
                         type="text"
-                        {...searchAria}
+                        {...effectiveSearchAria}
                         spellCheck={false}
                         autoComplete="off"
                         placeholder={state.search.placeholder}
                         aria-label={state.search.ariaLabel}
                         value={state.search.query}
-                        onValueChange={(nextValue) => dispatchPopupChromeAction('search-change', nextValue)}
+                        onFocus={(event) => {
+                          setSearchFocused(true)
+                          syncSearchCursorFromInput(event.currentTarget)
+                        }}
+                        onBlur={() => setSearchFocused(false)}
+                        onSelect={(event) => syncSearchCursorFromInput(event.currentTarget)}
+                        onClick={(event) => syncSearchCursorFromInput(event.currentTarget)}
+                        onKeyUp={(event) => syncSearchCursorFromInput(event.currentTarget)}
+                        onCompositionStart={() => { searchComposingRef.current = true }}
+                        onCompositionEnd={(event) => {
+                          searchComposingRef.current = false
+                          syncSearchCursorFromInput(event.currentTarget)
+                        }}
+                        onKeyDown={handleSearchInputKeyDown}
+                        onValueChange={(nextValue) => {
+                          lastLocalInputQueryRef.current = nextValue
+                          setSearchFocused(true)
+                          setDismissedTokenKey('')
+                          syncSearchCursorFromInput(searchInputRef.current, nextValue.length)
+                          dispatchPopupChromeAction('search-change', nextValue)
+                        }}
                         unstyled
                       />
                       <Button
@@ -362,17 +510,32 @@ export function PopupChromeHost({
                         {state.search.label}
                       </Button>
                     </label>
+                    </div>
                     <div className="inline-flex shrink-0 items-center gap-1">
+                      <PopupOpenTabsTrigger />
                       <SearchHelpControl />
                       <PopupKeyboardHelpButton />
                     </div>
                   </div>
-                  <PopupSearchChips />
+                  <div className={showSearchMetaRow ? searchChipsRowClass : 'hidden'} hidden={!showSearchMetaRow} inert={quicklinkOpen || undefined} aria-hidden={quicklinkOpen || undefined}>
+                    <div className={searchChipsScrollRailClass}>
+                      <PopupSearchChips />
+                    </div>
+                    <PopupInboxPill />
+                  </div>
+                  <PopupSearchAutocomplete
+                    open={autocompleteOpen}
+                    items={autocomplete.items}
+                    activeIndex={safeAutocompleteIndex}
+                    onActiveIndexChange={setActiveAutocompleteIndex}
+                    onSelect={handleSelectAutocompleteItem}
+                  />
+                  <PopupQuicklinkBar />
                 </div>
               </div>
             ) : (
               <>
-                <div className="min-w-0">
+                <div className="relative min-w-0" inert={quicklinkOpen || undefined} aria-hidden={quicklinkOpen || undefined}>
                   <label className={searchShellClass} htmlFor="search-input">
                     <Icon name="Search" className={searchIconClass} size={16} aria-hidden="true" />
                     <Input
@@ -380,13 +543,33 @@ export function PopupChromeHost({
                       id="search-input"
                       className={searchInputClass}
                       type="text"
-                      {...searchAria}
+                      {...effectiveSearchAria}
                       spellCheck={false}
                       autoComplete="off"
                       placeholder={state.search.placeholder}
                       aria-label={state.search.ariaLabel}
                       value={state.search.query}
-                      onValueChange={(nextValue) => dispatchPopupChromeAction('search-change', nextValue)}
+                      onFocus={(event) => {
+                        setSearchFocused(true)
+                        syncSearchCursorFromInput(event.currentTarget)
+                      }}
+                      onBlur={() => setSearchFocused(false)}
+                      onSelect={(event) => syncSearchCursorFromInput(event.currentTarget)}
+                      onClick={(event) => syncSearchCursorFromInput(event.currentTarget)}
+                      onKeyUp={(event) => syncSearchCursorFromInput(event.currentTarget)}
+                      onCompositionStart={() => { searchComposingRef.current = true }}
+                      onCompositionEnd={(event) => {
+                        searchComposingRef.current = false
+                        syncSearchCursorFromInput(event.currentTarget)
+                      }}
+                      onKeyDown={handleSearchInputKeyDown}
+                      onValueChange={(nextValue) => {
+                        lastLocalInputQueryRef.current = nextValue
+                        setSearchFocused(true)
+                        setDismissedTokenKey('')
+                        syncSearchCursorFromInput(searchInputRef.current, nextValue.length)
+                        dispatchPopupChromeAction('search-change', nextValue)
+                      }}
                       unstyled
                     />
                     <Button
@@ -418,7 +601,20 @@ export function PopupChromeHost({
                   </label>
                 </div>
 
-                <PopupSearchChips />
+                <div className={showSearchMetaRow ? searchChipsRowClass : 'hidden'} hidden={!showSearchMetaRow} inert={quicklinkOpen || undefined} aria-hidden={quicklinkOpen || undefined}>
+                  <div className={searchChipsScrollRailClass}>
+                    <PopupSearchChips />
+                  </div>
+                  <PopupInboxPill />
+                </div>
+                <PopupSearchAutocomplete
+                  open={autocompleteOpen}
+                  items={autocomplete.items}
+                  activeIndex={safeAutocompleteIndex}
+                  onActiveIndexChange={setActiveAutocompleteIndex}
+                  onSelect={handleSelectAutocompleteItem}
+                />
+                <PopupQuicklinkBar />
               </>
             )}
           </section>
@@ -432,44 +628,36 @@ export function PopupChromeHost({
 
 function SearchHelpControl() {
   const [open, setOpen] = useState(false)
-  const [Popover, setPopover] = useState<PopupSearchHelpPopoverComponent | null>(
-    () => popupSearchHelpPopoverComponent
-  )
+  const [mounted, setMounted] = useState(false)
   const pendingOpenRef = useRef(false)
-
-  const mountPopover = () => {
-    void loadPopupSearchHelpPopover().then((Component) => {
-      setPopover(() => Component)
-    })
-  }
-
-  const requestOpen = () => {
-    if (Popover) {
-      setOpen(true)
-      return
-    }
-    pendingOpenRef.current = true
-    mountPopover()
-  }
+  const openFrameRef = useRef<number | null>(null)
 
   useEffect(() => {
-    if (!Popover || !pendingOpenRef.current) {
+    return () => {
+      if (openFrameRef.current !== null) {
+        window.cancelAnimationFrame(openFrameRef.current)
+      }
+    }
+  }, [])
+
+  const handleMounted = useCallback(() => {
+    if (!pendingOpenRef.current) {
       return
     }
     pendingOpenRef.current = false
-    const openFrame = window.requestAnimationFrame(() => {
+    openFrameRef.current = window.requestAnimationFrame(() => {
+      openFrameRef.current = null
       setOpen(true)
     })
-    return () => {
-      window.cancelAnimationFrame(openFrame)
-    }
-  }, [Popover])
+  }, [])
 
-  if (Popover) {
-    return <Popover open={open} onOpenChange={setOpen} />
+  const requestOpen = () => {
+    pendingOpenRef.current = true
+    void loadPopupSearchHelpPopoverModule()
+    setMounted(true)
   }
 
-  return (
+  const fallbackTrigger = (
     <Button
       id="search-help-toggle"
       className={searchHelpToggleClass}
@@ -477,16 +665,15 @@ function SearchHelpControl() {
       variant="ghost"
       type="button"
       aria-label="查看高级搜索语法"
-      title="查看高级搜索语法（site / folder / type / -排除）"
+      title="查看高级搜索语法（tag / has / after / OR）"
       aria-controls="search-help-popover"
       aria-haspopup="dialog"
       aria-expanded={false}
       onPointerEnter={() => {
-        // Warm the module without replacing the button under a pressed pointer.
-        void loadPopupSearchHelpPopover()
+        void loadPopupSearchHelpPopoverModule()
       }}
       onFocus={() => {
-        void loadPopupSearchHelpPopover()
+        void loadPopupSearchHelpPopoverModule()
       }}
       onKeyDown={(event) => {
         if (event.key === 'ArrowDown') {
@@ -500,5 +687,15 @@ function SearchHelpControl() {
     >
       <Icon name="CircleHelp" size={16} aria-hidden="true" />
     </Button>
+  )
+
+  if (!mounted) {
+    return fallbackTrigger
+  }
+
+  return (
+    <Suspense fallback={fallbackTrigger}>
+      <LazyPopupSearchHelpPopover open={open} onOpenChange={setOpen} onMounted={handleMounted} />
+    </Suspense>
   )
 }

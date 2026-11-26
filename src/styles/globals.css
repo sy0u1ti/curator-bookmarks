@@ -1,3 +1,4 @@
+@import "./fonts.css";
 @import "./tokens.css";
 @import "../shared/ui-refresh.css";
 @import "./input-caret.css";
@@ -966,6 +967,22 @@ body {
   animation: t-status-icon-arrive var(--ds-motion-fast) var(--ds-ease-standard) backwards;
 }
 
+.peek-action-check-morph {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  animation: peek-action-check-settle 140ms var(--ds-ease-spring) both;
+}
+
+@keyframes peek-action-check-settle {
+  from { opacity: 0.7; transform: scale(0.92); }
+  to { opacity: 1; transform: scale(1); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .peek-action-check-morph { animation: none; }
+}
+
 @keyframes t-status-icon-arrive {
   from { opacity: 0.5; transform: scale(var(--scale-large)); }
   to { opacity: 1; transform: scale(1); }
@@ -1038,12 +1055,12 @@ body {
 }
 
 @media (hover: hover) and (pointer: fine) {
-  .curator-motion-card:not(.curator-motion-disabled):not(.dragging):not(.bookmark-drag-ghost):not(.speed-dial-drag-ghost):hover {
+  .curator-motion-card:not(.curator-motion-disabled):not(.dragging):not(.bookmark-drag-ghost):hover {
     transform: translate3d(0, -1px, 0);
   }
 }
 
-.curator-motion-card:not(.curator-motion-disabled):not(.dragging):not(.bookmark-drag-ghost):not(.speed-dial-drag-ghost):not(:disabled):not([aria-disabled="true"]):not([data-disabled]):active,
+.curator-motion-card:not(.curator-motion-disabled):not(.dragging):not(.bookmark-drag-ghost):not(:disabled):not([aria-disabled="true"]):not([data-disabled]):active,
 .curator-motion-row:not(:disabled):not([aria-disabled="true"]):not([data-disabled]):active,
 .curator-motion-chip:not(.folder-section-header):not(:disabled):not([aria-disabled="true"]):not([data-disabled]):active {
   /* Use one press transform even when a button also has a scale utility. */
@@ -1205,7 +1222,7 @@ body {
     .newtab-search,
     .newtab-search-suggestions-panel,
     .newtab-search-engine-menu,
-    .newtab-speed-dial,
+    .newtab-widget-card,
     .newtab-portal,
     .settings-drawer-panel,
     .bookmark-menu-surface,
@@ -1219,7 +1236,6 @@ body {
 
   :where(
     .bookmark-title,
-    .newtab-speed-dial-copy-detail,
     .newtab-quick-copy-detail,
     .newtab-search-suggestion-meta,
     .newtab-search-hint,

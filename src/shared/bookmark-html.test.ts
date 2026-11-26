@@ -45,3 +45,46 @@ test('empty libraries and deeply nested folders export without recursive stack o
   assert.equal((html.match(/<H3/g) || []).length, 5000)
   assert.match(html, /Deep bookmark/)
 })
+
+test('lossless HTML export emits TAGS attributes and newline-preserving DD notes from Record or Map metadata', () => {
+  const tree: BookmarkHtmlNode[] = [{
+    id: '0',
+    children: [{
+      id: '1',
+      title: '书签栏',
+      children: [
+        { id: 'b1', title: 'React 文档', url: 'https://react.dev', dateAdded: 1700000000000 },
+        { id: 'b2', title: 'TypeScript', url: 'https://www.typescriptlang.org' },
+        { id: 'b3', title: 'Plain Link', url: 'https://example.test/plain' }
+      ]
+    }]
+  }]
+
+  const recordHtml = buildBookmarkHtmlExport(tree, {
+    metadataByBookmarkId: {
+      b1: { tags: ['react', 'frontend', 'React', '  '], notes: '第一行笔记\n第二行\t内容' },
+      b2: { tags: [], notes: '   ' },
+      b3: { notes: '只有备注' }
+    }
+  })
+
+  assert.match(
+    recordHtml,
+    /<DT><A HREF="https:\/\/react\.dev" ADD_DATE="1700000000" TAGS="react,frontend">React 文档<\/A>\n\s+<DD>第一行笔记&#10;第二行 内容/
+  )
+  assert.match(recordHtml, /<DT><A HREF="https:\/\/www\.typescriptlang\.org">TypeScript<\/A>\n\s+<DT>/)
+  assert.match(
+    recordHtml,
+    /<DT><A HREF="https:\/\/example\.test\/plain">Plain Link<\/A>\n\s+<DD>只有备注/
+  )
+
+  const mapHtml = buildBookmarkHtmlExport(tree, {
+    metadataByBookmarkId: new Map([
+      ['b1', { tags: ['UI & UX', '<script>'], notes: 'Note with <b>bold</b> & "quotes"' }]
+    ])
+  })
+  assert.match(mapHtml, /TAGS="UI &amp; UX,&lt;script&gt;"/)
+  assert.match(mapHtml, /<DD>Note with &lt;b&gt;bold&lt;\/b&gt; &amp; &quot;quotes&quot;/)
+  assert.equal(mapHtml.includes('<script>'), false)
+  assert.equal(mapHtml.includes('<b>bold</b>'), false)
+})

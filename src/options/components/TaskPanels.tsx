@@ -19,7 +19,13 @@ interface OptionsPanelVisibilityProps {
   hidden: boolean
 }
 
-type TaskPanelKey = 'history' | 'backup' | 'redirects' | 'duplicates' | 'ignore' | 'recycle'
+type TaskPanelKey =
+  | 'history'
+  | 'backup'
+  | 'redirects'
+  | 'duplicates'
+  | 'ignore'
+  | 'recycle'
 
 export function TaskPanel({ hidden, sectionKey }: OptionsPanelVisibilityProps & { sectionKey: TaskPanelKey }) {
   if (sectionKey === 'history') return <HistoryPanel hidden={hidden} />

@@ -11,7 +11,7 @@ const SHORTCUT_DETAIL_CLASS =
 const SHORTCUT_KEY_GROUP_CLASS =
   'inline-flex flex-wrap items-center justify-end gap-1 max-[760px]:justify-start'
 const SHORTCUT_KEYCAP_CLASS =
-  'inline-flex h-6 min-w-6 items-center justify-center whitespace-nowrap rounded-ds-xs border border-ds-border bg-ds-bg-page px-1.5 font-mono text-xs font-medium leading-none text-ds-text-primary shadow-[inset_0_-1px_0_rgba(255,255,255,0.06)]'
+  'inline-flex h-6 min-w-6 items-center justify-center whitespace-nowrap rounded-ds-xs border border-ds-border bg-ds-page px-1.5 font-mono text-xs font-medium leading-none text-ds-text-primary shadow-[inset_0_-1px_0_rgba(255,255,255,0.06)]'
 const SHORTCUT_KEY_PLUS_CLASS =
   'text-xs font-medium text-ds-text-muted select-none'
 const SHORTCUT_KEY_UNASSIGNED_CLASS =
@@ -23,7 +23,7 @@ const SHORTCUT_LOADING_TITLE_CLASS =
 const SHORTCUT_LOADING_DETAIL_CLASS =
   'block h-2 w-[min(82%,420px)] rounded-full bg-ds-text-primary/[0.045]'
 const SHORTCUT_LOADING_KEY_CLASS =
-  'inline-flex h-6 w-[76px] rounded-ds-xs border border-ds-border-subtle bg-ds-bg-page'
+  'inline-flex h-6 w-[76px] rounded-ds-xs border border-ds-border-subtle bg-ds-page'
 const SHORTCUT_LOADING_ROWS = Array.from({ length: 4 }, (_, index) => index)
 
 export function ShortcutList({ state }: { state: ShortcutListState }) {

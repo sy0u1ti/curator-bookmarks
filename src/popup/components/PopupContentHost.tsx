@@ -118,17 +118,38 @@ export function PopupContentHost() {
         baseSelectedIds
       })
     },
+    onBatchAddReadLaterSelected: () => {
+      dispatchPopupContentAction({ action: 'batch-read-later-selected' })
+    },
+    onBatchCopyMarkdownSelected: () => {
+      dispatchPopupContentAction({ action: 'batch-copy-markdown-selected' })
+    },
+    onBatchOpenGroupSelected: () => {
+      dispatchPopupContentAction({ action: 'batch-open-group-selected' })
+    },
     onBatchDeleteSelected: () => {
       dispatchPopupContentAction({ action: 'batch-delete-selected' })
     },
     onBatchMoveSelected: (returnFocusElement) => {
       dispatchPopupContentAction({ action: 'batch-move-selected', returnFocusElement })
     },
+    onBatchTagSelected: (returnFocusElement) => {
+      dispatchPopupContentAction({ action: 'batch-tag-selected', returnFocusElement })
+    },
     onClearSelection: () => {
       dispatchPopupContentAction({ action: 'clear-selection' })
     },
     onEmptyAction: (emptyAction) => {
       dispatchPopupContentAction({ action: 'empty-action', emptyAction })
+    },
+    onFilterTag: (tag) => {
+      dispatchPopupContentAction({ action: 'filter-tag', value: tag })
+    },
+    onTagIndexChange: (tagIndex) => {
+      dispatchPopupContentAction({ action: 'tag-index-updated', tagIndex })
+    },
+    onFolderCopyMarkdown: (folderId) => {
+      dispatchPopupContentAction({ action: 'folder-copy-markdown', folderId })
     },
     onFolderCreate: (folderId, returnFocusElement) => {
       dispatchPopupContentAction({ action: 'folder-create', folderId, returnFocusElement })
@@ -160,11 +181,30 @@ export function PopupContentHost() {
     onFolderMove: (folderId, returnFocusElement) => {
       dispatchPopupContentAction({ action: 'folder-move', folderId, returnFocusElement })
     },
+    onFolderOpenTabGroup: (folderId) => {
+      dispatchPopupContentAction({ action: 'folder-open-tab-group', folderId })
+    },
     onFolderRename: (folderId, returnFocusElement) => {
       dispatchPopupContentAction({ action: 'folder-rename', folderId, returnFocusElement })
     },
+    onFolderSaveWindowTabs: (folderId) => {
+      dispatchPopupContentAction({ action: 'folder-save-window-tabs', folderId })
+    },
     onFolderSort: (folderId, sortMode) => {
       dispatchPopupContentAction({ action: 'folder-sort', folderId, sortMode })
+    },
+    onExpandFolderForDrop: (folderId) => {
+      dispatchPopupContentAction({ action: 'expand-folder-for-drop', folderId })
+    },
+    onMoveBookmarksToFolder: (bookmarkIds, folderId) => {
+      dispatchPopupContentAction({ action: 'move-bookmarks-to-folder', bookmarkIds, folderId })
+    },
+    onSidepanelFolderPrefsChange: (patch) => {
+      dispatchPopupContentAction({
+        action: 'update-sidepanel-folder-prefs',
+        collapsed: patch.collapsed,
+        height: patch.height
+      })
     },
     onKeyboardNavigate: (key, repeat) => {
       dispatchPopupContentAction({ action: 'keyboard-navigate', menuAction: key, repeat })
@@ -187,6 +227,9 @@ export function PopupContentHost() {
     },
     onSelectionModeChange: (active) => {
       dispatchPopupContentAction({ action: active ? 'enter-selection-mode' : 'exit-selection-mode' })
+    },
+    onSwitchOpenTab: (tabId, windowId, bookmarkId) => {
+      dispatchPopupContentAction({ action: 'switch-open-tab', bookmarkId, tabId, windowId })
     },
     onToggleSelectAll: () => {
       dispatchPopupContentAction({ action: 'toggle-select-all' })

@@ -19,7 +19,7 @@ const SHORTCUT_STATUS_BASE_CLASS =
   'inline-flex min-h-6 shrink-0 items-center justify-center whitespace-nowrap rounded-full border px-2.5 text-xs font-medium leading-none tracking-[0]'
 const SHORTCUT_STATUS_TONE_CLASSES: Record<string, string> = {
   danger: 'border-ds-danger/35 bg-ds-danger-soft text-ds-danger-text',
-  muted: 'border-ds-border bg-ds-bg-page text-ds-text-secondary',
+  muted: 'border-ds-border bg-ds-page text-ds-text-secondary',
   success: 'border-ds-success/35 bg-ds-success-soft text-ds-success-text',
   warning: 'border-ds-warning/35 bg-ds-warning-soft text-ds-warning-text'
 }
