@@ -133,3 +133,79 @@
   - **涉及文件**：`src/newtab/components/NewtabDigestModule.tsx`, `src/newtab/components/NewtabNotesModule.tsx`, `src/newtab/components/NewtabFocusModule.tsx`, `src/newtab/components/NewtabSpacesModule.tsx`, `src/options/components/OptionsSegmentedTabs.tsx`, `src/options/components/BulkLinkImportCard.tsx`, `src/options/components/StartpageExportCard.tsx`
   - **设计规格**：1）小组件与设置分段栏同源过渡：为 `NewtabDigestModule`、`NewtabNotesModule`、`NewtabFocusModule` 接入 Base UI `TabsIndicator` 合成层滑块（使用 `--tabs-dur` 与 `--tabs-ease` 仅过渡 `transform` 与 `width`，首帧测量完成前禁用过渡防跳闪），为动态增删标签的 `NewtabSpacesModule` 补充同规格滑块指示器，统一隐藏原生滚动条并复用 `useHorizontalRailOverflow` 在 `NewtabSpacesModule` 与 `OptionsSegmentedTabs` 上提供左右 16px 透明度渐隐遮罩与纵向滚轮横移；通过透明伪元素将 `NewtabFocusModule` 番茄钟控制按钮热区扩充至桌面至少 24px、触控 32px（零布局挤压）。2）去嵌套线框与表单聚焦校准：移除 `BulkLinkImportCard` 与 `StartpageExportCard` 内部开关栏、统计栏与预览外框的多余外层 `border` 嵌套，改用留白、对齐与单层列表分隔表达层级；修正 `BulkLinkImportCard` 目标文件夹等 `<label htmlFor>` 与触发器真实 `id` 的绑定（转化 `Clicking the Input Label Focuses the Input Field`）；将两张卡片内所有非 4px 倍数间距统一校准为 `8px` / `12px` / `16px`。`prefers-reduced-motion: reduce` 下所有滑块禁用位移动画。
   - **验收标准（DoD）**：新标签页 4 个多视图小组件切换子标签时滑块平滑过渡、Windows 下无原生滚动条露出，番茄钟按钮边缘外点击可可靠触发；设置页「整理与净化工具」分段栏在 768px / 390px 下具备溢出侧渐隐遮罩且支持鼠标滚轮横移；批量提取导入与起始页导出卡片无「大框套小框」嵌套边框、点击任一字段标签均可聚焦对应控件、间距严格满足 4px 整数倍；通过 `npm run typecheck`、`npm test`（含 `test:interface-quality`、`test:newtab-ui`）及 `ego-browser` 多视口渲染验收。
+
+## Round 4
+
+### 查阅情况
+- 已重读磁盘上的项目规范、完整任务历史和下列调用链。收尾时 HEAD 为 `eb38db9d`：R3-4 已勾选，R3-5 仍待执行。本轮接在 R3-5 后，不重开旧项，不恢复书签行「已打开」标记。
+- 在自有隔离 Ego 空间阅读了 `detail.design` 的 5 个条目。对 **Describe Link Action**、**Hold Option for Underlying Details**、**Prevent Continuous Click** 实际播放并在内存查看了各两个时间点的画面：分别看到链接提示交代打开方式、同一位置展示另一层详情、连续点击时反馈的对照。三页均无详细编辑说明。另两页 **Time-Based CTA**、**Overflow-tolerant input** 只作正文参考，不推断动效。本轮只转化「执行前说明后果」和「重试不重复写入」，不新增快捷键、动画或主按钮。
+- 下述故障注入使用工作树中的处理函数、内存存储或下载替身；不是对用户真实数据的操作，也不是完整扩展验收。未写文件、修改 Git 或创建子代理。
+
+### 关键矩阵与判断
+行是可调整的设计参数（DP），列是用户需要的结果（FR）。单元格为**当前 → 建议后**；× 表示影响，— 表示此范围内无直接影响。
+
+**标签导出：有一项依赖应当保留。**
+
+| DP ↓ / FR → | F1 文件与成功提示可信 | F2 能区分真空库与读失败 |
+|---|---|---|
+| 导出端收到读错误后是否继续生成文件 | × → × | — → — |
+| 仓库如何判定主库、完整副本与迁移标记 | × → × | × → × |
+
+当前和建议后均为**下三角**。先让仓库给出可信读结果，再让导出端据此决定是否下载。只删页面上的空值兜底，挡不住仓库已把故障变成空索引；只修仓库，又会被页面吞错。两种情况都已用内存故障注入证实。无需为得到对角矩阵另造一套导出仓库。
+
+**同步配置导入：列表刷新不应决定能否再写一次。**
+
+| DP ↓ / FR → | F1 已确认的导入不重复提交 | F2 列表读取失败后可重读 |
+|---|---|---|
+| 收到导入回执后，何时消费本次提交入口 | × → × | — → — |
+| 后续列表读取的成败及其重试目标 | × → — | × → × |
+
+当前**下三角**，建议后**对角**。业务顺序仍是先写入、再读列表。项目已有更容易一次成功的做法：备份恢复先消费提交入口，刷新失败时仍说明「数据已经提交，请勿重复恢复」（`src/options/options-controller.ts:5502`、`src/options/options-controller.ts:5524`）。同步导入可沿用这一做法，不需要全局去重或新增事务框架。
+
+**外部书签导入：新建数量不是是否发生写入的证据。**
+
+| DP ↓ / FR → | F1 首次数据改动前有恢复点 | F2 已有书签不重复创建 |
+|---|---|---|
+| 恢复点的触发条件与调用位置 | × → × | — → — |
+| 按 URL 分成新增、已有两条路径 | × → — | × → × |
+
+当前**下三角**，建议后**对角**。保留现有 URL 去重；保护条件改看「有无实际待写内容」，不看「有无新书签」。以下排序按用户影响与可复现证据，不假设故障发生率。
+
+### Round 4 任务清单
+
+- [ ] **R4-1 防止导出时静默遗漏标签与备注**
+  - **目标**：标签或备注不可读时，不交付看似完整的迁移文件；真正没有标签的书签库仍可正常导出。
+  - **证据/用户影响**：`src/shared/repositories/tag-repository.ts:42` 把 IndexedDB 读错转成空结果；`src/shared/repositories/tag-repository.ts:254` 把已迁移、仅留记录数的本地标记视为没有完整副本。内存复现：标记明示 1 条、主库打开失败，读取却成功返回 0 条。即便仓库明确拒绝，Markdown 与 HTML 入口也分别吞错（`src/options/options-controller.ts:5084`、`src/options/options-controller.ts:5113`）；两种格式均触发 1 次模拟下载并报成功，HTML 还称已保留备注。完整 JSON 也依赖这个仓库结果（`src/shared/backup.ts:276`）。
+  - **涉及文件**：`src/shared/repositories/tag-repository.ts`、`src/options/options-controller.ts`、`src/shared/tag-repository.test.ts`、`src/testing/backup-interface-scenarios.mjs`。
+  - **最小改动范围**：保留有效 IndexedDB 和现有完整本地副本的读取顺序。主库失败或记录不全、又无可信副本时，传出错误；不把迁移标记当数据。两个文本格式入口复用既有失败状态与原格式重试，不改序列化格式、文件选择界面或 R3-5 卡片布局。日志记录阶段与原因，不记录书签或笔记内容。
+  - **DoD**：对真空库、有效旧副本、正数迁移标记但主库不可读、有效标签与多行备注分别测试。前两种按真实数据导出；第三种 HTML、Markdown、完整 JSON 均不触发下载、不报成功；恢复可读后重试一次，仅下载一个文件，并在文件中核对标签与备注。已有清空最后一条记录的行为不得回退。
+
+- [ ] **R4-2 同步配置导入成功后，重试只刷新列表**
+  - **目标**：Popup、Side Panel 和 Options 收到写入回执后，不因后续读取失败而让用户重复添加账号配置。
+  - **证据/用户影响**：`src/popup/components/PopupSyncWorkspace.tsx:473` 先请求导入，再读列表，最后才清掉待导入文件。内存复现：写入成功、首次读取失败后，提交入口仍在；再按一次，写请求累计 2 次。Options 在 `src/options/components/SyncCard.tsx:175` 也把写和读合在同一个错误分支。`src/vendor/floccus/src/lib/browser/BrowserAccount.ts:32` 每次创建都会分配新 ID，因此重复写不是无害刷新。
+  - **涉及文件**：`src/popup/components/PopupSyncWorkspace.tsx`、`src/options/components/SyncCard.tsx`、`src/testing/popup-sync-scenarios.mjs`、`src/options/sync-ui-scenarios.mjs`。
+  - **最小改动范围**：成功回执到达即记录已导入数量及待补全配置 ID，消费本次提交。读列表失败，在原状态槽说明「已导入，列表未刷新」；重试只读列表，成功后接回原配置的授权或文件夹选择。没有拿到成功回执时不宣称成功，也不自动重发。保留用户以后主动再次选择同一文件的能力；不改同步协议或凭据处理。
+  - **DoD**：隔离 Ego 三表面导入一份含两项配置的文件，使导入成功后的列表读取失败。连续重试，断言 `sync:import` 总计 1 次、只增加两个 ID；恢复读取后能打开回执指向的待补全项。验证文件预校验失败时零写入；回执丢失时提示先刷新核对，不声称“零写入”。正常授权流程和自动同步默认关闭的行为不变。
+
+- [ ] **R4-3 在最终确认前说清备份会替换什么**
+  - **目标**：用户能分清「保留现有 Chrome 书签」与「保留本地数据」；不必先执行恢复才知道区别。
+  - **证据/用户影响**：`src/shared/backup.ts:437` 已生成集合替换警告，`src/options/components/BackupRestoreDialog.tsx:82` 却只留下密钥或图标类提示。`src/options/options-controller.ts:5474` 的完整恢复确认强调保留书签树，没有点出回收站、忽略规则等会被写回；实际写入见 `src/shared/backup.ts:871`。「仅新标签页设置」也可能写入便签、订阅、提醒和稍后读，并非只改外观（`src/shared/backup-newtab.ts:34`、`src/shared/backup.ts:812`）。
+  - **涉及文件**：`src/shared/backup.ts`、`src/options/components/BackupRestoreDialog.tsx`、`src/options/options-controller.ts`、`src/testing/backup-interface-scenarios.mjs`。
+  - **最小改动范围**：只打磨预览与现有确认框。按恢复模式及实际待写字段，用「会替换／会保留」两句明文说明；空集合会替换时不能隐去，不会写入的缺省字段不能标成覆盖。复用已有模式描述；关键后果不藏在悬停、修饰键或帮助按钮后。沿用中性正文，仅警示项用语义色；在原确认正文按两行排版，窄屏自然换行；不增加卡片、确认步骤或新的动画。沿用现有对话框及减少动态效果设置，不动恢复引擎。
+  - **DoD**：本地回收站非空、备份回收站为空时，完整恢复在确认前明确说明后果；取消后零写入。「书签与标签」明确保留清理记录；「仅新标签页」用含与不含便签的两份备份，提示分别符合实际写入。1440／768／390px 长文件名下说明和按钮均可读、可键盘操作；返回焦点、成功后不再提供重复恢复的行为保持不变。
+
+- [ ] **R4-4 为只补标签或备注的外部文件导入保留恢复点**
+  - **目标**：同一份 HTML、CSV 或 Markdown 文件，无论新建书签还是只补已有书签的字段，第一次实际改动前都受到保护；完全无变化时不占恢复点。
+  - **证据/用户影响**：`src/options/options-controller.ts:5244` 的「全部已存在」分支直接回填，绕过 `src/options/options-controller.ts:5262` 的恢复点。内存注入恢复点创建失败：已有 URL 带待补元数据时仍调用写入并报成功；同一 URL 改为新增时则先请求备份、停止导入。回填每 100 条分批，若后批失败且未新建书签，错误分支也不报告已补全数量（`src/options/options-controller.ts:5233`、`src/options/options-controller.ts:5390`）。
+  - **涉及文件**：`src/options/options-controller.ts`、`src/shared/bookmark-tags.ts`、`src/shared/bookmark-tags.test.ts`、`src/testing/backup-interface-scenarios.mjs`。
+  - **最小改动范围**：复用 `src/shared/bookmark-tags.ts:1229` 的只补空字段判定。只读预判后，有新增或可补空字段才建一个恢复点；成功后才写，提交时复核，不覆盖期间新增的用户笔记。不在已持有的存储锁内递归创建备份。逐批记实数，失败时说明已提交部分和重试方式；不改去重规则，不涉及粘贴导入卡片。
+  - **DoD**：重复 URL 且无字段可补时，新增书签、元数据写入、恢复点均为 0；有可补字段时为 0 个新书签、1 个恢复点。备份失败时零写入并显示原因。用 101 个不同的已有书签使第二批失败，应报告首批已提交 100 条；重试仅补剩余 1 条；混合新旧 URL 仍只建一个恢复点。
+
+- [ ] **R4-5 让新标签页的「打开待整理」直达可处理的队列**
+  - **目标**：从命令面板或「书签动态」打开待整理，落到同一列表，并能完成一次实际分拣。
+  - **证据/用户影响**：命令 `open-inbox` 在 `src/newtab/newtab-controller.ts:9542` 打开 `#bookmark-history`；小组件入口在 `src/newtab/newtab-controller.ts:7061` 打开 `#inbox`。Options 分别渲染 AI 整理记录和待整理操作页（`src/options/OptionsApp.tsx:773`）。现有测试只检查小组件处理函数，不会发现同名命令走错页（`src/newtab/digest-inbox-triage.test.ts:35`）。
+  - **涉及文件**：`src/newtab/newtab-controller.ts`、`src/newtab/digest-inbox-triage.test.ts`、`src/organizing-workflows.test.mjs`。
+  - **最小改动范围**：命令复用已有待整理入口，副文案说明进入队列而不是查看历史。打开失败时在发起操作的新标签页使用已有通知和重试，不把错误写到壁纸设置（现状见 `src/newtab/newtab-controller.ts:6010`）。不新增导航层，不改变原有 AI 整理记录入口。
+  - **DoD**：隔离环境放入一条待整理书签、保持 AI 历史为空。从命令面板输入「待整理」，键盘选中并执行，以及从小组件点击，两者均到 `#inbox`，能处理同一条书签；空队列显示待整理空态。模拟首次打开失败时，当前页可见原因，重试成功只开一个目标页。
+
+各项可独立提交，无需新增抽象层或扩展点；已有长控制器只改相应动作分支。实现时运行对应单测、`npm run typecheck` 与 `npm test`；浏览器验收使用已构建产物和自有隔离 Ego，不触及用户书签、账号或安装。以上是待验收规格，不是测试通过声明。
