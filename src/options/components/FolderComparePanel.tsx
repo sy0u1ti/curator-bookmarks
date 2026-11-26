@@ -905,6 +905,16 @@ export function FolderComparePanel({ active = true }: FolderComparePanelProps) {
         estimatedChangeCount: entriesToDedupe.length
       })
 
+      const selectedDuplicateKeys = new Set(entriesToDedupe.map((entry) => entry.duplicateKey))
+      const keepEntriesInA: FolderCompareEntry[] = [
+        ...compareResult.sharedExact.flatMap((pair) =>
+          selectedDuplicateKeys.has(pair.duplicateKey) ? pair.entriesInA : []
+        ),
+        ...compareResult.sharedTitleDiff.flatMap((pair) =>
+          selectedDuplicateKeys.has(pair.duplicateKey) ? pair.entriesInA : []
+        )
+      ]
+
       const dedupeResult = await withSuppressedAutoBookmarkMutations(
         () =>
           dedupeSharedBookmarksInB(
@@ -914,6 +924,7 @@ export function FolderComparePanel({ active = true }: FolderComparePanelProps) {
               sourceFolderBId: folderB.folderId,
               sourceFolderBPath: folderB.path,
               entriesInB: entriesToDedupe,
+              keepEntriesInA,
               recycleSource: '文件夹对比去重'
             },
             { suppressAutoMutations: false }
@@ -922,6 +933,12 @@ export function FolderComparePanel({ active = true }: FolderComparePanelProps) {
       )
 
       if (!mountedRef.current) {
+        return
+      }
+
+      if (dedupeResult.metadataMergeError) {
+        setStatusMessage(`合并保留书签元数据失败，已中止删除：${dedupeResult.metadataMergeError}`)
+        setStatusTone('error')
         return
       }
 
@@ -940,15 +957,16 @@ export function FolderComparePanel({ active = true }: FolderComparePanelProps) {
       if (dedupeResult.failedCount > 0) {
         parts.push(`${dedupeResult.failedCount} 条清理失败`)
       }
+      const mergeNoticeSuffix = dedupeResult.metadataMergeNotice ? ' ' + dedupeResult.metadataMergeNotice : ''
 
       if (dedupeResult.failedCount > 0) {
-        setStatusMessage(`${parts.join('，')}。`)
+        setStatusMessage(`${parts.join('，')}。${mergeNoticeSuffix}`)
         setStatusTone(dedupeResult.dedupedCount > 0 ? 'warning' : 'error')
       } else if (dedupeResult.dedupedCount === 0) {
         setStatusMessage('选中的重复书签已在外部变化或移除，无需清理。')
         setStatusTone('neutral')
       } else {
-        setStatusMessage(`${parts.join('，')}，已自动备份并支持一键撤销。`)
+        setStatusMessage(`${parts.join('，')}，已自动备份并支持一键撤销。${mergeNoticeSuffix}`)
         setStatusTone('success')
       }
     } catch (error) {
@@ -1007,8 +1025,11 @@ export function FolderComparePanel({ active = true }: FolderComparePanelProps) {
       if (undoResult.failedCount > 0) {
         parts.push(`${undoResult.failedCount} 条撤销失败`)
       }
+      if (undoResult.metadataRollbackError) {
+        parts.push(`保留书签元数据回滚失败：${undoResult.metadataRollbackError}`)
+      }
 
-      if (undoResult.failedCount > 0) {
+      if (undoResult.failedCount > 0 || undoResult.metadataRollbackError) {
         setStatusMessage(`${parts.join('，')}。`)
         setStatusTone(undoResult.restoredCount > 0 ? 'warning' : 'error')
       } else if (undoResult.restoredCount === 0) {

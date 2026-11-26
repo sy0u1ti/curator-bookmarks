@@ -6,11 +6,18 @@ export interface SuppressAutoBookmarkMutationsMessage {
   token: string
   reason?: string
   ttlMs?: number
+  suppressRemovalCleanup?: boolean
 }
 
 export interface SuppressAutoBookmarkMutationsOptions {
   reason?: string
   ttlMs?: number
+  suppressRemovalCleanup?: boolean
+}
+
+export interface ExternalBookmarkSuppressionRecord {
+  expiresAt: number
+  suppressRemovalCleanup: boolean
 }
 
 const DEFAULT_SUPPRESSION_TTL_MS = 60_000
@@ -18,6 +25,74 @@ const MIN_HEARTBEAT_INTERVAL_MS = 5_000
 const MAX_HEARTBEAT_INTERVAL_MS = 15_000
 
 let suppressionTokenSequence = 0
+
+export function parseStoredExternalSuppressionRecord(
+  rawValue: unknown,
+  now = Date.now()
+): ExternalBookmarkSuppressionRecord | null {
+  if (typeof rawValue === 'number') {
+    return Number.isFinite(rawValue) && rawValue > now
+      ? { expiresAt: rawValue, suppressRemovalCleanup: false }
+      : null
+  }
+  if (!rawValue || typeof rawValue !== 'object') {
+    return null
+  }
+  const record = rawValue as { expiresAt?: unknown; suppressRemovalCleanup?: unknown }
+  const expiresAt = Number(record.expiresAt)
+  if (!Number.isFinite(expiresAt) || expiresAt <= now) {
+    return null
+  }
+  return {
+    expiresAt,
+    suppressRemovalCleanup: Boolean(record.suppressRemovalCleanup)
+  }
+}
+
+export function mergeExternalSuppressionRecord(
+  existing: ExternalBookmarkSuppressionRecord | undefined,
+  incoming: ExternalBookmarkSuppressionRecord
+): ExternalBookmarkSuppressionRecord {
+  if (!existing) {
+    return { ...incoming }
+  }
+  return {
+    expiresAt: Math.max(existing.expiresAt, incoming.expiresAt),
+    suppressRemovalCleanup: existing.suppressRemovalCleanup || incoming.suppressRemovalCleanup
+  }
+}
+
+export function serializeExternalSuppressionMap(
+  map: ReadonlyMap<string, ExternalBookmarkSuppressionRecord>,
+  now = Date.now()
+): Record<string, ExternalBookmarkSuppressionRecord> {
+  const serialized: Record<string, ExternalBookmarkSuppressionRecord> = {}
+  for (const [token, entry] of map.entries()) {
+    if (entry && typeof entry.expiresAt === 'number' && Number.isFinite(entry.expiresAt) && entry.expiresAt > now) {
+      serialized[token] = {
+        expiresAt: entry.expiresAt,
+        suppressRemovalCleanup: Boolean(entry.suppressRemovalCleanup)
+      }
+    }
+  }
+  return serialized
+}
+
+export function hasRemovalCleanupSuppression(
+  internalCleanupDepth: number,
+  externalTokens: ReadonlyMap<string, ExternalBookmarkSuppressionRecord>,
+  now = Date.now()
+): boolean {
+  if (internalCleanupDepth > 0) {
+    return true
+  }
+  for (const entry of externalTokens.values()) {
+    if (entry.expiresAt > now && entry.suppressRemovalCleanup) {
+      return true
+    }
+  }
+  return false
+}
 
 function createSuppressionToken(): string {
   suppressionTokenSequence += 1
@@ -73,7 +148,8 @@ export async function withSuppressedAutoBookmarkMutations<T>(
     action: 'begin',
     token,
     ...(options.reason ? { reason: options.reason } : {}),
-    ...(explicitTtlMs ? { ttlMs: explicitTtlMs } : {})
+    ...(explicitTtlMs ? { ttlMs: explicitTtlMs } : {}),
+    ...(options.suppressRemovalCleanup ? { suppressRemovalCleanup: true } : {})
   }
   await sendSuppressionMessage(beginMessage)
 

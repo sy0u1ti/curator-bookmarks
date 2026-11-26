@@ -11,6 +11,11 @@ import {
 } from '../../shared/bookmarks-api.js'
 import { formatDateTime } from '../../shared/format.js'
 import {
+  deleteFolderTreeToRecycle,
+  restoreFolderTreeFromUndo,
+  type DeletedFolderBlueprint
+} from '../../shared/recycle-bin.js'
+import {
   DEFAULT_MAX_FOLDER_OPEN_TABS,
   captureTabSessionSubtreeSnapshot,
   collectSavedTabSessions,
@@ -46,6 +51,27 @@ import { BACKUP_CARD_COPY_CLASS } from './BackupRow.js'
 import { dismissOptionsUndoToast, showOptionsUndoToast } from './options-undo-toast-store.js'
 
 type SessionStatusTone = 'neutral' | 'success' | 'warning' | 'error'
+
+interface DeletedTabSessionUndoEntry {
+  snapshot: DeletedTabSessionSubtreeSnapshot
+  recycleBlueprint?: DeletedFolderBlueprint
+}
+
+function hasFolderIdInBookmarkTree(
+  nodes: readonly chrome.bookmarks.BookmarkTreeNode[],
+  folderId: string
+): boolean {
+  const targetId = String(folderId || '').trim()
+  if (!targetId) return false
+  const stack: chrome.bookmarks.BookmarkTreeNode[] = [...nodes]
+  while (stack.length > 0) {
+    const current = stack.pop()
+    if (!current || current.url) continue
+    if (String(current.id || '') === targetId) return true
+    if (Array.isArray(current.children)) stack.push(...current.children)
+  }
+  return false
+}
 
 const DEFAULT_DESCRIPTION_COPY =
   '把当前窗口标签页与分组保存为书签快照，随时按组一键恢复'
@@ -302,7 +328,7 @@ export function TabSessionsCard({ active = true }: TabSessionsCardProps = {}) {
   const [deletingFolderId, setDeletingFolderId] = useState<string | null>(null)
   const [undoingDelete, setUndoingDelete] = useState(false)
   const [lastDeletedSnapshot, setLastDeletedSnapshot] =
-    useState<DeletedTabSessionSubtreeSnapshot | null>(null)
+    useState<DeletedTabSessionUndoEntry | null>(null)
   const [pendingDeleteFolderId, setPendingDeleteFolderId] = useState<string | null>(null)
   const [renamingFolderId, setRenamingFolderId] = useState<string | null>(null)
   const [renameDraft, setRenameDraft] = useState('')
@@ -317,7 +343,7 @@ export function TabSessionsCard({ active = true }: TabSessionsCardProps = {}) {
   const folderNodesRef = useRef<Map<string, chrome.bookmarks.BookmarkTreeNode>>(new Map())
   const mutationBusyRef = useRef(false)
   const executeUndoDeleteRef = useRef<
-    ((snapshot: DeletedTabSessionSubtreeSnapshot, source?: 'toast' | 'button') => Promise<void>) | null
+    ((entry: DeletedTabSessionUndoEntry, source?: 'toast' | 'button') => Promise<void>) | null
   >(null)
 
   const loadSessions = useCallback(async (options?: { silent?: boolean }) => {
@@ -491,7 +517,9 @@ export function TabSessionsCard({ active = true }: TabSessionsCardProps = {}) {
         const detail = error instanceof Error ? error.message : '保存当前窗口标签页失败，请重试。'
         setStatusMessage(detail)
         setStatusTone('error')
-        await loadSessions({ silent: true }).catch(() => {})
+        await loadSessions({ silent: true }).catch((reloadError) => {
+          console.warn('[Curator] 操作失败后刷新标签页快照列表失败', reloadError)
+        })
       })
       .finally(() => {
         mutationBusyRef.current = false
@@ -555,15 +583,16 @@ export function TabSessionsCard({ active = true }: TabSessionsCardProps = {}) {
 
   const executeUndoDelete = useCallback(
     async (
-      snapshot: DeletedTabSessionSubtreeSnapshot,
+      undoEntry: DeletedTabSessionUndoEntry,
       source: 'toast' | 'button' = 'button'
     ) => {
+      const { snapshot, recycleBlueprint } = undoEntry
       if (mutationBusyRef.current) {
         showOptionsUndoToast({
           title: '当前有其他快照操作进行中',
           detail: '请待当前操作完成后再点击撤销恢复。',
           tone: 'error',
-          onUndo: () => executeUndoDeleteRef.current?.(snapshot, 'toast')
+          onUndo: () => executeUndoDeleteRef.current?.(undoEntry, 'toast')
         })
         return
       }
@@ -595,15 +624,46 @@ export function TabSessionsCard({ active = true }: TabSessionsCardProps = {}) {
       }
 
       try {
-        const restoreResult = await restoreDeletedTabSessionSubtree(snapshot, {
-          createBookmark,
-          getBookmarkTree,
-          removeBookmarkTree
-        })
-        const feedback = formatUndoDeleteFeedback(snapshot, restoreResult)
+        let feedback: { message: string; tone: SessionStatusTone }
+        if (recycleBlueprint) {
+          await withSuppressedAutoBookmarkMutations(
+            async () => {
+              let effectiveBlueprint = recycleBlueprint
+              if (snapshot.inSnapshotRoot) {
+                const latestTree = await getBookmarkTree()
+                if (!hasFolderIdInBookmarkTree(latestTree, recycleBlueprint.parentId)) {
+                  const ensuredRootFolderId = await findOrCreateTabSessionsRootFolder(latestTree, createBookmark)
+                  effectiveBlueprint = {
+                    ...recycleBlueprint,
+                    parentId: ensuredRootFolderId,
+                    index: Number.NaN
+                  }
+                }
+              }
+              await restoreFolderTreeFromUndo(effectiveBlueprint)
+            },
+            { reason: 'tab-session-delete-undo' }
+          )
+          const groupSuffix = snapshot.subfolderCount > 0 ? `、${snapshot.subfolderCount} 个分组` : ''
+          feedback = {
+            message: `已从回收站恢复快照「${snapshot.title}」（含 ${snapshot.bookmarkCount} 个标签页${groupSuffix}及关联元数据）。`,
+            tone: 'success'
+          }
+        } else {
+          const restoreResult = await withSuppressedAutoBookmarkMutations(
+            () =>
+              restoreDeletedTabSessionSubtree(snapshot, {
+                createBookmark,
+                getBookmarkTree,
+                removeBookmarkTree
+              }),
+            { reason: 'tab-session-delete-undo' }
+          )
+          feedback = formatUndoDeleteFeedback(snapshot, restoreResult)
+        }
         if (mountedRef.current) {
-          setLastDeletedSnapshot((currentSnapshot) =>
-            currentSnapshot === snapshot ? null : currentSnapshot
+          setLastDeletedSnapshot((currentEntry) =>
+            currentEntry === undoEntry ? null : currentEntry
           )
           if (activeRef.current) {
             await loadSessions({ silent: true })
@@ -626,6 +686,7 @@ export function TabSessionsCard({ active = true }: TabSessionsCardProps = {}) {
           })
         }
       } catch (undoError) {
+        console.warn('[Curator] 撤销删除标签页快照失败', undoError)
         const undoDetail =
           undoError instanceof Error ? undoError.message : '恢复快照失败，请重试。'
         if (mountedRef.current) {
@@ -636,7 +697,7 @@ export function TabSessionsCard({ active = true }: TabSessionsCardProps = {}) {
           title: `恢复快照「${snapshot.title}」失败`,
           detail: undoDetail,
           tone: 'error',
-          onUndo: () => executeUndoDeleteRef.current?.(snapshot, 'toast')
+          onUndo: () => executeUndoDeleteRef.current?.(undoEntry, 'toast')
         })
       } finally {
         mutationBusyRef.current = false
@@ -706,37 +767,56 @@ export function TabSessionsCard({ active = true }: TabSessionsCardProps = {}) {
           estimatedChangeCount: Math.max(1, targetBookmarkIds.length + targetFolderIds.length)
         })
 
-        await withSuppressedAutoBookmarkMutations(
-          () => removeBookmarkTree(session.folderId),
+        const folderNodeForRecycle: chrome.bookmarks.BookmarkTreeNode = {
+          ...(locatedFolder.node as chrome.bookmarks.BookmarkTreeNode),
+          id: String(locatedFolder.node.id || session.folderId),
+          title: String(locatedFolder.node.title || session.title),
+          parentId: String(locatedFolder.node.parentId || locatedFolder.parentId || session.parentId || ''),
+          index: typeof locatedFolder.node.index === 'number' ? locatedFolder.node.index : locatedFolder.index
+        }
+        const recycleDeleteResult = await withSuppressedAutoBookmarkMutations(
+          () =>
+            deleteFolderTreeToRecycle(folderNodeForRecycle, {
+              path: session.folderPath || capturedSnapshot.title,
+              source: '删除标签页快照'
+            }),
           { reason: 'tab-session-delete' }
         )
 
-        const deletedTabCount = capturedSnapshot.bookmarkCount || session.totalTabCount
+        const deletedTabCount =
+          recycleDeleteResult.bookmarkCount || capturedSnapshot.bookmarkCount || session.totalTabCount
+        const undoEntry: DeletedTabSessionUndoEntry = {
+          snapshot: capturedSnapshot,
+          recycleBlueprint: recycleDeleteResult.blueprint
+        }
         if (!mountedRef.current) {
           return
         }
-        setLastDeletedSnapshot(capturedSnapshot)
+        setLastDeletedSnapshot(undoEntry)
         await loadSessions({ silent: true })
         if (!mountedRef.current) {
           return
         }
         setStatusMessage(
-          `已删除快照「${capturedSnapshot.title}」（含 ${deletedTabCount} 个标签页），可一键撤销恢复。`
+          `已将快照「${capturedSnapshot.title}」（含 ${deletedTabCount} 个标签页）移入回收站，可一键撤销或稍后在回收站恢复。`
         )
         setStatusTone('success')
         showOptionsUndoToast({
-          title: `已删除快照「${capturedSnapshot.title}」`,
-          detail: `共 ${deletedTabCount} 个标签页，可一键恢复目录与书签。`,
-          onUndo: () => executeUndoDeleteRef.current?.(capturedSnapshot, 'toast')
+          title: `已将快照「${capturedSnapshot.title}」移入回收站`,
+          detail: `共 ${deletedTabCount} 个标签页，可一键撤销恢复目录与关联元数据，或稍后在回收站找回。`,
+          onUndo: () => executeUndoDeleteRef.current?.(undoEntry, 'toast')
         })
       } catch (error) {
+        console.warn('[Curator] 删除标签页快照并移入回收站失败', error)
         if (!mountedRef.current) {
           return
         }
         const detail = error instanceof Error ? error.message : '删除快照失败，请重试。'
         setStatusMessage(`删除「${session.title}」失败：${detail}`)
         setStatusTone('error')
-        await loadSessions({ silent: true }).catch(() => {})
+        await loadSessions({ silent: true }).catch((reloadError) => {
+          console.warn('[Curator] 操作失败后刷新标签页快照列表失败', reloadError)
+        })
       } finally {
         mutationBusyRef.current = false
         if (mountedRef.current) {
@@ -923,7 +1003,7 @@ export function TabSessionsCard({ active = true }: TabSessionsCardProps = {}) {
               size="sm"
               variant="secondary"
               disabled={isActionBusy}
-              aria-label={`撤销删除快照：${lastDeletedSnapshot.title}`}
+              aria-label={`撤销删除快照：${lastDeletedSnapshot.snapshot.title}`}
               onClick={() => void executeUndoDelete(lastDeletedSnapshot, 'button')}
             >
               <Icon name="RotateCcw" size={14} aria-hidden="true" />

@@ -167,6 +167,11 @@ import { getStorageUsage } from '../shared/storage-maintenance.js'
 import { BACKGROUND_INFO_MESSAGE, CURATOR_BUILD_ID, type BackgroundInfoMessage } from '../shared/background-runtime.js'
 import {
   SUPPRESS_AUTO_BOOKMARK_MUTATIONS_MESSAGE,
+  hasRemovalCleanupSuppression,
+  mergeExternalSuppressionRecord,
+  parseStoredExternalSuppressionRecord,
+  serializeExternalSuppressionMap,
+  type ExternalBookmarkSuppressionRecord,
   type SuppressAutoBookmarkMutationsMessage
 } from '../shared/auto-mutation-suppression.js'
 
@@ -179,7 +184,8 @@ const AUTO_ROUTED_BOOKMARK_MAX_ENTRIES = 500
 const EXTERNAL_SUPPRESSION_SESSION_KEY = 'curator:sw:externalBookmarkSuppressionTokens'
 const AUTO_ROUTED_BOOKMARK_SESSION_KEY = 'curator:sw:autoRoutedBookmarkExpiresAt'
 let bookmarkMutationSuppressionDepth = 0
-const externalBookmarkMutationSuppressionTokens = new Map<string, number>()
+let bookmarkRemovalCleanupSuppressionDepth = 0
+const externalBookmarkMutationSuppressionTokens = new Map<string, ExternalBookmarkSuppressionRecord>()
 const deletedExternalSuppressionTokens = new Set<string>()
 const autoRoutedBookmarkExpiresAt = new Map<string, number>()
 const deletedAutoRoutedBookmarkIds = new Set<string>()
@@ -243,7 +249,7 @@ function serializeNumericExpiryMap(map: Map<string, number>, now = Date.now()): 
 function persistExternalSuppressionTokensToSession(now = Date.now()): Promise<void> {
   pruneExpiredExternalSuppressionTokens(now)
   return writeSessionStorageValues({
-    [EXTERNAL_SUPPRESSION_SESSION_KEY]: serializeNumericExpiryMap(externalBookmarkMutationSuppressionTokens, now)
+    [EXTERNAL_SUPPRESSION_SESSION_KEY]: serializeExternalSuppressionMap(externalBookmarkMutationSuppressionTokens, now)
   })
 }
 
@@ -263,14 +269,14 @@ const swSessionStateReady: Promise<void> = (async () => {
 
   const storedSuppression = stored[EXTERNAL_SUPPRESSION_SESSION_KEY]
   if (storedSuppression && typeof storedSuppression === 'object') {
-    for (const [token, rawExpiresAt] of Object.entries(storedSuppression as Record<string, unknown>)) {
+    for (const [token, rawEntry] of Object.entries(storedSuppression as Record<string, unknown>)) {
       if (deletedExternalSuppressionTokens.has(token)) {
         continue
       }
-      const expiresAt = Number(rawExpiresAt)
-      if (Number.isFinite(expiresAt) && expiresAt > now) {
-        const existing = externalBookmarkMutationSuppressionTokens.get(token) ?? 0
-        externalBookmarkMutationSuppressionTokens.set(token, Math.max(existing, expiresAt))
+      const parsed = parseStoredExternalSuppressionRecord(rawEntry, now)
+      if (parsed) {
+        const existing = externalBookmarkMutationSuppressionTokens.get(token)
+        externalBookmarkMutationSuppressionTokens.set(token, mergeExternalSuppressionRecord(existing, parsed))
       }
     }
   }
@@ -301,8 +307,8 @@ const swSessionStateReady: Promise<void> = (async () => {
 })().catch(() => {})
 
 function pruneExpiredExternalSuppressionTokens(now = Date.now()): void {
-  for (const [token, expiresAt] of externalBookmarkMutationSuppressionTokens.entries()) {
-    if (expiresAt <= now) {
+  for (const [token, entry] of externalBookmarkMutationSuppressionTokens.entries()) {
+    if (!entry || entry.expiresAt <= now) {
       externalBookmarkMutationSuppressionTokens.delete(token)
     }
   }
@@ -365,12 +371,27 @@ async function isBookmarkMutationSuppressedAsync(): Promise<boolean> {
   await swSessionStateReady
   return isBookmarkMutationSuppressed()
 }
-async function withBookmarkMutationSuppressed<T>(task: () => Promise<T>): Promise<T> {
+function isBookmarkRemovalCleanupSuppressed(): boolean {
+  const now = Date.now()
+  pruneExpiredExternalSuppressionTokens(now)
+  return hasRemovalCleanupSuppression(bookmarkRemovalCleanupSuppressionDepth, externalBookmarkMutationSuppressionTokens, now)
+}
+async function withBookmarkMutationSuppressed<T>(
+  task: () => Promise<T>,
+  options: { suppressRemovalCleanup?: boolean } = {}
+): Promise<T> {
+  const suppressCleanup = Boolean(options.suppressRemovalCleanup)
   bookmarkMutationSuppressionDepth += 1
+  if (suppressCleanup) {
+    bookmarkRemovalCleanupSuppressionDepth += 1
+  }
   try {
     return await task()
   } finally {
     bookmarkMutationSuppressionDepth = Math.max(0, bookmarkMutationSuppressionDepth - 1)
+    if (suppressCleanup) {
+      bookmarkRemovalCleanupSuppressionDepth = Math.max(0, bookmarkRemovalCleanupSuppressionDepth - 1)
+    }
     if (!isBookmarkMutationSuppressed()) {
       invalidateAutoAnalyzeTreeContext()
       invalidateOmniboxCandidateCache()
@@ -798,12 +819,13 @@ chrome.runtime.onMessage.addListener((message: RuntimeMessage, sender, sendRespo
           ? message.ttlMs
           : DEFAULT_EXTERNAL_MUTATION_SUPPRESSION_TTL_MS
       const boundedTtl = Math.min(requestedTtl, MAX_EXTERNAL_MUTATION_SUPPRESSION_TTL_MS)
+      const suppressRemovalCleanup = Boolean(message.suppressRemovalCleanup)
       deletedExternalSuppressionTokens.delete(token)
-      externalBookmarkMutationSuppressionTokens.set(token, now + boundedTtl)
+      externalBookmarkMutationSuppressionTokens.set(token, { expiresAt: now + boundedTtl, suppressRemovalCleanup })
       void swSessionStateReady
         .then(() => {
           deletedExternalSuppressionTokens.delete(token)
-          externalBookmarkMutationSuppressionTokens.set(token, Date.now() + boundedTtl)
+          externalBookmarkMutationSuppressionTokens.set(token, { expiresAt: Date.now() + boundedTtl, suppressRemovalCleanup })
           return persistExternalSuppressionTokensToSession()
         })
         .finally(() => {
@@ -1130,7 +1152,8 @@ async function performJournaledBackupRestore(
             })
           }
         }
-      )
+      ),
+      { suppressRemovalCleanup: true }
     )
     await invalidateNewtabLocalCachesAfterRestore().catch((error) => {
       console.warn('[Curator] 备份恢复后新标签页缓存失效标记写入失败', error)
@@ -2123,15 +2146,21 @@ chrome.bookmarks.onRemoved.addListener((bookmarkId, removeInfo) => {
   deletedAutoRoutedBookmarkIds.add(normalizedRemovedId)
   autoRoutedBookmarkExpiresAt.delete(normalizedRemovedId)
   void persistAutoRoutedBookmarksToSession()
-  if (isBookmarkMutationSuppressed()) {
+  const removedIds = collectRemovedBookmarkIds(bookmarkId, removeInfo?.node)
+  const badgeSuppressedNow = isBookmarkMutationSuppressed()
+  const cleanupSuppressedNow = isBookmarkRemovalCleanupSuppressed()
+  if (badgeSuppressedNow && cleanupSuppressedNow) {
     return
   }
-  void isBookmarkMutationSuppressedAsync().then((suppressed) => {
-    if (suppressed) {
-      return
+  void swSessionStateReady.then(() => {
+    if (!badgeSuppressedNow && !isBookmarkMutationSuppressed()) {
+      void refreshActiveTabBookmarkBadge().catch((error) => {
+        console.warn('[Curator] 书签删除后刷新当前标签页角标失败', error)
+      })
     }
-    void refreshActiveTabBookmarkBadge().catch(() => {})
-    void enqueueBookmarkRemoval(collectRemovedBookmarkIds(bookmarkId, removeInfo?.node))
+    if (!cleanupSuppressedNow && !isBookmarkRemovalCleanupSuppressed()) {
+      void enqueueBookmarkRemoval(removedIds)
+    }
   })
 })
 

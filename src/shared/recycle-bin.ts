@@ -290,12 +290,25 @@ export async function deleteBookmarksBatchToRecycle(
   })
 }
 
+export interface RestoredRecycleBookmarkEntry {
+  recycleId: string
+  oldBookmarkId: string
+  newBookmarkId: string
+  title: string
+  url: string
+}
+
 export async function restoreBookmarksBatchFromRecycle(
   recycleIds: readonly string[]
-): Promise<{ failedCount: number; remainingRecycleIds: string[]; restoredCount: number }> {
+): Promise<{
+  failedCount: number
+  remainingRecycleIds: string[]
+  restoredCount: number
+  restoredEntries: RestoredRecycleBookmarkEntry[]
+}> {
   const normalizedIds = [...new Set(recycleIds.map((id) => String(id || '').trim()).filter(Boolean))]
   if (!normalizedIds.length) {
-    return { failedCount: 0, remainingRecycleIds: [], restoredCount: 0 }
+    return { failedCount: 0, remainingRecycleIds: [], restoredCount: 0, restoredEntries: [] }
   }
 
   const entries = await loadRecycleBinEntries()
@@ -310,10 +323,21 @@ export async function restoreBookmarksBatchFromRecycle(
 
   let restoredCount = 0
   const remainingRecycleIds: string[] = []
+  const restoredEntries: RestoredRecycleBookmarkEntry[] = []
   for (const recycleId of orderedIds) {
     try {
-      await restoreBookmarkFromRecycleEntry(recycleId)
+      const restoredBookmark = await restoreBookmarkFromRecycleEntry(recycleId)
       restoredCount += 1
+      const sourceEntry = entryById.get(recycleId)
+      if (sourceEntry?.bookmarkId && restoredBookmark?.id) {
+        restoredEntries.push({
+          recycleId,
+          oldBookmarkId: String(sourceEntry.bookmarkId),
+          newBookmarkId: String(restoredBookmark.id),
+          title: String(restoredBookmark.title || sourceEntry.title || ''),
+          url: String(restoredBookmark.url || sourceEntry.url || '')
+        })
+      }
     } catch {
       remainingRecycleIds.push(recycleId)
     }
@@ -322,7 +346,8 @@ export async function restoreBookmarksBatchFromRecycle(
   return {
     failedCount: remainingRecycleIds.length,
     remainingRecycleIds,
-    restoredCount
+    restoredCount,
+    restoredEntries
   }
 }
 
