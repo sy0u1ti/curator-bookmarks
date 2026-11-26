@@ -88,7 +88,7 @@ export function validateNaturalSearchAiProvider(settings: AiNamingSettings): voi
     throw new Error(baseUrlIssue)
   }
   if (!hasConfiguredNaturalSearchAiProvider(settings)) {
-    throw new Error('请先到通用设置配置“自定义 AI 服务”。')
+    throw new Error('请先到“AI 服务配置”配置“自定义 AI 服务”。')
   }
 
 }
@@ -152,8 +152,8 @@ export function normalizeNaturalSearchAiError(error: unknown): string {
     return 'AI 解析不可用，请稍后重试或检查 AI 服务配置。'
   }
 
-  if (message.includes('请先到通用设置')) {
-    return '请配置 AI 服务后再使用语义搜索。'
+  if (message.includes('请先到“AI 服务配置”') || message.includes('请先到 AI 服务配置') || message.includes('请先到通用设置')) {
+    return '请先前往“AI 服务配置”配置 AI 服务后再使用语义搜索。'
   }
 
   return `AI 解析不可用：${truncateNaturalSearchText(message, 72)}`

@@ -180,7 +180,7 @@ export class AiRuntimeError extends Error {
 function ensureAiProviderConfigured(settings: AiProviderSettings): void {
   const baseUrlIssue = getAiProviderBaseUrlIssue(settings.baseUrl)
   if (baseUrlIssue) throw new AiRuntimeError('configuration', baseUrlIssue)
-  if (!isAiProviderConfigured(settings)) throw new AiRuntimeError('configuration', '请先到通用设置配置“自定义 AI 服务”。')
+  if (!isAiProviderConfigured(settings)) throw new AiRuntimeError('configuration', '请先到“AI 服务配置”配置“自定义 AI 服务”。')
   if (!isTextGenerationModelId(settings.model)) throw new AiRuntimeError('configuration', '此功能需要可生成文本或 JSON 的模型，请改选对话模型。')
 }
 
@@ -1183,7 +1183,7 @@ function normalizeAiRequestTimeoutMs(timeoutMs: unknown): number {
 
 function buildAiTimeoutMessage(timeoutMs: number): string {
   const seconds = Math.max(1, Math.round(normalizeAiRequestTimeoutMs(timeoutMs) / 1000))
-  return `AI 请求超时，超过 ${seconds} 秒仍未返回。请稍后重试或在通用设置里调大请求超时。`
+  return `AI 请求超时，超过 ${seconds} 秒仍未返回。请稍后重试或在“AI 服务配置”里调大请求超时。`
 }
 
 function buildAiDeadlineMessage(totalBudgetMs: number): string {

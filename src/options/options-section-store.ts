@@ -69,7 +69,7 @@ export function navigateToOptionsSectionHash(
 const OPTIONS_EMPTY_STATE_CTA_NAVIGATION: Record<string, string> = {
   'run-availability': '#availability',
   'open-auto-analyze': '#general',
-  'configure-ai': '#general:ai-provider',
+  'configure-ai': '#ai-settings',
   'redirect-info': '#redirects',
   'availability-info': '#availability',
   'recycle-info': '#recycle',

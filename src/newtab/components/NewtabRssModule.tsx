@@ -10,9 +10,11 @@ import {
 import { Button } from '../../ui/base/Button'
 import { Input } from '../../ui/base/Input'
 import { Popover } from '../../ui/base/Popover'
+import { StatusMessage } from '../../ui/base/StatusMessage'
 import { cx } from '../../ui/base/utils'
 import { Icon } from '../../ui/icons/Icon'
 import { getBookmarkTree } from '../../shared/bookmarks-api'
+import { formatActionError } from '../../shared/error-utils'
 import type { NewtabDigestBookmarkLike } from '../newtab-widgets-data'
 import { enqueueReadLaterItem, normalizeReadLaterUrl } from '../../shared/read-later'
 import {
@@ -125,12 +127,14 @@ function requestOriginPermissionsSync(origins: string[]): Promise<boolean> {
     try {
       permissionsApi.request({ origins: uniqueOrigins }, (granted) => {
         if (chrome.runtime?.lastError) {
+          console.warn('[Curator] 申请订阅源站点权限失败', chrome.runtime.lastError)
           resolve(false)
           return
         }
         resolve(Boolean(granted))
       })
-    } catch {
+    } catch (error) {
+      console.warn('[Curator] 申请订阅源站点权限失败', error)
       resolve(false)
     }
   })
@@ -145,12 +149,14 @@ function containsOriginPermission(originPattern: string): Promise<boolean> {
     try {
       permissionsApi.contains({ origins: [originPattern] }, (hasPermission) => {
         if (chrome.runtime?.lastError) {
+          console.warn('[Curator] 检查订阅源站点权限失败', chrome.runtime.lastError)
           resolve(false)
           return
         }
         resolve(Boolean(hasPermission))
       })
-    } catch {
+    } catch (error) {
+      console.warn('[Curator] 检查订阅源站点权限失败', error)
       resolve(false)
     }
   })
@@ -182,6 +188,7 @@ export function NewtabRssModule({
   const [feedsState, setFeedsState] = useState<RssFeedsState>(() => createDefaultRssFeedsState(0))
   const [cacheState, setCacheState] = useState<RssFeedCacheState>({ version: 1, entries: {} })
   const [hydrated, setHydrated] = useState(false)
+  const [loadError, setLoadError] = useState('')
   const [selectedFeedId, setSelectedFeedId] = useState<string>('all')
   const [manageOpen, setManageOpen] = useState(false)
   const [draftUrl, setDraftUrl] = useState('')
@@ -192,6 +199,9 @@ export function NewtabRssModule({
   const [errorMessage, setErrorMessage] = useState('')
 
   const mountedRef = useRef(true)
+  const hydratedRef = useRef(false)
+  const loadErrorRef = useRef('')
+  const loadRequestIdRef = useRef(0)
   const abortControllerRef = useRef<AbortController | null>(null)
   const noticeTimerRef = useRef<number | null>(null)
   const feedsStateRef = useRef<RssFeedsState>(feedsState)
@@ -246,14 +256,32 @@ export function NewtabRssModule({
   }, [])
 
   const reloadFromStorage = useCallback(async () => {
-    const [loadedFeeds, loadedCache] = await Promise.all([loadRssFeedsState(), loadRssCacheState()])
-    if (!mountedRef.current) {
+    const requestId = loadRequestIdRef.current + 1
+    loadRequestIdRef.current = requestId
+    loadErrorRef.current = ''
+    setLoadError('')
+    try {
+      const [loadedFeeds, loadedCache] = await Promise.all([loadRssFeedsState(), loadRssCacheState()])
+      if (!mountedRef.current || loadRequestIdRef.current !== requestId) return null
+      hydratedRef.current = true
+      loadErrorRef.current = ''
+      feedsStateRef.current = loadedFeeds
+      cacheStateRef.current = loadedCache
+      setFeedsState(loadedFeeds)
+      setCacheState(loadedCache)
+      setHydrated(true)
       return { loadedFeeds, loadedCache }
+    } catch (error) {
+      console.warn('[Curator] 读取 RSS 订阅设置失败', error)
+      if (!mountedRef.current || loadRequestIdRef.current !== requestId) return null
+      const message = formatActionError('读取订阅设置失败', error, '读取订阅设置失败，请重试')
+      hydratedRef.current = false
+      loadErrorRef.current = message
+      setHydrated(false)
+      setLoadError(message)
+      setManageOpen(false)
+      return null
     }
-    setFeedsState(loadedFeeds)
-    setCacheState(loadedCache)
-    setHydrated(true)
-    return { loadedFeeds, loadedCache }
   }, [])
 
   const refreshFeedList = useCallback(
@@ -311,7 +339,7 @@ export function NewtabRssModule({
             (!feed.hasCustomTitle && resolvedTitle && resolvedTitle !== feed.title) ||
             (resolvedSiteUrl && resolvedSiteUrl !== feed.siteUrl)
           ) {
-            if (!isActiveController()) {
+            if (!isActiveController() || !hydratedRef.current || Boolean(loadErrorRef.current)) {
               return
             }
             inFlightWritesRef.current += 1
@@ -335,7 +363,8 @@ export function NewtabRssModule({
                 feedsStateRef.current = metaOutcome.state
                 setFeedsState(metaOutcome.state)
               }
-            } catch {
+            } catch (error) {
+              console.warn('[Curator] 更新 RSS 订阅源元信息失败', error)
             } finally {
               inFlightWritesRef.current = Math.max(0, inFlightWritesRef.current - 1)
               if (
@@ -358,37 +387,37 @@ export function NewtabRssModule({
             feedId: feed.id,
             feedTitle: resolvedTitle
           }))
-          const nextCache = await saveRssFeedCacheEntry(
-            {
+          try {
+            const nextCache = await saveRssFeedCacheEntry({
               feedId: feed.id,
               feedTitle: resolvedTitle,
               siteUrl: resolvedSiteUrl,
               fetchedAt: Date.now(),
               items,
               error: ''
-            }
-          )
-          if (isActiveController()) {
-            setCacheState(nextCache)
+            })
+            if (isActiveController()) setCacheState(nextCache)
+          } catch (error) {
+            console.warn('[Curator] 保存 RSS 订阅缓存失败', error)
+            failCount += 1
+            lastError = formatActionError('保存订阅缓存失败', error, '保存订阅缓存失败，请重试')
           }
         } else if (!fetched.aborted) {
-          if (!isActiveController()) {
-            return
-          }
+          if (!isActiveController()) return
           failCount += 1
           lastError = fetched.error
-          const nextCache = await saveRssFeedCacheEntry(
-            {
+          try {
+            const nextCache = await saveRssFeedCacheEntry({
               feedId: feed.id,
               feedTitle: feed.title,
               siteUrl: feed.siteUrl,
               fetchedAt: Date.now(),
               items: cacheStateRef.current.entries[feed.id]?.items || [],
               error: fetched.error
-            }
-          )
-          if (isActiveController()) {
-            setCacheState(nextCache)
+            })
+            if (isActiveController()) setCacheState(nextCache)
+          } catch (error) {
+            console.warn('[Curator] 保存 RSS 订阅失败状态缓存失败', error)
           }
         }
       }
@@ -429,36 +458,26 @@ export function NewtabRssModule({
     [reloadFromStorage, showNotice]
   )
 
+  const loadInitialRssState = useCallback(async () => {
+    const loaded = await reloadFromStorage()
+    if (!loaded || !mountedRef.current || loaded.loadedFeeds.feeds.length === 0) return
+    const staleFeeds = loaded.loadedFeeds.feeds.filter((feed) =>
+      isRssCacheEntryStale(loaded.loadedCache.entries[feed.id], loaded.loadedFeeds.refreshMinutes)
+    )
+    if (staleFeeds.length > 0) {
+      void refreshFeedList(staleFeeds, { onlyIfPermitted: true, silent: true })
+    }
+  }, [refreshFeedList, reloadFromStorage])
+
   useEffect(() => {
     mountedRef.current = true
-    void (async () => {
-      try {
-        const { loadedFeeds, loadedCache } = await reloadFromStorage()
-        if (!mountedRef.current || loadedFeeds.feeds.length === 0) {
-          return
-        }
-        const staleFeeds = loadedFeeds.feeds.filter((feed) =>
-          isRssCacheEntryStale(loadedCache.entries[feed.id], loadedFeeds.refreshMinutes)
-        )
-        if (staleFeeds.length > 0) {
-          void refreshFeedList(staleFeeds, { onlyIfPermitted: true, silent: true })
-        }
-      } catch {
-        if (mountedRef.current) {
-          setHydrated(true)
-          showNotice('读取订阅设置失败', true)
-        }
-      }
-    })()
-
+    void loadInitialRssState()
     return () => {
       mountedRef.current = false
       abortControllerRef.current?.abort()
-      if (noticeTimerRef.current !== null) {
-        window.clearTimeout(noticeTimerRef.current)
-      }
+      if (noticeTimerRef.current !== null) window.clearTimeout(noticeTimerRef.current)
     }
-  }, [reloadFromStorage, showNotice])
+  }, [loadInitialRssState])
 
   useEffect(() => {
     const storageOnChanged = chrome?.storage?.onChanged
@@ -475,34 +494,49 @@ export function NewtabRssModule({
       if (RSS_FEEDS_STORAGE_KEY in changes) {
         if (inFlightWritesRef.current > 0) {
           missedExternalSyncRef.current = true
+        } else if (!hydratedRef.current || Boolean(loadErrorRef.current)) {
+          void reloadFromStorage()
         } else {
-          setFeedsState(normalizeRssFeedsState(changes[RSS_FEEDS_STORAGE_KEY]?.newValue))
+          const syncedFeeds = normalizeRssFeedsState(changes[RSS_FEEDS_STORAGE_KEY]?.newValue)
+          feedsStateRef.current = syncedFeeds
+          setFeedsState(syncedFeeds)
         }
       }
-      if (RSS_CACHE_STORAGE_KEY in changes) {
-        setCacheState(normalizeRssCacheState(changes[RSS_CACHE_STORAGE_KEY]?.newValue))
+      if (RSS_CACHE_STORAGE_KEY in changes && hydratedRef.current && !loadErrorRef.current) {
+        const syncedCache = normalizeRssCacheState(changes[RSS_CACHE_STORAGE_KEY]?.newValue)
+        cacheStateRef.current = syncedCache
+        setCacheState(syncedCache)
       }
     }
     storageOnChanged.addListener(handleStorageChanged)
     return () => {
       storageOnChanged.removeListener(handleStorageChanged)
     }
-  }, [])
+  }, [reloadFromStorage])
 
   const runFeedsMutation = useCallback(
     async <TResult,>(
       updater: (current: RssFeedsState) => { nextState: RssFeedsState; result: TResult; changed?: boolean }
     ): Promise<{ state: RssFeedsState; result: TResult } | null> => {
+      if (!hydratedRef.current || Boolean(loadErrorRef.current)) {
+        const guardMessage = loadErrorRef.current || '正在读取订阅设置，请稍候再试'
+        console.warn('[Curator] RSS 订阅未完成初始化，已拦截写入', guardMessage)
+        if (mountedRef.current) showNotice(guardMessage, true)
+        return null
+      }
+      loadRequestIdRef.current += 1
       inFlightWritesRef.current += 1
       try {
         const outcome = await mutateRssFeedsState(updater)
         if (mountedRef.current) {
+          feedsStateRef.current = outcome.state
           setFeedsState(outcome.state)
         }
         return outcome
-      } catch {
+      } catch (error) {
+        console.warn('[Curator] 保存 RSS 订阅状态失败', error)
         if (mountedRef.current) {
-          showNotice('保存订阅状态失败，请重试', true)
+          showNotice(formatActionError('保存订阅状态失败', error, '保存订阅状态失败，请重试'), true)
         }
         return null
       } finally {
@@ -518,6 +552,12 @@ export function NewtabRssModule({
 
   const subscribeFeedWithGesture = useCallback(
     async (url: string, title?: string, siteUrl?: string) => {
+      if (!hydratedRef.current || Boolean(loadErrorRef.current)) {
+        const guardMessage = loadErrorRef.current || '正在读取订阅设置，请稍候再试'
+        console.warn('[Curator] RSS 订阅未完成初始化，已拦截新增订阅', guardMessage)
+        showNotice(guardMessage, true)
+        return false
+      }
       const validated = validateRssFeedUrl(url)
       if (!('originPattern' in validated)) {
         showNotice(validated.error, true)
@@ -571,6 +611,7 @@ export function NewtabRssModule({
   )
 
   const handleRefreshAll = useCallback(async () => {
+    if (!hydratedRef.current || Boolean(loadErrorRef.current)) return
     const activeFeeds =
       selectedFeedId === 'all'
         ? feedsState.feeds
@@ -599,10 +640,10 @@ export function NewtabRssModule({
         return
       }
       await removeRssFeedCacheEntry(feed.id).then((nextCache) => {
-        if (mountedRef.current) {
-          setCacheState(nextCache)
-        }
-      }).catch(() => {})
+        if (mountedRef.current) setCacheState(nextCache)
+      }).catch((error) => {
+        console.warn('[Curator] 清理 RSS 订阅缓存失败', error)
+      })
       if (selectedFeedId === feed.id) {
         setSelectedFeedId('all')
       }
@@ -642,9 +683,10 @@ export function NewtabRssModule({
         } else {
           showNotice(outcome.error || '加入稍后阅读失败', true)
         }
-      } catch {
+      } catch (error) {
+        console.warn('[Curator] RSS 文章加入稍后阅读失败', error)
         if (mountedRef.current) {
-          showNotice('加入稍后阅读失败', true)
+          showNotice(formatActionError('加入稍后阅读失败', error, '加入稍后阅读失败，请重试'), true)
         }
       } finally {
         if (mountedRef.current) {
@@ -697,7 +739,12 @@ export function NewtabRssModule({
               }
               return
             }
-          } catch {
+          } catch (error) {
+            console.warn('[Curator] RSS 收藏前书签查重失败', error)
+            if (mountedRef.current) {
+              showNotice(formatActionError('查重书签失败，已中止收藏', error, '查重书签失败，请重试'), true)
+            }
+            return
           }
         }
 
@@ -744,11 +791,14 @@ export function NewtabRssModule({
           const isDuplicate = Boolean(response.duplicate || response.result?.duplicate)
           showNotice(isDuplicate ? '该文章已在书签库中' : '已收藏到待整理书签')
         } else {
-          showNotice(response.error || '收藏到书签失败', true)
+          const failureMessage = response.error || '收藏到书签失败'
+          console.warn('[Curator] RSS 文章收藏到书签失败', failureMessage)
+          showNotice(failureMessage, true)
         }
-      } catch {
+      } catch (error) {
+        console.warn('[Curator] RSS 文章收藏到书签失败', error)
         if (mountedRef.current) {
-          showNotice('收藏到书签失败', true)
+          showNotice(formatActionError('收藏到书签失败', error, '收藏到书签失败，请重试'), true)
         }
       } finally {
         if (mountedRef.current) {
@@ -819,6 +869,8 @@ export function NewtabRssModule({
     }
   }, [feedsState.feeds, selectedFeedId])
 
+  const canMutate = hydrated && !loadError
+
   return (
     <NewtabGlassSurface
       as="section"
@@ -840,7 +892,7 @@ export function NewtabRssModule({
           >
             订阅聚合
           </h2>
-          {unreadVisibleItems.length > 0 ? (
+          {canMutate && unreadVisibleItems.length > 0 ? (
             <span className="inline-flex h-5 shrink-0 items-center rounded-full bg-ds-accent-soft px-2 text-xs font-medium tabular-nums leading-none text-ds-accent-text">
               {unreadVisibleItems.length} 未读
             </span>
@@ -848,7 +900,7 @@ export function NewtabRssModule({
         </div>
 
         <div className="flex shrink-0 items-center gap-1">
-          {unreadVisibleItems.length > 0 ? (
+          {canMutate && unreadVisibleItems.length > 0 ? (
             <Button
               id="newtab-rss-mark-all-read"
               type="button"
@@ -860,7 +912,7 @@ export function NewtabRssModule({
               全部已读
             </Button>
           ) : null}
-          {feedsState.feeds.length > 0 ? (
+          {canMutate && feedsState.feeds.length > 0 ? (
             <NewtabWidgetHeaderButton
               id="newtab-rss-refresh"
               disabled={refreshing}
@@ -878,8 +930,8 @@ export function NewtabRssModule({
           ) : null}
           <Popover
             id="newtab-rss-manage-panel"
-            open={manageOpen}
-            onOpenChange={setManageOpen}
+            open={canMutate && manageOpen}
+            onOpenChange={(nextOpen) => setManageOpen(canMutate && nextOpen)}
             align="end"
             side={zone === 'footer' ? 'top' : 'bottom'}
             sideOffset={8}
@@ -890,7 +942,8 @@ export function NewtabRssModule({
             trigger={
               <NewtabWidgetHeaderButton
                 id="newtab-rss-manage-toggle"
-                active={manageOpen}
+                disabled={!canMutate}
+                active={canMutate && manageOpen}
                 aria-label={manageOpen ? '收起订阅管理' : '添加或管理订阅源'}
                 title={manageOpen ? '收起订阅管理' : '添加或管理订阅源'}
               >
@@ -917,7 +970,7 @@ export function NewtabRssModule({
                     type="submit"
                     size="sm"
                     variant="primary"
-                    disabled={!draftUrl.trim() || refreshing || feedsState.feeds.length >= MAX_RSS_FEEDS}
+                    disabled={!canMutate || !draftUrl.trim() || refreshing || feedsState.feeds.length >= MAX_RSS_FEEDS}
                     className="h-8 shrink-0 px-3 text-xs"
                   >
                     订阅
@@ -946,7 +999,7 @@ export function NewtabRssModule({
                         type="button"
                         size="sm"
                         variant="secondary"
-                        disabled={alreadyAdded || refreshing || feedsState.feeds.length >= MAX_RSS_FEEDS}
+                        disabled={!canMutate || alreadyAdded || refreshing || feedsState.feeds.length >= MAX_RSS_FEEDS}
                         onClick={() => void handleSubscribePreset(preset)}
                         className="h-6 rounded-full px-2.5 text-xs"
                       >
@@ -988,7 +1041,7 @@ export function NewtabRssModule({
         </div>
       </header>
 
-      {feedsState.feeds.length > 1 ? (
+      {canMutate && feedsState.feeds.length > 1 ? (
         <div className="flex h-6 shrink-0 items-center gap-1 overflow-x-auto" role="group" aria-label="按订阅源筛选">
           <Button
             type="button"
@@ -1024,7 +1077,27 @@ export function NewtabRssModule({
         </div>
       ) : null}
 
-      {feedsState.feeds.length > 0 ? (
+      {!hydrated && !loadError ? (
+        <div className="flex min-h-0 flex-1 items-center justify-center py-4 text-xs text-ds-text-muted">
+          正在加载订阅…
+        </div>
+      ) : loadError ? (
+        <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-2 px-4 py-4 text-center">
+          <StatusMessage lines={2} tone="error" className="w-full max-w-[280px] text-center text-xs leading-relaxed">
+            {loadError}
+          </StatusMessage>
+          <Button
+            id="newtab-rss-retry-load"
+            type="button"
+            size="sm"
+            variant="secondary"
+            onClick={() => void loadInitialRssState()}
+            className="h-8 px-3 text-xs"
+          >
+            重试
+          </Button>
+        </div>
+      ) : feedsState.feeds.length > 0 ? (
         <div className="min-h-0 flex-1 overflow-y-auto pr-0.5">
           {visibleItems.length === 0 ? (
             <div className="flex h-full min-h-[96px] items-center justify-center rounded-ds-md border border-dashed border-ds-border-subtle bg-ds-surface-1 px-4 py-5 text-center text-xs text-ds-text-secondary">
@@ -1137,21 +1210,20 @@ export function NewtabRssModule({
             </ul>
           )}
         </div>
-      ) : hydrated ? (
+      ) : (
         <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-2.5 rounded-ds-md border border-dashed border-ds-border-subtle bg-ds-surface-1 px-4 py-5 text-center text-xs text-ds-text-secondary">
           <span className="max-w-[260px] leading-relaxed">尚未订阅任何源，支持 RSS / Atom / JSON Feed</span>
           <Button
             type="button"
             size="sm"
             variant="secondary"
+            disabled={!canMutate}
             onClick={() => setManageOpen(true)}
             className="h-7 shrink-0 px-3 text-xs"
           >
             添加订阅
           </Button>
         </div>
-      ) : (
-        <div className="min-h-0 flex-1" aria-hidden="true" />
       )}
 
       <NewtabWidgetToastOverlay

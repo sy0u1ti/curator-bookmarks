@@ -38,6 +38,30 @@ export const BOOKMARK_REMINDER_PRESETS: readonly ReminderPresetOption[] = [
   { key: 'next-week', label: '下周一' }
 ]
 
+const EARLY_MORNING_WINDOW_END_HOUR = 5
+
+export function isEarlyMorningReminderWindow(nowDate: Date = new Date()): boolean {
+  const hour = nowDate.getHours()
+  return hour >= 0 && hour < EARLY_MORNING_WINDOW_END_HOUR
+}
+
+export function getReminderPresetLabel(
+  preset: ReminderPresetKey,
+  nowDate: Date = new Date()
+): string {
+  if (preset === 'tomorrow-morning') {
+    return isEarlyMorningReminderWindow(nowDate) ? '今早 09:00' : '明早 09:00'
+  }
+  return BOOKMARK_REMINDER_PRESETS.find((option) => option.key === preset)?.label || ''
+}
+
+export function getBookmarkReminderPresets(nowDate: Date = new Date()): ReminderPresetOption[] {
+  return BOOKMARK_REMINDER_PRESETS.map((option) => ({
+    key: option.key,
+    label: getReminderPresetLabel(option.key, nowDate)
+  }))
+}
+
 export interface BookmarkReminderItem {
   id: string
   url: string
@@ -278,16 +302,17 @@ export function computeReminderPresetTimestamp(
     return tonight.getTime()
   }
   if (preset === 'tomorrow-morning') {
-    const tomorrow = new Date(
+    const dayOffset = isEarlyMorningReminderWindow(nowDate) ? 0 : 1
+    const morning = new Date(
       nowDate.getFullYear(),
       nowDate.getMonth(),
-      nowDate.getDate() + 1,
+      nowDate.getDate() + dayOffset,
       9,
       0,
       0,
       0
     )
-    return tomorrow.getTime()
+    return morning.getTime()
   }
   if (preset === 'weekend') {
     const dayOfWeek = nowDate.getDay()

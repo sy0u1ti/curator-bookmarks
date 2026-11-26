@@ -58,7 +58,7 @@ export function normalizeSmartTextList(value: unknown, limit: number, itemLimit:
  * not always DOMExceptions), so a timeout reads the same on every path. */
 export function normalizeSmartError(error: unknown): string {
   if (error && typeof error === 'object' && (error as { name?: unknown }).name === 'AbortError') {
-    return '请求超时，请稍后重试或调大通用设置中的请求超时。'
+    return '请求超时，请稍后重试或调大“AI 服务配置”中的请求超时。'
   }
   return error instanceof Error ? error.message : '智能分类失败，请稍后重试。'
 }

@@ -13,6 +13,9 @@ import {
   createDefaultBookmarkRemindersState,
   deleteBookmarkReminder,
   formatReminderRelativeLabel,
+  getBookmarkReminderPresets,
+  getReminderPresetLabel,
+  isEarlyMorningReminderWindow,
   markRemindersNotified,
   normalizeBookmarkRemindersState,
   normalizeSafeReminderUrl,
@@ -122,6 +125,52 @@ test('computeReminderPresetTimestamp calculates accurate local preset targets', 
   assert.equal(nextWeek.getDay(), 1)
   assert.equal(nextWeek.getHours(), 9)
   assert.ok(nextWeek.getTime() > wedMorning.getTime())
+})
+
+test('tomorrow-morning preset aligns with early-morning sleep window (00:00-04:59 vs 05:00-23:59)', () => {
+  const earlyCases = [
+    new Date(2026, 10, 26, 0, 0, 0, 0),
+    new Date(2026, 10, 26, 1, 30, 0, 0),
+    new Date(2026, 10, 26, 4, 59, 0, 0)
+  ]
+  for (const nowDate of earlyCases) {
+    assert.equal(isEarlyMorningReminderWindow(nowDate), true)
+    const targetMs = computeReminderPresetTimestamp('tomorrow-morning', nowDate)
+    const target = new Date(targetMs)
+    assert.equal(target.getFullYear(), 2026)
+    assert.equal(target.getMonth(), 10)
+    assert.equal(target.getDate(), 26)
+    assert.equal(target.getHours(), 9)
+    assert.equal(target.getMinutes(), 0)
+    assert.equal(getReminderPresetLabel('tomorrow-morning', nowDate), '今早 09:00')
+    assert.equal(
+      getBookmarkReminderPresets(nowDate).find((preset) => preset.key === 'tomorrow-morning')?.label,
+      '今早 09:00'
+    )
+    assert.equal(formatReminderRelativeLabel(targetMs, nowDate), '今天 09:00')
+  }
+
+  const daytimeCases = [
+    new Date(2026, 10, 26, 5, 0, 0, 0),
+    new Date(2026, 10, 26, 10, 30, 0, 0),
+    new Date(2026, 10, 26, 23, 59, 0, 0)
+  ]
+  for (const nowDate of daytimeCases) {
+    assert.equal(isEarlyMorningReminderWindow(nowDate), false)
+    const targetMs = computeReminderPresetTimestamp('tomorrow-morning', nowDate)
+    const target = new Date(targetMs)
+    assert.equal(target.getFullYear(), 2026)
+    assert.equal(target.getMonth(), 10)
+    assert.equal(target.getDate(), 27)
+    assert.equal(target.getHours(), 9)
+    assert.equal(target.getMinutes(), 0)
+    assert.equal(getReminderPresetLabel('tomorrow-morning', nowDate), '明早 09:00')
+    assert.equal(
+      getBookmarkReminderPresets(nowDate).find((preset) => preset.key === 'tomorrow-morning')?.label,
+      '明早 09:00'
+    )
+    assert.equal(formatReminderRelativeLabel(targetMs, nowDate), '明天 09:00')
+  }
 })
 
 test('normalizeBookmarkRemindersState sanitizes untrusted payloads and caps list size', () => {

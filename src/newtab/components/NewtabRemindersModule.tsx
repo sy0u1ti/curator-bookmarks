@@ -9,7 +9,6 @@ import {
 } from 'react'
 import {
   BOOKMARK_REMINDERS_STORAGE_KEY,
-  BOOKMARK_REMINDER_PRESETS,
   MAX_REMINDER_NOTE_LENGTH,
   MAX_REMINDER_TITLE_LENGTH,
   MAX_REMINDER_URL_LENGTH,
@@ -20,6 +19,8 @@ import {
   createDefaultBookmarkRemindersState,
   deleteBookmarkReminder,
   formatReminderRelativeLabel,
+  getBookmarkReminderPresets,
+  getReminderPresetLabel,
   loadBookmarkRemindersState,
   mutateBookmarkRemindersState,
   normalizeBookmarkRemindersState,
@@ -511,7 +512,7 @@ export function NewtabRemindersModule({
       })
       if (outcome?.result) {
         setNowMs(Date.now())
-        showNotice(mode === '1h' ? '已推迟 1 小时' : '已推迟至明早 09:00')
+        showNotice(mode === '1h' ? '已推迟 1 小时' : `已推迟至${getReminderPresetLabel('tomorrow-morning', nowDate)}`)
       }
     },
     [runRemindersMutation, showNotice]
@@ -633,6 +634,11 @@ export function NewtabRemindersModule({
   const canMutate = hydrated && !loadError
   const visibleItems = activeTab === 'pending' ? pendingItems : doneItems
   const nowDateObj = useMemo(() => new Date(nowMs), [nowMs])
+  const reminderPresets = useMemo(() => getBookmarkReminderPresets(nowDateObj), [nowDateObj])
+  const customPreviewAt = timeChoice === 'custom' ? parseDateTimeLocalInput(customDateTime) : null
+  const previewTimeLabel = timeChoice === 'custom'
+    ? (customPreviewAt ? formatReminderRelativeLabel(customPreviewAt, nowDateObj) : '请选择有效时间')
+    : formatReminderRelativeLabel(computeReminderPresetTimestamp(timeChoice, nowDateObj), nowDateObj)
 
   return (
     <NewtabGlassSurface
@@ -719,9 +725,9 @@ export function NewtabRemindersModule({
                 if (!canMutate) {
                   return
                 }
-                setCustomDateTime(
-                  formatDateTimeLocalInput(computeReminderPresetTimestamp('tomorrow-morning'))
-                )
+                const openedNow = new Date()
+                setNowMs(openedNow.getTime())
+                setCustomDateTime(formatDateTimeLocalInput(computeReminderPresetTimestamp('tomorrow-morning', openedNow)))
                 setComposerOpen(true)
               } else {
                 setComposerOpen(false)
@@ -858,7 +864,7 @@ export function NewtabRemindersModule({
               </div>
 
               <div role="group" aria-label="快捷提醒时间" className="flex flex-wrap gap-1">
-                {BOOKMARK_REMINDER_PRESETS.map((preset) => {
+                {reminderPresets.map((preset) => {
                   const selected = timeChoice === preset.key
                   return (
                     <button
@@ -904,28 +910,12 @@ export function NewtabRemindersModule({
                 />
               ) : null}
 
-              <div className="flex items-center justify-end gap-1.5">
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="ghost"
-                  className="h-7 px-2.5 text-xs"
-                  onClick={() => {
-                    setComposerOpen(false)
-                    resetComposer()
-                  }}
-                >
-                  取消
-                </Button>
-                <Button
-                  type="submit"
-                  size="sm"
-                  variant="primary"
-                  disabled={!canMutate || !draftUrl.trim()}
-                  className="h-7 px-2.5 text-xs"
-                >
-                  设定提醒
-                </Button>
+              <div className="flex items-center justify-between gap-2">
+                <span className="min-w-0 truncate text-xs tabular-nums text-ds-text-muted">预计：{previewTimeLabel}</span>
+                <div className="flex shrink-0 items-center gap-1.5">
+                  <Button type="button" size="sm" variant="ghost" className="h-7 px-2.5 text-xs" onClick={() => { setComposerOpen(false); resetComposer() }}>取消</Button>
+                  <Button type="submit" size="sm" variant="primary" disabled={!canMutate || !draftUrl.trim()} className="h-7 px-2.5 text-xs">设定提醒</Button>
+                </div>
               </div>
             </form>
           </Popover>

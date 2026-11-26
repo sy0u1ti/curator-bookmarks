@@ -67,7 +67,7 @@ export function validateSmartAiSettings(settings: PopupSmartSettings): void {
     throw new Error(baseUrlIssue)
   }
   if (!isAiProviderConfigured(settings)) {
-    throw new Error('请先到通用设置配置“自定义 AI 服务”。')
+    throw new Error('请先到“AI 服务配置”配置“自定义 AI 服务”。')
   }
 
 }

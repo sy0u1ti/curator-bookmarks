@@ -1,5 +1,10 @@
 import { decideDirectPageFetch } from '../../../options/sections/content-extraction'
-import { formatReminderRelativeLabel, type BookmarkReminderItem } from '../../../shared/bookmark-reminders'
+import {
+  formatReminderRelativeLabel,
+  getReminderPresetLabel,
+  isEarlyMorningReminderWindow,
+  type BookmarkReminderItem
+} from '../../../shared/bookmark-reminders'
 import { isSafeHttpUrl } from '../../../shared/url-bulk-replace'
 import { cx } from '../../../ui/base/utils'
 import { Icon } from '../../../ui/icons/Icon'
@@ -53,6 +58,8 @@ export function ReminderRow({
 }: ReminderRowProps) {
   const isOverdue = item.status === 'pending' && item.remindAt <= nowMs
   const snapshotCap = resolveReminderSnapshotCapability(item.url)
+  const earlyMorning = isEarlyMorningReminderWindow(nowDate)
+  const morningLabel = getReminderPresetLabel('tomorrow-morning', nowDate)
 
   return (
     <li
@@ -141,12 +148,12 @@ export function ReminderRow({
             </button>
             <button
               type="button"
-              title="推迟至明早 09:00"
-              aria-label={'将「' + item.title + '」推迟至明早'}
+              title={`推迟至${morningLabel}`}
+              aria-label={'将「' + item.title + '」推迟至' + (earlyMorning ? '今早' : '明早')}
               onClick={() => onSnooze(item, 'tomorrow')}
               className="inline-flex h-6 cursor-pointer items-center rounded-ds-xs px-1.5 text-xs font-medium text-ds-text-muted transition-colors hover:bg-ds-hover hover:text-ds-text-primary focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--ds-accent)]"
             >
-              明天
+              {earlyMorning ? '今早' : '明天'}
             </button>
             <button
               type="button"
@@ -161,7 +168,7 @@ export function ReminderRow({
         ) : (
           <button
             type="button"
-            title="重新安排至明早"
+            title={earlyMorning ? '重新安排至今早' : '重新安排至明早'}
             aria-label={'重新提醒「' + item.title + '」'}
             onClick={() => onSnooze(item, 'tomorrow')}
             className={ACTION_ICON_CLASS}

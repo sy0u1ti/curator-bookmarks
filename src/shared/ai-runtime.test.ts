@@ -90,6 +90,8 @@ async function run(): Promise<void> {
   clearAiProviderCompatibilityCache()
   await testProviderTextErrorBody()
   clearAiProviderCompatibilityCache()
+  await testUnconfiguredProviderMessage()
+  clearAiProviderCompatibilityCache()
   await testTimeoutErrorMessage()
   clearAiProviderCompatibilityCache()
   await testNoRetryForAbort()
@@ -1800,6 +1802,7 @@ async function testTimeoutErrorMessage(): Promise<void> {
       userPrompt: 'user',
       retry: false,
       timeoutMs: 1,
+      totalBudgetMs: 5000,
       fetchImpl: (async (_url: RequestInfo | URL, init?: RequestInit) => {
         return await new Promise<Response>((_resolve, reject) => {
           const signal = init?.signal
@@ -1817,6 +1820,29 @@ async function testTimeoutErrorMessage(): Promise<void> {
 
   assert(error.message.includes('AI 请求超时'), 'timeout should be reported as a timeout, not a generic abort')
   assert(error.message.includes('1 秒'), 'timeout message should include the effective timeout seconds')
+  assert(error.message.includes('AI 服务配置'), 'timeout message should direct users to AI 服务配置')
+  assert(!error.message.includes('通用设置'), 'timeout message must not point to outdated 通用设置')
+}
+
+async function testUnconfiguredProviderMessage(): Promise<void> {
+  const error = await assertRejectsKind(async () => {
+    await requestStructuredAiOutput({
+      settings: {
+        ...getSettings('responses'),
+        baseUrl: 'https://api.openai.com/v1',
+        apiKey: '',
+        model: ''
+      },
+      schema: SAMPLE_SCHEMA,
+      schemaName: 'sample',
+      systemPrompt: 'system',
+      userPrompt: 'user',
+      retry: false
+    })
+  }, 'configuration')
+
+  assert(error.message.includes('AI 服务配置'), 'unconfigured error should direct users to AI 服务配置')
+  assert(!error.message.includes('通用设置'), 'unconfigured error must not point to outdated 通用设置')
 }
 
 async function testNoRetryForAbort(): Promise<void> {

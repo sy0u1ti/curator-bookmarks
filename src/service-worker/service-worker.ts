@@ -1914,7 +1914,7 @@ async function getAutoAnalyzeCommandReadiness(
   if (!hasUsableAiSettings(settings)) {
     return {
       ok: false,
-      message: '自动分析未开启：请先在通用设置中配置并保存 AI 服务。'
+      message: '自动分析未开启：请先在“AI 服务配置”中配置并保存 AI 服务。'
     }
   }
 
@@ -1922,7 +1922,7 @@ async function getAutoAnalyzeCommandReadiness(
   if (!providerOrigin) {
     return {
       ok: false,
-      message: '自动分析未开启：AI 服务地址无效，请在通用设置中检查。'
+      message: '自动分析未开启：AI 服务地址无效，请在“AI 服务配置”中检查。'
     }
   }
 

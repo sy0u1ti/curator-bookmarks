@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
 import {
   BOOKMARK_REMINDER_PRESETS,
   MAX_REMINDER_ID_LENGTH,
@@ -7,6 +7,7 @@ import {
   cleanReminderText,
   computeReminderPresetTimestamp,
   formatReminderRelativeLabel,
+  getBookmarkReminderPresets,
   loadBookmarkRemindersState,
   mutateBookmarkRemindersState,
   normalizeSafeReminderUrl,
@@ -100,6 +101,7 @@ export function BookmarkReminderDialog({
   const safeUrl = normalizeSafeReminderUrl(displayUrl)
   const resolvedTitle = displayTitle.trim() || extractHost(displayUrl)
 
+  const [nowMs, setNowMs] = useState(() => Date.now())
   const [timeChoice, setTimeChoice] = useState<DialogTimeChoice>('tonight')
   const [customDateTime, setCustomDateTime] = useState(() =>
     formatDateTimeLocalValue(computeReminderPresetTimestamp('tomorrow-morning'))
@@ -125,9 +127,19 @@ export function BookmarkReminderDialog({
     if (!open) {
       return
     }
+    const timer = window.setInterval(() => setNowMs(Date.now()), 60_000)
+    return () => window.clearInterval(timer)
+  }, [open])
+
+  useEffect(() => {
+    if (!open) {
+      return
+    }
+    const openedNow = new Date()
+    setNowMs(openedNow.getTime())
     userEditedRef.current = false
     setTimeChoice('tonight')
-    setCustomDateTime(formatDateTimeLocalValue(computeReminderPresetTimestamp('tomorrow-morning')))
+    setCustomDateTime(formatDateTimeLocalValue(computeReminderPresetTimestamp('tomorrow-morning', openedNow)))
     setNote('')
     setEditingExisting(false)
     setErrorText('')
@@ -250,12 +262,15 @@ export function BookmarkReminderDialog({
       ? (document.getElementById('popup-root') ?? undefined)
       : undefined)
 
+  const nowDate = useMemo(() => new Date(nowMs), [nowMs])
+  const reminderPresets = useMemo(() => getBookmarkReminderPresets(nowDate), [nowDate])
+
   const previewTimeLabel = (() => {
     if (timeChoice === 'custom') {
       const parsed = parseDateTimeLocalValue(customDateTime)
-      return parsed ? formatReminderRelativeLabel(parsed) : '请选择有效日期和时间'
+      return parsed ? formatReminderRelativeLabel(parsed, nowDate) : '请选择有效日期和时间'
     }
-    return formatReminderRelativeLabel(computeReminderPresetTimestamp(timeChoice))
+    return formatReminderRelativeLabel(computeReminderPresetTimestamp(timeChoice, nowDate), nowDate)
   })()
 
   return (
@@ -328,7 +343,7 @@ export function BookmarkReminderDialog({
                 <div className="flex flex-col gap-1.5">
                   <span className="text-xs font-medium text-ds-text-secondary">提醒时间</span>
                   <div role="group" aria-label="快捷提醒时间" className="flex flex-wrap gap-1.5">
-                    {BOOKMARK_REMINDER_PRESETS.map((preset) => {
+                    {reminderPresets.map((preset) => {
                       const selected = timeChoice === preset.key
                       return (
                         <button

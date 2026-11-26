@@ -1089,7 +1089,7 @@ async function refreshNaturalSearchAiConfiguredState(prefetchedStorage?: Record<
   }
 }
 async function openSettingsPage(target: Event | 'general' | 'ai-provider' = 'general') {
-  const hash = target === 'ai-provider' ? 'general:ai-provider' : 'general'
+  const hash = target === 'ai-provider' ? 'ai-settings' : 'general'
   try {
     if (isOptionsSurface() && typeof window !== 'undefined') {
       window.location.hash = `#${hash}`

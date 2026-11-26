@@ -5963,7 +5963,7 @@ function openOptionsHash(hash: string): void {
 }
 
 function openAiProviderSettings(): void {
-  openOptionsHash('#general:ai-provider')
+  openOptionsHash('#ai-settings')
 }
 
 function getBookmarkDisplayTitle(bookmark: chrome.bookmarks.BookmarkTreeNode): string {
