@@ -173,12 +173,16 @@
 
 ### Round 4 任务清单
 
-- [ ] **R4-1 防止导出时静默遗漏标签与备注**
+- [!] **R4-1 防止导出时静默遗漏标签与备注**
   - **目标**：标签或备注不可读时，不交付看似完整的迁移文件；真正没有标签的书签库仍可正常导出。
   - **证据/用户影响**：`src/shared/repositories/tag-repository.ts:42` 把 IndexedDB 读错转成空结果；`src/shared/repositories/tag-repository.ts:254` 把已迁移、仅留记录数的本地标记视为没有完整副本。内存复现：标记明示 1 条、主库打开失败，读取却成功返回 0 条。即便仓库明确拒绝，Markdown 与 HTML 入口也分别吞错（`src/options/options-controller.ts:5084`、`src/options/options-controller.ts:5113`）；两种格式均触发 1 次模拟下载并报成功，HTML 还称已保留备注。完整 JSON 也依赖这个仓库结果（`src/shared/backup.ts:276`）。
   - **涉及文件**：`src/shared/repositories/tag-repository.ts`、`src/options/options-controller.ts`、`src/shared/tag-repository.test.ts`、`src/testing/backup-interface-scenarios.mjs`。
   - **最小改动范围**：保留有效 IndexedDB 和现有完整本地副本的读取顺序。主库失败或记录不全、又无可信副本时，传出错误；不把迁移标记当数据。两个文本格式入口复用既有失败状态与原格式重试，不改序列化格式、文件选择界面或 R3-5 卡片布局。日志记录阶段与原因，不记录书签或笔记内容。
   - **DoD**：对真空库、有效旧副本、正数迁移标记但主库不可读、有效标签与多行备注分别测试。前两种按真实数据导出；第三种 HTML、Markdown、完整 JSON 均不触发下载、不报成功；恢复可读后重试一次，仅下载一个文件，并在文件中核对标签与备注。已有清空最后一条记录的行为不得回退。
+  - **第 5 轮未决问题（已达复审上限，转 `[!]` 提交）**：
+    1. 历史窗口满（>16 次提交）后的真实双分支分叉：`tag-repository.ts` 中 `seqDistance > CURATOR_DATA_STORE_MAX_PREV_REVISIONS` 仅凭序号差与窗口满即修复旧标记，可能把分叉分支当作合法后继。
+    2. 本地完整回退副本（`localResult.status === 'full'`）与有效主库并存时仍仅按业务时间戳比较，未纳入提交序号核验，同毫秒离线写入或时钟回拨场景下可能选错或覆盖有效主库。
+    3. 从无 `revision`/`commitSeq` 的旧版迁移标记首次升级全量写入、遇时钟回拨且本次压缩标记写失败时，未在主库保留可核验的旧标记前序凭据，导致恢复后连续重试仍被阻断。
 
 - [ ] **R4-2 同步配置导入成功后，重试只刷新列表**
   - **目标**：Popup、Side Panel 和 Options 收到写入回执后，不因后续读取失败而让用户重复添加账号配置。

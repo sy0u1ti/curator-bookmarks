@@ -28,7 +28,12 @@ export interface CuratorDataStoreMeta {
   migratedAt: number
   compactedAt?: number
   clearedAt?: number
+  revision?: string
+  commitSeq?: number
+  prevRevisions?: string[]
 }
+
+export const CURATOR_DATA_STORE_MAX_PREV_REVISIONS = 16
 
 export function isCuratorDataDbAvailable(): boolean {
   const factory = getIndexedDbFactory()
@@ -45,24 +50,20 @@ export async function readCuratorDataStore<T extends object>(
 export async function readCuratorDataStoreWithMeta<T extends object>(
   storeName: CuratorDataStoreName,
   metaKey: string
-): Promise<{ meta: CuratorDataStoreMeta | null; records: T[] }> {
+): Promise<{ meta: CuratorDataStoreMeta | null; records: T[]; storedCount: number }> {
   const db = await openCuratorDataDb()
-  return new Promise<{ meta: CuratorDataStoreMeta | null; records: T[] }>((resolve, reject) => {
+  return new Promise<{ meta: CuratorDataStoreMeta | null; records: T[]; storedCount: number }>((resolve, reject) => {
     const transaction = db.transaction([storeName, CURATOR_DATA_STORES.metadata], 'readonly')
     const metaRequest = transaction.objectStore(CURATOR_DATA_STORES.metadata).get(metaKey)
-    let recordsRequest: IDBRequest<T[]> | null = null
-    metaRequest.addEventListener('success', () => {
-      const rawMeta = metaRequest.result as CuratorDataStoreMeta | undefined
-      if (rawMeta && typeof rawMeta === 'object') {
-        recordsRequest = transaction.objectStore(storeName).getAll() as IDBRequest<T[]>
-      }
-    })
+    const recordsRequest = transaction.objectStore(storeName).getAll() as IDBRequest<T[]>
     transaction.addEventListener('complete', () => {
       const rawMeta = metaRequest.result as CuratorDataStoreMeta | undefined
       const meta = rawMeta && typeof rawMeta === 'object' ? rawMeta : null
+      const records = recordsRequest.result || []
       resolve({
         meta,
-        records: meta && recordsRequest ? (recordsRequest.result || []) : []
+        records,
+        storedCount: records.length
       })
     })
     transaction.addEventListener('error', () => {
@@ -78,12 +79,19 @@ export async function replaceCuratorDataStoreWithMeta<T extends object>(
   storeName: CuratorDataStoreName,
   records: T[],
   meta: CuratorDataStoreMeta
-): Promise<void> {
+): Promise<CuratorDataStoreMeta> {
   const keyPath = STORE_KEY_PATHS[storeName]
-  await runCuratorDataMultiStoreTransaction(
-    [storeName, CURATOR_DATA_STORES.metadata],
-    (stores) => {
-      const dataStore = stores[storeName]
+  const db = await openCuratorDataDb()
+  return new Promise<CuratorDataStoreMeta>((resolve, reject) => {
+    const transaction = db.transaction(
+      [storeName, CURATOR_DATA_STORES.metadata],
+      'readwrite'
+    )
+    const dataStore = transaction.objectStore(storeName)
+    const metadataStore = transaction.objectStore(CURATOR_DATA_STORES.metadata)
+    let committedMeta: CuratorDataStoreMeta | null = null
+
+    try {
       dataStore.clear()
       for (const record of records) {
         const source = record as Record<string, unknown>
@@ -91,9 +99,35 @@ export async function replaceCuratorDataStoreWithMeta<T extends object>(
           dataStore.put(record)
         }
       }
-      stores[CURATOR_DATA_STORES.metadata].put(meta)
+      const existingMetaRequest = metadataStore.get(meta.key)
+      existingMetaRequest.addEventListener('success', () => {
+        const value = existingMetaRequest.result
+        const existingMeta = value && typeof value === 'object'
+          ? value as CuratorDataStoreMeta
+          : null
+        committedMeta = buildCommittedStoreMeta(meta, existingMeta)
+        metadataStore.put(committedMeta)
+      })
+    } catch (error) {
+      transaction.abort()
+      reject(error)
+      return
     }
-  )
+
+    transaction.addEventListener('complete', () => {
+      if (!committedMeta) {
+        reject(new Error('数据仓库元数据写入失败。'))
+        return
+      }
+      resolve(committedMeta)
+    })
+    transaction.addEventListener('error', () => {
+      reject(transaction.error || new Error('数据仓库写入失败。'))
+    })
+    transaction.addEventListener('abort', () => {
+      reject(transaction.error || new Error('数据仓库写入中断。'))
+    })
+  })
 }
 
 export async function applyCuratorDataStoreDeltaWithMeta<T extends object>(
@@ -138,12 +172,11 @@ export async function applyCuratorDataStoreDeltaWithMeta<T extends object>(
           return
         }
         const existingUpdatedAt = Number(existingMeta?.updatedAt) || 0
-        committedMeta = {
-          ...meta,
+        committedMeta = buildCommittedStoreMeta(meta, existingMeta, {
           updatedAt: Math.max(existingUpdatedAt, Number(meta.updatedAt) || 0),
           recordCount,
           migratedAt: Number(existingMeta?.migratedAt) || Number(meta.migratedAt) || Date.now()
-        }
+        })
         metadataStore.put(committedMeta)
       }
 
@@ -222,7 +255,13 @@ function openCuratorDataDb(): Promise<IDBDatabase> {
   }
 
   const openingPromise = new Promise<IDBDatabase>((resolve, reject) => {
-    const request = factory.open(CURATOR_DATA_DB_NAME, CURATOR_DATA_DB_VERSION)
+    let request: IDBOpenDBRequest
+    try {
+      request = factory.open(CURATOR_DATA_DB_NAME, CURATOR_DATA_DB_VERSION)
+    } catch (error) {
+      reject(error)
+      return
+    }
     request.addEventListener('upgradeneeded', () => {
       const db = request.result
       for (const [storeName, keyPath] of Object.entries(STORE_KEY_PATHS)) {
@@ -257,6 +296,11 @@ function openCuratorDataDb(): Promise<IDBDatabase> {
       }
       reject(new Error('数据仓库升级被其他页面阻塞。'))
     })
+  }).catch((error) => {
+    if (curatorDataDbPromise === openingPromise) {
+      curatorDataDbPromise = null
+    }
+    throw error
   })
   curatorDataDbPromise = openingPromise
 
@@ -289,35 +333,36 @@ function runCuratorDataTransaction(
   )
 }
 
-function runCuratorDataMultiStoreTransaction(
-  storeNames: CuratorDataStoreName[],
-  run: (stores: Record<CuratorDataStoreName, IDBObjectStore>) => void
-): Promise<void> {
-  return openCuratorDataDb().then((db) =>
-    new Promise<void>((resolve, reject) => {
-      const transaction = db.transaction(storeNames, 'readwrite')
-      const stores = Object.fromEntries(
-        storeNames.map((storeName) => [
-          storeName,
-          transaction.objectStore(storeName)
-        ])
-      ) as Record<CuratorDataStoreName, IDBObjectStore>
-      try {
-        run(stores)
-      } catch (error) {
-        transaction.abort()
-        reject(error)
-        return
-      }
-      transaction.addEventListener('complete', () => resolve())
-      transaction.addEventListener('error', () => {
-        reject(transaction.error || new Error('数据仓库写入失败。'))
-      })
-      transaction.addEventListener('abort', () => {
-        reject(transaction.error || new Error('数据仓库写入中断。'))
-      })
-    })
-  )
+function buildCommittedStoreMeta(
+  meta: CuratorDataStoreMeta,
+  existingMeta: CuratorDataStoreMeta | null,
+  overrides?: Partial<CuratorDataStoreMeta>
+): CuratorDataStoreMeta {
+  const existingSeq = typeof existingMeta?.commitSeq === 'number' &&
+    Number.isSafeInteger(existingMeta.commitSeq) &&
+    existingMeta.commitSeq >= 0
+    ? existingMeta.commitSeq
+    : 0
+  const requestedSeq = typeof meta.commitSeq === 'number' &&
+    Number.isSafeInteger(meta.commitSeq) &&
+    meta.commitSeq > 0
+    ? meta.commitSeq
+    : 1
+  const existingPrev = Array.isArray(existingMeta?.prevRevisions)
+    ? existingMeta.prevRevisions.filter((item): item is string => typeof item === 'string' && item.trim().length > 0)
+    : []
+  const existingRevision = typeof existingMeta?.revision === 'string' && existingMeta.revision.trim()
+    ? existingMeta.revision.trim()
+    : ''
+  const nextPrevRevisions = existingRevision
+    ? [...existingPrev, existingRevision].slice(-CURATOR_DATA_STORE_MAX_PREV_REVISIONS)
+    : existingPrev.slice(-CURATOR_DATA_STORE_MAX_PREV_REVISIONS)
+  return {
+    ...meta,
+    ...overrides,
+    commitSeq: Math.max(existingSeq + 1, requestedSeq),
+    ...(nextPrevRevisions.length ? { prevRevisions: nextPrevRevisions } : {})
+  }
 }
 
 function runCuratorDataValueRequest<T>(

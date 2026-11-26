@@ -25,6 +25,17 @@ const idle = { status: 'idle', updatedAt: 0 }
 const actionFeedback = status => ({ status, updatedAt: Date.now() })
 const noop = () => {}
 const optionsFile = 'src/options/options-controller.ts'
+const tagRepoSource = await readFile('src/shared/repositories/tag-repository.ts', 'utf8')
+const classifierStart = tagRepoSource.indexOf('const TAG_REPOSITORY_ERROR_CODES')
+assert.ok(classifierStart >= 0, 'TAG_REPOSITORY_ERROR_CODES exists')
+const classifierCompiled = await transform(
+  tagRepoSource.slice(classifierStart).replace('export function classifyBookmarkTagErrorReason', 'function classifyBookmarkTagErrorReason') +
+    '\nglobalThis.classifyBookmarkTagErrorReason = classifyBookmarkTagErrorReason',
+  { loader: 'ts' }
+)
+const classifierContext = vm.createContext({ Set })
+vm.runInContext(classifierCompiled.code, classifierContext)
+const { classifyBookmarkTagErrorReason } = classifierContext
 
 for (const success of [true, false]) {
   const service = deferred()
@@ -77,21 +88,30 @@ for (const success of [true, false]) {
   assert.equal(context.aiNamingState.fetchingModels, false)
 }
 
-for (const [name, field] of [['handleFullBackupExport', 'backup'], ['handleBookmarkHtmlExport', 'html']]) {
+for (const [name, field] of [
+  ['handleFullBackupExport', 'backup'],
+  ['handleBookmarkHtmlExport', 'html'],
+  ['handleBookmarkMarkdownExport', 'markdown']
+]) {
   for (const success of [true, false]) {
     const service = deferred()
     let downloads = 0
     const context = await handler(optionsFile, name, {
-      actionFeedback, exportFeedback: { backup: idle, html: idle },
+      actionFeedback, classifyBookmarkTagErrorReason, exportFeedback: { backup: idle, html: idle, markdown: idle },
       backupRestoreState: { restoring: false, exporting: false },
       renderBackupRestoreSection: noop, createCuratorBackupFile: () => service.promise,
-      getBookmarkTree: () => service.promise, buildBookmarkHtmlExport: () => '<html></html>',
+      getBookmarkTree: () => service.promise,
+      loadBookmarkTagIndex: async () => ({ records: {} }),
+      buildBookmarkHtmlExport: () => '<html></html>',
+      buildBookmarkMarkdownExport: () => '# Bookmarks',
       getBackupFileName: () => 'fixture.json',
       downloadJsonFile: () => { downloads++ }, downloadBlobFile: () => { downloads++ }
     })
     const running = context.subject()
     assert.equal(context.exportFeedback[field].status, 'pending')
-    assert.equal(context.exportFeedback[field === 'backup' ? 'html' : 'backup'].status, 'idle')
+    for (const other of ['backup', 'html', 'markdown']) {
+      if (other !== field) assert.equal(context.exportFeedback[other].status, 'idle')
+    }
     if (success) service.resolve({ notes: [] })
     else service.reject(new Error('Storage unavailable'))
     await running
@@ -100,9 +120,110 @@ for (const [name, field] of [['handleFullBackupExport', 'backup'], ['handleBookm
     assert.equal(context.backupRestoreState.exporting, false)
   }
 }
+for (const [name, field] of [['handleBookmarkHtmlExport', 'html'], ['handleBookmarkMarkdownExport', 'markdown']]) {
+  let failTags = true
+  const downloadedBlobs = []
+  const warnings = []
+  const secretNote = '首行秘密笔记\n次行秘密笔记'
+  const context = await handler(optionsFile, name, {
+    actionFeedback, classifyBookmarkTagErrorReason, exportFeedback: { backup: idle, html: idle, markdown: idle },
+    backupRestoreState: { restoring: false, exporting: false },
+    renderBackupRestoreSection: noop,
+    getBookmarkTree: async () => [{ id: '1', title: 'Bar', children: [{ id: 'b1', title: 'Site', url: 'https://site.invalid/' }] }],
+    loadBookmarkTagIndex: async () => {
+      if (failTags) throw Object.assign(new Error('无法读取标签与备注数据 https://site.invalid/ ' + secretNote), { code: 'tag-repository:read-indexeddb' })
+      return { records: { b1: { bookmarkId: 'b1', manualTags: ['work'], tags: [], notes: secretNote } } }
+    },
+    getEffectiveBookmarkTags: record => record.manualTags,
+    buildBookmarkHtmlExport: (_tree, options) => JSON.stringify(options),
+    buildBookmarkMarkdownExport: (_tree, options) => JSON.stringify(options),
+    downloadBlobFile: (_filename, blob) => { downloadedBlobs.push(blob) },
+    console: { ...console, warn: (...args) => warnings.push(args) }
+  })
+  await context.subject()
+  assert.equal(downloadedBlobs.length, 0, name + ' must not download when tags cannot be read')
+  assert.equal(context.exportFeedback[field].status, 'error')
+  assert.match(context.backupRestoreState.exportStatus, /无法读取标签与备注数据/)
+  assert.doesNotMatch(context.backupRestoreState.exportStatus, /已导出/)
+  assert.equal(warnings.length, 1)
+  assert.equal(warnings[0][1].stage, 'options-export:' + field + '-read-tags')
+  assert.equal(warnings[0][1].reason, 'tag-repository:read-indexeddb')
+  assert.doesNotMatch(JSON.stringify(warnings), /秘密笔记|site\.invalid/)
+  failTags = false
+  await context.subject()
+  assert.equal(downloadedBlobs.length, 1, name + ' retry after recovery downloads exactly one file')
+  assert.equal(context.exportFeedback[field].status, 'success')
+  const text = await downloadedBlobs[0].text()
+  assert.match(text, /work/)
+  assert.match(text, /首行秘密笔记\\n次行秘密笔记/)
+
+  const concurrentWarnings = []
+  const treeDeferred = deferred()
+  const tagsDeferred = deferred()
+  const concurrentContext = await handler(optionsFile, name, {
+    actionFeedback, classifyBookmarkTagErrorReason, exportFeedback: { backup: idle, html: idle, markdown: idle },
+    backupRestoreState: { restoring: false, exporting: false },
+    renderBackupRestoreSection: noop,
+    getBookmarkTree: () => treeDeferred.promise,
+    loadBookmarkTagIndex: () => tagsDeferred.promise,
+    buildBookmarkHtmlExport: () => '<html></html>',
+    buildBookmarkMarkdownExport: () => '# md',
+    downloadBlobFile: () => assert.fail('Must not download on concurrent read failure'),
+    console: { ...console, warn: (...args) => concurrentWarnings.push(args) }
+  })
+  const runningConcurrent = concurrentContext.subject()
+  treeDeferred.reject(new Error('tree read failed https://site.invalid/ 首行秘密笔记\n次行秘密笔记'))
+  tagsDeferred.reject(new Error('tags read failed https://site.invalid/ 首行秘密笔记\n次行秘密笔记'))
+  await runningConcurrent
+  assert.equal(concurrentWarnings.length, 1)
+  assert.equal(concurrentWarnings[0][1].stage, 'options-export:' + field + '-read-bookmarks')
+  assert.equal(concurrentWarnings[0][1].reason, 'Error')
+  assert.doesNotMatch(JSON.stringify(concurrentWarnings), /秘密笔记|site\.invalid/)
+}
+{
+  const fullWarnings = []
+  const fullContext = await handler(optionsFile, 'handleFullBackupExport', {
+    actionFeedback, classifyBookmarkTagErrorReason, exportFeedback: { backup: idle },
+    backupRestoreState: { restoring: false, exporting: false },
+    renderBackupRestoreSection: noop,
+    createCuratorBackupFile: async () => {
+      throw Object.assign(new Error('backup failed https://site.invalid/ 首行秘密笔记\n次行秘密笔记'), {
+        code: 'tag-repository:patient-consent-note'
+      })
+    },
+    getBackupFileName: () => 'fixture.json',
+    downloadJsonFile: () => assert.fail('Must not download'),
+    console: { ...console, warn: (...args) => fullWarnings.push(args) }
+  })
+  await fullContext.subject()
+  assert.equal(fullWarnings.length, 1)
+  assert.equal(fullWarnings[0][1].stage, 'options-export:full-backup')
+  assert.equal(fullWarnings[0][1].reason, 'unknown-error')
+  assert.doesNotMatch(JSON.stringify(fullWarnings), /秘密笔记|site\.invalid|patient-consent-note/)
+
+  const tagWarnings = []
+  const tagContext = await handler(optionsFile, 'handleBookmarkTagExport', {
+    actionFeedback, classifyBookmarkTagErrorReason, exportFeedback: { tags: idle }, aiNamingState: {},
+    renderBackupControls: noop, renderAiNamingSection: noop, renderActiveOptionsSection: noop,
+    getCurrentBookmarksForTagData: async () => [],
+    loadBookmarkTagIndex: async () => {
+      throw Object.assign(new Error('tags failed https://site.invalid/ 首行秘密笔记\n次行秘密笔记'), {
+        code: 'tag-repository:patient-consent-note'
+      })
+    },
+    buildBookmarkTagExport: () => ({ records: [] }),
+    downloadJsonFile: () => assert.fail('Must not download'),
+    console: { ...console, warn: (...args) => tagWarnings.push(args) }
+  })
+  await tagContext.subject()
+  assert.equal(tagWarnings.length, 1)
+  assert.equal(tagWarnings[0][1].stage, 'options-export:tags-read-tags')
+  assert.equal(tagWarnings[0][1].reason, 'unknown-error')
+  assert.doesNotMatch(JSON.stringify(tagWarnings), /秘密笔记|site\.invalid|patient-consent-note/)
+}
 {
   const context = await handler(optionsFile, 'handleBookmarkTagExport', {
-    actionFeedback, exportFeedback: { tags: idle }, aiNamingState: {},
+    actionFeedback, classifyBookmarkTagErrorReason, exportFeedback: { tags: idle }, aiNamingState: {},
     renderBackupControls: noop, renderAiNamingSection: noop, renderActiveOptionsSection: noop,
     getCurrentBookmarksForTagData: async () => [], loadBookmarkTagIndex: async () => ({}),
     buildBookmarkTagExport: () => ({ records: [] }),

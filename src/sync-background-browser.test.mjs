@@ -67,7 +67,7 @@ for (const kind of ['legacy', 'current']) {
     stdin: {
       contents: `export { requestBackupRestore } from './src/shared/messages.ts';
         export { createCuratorBackupFile, listAutoBackupPoints, createAutoBackupBeforeDangerousOperation } from './src/shared/backup.ts';
-        export { saveManualBookmarkTags, loadBookmarkTagIndex } from './src/shared/bookmark-tags.ts';`,
+        export { saveManualBookmarkTags, setBookmarkNotes, loadBookmarkTagIndex } from './src/shared/bookmark-tags.ts';`,
       resolveDir: process.cwd()
     },
     bundle: true, platform: 'browser', format: 'esm', outfile: path.join(directory, 'qa-api.js'),

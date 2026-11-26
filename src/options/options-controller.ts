@@ -62,6 +62,7 @@ import {
   type BookmarkMetadataBackfillEntry,
   type BookmarkTagRecord
 } from '../shared/bookmark-tags.js'
+import { classifyBookmarkTagErrorReason } from '../shared/repositories/tag-repository.js'
 import {
   formatBookmarkUrlSyncWarning,
   rollbackBookmarkUrlSync,
@@ -4735,8 +4736,11 @@ async function handleBookmarkTagExport() {
   aiNamingState.tagDataStatusTone = 'neutral'
   renderBackupControls()
   try {
-    const bookmarks = await getCurrentBookmarksForTagData()
-    const index = await loadBookmarkTagIndex()
+    const wrapStage = (step: string) => (cause: unknown) => {
+      throw { exportStage: step, cause }
+    }
+    const bookmarks = await getCurrentBookmarksForTagData().catch(wrapStage('options-export:tags-read-bookmarks'))
+    const index = await loadBookmarkTagIndex().catch(wrapStage('options-export:tags-read-tags'))
     aiNamingState.tagIndex = index
     const payload = buildBookmarkTagExport(index, bookmarks)
     if (!payload.records.length) {
@@ -4755,7 +4759,17 @@ async function handleBookmarkTagExport() {
     aiNamingState.tagDataStatusTone = 'success'
     exportFeedback.tags = actionFeedback('success')
     renderActiveOptionsSection()
-  } catch (error) {
+  } catch (thrown) {
+    const wrapped = thrown && typeof thrown === 'object' && 'exportStage' in thrown
+      ? thrown as { exportStage: string; cause: unknown }
+      : null
+    const error = wrapped ? wrapped.cause : thrown
+    const stage = wrapped ? wrapped.exportStage : 'options-export:tags-serialize-download'
+    const reason = classifyBookmarkTagErrorReason(error, { allowGenericErrorNames: true, fallback: 'unknown-error' })
+    console.warn('[Curator] 标签数据导出失败', {
+      stage,
+      reason
+    })
     aiNamingState.tagDataStatus = error instanceof Error ? error.message : '标签数据导出失败。'
     aiNamingState.tagDataStatusTone = 'error'
     exportFeedback.tags = actionFeedback('error')
@@ -5064,6 +5078,11 @@ async function handleFullBackupExport() {
     backupRestoreState.exportStatus = iconWarnings.join(' ')
     exportFeedback.backup = actionFeedback('success')
   } catch (error) {
+    const reason = classifyBookmarkTagErrorReason(error, { allowGenericErrorNames: true, fallback: 'unknown-error' })
+    console.warn('[Curator] 完整备份导出失败', {
+      stage: 'options-export:full-backup',
+      reason
+    })
     backupRestoreState.exportStatus = error instanceof Error ? error.message : '完整备份导出失败。'
     exportFeedback.backup = actionFeedback('error')
   } finally {
@@ -5078,10 +5097,13 @@ async function handleBookmarkMarkdownExport() {
   exportFeedback.markdown = actionFeedback('pending')
   backupRestoreState.exportStatus = '正在生成 Markdown 书签文档...'
   renderBackupRestoreSection()
+  const wrapStage = (step: string) => (cause: unknown) => {
+    throw { exportStage: step, cause }
+  }
   try {
     const [tree, tagIndex] = await Promise.all([
-      getBookmarkTree(),
-      loadBookmarkTagIndex().catch(() => ({ records: {} }))
+      getBookmarkTree().catch(wrapStage('options-export:markdown-read-bookmarks')),
+      loadBookmarkTagIndex().catch(wrapStage('options-export:markdown-read-tags'))
     ])
     const markdown = buildBookmarkMarkdownExport(tree, {
       tagsByBookmarkId: tagIndex.records
@@ -5091,7 +5113,17 @@ async function handleBookmarkMarkdownExport() {
     }))
     backupRestoreState.exportStatus = 'Markdown 书签已导出，可直接导入 Obsidian、Notion 等笔记工具。'
     exportFeedback.markdown = actionFeedback('success')
-  } catch (error) {
+  } catch (thrown) {
+    const wrapped = thrown && typeof thrown === 'object' && 'exportStage' in thrown
+      ? thrown as { exportStage: string; cause: unknown }
+      : null
+    const error = wrapped ? wrapped.cause : thrown
+    const stage = wrapped ? wrapped.exportStage : 'options-export:markdown-serialize-download'
+    const reason = classifyBookmarkTagErrorReason(error, { allowGenericErrorNames: true, fallback: 'unknown-error' })
+    console.warn('[Curator] Markdown 书签导出失败', {
+      stage,
+      reason
+    })
     backupRestoreState.exportStatus = error instanceof Error ? error.message : 'Markdown 书签导出失败，请重试。'
     exportFeedback.markdown = actionFeedback('error')
   } finally {
@@ -5106,12 +5138,13 @@ async function handleBookmarkHtmlExport() {
   exportFeedback.html = actionFeedback('pending')
   backupRestoreState.exportStatus = '正在生成通用书签文件...'
   renderBackupRestoreSection()
+  const wrapStage = (step: string) => (cause: unknown) => {
+    throw { exportStage: step, cause }
+  }
   try {
     const [tree, tagIndex] = await Promise.all([
-      getBookmarkTree(),
-      typeof loadBookmarkTagIndex === 'function'
-        ? loadBookmarkTagIndex().catch(() => null)
-        : Promise.resolve(null)
+      getBookmarkTree().catch(wrapStage('options-export:html-read-bookmarks')),
+      loadBookmarkTagIndex().catch(wrapStage('options-export:html-read-tags'))
     ])
     const rawRecords = tagIndex?.records as Record<string, BookmarkTagRecord> | undefined
     let metadataByBookmarkId: Record<string, { tags?: readonly string[]; notes?: string }> | undefined
@@ -5137,7 +5170,17 @@ async function handleBookmarkHtmlExport() {
     }))
     backupRestoreState.exportStatus = 'HTML 书签已导出，已保留标签与备注，可在其他浏览器的书签管理器中导入。'
     exportFeedback.html = actionFeedback('success')
-  } catch (error) {
+  } catch (thrown) {
+    const wrapped = thrown && typeof thrown === 'object' && 'exportStage' in thrown
+      ? thrown as { exportStage: string; cause: unknown }
+      : null
+    const error = wrapped ? wrapped.cause : thrown
+    const stage = wrapped ? wrapped.exportStage : 'options-export:html-serialize-download'
+    const reason = classifyBookmarkTagErrorReason(error, { allowGenericErrorNames: true, fallback: 'unknown-error' })
+    console.warn('[Curator] HTML 书签导出失败', {
+      stage,
+      reason
+    })
     backupRestoreState.exportStatus = error instanceof Error ? error.message : 'HTML 书签导出失败，请重试。'
     exportFeedback.html = actionFeedback('error')
   } finally {
