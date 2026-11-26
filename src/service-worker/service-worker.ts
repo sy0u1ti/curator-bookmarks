@@ -733,6 +733,19 @@ chrome.contextMenus?.onClicked.addListener((info, tab) => {
     },
     addUrlToReadLater: (payload) => enqueueUrlToReadLater(payload),
     clipSelectionToBookmark: (payload) => clipSelectionToBookmarkNotes(payload),
+    archivePageTab: async ({ tabId }) => {
+      try {
+        await chrome.tabs.create({
+          url: chrome.runtime.getURL(`src/archive/archive.html?tabId=${tabId}`)
+        })
+      } catch (error) {
+        console.warn('[Curator] 打开离线存档页面失败', error)
+        await showTransientCommandBadge('!', badgeToken('danger'))
+      }
+    },
+    notifyInvalidArchivePage: async () => {
+      await showTransientCommandBadge('!', badgeToken('danger'))
+    },
     openSidePanel: async (windowId) => {
       const sidePanelApi = chrome.sidePanel as typeof chrome.sidePanel & {
         open?: (options: { windowId: number }) => Promise<void>

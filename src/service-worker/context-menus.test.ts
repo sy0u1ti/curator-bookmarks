@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import {
+  CURATOR_CONTEXT_MENU_ARCHIVE_PAGE,
   CURATOR_CONTEXT_MENU_CLIP_SELECTION,
   CURATOR_CONTEXT_MENU_OPEN_SIDEPANEL,
   CURATOR_CONTEXT_MENU_READ_LATER_LINK,
@@ -16,9 +17,9 @@ import {
   type ContextMenuClickDeps
 } from './context-menus.js'
 
-test('getCuratorContextMenuDefinitions exposes all six Curator menu entries', () => {
+test('getCuratorContextMenuDefinitions exposes all seven Curator menu entries', () => {
   const definitions = getCuratorContextMenuDefinitions()
-  assert.equal(definitions.length, 6)
+  assert.equal(definitions.length, 7)
 
   assert.deepEqual(definitions[0], {
     id: CURATOR_CONTEXT_MENU_SAVE_PAGE,
@@ -51,6 +52,12 @@ test('getCuratorContextMenuDefinitions exposes all six Curator menu entries', ()
     documentUrlPatterns: ['http://*/*', 'https://*/*']
   })
   assert.deepEqual(definitions[5], {
+    id: CURATOR_CONTEXT_MENU_ARCHIVE_PAGE,
+    title: '存档当前网页（离线 MHTML）',
+    contexts: ['page'],
+    documentUrlPatterns: ['http://*/*', 'https://*/*']
+  })
+  assert.deepEqual(definitions[6], {
     id: CURATOR_CONTEXT_MENU_OPEN_SIDEPANEL,
     title: '打开 Curator 书签侧栏',
     contexts: ['page', 'link', 'selection']
@@ -192,6 +199,7 @@ test('syncCuratorContextMenus removes existing items before creating definitions
     CURATOR_CONTEXT_MENU_READ_LATER_PAGE,
     CURATOR_CONTEXT_MENU_READ_LATER_LINK,
     CURATOR_CONTEXT_MENU_CLIP_SELECTION,
+    CURATOR_CONTEXT_MENU_ARCHIVE_PAGE,
     CURATOR_CONTEXT_MENU_OPEN_SIDEPANEL
   ])
 
@@ -215,6 +223,7 @@ test('syncCuratorContextMenus removes existing items before creating definitions
     `create:${CURATOR_CONTEXT_MENU_READ_LATER_PAGE}`,
     `create:${CURATOR_CONTEXT_MENU_READ_LATER_LINK}`,
     `create:${CURATOR_CONTEXT_MENU_CLIP_SELECTION}`,
+    `create:${CURATOR_CONTEXT_MENU_ARCHIVE_PAGE}`,
     `create:${CURATOR_CONTEXT_MENU_OPEN_SIDEPANEL}`
   ])
 })
@@ -251,7 +260,7 @@ test('syncCuratorContextMenus handles missing API, runtime.lastError, and creati
     } as unknown as typeof chrome.contextMenus
 
     await assert.doesNotReject(() => syncCuratorContextMenus(flakyApi))
-    assert.equal(createAttempts, 6)
+    assert.equal(createAttempts, 7)
     assert.ok(readLastErrorCount >= 2)
   } finally {
     if (originalChrome === undefined) {
@@ -487,4 +496,51 @@ test('handleCuratorContextMenuClick routes page and link read-later captures saf
     reason: 'not-configured'
   })
   assert.equal(queued.length, 2)
+})
+
+test('handleCuratorContextMenuClick routes archive-page for http/https tabs and warns on restricted schemes', async () => {
+  const archived: Array<{ tabId: number; url: string; title: string }> = []
+  const invalidCalls: Array<{ reason: string; rawUrl: string }> = []
+  const deps: ContextMenuClickDeps = {
+    captureUrlToInbox: async () => {},
+    openSidePanel: async () => {},
+    archivePageTab: async (payload) => { archived.push(payload) },
+    notifyInvalidArchivePage: async (reason, rawUrl) => { invalidCalls.push({ reason, rawUrl }) }
+  }
+
+  const validResult = await handleCuratorContextMenuClick(
+    { menuItemId: CURATOR_CONTEXT_MENU_ARCHIVE_PAGE, pageUrl: 'https://example.test/docs/guide' },
+    { id: 42, url: 'https://example.test/docs/guide', title: '  Offline  Guide ', windowId: 1 },
+    deps
+  )
+  assert.deepEqual(validResult, { handled: true, action: 'archive-page' })
+  assert.deepEqual(archived, [{ tabId: 42, url: 'https://example.test/docs/guide', title: 'Offline Guide' }])
+
+  const warnings: unknown[][] = []
+  const originalWarn = console.warn
+  console.warn = (...args: unknown[]) => { warnings.push(args) }
+  try {
+    const restricted = await handleCuratorContextMenuClick(
+      { menuItemId: CURATOR_CONTEXT_MENU_ARCHIVE_PAGE, pageUrl: 'chrome://settings' },
+      { id: 43, url: 'chrome://settings', title: 'Settings', windowId: 1 },
+      deps
+    )
+    assert.deepEqual(restricted, { handled: false, action: 'archive-page', reason: 'invalid-url' })
+
+    const missingTab = await handleCuratorContextMenuClick(
+      { menuItemId: CURATOR_CONTEXT_MENU_ARCHIVE_PAGE, pageUrl: 'https://example.test/no-tab' },
+      undefined,
+      deps
+    )
+    assert.deepEqual(missingTab, { handled: false, action: 'archive-page', reason: 'missing-tab-id' })
+  } finally {
+    console.warn = originalWarn
+  }
+
+  assert.equal(archived.length, 1)
+  assert.deepEqual(invalidCalls, [
+    { reason: 'invalid-url', rawUrl: 'chrome://settings' },
+    { reason: 'missing-tab-id', rawUrl: 'https://example.test/no-tab' }
+  ])
+  assert.ok(warnings.some((entry) => String(entry[0] || '').includes('[Curator] 当前页面不支持离线存档')))
 })

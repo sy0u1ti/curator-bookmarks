@@ -3,6 +3,7 @@ export const CURATOR_CONTEXT_MENU_SAVE_LINK = 'curator-context-save-link'
 export const CURATOR_CONTEXT_MENU_READ_LATER_PAGE = 'curator-context-read-later-page'
 export const CURATOR_CONTEXT_MENU_READ_LATER_LINK = 'curator-context-read-later-link'
 export const CURATOR_CONTEXT_MENU_CLIP_SELECTION = 'curator-context-clip-selection'
+export const CURATOR_CONTEXT_MENU_ARCHIVE_PAGE = 'curator-context-archive-page'
 export const CURATOR_CONTEXT_MENU_OPEN_SIDEPANEL = 'curator-context-open-sidepanel'
 
 export interface ContextMenuClickDeps {
@@ -15,6 +16,8 @@ export interface ContextMenuClickDeps {
     fragmentUrl: string
     tabId?: number
   }) => Promise<void>
+  archivePageTab?: (payload: { tabId: number; url: string; title: string }) => Promise<void>
+  notifyInvalidArchivePage?: (reason: string, rawUrl: string) => Promise<void>
   openSidePanel: (windowId: number) => Promise<void>
 }
 
@@ -33,6 +36,7 @@ export interface ContextMenuClickResult {
     | 'read-later-page'
     | 'read-later-link'
     | 'clip-selection'
+    | 'archive-page'
     | 'open-sidepanel'
   reason?: string
 }
@@ -336,6 +340,12 @@ export function getCuratorContextMenuDefinitions(): chrome.contextMenus.CreatePr
       documentUrlPatterns: ['http://*/*', 'https://*/*']
     },
     {
+      id: CURATOR_CONTEXT_MENU_ARCHIVE_PAGE,
+      title: '存档当前网页（离线 MHTML）',
+      contexts: ['page'],
+      documentUrlPatterns: ['http://*/*', 'https://*/*']
+    },
+    {
       id: CURATOR_CONTEXT_MENU_OPEN_SIDEPANEL,
       title: '打开 Curator 书签侧栏',
       contexts: ['page', 'link', 'selection']
@@ -464,6 +474,28 @@ export async function handleCuratorContextMenuClick(
       })
     }
     return { handled: true, action: 'clip-selection' }
+  }
+
+  if (info.menuItemId === CURATOR_CONTEXT_MENU_ARCHIVE_PAGE) {
+    const rawUrl = String(info.pageUrl || tab?.url || '').trim()
+    const parsedUrl = parseSafeHttpUrl(rawUrl)
+    const tabId = typeof tab?.id === 'number' && Number.isSafeInteger(tab.id) && tab.id >= 0 && tab.id <= 2147483647
+      ? tab.id
+      : null
+    if (!parsedUrl || tabId === null) {
+      const reason = !parsedUrl ? 'invalid-url' : 'missing-tab-id'
+      console.warn('[Curator] 当前页面不支持离线存档', { reason, url: rawUrl, tabId: tab?.id })
+      if (typeof deps.notifyInvalidArchivePage === 'function') {
+        await deps.notifyInvalidArchivePage(reason, rawUrl)
+      }
+      return { handled: false, action: 'archive-page', reason }
+    }
+    if (typeof deps.archivePageTab !== 'function') {
+      return { handled: false, action: 'archive-page', reason: 'not-configured' }
+    }
+    const title = cleanSingleLineText(tab?.title) || deriveTitleFromUrl(parsedUrl)
+    await deps.archivePageTab({ tabId, url: rawUrl, title })
+    return { handled: true, action: 'archive-page' }
   }
 
   if (info.menuItemId === CURATOR_CONTEXT_MENU_OPEN_SIDEPANEL) {

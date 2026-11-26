@@ -58,7 +58,7 @@
   - **设计规格**：新增独立模块 `src/shared/duplicate-metadata-merge.ts`（控制在 400 行以内，不膨胀 `options-controller.ts`），在 `deleteSelectedDuplicates` 执行删除前，按每个重复组定位组内保留的主书签（优先选未被勾选删除的 `recommendedKeepId`，否则取组内首条保留项），在事务中将被删副本的元数据无损合并至该保留项：1）并集合并手动与 AI 标签，去重拼接普通笔记与划词摘录块（若超出 `BOOKMARK_TAG_NOTES_LIMIT` 则在完成提示中明确告知截断条数，禁止静默丢弃）；2）当保留项无有效本地快照或自定义图标而被删副本拥有时，迁移快照索引/全文与自定义图标引用至保留项 `bookmarkId`；3）记录合并前保留项的原快照，使用户在删除提示条点击「撤销」恢复被删副本时同步还原保留项原状，避免元数据重复膨胀。若预合并阶段写入失败，立即中止该次重复删除并在 `availabilityState.lastError` 暴露具体原因，同时输出 `console.warn('[Curator] 重复书签元数据合并失败', error)`。
   - **验收标准（DoD）**：对旧副本含标签/划词摘录/本地快照/自定义图标、新副本为空的重复组执行「保留最新」并清理后，保留的新书签完整继承上述标签、摘录、快照与图标；点击撤销提示条后被删副本与原保留项状态均准确还原；模拟合并写盘报错时不误删任何书签且界面展示可读错误与控制台 `[Curator]` 日志；通过 `npm run typecheck`、`npm test` 及新增去重合并单测验证。
 
-- [ ] **R2-2 打通网页离线存档（Archive）右键入口与「存档联动入库书签及本地检索快照」闭环**
+- [x] **R2-2 打通网页离线存档（Archive）右键入口与「存档联动入库书签及本地检索快照」闭环**
   - **类别**：功能闭环
   - **依据/问题点**：当前离线存档页 `src/archive/main.tsx` 仅能从 `src/popup/components/PopupWorkspaceTools.tsx`（第 139 行 `#open-page-archive`）单一图标进入，网页右键菜单（`src/service-worker/context-menus.ts`）无入口；且 `ArchivePage.save`（`src/archive/main.tsx` 第 46–70 行）仅触发浏览器下载孤立的 `.mhtml` 文件，与 Curator 自身的书签库和本地全文快照（`src/shared/content-snapshot-capture.ts`）完全割裂：用户无法获知来源页是否已收藏或已有可检索快照，归档后的重要网页无法在 Popup / New Tab 中被全文检索或离线阅读。此外 `src/archive/main.tsx` 第 35、65、79 行的异常捕获均未输出可追溯日志。
   - **涉及文件**：`src/service-worker/context-menus.ts`, `src/service-worker/service-worker.ts`, `src/archive/main.tsx`, `src/archive/page-archive.ts`

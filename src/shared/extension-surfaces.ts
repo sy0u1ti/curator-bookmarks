@@ -12,8 +12,12 @@ export function isOptionsSurface(): boolean {
   return typeof document !== 'undefined' && document.documentElement?.dataset.curatorSurface === 'options'
 }
 
+export function isArchiveSurface(): boolean {
+  return typeof document !== 'undefined' && document.documentElement?.dataset.curatorSurface === 'archive'
+}
+
 export function isPersistentSurface(): boolean {
-  return isSidePanelSurface() || isOptionsSurface()
+  return isSidePanelSurface() || isOptionsSurface() || isArchiveSurface()
 }
 
 export function closeTransientPopup(): void {
