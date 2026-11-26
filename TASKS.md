@@ -72,7 +72,7 @@
   - **设计规格**：1）凌晨时间心智校准：在 `computeReminderPresetTimestamp` 中，当本地时间处于 `00:00–04:59` 时，将 `tomorrow-morning` 解析为当天 `09:00`，并同步在 `BookmarkReminderDialog` 与 `NewtabRemindersModule` 将该时段内的预设按钮文案动态呈现为「今早 09:00」（配合底部精确相对时间预览消除歧义；`05:00–23:59` 保持次日 `09:00` 与「明早 09:00」）。2）RSS 水合锁与错误暴露：`NewtabRssModule` 初始读取失败时保持 `hydrated = false`，渲染有界错误态与「重试」按钮并拦截写入；第 700 行书签查重读取失败时中止盲目新建书签并提示用户重试；补齐第 338、446、503、645、700、749 行的 `console.warn('[Curator] ...', error)` 与具体错误摘要。3）AI 引导统一：将上述 4 个文件中的「通用设置」引导文案全部更新为「AI 服务配置」，并将 `newtab-controller.ts` 与 `options-section-store.ts` 发出的跳转哈希统一为 `#ai-settings`（保留 `options-section-store.ts` 第 26 行对外部旧哈希 `#general:ai-provider` 的向后兼容解析）。
   - **验收标准（DoD）**：在 `01:30` 与 `10:30` 两个基准时间下测试 `tomorrow-morning` 预设，分别准确落点当日 `09:00`（文案显示「今早 09:00」）与次日 `09:00`（文案显示「明早 09:00」）；模拟 RSS 存储读取失败时不解锁写入且可重试恢复，查重报错时不产生重复书签且控制台输出 `[Curator]` 警告；未配置 AI 时触发语义搜索、智能分类与自动分析均准确提示前往「AI 服务配置」并直达 `#ai-settings`；通过 `npm run typecheck` 与 `npm test`。
 
-- [ ] **R2-4 为本地快照阅读器打造「可视区多章节微缩导航（Visibility ToC）」交互记忆点**
+- [x] **R2-4 为本地快照阅读器打造「可视区多章节微缩导航（Visibility ToC）」交互记忆点**
   - **类别**：UI 与动效
   - **依据/问题点**：`src/ui/components/BookmarkSnapshotDialog.tsx`（第 583–602 行）在长文快照顶部渲染了 `<nav aria-label="快照章节锚点">` 胶囊栏，但所有章节按钮全程保持静态灰色（`bg-ds-hover/65 text-ds-text-secondary`），滚动正文时既不指示当前所读章节，也未接入横向溢出渐隐与滚轮横移。参考 `detail.design` 条目 `Visibility Based Active Items in ToC`，按视口可见范围同时高亮所有处于屏幕内的章节可让横向目录成为实时阅读微缩地图。
   - **涉及文件**：`src/ui/components/useSnapshotVisibleSections.ts`, `src/ui/components/BookmarkSnapshotDialog.tsx`

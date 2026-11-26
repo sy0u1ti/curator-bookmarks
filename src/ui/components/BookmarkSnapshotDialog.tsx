@@ -1,4 +1,4 @@
-import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react'
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type RefObject } from 'react'
 import { decideDirectPageFetch } from '../../options/sections/content-extraction'
 import { writeClipboardText } from '../../shared/clipboard'
 import {
@@ -15,7 +15,8 @@ import {
   loadBookmarkSnapshotDetail,
   splitLeadingHeadingFromParagraph,
   splitParagraphWithHighlights,
-  type BookmarkSnapshotDetail
+  type BookmarkSnapshotDetail,
+  type SnapshotHeadingAnchor
 } from '../../shared/content-snapshot-reader'
 import { closeTransientPopup, isOptionsSurface } from '../../shared/extension-surfaces'
 import { getMotionAwareScrollBehavior } from '../../shared/motion'
@@ -27,6 +28,8 @@ import { useHasSurfaceMaterial } from '../base/SurfaceMaterial'
 import { ErrorState } from '../base/ErrorState'
 import { cx } from '../base/utils'
 import { Icon } from '../icons/Icon'
+import { useHorizontalRailOverflow } from '../motion/useHorizontalRailOverflow'
+import { useSnapshotVisibleSections } from './useSnapshotVisibleSections'
 
 export interface BookmarkSnapshotDialogProps {
   open: boolean
@@ -137,6 +140,63 @@ function CaptureActionButton({ capturing, label, busyLabel, onClick }: {
   )
 }
 
+function SnapshotHeadingNav({
+  anchors,
+  compact,
+  visibleIndexSet,
+  primaryIndex,
+  navRef,
+  onSelectAnchor
+}: {
+  anchors: readonly SnapshotHeadingAnchor[]
+  compact: boolean
+  visibleIndexSet: ReadonlySet<number>
+  primaryIndex: number | null
+  navRef: RefObject<HTMLElement | null>
+  onSelectAnchor: (paragraphId: string | null) => void
+}) {
+  const railContentKey = useMemo(
+    () => `${compact ? 1 : 0}:${anchors.map((anchor) => `${anchor.index}:${anchor.label}`).join('|')}`,
+    [anchors, compact]
+  )
+  useHorizontalRailOverflow(navRef, railContentKey)
+
+  return (
+    <nav
+      ref={navRef}
+      aria-label="快照章节锚点"
+      className="curator-scroll-rail-fade flex shrink-0 items-center gap-2 overflow-x-auto py-2 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+    >
+      {anchors.map((anchor) => {
+        const isVisible = Boolean(anchor.paragraphId) && visibleIndexSet.has(anchor.index)
+        const isPrimary = Boolean(anchor.paragraphId) && primaryIndex === anchor.index
+        return (
+          <button
+            key={`${anchor.index}:${anchor.label}`}
+            type="button"
+            disabled={!anchor.paragraphId}
+            data-snapshot-toc-index={anchor.index}
+            data-section-visible={isVisible ? 'true' : undefined}
+            aria-current={isPrimary ? 'location' : undefined}
+            onClick={() => onSelectAnchor(anchor.paragraphId)}
+            className={cx(
+              'inline-flex h-6 shrink-0 items-center rounded-full border text-xs font-medium leading-normal outline-none transition-[background-color,border-color,color,opacity] duration-ds-fast ease-ds-standard motion-reduce:duration-[80ms] motion-reduce:ease-linear',
+              compact ? 'px-2' : 'px-3',
+              isVisible
+                ? 'cursor-pointer border-ds-accent-line bg-ds-accent-soft text-ds-text-primary focus-visible:shadow-ds-focus'
+                : anchor.paragraphId
+                  ? 'cursor-pointer border-transparent bg-ds-hover/65 text-ds-text-secondary hover:bg-ds-hover hover:text-ds-text-primary focus-visible:shadow-ds-focus'
+                  : 'cursor-default border-transparent bg-ds-hover/35 text-ds-text-muted'
+            )}
+          >
+            <span className="max-w-[160px] truncate">{anchor.label}</span>
+          </button>
+        )
+      })}
+    </nav>
+  )
+}
+
 export function BookmarkSnapshotDialog({
   open,
   onOpenChange,
@@ -178,6 +238,7 @@ export function BookmarkSnapshotDialog({
   const panelRef = useRef<HTMLDivElement | null>(null)
   const bodyRef = useRef<HTMLDivElement | null>(null)
   const articleRef = useRef<HTMLElement | null>(null)
+  const tocNavRef = useRef<HTMLElement | null>(null)
   const findBarRef = useRef<HTMLDivElement | null>(null)
   const findInputRef = useRef<HTMLInputElement | null>(null)
   const findToggleBtnRef = useRef<HTMLButtonElement | null>(null)
@@ -271,6 +332,15 @@ export function BookmarkSnapshotDialog({
   const faviconSrc = useMemo(() => getSnapshotFaviconSrc(displayUrl), [displayUrl])
   const showFavicon = Boolean(faviconSrc && failedFaviconSrc !== faviconSrc)
   const anchorHeadings = useMemo(() => (detail?.headings || []).filter((item) => Boolean(item.label.trim())), [detail])
+  const tocLayoutKey = `${detail?.bookmarkId ?? ''}:${fontScale}:${compact ? 1 : 0}:${findOpen ? 1 : 0}:${detail?.paragraphs.length ?? 0}`
+  const { visibleIndices: visibleSectionIndices, primaryIndex: primarySectionIndex } = useSnapshotVisibleSections({
+    enabled: Boolean(open && detail && anchorHeadings.length > 0),
+    bodyRef,
+    tocNavRef,
+    anchors: anchorHeadings,
+    layoutKey: tocLayoutKey
+  })
+  const visibleSectionIndexSet = useMemo(() => new Set(visibleSectionIndices), [visibleSectionIndices])
   const savedHighlights = detail?.savedHighlights ?? []
   const effectiveHighlightTerms = useMemo(() => extractSnapshotHighlightTerms(findQuery), [findQuery])
   const matchedParagraphIds = useMemo(
@@ -296,11 +366,21 @@ export function BookmarkSnapshotDialog({
     return () => window.cancelAnimationFrame(frame)
   }, [open, detail, fontScale, findOpen, statusNotice, syncScrollProgress])
 
-  const scrollToParagraph = useCallback((paragraphId: string | null) => {
+  const scrollToParagraph = useCallback((paragraphId: string | null, align: 'center' | 'start' = 'center') => {
     if (!paragraphId || !bodyRef.current) return
-    const target = Array.from(bodyRef.current.querySelectorAll<HTMLElement>('[data-snapshot-paragraph]'))
+    const body = bodyRef.current
+    const target = Array.from(body.querySelectorAll<HTMLElement>('[data-snapshot-paragraph]'))
       .find((node) => node.dataset.snapshotParagraph === paragraphId)
-    target?.scrollIntoView({ behavior: getMotionAwareScrollBehavior(), block: 'center' })
+    if (!target) return
+    if (align === 'start') {
+      const bodyRect = body.getBoundingClientRect()
+      const targetRect = target.getBoundingClientRect()
+      const maxScroll = Math.max(0, body.scrollHeight - body.clientHeight)
+      const nextTop = Math.max(0, Math.min(maxScroll, Math.round(body.scrollTop + (targetRect.top - bodyRect.top) - 12)))
+      body.scrollTo({ top: nextTop, behavior: getMotionAwareScrollBehavior('smooth') })
+      return
+    }
+    target.scrollIntoView({ behavior: getMotionAwareScrollBehavior(), block: 'center' })
   }, [])
 
   useEffect(() => {
@@ -668,24 +748,14 @@ export function BookmarkSnapshotDialog({
         ) : null}
 
         {anchorHeadings.length > 0 ? (
-          <nav aria-label="快照章节锚点" className="flex shrink-0 items-center gap-1.5 overflow-x-auto py-2 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-            {anchorHeadings.map((anchor) => (
-              <button
-                key={`${anchor.index}:${anchor.label}`}
-                type="button"
-                disabled={!anchor.paragraphId}
-                onClick={() => scrollToParagraph(anchor.paragraphId)}
-                className={cx(
-                  'inline-flex h-6 shrink-0 items-center rounded-full border-0 px-2.5 text-xs leading-normal outline-none transition-colors duration-ds-fast ease-ds-standard',
-                  anchor.paragraphId
-                    ? 'cursor-pointer bg-ds-hover/65 text-ds-text-secondary hover:bg-ds-hover hover:text-ds-text-primary focus-visible:shadow-ds-focus'
-                    : 'cursor-default bg-ds-hover/35 text-ds-text-muted'
-                )}
-              >
-                <span className="max-w-[160px] truncate">{anchor.label}</span>
-              </button>
-            ))}
-          </nav>
+          <SnapshotHeadingNav
+            anchors={anchorHeadings}
+            compact={compact}
+            visibleIndexSet={visibleSectionIndexSet}
+            primaryIndex={primarySectionIndex}
+            navRef={tocNavRef}
+            onSelectAnchor={(paragraphId) => scrollToParagraph(paragraphId, 'start')}
+          />
         ) : null}
 
         <DialogBody

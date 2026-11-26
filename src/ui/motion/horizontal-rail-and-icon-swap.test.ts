@@ -6,6 +6,11 @@ import {
   computeNextHorizontalScrollLeft,
   resolveHorizontalWheelDelta
 } from './useHorizontalRailOverflow.js'
+import {
+  buildSnapshotSectionRanges,
+  computeTocFollowScrollLeft,
+  computeVisibleSnapshotSections
+} from '../components/useSnapshotVisibleSections.js'
 
 test('computeHorizontalRailOverflow reports zero fade when unoverflowed and directional fades on overflow', () => {
   assert.deepEqual(computeHorizontalRailOverflow(0, 320, 320), { overflowLeft: false, overflowRight: false })
@@ -77,4 +82,65 @@ test('four high-frequency action buttons adopt compositor-only .t-icon-swap with
     ctrl.includes('state.allBookmarks = [...state.allBookmarks, bookmark]'),
     'insertBookmarkInPlace must assign a new allBookmarks array so SpacesReadLaterTab updates liveBookmarkId'
   )
+})
+
+test('useSnapshotVisibleSections partitions continuous ranges, highlights multi-visible sections with 16px buffer, and follows primary ToC pill', () => {
+  const anchors = [
+    { index: 0, label: '总览', paragraphId: 'p0' },
+    { index: 1, label: '未匹配章节', paragraphId: null },
+    { index: 2, label: '核心机制', paragraphId: 'p2' },
+    { index: 3, label: '性能调优', paragraphId: 'p4' },
+    { index: 4, label: '总结', paragraphId: 'p5' }
+  ]
+  const paragraphs = [
+    { id: 'p0', top: 16, bottom: 180 },
+    { id: 'p1', top: 196, bottom: 380 },
+    { id: 'p2', top: 396, bottom: 520 },
+    { id: 'p3', top: 536, bottom: 660 },
+    { id: 'p4', top: 676, bottom: 780 },
+    { id: 'p5', top: 796, bottom: 960 }
+  ]
+  const ranges = buildSnapshotSectionRanges(anchors, paragraphs)
+  assert.deepEqual(ranges, [
+    { index: 0, start: 16, end: 396 },
+    { index: 2, start: 396, end: 676 },
+    { index: 3, start: 676, end: 796 },
+    { index: 4, start: 796, end: 960 }
+  ])
+
+  // At scrollTop 0 with 300px viewport: only section 0 intersects [16, 284]
+  assert.deepEqual(computeVisibleSnapshotSections(ranges, 0, 300), {
+    visibleIndices: [0],
+    primaryIndex: 0
+  })
+
+  // Section 2 peeking only 10px into bottom edge (396 vs bottomBound = 106 + 300 - 16 = 390) must not flash early
+  assert.deepEqual(computeVisibleSnapshotSections(ranges, 106, 300), {
+    visibleIndices: [0],
+    primaryIndex: 0
+  })
+
+  // Scrolling to 384 (bounds [400, 884]) exposes sections 2, 3, and 4 simultaneously while section 0 (end 396) exited cleanly
+  assert.deepEqual(computeVisibleSnapshotSections(ranges, 384, 516), {
+    visibleIndices: [2, 3, 4],
+    primaryIndex: 2
+  })
+
+  // ToC auto-follow math respects 16px edge padding and stays idle when already visible
+  assert.equal(computeTocFollowScrollLeft(0, 300, 300, 120, 200), null)
+  assert.equal(computeTocFollowScrollLeft(0, 300, 700, 40, 140), null)
+  assert.equal(computeTocFollowScrollLeft(0, 300, 700, 320, 420), 136)
+  assert.equal(computeTocFollowScrollLeft(240, 300, 700, 100, 180), 84)
+
+  const hookSrc = readFileSync('src/ui/components/useSnapshotVisibleSections.ts', 'utf8')
+  const dialogSrc = readFileSync('src/ui/components/BookmarkSnapshotDialog.tsx', 'utf8')
+  assert.ok(hookSrc.split(/\r?\n/).length <= 180, 'useSnapshotVisibleSections.ts must stay <= 180 lines')
+  assert.ok(dialogSrc.split(/\r?\n/).length < 1000, 'BookmarkSnapshotDialog.tsx must stay < 1000 lines')
+  assert.match(dialogSrc, /useSnapshotVisibleSections/)
+  assert.match(dialogSrc, /useHorizontalRailOverflow/)
+  assert.match(dialogSrc, /curator-scroll-rail-fade/)
+  assert.match(dialogSrc, /data-section-visible=/)
+  assert.ok(dialogSrc.includes("aria-current={isPrimary ? 'location' : undefined}"))
+  assert.ok(dialogSrc.includes('border-ds-accent-line bg-ds-accent-soft text-ds-text-primary'))
+  assert.ok(dialogSrc.includes('motion-reduce:duration-[80ms] motion-reduce:ease-linear'))
 })
