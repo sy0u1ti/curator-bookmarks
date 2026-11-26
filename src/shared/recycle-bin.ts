@@ -10,6 +10,13 @@ import { findBookmarksBar, findNodeById } from './bookmark-tree.js'
 import { loadBookmarkTagIndex, normalizeBookmarkTagRecord, restoreBookmarkTagIndexSnapshot, saveBookmarkTagIndex, type BookmarkTagIndex, type BookmarkTagRecord } from './bookmark-tags.js'
 import { normalizeCustomIconEntries, prepareCustomIconReferences, setBookmarkCustomIcon } from './repositories/custom-icon-repository.js'
 import {
+  collectRecycleAuxiliarySnapshots,
+  restoreRecycleAuxiliarySnapshot,
+  rollbackRecycleAuxiliarySnapshot,
+  type RecycleAuxiliaryRollbackSnapshot,
+  type RecycleAuxiliarySnapshot
+} from './recycle-auxiliary-snapshot.js'
+import {
   getLocalStorage,
   setLocalStorage,
   withLocalStorageTransaction,
@@ -27,6 +34,7 @@ export interface RecycleEntry {
   path?: string
   tagRecord?: BookmarkTagRecord | null
   customIcon?: string
+  auxiliarySnapshot?: RecycleAuxiliarySnapshot
   /* Set while a restore is in flight so concurrent restores cannot both
      create a copy; stale claims expire after RECYCLE_RESTORE_CLAIM_MS. */
   restoringAt?: number
@@ -126,19 +134,22 @@ export async function deleteBookmarkToRecycle(
   }
 
   return withLocalStorageTransaction(async (transaction) => {
-    const [previousEntries, tags, stored] = await Promise.all([
+    const [previousEntries, tags, stored, auxiliarySnapshots] = await Promise.all([
       loadRecycleBinEntries(),
       loadBookmarkTagIndex({ transaction }),
-      getLocalStorage(STORAGE_KEYS.newTabCustomIcons)
+      getLocalStorage(STORAGE_KEYS.newTabCustomIcons),
+      collectRecycleAuxiliarySnapshots([normalizedBookmarkId])
     ])
     const icon = normalizeCustomIconEntries(stored[STORAGE_KEYS.newTabCustomIcons])[normalizedBookmarkId]
     const icons = icon ? await prepareCustomIconReferences({ [normalizedBookmarkId]: icon }) : {}
+    const auxiliarySnapshot = auxiliarySnapshots.get(normalizedBookmarkId)
     let recycleEntryAppended = false
     try {
       await appendRecycleEntriesWithoutLock([{
         ...entry, recycleId,
         ...(tags.records[normalizedBookmarkId] ? { tagRecord: tags.records[normalizedBookmarkId] } : {}),
-        ...(icons[normalizedBookmarkId] ? { customIcon: icons[normalizedBookmarkId] } : {})
+        ...(icons[normalizedBookmarkId] ? { customIcon: icons[normalizedBookmarkId] } : {}),
+        ...(auxiliarySnapshot ? { auxiliarySnapshot } : {})
       }], transaction)
       recycleEntryAppended = true
       const normalizedExpectedUrl = String(expectedUrl || '').trim()
@@ -200,10 +211,11 @@ export async function deleteBookmarksBatchToRecycle(
   })
 
   return withLocalStorageTransaction(async (transaction) => {
-    const [previousEntries, tags, stored] = await Promise.all([
+    const [previousEntries, tags, stored, auxiliarySnapshots] = await Promise.all([
       loadRecycleBinEntries(),
       loadBookmarkTagIndex({ transaction }),
-      getLocalStorage(STORAGE_KEYS.newTabCustomIcons)
+      getLocalStorage(STORAGE_KEYS.newTabCustomIcons),
+      collectRecycleAuxiliarySnapshots(prepared.map((item) => item.bookmarkId))
     ])
     const customIcons = normalizeCustomIconEntries(stored[STORAGE_KEYS.newTabCustomIcons])
     const iconMap: Record<string, string> = {}
@@ -212,11 +224,15 @@ export async function deleteBookmarksBatchToRecycle(
       if (icon) iconMap[item.bookmarkId] = icon
     }
     const preparedIcons = Object.keys(iconMap).length ? await prepareCustomIconReferences(iconMap) : {}
-    const enrichedEntries = prepared.map((item) => ({
-      ...item.entry,
-      ...(tags.records[item.bookmarkId] ? { tagRecord: tags.records[item.bookmarkId] } : {}),
-      ...(preparedIcons[item.bookmarkId] ? { customIcon: preparedIcons[item.bookmarkId] } : {})
-    }))
+    const enrichedEntries = prepared.map((item) => {
+      const auxiliarySnapshot = auxiliarySnapshots.get(item.bookmarkId)
+      return {
+        ...item.entry,
+        ...(tags.records[item.bookmarkId] ? { tagRecord: tags.records[item.bookmarkId] } : {}),
+        ...(preparedIcons[item.bookmarkId] ? { customIcon: preparedIcons[item.bookmarkId] } : {}),
+        ...(auxiliarySnapshot ? { auxiliarySnapshot } : {})
+      }
+    })
 
     let entriesAppended = false
     try {
@@ -397,10 +413,11 @@ export async function deleteFolderTreeToRecycle(
   }
 
   await withLocalStorageTransaction(async (transaction) => {
-    const [previousEntries, tags, stored] = await Promise.all([
+    const [previousEntries, tags, stored, auxiliarySnapshots] = await Promise.all([
       loadRecycleBinEntries(),
       loadBookmarkTagIndex({ transaction }),
-      getLocalStorage(STORAGE_KEYS.newTabCustomIcons)
+      getLocalStorage(STORAGE_KEYS.newTabCustomIcons),
+      collectRecycleAuxiliarySnapshots(collectedEntries.map((item) => item.bookmarkId))
     ])
     const customIcons = normalizeCustomIconEntries(stored[STORAGE_KEYS.newTabCustomIcons])
     const iconMap: Record<string, string> = {}
@@ -409,11 +426,15 @@ export async function deleteFolderTreeToRecycle(
       if (icon) iconMap[item.bookmarkId] = icon
     }
     const preparedIcons = Object.keys(iconMap).length ? await prepareCustomIconReferences(iconMap) : {}
-    const enrichedEntries = collectedEntries.map((item) => ({
-      ...item.entry,
-      ...(tags.records[item.bookmarkId] ? { tagRecord: tags.records[item.bookmarkId] } : {}),
-      ...(preparedIcons[item.bookmarkId] ? { customIcon: preparedIcons[item.bookmarkId] } : {})
-    }))
+    const enrichedEntries = collectedEntries.map((item) => {
+      const auxiliarySnapshot = auxiliarySnapshots.get(item.bookmarkId)
+      return {
+        ...item.entry,
+        ...(tags.records[item.bookmarkId] ? { tagRecord: tags.records[item.bookmarkId] } : {}),
+        ...(preparedIcons[item.bookmarkId] ? { customIcon: preparedIcons[item.bookmarkId] } : {}),
+        ...(auxiliarySnapshot ? { auxiliarySnapshot } : {})
+      }
+    })
 
     let entriesAppended = false
     try {
@@ -539,6 +560,7 @@ export async function restoreBookmarkFromRecycleEntry(
   let createdBookmark: chrome.bookmarks.BookmarkTreeNode | null = null
   let previousTags: BookmarkTagIndex | null = null
   let previousIcons: Record<string, unknown> | null = null
+  let auxiliaryRollback: RecycleAuxiliaryRollbackSnapshot | null = null
   try {
     const sourceBookmarkId = String(claimedEntry.bookmarkId || '').trim()
     const sourceUrl = String(claimedEntry.url || '').trim()
@@ -579,6 +601,19 @@ export async function restoreBookmarkFromRecycleEntry(
         previousIcons = await getLocalStorage(STORAGE_KEYS.newTabCustomIcons)
         await setBookmarkCustomIcon(restoredBookmark.id, claimedEntry.customIcon, transaction)
       }
+      if (claimedEntry.auxiliarySnapshot) {
+        await restoreRecycleAuxiliarySnapshot({
+          snapshot: claimedEntry.auxiliarySnapshot,
+          oldBookmarkId: sourceBookmarkId,
+          newBookmarkId: restoredBookmark.id,
+          newTitle: restoredBookmark.title,
+          newUrl: String(restoredBookmark.url || claimedEntry.url || ''),
+          transaction,
+          onRollbackStateReady: (snapshot) => {
+            auxiliaryRollback = snapshot
+          }
+        })
+      }
       await removeRecycleEntriesWithoutLock([normalizedRecycleId], transaction)
     })
     return createdBookmark
@@ -603,6 +638,13 @@ export async function restoreBookmarkFromRecycleEntry(
     if (previousIcons) {
       await setLocalStorage({ [STORAGE_KEYS.newTabCustomIcons]: previousIcons[STORAGE_KEYS.newTabCustomIcons] || {} })
         .catch(reason => rollbackErrors.push(formatRecycleBinError(reason)))
+    }
+    if (auxiliaryRollback) {
+      await rollbackRecycleAuxiliarySnapshot(auxiliaryRollback)
+        .catch((reason) => {
+          console.warn('[Curator] 回收站辅助数据回滚失败', reason)
+          rollbackErrors.push(formatRecycleBinError(reason))
+        })
     }
     // Nothing was left behind: let the user retry right away. When the bookmark
     // rollback failed the claim stays in place, so an immediate retry cannot

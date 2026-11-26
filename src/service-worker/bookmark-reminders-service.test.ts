@@ -216,7 +216,7 @@ test('handleBookmarkReminderNotificationAction marks reminder done on body click
     assert.deepEqual(openedTabs, ['https://body.example.test/', 'https://button.example.test/'])
 
     await handleBookmarkReminderNotificationAction('curator-bookmark-reminder:summary', null, deps)
-    assert.equal(openedTabs[2], 'chrome-extension://curator-test/src/options/options.html#bookmarks')
+    assert.equal(openedTabs[2], 'chrome-extension://curator-test/src/options/options.html#bookmarks:q=has%3Areminder')
 
     mock.store[STORAGE_KEYS.newTabModuleSettings] = { reminders: true }
     await handleBookmarkReminderNotificationAction('curator-bookmark-reminder:summary', null, deps)
@@ -322,6 +322,27 @@ test('removeBookmarkRemindersForBookmarks removes deleted bookmark reminders, sy
     )
     assert.equal(externalChangeTriggered, true)
   } finally {
+    mock.restore()
+  }
+})
+
+test('handleBookmarkReminderNotificationAction logs [Curator] warning when summary tab open fails', async () => {
+  const mock = createChromeMock({
+    [STORAGE_KEYS.newTabModuleSettings]: { reminders: false }
+  })
+  const warns: unknown[][] = []
+  const origWarn = console.warn
+  console.warn = (...args: unknown[]) => warns.push(args)
+  try {
+    const handled = await handleBookmarkReminderNotificationAction('curator-bookmark-reminder:summary', null, {
+      openTab: async () => {
+        throw new Error('tab open denied')
+      }
+    })
+    assert.equal(handled, true)
+    assert.ok(warns.some((args) => String(args[0]).includes('[Curator] 打开到期提醒汇总页失败')))
+  } finally {
+    console.warn = origWarn
     mock.restore()
   }
 })

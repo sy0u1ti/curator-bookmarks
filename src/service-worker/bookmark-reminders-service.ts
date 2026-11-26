@@ -405,12 +405,13 @@ export async function handleBookmarkReminderNotificationAction(
       const targetUrl = newTabRemindersEnabled
         ? chrome.runtime?.getURL?.('src/newtab/newtab.html')
         : chrome.runtime?.getURL
-          ? buildBookmarkManagerUrl()
+          ? buildBookmarkManagerUrl({ query: 'has:reminder' })
           : undefined
       if (targetUrl) {
         await resolved.openTab(targetUrl)
       }
-    } catch {
+    } catch (error) {
+      console.warn('[Curator] 打开到期提醒汇总页失败', error)
     }
     return true
   }
