@@ -2,7 +2,13 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
-import { createBookmarkRoutingRule } from '../shared/domain-rules.js'
+import {
+  createBookmarkRoutingRule,
+  planBookmarkRoutingRulesTagDelete,
+  planBookmarkRoutingRulesTagRename,
+  withTagGovernanceLock,
+  type BookmarkRoutingRule
+} from '../shared/domain-rules.js'
 import {
   AUTO_CLEAN_ON_CREATE_STORAGE_KEY,
   AUTO_CLEAN_URL_ON_CREATE_STORAGE_KEY,
@@ -644,4 +650,298 @@ test('Options batch panels wrap bookmark mutations in suppression and BulkLinkIm
     /kind:\s*'external-import'[\s\S]*source:\s*'options'/,
     'BulkLinkImportCard auto backup must record kind external-import and source options'
   )
+})
+
+test('applyAutoRoutingForBookmark re-verifies live rules before writing tags so in-flight routing cannot resurrect deleted or renamed tags', async () => {
+  // Scenario A: rule deleted while auto-routing is paused inside getTree.
+  let liveRules: BookmarkRoutingRule[] = [
+    createBookmarkRoutingRule({
+      id: 'rule-only-tag',
+      enabled: true,
+      name: 'OnlyTag',
+      field: 'domain',
+      operator: 'equals',
+      pattern: 'notes.example.com',
+      targetFolderPath: '',
+      addTags: ['only-tag']
+    })
+  ]
+  let resumeGetTree!: () => void
+  let enteredGetTree!: () => void
+  const getTreeEntered = new Promise<void>((resolve) => { enteredGetTree = resolve })
+  const getTreePaused = new Promise<void>((resolve) => { resumeGetTree = resolve })
+  const writtenTagsA: string[][] = []
+
+  const inFlightDelete = applyAutoRoutingForBookmark(
+    { id: 'bm-del', parentId: '1', title: 'Note', url: 'https://notes.example.com/1' },
+    {
+      loadRules: async () => liveRules,
+      getTree: async () => {
+        enteredGetTree()
+        await getTreePaused
+        return makeSampleTree()
+      },
+      moveBookmark: async () => {},
+      addTagsToBookmark: async (_bm, tags) => { writtenTagsA.push([...tags]) },
+      getInboxFolderIds: async () => [],
+      getInboxFolderTitles: async () => []
+    }
+  )
+
+  await getTreeEntered
+  await withTagGovernanceLock(async () => {
+    liveRules = planBookmarkRoutingRulesTagDelete(liveRules, 'only-tag').rules
+  })
+  assert.equal(liveRules.length, 0)
+  resumeGetTree()
+
+  const deleteOutcome = await inFlightDelete
+  assert.equal(deleteOutcome.applied, false)
+  assert.deepEqual(deleteOutcome.appliedTags, [])
+  assert.deepEqual(writtenTagsA, [])
+
+  // Scenario B: rule renamed old -> new while auto-routing is paused inside getTree.
+  let liveRenameRules: BookmarkRoutingRule[] = [
+    createBookmarkRoutingRule({
+      id: 'rule-rename',
+      enabled: true,
+      name: 'GitHub',
+      field: 'domain',
+      operator: 'equals',
+      pattern: 'github.com',
+      targetFolderPath: '开发 / GitHub',
+      addTags: ['old']
+    })
+  ]
+  let resumeGetTreeB!: () => void
+  let enteredGetTreeB!: () => void
+  const getTreeEnteredB = new Promise<void>((resolve) => { enteredGetTreeB = resolve })
+  const getTreePausedB = new Promise<void>((resolve) => { resumeGetTreeB = resolve })
+  const writtenTagsB: string[][] = []
+
+  const inFlightRename = applyAutoRoutingForBookmark(
+    { id: 'bm-ren', parentId: '1', title: 'Repo', url: 'https://github.com/curator/app' },
+    {
+      loadRules: async () => liveRenameRules,
+      getTree: async () => {
+        enteredGetTreeB()
+        await getTreePausedB
+        return makeSampleTree()
+      },
+      moveBookmark: async () => {},
+      addTagsToBookmark: async (_bm, tags) => { writtenTagsB.push([...tags]) },
+      getInboxFolderIds: async () => [],
+      getInboxFolderTitles: async () => []
+    }
+  )
+
+  await getTreeEnteredB
+  await withTagGovernanceLock(async () => {
+    liveRenameRules = planBookmarkRoutingRulesTagRename(liveRenameRules, 'old', 'new').rules
+  })
+  resumeGetTreeB()
+
+  const renameOutcome = await inFlightRename
+  assert.equal(renameOutcome.applied, true)
+  assert.deepEqual(renameOutcome.appliedTags, ['new'])
+  assert.deepEqual(writtenTagsB, [['new']])
+})
+
+test('applyAutoRoutingForBookmark keeps rule, folder move, tags, and movedToFolderId receipt consistent across rule changes and post-move failures', async () => {
+  // 1A: Rule A (only-tag) shadowed Rule B (move 开发 / GitHub + work); deleting A during getTree applies BOTH B move and B tags.
+  const ruleA = createBookmarkRoutingRule({
+    id: 'rule-a', enabled: true, name: 'OnlyTag', field: 'domain', operator: 'equals',
+    pattern: 'github.com', targetFolderPath: '', addTags: ['only-tag']
+  })
+  const ruleB = createBookmarkRoutingRule({
+    id: 'rule-b', enabled: true, name: 'DevWork', field: 'domain', operator: 'equals',
+    pattern: 'github.com', targetFolderPath: '开发 / GitHub', addTags: ['work']
+  })
+  let rules1A: BookmarkRoutingRule[] = [ruleA, ruleB]
+  let enterTree1A!: () => void
+  let releaseTree1A!: () => void
+  const entered1A = new Promise<void>((r) => { enterTree1A = r })
+  const paused1A = new Promise<void>((r) => { releaseTree1A = r })
+  const moves1A: Array<{ bookmarkId: string; parentId: string }> = []
+  const tags1A: string[][] = []
+
+  const task1A = applyAutoRoutingForBookmark(
+    { id: 'bm-1a', parentId: '1', title: 'Repo', url: 'https://github.com/curator/1a' },
+    {
+      loadRules: async () => rules1A,
+      getTree: async () => { enterTree1A(); await paused1A; return makeSampleTree() },
+      moveBookmark: async (bookmarkId, parentId) => { moves1A.push({ bookmarkId, parentId }) },
+      addTagsToBookmark: async (_bm, tags) => { tags1A.push([...tags]) },
+      getInboxFolderIds: async () => [],
+      getInboxFolderTitles: async () => []
+    }
+  )
+  await entered1A
+  await withTagGovernanceLock(async () => {
+    rules1A = planBookmarkRoutingRulesTagDelete(rules1A, 'only-tag').rules
+  })
+  releaseTree1A()
+  const res1A = await task1A
+  assert.equal(res1A.applied, true)
+  assert.equal(res1A.ruleId, 'rule-b')
+  assert.equal(res1A.movedToFolderId, '21')
+  assert.equal(res1A.targetFolderPath, '开发 / GitHub')
+  assert.deepEqual(res1A.appliedTags, ['work'])
+  assert.deepEqual(moves1A, [{ bookmarkId: 'bm-1a', parentId: '21' }])
+  assert.deepEqual(tags1A, [['work']])
+
+  // 1B: After moving to Rule A's folder, prepending Rule B (Beta + b-tag) must NOT switch tags/ruleId to B.
+  const ruleMoveA = createBookmarkRoutingRule({
+    id: 'rule-move-a', enabled: true, name: 'MoveA', field: 'domain', operator: 'equals',
+    pattern: 'github.com', targetFolderPath: '开发 / GitHub', addTags: ['old']
+  })
+  const rulePrependB = createBookmarkRoutingRule({
+    id: 'rule-prepend-b', enabled: true, name: 'PrependB', field: 'domain', operator: 'equals',
+    pattern: 'github.com', targetFolderPath: '开发', addTags: ['b-tag']
+  })
+  let rules1B: BookmarkRoutingRule[] = [ruleMoveA]
+  const tags1B: string[][] = []
+  const res1B = await applyAutoRoutingForBookmark(
+    { id: 'bm-1b', parentId: '1', title: 'Repo', url: 'https://github.com/curator/1b' },
+    {
+      loadRules: async () => rules1B,
+      getTree: async () => makeSampleTree(),
+      moveBookmark: async () => {
+        // Prepend B and rename A's tag old -> new right after physical move completes.
+        rules1B = [rulePrependB, { ...ruleMoveA, addTags: ['new'] }]
+      },
+      addTagsToBookmark: async (_bm, tags) => { tags1B.push([...tags]) },
+      getInboxFolderIds: async () => [],
+      getInboxFolderTitles: async () => []
+    }
+  )
+  assert.equal(res1B.applied, true)
+  assert.equal(res1B.ruleId, 'rule-move-a')
+  assert.equal(res1B.movedToFolderId, '21')
+  assert.equal(res1B.targetFolderPath, '开发 / GitHub')
+  assert.deepEqual(res1B.appliedTags, ['new'])
+  assert.deepEqual(tags1B, [['new']])
+
+  // 1C(i): Folder-only rule (addTags: []) does NOT call loadRules a second time and preserves movedToFolderId.
+  let loadCalls1C = 0
+  const folderOnlyRule = createBookmarkRoutingRule({
+    id: 'rule-folder-only', enabled: true, name: 'FolderOnly', field: 'domain', operator: 'equals',
+    pattern: 'github.com', targetFolderPath: '开发 / GitHub', addTags: []
+  })
+  const res1C = await applyAutoRoutingForBookmark(
+    { id: 'bm-1c', parentId: '1', title: 'Repo', url: 'https://github.com/curator/1c' },
+    {
+      loadRules: async () => {
+        loadCalls1C += 1
+        if (loadCalls1C > 1) throw new Error('Unexpected second loadRules call')
+        return [folderOnlyRule]
+      },
+      getTree: async () => makeSampleTree(),
+      moveBookmark: async () => {},
+      addTagsToBookmark: async () => { throw new Error('Should not tag') },
+      getInboxFolderIds: async () => [],
+      getInboxFolderTitles: async () => []
+    }
+  )
+  assert.equal(loadCalls1C, 1)
+  assert.equal(res1C.applied, true)
+  assert.equal(res1C.ruleId, 'rule-folder-only')
+  assert.equal(res1C.movedToFolderId, '21')
+  assert.deepEqual(res1C.appliedTags, [])
+
+  // 1C(ii): Folder+tag rule whose post-move loadRules throws STILL resolves with movedToFolderId receipt.
+  let loadCalls1C2 = 0
+  const res1C2 = await applyAutoRoutingForBookmark(
+    { id: 'bm-1c2', parentId: '1', title: 'Repo', url: 'https://github.com/curator/1c2' },
+    {
+      loadRules: async () => {
+        loadCalls1C2 += 1
+        if (loadCalls1C2 >= 3) throw new Error('Post-move rule storage failure')
+        return [ruleMoveA]
+      },
+      getTree: async () => makeSampleTree(),
+      moveBookmark: async () => {},
+      addTagsToBookmark: async () => {},
+      getInboxFolderIds: async () => [],
+      getInboxFolderTitles: async () => []
+    }
+  )
+  assert.equal(res1C2.applied, true)
+  assert.equal(res1C2.ruleId, 'rule-move-a')
+  assert.equal(res1C2.movedToFolderId, '21')
+  assert.equal(res1C2.targetFolderPath, '开发 / GitHub')
+  assert.deepEqual(res1C2.appliedTags, [])
+})
+
+test('applyAutoRoutingForBookmark rejects post-move tag writes when same rule ID changed targetFolderPath and preserves movedToFolderId on lock acquisition failure', async () => {
+  // 2A: Same rule ID restored to a different targetFolderPath (Beta / beta-only) after moving to 开发 / GitHub.
+  const ruleDev = createBookmarkRoutingRule({
+    id: 'rule-same-id', enabled: true, name: 'DevRule', field: 'domain', operator: 'equals',
+    pattern: 'github.com', targetFolderPath: '开发 / GitHub', addTags: ['dev-only']
+  })
+  const ruleRestoredBeta = createBookmarkRoutingRule({
+    id: 'rule-same-id', enabled: true, name: 'BetaRule', field: 'domain', operator: 'equals',
+    pattern: 'github.com', targetFolderPath: '开发', addTags: ['beta-only']
+  })
+  let rules2A: BookmarkRoutingRule[] = [ruleDev]
+  const tags2A: string[][] = []
+  const res2A = await applyAutoRoutingForBookmark(
+    { id: 'bm-2a', parentId: '1', title: 'Repo', url: 'https://github.com/curator/2a' },
+    {
+      loadRules: async () => rules2A,
+      getTree: async () => makeSampleTree(),
+      moveBookmark: async () => { rules2A = [ruleRestoredBeta] },
+      addTagsToBookmark: async (_bm, tags) => { tags2A.push([...tags]) },
+      getInboxFolderIds: async () => [],
+      getInboxFolderTitles: async () => []
+    }
+  )
+  assert.equal(res2A.applied, true)
+  assert.equal(res2A.ruleId, 'rule-same-id')
+  assert.equal(res2A.movedToFolderId, '21')
+  assert.equal(res2A.targetFolderPath, '开发 / GitHub')
+  assert.deepEqual(res2A.appliedTags, [])
+  assert.deepEqual(tags2A, [])
+
+  // 2B: Lock acquisition itself rejects on the post-move tag phase -> must STILL resolve movedToFolderId!
+  const prevNavDesc = Object.getOwnPropertyDescriptor(globalThis, 'navigator')
+  let lockCalls = 0
+  Object.defineProperty(globalThis, 'navigator', {
+    configurable: true,
+    value: {
+      locks: {
+        request: async (_name: string, _opts: unknown, cb: () => Promise<unknown>) => {
+          lockCalls += 1
+          if (lockCalls >= 2) {
+            throw new Error('Injected governance lock failure')
+          }
+          return cb()
+        }
+      }
+    }
+  })
+  try {
+    const res2B = await applyAutoRoutingForBookmark(
+      { id: 'bm-2b', parentId: '1', title: 'Repo', url: 'https://github.com/curator/2b' },
+      {
+        loadRules: async () => [ruleDev],
+        getTree: async () => makeSampleTree(),
+        moveBookmark: async () => {},
+        addTagsToBookmark: async () => {},
+        getInboxFolderIds: async () => [],
+        getInboxFolderTitles: async () => []
+      }
+    )
+    assert.equal(res2B.applied, true)
+    assert.equal(res2B.ruleId, 'rule-same-id')
+    assert.equal(res2B.movedToFolderId, '21')
+    assert.equal(res2B.targetFolderPath, '开发 / GitHub')
+    assert.deepEqual(res2B.appliedTags, [])
+  } finally {
+    if (prevNavDesc) {
+      Object.defineProperty(globalThis, 'navigator', prevNavDesc)
+    } else {
+      delete (globalThis as { navigator?: unknown }).navigator
+    }
+  }
 })

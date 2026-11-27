@@ -496,3 +496,64 @@ test('standalone IDB ledger heals via listAutoBackupPoints, strict reconcile sur
   assert.equal(promoted.length, 1)
   assert.equal(promoted[0]?.backupId, fallbackHandle.result.backupId)
 })
+
+test('promoteOnLiveMutation=false keeps alive writing entries staged across unrelated external mutations while still promoting dead leases and exposing baseline metadata', async () => {
+  const liveLeaseSet = new Set<string>()
+  let mutated = false
+  const baseAdapter = createAdapter()
+  const adapter: AutoBackupStoreAdapter = {
+    ...baseAdapter,
+    async createPayload(createdAt) {
+      const created = await baseAdapter.createPayload(createdAt)
+      return {
+        ...created,
+        baseline: { tagUpdatedAt: 1710000123456, tagCount: 2, tagFingerprint: '2:abcd', bookmarkUrlCount: 5 }
+      }
+    },
+    async isStageLeaseHeld(backupId) { return liveLeaseSet.has(backupId) },
+    async hasPostStageMutation() { return mutated }
+  }
+
+  // Seed 5 committed recovery points (retention limit = 5)
+  const seededIds: string[] = []
+  for (let i = 1; i <= 5; i += 1) {
+    const h = await stageAutoBackupWithStore({ kind: 'batch-move', source: 'options', reason: `seed-${i}`, now: 1000 + i }, adapter)
+    await h.commit()
+    seededIds.push(h.result.backupId)
+  }
+
+  // Stage with promoteOnLiveMutation: false, mark writing while alive, simulate concurrent mutation + listAutoBackupPoints
+  const batch = await stageAutoBackupWithStore(
+    { kind: 'batch-move', source: 'options', reason: 'no-live-promote', now: 2000, promoteOnLiveMutation: false },
+    adapter
+  )
+  assert.equal(batch.result.baselineTagUpdatedAt, 1710000123456)
+  assert.equal(batch.result.baselineTagFingerprint, '2:abcd')
+  liveLeaseSet.add(batch.result.backupId)
+  await batch.markWriteStarted()
+
+  mutated = true
+  const duringLiveMutation = await listAutoBackupPointsWithStore(adapter)
+  assert.equal(duringLiveMutation.length, 5)
+  assert.deepEqual(duringLiveMutation.map((e) => e.backupId).sort(), [...seededIds].sort())
+
+  // Zero-write completion discards cleanly without evicting any of the 5 seeded points
+  await batch.discard()
+  liveLeaseSet.delete(batch.result.backupId)
+  const afterDiscard = await listAutoBackupPointsWithStore(adapter)
+  assert.equal(afterDiscard.length, 5)
+  assert.deepEqual(afterDiscard.map((e) => e.backupId).sort(), [...seededIds].sort())
+
+  // Dead lease on a promoteOnLiveMutation=false writing entry STILL promotes for crash recovery and strips staging metadata
+  const crashed = await stageAutoBackupWithStore(
+    { kind: 'batch-move', source: 'options', reason: 'crashed-writer', now: 3000, promoteOnLiveMutation: false },
+    adapter
+  )
+  liveLeaseSet.add(crashed.result.backupId)
+  await crashed.markWriteStarted()
+  liveLeaseSet.delete(crashed.result.backupId)
+  const afterCrash = await listAutoBackupPointsWithStore(adapter)
+  assert.equal(afterCrash.length, 5)
+  assert.equal(afterCrash[0]?.backupId, crashed.result.backupId)
+  assert.equal('promoteOnLiveMutation' in (afterCrash[0] as unknown as Record<string, unknown>), false)
+})

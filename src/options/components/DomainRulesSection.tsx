@@ -9,9 +9,14 @@ import {
   type FormEvent
 } from 'react'
 import { withSuppressedAutoBookmarkMutations } from '../../shared/auto-mutation-suppression.js'
-import { createAutoBackupBeforeDangerousOperation } from '../../shared/backup.js'
+import { computeAutoBackupTagFingerprint } from '../../shared/auto-backup-index.js'
+import { stageAutoBackupBeforeDangerousOperation, type StagedAutoBackupHandle } from '../../shared/backup.js'
 import {
   addManualTagsToBookmarksDetailed,
+  BOOKMARK_TAG_TAGS_LIMIT,
+  getEffectiveBookmarkTags,
+  loadBookmarkTagIndexReadOnly,
+  normalizeBookmarkTags,
   restoreManualTagsSnapshot,
   type BookmarkTagMutationUndoEntry,
   type BookmarkTagTargetInput
@@ -25,12 +30,16 @@ import {
 import { removeEmptyBookmarkFolderIfUnused } from '../../shared/domain-organizer.js'
 import { extractErrorMessage } from '../../shared/error-utils.js'
 import {
+  areAllRoutingRulesEqual,
+  areEnabledRoutingRulesEqual,
   BOOKMARK_ROUTING_RULES_STORAGE_KEY,
   createBookmarkRoutingRule,
   loadBookmarkRoutingRules,
   mutateBookmarkRoutingRules,
   normalizeBookmarkRoutingRules,
   planBookmarkRoutingMatches,
+  readTagGovernanceEpoch,
+  withTagGovernanceLock,
   type BookmarkRoutingRule,
   type RoutingRuleField,
   type RoutingRuleMatch,
@@ -111,6 +120,7 @@ interface PreviewSnapshot {
   scannedCount: number
   inboxCount: number
   onlyInbox: boolean
+  enabledRulesSnapshot: BookmarkRoutingRule[]
 }
 
 interface MovedBookmarkUndoEntry {
@@ -639,7 +649,8 @@ export function DomainRulesSection({ active = true }: DomainRulesSectionProps = 
           matches: annotatedMatches,
           scannedCount: scopedBookmarks.length,
           inboxCount: inboxIds.size,
-          onlyInbox: scopeOnlyInbox
+          onlyInbox: scopeOnlyInbox,
+          enabledRulesSnapshot: normalizeBookmarkRoutingRules(activeRules).filter((rule) => rule.enabled)
         } satisfies PreviewSnapshot
       }
     },
@@ -662,7 +673,16 @@ export function DomainRulesSection({ active = true }: DomainRulesSectionProps = 
     setStatusTone('neutral')
 
     try {
-      const { preview } = await computeLivePreview(rules, onlyInbox)
+      const liveRules = await withTagGovernanceLock(() => loadBookmarkRoutingRules())
+      if (!mountedRef.current || currentPreviewVersion !== previewVersionRef.current) return
+      setRules(liveRules)
+      if (!liveRules.some((rule) => rule.enabled)) {
+        updatePreviewSnapshot(null)
+        setStatusMessage('当前没有已启用的规则，请先添加或启用至少一条规则。')
+        setStatusTone('warning')
+        return
+      }
+      const { preview } = await computeLivePreview(liveRules, onlyInbox)
       if (!mountedRef.current || currentPreviewVersion !== previewVersionRef.current) {
         return
       }
@@ -720,6 +740,7 @@ export function DomainRulesSection({ active = true }: DomainRulesSectionProps = 
     }
 
     const pendingMatches = previewSnapshot.matches
+    const previewEnabledRules = previewSnapshot.enabledRulesSnapshot
     mutatingRef.current = true
     stopRequestedRef.current = false
     setApplyStopping(false)
@@ -730,209 +751,407 @@ export function DomainRulesSection({ active = true }: DomainRulesSectionProps = 
     )
     setStatusTone('neutral')
 
-    try {
-      await createAutoBackupBeforeDangerousOperation({
+    const movedUndoEntries: MovedBookmarkUndoEntry[] = []
+    const tagUndoEntries: BookmarkTagMutationUndoEntry[] = []
+    const createdFolderIds: string[] = []
+    let movedCount = 0
+    let createdFolderCount = 0
+    let taggedCount = 0
+    let truncatedTagCount = 0
+    let skippedCount = 0
+    let processedCount = 0
+    let stoppedByUser = false
+    let abortedByRuleChange = false
+    const failedBookmarkIds = new Set<string>()
+    let firstFailureReason = ''
+    let stagedBackup: StagedAutoBackupHandle | null = null
+    let backupWriteMarked = false
+    let backupCommitted = false
+    let firstBackupCommitError: string | null = null
+    let backupMarkError: unknown = null
+
+    const buildSummaryDetail = () => {
+      const parts: string[] = []
+      if (movedCount > 0) parts.push(`移动 ${movedCount} 条书签`)
+      if (createdFolderCount > 0) parts.push(`新建 ${createdFolderCount} 个目录`)
+      if (taggedCount > 0) parts.push(`为 ${taggedCount} 条书签补充标签`)
+      if (truncatedTagCount > 0) parts.push(`${truncatedTagCount} 条因 12 标签上限被截断`)
+      if (skippedCount > 0) parts.push(`已跳过 ${skippedCount} 条已变更或已删除的书签`)
+      return parts.length > 0 ? parts.join('，') : '无需变更'
+    }
+    const hasActualWrites = () =>
+      movedCount > 0 ||
+      createdFolderCount > 0 ||
+      taggedCount > 0 ||
+      movedUndoEntries.length > 0 ||
+      createdFolderIds.length > 0 ||
+      tagUndoEntries.length > 0
+    const ensureBackupWriteStarted = async () => {
+      if (!stagedBackup || backupWriteMarked) return
+      try {
+        await stagedBackup.markWriteStarted()
+        backupWriteMarked = true
+      } catch (error) {
+        backupMarkError = error
+        throw error
+      }
+    }
+    const ensureBackupCommittedOnce = async () => {
+      if (!stagedBackup || backupCommitted) return
+      try {
+        await stagedBackup.commit()
+        backupCommitted = true
+        firstBackupCommitError = null
+      } catch (commitError) {
+        console.warn('[Curator] 批量归类自动恢复点提交失败', commitError)
+        if (!firstBackupCommitError) {
+          firstBackupCommitError = extractErrorMessage(commitError, '自动恢复点提交失败')
+        }
+      }
+    }
+    const settleStagedBackup = async (): Promise<string | null> => {
+      const handle = stagedBackup
+      stagedBackup = null
+      if (!handle) return firstBackupCommitError
+      if (backupCommitted) return null
+      if (hasActualWrites()) {
+        try {
+          await handle.commit()
+          backupCommitted = true
+          return null
+        } catch (commitError) {
+          console.warn('[Curator] 批量归类自动恢复点提交失败', commitError)
+          return firstBackupCommitError ?? extractErrorMessage(commitError, '自动恢复点提交失败')
+        }
+      }
+      try {
+        await handle.discard()
+      } catch (discardError) {
+        console.warn('[Curator] 回收未写入的批量归类暂存恢复点失败', discardError)
+      }
+      return null
+    }
+    const stageBatchBackup = () =>
+      stageAutoBackupBeforeDangerousOperation({
         kind: 'batch-move',
         source: 'options',
         reason: `按自动归类规则整理 ${pendingMatches.length} 条书签`,
         targetBookmarkIds: pendingMatches.map((match) => match.bookmarkId),
-        estimatedChangeCount: pendingMatches.length
+        estimatedChangeCount: pendingMatches.length,
+        promoteOnLiveMutation: false
       })
 
-      let movedCount = 0
-      let createdFolderCount = 0
-      let taggedCount = 0
-      let truncatedTagCount = 0
-      let skippedCount = 0
-      let processedCount = 0
-      let stoppedByUser = false
-      const failedBookmarkIds = new Set<string>()
-      let firstFailureReason = ''
-      const movedUndoEntries: MovedBookmarkUndoEntry[] = []
-      const tagUndoEntries: BookmarkTagMutationUndoEntry[] = []
-      const createdFolderIds: string[] = []
-      const createdFolderIdSet = new Set<string>()
-      const createTrackedFolder = async (details: { parentId: string; title: string }) => {
-        const createdNode = await createBookmark(details)
-        const createdId = String(createdNode.id ?? '').trim()
-        if (createdId && !createdFolderIdSet.has(createdId)) {
-          createdFolderIdSet.add(createdId)
-          createdFolderIds.push(createdId)
-        }
-        return createdNode
-      }
-
-      if (stopRequestedRef.current || !mountedRef.current) {
+    try {
+      // Gate 0: capture rules & governance epoch under lock so in-flight tag governance settles first.
+      const gate0 = await withTagGovernanceLock(async () => ({
+        rules: await loadBookmarkRoutingRules(),
+        epoch: await readTagGovernanceEpoch()
+      }))
+      let preBackupAllRules = gate0.rules
+      let preBackupEpoch = gate0.epoch
+      if (!areEnabledRoutingRulesEqual(preBackupAllRules, previewEnabledRules)) {
+        abortedByRuleChange = true
+      } else if (stopRequestedRef.current || !mountedRef.current) {
         stoppedByUser = true
       } else {
-        const liveTree = await getBookmarkTree()
+        // Stage backup outside the governance lock so concurrent rule edits never deadlock.
+        stagedBackup = await stageBatchBackup()
+
+        const createdFolderIdSet = new Set<string>()
+        const createTrackedFolder = async (details: { parentId: string; title: string }) => {
+          await ensureBackupWriteStarted()
+          const createdNode = await createBookmark(details)
+          const createdId = String(createdNode.id ?? '').trim()
+          if (createdId && !createdFolderIdSet.has(createdId)) {
+            createdFolderIdSet.add(createdId)
+            createdFolderIds.push(createdId)
+          }
+          await ensureBackupCommittedOnce()
+          return createdNode
+        }
+
         if (stopRequestedRef.current || !mountedRef.current) {
           stoppedByUser = true
         } else {
-          const extracted = extractBookmarkData(liveTree[0])
-          const { nodeById } = buildBookmarkTreeUndoIndex(liveTree)
-          const workingFolders = extracted.folders.map((folder) => ({ ...folder }))
-          const folderIdCache = new Map<string, string>()
+          const liveTree = await getBookmarkTree()
+          if (stopRequestedRef.current || !mountedRef.current) {
+            stoppedByUser = true
+          } else {
+            const extracted = extractBookmarkData(liveTree[0])
+            const { nodeById } = buildBookmarkTreeUndoIndex(liveTree)
+            const workingFolders = extracted.folders.map((folder) => ({ ...folder }))
+            const folderIdCache = new Map<string, string>()
 
-          if (mountedRef.current) {
-            setStatusMessage(
-              `正在批量归类 0 / ${pendingMatches.length.toLocaleString()}…`
-            )
-          }
+            if (mountedRef.current) {
+              setStatusMessage(`正在批量归类 0 / ${pendingMatches.length.toLocaleString()}…`)
+            }
 
-          await withSuppressedAutoBookmarkMutations(
-            async () => {
-              for (
-                let chunkStart = 0;
-                chunkStart < pendingMatches.length;
-                chunkStart += ROUTING_APPLY_CHUNK_SIZE
-              ) {
-                if (stopRequestedRef.current || !mountedRef.current) {
-                  stoppedByUser = true
-                  break
-                }
-
-                const chunkEnd = Math.min(
-                  pendingMatches.length,
-                  chunkStart + ROUTING_APPLY_CHUNK_SIZE
-                )
-                const chunkTagGroups = new Map<
-                  string,
-                  { tags: string[]; targets: BookmarkTagTargetInput[] }
-                >()
-
-                for (let matchIndex = chunkStart; matchIndex < chunkEnd; matchIndex += 1) {
+            await withSuppressedAutoBookmarkMutations(
+              async () => {
+                for (
+                  let chunkStart = 0;
+                  chunkStart < pendingMatches.length;
+                  chunkStart += ROUTING_APPLY_CHUNK_SIZE
+                ) {
                   if (stopRequestedRef.current || !mountedRef.current) {
                     stoppedByUser = true
                     break
                   }
-                  const match = pendingMatches[matchIndex]
-                  const liveBookmark = nodeById.get(match.bookmarkId) ?? null
 
-                  if (!liveBookmark || typeof liveBookmark.url !== 'string') {
-                    skippedCount += 1
-                    processedCount += 1
-                    continue
+                  // Gate 1: detect enabled-rule drift, governance ABA epochs, or mid-stage tag drift.
+                  let gate1Passed = false
+                  for (let restageAttempt = 0; restageAttempt < 3; restageAttempt += 1) {
+                    const gate1State = await withTagGovernanceLock(async () => {
+                      const liveAllRules = await loadBookmarkRoutingRules()
+                      const liveEpoch = await readTagGovernanceEpoch()
+                      if (!areEnabledRoutingRulesEqual(liveAllRules, previewEnabledRules)) {
+                        return { status: 'abort' as const, liveAllRules, liveEpoch }
+                      }
+                      if (chunkStart === 0) {
+                        const governanceChanged =
+                          liveEpoch !== preBackupEpoch || !areAllRoutingRulesEqual(liveAllRules, preBackupAllRules)
+                        if (governanceChanged) {
+                          return {
+                            status: (restageAttempt < 2 ? 'restage' : 'abort') as 'restage' | 'abort',
+                            liveAllRules,
+                            liveEpoch
+                          }
+                        }
+                        const baselineUpdatedAt = stagedBackup?.result.baselineTagUpdatedAt
+                        const baselineFingerprint = stagedBackup?.result.baselineTagFingerprint
+                        if (baselineUpdatedAt !== undefined || baselineFingerprint !== undefined) {
+                          const liveTagIndex = await loadBookmarkTagIndexReadOnly()
+                          const liveUpdatedAt = Number(liveTagIndex.updatedAt) || 0
+                          const tagDrifted =
+                            (baselineUpdatedAt !== undefined && baselineUpdatedAt !== liveUpdatedAt) ||
+                            (baselineFingerprint !== undefined &&
+                              baselineFingerprint !== computeAutoBackupTagFingerprint(liveTagIndex))
+                          if (tagDrifted && restageAttempt < 2) {
+                            return { status: 'restage' as const, liveAllRules, liveEpoch }
+                          }
+                        }
+                      }
+                      return { status: 'ok' as const, liveAllRules, liveEpoch }
+                    })
+                    if (gate1State.status === 'ok') {
+                      gate1Passed = true
+                      break
+                    }
+                    if (gate1State.status === 'abort') {
+                      abortedByRuleChange = true
+                      break
+                    }
+                    await settleStagedBackup()
+                    backupWriteMarked = false
+                    backupCommitted = false
+                    firstBackupCommitError = null
+                    backupMarkError = null
+                    preBackupAllRules = gate1State.liveAllRules
+                    preBackupEpoch = gate1State.liveEpoch
+                    if (stopRequestedRef.current || !mountedRef.current) {
+                      stoppedByUser = true
+                      break
+                    }
+                    stagedBackup = await stageBatchBackup()
+                  }
+                  if (!gate1Passed) {
+                    break
                   }
 
-                  let itemFailed = false
-                  let nextPath = match.currentPath
+                  const chunkEnd = Math.min(
+                    pendingMatches.length,
+                    chunkStart + ROUTING_APPLY_CHUNK_SIZE
+                  )
+                  const chunkTagGroups = new Map<
+                    string,
+                    { tags: string[]; targets: BookmarkTagTargetInput[] }
+                  >()
 
-                  if (match.needsMove && match.targetFolderPath) {
-                    const currentParentId = String(liveBookmark.parentId || '')
-                    if (match.originalParentId && currentParentId !== match.originalParentId) {
+                  for (let matchIndex = chunkStart; matchIndex < chunkEnd; matchIndex += 1) {
+                    if (stopRequestedRef.current || !mountedRef.current) {
+                      stoppedByUser = true
+                      break
+                    }
+                    const match = pendingMatches[matchIndex]
+                    const liveBookmark = nodeById.get(match.bookmarkId) ?? null
+
+                    if (!liveBookmark || typeof liveBookmark.url !== 'string') {
                       skippedCount += 1
-                    } else {
-                      try {
-                        const ensured = await ensureRoutingFolderPath(
-                          match.targetFolderPath,
-                          workingFolders,
-                          folderIdCache,
-                          createTrackedFolder
-                        )
-                        createdFolderCount += ensured.createdCount
-                        if (currentParentId !== ensured.folderId) {
-                          const currentIndex =
-                            typeof liveBookmark.index === 'number'
-                              ? liveBookmark.index
-                              : match.originalIndex
-                          await moveBookmark(match.bookmarkId, ensured.folderId)
-                          liveBookmark.parentId = ensured.folderId
-                          movedUndoEntries.push({
-                            bookmarkId: match.bookmarkId,
-                            parentId: currentParentId,
-                            index: currentIndex
-                          })
-                          movedCount += 1
-                          nextPath = match.targetFolderPath
+                      processedCount += 1
+                      continue
+                    }
+
+                    let itemFailed = false
+                    let nextPath = match.currentPath
+
+                    if (match.needsMove && match.targetFolderPath) {
+                      const currentParentId = String(liveBookmark.parentId || '')
+                      if (match.originalParentId && currentParentId !== match.originalParentId) {
+                        skippedCount += 1
+                      } else {
+                        try {
+                          const ensured = await ensureRoutingFolderPath(
+                            match.targetFolderPath,
+                            workingFolders,
+                            folderIdCache,
+                            createTrackedFolder
+                          )
+                          createdFolderCount += ensured.createdCount
+                          if (currentParentId !== ensured.folderId) {
+                            const currentIndex =
+                              typeof liveBookmark.index === 'number'
+                                ? liveBookmark.index
+                                : match.originalIndex
+                            await ensureBackupWriteStarted()
+                            await moveBookmark(match.bookmarkId, ensured.folderId)
+                            liveBookmark.parentId = ensured.folderId
+                            movedUndoEntries.push({
+                              bookmarkId: match.bookmarkId,
+                              parentId: currentParentId,
+                              index: currentIndex
+                            })
+                            movedCount += 1
+                            nextPath = match.targetFolderPath
+                            await ensureBackupCommittedOnce()
+                          }
+                        } catch (error) {
+                          if (backupMarkError !== null) {
+                            throw error
+                          }
+                          console.warn('[Curator] 批量归类移动书签失败', { bookmarkId: match.bookmarkId, targetFolderPath: match.targetFolderPath, error })
+                          if (!firstFailureReason) firstFailureReason = extractErrorMessage(error)
+                          itemFailed = true
+                          failedBookmarkIds.add(match.bookmarkId)
                         }
-                      } catch (error) {
-                        console.warn('[Curator] 批量归类移动书签失败', { bookmarkId: match.bookmarkId, targetFolderPath: match.targetFolderPath, error })
-                        if (!firstFailureReason) firstFailureReason = extractErrorMessage(error)
-                        itemFailed = true
-                        failedBookmarkIds.add(match.bookmarkId)
                       }
                     }
+
+                    if (!itemFailed && match.needsTags && match.addTags.length > 0) {
+                      const tagGroupKey = match.addTags.map((tag) => tag.toLowerCase()).join('\u0000')
+                      let group = chunkTagGroups.get(tagGroupKey)
+                      if (!group) {
+                        group = { tags: [...match.addTags], targets: [] }
+                        chunkTagGroups.set(tagGroupKey, group)
+                      }
+                      group.targets.push({
+                        id: liveBookmark.id,
+                        title: liveBookmark.title || match.title,
+                        url: liveBookmark.url,
+                        path: nextPath
+                      })
+                    }
+
+                    processedCount += 1
                   }
 
-                  if (!itemFailed && match.needsTags && match.addTags.length > 0) {
-                    const tagGroupKey = match.addTags.map((tag) => tag.toLowerCase()).join('\u0000')
-                    let group = chunkTagGroups.get(tagGroupKey)
-                    if (!group) {
-                      group = { tags: [...match.addTags], targets: [] }
-                      chunkTagGroups.set(tagGroupKey, group)
+                  // Gate 2: re-check rules and confirm real tag writes before marking backup writing.
+                  if (chunkTagGroups.size > 0) {
+                    const tagPhaseMismatch = await withTagGovernanceLock(async () => {
+                      if (!areEnabledRoutingRulesEqual(await loadBookmarkRoutingRules(), previewEnabledRules)) {
+                        return true
+                      }
+                      const liveTagIndex = await loadBookmarkTagIndexReadOnly()
+                      const actionableGroups: Array<{ tags: string[]; targets: BookmarkTagTargetInput[] }> = []
+                      for (const group of chunkTagGroups.values()) {
+                        const normalizedGroupTags = normalizeBookmarkTags(group.tags)
+                        if (!normalizedGroupTags.length) continue
+                        const actionableTargets: BookmarkTagTargetInput[] = []
+                        const seenTargetIds = new Set<string>()
+                        for (const target of group.targets) {
+                          const bookmarkId = String(target.id ?? target.bookmarkId ?? '').trim()
+                          if (!bookmarkId || seenTargetIds.has(bookmarkId)) continue
+                          seenTargetIds.add(bookmarkId)
+                          const existingRecord = liveTagIndex.records[bookmarkId]
+                          const url = target.url || existingRecord?.url || ''
+                          if (!url) continue
+                          const baseTags = existingRecord?.manualTags?.length
+                            ? normalizeBookmarkTags(existingRecord.manualTags)
+                            : getEffectiveBookmarkTags(existingRecord)
+                          const baseTagKeys = new Set(baseTags.map((tag) => tag.toLowerCase()))
+                          const missingTags = normalizedGroupTags.filter((tag) => !baseTagKeys.has(tag.toLowerCase()))
+                          if (!missingTags.length) continue
+                          if (baseTags.length >= BOOKMARK_TAG_TAGS_LIMIT) {
+                            truncatedTagCount += 1
+                            continue
+                          }
+                          actionableTargets.push(target)
+                        }
+                        if (actionableTargets.length > 0) {
+                          actionableGroups.push({ tags: normalizedGroupTags, targets: actionableTargets })
+                        }
+                      }
+                      if (actionableGroups.length === 0) {
+                        return false
+                      }
+                      await ensureBackupWriteStarted()
+                      for (const group of actionableGroups) {
+                        try {
+                          const tagResult = await addManualTagsToBookmarksDetailed(group.targets, group.tags)
+                          taggedCount += tagResult.updatedBookmarkIds.length
+                          truncatedTagCount += tagResult.truncatedBookmarkIds.length
+                          tagUndoEntries.push(...tagResult.undoEntries)
+                          if (tagResult.updatedBookmarkIds.length > 0) {
+                            await ensureBackupCommittedOnce()
+                          }
+                        } catch (error) {
+                          if (backupMarkError !== null) {
+                            throw error
+                          }
+                          console.warn('[Curator] 批量归类补充书签标签失败', { count: group.targets.length, tags: group.tags, error })
+                          if (!firstFailureReason) firstFailureReason = extractErrorMessage(error)
+                          for (const target of group.targets) {
+                            const targetId = String(target.id ?? target.bookmarkId ?? '').trim()
+                            if (targetId) failedBookmarkIds.add(targetId)
+                          }
+                        }
+                      }
+                      return false
+                    })
+                    if (tagPhaseMismatch) {
+                      abortedByRuleChange = true
+                      break
                     }
-                    group.targets.push({
-                      id: liveBookmark.id,
-                      title: liveBookmark.title || match.title,
-                      url: liveBookmark.url,
-                      path: nextPath
+                  }
+
+                  if (mountedRef.current) {
+                    const stoppingSuffix = stopRequestedRef.current ? '（正在停止…）' : ''
+                    setStatusMessage(
+                      `正在批量归类 ${processedCount.toLocaleString()} / ${pendingMatches.length.toLocaleString()}（已移动 ${movedCount.toLocaleString()}，已补标 ${taggedCount.toLocaleString()}）${stoppingSuffix}`
+                    )
+                  }
+
+                  if (stoppedByUser || stopRequestedRef.current) {
+                    stoppedByUser = true
+                    break
+                  }
+
+                  if (chunkEnd < pendingMatches.length) {
+                    await new Promise<void>((resolve) => {
+                      window.setTimeout(resolve, 0)
                     })
                   }
-
-                  processedCount += 1
                 }
-
-                for (const group of chunkTagGroups.values()) {
-                  try {
-                    const tagResult = await addManualTagsToBookmarksDetailed(
-                      group.targets,
-                      group.tags
-                    )
-                    taggedCount += tagResult.updatedBookmarkIds.length
-                    truncatedTagCount += tagResult.truncatedBookmarkIds.length
-                    tagUndoEntries.push(...tagResult.undoEntries)
-                  } catch (error) {
-                    console.warn('[Curator] 批量归类补充书签标签失败', { count: group.targets.length, tags: group.tags, error })
-                    if (!firstFailureReason) firstFailureReason = extractErrorMessage(error)
-                    for (const target of group.targets) {
-                      const targetId = String(target.id ?? target.bookmarkId ?? '').trim()
-                      if (targetId) {
-                        failedBookmarkIds.add(targetId)
-                      }
-                    }
-                  }
-                }
-
-                if (mountedRef.current) {
-                  const stoppingSuffix = stopRequestedRef.current ? '（正在停止…）' : ''
-                  setStatusMessage(
-                    `正在批量归类 ${processedCount.toLocaleString()} / ${pendingMatches.length.toLocaleString()}（已移动 ${movedCount.toLocaleString()}，已补标 ${taggedCount.toLocaleString()}）${stoppingSuffix}`
-                  )
-                }
-
-                if (stoppedByUser || stopRequestedRef.current) {
-                  stoppedByUser = true
-                  break
-                }
-
-                if (chunkEnd < pendingMatches.length) {
-                  await new Promise<void>((resolve) => {
-                    window.setTimeout(resolve, 0)
-                  })
-                }
+              },
+              {
+                reason: 'options-domain-rules-apply',
+                ttlMs: Math.max(30_000, pendingMatches.length * 250)
               }
-            },
-            {
-              reason: 'options-domain-rules-apply',
-              ttlMs: Math.max(30_000, pendingMatches.length * 250)
-            }
-          )
+            )
+          }
         }
       }
 
-      if (!mountedRef.current) {
-        return
-      }
+      const backupCommitError = await settleStagedBackup()
+      if (!mountedRef.current) return
 
       const failedCount = failedBookmarkIds.size
       previewVersionRef.current += 1
       updatePreviewSnapshot(null)
-      if (
+      const hasUndoableChanges =
         movedUndoEntries.length > 0 ||
         tagUndoEntries.length > 0 ||
         createdFolderIds.length > 0
-      ) {
+      if (hasUndoableChanges) {
         setLastAppliedUndo({
           movedEntries: movedUndoEntries,
           tagUndoEntries,
@@ -940,50 +1159,55 @@ export function DomainRulesSection({ active = true }: DomainRulesSectionProps = 
         })
       }
 
-      const parts: string[] = []
-      if (movedCount > 0) {
-        parts.push(`移动 ${movedCount} 条书签`)
-      }
-      if (createdFolderCount > 0) {
-        parts.push(`新建 ${createdFolderCount} 个目录`)
-      }
-      if (taggedCount > 0) {
-        parts.push(`为 ${taggedCount} 条书签补充标签`)
-      }
-      if (truncatedTagCount > 0) {
-        parts.push(`${truncatedTagCount} 条因 12 标签上限被截断`)
-      }
-      if (skippedCount > 0) {
-        parts.push(`已跳过 ${skippedCount} 条已变更或已删除的书签`)
-      }
-      const summaryDetail = parts.length > 0 ? parts.join('，') : '无需变更'
-
-      const hasUndoableChanges =
-        movedUndoEntries.length > 0 ||
-        tagUndoEntries.length > 0 ||
-        createdFolderIds.length > 0
-
+      const summaryDetail = buildSummaryDetail()
       const failureDetail = firstFailureReason ? `（原因：${firstFailureReason}）` : ''
       const failureSuffix = failedCount > 0 ? `，另有 ${failedCount} 条处理失败${failureDetail}` : ''
-      if (stoppedByUser) {
+      const backupCommitSuffix = backupCommitError ? `；但自动恢复点提交异常（${backupCommitError}）` : ''
+      if (abortedByRuleChange) {
         const undoSuffix = hasUndoableChanges ? '，可一键撤销已完成项' : ''
         setStatusMessage(
-          `已停止批量归类（已处理 ${processedCount.toLocaleString()} / ${pendingMatches.length.toLocaleString()}）：${summaryDetail}${failureSuffix}${undoSuffix}。`
+          hasUndoableChanges
+            ? `自动归类规则已变更，已中止剩余归类（已完成：${summaryDetail}${failureSuffix}${undoSuffix}${backupCommitSuffix}）；请重新点击“预览匹配”后再执行。`
+            : '自动归类规则已变更，本次批量归类已中止，未修改书签或标签；请重新点击“预览匹配”后再执行。'
         )
         setStatusTone('warning')
-      } else if (failedCount > 0 || skippedCount > 0 || truncatedTagCount > 0) {
-        setStatusMessage(`批量归类已完成：${summaryDetail}${failureSuffix}。`)
+      } else if (stoppedByUser) {
+        const undoSuffix = hasUndoableChanges ? '，可一键撤销已完成项' : ''
+        setStatusMessage(
+          `已停止批量归类（已处理 ${processedCount.toLocaleString()} / ${pendingMatches.length.toLocaleString()}）：${summaryDetail}${failureSuffix}${undoSuffix}${backupCommitSuffix}。`
+        )
         setStatusTone('warning')
+      } else if (failedCount > 0 || skippedCount > 0 || truncatedTagCount > 0 || backupCommitError) {
+        setStatusMessage(`批量归类已完成：${summaryDetail}${failureSuffix}${backupCommitSuffix}。`)
+        setStatusTone('warning')
+      } else if (!hasActualWrites()) {
+        setStatusMessage(`批量归类完成：${summaryDetail}。`)
+        setStatusTone('success')
       } else {
         setStatusMessage(`批量归类完成：${summaryDetail}，并已自动创建恢复点。`)
         setStatusTone('success')
       }
     } catch (error) {
       console.warn('[Curator] 批量归类执行失败', error)
-      if (!mountedRef.current) {
-        return
+      const backupCommitError = await settleStagedBackup()
+      if (!mountedRef.current) return
+      previewVersionRef.current += 1
+      updatePreviewSnapshot(null)
+      const hasUndoableChanges =
+        movedUndoEntries.length > 0 ||
+        tagUndoEntries.length > 0 ||
+        createdFolderIds.length > 0
+      if (hasUndoableChanges) {
+        setLastAppliedUndo({ movedEntries: movedUndoEntries, tagUndoEntries, createdFolderIds })
+        const summaryDetail = buildSummaryDetail()
+        const reason = extractErrorMessage(error, '无法完成后续归类')
+        const backupSuffix = backupCommitError ? `；另恢复点提交异常：${backupCommitError}` : ''
+        setStatusMessage(
+          `批量归类中断（已完成：${summaryDetail}，可一键撤销已完成项${backupSuffix}）：${reason}；请重新点击“预览匹配”后再处理剩余书签。`
+        )
+      } else {
+        setStatusMessage(extractErrorMessage(error, '批量归类执行失败，请稍后重试。'))
       }
-      setStatusMessage(extractErrorMessage(error, '批量归类执行失败，请稍后重试。'))
       setStatusTone('error')
     } finally {
       mutatingRef.current = false

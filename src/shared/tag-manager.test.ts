@@ -28,6 +28,17 @@ import {
   undoTagMutationPatch,
   validateManagedTargetTag
 } from './tag-manager.js'
+import {
+  createBookmarkRoutingRule,
+  loadBookmarkRoutingRules,
+  saveBookmarkRoutingRules,
+  syncBookmarkRoutingRulesForTagDelete,
+  syncBookmarkRoutingRulesForTagMerge,
+  syncBookmarkRoutingRulesForTagRename,
+  undoBookmarkRoutingRulesTagPatch,
+  withTagGovernanceLock
+} from './domain-rules.js'
+import { applyAutoRoutingForBookmark } from '../service-worker/auto-routing.js'
 
 function buildRecord(
   bookmarkId: string,
@@ -583,6 +594,257 @@ test('syncBookmarkTagRecordUrls updates url, normalizedUrl, duplicateKey, and mo
       }
     ])
     assert.equal(noOpSync.updatedCount, 0)
+  } finally {
+    restoreEnvironment()
+  }
+})
+
+test('tag rename, merge, delete, and undo stay synchronized with auto-routing rules and prevent old tag resurrection', async () => {
+  const restoreEnvironment = installStorageMock()
+  try {
+    const initialIndex = buildIndex([
+      buildRecord('bm-1', 'https://github.com/curator/app', {
+        manualTags: ['old'],
+        updatedAt: 100
+      }),
+      buildRecord('bm-2', 'https://notes.example.com/guide', {
+        manualTags: ['only-tag'],
+        updatedAt: 100
+      })
+    ])
+    await saveBookmarkTagIndex(initialIndex, { updatedAt: 100 })
+
+    const folderAndTagRule = createBookmarkRoutingRule({
+      id: 'rule-github-old',
+      enabled: true,
+      name: 'GitHub 开发',
+      field: 'domain',
+      operator: 'equals',
+      pattern: 'github.com',
+      targetFolderPath: '书签栏 / 开发',
+      addTags: ['old'],
+      createdAt: 100
+    })
+    const onlyTagRule = createBookmarkRoutingRule({
+      id: 'rule-only-tag',
+      enabled: true,
+      name: '仅标签规则',
+      field: 'domain',
+      operator: 'equals',
+      pattern: 'notes.example.com',
+      targetFolderPath: '',
+      addTags: ['only-tag'],
+      createdAt: 200
+    })
+    await saveBookmarkRoutingRules([folderAndTagRule, onlyTagRule])
+
+    // 1. Rename old -> staging, then merge staging -> new.
+    const renameBm = await renameTagAcrossLibrary('old', 'staging', { now: 200 })
+    const renameRules = await syncBookmarkRoutingRulesForTagRename('old', renameBm.normalizedTarget)
+    assert.equal(renameBm.affectedCount, 1)
+    assert.equal(renameRules.updatedRuleCount, 1)
+    assert.deepEqual((await loadBookmarkRoutingRules())[0].addTags, ['staging'])
+
+    const mergeBm = await mergeTagsAcrossLibrary(['staging'], 'new', { now: 300 })
+    const mergeRules = await syncBookmarkRoutingRulesForTagMerge(['staging'], mergeBm.normalizedTarget)
+    assert.equal(mergeBm.affectedCount, 1)
+    assert.equal(mergeRules.updatedRuleCount, 1)
+    assert.deepEqual((await loadBookmarkRoutingRules())[0].addTags, ['new'])
+
+    // 2. Newly created matching bookmark runs auto-routing and only receives ['new'], never 'old'.
+    const routedBookmark = {
+      id: 'bm-new-github',
+      parentId: '1',
+      title: 'Curator Repo',
+      url: 'https://github.com/curator/new-repo'
+    }
+    const routeResult = await applyAutoRoutingForBookmark(routedBookmark, {
+      getTree: async () => [
+        {
+          id: '0',
+          title: '',
+          children: [
+            {
+              id: '1',
+              parentId: '0',
+              title: '书签栏',
+              children: [{ id: '10', parentId: '1', title: '开发', children: [] }]
+            }
+          ]
+        }
+      ],
+      moveBookmark: async () => {},
+      getInboxFolderIds: async () => [],
+      getInboxFolderTitles: async () => []
+    })
+    assert.equal(routeResult.applied, true)
+    assert.deepEqual(routeResult.appliedTags, ['new'])
+    const indexAfterRoute = await loadBookmarkTagIndex()
+    assert.deepEqual(indexAfterRoute.records['bm-new-github']?.manualTags, ['new'])
+
+    // 3. Delete only-tag removes pure-tag rule, then Undo restores both bookmark tag and rule while keeping new rules.
+    const deleteBm = await deleteTagAcrossLibrary('only-tag', { now: 400 })
+    const deleteRules = await syncBookmarkRoutingRulesForTagDelete('only-tag')
+    assert.equal(deleteBm.affectedCount, 1)
+    assert.equal(deleteRules.removedRuleCount, 1)
+    assert.equal((await loadBookmarkRoutingRules()).some((rule) => rule.id === 'rule-only-tag'), false)
+
+    const extraRule = createBookmarkRoutingRule({
+      id: 'rule-extra',
+      enabled: true,
+      name: 'Extra',
+      field: 'domain',
+      operator: 'equals',
+      pattern: 'extra.example.com',
+      targetFolderPath: '书签栏 / 额外',
+      addTags: ['extra'],
+      createdAt: 500
+    })
+    await saveBookmarkRoutingRules([...(await loadBookmarkRoutingRules()), extraRule])
+
+    const undoBm = await undoTagMutationPatch(deleteBm.undoPatch, { now: 600 })
+    const undoRules = await undoBookmarkRoutingRulesTagPatch(deleteRules.undoPatch)
+    assert.equal(undoBm.restoredCount, 1)
+    assert.equal(undoRules.restoredRuleCount, 1)
+    assert.deepEqual((await loadBookmarkTagIndex()).records['bm-2']?.manualTags, ['only-tag'])
+    assert.deepEqual(
+      (await loadBookmarkRoutingRules()).map((rule) => rule.id),
+      ['rule-github-old', 'rule-only-tag', 'rule-extra']
+    )
+  } finally {
+    restoreEnvironment()
+  }
+})
+
+test('withTagGovernanceLock serializes concurrent multi-panel renames old->middle and middle->final without rule drift', async () => {
+  const restoreEnvironment = installStorageMock()
+  try {
+    await saveBookmarkTagIndex(
+      buildIndex([
+        buildRecord('bm-race', 'https://github.com/curator/race', {
+          manualTags: ['old'],
+          updatedAt: 100
+        })
+      ]),
+      { updatedAt: 100 }
+    )
+    await saveBookmarkRoutingRules([
+      createBookmarkRoutingRule({
+        id: 'rule-race',
+        enabled: true,
+        name: 'GitHub Race',
+        field: 'domain',
+        operator: 'equals',
+        pattern: 'github.com',
+        targetFolderPath: '书签栏 / 开发',
+        addTags: ['old'],
+        createdAt: 100
+      })
+    ])
+
+    // Panel A starts old -> middle and delays before its routing-rule sync finishes.
+    let releasePanelARuleSync!: () => void
+    let panelABookmarkDone!: () => void
+    const panelABookmarkCommitted = new Promise<void>((resolve) => { panelABookmarkDone = resolve })
+    const panelARuleGate = new Promise<void>((resolve) => { releasePanelARuleSync = resolve })
+
+    const panelA = withTagGovernanceLock(async () => {
+      const bm = await renameTagAcrossLibrary('old', 'middle', { now: 200 })
+      panelABookmarkDone()
+      await panelARuleGate
+      const rules = await syncBookmarkRoutingRulesForTagRename('old', bm.normalizedTarget)
+      return { bm, rules }
+    })
+
+    await panelABookmarkCommitted
+    // Panel B sees 'middle' in bookmarks and triggers middle -> final while A is still syncing rules.
+    const panelB = withTagGovernanceLock(async () => {
+      const bm = await renameTagAcrossLibrary('middle', 'final', { now: 300 })
+      const rules = await syncBookmarkRoutingRulesForTagRename('middle', bm.normalizedTarget)
+      return { bm, rules }
+    })
+
+    releasePanelARuleSync()
+    const [resA, resB] = await Promise.all([panelA, panelB])
+    assert.equal(resA.bm.affectedCount, 1)
+    assert.equal(resA.rules.updatedRuleCount, 1)
+    assert.equal(resB.bm.affectedCount, 1)
+    assert.equal(resB.rules.updatedRuleCount, 1)
+
+    // Both bookmarks and routing rules converge on ['final'], never ['middle'].
+    assert.deepEqual((await loadBookmarkTagIndex()).records['bm-race']?.manualTags, ['final'])
+    assert.deepEqual((await loadBookmarkRoutingRules())[0]?.addTags, ['final'])
+
+    const routedAfter = await applyAutoRoutingForBookmark(
+      { id: 'bm-after', parentId: '1', title: 'After Race', url: 'https://github.com/curator/after' },
+      {
+        getTree: async () => [{ id: '0', title: '', children: [{ id: '1', parentId: '0', title: '书签栏', children: [{ id: '10', parentId: '1', title: '开发', children: [] }] }] }],
+        moveBookmark: async () => {},
+        getInboxFolderIds: async () => [],
+        getInboxFolderTitles: async () => []
+      }
+    )
+    assert.deepEqual(routedAfter.appliedTags, ['final'])
+    assert.deepEqual((await loadBookmarkTagIndex()).records['bm-after']?.manualTags, ['final'])
+  } finally {
+    restoreEnvironment()
+  }
+})
+
+test('backup snapshot taken inside withTagGovernanceLock captures consistent post-lock state across concurrent renames', async () => {
+  const restoreEnvironment = installStorageMock()
+  try {
+    await saveBookmarkTagIndex(
+      buildIndex([
+        buildRecord('bm-snap', 'https://github.com/curator/snap', {
+          manualTags: ['old'],
+          updatedAt: 100
+        })
+      ]),
+      { updatedAt: 100 }
+    )
+    await saveBookmarkRoutingRules([
+      createBookmarkRoutingRule({
+        id: 'rule-snap', enabled: true, name: 'Snap', field: 'domain', operator: 'equals',
+        pattern: 'github.com', targetFolderPath: '书签栏 / 开发', addTags: ['old'], createdAt: 100
+      })
+    ])
+
+    let panelABookmarkDone!: () => void
+    let releasePanelARule!: () => void
+    const bmCommitted = new Promise<void>((r) => { panelABookmarkDone = r })
+    const ruleGate = new Promise<void>((r) => { releasePanelARule = r })
+    let panelBBackupSnapshot: { bookmarkTags: string[]; ruleTags: string[] } | null = null
+
+    const panelA = withTagGovernanceLock(async () => {
+      const bm = await renameTagAcrossLibrary('old', 'middle', { now: 200 })
+      panelABookmarkDone()
+      await ruleGate
+      await syncBookmarkRoutingRulesForTagRename('old', bm.normalizedTarget)
+    })
+
+    await bmCommitted
+    const panelB = withTagGovernanceLock(async () => {
+      // Snapshot taken right before Panel B mutates must see BOTH bookmarks and rules at ['middle'], never ['old'].
+      const idx = await loadBookmarkTagIndex()
+      const rules = await loadBookmarkRoutingRules()
+      panelBBackupSnapshot = {
+        bookmarkTags: [...(idx.records['bm-snap']?.manualTags || [])],
+        ruleTags: [...(rules[0]?.addTags || [])]
+      }
+      const bm = await renameTagAcrossLibrary('middle', 'final', { now: 300 })
+      await syncBookmarkRoutingRulesForTagRename('middle', bm.normalizedTarget)
+    })
+
+    releasePanelARule()
+    await Promise.all([panelA, panelB])
+
+    assert.deepEqual(panelBBackupSnapshot, {
+      bookmarkTags: ['middle'],
+      ruleTags: ['middle']
+    })
+    assert.deepEqual((await loadBookmarkTagIndex()).records['bm-snap']?.manualTags, ['final'])
+    assert.deepEqual((await loadBookmarkRoutingRules())[0]?.addTags, ['final'])
   } finally {
     restoreEnvironment()
   }

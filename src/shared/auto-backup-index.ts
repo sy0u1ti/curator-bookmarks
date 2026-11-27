@@ -30,6 +30,7 @@ export interface AutoBackupBeforeDangerousOperationOptions {
   retentionLimit?: number
   now?: number
   allowSkipOnFailure?: boolean
+  promoteOnLiveMutation?: boolean
   signal?: AbortSignal
 }
 
@@ -40,6 +41,8 @@ export interface AutoBackupHookResult {
   skipped: boolean
   reason?: string
   sizeBytes?: number
+  baselineTagUpdatedAt?: number
+  baselineTagFingerprint?: string
 }
 
 export interface AutoBackupIndexEntry extends AutoBackupHookResult {
@@ -49,6 +52,7 @@ export interface AutoBackupIndexEntry extends AutoBackupHookResult {
   staged?: boolean
   stagePhase?: AutoBackupStagePhase
   retentionLimit?: number
+  promoteOnLiveMutation?: boolean
   mutationBaseline?: AutoBackupMutationBaseline
   settlement?: 'discard'
   committedSeq?: number
@@ -339,6 +343,7 @@ function stripStagedMeta(entry: AutoBackupIndexEntry) {
     staged: _staged,
     stagePhase: _stagePhase,
     retentionLimit: _retentionLimit,
+    promoteOnLiveMutation: _promoteOnLiveMutation,
     mutationBaseline: _mutationBaseline,
     settlement: _settlement,
     ...rest
@@ -628,7 +633,14 @@ async function buildAndPutAutoBackupPayload(
     payload
   })
   return {
-    result: { backupId, fileName, createdAt, skipped: false, sizeBytes },
+    result: {
+      backupId,
+      fileName,
+      createdAt,
+      skipped: false,
+      sizeBytes,
+      ...(baseline ? { baselineTagUpdatedAt: baseline.tagUpdatedAt, baselineTagFingerprint: baseline.tagFingerprint } : {})
+    },
     entry: {
       backupId,
       fileName,
@@ -639,6 +651,7 @@ async function buildAndPutAutoBackupPayload(
       source: options.source,
       operationReason: options.reason,
       retentionLimit,
+      ...(options.promoteOnLiveMutation === false ? { promoteOnLiveMutation: false } : {}),
       ...(baseline ? { mutationBaseline: baseline } : {})
     }
   }
@@ -745,7 +758,7 @@ async function runReconcileAutoBackupSettlementsInternal(
         const leaseHeld = await isStageLeaseHeld(entry.backupId, adapter)
         if (entry.stagePhase === 'writing') {
           let shouldPromote = !leaseHeld
-          if (!shouldPromote && adapter.hasPostStageMutation) {
+          if (!shouldPromote && entry.promoteOnLiveMutation !== false && adapter.hasPostStageMutation) {
             shouldPromote = await adapter.hasPostStageMutation(entry)
           }
           if (shouldPromote) {

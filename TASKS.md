@@ -269,13 +269,16 @@
 
 ### Round 5 任务清单
 
-- [ ] **R5-1 同步标签治理与自动归类规则，防止已改名或已删除标签在新存书签上复活**
+- [!] **R5-1 同步标签治理与自动归类规则，防止已改名或已删除标签在新存书签上复活**
   - **类别**：功能闭环
   - **目标**：在标签管理器重命名、合并、删除标签或执行单步撤销时，同步更新自动归类规则中的附加标签，避免后台自动归类与目录建议继续写入已废弃标签。
   - **证据/问题点**：`src/options/components/TagManagerPanel.tsx:295`、`361`、`414` 调用 `renameTagAcrossLibrary`、`mergeTagsAcrossLibrary`、`deleteTagAcrossLibrary`（`src/shared/tag-manager.ts`），仅修改 `bookmarkTagIndex`，未更新 `BOOKMARK_ROUTING_RULES_STORAGE_KEY`（`src/shared/domain-rules.ts:9, 22, 135`）。后台 `src/service-worker/auto-routing.ts:124, 382` 在新建书签命中规则时继续写入旧 `addTags`，`src/popup/popup-controller.ts:623` 与 `src/newtab/newtab-controller.ts:2957` 也继续引用旧规则标签，导致刚删除或已合并的旧标签在新存书签上立即复活；`TagManagerPanel.tsx:448` 的撤销（`undoTagMutationPatch`）同样不会还原规则。此外 `src/shared/domain-rules.ts:137` 在 `targetFolderPath` 为空且 `addTags` 变空时会静默丢弃整条纯打标规则，缺乏明确计数与撤销恢复。
   - **涉及文件**：`src/shared/domain-rules.ts`、`src/options/components/TagManagerPanel.tsx`、`src/shared/domain-rules.test.ts`、`src/shared/tag-manager.test.ts`。
   - **设计规格（最小改动范围）**：在 `src/shared/domain-rules.ts`（现 438 行，不膨胀超千行的 `tag-manager.ts`）新增基于 `withLocalStorageTransaction` 的规则标签同步与按规则 ID 还原辅助函数：重命名/合并按大小写不敏感匹配将 `addTags` 中的源标签替换为目标标签并去重；删除移除目标标签，对 `targetFolderPath` 为空且移除后无剩余标签的空动作规则记录原规则快照并在移除后计入提示，不新增规则字段。`TagManagerPanel` 在重命名、合并、删除成功后汇总已更新书签数与同步规则数（含书签命中为 0 但规则命中的情形），将规则快照并入 `lastUndo`，点击撤销时同时还原书签标签补丁与受影响规则（保留期间新增的其他规则）。若书签标签已写入而规则同步失败，不回滚已提交书签标签，保留撤销入口并在原状态槽以警告态展示原因、输出 `[Curator]` 日志。
   - **验收标准（DoD）**：创建一条含目录路径与 `addTags: ['old']` 的规则及一条仅含 `addTags: ['only-tag']` 的纯标签规则；在标签管理器将 `old` 重命名和合并为 `new` 后，规则自动更新为 `['new']`，新建匹配书签仅写入 `new`；删除 `only-tag` 后提示已同步清理空动作规则，点击「撤销」完整恢复书签标签与两条原规则；模拟规则存储写失败时状态栏呈警告态且控制台有 `[Curator]` 记录；通过 `npm run typecheck`、`npm test` 及隔离 Ego 端到端验证。
+  - **未解决问题（第 5 轮审查仍 FAIL，依规则标 [!] 暂结）**：
+    1. `src/shared/auto-backup-index.ts` 仍以 `typeof document !== 'undefined'` 判断是否查询 Web Lock；无 DOM 的 MV3 Service Worker 回退查本模块 Map，会把仍在持锁的 Options 页误判为已离开（`!leaseHeld`），在零写入批量归类微窗口内绕过 `promoteOnLiveMutation: false` 提前晋升并淘汰最旧恢复点。
+    2. `src/shared/domain-rules.ts` 的常规规则写入（`mutateBookmarkRoutingRules`）未推进 `curatorTagGovernanceEpoch`；在 `stageAutoBackup` 读取规则与标签之间交替执行“新增临时规则 -> 删除临时规则 -> 改标签”时，仍可能提交包含已删临时规则与新标签的混合快照。
 
 - [ ] **R5-2 目录合并、套娃展开与移出清理时同步迁移新标签页书签来源、最近目录与忽略规则引用**
   - **类别**：功能闭环

@@ -1,11 +1,17 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
+import { getLocalStorage } from './storage.js'
 import {
   BOOKMARK_TAG_TAGS_LIMIT,
   normalizeBookmarkTags
 } from './bookmark-tags.js'
 import {
+  areAllRoutingRulesEqual,
+  areEnabledRoutingRulesEqual,
   BOOKMARK_ROUTING_RULES_STORAGE_KEY,
+  BOOKMARK_TAG_GOVERNANCE_EPOCH_STORAGE_KEY,
+  bumpTagGovernanceEpoch,
+  collectRoutingRuleTagCounts,
   createBookmarkRoutingRule,
   loadBookmarkRoutingRules,
   matchFirstBookmarkRoutingRule,
@@ -13,7 +19,15 @@ import {
   mutateBookmarkRoutingRules,
   normalizeBookmarkRoutingRules,
   planBookmarkRoutingMatches,
-  saveBookmarkRoutingRules
+  planBookmarkRoutingRulesTagDelete,
+  planBookmarkRoutingRulesTagMerge,
+  planBookmarkRoutingRulesTagRename,
+  readTagGovernanceEpoch,
+  saveBookmarkRoutingRules,
+  syncBookmarkRoutingRulesForTagDelete,
+  syncBookmarkRoutingRulesForTagMerge,
+  syncBookmarkRoutingRulesForTagRename,
+  undoBookmarkRoutingRulesTagPatch
 } from './domain-rules.js'
 
 test('createBookmarkRoutingRule validates input and normalizes fields', () => {
@@ -565,5 +579,449 @@ test('mutateBookmarkRoutingRules serializes concurrent updates against fresh sto
     } else {
       delete (globalThis as { chrome?: unknown }).chrome
     }
+  }
+})
+
+function installDomainRulesChromeStorageMock(initialStore: Record<string, unknown> = {}) {
+  const store: Record<string, unknown> = { ...initialStore }
+  let setCallCount = 0
+  let failNextSetError: Error | null = null
+  const previousChromeDescriptor = Object.getOwnPropertyDescriptor(globalThis, 'chrome')
+
+  Object.defineProperty(globalThis, 'chrome', {
+    configurable: true,
+    writable: true,
+    value: {
+      runtime: { lastError: null },
+      storage: {
+        local: {
+          get(keys: unknown, callback?: (items: Record<string, unknown>) => void) {
+            const read = () => {
+              const result: Record<string, unknown> = {}
+              if (typeof keys === 'string') {
+                if (keys in store) result[keys] = structuredClone(store[keys])
+              } else if (Array.isArray(keys)) {
+                for (const key of keys) {
+                  if (key in store) result[key] = structuredClone(store[key])
+                }
+              } else {
+                for (const [key, value] of Object.entries(store)) {
+                  result[key] = structuredClone(value)
+                }
+              }
+              return result
+            }
+            if (typeof callback === 'function') {
+              callback(read())
+              return
+            }
+            return Promise.resolve(read())
+          },
+          set(items: Record<string, unknown>, callback?: () => void) {
+            setCallCount += 1
+            const pendingError = failNextSetError
+            if (pendingError) {
+              failNextSetError = null
+              if (typeof callback === 'function') {
+                ;(globalThis as { chrome: { runtime: { lastError: { message: string } | null } } }).chrome.runtime.lastError = {
+                  message: pendingError.message
+                }
+                callback()
+                ;(globalThis as { chrome: { runtime: { lastError: null } } }).chrome.runtime.lastError = null
+                return
+              }
+              return Promise.reject(pendingError)
+            }
+            Object.assign(store, structuredClone(items))
+            if (typeof callback === 'function') {
+              callback()
+              return
+            }
+            return Promise.resolve()
+          }
+        }
+      }
+    }
+  })
+
+  return {
+    getSetCallCount: () => setCallCount,
+    failNextSet: (error: Error) => {
+      failNextSetError = error
+    },
+    restore: () => {
+      if (previousChromeDescriptor) {
+        Object.defineProperty(globalThis, 'chrome', previousChromeDescriptor)
+      } else {
+        delete (globalThis as { chrome?: unknown }).chrome
+      }
+    }
+  }
+}
+
+test('planBookmarkRoutingRulesTagRename and Merge rewrite addTags case-insensitively with deduplication', () => {
+  const ruleFolder = createBookmarkRoutingRule({
+    id: 'rule-folder',
+    enabled: true,
+    name: 'GitHub',
+    field: 'domain',
+    operator: 'equals',
+    pattern: 'github.com',
+    targetFolderPath: '书签栏 / 开发',
+    addTags: ['Old', 'keep', 'New'],
+    createdAt: 100
+  })
+  const ruleDisabled = createBookmarkRoutingRule({
+    id: 'rule-disabled',
+    enabled: false,
+    name: 'Disabled',
+    field: 'domain',
+    operator: 'equals',
+    pattern: 'gitlab.com',
+    targetFolderPath: '',
+    addTags: ['legacy', 'OLD'],
+    createdAt: 200
+  })
+  const ruleUntouched = createBookmarkRoutingRule({
+    id: 'rule-untouched',
+    enabled: true,
+    name: 'Docs',
+    field: 'domain',
+    operator: 'equals',
+    pattern: 'docs.example.com',
+    targetFolderPath: '',
+    addTags: ['new'],
+    createdAt: 300
+  })
+
+  const renamed = planBookmarkRoutingRulesTagRename(
+    [ruleFolder, ruleDisabled, ruleUntouched],
+    'old',
+    'new'
+  )
+  assert.equal(renamed.updatedRuleCount, 2)
+  assert.equal(renamed.removedRuleCount, 0)
+  assert.deepEqual(renamed.updatedRuleIds, ['rule-folder', 'rule-disabled'])
+  assert.deepEqual(renamed.rules[0].addTags, ['new', 'keep'])
+  assert.deepEqual(renamed.rules[1].addTags, ['legacy', 'new'])
+  assert.deepEqual(renamed.rules[2].addTags, ['new'])
+
+  const caseOnly = planBookmarkRoutingRulesTagRename([ruleUntouched], 'new', 'New')
+  assert.equal(caseOnly.updatedRuleCount, 1)
+  assert.deepEqual(caseOnly.rules[0].addTags, ['New'])
+
+  const merged = planBookmarkRoutingRulesTagMerge(
+    [ruleFolder, ruleDisabled, ruleUntouched],
+    ['old', 'legacy'],
+    'Unified'
+  )
+  assert.equal(merged.updatedRuleCount, 2)
+  assert.deepEqual(merged.rules[0].addTags, ['Unified', 'keep', 'New'])
+  assert.deepEqual(merged.rules[1].addTags, ['Unified'])
+  assert.deepEqual(merged.rules[2].addTags, ['new'])
+})
+
+test('syncBookmarkRoutingRulesForTagRename/Delete and undoBookmarkRoutingRulesTagPatch preserve new rules and skip externally modified rules', async () => {
+  const mock = installDomainRulesChromeStorageMock()
+  try {
+    const folderRule = createBookmarkRoutingRule({
+      id: 'rule-folder',
+      enabled: true,
+      name: 'GitHub',
+      field: 'domain',
+      operator: 'equals',
+      pattern: 'github.com',
+      targetFolderPath: '书签栏 / 开发',
+      addTags: ['old'],
+      createdAt: 100
+    })
+    const pureTagRule = createBookmarkRoutingRule({
+      id: 'rule-only-tag',
+      enabled: true,
+      name: 'OnlyTag',
+      field: 'domain',
+      operator: 'equals',
+      pattern: 'only.example.com',
+      targetFolderPath: '',
+      addTags: ['only-tag'],
+      createdAt: 200
+    })
+    const mixedPureTagRule = createBookmarkRoutingRule({
+      id: 'rule-mixed-tag',
+      enabled: true,
+      name: 'Mixed',
+      field: 'domain',
+      operator: 'equals',
+      pattern: 'mixed.example.com',
+      targetFolderPath: '',
+      addTags: ['Only-Tag', 'keep'],
+      createdAt: 300
+    })
+
+    await saveBookmarkRoutingRules([folderRule, pureTagRule, mixedPureTagRule])
+    const setsBeforeNoOp = mock.getSetCallCount()
+
+    // No-op rename or generic target must perform zero storage writes.
+    const noOpResult = await syncBookmarkRoutingRulesForTagRename('missing', 'new')
+    assert.equal(noOpResult.affectedRuleCount, 0)
+    assert.equal(mock.getSetCallCount(), setsBeforeNoOp)
+
+    const genericTargetResult = await syncBookmarkRoutingRulesForTagRename('old', '网站')
+    assert.equal(genericTargetResult.affectedRuleCount, 0)
+    assert.equal(mock.getSetCallCount(), setsBeforeNoOp)
+
+    // Rename 'old' -> 'new'
+    const renameSync = await syncBookmarkRoutingRulesForTagRename('old', 'new')
+    assert.equal(renameSync.updatedRuleCount, 1)
+    assert.equal(renameSync.removedRuleCount, 0)
+    assert.deepEqual((await loadBookmarkRoutingRules())[0].addTags, ['new'])
+
+    // Delete 'only-tag': removes empty pure-tag rule, updates mixed pure-tag rule.
+    const deleteSync = await syncBookmarkRoutingRulesForTagDelete('only-tag')
+    assert.equal(deleteSync.updatedRuleCount, 1)
+    assert.equal(deleteSync.removedRuleCount, 1)
+    assert.deepEqual(deleteSync.removedRuleIds, ['rule-only-tag'])
+    assert.deepEqual(deleteSync.updatedRuleIds, ['rule-mixed-tag'])
+    assert.deepEqual(
+      (await loadBookmarkRoutingRules()).map((rule) => ({ id: rule.id, addTags: rule.addTags })),
+      [
+        { id: 'rule-folder', addTags: ['new'] },
+        { id: 'rule-mixed-tag', addTags: ['keep'] }
+      ]
+    )
+
+    // User creates a new rule before clicking Undo.
+    const addedLater = createBookmarkRoutingRule({
+      id: 'rule-added-later',
+      enabled: true,
+      name: 'Added Later',
+      field: 'domain',
+      operator: 'equals',
+      pattern: 'later.example.com',
+      targetFolderPath: '书签栏 / 稍后',
+      addTags: ['later'],
+      createdAt: 400
+    })
+    await mutateBookmarkRoutingRules((current) => [...current, addedLater])
+
+    // Undo delete: restores both removed pure-tag rule at original index and mixed rule, preserving addedLater.
+    const undoDelete = await undoBookmarkRoutingRulesTagPatch(deleteSync.undoPatch)
+    assert.equal(undoDelete.restoredRuleCount, 2)
+    assert.equal(undoDelete.skippedRuleCount, 0)
+    assert.deepEqual(
+      (await loadBookmarkRoutingRules()).map((rule) => ({ id: rule.id, addTags: rule.addTags })),
+      [
+        { id: 'rule-folder', addTags: ['new'] },
+        { id: 'rule-only-tag', addTags: ['only-tag'] },
+        { id: 'rule-mixed-tag', addTags: ['Only-Tag', 'keep'] },
+        { id: 'rule-added-later', addTags: ['later'] }
+      ]
+    )
+
+    // Second undo of same patch skips both entries with zero writes.
+    const setsBeforeDupUndo = mock.getSetCallCount()
+    const dupUndo = await undoBookmarkRoutingRulesTagPatch(deleteSync.undoPatch)
+    assert.equal(dupUndo.restoredRuleCount, 0)
+    assert.equal(dupUndo.skippedRuleCount, 2)
+    assert.equal(mock.getSetCallCount(), setsBeforeDupUndo)
+
+    // Externally edit rule-folder before undoing renameSync: undo must skip without clobbering external edit.
+    await mutateBookmarkRoutingRules((current) =>
+      current.map((rule) =>
+        rule.id === 'rule-folder' ? { ...rule, addTags: ['new', 'manual-extra'] } : rule
+      )
+    )
+    const skippedRenameUndo = await undoBookmarkRoutingRulesTagPatch(renameSync.undoPatch)
+    assert.equal(skippedRenameUndo.restoredRuleCount, 0)
+    assert.equal(skippedRenameUndo.skippedRuleCount, 1)
+    assert.deepEqual(
+      (await loadBookmarkRoutingRules()).find((rule) => rule.id === 'rule-folder')?.addTags,
+      ['new', 'manual-extra']
+    )
+
+    // Simulated storage write failure propagates error cleanly.
+    mock.failNextSet(new Error('模拟规则存储写满'))
+    await assert.rejects(
+      () => syncBookmarkRoutingRulesForTagMerge(['only-tag'], 'merged'),
+      /模拟规则存储写满/
+    )
+
+    const purePlanDelete = planBookmarkRoutingRulesTagDelete(
+      [folderRule],
+      'old'
+    )
+    assert.equal(purePlanDelete.updatedRuleCount, 1)
+    assert.equal(purePlanDelete.removedRuleCount, 0)
+    assert.deepEqual(purePlanDelete.rules[0].addTags, [])
+  } finally {
+    mock.restore()
+  }
+})
+
+test('undoBookmarkRoutingRulesTagPatch preserves rule priority when new rules are prepended and rejects unavailable storage', async () => {
+  const mock = installDomainRulesChromeStorageMock()
+  try {
+    const ruleA = createBookmarkRoutingRule({
+      id: 'rule-a',
+      enabled: true,
+      name: 'Higher Priority A',
+      field: 'domain',
+      operator: 'equals',
+      pattern: 'same.example.com',
+      targetFolderPath: '书签栏 / A',
+      addTags: ['keep-a'],
+      createdAt: 100
+    })
+    const ruleB = createBookmarkRoutingRule({
+      id: 'rule-b',
+      enabled: true,
+      name: 'Lower Priority B',
+      field: 'domain',
+      operator: 'equals',
+      pattern: 'same.example.com',
+      targetFolderPath: '',
+      addTags: ['only-tag'],
+      createdAt: 200
+    })
+    const ruleC = createBookmarkRoutingRule({
+      id: 'rule-c',
+      enabled: true,
+      name: 'Prepended Unrelated C',
+      field: 'domain',
+      operator: 'equals',
+      pattern: 'other.example.com',
+      targetFolderPath: '书签栏 / C',
+      addTags: ['other'],
+      createdAt: 300
+    })
+
+    await saveBookmarkRoutingRules([ruleA, ruleB])
+    assert.deepEqual(
+      collectRoutingRuleTagCounts([ruleA, ruleB]).map((item) => item.tag),
+      ['keep-a', 'only-tag']
+    )
+
+    // Delete B, then prepend C at index 0 (DomainRulesSection real insertion order).
+    const deleteB = await syncBookmarkRoutingRulesForTagDelete('only-tag')
+    assert.equal(deleteB.removedRuleCount, 1)
+    await mutateBookmarkRoutingRules((current) => [ruleC, ...current])
+
+    // Undo B must restore [C, A, B] so A still outranks B for same.example.com.
+    const undoB = await undoBookmarkRoutingRulesTagPatch(deleteB.undoPatch)
+    assert.equal(undoB.restoredRuleCount, 1)
+    const afterUndoB = await loadBookmarkRoutingRules()
+    assert.deepEqual(
+      afterUndoB.map((rule) => rule.id),
+      ['rule-c', 'rule-a', 'rule-b']
+    )
+    assert.equal(
+      matchFirstBookmarkRoutingRule(afterUndoB, { url: 'https://same.example.com/page' })?.id,
+      'rule-a'
+    )
+
+    // Also test deleting head rule when another rule is prepended later.
+    await saveBookmarkRoutingRules([ruleB, ruleA])
+    const deleteHead = await syncBookmarkRoutingRulesForTagDelete('only-tag')
+    await mutateBookmarkRoutingRules((current) => [ruleC, ...current])
+    await undoBookmarkRoutingRulesTagPatch(deleteHead.undoPatch)
+    assert.deepEqual(
+      (await loadBookmarkRoutingRules()).map((rule) => rule.id),
+      ['rule-c', 'rule-b', 'rule-a']
+    )
+
+    // When chrome.storage.local.set becomes unavailable, both sync and undo must throw (never silently return 0).
+    const renamePatch = (await syncBookmarkRoutingRulesForTagRename('keep-a', 'keep-a2')).undoPatch
+    const localStorage = (globalThis as unknown as { chrome: { storage: { local: Record<string, unknown> } } }).chrome.storage.local
+    const origSet = localStorage.set
+    localStorage.set = undefined
+    try {
+      await assert.rejects(
+        () => syncBookmarkRoutingRulesForTagRename('keep-a2', 'keep-a3'),
+        /无法访问扩展本地存储/
+      )
+      await assert.rejects(
+        () => undoBookmarkRoutingRulesTagPatch(renamePatch),
+        /无法访问扩展本地存储/
+      )
+      // Read-only loadBookmarkRoutingRules still works while get is present.
+      assert.equal((await loadBookmarkRoutingRules()).length, 3)
+    } finally {
+      localStorage.set = origSet
+    }
+  } finally {
+    mock.restore()
+  }
+})
+
+test('areEnabledRoutingRulesEqual ignores disabled rules and detects enabled rule changes or reorders', () => {
+  const r1 = createBookmarkRoutingRule({
+    id: 'r1', enabled: true, name: 'R1', field: 'domain', operator: 'equals',
+    pattern: 'a.example.com', targetFolderPath: '书签栏 / A', addTags: ['t1'], createdAt: 10
+  })
+  const r2 = createBookmarkRoutingRule({
+    id: 'r2', enabled: true, name: 'R2', field: 'domain', operator: 'equals',
+    pattern: 'b.example.com', targetFolderPath: '', addTags: ['t2'], createdAt: 20
+  })
+  const disabled = createBookmarkRoutingRule({
+    id: 'r3', enabled: false, name: 'R3', field: 'domain', operator: 'equals',
+    pattern: 'c.example.com', targetFolderPath: '', addTags: ['t3'], createdAt: 30
+  })
+
+  assert.equal(areEnabledRoutingRulesEqual([r1, r2], [r1, disabled, r2]), true)
+  assert.equal(areAllRoutingRulesEqual([r1, disabled], [r1, disabled]), true)
+  assert.equal(areAllRoutingRulesEqual([r1, disabled], [r1, { ...disabled, addTags: ['t3-new'] }]), false)
+  assert.equal(areEnabledRoutingRulesEqual([r1, r2], [r2, r1]), false)
+  assert.equal(areEnabledRoutingRulesEqual([r1, r2], [r1, { ...r2, addTags: ['t2-new'] }]), false)
+  assert.equal(areEnabledRoutingRulesEqual([r1], []), false)
+})
+
+test('tag governance epoch advances monotonically across bumps, rule sync/undo, and storage write failures', async () => {
+  const mock = installDomainRulesChromeStorageMock()
+  try {
+    const readStoredEpoch = async () => (await getLocalStorage<Record<string, unknown>>(BOOKMARK_TAG_GOVERNANCE_EPOCH_STORAGE_KEY))[BOOKMARK_TAG_GOVERNANCE_EPOCH_STORAGE_KEY]
+    const startEpoch = await readTagGovernanceEpoch()
+    const bumped1 = await bumpTagGovernanceEpoch()
+    assert.equal(bumped1, startEpoch + 1)
+    assert.equal(await readStoredEpoch(), bumped1)
+
+    // Storage write failure during bumpTagGovernanceEpoch logs warning, does not throw, and still advances in-memory epoch.
+    const origWarn = console.warn
+    const warnings: unknown[][] = []
+    console.warn = (...args: unknown[]) => { warnings.push(args) }
+    try {
+      mock.failNextSet(new Error('quota-full'))
+      const bumped2 = await bumpTagGovernanceEpoch()
+      assert.equal(bumped2, bumped1 + 1)
+      assert.equal(await readTagGovernanceEpoch(), bumped2)
+      assert.equal(warnings.length, 1)
+    } finally {
+      console.warn = origWarn
+    }
+
+    // Rule sync advances epoch atomically when rules change, and keeps epoch steady when no rule is affected.
+    const rule = createBookmarkRoutingRule({
+      id: 'epoch-rule', enabled: false, name: 'Disabled', field: 'domain', operator: 'equals',
+      pattern: 'epoch.example.com', targetFolderPath: '', addTags: ['old'], createdAt: 100
+    })
+    await saveBookmarkRoutingRules([rule])
+    const beforeNoop = await readTagGovernanceEpoch()
+    const noopSync = await syncBookmarkRoutingRulesForTagRename('missing', 'other')
+    assert.equal(noopSync.affectedRuleCount, 0)
+    assert.equal(await readTagGovernanceEpoch(), beforeNoop)
+
+    const renameSync = await syncBookmarkRoutingRulesForTagRename('old', 'temp')
+    assert.equal(renameSync.affectedRuleCount, 1)
+    const afterRename = await readTagGovernanceEpoch()
+    assert.equal(afterRename, beforeNoop + 1)
+    assert.equal(await readStoredEpoch(), afterRename)
+
+    // ABA undo restores rules to exact original value while strictly advancing epoch again.
+    const undoRes = await undoBookmarkRoutingRulesTagPatch(renameSync.undoPatch)
+    assert.equal(undoRes.restoredRuleCount, 1)
+    const afterUndo = await readTagGovernanceEpoch()
+    assert.equal(afterUndo, afterRename + 1)
+    assert.equal(await readStoredEpoch(), afterUndo)
+  } finally {
+    mock.restore()
   }
 })

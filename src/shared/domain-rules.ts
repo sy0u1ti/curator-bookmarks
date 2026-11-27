@@ -7,6 +7,7 @@ import {
 import { extractDomain } from './text.js'
 
 export const BOOKMARK_ROUTING_RULES_STORAGE_KEY = 'curatorBookmarkRoutingRules'
+export const BOOKMARK_TAG_GOVERNANCE_EPOCH_STORAGE_KEY = 'curatorTagGovernanceEpoch'
 
 export type RoutingRuleField = 'domain' | 'url' | 'title'
 export type RoutingRuleOperator = 'contains' | 'equals' | 'startsWith' | 'endsWith'
@@ -33,6 +34,42 @@ export interface RoutingRuleMatch {
   addTags: string[]
   needsMove: boolean
   needsTags: boolean
+}
+
+export interface RoutingRuleTagUndoEntry {
+  ruleId: string
+  originalIndex: number
+  precedingRuleIds?: string[]
+  followingRuleIds?: string[]
+  before: BookmarkRoutingRule
+  after: BookmarkRoutingRule | null
+}
+
+export interface RoutingRuleTagCountItem {
+  tag: string
+  ruleCount: number
+}
+
+export interface RoutingRuleTagUndoPatch {
+  entries: RoutingRuleTagUndoEntry[]
+}
+
+export interface RoutingRuleTagSyncResult {
+  rules: BookmarkRoutingRule[]
+  updatedRuleCount: number
+  removedRuleCount: number
+  affectedRuleCount: number
+  updatedRuleIds: string[]
+  removedRuleIds: string[]
+  undoPatch: RoutingRuleTagUndoPatch
+}
+
+export interface RoutingRuleTagUndoResult {
+  rules: BookmarkRoutingRule[]
+  restoredRuleCount: number
+  skippedRuleCount: number
+  restoredRuleIds: string[]
+  skippedRuleIds: string[]
 }
 
 const VALID_RULE_FIELDS: ReadonlySet<RoutingRuleField> = new Set(['domain', 'url', 'title'])
@@ -64,7 +101,7 @@ function normalizeTagList(rawTags: unknown): string[] {
   return normalizeBookmarkTags(stringTags)
 }
 
-function normalizeFolderPathForComparison(pathValue: string): string {
+export function normalizeFolderPathForComparison(pathValue: string): string {
   return pathValue
     .split(/\s*(?:\/|>|›|»|\\)\s*/g)
     .map((segment) => segment.replace(/\s+/g, ' ').trim())
@@ -367,6 +404,11 @@ export function planBookmarkRoutingMatches(
   return matches
 }
 
+function hasChromeLocalStorageRead(): boolean {
+  const chromeApi = (globalThis as { chrome?: typeof chrome }).chrome
+  return typeof chromeApi?.storage?.local?.get === 'function'
+}
+
 function hasChromeLocalStorage(): boolean {
   const chromeApi = (globalThis as { chrome?: typeof chrome }).chrome
   return Boolean(
@@ -377,7 +419,7 @@ function hasChromeLocalStorage(): boolean {
 }
 
 export async function loadBookmarkRoutingRules(): Promise<BookmarkRoutingRule[]> {
-  if (!hasChromeLocalStorage()) {
+  if (!hasChromeLocalStorageRead()) {
     return []
   }
 
@@ -434,5 +476,514 @@ export async function mutateBookmarkRoutingRules(
     }
 
     return nextRules
+  })
+}
+
+function cloneRoutingRule(rule: BookmarkRoutingRule): BookmarkRoutingRule {
+  return {
+    ...rule,
+    addTags: [...rule.addTags]
+  }
+}
+
+function areStringListsEqual(left: readonly string[], right: readonly string[]): boolean {
+  if (left.length !== right.length) {
+    return false
+  }
+  for (let index = 0; index < left.length; index += 1) {
+    if (left[index] !== right[index]) {
+      return false
+    }
+  }
+  return true
+}
+
+function areRoutingRulesEqual(left: BookmarkRoutingRule, right: BookmarkRoutingRule): boolean {
+  return (
+    left.id === right.id &&
+    left.enabled === right.enabled &&
+    left.name === right.name &&
+    left.field === right.field &&
+    left.operator === right.operator &&
+    left.pattern === right.pattern &&
+    left.targetFolderPath === right.targetFolderPath &&
+    left.createdAt === right.createdAt &&
+    areStringListsEqual(left.addTags, right.addTags)
+  )
+}
+
+export function areAllRoutingRulesEqual(
+  left: readonly BookmarkRoutingRule[],
+  right: readonly BookmarkRoutingRule[]
+): boolean {
+  const normLeft = normalizeBookmarkRoutingRules(left)
+  const normRight = normalizeBookmarkRoutingRules(right)
+  if (normLeft.length !== normRight.length) return false
+  for (let index = 0; index < normLeft.length; index += 1) {
+    if (!areRoutingRulesEqual(normLeft[index], normRight[index])) return false
+  }
+  return true
+}
+
+export function areEnabledRoutingRulesEqual(
+  left: readonly BookmarkRoutingRule[],
+  right: readonly BookmarkRoutingRule[]
+): boolean {
+  const enabledLeft = normalizeBookmarkRoutingRules(left).filter((rule) => rule.enabled)
+  const enabledRight = normalizeBookmarkRoutingRules(right).filter((rule) => rule.enabled)
+  if (enabledLeft.length !== enabledRight.length) return false
+  for (let index = 0; index < enabledLeft.length; index += 1) {
+    if (!areRoutingRulesEqual(enabledLeft[index], enabledRight[index])) return false
+  }
+  return true
+}
+
+function normalizeSingleRoutingRule(raw: unknown, expectedId: string): BookmarkRoutingRule | null {
+  const normalized = normalizeBookmarkRoutingRules([raw])[0]
+  if (!normalized || normalized.id !== expectedId) {
+    return null
+  }
+  return normalized
+}
+
+function normalizeRuleTagKey(rawTag: unknown): string {
+  return typeof rawTag === 'string' ? rawTag.trim().replace(/\s+/g, ' ').toLowerCase() : ''
+}
+
+function normalizeRuleTargetTag(rawTag: unknown): string {
+  if (typeof rawTag !== 'string') {
+    return ''
+  }
+  const cleaned = rawTag.trim().replace(/\s+/g, ' ')
+  if (!cleaned) {
+    return ''
+  }
+  return normalizeBookmarkTags([cleaned])[0] ?? ''
+}
+
+function dedupeRuleTagsWithTargetCasing(
+  items: readonly string[],
+  normalizedTarget: string,
+  targetKey: string
+): string[] {
+  const seenKeys = new Set<string>()
+  const output: string[] = []
+
+  for (const item of items) {
+    const lowerKey = item.toLowerCase()
+    if (seenKeys.has(lowerKey)) {
+      continue
+    }
+    seenKeys.add(lowerKey)
+    output.push(lowerKey === targetKey ? normalizedTarget : item)
+  }
+
+  return output
+}
+
+function replaceRuleTags(
+  addTags: readonly string[],
+  sourceKeySet: ReadonlySet<string>,
+  normalizedTarget: string
+): { nextTags: string[]; changed: boolean } {
+  let matchedAny = false
+  const mapped: string[] = []
+
+  for (const tag of addTags) {
+    if (sourceKeySet.has(tag.toLowerCase())) {
+      matchedAny = true
+      mapped.push(normalizedTarget)
+    } else {
+      mapped.push(tag)
+    }
+  }
+
+  if (!matchedAny) {
+    return { nextTags: [...addTags], changed: false }
+  }
+
+  const targetKey = normalizedTarget.toLowerCase()
+  const deduped = dedupeRuleTagsWithTargetCasing(mapped, normalizedTarget, targetKey)
+  const normalizedTags = normalizeBookmarkTags(deduped)
+  return {
+    nextTags: normalizedTags,
+    changed: !areStringListsEqual(addTags, normalizedTags)
+  }
+}
+
+function createEmptyRoutingRuleTagSyncResult(rules: BookmarkRoutingRule[]): RoutingRuleTagSyncResult {
+  return {
+    rules: rules.map(cloneRoutingRule),
+    updatedRuleCount: 0, removedRuleCount: 0, affectedRuleCount: 0,
+    updatedRuleIds: [], removedRuleIds: [], undoPatch: { entries: [] }
+  }
+}
+
+function planBookmarkRoutingRulesTagReplace(
+  rules: readonly BookmarkRoutingRule[],
+  sourceTags: readonly string[],
+  targetTag: string
+): RoutingRuleTagSyncResult {
+  const normalizedRules = normalizeBookmarkRoutingRules(rules)
+  const normalizedTarget = normalizeRuleTargetTag(targetTag)
+  const sourceKeySet = new Set<string>()
+  for (const rawSource of sourceTags) {
+    const key = normalizeRuleTagKey(rawSource)
+    if (key) sourceKeySet.add(key)
+  }
+  if (!normalizedTarget || sourceKeySet.size === 0) return createEmptyRoutingRuleTagSyncResult(normalizedRules)
+
+  const nextRules: BookmarkRoutingRule[] = []
+  const updatedRuleIds: string[] = []
+  const entries: RoutingRuleTagUndoEntry[] = []
+  for (let index = 0; index < normalizedRules.length; index += 1) {
+    const rule = normalizedRules[index]
+    const replaced = replaceRuleTags(rule.addTags, sourceKeySet, normalizedTarget)
+    if (!replaced.changed) {
+      nextRules.push(cloneRoutingRule(rule))
+      continue
+    }
+    const updatedRule: BookmarkRoutingRule = { ...cloneRoutingRule(rule), addTags: replaced.nextTags }
+    nextRules.push(updatedRule)
+    updatedRuleIds.push(rule.id)
+    entries.push({ ruleId: rule.id, originalIndex: index, before: cloneRoutingRule(rule), after: cloneRoutingRule(updatedRule) })
+  }
+  return {
+    rules: nextRules, updatedRuleCount: updatedRuleIds.length, removedRuleCount: 0,
+    affectedRuleCount: updatedRuleIds.length, updatedRuleIds, removedRuleIds: [], undoPatch: { entries }
+  }
+}
+
+export function planBookmarkRoutingRulesTagRename(
+  rules: readonly BookmarkRoutingRule[], sourceTag: string, targetTag: string
+): RoutingRuleTagSyncResult {
+  return planBookmarkRoutingRulesTagReplace(rules, [sourceTag], targetTag)
+}
+
+export function planBookmarkRoutingRulesTagMerge(
+  rules: readonly BookmarkRoutingRule[], sourceTags: readonly string[], targetTag: string
+): RoutingRuleTagSyncResult {
+  return planBookmarkRoutingRulesTagReplace(rules, Array.isArray(sourceTags) ? sourceTags : [], targetTag)
+}
+
+export function planBookmarkRoutingRulesTagDelete(
+  rules: readonly BookmarkRoutingRule[],
+  tagToDelete: string
+): RoutingRuleTagSyncResult {
+  const normalizedRules = normalizeBookmarkRoutingRules(rules)
+  const deleteKey = normalizeRuleTagKey(tagToDelete)
+  if (!deleteKey) return createEmptyRoutingRuleTagSyncResult(normalizedRules)
+
+  const nextRules: BookmarkRoutingRule[] = []
+  const updatedRuleIds: string[] = []
+  const removedRuleIds: string[] = []
+  const entries: RoutingRuleTagUndoEntry[] = []
+  for (let index = 0; index < normalizedRules.length; index += 1) {
+    const rule = normalizedRules[index]
+    const filteredTags = rule.addTags.filter((tag) => tag.toLowerCase() !== deleteKey)
+    if (filteredTags.length === rule.addTags.length) {
+      nextRules.push(cloneRoutingRule(rule))
+      continue
+    }
+    // Drop pure-tag rules that have no remaining action and record neighbor anchors for undo.
+    if (!rule.targetFolderPath.trim() && filteredTags.length === 0) {
+      removedRuleIds.push(rule.id)
+      entries.push({
+        ruleId: rule.id, originalIndex: index,
+        precedingRuleIds: normalizedRules.slice(0, index).map((candidate) => candidate.id),
+        followingRuleIds: normalizedRules.slice(index + 1).map((candidate) => candidate.id),
+        before: cloneRoutingRule(rule), after: null
+      })
+      continue
+    }
+    const updatedRule: BookmarkRoutingRule = { ...cloneRoutingRule(rule), addTags: filteredTags }
+    nextRules.push(updatedRule)
+    updatedRuleIds.push(rule.id)
+    entries.push({ ruleId: rule.id, originalIndex: index, before: cloneRoutingRule(rule), after: cloneRoutingRule(updatedRule) })
+  }
+  return {
+    rules: nextRules, updatedRuleCount: updatedRuleIds.length, removedRuleCount: removedRuleIds.length,
+    affectedRuleCount: updatedRuleIds.length + removedRuleIds.length, updatedRuleIds, removedRuleIds, undoPatch: { entries }
+  }
+}
+
+const TAG_GOVERNANCE_LOCK_NAME = 'curator:tag-governance-transaction'
+const TAG_GOVERNANCE_QUEUE_SYMBOL = Symbol.for('curator:tag-governance-lock-queue')
+const TAG_GOVERNANCE_EPOCH_CHANNEL_NAME = 'curator:tag-governance-epoch'
+const TAG_GOVERNANCE_EPOCH_STATE_SYMBOL = Symbol.for('curator:tag-governance-epoch-state')
+
+interface TagGovernanceEpochState {
+  value: number
+  channel: BroadcastChannel | null | undefined
+}
+
+function parseTagGovernanceEpoch(raw: unknown): number {
+  return typeof raw === 'number' && Number.isFinite(raw) && raw > 0 ? Math.trunc(raw) : 0
+}
+
+function getTagGovernanceEpochState(): TagGovernanceEpochState {
+  const host = globalThis as unknown as Record<symbol, TagGovernanceEpochState | undefined>
+  if (!host[TAG_GOVERNANCE_EPOCH_STATE_SYMBOL]) {
+    host[TAG_GOVERNANCE_EPOCH_STATE_SYMBOL] = { value: 0, channel: undefined }
+  }
+  const state = host[TAG_GOVERNANCE_EPOCH_STATE_SYMBOL]!
+  if (state.channel === undefined) {
+    state.channel = null
+    if (typeof BroadcastChannel === 'function') {
+      try {
+        const channel = new BroadcastChannel(TAG_GOVERNANCE_EPOCH_CHANNEL_NAME)
+        channel.onmessage = (event) => {
+          const incoming = parseTagGovernanceEpoch(event?.data)
+          if (incoming > state.value) state.value = incoming
+        }
+        ;(channel as unknown as { unref?: () => void }).unref?.()
+        state.channel = channel
+      } catch {
+        state.channel = null
+      }
+    }
+  }
+  return state
+}
+
+function publishTagGovernanceEpoch(nextEpoch: number): void {
+  const state = getTagGovernanceEpochState()
+  if (nextEpoch > state.value) state.value = nextEpoch
+  try { state.channel?.postMessage(state.value) } catch { /* ignore broadcast failure */ }
+}
+
+export async function readTagGovernanceEpoch(): Promise<number> {
+  const state = getTagGovernanceEpochState()
+  let storedEpoch = 0
+  if (hasChromeLocalStorage()) {
+    try {
+      const stored = await getLocalStorage<Record<string, unknown>>(BOOKMARK_TAG_GOVERNANCE_EPOCH_STORAGE_KEY)
+      storedEpoch = parseTagGovernanceEpoch(stored?.[BOOKMARK_TAG_GOVERNANCE_EPOCH_STORAGE_KEY])
+    } catch { storedEpoch = 0 }
+  }
+  if (storedEpoch > state.value) state.value = storedEpoch
+  return state.value
+}
+
+export async function bumpTagGovernanceEpoch(): Promise<number> {
+  const nextEpoch = (await readTagGovernanceEpoch()) + 1
+  publishTagGovernanceEpoch(nextEpoch)
+  if (hasChromeLocalStorage()) {
+    try {
+      await setLocalStorage({ [BOOKMARK_TAG_GOVERNANCE_EPOCH_STORAGE_KEY]: nextEpoch })
+    } catch (error) {
+      console.warn('[Curator] 更新标签治理代次失败', error)
+    }
+  }
+  return nextEpoch
+}
+
+export function withTagGovernanceLock<T>(task: () => Promise<T>): Promise<T> {
+  const lockManager = globalThis.navigator?.locks
+  if (lockManager && typeof lockManager.request === 'function') {
+    return lockManager.request(TAG_GOVERNANCE_LOCK_NAME, { mode: 'exclusive' }, () => task())
+  }
+  const host = globalThis as unknown as Record<symbol, Promise<unknown> | undefined>
+  const previous = host[TAG_GOVERNANCE_QUEUE_SYMBOL] ?? Promise.resolve()
+  const current = previous.catch(() => {}).then(() => task())
+  host[TAG_GOVERNANCE_QUEUE_SYMBOL] = current.then(() => undefined, () => undefined)
+  return current
+}
+
+export function collectRoutingRuleTagCounts(
+  rules: readonly BookmarkRoutingRule[]
+): RoutingRuleTagCountItem[] {
+  const normalizedRules = normalizeBookmarkRoutingRules(rules)
+  const byKey = new Map<string, RoutingRuleTagCountItem>()
+  for (const rule of normalizedRules) {
+    const seenInRule = new Set<string>()
+    for (const tag of rule.addTags) {
+      const key = normalizeRuleTagKey(tag)
+      if (!key || seenInRule.has(key)) continue
+      seenInRule.add(key)
+      const existing = byKey.get(key)
+      if (existing) {
+        existing.ruleCount += 1
+      } else {
+        byKey.set(key, { tag, ruleCount: 1 })
+      }
+    }
+  }
+  return [...byKey.values()]
+}
+
+async function applyRoutingRuleTagSyncInStorage(
+  planner: (current: BookmarkRoutingRule[]) => RoutingRuleTagSyncResult
+): Promise<RoutingRuleTagSyncResult> {
+  if (!hasChromeLocalStorage()) {
+    throw new Error('无法访问扩展本地存储，自动归类规则未同步。')
+  }
+
+  return withLocalStorageTransaction(async (transaction) => {
+    const stored = await getLocalStorage<Record<string, unknown>>([
+      BOOKMARK_ROUTING_RULES_STORAGE_KEY,
+      BOOKMARK_TAG_GOVERNANCE_EPOCH_STORAGE_KEY
+    ])
+    const currentRules = normalizeBookmarkRoutingRules(stored?.[BOOKMARK_ROUTING_RULES_STORAGE_KEY])
+    const planned = planner(currentRules)
+    if (planned.affectedRuleCount > 0) {
+      const nextEpoch = Math.max(
+        getTagGovernanceEpochState().value,
+        parseTagGovernanceEpoch(stored?.[BOOKMARK_TAG_GOVERNANCE_EPOCH_STORAGE_KEY])
+      ) + 1
+      await setLocalStorage(
+        { [BOOKMARK_ROUTING_RULES_STORAGE_KEY]: planned.rules, [BOOKMARK_TAG_GOVERNANCE_EPOCH_STORAGE_KEY]: nextEpoch },
+        { transaction }
+      )
+      publishTagGovernanceEpoch(nextEpoch)
+    }
+    return planned
+  })
+}
+
+export async function syncBookmarkRoutingRulesForTagRename(
+  sourceTag: string,
+  targetTag: string
+): Promise<RoutingRuleTagSyncResult> {
+  return applyRoutingRuleTagSyncInStorage((currentRules) =>
+    planBookmarkRoutingRulesTagRename(currentRules, sourceTag, targetTag)
+  )
+}
+
+export async function syncBookmarkRoutingRulesForTagMerge(
+  sourceTags: readonly string[],
+  targetTag: string
+): Promise<RoutingRuleTagSyncResult> {
+  return applyRoutingRuleTagSyncInStorage((currentRules) =>
+    planBookmarkRoutingRulesTagMerge(currentRules, sourceTags, targetTag)
+  )
+}
+
+export async function syncBookmarkRoutingRulesForTagDelete(
+  tagToDelete: string
+): Promise<RoutingRuleTagSyncResult> {
+  return applyRoutingRuleTagSyncInStorage((currentRules) =>
+    planBookmarkRoutingRulesTagDelete(currentRules, tagToDelete)
+  )
+}
+
+export async function undoBookmarkRoutingRulesTagPatch(
+  patch: RoutingRuleTagUndoPatch | null | undefined
+): Promise<RoutingRuleTagUndoResult> {
+  const rawEntries = Array.isArray(patch?.entries) ? patch.entries : []
+  if (rawEntries.length === 0) {
+    const rules = hasChromeLocalStorage() ? await loadBookmarkRoutingRules() : []
+    return {
+      rules,
+      restoredRuleCount: 0,
+      skippedRuleCount: 0,
+      restoredRuleIds: [],
+      skippedRuleIds: []
+    }
+  }
+  if (!hasChromeLocalStorage()) {
+    throw new Error('无法访问扩展本地存储，自动归类规则未还原。')
+  }
+
+  return withLocalStorageTransaction(async (transaction) => {
+    const stored = await getLocalStorage<Record<string, unknown>>([
+      BOOKMARK_ROUTING_RULES_STORAGE_KEY,
+      BOOKMARK_TAG_GOVERNANCE_EPOCH_STORAGE_KEY
+    ])
+    const currentRules = normalizeBookmarkRoutingRules(stored?.[BOOKMARK_ROUTING_RULES_STORAGE_KEY])
+
+    const nextRules = currentRules.map(cloneRoutingRule)
+    const seenRuleIds = new Set<string>()
+    const updatedEntries: Array<RoutingRuleTagUndoEntry & { ruleId: string }> = []
+    const removedEntries: Array<RoutingRuleTagUndoEntry & { ruleId: string }> = []
+
+    for (const entry of rawEntries) {
+      const ruleId = typeof entry?.ruleId === 'string' ? entry.ruleId.trim() : ''
+      if (!ruleId || seenRuleIds.has(ruleId)) {
+        continue
+      }
+      seenRuleIds.add(ruleId)
+      const normalizedEntry = { ...entry, ruleId }
+      if (entry.after === null) {
+        removedEntries.push(normalizedEntry)
+      } else {
+        updatedEntries.push(normalizedEntry)
+      }
+    }
+
+    const restoredRuleIds: string[] = []
+    const skippedRuleIds: string[] = []
+
+    for (const entry of updatedEntries) {
+      const liveIndex = nextRules.findIndex((rule) => rule.id === entry.ruleId)
+      const beforeRule = normalizeSingleRoutingRule(entry.before, entry.ruleId)
+      const afterRule = normalizeSingleRoutingRule(entry.after, entry.ruleId)
+
+      if (
+        liveIndex === -1 ||
+        !beforeRule ||
+        !afterRule ||
+        !areRoutingRulesEqual(nextRules[liveIndex], afterRule)
+      ) {
+        skippedRuleIds.push(entry.ruleId)
+        continue
+      }
+
+      nextRules[liveIndex] = cloneRoutingRule(beforeRule)
+      restoredRuleIds.push(entry.ruleId)
+    }
+
+    removedEntries.sort((left, right) => left.originalIndex - right.originalIndex)
+    for (const entry of removedEntries) {
+      const beforeRule = normalizeSingleRoutingRule(entry.before, entry.ruleId)
+      if (!beforeRule || nextRules.some((rule) => rule.id === entry.ruleId)) {
+        skippedRuleIds.push(entry.ruleId)
+        continue
+      }
+
+      // Preserve priority relative to surviving neighbors even when new rules were prepended.
+      let maxPredIndex = -1
+      for (const predId of entry.precedingRuleIds || []) {
+        const predIndex = nextRules.findIndex((rule) => rule.id === predId)
+        if (predIndex > maxPredIndex) maxPredIndex = predIndex
+      }
+      let minSuccIndex = -1
+      for (const succId of entry.followingRuleIds || []) {
+        const succIndex = nextRules.findIndex((rule) => rule.id === succId)
+        if (succIndex !== -1 && (minSuccIndex === -1 || succIndex < minSuccIndex)) {
+          minSuccIndex = succIndex
+        }
+      }
+      let insertIndex: number
+      if (maxPredIndex !== -1) {
+        insertIndex = maxPredIndex + 1
+      } else if (minSuccIndex !== -1) {
+        insertIndex = minSuccIndex
+      } else if (entry.precedingRuleIds !== undefined || entry.followingRuleIds !== undefined) {
+        insertIndex = nextRules.length
+      } else {
+        insertIndex = Number.isFinite(entry.originalIndex)
+          ? Math.max(0, Math.min(Math.trunc(entry.originalIndex), nextRules.length))
+          : nextRules.length
+      }
+      nextRules.splice(insertIndex, 0, cloneRoutingRule(beforeRule))
+      restoredRuleIds.push(entry.ruleId)
+    }
+
+    if (restoredRuleIds.length > 0) {
+      const nextEpoch = Math.max(
+        getTagGovernanceEpochState().value,
+        parseTagGovernanceEpoch(stored?.[BOOKMARK_TAG_GOVERNANCE_EPOCH_STORAGE_KEY])
+      ) + 1
+      await setLocalStorage(
+        { [BOOKMARK_ROUTING_RULES_STORAGE_KEY]: nextRules, [BOOKMARK_TAG_GOVERNANCE_EPOCH_STORAGE_KEY]: nextEpoch },
+        { transaction }
+      )
+      publishTagGovernanceEpoch(nextEpoch)
+    }
+    return {
+      rules: nextRules, restoredRuleCount: restoredRuleIds.length,
+      skippedRuleCount: skippedRuleIds.length, restoredRuleIds, skippedRuleIds
+    }
   })
 }

@@ -1,13 +1,33 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import { createAutoBackupBeforeDangerousOperation } from '../../shared/backup.js'
-import { getEffectiveBookmarkTags } from '../../shared/bookmark-tags.js'
+import { getEffectiveBookmarkTags, loadBookmarkTagIndex } from '../../shared/bookmark-tags.js'
 import { STORAGE_KEYS } from '../../shared/constants.js'
+import {
+  BOOKMARK_ROUTING_RULES_STORAGE_KEY,
+  bumpTagGovernanceEpoch,
+  collectRoutingRuleTagCounts,
+  loadBookmarkRoutingRules,
+  planBookmarkRoutingRulesTagDelete,
+  planBookmarkRoutingRulesTagMerge,
+  planBookmarkRoutingRulesTagRename,
+  syncBookmarkRoutingRulesForTagDelete,
+  syncBookmarkRoutingRulesForTagMerge,
+  syncBookmarkRoutingRulesForTagRename,
+  undoBookmarkRoutingRulesTagPatch,
+  withTagGovernanceLock,
+  type BookmarkRoutingRule,
+  type RoutingRuleTagSyncResult,
+  type RoutingRuleTagUndoPatch
+} from '../../shared/domain-rules.js'
 import { buildBookmarkManagerHash } from '../../shared/extension-surfaces.js'
 import {
   buildTagInventory,
   buildTagSearchQuery,
   deleteTagAcrossLibrary,
   mergeTagsAcrossLibrary,
+  planTagDelete,
+  planTagMerge,
+  planTagRename,
   renameTagAcrossLibrary,
   undoTagMutationPatch,
   validateManagedTargetTag,
@@ -46,8 +66,13 @@ interface ActiveRowAction {
   mode: RowActionMode
 }
 
+interface ManagedTagInventoryItem extends TagInventoryItem {
+  ruleCount: number
+}
+
 interface TagUndoSnapshot {
   patch: TagMutationUndoPatch
+  routingRulesPatch?: RoutingRuleTagUndoPatch
   description: string
 }
 
@@ -78,19 +103,76 @@ const INLINE_EDITOR_CLASS =
 
 const RESTING_STATUS_RESERVE = ['标签更改前会自动创建恢复点，支持一键撤销上次操作。'] as const
 
-function formatSourceBreakdown(item: TagInventoryItem): string {
-  if (item.manualCount > 0 && item.aiCount > 0) {
-    return `手动 ${item.manualCount} · AI ${item.aiCount}`
+function formatSourceBreakdown(item: ManagedTagInventoryItem): string {
+  const parts: string[] = []
+  if (item.manualCount > 0) parts.push(`手动 ${item.manualCount}`)
+  if (item.aiCount > 0) parts.push(`AI ${item.aiCount}`)
+  if (item.ruleCount > 0) parts.push(`归类规则 ${item.ruleCount}`)
+  return parts.join(' · ') || 'AI 0'
+}
+
+function mergeRoutingRuleTagsIntoInventory(
+  bookmarkInventory: readonly TagInventoryItem[],
+  routingRules: readonly BookmarkRoutingRule[]
+): ManagedTagInventoryItem[] {
+  const byKey = new Map<string, ManagedTagInventoryItem>(
+    bookmarkInventory.map((item) => [item.tag.toLowerCase(), { ...item, ruleCount: 0 }])
+  )
+  for (const ruleTag of collectRoutingRuleTagCounts(routingRules)) {
+    const key = ruleTag.tag.toLowerCase()
+    const existing = byKey.get(key)
+    if (existing) existing.ruleCount = ruleTag.ruleCount
+    else byKey.set(key, { tag: ruleTag.tag, totalCount: 0, manualCount: 0, aiCount: 0, bookmarkIds: [], ruleCount: ruleTag.ruleCount })
   }
-  if (item.manualCount > 0) {
-    return `手动 ${item.manualCount}`
+  return [...byKey.values()].sort((left, right) => {
+    if (right.totalCount !== left.totalCount) return right.totalCount - left.totalCount
+    if (right.ruleCount !== left.ruleCount) return right.ruleCount - left.ruleCount
+    return left.tag.localeCompare(right.tag, 'zh-Hans-CN')
+  })
+}
+
+function formatErrorReason(error: unknown, fallback: string): string {
+  if (error instanceof Error && error.message.trim()) return error.message.trim()
+  if (typeof error === 'string' && error.trim()) return error.trim()
+  const msg = error && typeof error === 'object' ? (error as { message?: unknown }).message : null
+  return typeof msg === 'string' && msg.trim() ? msg.trim() : fallback
+}
+
+function formatRoutingRuleSyncSummary(result: RoutingRuleTagSyncResult): string {
+  if (result.updatedRuleCount > 0 && result.removedRuleCount > 0) return `同步更新 ${result.updatedRuleCount} 条自动归类规则并清理 ${result.removedRuleCount} 条空动作规则`
+  if (result.updatedRuleCount > 0) return `同步更新 ${result.updatedRuleCount} 条自动归类规则`
+  if (result.removedRuleCount > 0) return `同步清理 ${result.removedRuleCount} 条仅含该标签的空动作规则`
+  return ''
+}
+
+async function runRoutingRuleTagSync(
+  actionLabel: string,
+  runner: () => Promise<RoutingRuleTagSyncResult>
+): Promise<{ result: RoutingRuleTagSyncResult | null; error: unknown | null }> {
+  try {
+    return { result: await runner(), error: null }
+  } catch (error) {
+    console.warn(`[Curator] ${actionLabel}后同步自动归类规则失败：`, error)
+    return { result: null, error }
   }
-  return `AI ${item.aiCount}`
+}
+
+async function resolveLiveTagMutationScope(
+  planBookmarks: (idx: Awaited<ReturnType<typeof loadBookmarkTagIndex>>) => string[],
+  planRules: (rules: BookmarkRoutingRule[]) => number,
+  fallbackRuleCount: number
+): Promise<{ bookmarkIds: string[]; ruleAffectedCount: number; ruleReadFailed: boolean }> {
+  const bookmarkIds = planBookmarks(await loadBookmarkTagIndex())
+  try {
+    return { bookmarkIds, ruleAffectedCount: planRules(await loadBookmarkRoutingRules()), ruleReadFailed: false }
+  } catch {
+    return { bookmarkIds, ruleAffectedCount: fallbackRuleCount, ruleReadFailed: true }
+  }
 }
 
 export function TagManagerPanel({ active = true, onOpenTagFilter }: TagManagerPanelProps = {}) {
   const mergeListId = useId()
-  const [inventory, setInventory] = useState<TagInventoryItem[]>([])
+  const [inventory, setInventory] = useState<ManagedTagInventoryItem[]>([])
   const [taggedBookmarkCount, setTaggedBookmarkCount] = useState(0)
   const [searchQuery, setSearchQuery] = useState('')
   const [loading, setLoading] = useState(active)
@@ -109,22 +191,30 @@ export function TagManagerPanel({ active = true, onOpenTagFilter }: TagManagerPa
   const needsRefreshRef = useRef(true)
   const hasLoadedOnceRef = useRef(false)
   const storageDebounceTimerRef = useRef<number | null>(null)
+  const statusRef = useRef<{ message: string; tone: StatusTone }>({ message: '', tone: 'neutral' })
+
+  const updateStatus = useCallback((message: string, tone: StatusTone) => {
+    statusRef.current = { message, tone }
+    setStatusMessage(message)
+    setStatusTone(tone)
+  }, [])
 
   const loadInventory = useCallback(async (options?: { preserveStatus?: boolean }) => {
     const currentVersion = ++loadVersionRef.current
     setLoading(true)
     try {
-      const snapshot = await loadPowerToolboxLibrarySnapshot()
-      if (!mountedRef.current || currentVersion !== loadVersionRef.current) {
-        return
-      }
+      const [snapshot, routingRules] = await Promise.all([
+        loadPowerToolboxLibrarySnapshot(),
+        loadBookmarkRoutingRules()
+      ])
+      if (!mountedRef.current || currentVersion !== loadVersionRef.current) return
       needsRefreshRef.current = false
       hasLoadedOnceRef.current = true
       const existingBookmarkIds = new Set(
         snapshot.extracted.bookmarks.map((bookmark) => bookmark.id)
       )
-      const nextInventory = buildTagInventory(snapshot.tagIndex, existingBookmarkIds)
-      setInventory(nextInventory)
+      const bookmarkInventory = buildTagInventory(snapshot.tagIndex, existingBookmarkIds)
+      setInventory(mergeRoutingRuleTagsIntoInventory(bookmarkInventory, routingRules))
       let effectiveTaggedCount = 0
       for (const bookmark of snapshot.extracted.bookmarks) {
         if (getEffectiveBookmarkTags(snapshot.tagIndex.records[bookmark.id]).length > 0) {
@@ -133,21 +223,28 @@ export function TagManagerPanel({ active = true, onOpenTagFilter }: TagManagerPa
       }
       setTaggedBookmarkCount(effectiveTaggedCount)
       if (!options?.preserveStatus) {
-        setStatusMessage('')
-        setStatusTone('neutral')
+        updateStatus('', 'neutral')
       }
     } catch (error) {
-      if (!mountedRef.current || currentVersion !== loadVersionRef.current) {
-        return
+      if (!mountedRef.current || currentVersion !== loadVersionRef.current) return
+      const loadReason = formatErrorReason(error, '加载标签清单失败，请稍后重试。')
+      console.warn('[Curator] 刷新标签清单失败：', error)
+      if (options?.preserveStatus && statusRef.current.message) {
+        const prev = statusRef.current
+        const refreshNote = `列表刷新失败（${loadReason}）`
+        const nextMessage = prev.message.includes(refreshNote)
+          ? prev.message
+          : `${prev.message} 另：${refreshNote}。`
+        updateStatus(nextMessage, prev.tone === 'error' ? 'error' : 'warning')
+      } else {
+        updateStatus(loadReason, 'error')
       }
-      setStatusMessage(error instanceof Error ? error.message : '加载标签清单失败，请稍后重试。')
-      setStatusTone('error')
     } finally {
       if (mountedRef.current && currentVersion === loadVersionRef.current) {
         setLoading(false)
       }
     }
-  }, [])
+  }, [updateStatus])
 
   useEffect(() => {
     activeRef.current = active
@@ -159,48 +256,21 @@ export function TagManagerPanel({ active = true, onOpenTagFilter }: TagManagerPa
   useEffect(() => {
     mountedRef.current = true
 
-    const unsubscribeBookmarks = subscribeToBookmarkLibraryChanges(() => {
-      if (!mountedRef.current || mutatingRef.current) {
-        return
-      }
-      if (!activeRef.current) {
-        needsRefreshRef.current = true
-        return
-      }
+    const scheduleOrReload = () => {
+      if (!mountedRef.current || mutatingRef.current) return
+      if (!activeRef.current) { needsRefreshRef.current = true; return }
       void loadInventory({ preserveStatus: true })
-    })
-
-    const chromeApi = (globalThis as { chrome?: typeof chrome }).chrome
-    const storageOnChanged = chromeApi?.storage?.onChanged
-    const handleStorageChange = (
-      changes: Record<string, chrome.storage.StorageChange>,
-      areaName: string
-    ) => {
-      if (
-        !mountedRef.current ||
-        mutatingRef.current ||
-        areaName !== 'local' ||
-        !(STORAGE_KEYS.bookmarkTagIndex in changes)
-      ) {
-        return
-      }
-      if (!activeRef.current) {
-        needsRefreshRef.current = true
-        return
-      }
-      if (storageDebounceTimerRef.current !== null) {
-        window.clearTimeout(storageDebounceTimerRef.current)
-      }
+    }
+    const unsubscribeBookmarks = subscribeToBookmarkLibraryChanges(scheduleOrReload)
+    const storageOnChanged = (globalThis as { chrome?: typeof chrome }).chrome?.storage?.onChanged
+    const handleStorageChange = (changes: Record<string, chrome.storage.StorageChange>, areaName: string) => {
+      if (!mountedRef.current || mutatingRef.current || areaName !== 'local') return
+      if (!(STORAGE_KEYS.bookmarkTagIndex in changes) && !(BOOKMARK_ROUTING_RULES_STORAGE_KEY in changes)) return
+      if (!activeRef.current) { needsRefreshRef.current = true; return }
+      if (storageDebounceTimerRef.current !== null) window.clearTimeout(storageDebounceTimerRef.current)
       storageDebounceTimerRef.current = window.setTimeout(() => {
         storageDebounceTimerRef.current = null
-        if (!mountedRef.current || mutatingRef.current) {
-          return
-        }
-        if (!activeRef.current) {
-          needsRefreshRef.current = true
-          return
-        }
-        void loadInventory({ preserveStatus: true })
+        scheduleOrReload()
       }, TAG_STORAGE_DEBOUNCE_MS)
     }
     storageOnChanged?.addListener(handleStorageChange)
@@ -260,229 +330,282 @@ export function TagManagerPanel({ active = true, onOpenTagFilter }: TagManagerPa
     setDraftTargetTag('')
   }
 
-  const handleConfirmRename = async (item: TagInventoryItem) => {
-    if (mutatingRef.current || loading) {
-      return
+  const runTagMutation = async ({
+    pendingMessage,
+    backupReason,
+    emptyBothNotice,
+    fallbackError,
+    checkLiveScope,
+    execute
+  }: {
+    pendingMessage: string
+    backupReason: string
+    emptyBothNotice: string
+    fallbackError: string
+    checkLiveScope: () => Promise<{ bookmarkIds: string[]; ruleAffectedCount: number; ruleReadFailed: boolean }>
+    execute: () => Promise<{
+      bookmarkAffectedCount: number
+      bookmarkUndoPatch: TagMutationUndoPatch
+      ruleSync: { result: RoutingRuleTagSyncResult | null; error: unknown | null }
+      description: string
+      bookmarkSuccessText: string
+      bookmarkSuccessSuffix?: string
+      emptyBookmarkNotice: string
+    }>
+  }) => {
+    mutatingRef.current = true
+    setBusyAction('mutating')
+    updateStatus(pendingMessage, 'neutral')
+    try {
+      // Create the recovery point inside the governance lock so it captures a consistent pre-op state.
+      const outcome = await withTagGovernanceLock(async () => {
+        const scope = await checkLiveScope()
+        if (scope.bookmarkIds.length === 0 && scope.ruleAffectedCount === 0 && !scope.ruleReadFailed) {
+          return null
+        }
+        await createAutoBackupBeforeDangerousOperation({
+          kind: 'batch-tag-update',
+          source: 'options',
+          reason: backupReason,
+          targetBookmarkIds: scope.bookmarkIds,
+          estimatedChangeCount: Math.max(scope.bookmarkIds.length, scope.ruleAffectedCount, 1)
+        })
+        await bumpTagGovernanceEpoch()
+        return execute()
+      })
+      if (!mountedRef.current) return
+      cancelRowAction()
+      if (!outcome) {
+        updateStatus(emptyBothNotice, 'neutral')
+        return
+      }
+      const hasBookmarkChanges = outcome.bookmarkAffectedCount > 0
+      const hasRuleChanges = Boolean(outcome.ruleSync.result?.affectedRuleCount)
+      if (hasBookmarkChanges || hasRuleChanges) {
+        setLastUndo({
+          patch: hasBookmarkChanges ? outcome.bookmarkUndoPatch : { records: {} },
+          routingRulesPatch: hasRuleChanges ? outcome.ruleSync.result!.undoPatch : undefined,
+          description: outcome.description
+        })
+      }
+      if (outcome.ruleSync.error !== null) {
+        const reason = formatErrorReason(outcome.ruleSync.error, '规则存储写入失败')
+        updateStatus(
+          hasBookmarkChanges
+            ? `${outcome.bookmarkSuccessText}；但自动归类规则同步失败（${reason}），已保留书签更改。`
+            : `${outcome.emptyBookmarkNotice}，且自动归类规则同步失败（${reason}）。`,
+          'warning'
+        )
+      } else if (!hasBookmarkChanges && !hasRuleChanges) {
+        updateStatus(emptyBothNotice, 'neutral')
+      } else {
+        const ruleSummary = formatRoutingRuleSyncSummary(outcome.ruleSync.result!)
+        const suffix = outcome.bookmarkSuccessSuffix ?? ''
+        updateStatus(
+          hasBookmarkChanges
+            ? hasRuleChanges
+              ? `${outcome.bookmarkSuccessText}，${ruleSummary}${suffix}。`
+              : `${outcome.bookmarkSuccessText}${suffix}。`
+            : `${outcome.emptyBookmarkNotice}，已${ruleSummary}。`,
+          'success'
+        )
+      }
+    } catch (error) {
+      if (!mountedRef.current) return
+      updateStatus(formatErrorReason(error, fallbackError), 'error')
+    } finally {
+      mutatingRef.current = false
+      if (mountedRef.current) {
+        setBusyAction('idle')
+        await loadInventory({ preserveStatus: true })
+      }
     }
+  }
+
+  const handleConfirmRename = async (item: ManagedTagInventoryItem) => {
+    if (mutatingRef.current || loading) return
     const validation = validateManagedTargetTag(draftTargetTag)
     if (!validation.valid) {
-      setStatusMessage(validation.error ?? '请输入有效的新标签名（避免纯空白或泛称）。')
-      setStatusTone('warning')
+      updateStatus(validation.error ?? '请输入有效的新标签名（避免纯空白或泛称）。', 'warning')
       return
     }
     const normalizedTarget = validation.normalizedTag
     if (normalizedTarget === item.tag) {
-      setStatusMessage('新标签名与当前名称一致，无需修改。')
-      setStatusTone('neutral')
+      updateStatus('新标签名与当前名称一致，无需修改。', 'neutral')
       cancelRowAction()
       return
     }
-
-    mutatingRef.current = true
-    setBusyAction('mutating')
-    setStatusMessage(`正在创建自动备份并重命名标签「${item.tag}」…`)
-    setStatusTone('neutral')
-
-    try {
-      await createAutoBackupBeforeDangerousOperation({
-        kind: 'batch-tag-update',
-        source: 'options',
-        reason: `标签重命名：「${item.tag}」→「${normalizedTarget}」`,
-        targetBookmarkIds: item.bookmarkIds,
-        estimatedChangeCount: item.totalCount
-      })
-
-      const result = await renameTagAcrossLibrary(item.tag, normalizedTarget)
-      if (!mountedRef.current) {
-        return
+    await runTagMutation({
+      pendingMessage: `正在创建自动备份并重命名标签「${item.tag}」…`,
+      backupReason: `标签重命名：「${item.tag}」→「${normalizedTarget}」`,
+      emptyBothNotice: '未发现可更新的标签记录或自动归类规则。',
+      fallbackError: '重命名标签失败，请稍后重试。',
+      checkLiveScope: () => resolveLiveTagMutationScope(
+        (idx) => planTagRename(idx, item.tag, normalizedTarget).affectedBookmarkIds,
+        (r) => planBookmarkRoutingRulesTagRename(r, item.tag, normalizedTarget).affectedRuleCount,
+        item.ruleCount
+      ),
+      execute: async () => {
+        const result = await renameTagAcrossLibrary(item.tag, normalizedTarget)
+        const targetTag = result.normalizedTarget || normalizedTarget
+        const ruleSync = await runRoutingRuleTagSync(
+          `重命名标签「${item.tag}」→「${targetTag}」`,
+          () => syncBookmarkRoutingRulesForTagRename(item.tag, targetTag)
+        )
+        const verb = result.mergedIntoExisting ? '合并重命名' : '重命名'
+        return {
+          bookmarkAffectedCount: result.affectedCount,
+          bookmarkUndoPatch: result.undoPatch,
+          ruleSync,
+          description: `重命名「${item.tag}」→「${targetTag}」`,
+          bookmarkSuccessText: `已将「${item.tag}」${verb}为「${targetTag}」，更新 ${result.affectedCount} 条书签`,
+          emptyBookmarkNotice: '未发现可更新的书签标签'
+        }
       }
-
-      cancelRowAction()
-      if (result.affectedCount === 0) {
-        setStatusMessage('未发现可更新的标签记录。')
-        setStatusTone('neutral')
-      } else {
-        const actionSummary = result.mergedIntoExisting
-          ? `已将「${item.tag}」合并重命名为「${result.normalizedTarget}」，更新 ${result.affectedCount} 条书签。`
-          : `已将「${item.tag}」重命名为「${result.normalizedTarget}」，更新 ${result.affectedCount} 条书签。`
-        setLastUndo({
-          patch: result.undoPatch,
-          description: `重命名「${item.tag}」→「${result.normalizedTarget}」`
-        })
-        setStatusMessage(actionSummary)
-        setStatusTone('success')
-      }
-    } catch (error) {
-      if (!mountedRef.current) {
-        return
-      }
-      setStatusMessage(error instanceof Error ? error.message : '重命名标签失败，请稍后重试。')
-      setStatusTone('error')
-    } finally {
-      mutatingRef.current = false
-      if (mountedRef.current) {
-        setBusyAction('idle')
-        await loadInventory({ preserveStatus: true })
-      }
-    }
+    })
   }
 
-  const handleConfirmMerge = async (item: TagInventoryItem) => {
-    if (mutatingRef.current || loading) {
-      return
-    }
+  const handleConfirmMerge = async (item: ManagedTagInventoryItem) => {
+    if (mutatingRef.current || loading) return
     const validation = validateManagedTargetTag(draftTargetTag)
     if (!validation.valid) {
-      setStatusMessage(validation.error ?? '请输入或选择有效的目标标签。')
-      setStatusTone('warning')
+      updateStatus(validation.error ?? '请输入或选择有效的目标标签。', 'warning')
       return
     }
     const normalizedTarget = validation.normalizedTag
     if (normalizedTarget.toLowerCase() === item.tag.toLowerCase()) {
-      setStatusMessage('目标标签与当前标签相同，请选择其他标签。')
-      setStatusTone('warning')
+      updateStatus('目标标签与当前标签相同，请选择其他标签。', 'warning')
       return
     }
-
-    mutatingRef.current = true
-    setBusyAction('mutating')
-    setStatusMessage(`正在创建自动备份并合并「${item.tag}」到「${normalizedTarget}」…`)
-    setStatusTone('neutral')
-
-    try {
-      await createAutoBackupBeforeDangerousOperation({
-        kind: 'batch-tag-update',
-        source: 'options',
-        reason: `标签合并：「${item.tag}」→「${normalizedTarget}」`,
-        targetBookmarkIds: item.bookmarkIds,
-        estimatedChangeCount: item.totalCount
-      })
-
-      const result = await mergeTagsAcrossLibrary([item.tag], normalizedTarget)
-      if (!mountedRef.current) {
-        return
-      }
-
-      cancelRowAction()
-      if (result.affectedCount === 0) {
-        setStatusMessage('未发现可合并的标签记录。')
-        setStatusTone('neutral')
-      } else {
-        setLastUndo({
-          patch: result.undoPatch,
-          description: `合并「${item.tag}」→「${result.normalizedTarget}」`
-        })
-        setStatusMessage(
-          `已将「${item.tag}」合并到「${result.normalizedTarget}」，共更新 ${result.affectedCount} 条书签。`
+    await runTagMutation({
+      pendingMessage: `正在创建自动备份并合并「${item.tag}」到「${normalizedTarget}」…`,
+      backupReason: `标签合并：「${item.tag}」→「${normalizedTarget}」`,
+      emptyBothNotice: '未发现可合并的标签记录或自动归类规则。',
+      fallbackError: '合并标签失败，请稍后重试。',
+      checkLiveScope: () => resolveLiveTagMutationScope(
+        (idx) => planTagMerge(idx, [item.tag], normalizedTarget).affectedBookmarkIds,
+        (r) => planBookmarkRoutingRulesTagMerge(r, [item.tag], normalizedTarget).affectedRuleCount,
+        item.ruleCount
+      ),
+      execute: async () => {
+        const result = await mergeTagsAcrossLibrary([item.tag], normalizedTarget)
+        const targetTag = result.normalizedTarget || normalizedTarget
+        const ruleSync = await runRoutingRuleTagSync(
+          `合并标签「${item.tag}」→「${targetTag}」`,
+          () => syncBookmarkRoutingRulesForTagMerge([item.tag], targetTag)
         )
-        setStatusTone('success')
+        return {
+          bookmarkAffectedCount: result.affectedCount,
+          bookmarkUndoPatch: result.undoPatch,
+          ruleSync,
+          description: `合并「${item.tag}」→「${targetTag}」`,
+          bookmarkSuccessText: `已将「${item.tag}」合并到「${targetTag}」，共更新 ${result.affectedCount} 条书签`,
+          emptyBookmarkNotice: '未发现可合并的书签标签'
+        }
       }
-    } catch (error) {
-      if (!mountedRef.current) {
-        return
-      }
-      setStatusMessage(error instanceof Error ? error.message : '合并标签失败，请稍后重试。')
-      setStatusTone('error')
-    } finally {
-      mutatingRef.current = false
-      if (mountedRef.current) {
-        setBusyAction('idle')
-        await loadInventory({ preserveStatus: true })
-      }
-    }
+    })
   }
 
-  const handleConfirmDelete = async (item: TagInventoryItem) => {
-    if (mutatingRef.current || loading) {
-      return
-    }
-
-    mutatingRef.current = true
-    setBusyAction('mutating')
-    setStatusMessage(`正在创建自动备份并删除标签「${item.tag}」…`)
-    setStatusTone('neutral')
-
-    try {
-      await createAutoBackupBeforeDangerousOperation({
-        kind: 'batch-tag-update',
-        source: 'options',
-        reason: `删除标签：「${item.tag}」（影响 ${item.totalCount} 条书签）`,
-        targetBookmarkIds: item.bookmarkIds,
-        estimatedChangeCount: item.totalCount
-      })
-
-      const result = await deleteTagAcrossLibrary(item.tag)
-      if (!mountedRef.current) {
-        return
-      }
-
-      cancelRowAction()
-      if (result.affectedCount === 0) {
-        setStatusMessage('未发现需要移除的标签记录。')
-        setStatusTone('neutral')
-      } else {
-        setLastUndo({
-          patch: result.undoPatch,
-          description: `删除「${item.tag}」`
-        })
-        setStatusMessage(
-          `已从 ${result.affectedCount} 条书签中移除标签「${item.tag}」，书签笔记与其他标签保持不变。`
+  const handleConfirmDelete = async (item: ManagedTagInventoryItem) => {
+    if (mutatingRef.current || loading) return
+    await runTagMutation({
+      pendingMessage: `正在创建自动备份并删除标签「${item.tag}」…`,
+      backupReason: item.totalCount > 0
+        ? `删除标签：「${item.tag}」（影响 ${item.totalCount} 条书签）`
+        : `删除规则标签：「${item.tag}」（影响 ${item.ruleCount} 条自动归类规则）`,
+      emptyBothNotice: '未发现需要移除的标签记录或自动归类规则。',
+      fallbackError: '删除标签失败，请稍后重试。',
+      checkLiveScope: () => resolveLiveTagMutationScope(
+        (idx) => planTagDelete(idx, item.tag).affectedBookmarkIds,
+        (r) => planBookmarkRoutingRulesTagDelete(r, item.tag).affectedRuleCount,
+        item.ruleCount
+      ),
+      execute: async () => {
+        const result = await deleteTagAcrossLibrary(item.tag)
+        const ruleSync = await runRoutingRuleTagSync(
+          `删除标签「${item.tag}」`,
+          () => syncBookmarkRoutingRulesForTagDelete(item.tag)
         )
-        setStatusTone('success')
+        return {
+          bookmarkAffectedCount: result.affectedCount,
+          bookmarkUndoPatch: result.undoPatch,
+          ruleSync,
+          description: `删除「${item.tag}」`,
+          bookmarkSuccessText: `已从 ${result.affectedCount} 条书签中移除标签「${item.tag}」`,
+          bookmarkSuccessSuffix: '，书签笔记与其他标签保持不变',
+          emptyBookmarkNotice: '未发现需要移除的书签标签'
+        }
       }
-    } catch (error) {
-      if (!mountedRef.current) {
-        return
-      }
-      setStatusMessage(error instanceof Error ? error.message : '删除标签失败，请稍后重试。')
-      setStatusTone('error')
-    } finally {
-      mutatingRef.current = false
-      if (mountedRef.current) {
-        setBusyAction('idle')
-        await loadInventory({ preserveStatus: true })
-      }
-    }
+    })
   }
 
   const handleUndoLastMutation = async () => {
-    if (mutatingRef.current || loading || !lastUndo) {
-      return
-    }
-
+    if (mutatingRef.current || loading || !lastUndo) return
     mutatingRef.current = true
     setBusyAction('undoing')
     const pendingUndo = lastUndo
-    setStatusMessage(`正在撤销上次操作（${pendingUndo.description}）…`)
-    setStatusTone('neutral')
-
+    const hasBookmarkPatch = Object.keys(pendingUndo.patch?.records || {}).length > 0
+    const hasRulePatch = Boolean(pendingUndo.routingRulesPatch?.entries.length)
+    updateStatus(`正在撤销上次操作（${pendingUndo.description}）…`, 'neutral')
     try {
-      const undoResult = await undoTagMutationPatch(pendingUndo.patch)
-      if (!mountedRef.current) {
+      const { bookmarkUndo, ruleUndo, ruleUndoError } = await withTagGovernanceLock(async () => {
+        if (hasBookmarkPatch || hasRulePatch) await bumpTagGovernanceEpoch()
+        const bmResult = hasBookmarkPatch ? await undoTagMutationPatch(pendingUndo.patch) : null
+        if (!hasRulePatch) return { bookmarkUndo: bmResult, ruleUndo: null, ruleUndoError: null }
+        try {
+          const rlResult = await undoBookmarkRoutingRulesTagPatch(pendingUndo.routingRulesPatch)
+          return { bookmarkUndo: bmResult, ruleUndo: rlResult, ruleUndoError: null }
+        } catch (err) {
+          console.warn(`[Curator] 撤销操作（${pendingUndo.description}）时还原自动归类规则失败：`, err)
+          return { bookmarkUndo: bmResult, ruleUndo: null, ruleUndoError: err }
+        }
+      })
+      if (!mountedRef.current) return
+      cancelRowAction()
+      if (ruleUndoError !== null) {
+        const reason = formatErrorReason(ruleUndoError, '规则存储写入失败')
+        setLastUndo({
+          patch: { records: {} },
+          routingRulesPatch: pendingUndo.routingRulesPatch,
+          description: pendingUndo.description
+        })
+        if (bookmarkUndo) {
+          const bmSummary = bookmarkUndo.skippedCount > 0
+            ? `恢复 ${bookmarkUndo.restoredCount} 条书签标签并跳过 ${bookmarkUndo.skippedCount} 条外部修改记录`
+            : `恢复 ${bookmarkUndo.restoredCount} 条书签标签`
+          updateStatus(`已部分撤销上次操作（${pendingUndo.description}）：${bmSummary}；但自动归类规则还原失败（${reason}），可再次点击撤销重试规则还原。`, 'warning')
+        } else {
+          updateStatus(`撤销自动归类规则失败（${pendingUndo.description}）：${reason}。`, 'warning')
+        }
         return
       }
-      const undoneDescription = pendingUndo.description
       setLastUndo(null)
-      cancelRowAction()
-      if (undoResult.skippedCount > 0) {
-        const message =
-          undoResult.restoredCount > 0
-            ? `已撤销上次操作（${undoneDescription}），恢复 ${undoResult.restoredCount} 条书签标签，跳过 ${undoResult.skippedCount} 条在操作后已被外部修改的记录。`
-            : `未能恢复记录（${undoneDescription}）：涉及的 ${undoResult.skippedCount} 条书签标签已被外部修改，已保留最新更改。`
-        setStatusMessage(message)
-        setStatusTone('warning')
-      } else {
-        setStatusMessage(
-          `已撤销上次操作（${undoneDescription}），恢复 ${undoResult.restoredCount} 条书签标签。`
+      const restoredBookmarks = bookmarkUndo?.restoredCount ?? 0
+      const skippedBookmarks = bookmarkUndo?.skippedCount ?? 0
+      const restoredRules = ruleUndo?.restoredRuleCount ?? 0
+      const skippedRules = ruleUndo?.skippedRuleCount ?? 0
+      const restoredParts: string[] = []
+      if (restoredBookmarks > 0 || (hasBookmarkPatch && restoredRules === 0 && skippedBookmarks === 0 && skippedRules === 0)) {
+        restoredParts.push(`${restoredBookmarks} 条书签标签`)
+      }
+      if (restoredRules > 0) restoredParts.push(`${restoredRules} 条自动归类规则`)
+      const skippedParts: string[] = []
+      if (skippedBookmarks > 0) skippedParts.push(`${skippedBookmarks} 条已被外部修改的书签标签`)
+      if (skippedRules > 0) skippedParts.push(`${skippedRules} 条已被外部修改的自动归类规则`)
+      if (skippedParts.length > 0) {
+        updateStatus(
+          restoredParts.length > 0
+            ? `已撤销上次操作（${pendingUndo.description}），恢复 ${restoredParts.join('与 ')}，跳过 ${skippedParts.join('、')}。`
+            : `未能恢复记录（${pendingUndo.description}）：涉及的 ${skippedParts.join('、')}，已保留最新更改。`,
+          'warning'
         )
-        setStatusTone('success')
+      } else {
+        updateStatus(`已撤销上次操作（${pendingUndo.description}），恢复 ${restoredParts.join('与 ') || '0 条记录'}。`, 'success')
       }
     } catch (error) {
-      if (!mountedRef.current) {
-        return
-      }
-      setStatusMessage(error instanceof Error ? error.message : '撤销标签操作失败，请稍后重试。')
-      setStatusTone('error')
+      console.warn(`[Curator] 撤销操作（${pendingUndo.description}）失败：`, error)
+      if (!mountedRef.current) return
+      updateStatus(formatErrorReason(error, '撤销标签操作失败，请稍后重试。'), 'error')
     } finally {
       mutatingRef.current = false
       if (mountedRef.current) {
@@ -648,7 +771,7 @@ export function TagManagerPanel({ active = true, onOpenTagFilter }: TagManagerPa
                           <span className="truncate">{item.tag}</span>
                         </button>
                         <Badge tone="neutral" className="tabular-nums">
-                          {item.totalCount} 条
+                          {item.totalCount > 0 ? `${item.totalCount} 条` : '0 条书签'}
                         </Badge>
                         <Badge tone="neutral" className="tabular-nums text-ds-text-muted">
                           {formatSourceBreakdown(item)}
@@ -812,7 +935,11 @@ export function TagManagerPanel({ active = true, onOpenTagFilter }: TagManagerPa
                     {currentMode === 'delete' ? (
                       <div className={`${INLINE_EDITOR_CLASS} justify-between`}>
                         <span className="text-xs text-ds-danger-text">
-                          确认从 {item.totalCount} 条书签中移除「{item.tag}」？（保留书签笔记与其他标签）
+                          {item.totalCount > 0
+                            ? item.ruleCount > 0
+                              ? `确认从 ${item.totalCount} 条书签与 ${item.ruleCount} 条自动归类规则中移除「${item.tag}」？（保留书签笔记与其他标签）`
+                              : `确认从 ${item.totalCount} 条书签中移除「${item.tag}」？（保留书签笔记与其他标签）`
+                            : `确认从 ${item.ruleCount} 条自动归类规则中移除「${item.tag}」？（仅含该标签的纯打标规则将被同步清理）`}
                         </span>
                         <div className="flex shrink-0 items-center gap-2">
                           <Button

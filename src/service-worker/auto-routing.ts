@@ -1,6 +1,9 @@
 import {
   loadBookmarkRoutingRules,
+  matchesBookmarkRoutingRule,
   matchFirstBookmarkRoutingRule,
+  normalizeFolderPathForComparison,
+  withTagGovernanceLock,
   type BookmarkRoutingRule
 } from '../shared/domain-rules.js'
 import { splitBookmarkPath } from '../shared/bookmark-path.js'
@@ -437,34 +440,101 @@ async function applyAutoRoutingForBookmarkInternal(
     inboxFolderTitleKeys
   )
 
-  let movedToFolderId: string | undefined
-  const targetFolderPath = matchedRule.targetFolderPath.trim()
-  if (targetFolderPath && allowAutoMove) {
-    const targetFolderId = await ensureFolderPathInTree(rootFolders, targetFolderPath, deps.createFolder)
-    if (targetFolderId && targetFolderId !== currentFolderId) {
-      await deps.moveBookmark(bookmarkId, targetFolderId)
-      movedToFolderId = targetFolderId
+  const bookmarkMatchInput = { title: String(bookmark.title || ''), url: bookmarkUrl }
+  const bookmarkTagTarget = { id: bookmarkId, title: String(bookmark.title || ''), url: bookmarkUrl }
+
+  // Fast path: folder-only rules are untouched by tag governance, so skip extra rule reads.
+  if (matchedRule.addTags.length === 0) {
+    let movedToFolderId: string | undefined
+    const targetFolderPath = matchedRule.targetFolderPath.trim()
+    if (targetFolderPath && allowAutoMove) {
+      const targetFolderId = await ensureFolderPathInTree(rootFolders, targetFolderPath, deps.createFolder)
+      if (targetFolderId && targetFolderId !== currentFolderId) {
+        await deps.moveBookmark(bookmarkId, targetFolderId)
+        movedToFolderId = targetFolderId
+      }
+    }
+    return {
+      applied: Boolean(movedToFolderId),
+      ruleId: movedToFolderId ? matchedRule.id : undefined,
+      movedToFolderId,
+      targetFolderPath: movedToFolderId ? targetFolderPath : undefined,
+      appliedTags: []
     }
   }
 
-  const appliedTags: string[] = []
-  if (matchedRule.addTags.length > 0) {
-    await deps.addTagsToBookmark(
-      {
-        id: bookmarkId,
-        title: String(bookmark.title || ''),
-        url: bookmarkUrl
-      },
-      matchedRule.addTags
-    )
-    appliedTags.push(...matchedRule.addTags)
+  // Re-select one authoritative rule after getTree; apply tags in-place if no folder move is needed.
+  let selectedRule: BookmarkRoutingRule | null = null
+  let selectedTargetFolderPath = ''
+  let needsFolderMove = false
+  const directAppliedTags: string[] = []
+  await withTagGovernanceLock(async () => {
+    const postTreeRules = await deps.loadRules()
+    selectedRule = matchFirstBookmarkRoutingRule(postTreeRules, bookmarkMatchInput)
+    if (!selectedRule) return
+    selectedTargetFolderPath = selectedRule.targetFolderPath.trim()
+    needsFolderMove = Boolean(selectedTargetFolderPath && allowAutoMove)
+    if (!needsFolderMove && selectedRule.addTags.length > 0) {
+      await deps.addTagsToBookmark(bookmarkTagTarget, selectedRule.addTags)
+      directAppliedTags.push(...selectedRule.addTags)
+    }
+  })
+
+  if (!selectedRule) {
+    return { applied: false, appliedTags: [] }
+  }
+  const activeRule: BookmarkRoutingRule = selectedRule
+  if (!needsFolderMove) {
+    const applied = directAppliedTags.length > 0
+    return {
+      applied,
+      ruleId: applied ? activeRule.id : undefined,
+      appliedTags: directAppliedTags
+    }
   }
 
+  let movedToFolderId: string | undefined
+  const targetFolderId = await ensureFolderPathInTree(rootFolders, selectedTargetFolderPath, deps.createFolder)
+  if (targetFolderId && targetFolderId !== currentFolderId) {
+    await deps.moveBookmark(bookmarkId, targetFolderId)
+    movedToFolderId = targetFolderId
+  }
+
+  const appliedTags: string[] = []
+  if (activeRule.addTags.length > 0) {
+    // Keep lock acquisition inside try/catch so a lock error never drops a completed move receipt.
+    try {
+      await withTagGovernanceLock(async () => {
+        const finalRules = await deps.loadRules()
+        const sameRule = finalRules.find((rule) => rule.id === activeRule.id && rule.enabled)
+        const sameVersion =
+          Boolean(sameRule) &&
+          sameRule!.field === activeRule.field &&
+          sameRule!.operator === activeRule.operator &&
+          sameRule!.pattern === activeRule.pattern &&
+          normalizeFolderPathForComparison(sameRule!.targetFolderPath) ===
+            normalizeFolderPathForComparison(activeRule.targetFolderPath) &&
+          matchesBookmarkRoutingRule(sameRule!, bookmarkMatchInput)
+        if (sameVersion && sameRule!.addTags.length > 0) {
+          await deps.addTagsToBookmark(bookmarkTagTarget, sameRule!.addTags)
+          appliedTags.push(...sameRule!.addTags)
+        }
+      })
+    } catch (tagError) {
+      if (movedToFolderId) {
+        console.warn('[Curator] 自动归类移动已完成，补充规则标签失败', tagError)
+      } else {
+        throw tagError
+      }
+    }
+  }
+
+  const applied = Boolean(movedToFolderId || appliedTags.length > 0)
   return {
-    applied: Boolean(movedToFolderId || appliedTags.length > 0),
-    ruleId: matchedRule.id,
+    applied,
+    ruleId: applied ? activeRule.id : undefined,
     movedToFolderId,
-    targetFolderPath: movedToFolderId ? targetFolderPath : undefined,
+    targetFolderPath: movedToFolderId ? selectedTargetFolderPath : undefined,
     appliedTags
   }
 }
