@@ -18,6 +18,9 @@ export const OPTIONS_MODAL_TITLE_CLASS =
 export const OPTIONS_MODAL_COPY_CLASS =
   'm-0 mt-3.5 text-sm leading-[1.75] text-ds-text-secondary [overflow-wrap:anywhere]'
 
+export const OPTIONS_MODAL_COPY_GROUP_CLASS =
+  'm-0 mt-3 grid gap-2 text-sm leading-6 text-ds-text-secondary [overflow-wrap:anywhere]'
+
 export const OPTIONS_MODAL_ACTIONS_CLASS =
   'mt-[22px] flex flex-wrap items-center justify-end gap-3 max-[640px]:flex-col-reverse max-[640px]:items-stretch'
 

@@ -4,6 +4,7 @@ import {
   clearBookmarkTagIndexInRepository,
   configureBookmarkTagRepository,
   loadBookmarkTagIndexFromRepository,
+  loadBookmarkTagIndexReadOnlyFromRepository,
   resetBookmarkTagRepositoryForTest,
   restoreBookmarkTagIndexInRepositoryStrict,
   saveBookmarkTagIndexToRepository,
@@ -499,6 +500,10 @@ export async function loadBookmarkTagIndex(
   }
 
   return loadBookmarkTagIndexFromRepository(transaction)
+}
+
+export async function loadBookmarkTagIndexReadOnly(): Promise<BookmarkTagIndex> {
+  return loadBookmarkTagIndexReadOnlyFromRepository()
 }
 
 export async function saveBookmarkTagIndex(

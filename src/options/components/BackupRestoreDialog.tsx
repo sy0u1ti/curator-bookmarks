@@ -13,8 +13,8 @@ import { OptionActionsMenu } from './OptionActionsMenu'
 import type { BackupActionDetail, BackupControlsState } from './backup-controls-types'
 import { OPTIONS_MODAL_BACKDROP_CLASS, OPTIONS_MODAL_TITLE_CLASS, OPTIONS_MODAL_WIDE_PANEL_CLASS } from './options-modal-classes'
 
-const RESTORE_IDLE_NOTE = '恢复前自动备份；保留现有书签。'
-const CRITICAL_WARNING_PATTERN = /API Key|图标无法读取/
+const RESTORE_IDLE_NOTE = '确认后才会写入；可在「部分恢复」按需缩小范围。'
+const CRITICAL_WARNING_PATTERN = /API Key|图标无法读取|清空|清除|关闭|停止|无法核实/
 
 interface RestoreMetricCell {
   label: string
@@ -79,6 +79,7 @@ export function BackupRestoreDialog({ state, onAction }: {
     { label: '规则', value: counts?.routingRules ?? 0 },
     { label: '工作区', value: counts?.workspaceEntries ?? 0 }
   ]
+  const safeFullMode = preview?.modes?.find((item) => item.mode === 'safeFull') || null
   const criticalWarnings = (preview?.warnings || []).filter((warning) => CRITICAL_WARNING_PATTERN.test(warning))
   const errorDetails = statusTone === 'error' ? parseRestoreErrorDetails(status) : null
 
@@ -116,6 +117,14 @@ export function BackupRestoreDialog({ state, onAction }: {
                 </div>
               ))}
             </dl>
+            {safeFullMode ? (
+              <div className="grid gap-2 text-[13px] leading-5 text-ds-text-secondary [overflow-wrap:anywhere]" aria-label="完整恢复影响范围">
+                {safeFullMode.willReplace && safeFullMode.willPreserve ? <>
+                  <p className="m-0">{safeFullMode.willReplace}</p>
+                  <p className="m-0">{safeFullMode.willPreserve}</p>
+                </> : <p className="m-0 whitespace-pre-line">{safeFullMode.description}</p>}
+              </div>
+            ) : null}
             {criticalWarnings.length ? (
               <ul className="m-0 grid gap-1 pl-4 text-xs leading-5 text-ds-warning-text" aria-label="恢复提示">
                 {criticalWarnings.map((warning, index) => <li key={index}>{warning}</li>)}

@@ -17,6 +17,7 @@ import {
   applyCuratorDataStoreDeltaWithMeta,
   isCuratorDataDbAvailable,
   readCuratorDataStoreWithMeta,
+  readExistingCuratorDataStoreWithMeta,
   resetCuratorDataDbForTest,
   replaceCuratorDataStoreWithMeta
 } from './curator-data-db.js'
@@ -45,11 +46,18 @@ export async function loadBookmarkTagIndexFromRepository(
   return state.index
 }
 
+export async function loadBookmarkTagIndexReadOnlyFromRepository(): Promise<BookmarkTagIndex> {
+  const state = await loadBookmarkTagIndexStateFromRepository(undefined, { readOnly: true })
+  return state.index
+}
+
 async function loadBookmarkTagIndexStateFromRepository(
-  transaction?: LocalStorageTransaction
+  transaction?: LocalStorageTransaction,
+  options: { readOnly?: boolean } = {}
 ): Promise<{ index: BookmarkTagIndex; idbSynced: boolean }> {
+  const readOnly = options.readOnly === true
   const { normalizeIndex } = requireBookmarkTagRepositoryNormalizers()
-  const idbResult = await readBookmarkTagIndexFromIndexedDb()
+  const idbResult = await readBookmarkTagIndexFromIndexedDb({ readOnly })
   let localResult: LocalTagIndexReadResult
   try {
     localResult = await readBookmarkTagIndexFromLocalStorage()
@@ -59,7 +67,7 @@ async function loadBookmarkTagIndexStateFromRepository(
       stage: 'tag-repository:read-local-fallback',
       reason
     })
-    throw createTagRepositoryError('tag-repository:read-local-fallback', '无法读取本地标签与备注状态，请重试。')
+    throw createTagRepositoryError('tag-repository:read-local-fallback', '无法读取本地标签与备注状态，请重试。', reason)
   }
 
   if (localResult.status === 'corrupt') {
@@ -67,7 +75,7 @@ async function loadBookmarkTagIndexStateFromRepository(
       stage: 'tag-repository:verify-local-copy',
       reason: localResult.reason
     })
-    throw createTagRepositoryError('tag-repository:local-corrupt', '本地标签与备注副本已损坏，无法安全读取，请重试。')
+    throw createTagRepositoryError('tag-repository:local-corrupt', '本地标签与备注副本已损坏，无法安全读取，请重试。', localResult.reason)
   }
 
   if (idbResult.status === 'ready') {
@@ -76,17 +84,18 @@ async function loadBookmarkTagIndexStateFromRepository(
     if (localResult.status === 'migrated-marker') {
       const markerOutcome = verifyMigratedMarkerAgainstIndexedDb(idbResult, localResult)
       if (markerOutcome === 'conflict') {
+        const markerReason = localResult.recordCount !== idbRecordCount
+          ? 'indexeddb-count-mismatch-against-marker'
+          : 'indexeddb-revision-stale-against-marker'
         console.warn('[Curator] 标签主库与本地迁移标记不一致', {
           stage: 'tag-repository:verify-migrated-marker',
-          reason: localResult.recordCount !== idbRecordCount
-            ? 'indexeddb-count-mismatch-against-marker'
-            : 'indexeddb-revision-stale-against-marker',
+          reason: markerReason,
           expectedRecordCount: localResult.recordCount,
           actualRecordCount: idbRecordCount
         })
-        throw createTagRepositoryError('tag-repository:marker-conflict', '标签与备注主库记录与本地迁移标记不一致，无法安全读取，请重试。')
+        throw createTagRepositoryError('tag-repository:marker-conflict', '标签与备注主库记录与本地迁移标记不一致，无法安全读取，请重试。', markerReason)
       }
-      if (markerOutcome === 'repair-stale-marker') {
+      if (markerOutcome === 'repair-stale-marker' && !readOnly) {
         await repairStaleBookmarkTagMarker({
           updatedAt: idbUpdatedAt,
           recordCount: idbRecordCount,
@@ -96,6 +105,9 @@ async function loadBookmarkTagIndexStateFromRepository(
       }
     }
     if (localResult.status === 'full' && localResult.explicitUpdatedAt > idbUpdatedAt) {
+      if (readOnly) {
+        return { index: localResult.index, idbSynced: false }
+      }
       const idbSynced = await migrateBookmarkTagIndexToIndexedDb(localResult.index, transaction)
       return { index: localResult.index, idbSynced }
     }
@@ -112,7 +124,7 @@ async function loadBookmarkTagIndexStateFromRepository(
           expectedRecordCount: idbResult.expectedCount,
           actualRecordCount: idbResult.actualCount
         })
-        throw createTagRepositoryError('tag-repository:indexeddb-incomplete', '标签与备注数据记录不完整，无法安全读取，请重试。')
+        throw createTagRepositoryError('tag-repository:indexeddb-incomplete', '标签与备注数据记录不完整，无法安全读取，请重试。', idbResult.reason)
       }
     }
     if (idbResult.status === 'error') {
@@ -122,7 +134,7 @@ async function loadBookmarkTagIndexStateFromRepository(
       })
       return { index: localResult.index, idbSynced: false }
     }
-    if (isCuratorDataDbAvailable()) {
+    if (!readOnly && isCuratorDataDbAvailable()) {
       const idbSynced = await migrateBookmarkTagIndexToIndexedDb(localResult.index, transaction)
       return { index: localResult.index, idbSynced }
     }
@@ -137,7 +149,7 @@ async function loadBookmarkTagIndexStateFromRepository(
       localState: localResult.status,
       expectedRecordCount: localResult.status === 'migrated-marker' ? localResult.recordCount : undefined
     })
-    throw createTagRepositoryError('tag-repository:read-indexeddb', '无法读取标签与备注数据，请重试。')
+    throw createTagRepositoryError('tag-repository:read-indexeddb', '无法读取标签与备注数据，请重试。', reason)
   }
 
   if (idbResult.status === 'incomplete') {
@@ -148,7 +160,7 @@ async function loadBookmarkTagIndexStateFromRepository(
       actualRecordCount: idbResult.actualCount,
       localState: localResult.status
     })
-    throw createTagRepositoryError('tag-repository:indexeddb-incomplete', '标签与备注数据记录不完整，无法安全读取，请重试。')
+    throw createTagRepositoryError('tag-repository:indexeddb-incomplete', '标签与备注数据记录不完整，无法安全读取，请重试。', idbResult.reason)
   }
 
   if (localResult.status === 'migrated-marker' && localResult.recordCount > 0) {
@@ -166,7 +178,8 @@ async function loadBookmarkTagIndexStateFromRepository(
         : 'tag-repository:indexeddb-missing-metadata',
       idbResult.status === 'unavailable'
         ? '标签与备注主库当前不可用，无法读取已迁移数据，请重试。'
-        : '标签与备注主库缺少已迁移记录，无法安全读取，请重试。'
+        : '标签与备注主库缺少已迁移记录，无法安全读取，请重试。',
+      reason
     )
   }
 
@@ -371,7 +384,9 @@ type LocalTagIndexReadResult =
   | { status: 'migrated-marker'; recordCount: number; updatedAt: number; revision: string | null; commitSeq: number | null }
   | { status: 'corrupt'; updatedAt: number; reason: string }
 
-async function readBookmarkTagIndexFromIndexedDb(): Promise<IndexedDbTagIndexReadResult> {
+async function readBookmarkTagIndexFromIndexedDb(
+  options: { readOnly?: boolean } = {}
+): Promise<IndexedDbTagIndexReadResult> {
   const { normalizeIndex, normalizeRecord } = requireBookmarkTagRepositoryNormalizers()
   if (!isCuratorDataDbAvailable()) {
     return { status: 'unavailable' }
@@ -379,10 +394,21 @@ async function readBookmarkTagIndexFromIndexedDb(): Promise<IndexedDbTagIndexRea
 
   let readResult: { meta: CuratorDataStoreMeta | null; records: BookmarkTagRecord[]; storedCount: number }
   try {
-    readResult = await readCuratorDataStoreWithMeta<BookmarkTagRecord>(
-      CURATOR_DATA_STORES.bookmarkTags,
-      BOOKMARK_TAG_REPOSITORY_META_KEY
-    )
+    if (options.readOnly) {
+      const existing = await readExistingCuratorDataStoreWithMeta<BookmarkTagRecord>(
+        CURATOR_DATA_STORES.bookmarkTags,
+        BOOKMARK_TAG_REPOSITORY_META_KEY
+      )
+      if (!existing) {
+        return { status: 'empty' }
+      }
+      readResult = existing
+    } else {
+      readResult = await readCuratorDataStoreWithMeta<BookmarkTagRecord>(
+        CURATOR_DATA_STORES.bookmarkTags,
+        BOOKMARK_TAG_REPOSITORY_META_KEY
+      )
+    }
   } catch (error) {
     return { status: 'error', error }
   }
@@ -690,8 +716,12 @@ function validateRawBookmarkTagRecord(rawRecord: unknown, expectedBookmarkId?: s
   return isOptionalConfidence(rawRecord.confidence)
 }
 
-function createTagRepositoryError(code: string, message: string): Error & { code: string } {
-  return Object.assign(new Error(message), { code })
+function createTagRepositoryError(
+  code: string,
+  message: string,
+  detailReason?: string
+): Error & { code: string; detailReason?: string } {
+  return Object.assign(new Error(message), detailReason ? { code, detailReason } : { code })
 }
 
 async function migrateBookmarkTagIndexToIndexedDb(

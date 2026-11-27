@@ -13,6 +13,7 @@ import {
   OPTIONS_MODAL_BACKDROP_CLASS,
   OPTIONS_MODAL_BUTTON_CLASS,
   OPTIONS_MODAL_COPY_CLASS,
+  OPTIONS_MODAL_COPY_GROUP_CLASS,
   OPTIONS_MODAL_DANGER_BUTTON_CLASS,
   OPTIONS_MODAL_PANEL_CLASS,
   OPTIONS_MODAL_PRIMARY_BUTTON_CLASS,
@@ -111,7 +112,15 @@ function ConfirmModal() {
     >
       <>
         <h2 id="confirm-modal-title" className={OPTIONS_MODAL_TITLE_CLASS}>{confirm.title}</h2>
-        <p id="confirm-modal-copy" className={OPTIONS_MODAL_COPY_CLASS}>{confirm.copy}</p>
+        {confirm.copy.includes('\n') ? (
+          <div id="confirm-modal-copy" className={OPTIONS_MODAL_COPY_GROUP_CLASS}>
+            {confirm.copy.split('\n').map((line, index) => (
+              <p key={index} className="m-0">{line}</p>
+            ))}
+          </div>
+        ) : (
+          <p id="confirm-modal-copy" className={OPTIONS_MODAL_COPY_CLASS}>{confirm.copy}</p>
+        )}
         <div className={OPTIONS_MODAL_ACTIONS_CLASS}>
           <Button
             className={OPTIONS_MODAL_BUTTON_CLASS}

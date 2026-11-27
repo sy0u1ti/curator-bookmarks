@@ -43,6 +43,14 @@ import { remapRecentTargetFolderIds } from './backup-restore-sync.js'
 import { normalizeBookmarkRemindersState } from './bookmark-reminders.js'
 import { normalizeReadLaterState } from './read-later.js'
 import { remapRecoveryCollections } from './recovery-references.js'
+import {
+  buildBackupRestoreModeSummaries,
+  describeBackupRestoreMode,
+  readLocalRestoreBaseline,
+  type BackupRestoreModeSummary
+} from './backup-restore-summary.js'
+
+export { describeBackupRestoreMode, type BackupRestoreModeSummary }
 
 const BACKUP_SCHEMA_VERSION = 1
 const BACKUP_APP = 'curator-bookmarks'
@@ -169,11 +177,7 @@ export interface BackupRestorePreview {
     workspaceEntries: number
   }
   warnings: string[]
-  modes: Array<{
-    mode: BackupRestoreMode
-    label: string
-    description: string
-  }>
+  modes: BackupRestoreModeSummary[]
 }
 
 export interface BackupRestoreResult {
@@ -407,7 +411,10 @@ export async function buildBackupRestorePreview(
   backup: CuratorBackupFileV1,
   fileName = ''
 ): Promise<BackupRestorePreview> {
-  const currentTree = await getBookmarkTree()
+  const [currentTree, localBaseline] = await Promise.all([
+    getBookmarkTree(),
+    readLocalRestoreBaseline({ includeTagIndex: backup.source === 'auto' })
+  ])
   const currentData = extractBookmarkData(currentTree[0])
   const backupBookmarks = extractBackupBookmarkNodes(backup.chromeBookmarks.tree)
   const currentInstances = new Set(
@@ -431,9 +438,18 @@ export async function buildBackupRestorePreview(
   if (hasApiKeyLikeField(backup)) {
     warnings.push('备份文件中出现疑似 API Key 字段，恢复会忽略这些字段。')
   }
+  const { modes, warnings: summaryWarnings, copiedBookmarkCount } = buildBackupRestoreModeSummaries(backup, {
+    currentTree,
+    local: localBaseline
+  })
   if (missingBookmarkUrls) {
-    warnings.push(`有 ${missingBookmarkUrls} 条备份书签实例当前不存在；恢复书签时会复制到新的恢复文件夹。`)
+    warnings.push(
+      copiedBookmarkCount < missingBookmarkUrls
+        ? `有 ${missingBookmarkUrls} 个备份书签实例当前不存在（含同目录重复项）；恢复书签时会去重复制 ${copiedBookmarkCount} 条到新的恢复文件夹。`
+        : `有 ${missingBookmarkUrls} 条备份书签实例当前不存在；恢复书签时会复制 ${copiedBookmarkCount} 条到新的恢复文件夹。`
+    )
   }
+  warnings.push(...summaryWarnings)
   warnings.push('完整恢复会覆盖回收站、忽略规则、重定向缓存和弹窗偏好等集合类本地数据；不会覆盖 Chrome 现有书签树。')
   warnings.push('忽略规则只关联身份可确认的书签与目录；无法匹配的规则会跳过。回收站原目录无法确认时，恢复到书签栏。')
 
@@ -460,28 +476,7 @@ export async function buildBackupRestorePreview(
       workspaceEntries: countWorkspaceEntries(backup.storage.newTab)
     },
     warnings,
-    modes: [
-      {
-        mode: 'bookmarksOnly',
-        label: '恢复书签与标签',
-        description: '将缺失书签补到恢复文件夹并关联标签，保留当前设置和清理记录。'
-      },
-      {
-        mode: 'tagsOnly',
-        label: '只恢复标签数据',
-        description: '按书签 ID、规范 URL 和重复键匹配当前书签，不改动 Chrome 书签。'
-      },
-      {
-        mode: 'newTabOnly',
-        label: '只恢复新标签页设置',
-        description: '恢复书签来源、布局、搜索、时间和背景设置；不恢复背景媒体缓存。'
-      },
-      {
-        mode: 'safeFull',
-        label: '恢复全部可安全恢复的数据',
-        description: '恢复扩展本地数据并覆盖集合类本地记录；缺失书签按 URL 和路径实例复制到新的恢复文件夹，不替换现有书签树。'
-      }
-    ]
+    modes
   }
 }
 

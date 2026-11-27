@@ -376,5 +376,229 @@ export async function runBackupInterfaceChecks(page, directory) {
     )
   }, exportTarget.record)
   record('Vacuum library and valid legacy local copy both export accurate tags and multiline notes')
+
+  const longEmptyRecycleFile = 'curator-backup-very-long-filename-2026-11-27-for-narrow-viewport-wrapping-and-replace-clarity-check.json'
+  const longEmptyRecyclePath = `${directory}/${longEmptyRecycleFile}`
+  const withNotesPath = `${directory}/curator-backup-with-newtab-notes-2026-11-27.json`
+  const baseBackupPayload = {
+    app: 'curator-bookmarks',
+    kind: 'full-backup',
+    schemaVersion: 1,
+    exportedAt: '2026-11-27T00:00:00.000Z',
+    extensionVersion: '1.6.1',
+    manifestVersion: 3,
+    source: 'manual',
+    chromeBookmarks: { exportedAt: '2026-11-27T00:00:00.000Z', tree: [] },
+    storage: {
+      bookmarkTagIndex: { version: 1, updatedAt: 100, records: {} },
+      recycleBin: [],
+      ignoreRules: { bookmarks: [], domains: [], folders: [] },
+      redirectCache: null,
+      newTab: { backgroundSettings: { type: 'color', value: '#111111' } },
+      preferences: {},
+      popupPreferences: null,
+      aiRejectedSuggestions: [],
+      aiProviderSettings: { apiKeyRedacted: true }
+    }
+  }
+  await writeFile(longEmptyRecyclePath, JSON.stringify(baseBackupPayload), 'utf8')
+  await writeFile(withNotesPath, JSON.stringify({
+    ...baseBackupPayload,
+    storage: {
+      ...baseBackupPayload.storage,
+      newTab: {
+        backgroundSettings: { type: 'color', value: '#111111' },
+        notes: { content: '备份里的便签内容', updatedAt: 200 }
+      }
+    }
+  }), 'utf8')
+
+  const previousLocalBackupFixtures = await page.evaluate(async () => {
+    const keys = ['curatorBookmarkRecycleBin', 'curatorBookmarkNewTabNotes']
+    const prev = await chrome.storage.local.get(keys)
+    await chrome.storage.local.set({
+      curatorBookmarkRecycleBin: [
+        { recycleId: 'qa-rec-1', title: 'QA Deleted 1', url: 'https://qa-deleted.invalid/1', deletedAt: Date.now() - 2000 },
+        { recycleId: 'qa-rec-2', title: 'QA Deleted 2', url: 'https://qa-deleted.invalid/2', deletedAt: Date.now() - 1000 }
+      ],
+      curatorBookmarkNewTabNotes: { content: 'QA 本地便签', updatedAt: Date.now() }
+    })
+    return prev
+  })
+  try {
+    for (const width of [1440, 768, 390]) {
+      await page.cdp('Emulation.setDeviceMetricsOverride', { width, height: 1000, deviceScaleFactor: 1, mobile: false })
+      await page.setInputFiles('[aria-label="导入完整备份文件"]', [longEmptyRecyclePath])
+      await page.waitForSelector('#backup-preview-title')
+      await page.waitForFunction(name => document.querySelector('#backup-preview-source')?.textContent.includes(name), longEmptyRecycleFile)
+
+      const previewAudit = await page.evaluate(() => {
+        const panel = document.querySelector('#backup-preview-title').closest('[role="dialog"]')
+        const box = panel.getBoundingClientRect()
+        const impact = panel.querySelector('[aria-label="完整恢复影响范围"]')
+        const impactLines = impact ? [...impact.querySelectorAll('p')].map(p => p.textContent?.trim() || '') : []
+        const warningText = panel.querySelector('[aria-label="恢复提示"]')?.textContent || ''
+        const primaryBtn = panel.querySelector('[aria-label="从备份预览恢复全部可安全恢复的数据"]')?.getBoundingClientRect()
+        const partialBtn = panel.querySelector('[aria-label="部分恢复"]')?.getBoundingClientRect()
+        return {
+          inViewport: box.left >= 0 && box.right <= innerWidth + 0.5 && box.bottom <= innerHeight + 0.5,
+          panelOverflow: panel.scrollWidth > panel.clientWidth + 1,
+          docOverflow: document.documentElement.scrollWidth > innerWidth + 1,
+          impactLines,
+          warningText,
+          buttonsReadable: Boolean(primaryBtn && partialBtn && primaryBtn.width > 40 && partialBtn.width > 40 && primaryBtn.right <= box.right + 1)
+        }
+      })
+      assert.equal(previewAudit.inViewport, true, `${width}px preview inViewport: ${JSON.stringify(previewAudit)}`)
+      assert.equal(previewAudit.panelOverflow, false, `${width}px preview panelOverflow`)
+      assert.equal(previewAudit.docOverflow, false, `${width}px preview docOverflow`)
+      assert.equal(previewAudit.buttonsReadable, true, `${width}px preview buttonsReadable`)
+      assert.equal(previewAudit.impactLines.length, 2, `${width}px preview two-line summary`)
+      assert.match(previewAudit.impactLines[0], /会替换：.*回收站（备份为空，将清空当前 2 条）/)
+      assert.match(previewAudit.impactLines[1], /会保留：.*现有 Chrome 书签树/)
+      assert.match(previewAudit.warningText, /空回收站清空本地现有的 2 条回收站记录/)
+
+      const inspectConfirmAndCancel = async (openAction) => {
+        await openAction()
+        await page.waitForSelector('#confirm-modal-title')
+        const modal = await page.evaluate(() => {
+          const panel = document.querySelector('#confirm-modal-title').closest('[role="dialog"]')
+          const box = panel.getBoundingClientRect()
+          const copy = document.querySelector('#confirm-modal-copy')
+          const lines = [...copy.querySelectorAll('p')].map(p => p.textContent?.trim() || '')
+          const buttons = [...panel.querySelectorAll('button')].map(b => {
+            const r = b.getBoundingClientRect()
+            return { text: b.textContent?.trim() || '', inPanel: r.left >= box.left - 1 && r.right <= box.right + 1 && r.width > 30 && r.height >= 32 }
+          })
+          return {
+            lines,
+            inViewport: box.left >= 0 && box.right <= innerWidth + 0.5 && box.bottom <= innerHeight + 0.5,
+            panelOverflow: panel.scrollWidth > panel.clientWidth + 1,
+            docOverflow: document.documentElement.scrollWidth > innerWidth + 1,
+            activeText: document.activeElement?.textContent?.trim() || '',
+            buttons
+          }
+        })
+        assert.equal(modal.inViewport, true, `${width}px confirm inViewport`)
+        assert.equal(modal.panelOverflow, false, `${width}px confirm panelOverflow`)
+        assert.equal(modal.docOverflow, false, `${width}px confirm docOverflow`)
+        assert.equal(modal.activeText, '取消', `${width}px confirm initial focus on 取消`)
+        assert.ok(modal.buttons.length >= 2 && modal.buttons.every(b => b.inPanel), `${width}px confirm buttons readable`)
+        assert.equal(modal.lines.length, 2, `${width}px confirm two-line layout`)
+        await page.keyboard.press('Escape')
+        await page.waitForSelector('#confirm-modal-title', { state: 'hidden' })
+        return modal.lines
+      }
+
+      const fullLines = await inspectConfirmAndCancel(() => page.click('[aria-label="从备份预览恢复全部可安全恢复的数据"]'))
+      assert.match(fullLines[0], /^会替换：.*回收站（备份为空，将清空当前 2 条）/)
+      assert.match(fullLines[1], /^会保留：.*现有 Chrome 书签树/)
+
+      const bookmarksLines = await inspectConfirmAndCancel(async () => {
+        await page.click('[aria-label="部分恢复"]')
+        await page.click('[role="menuitem"][aria-label="书签与标签"]')
+      })
+      assert.match(bookmarksLines[0], /^会替换：/)
+      assert.match(bookmarksLines[1], /^会保留：.*回收站、忽略规则与其他清理记录/)
+
+      const newTabNoNotesLines = await inspectConfirmAndCancel(async () => {
+        await page.click('[aria-label="部分恢复"]')
+        await page.click('[role="menuitem"][aria-label="仅新标签页设置"]')
+      })
+      assert.match(newTabNoNotesLines[0], /^会替换：.*新标签页外观与布局/)
+      assert.doesNotMatch(newTabNoNotesLines[0], /便签|订阅|提醒|稍后读/)
+      assert.match(newTabNoNotesLines[1], /^会保留：.*本备份未包含的新标签页项/)
+
+      const afterCancelState = await page.evaluate(async () => {
+        const stored = await chrome.storage.local.get(['curatorBookmarkRecycleBin', 'curatorBookmarkNewTabNotes'])
+        return {
+          recycleCount: Array.isArray(stored.curatorBookmarkRecycleBin) ? stored.curatorBookmarkRecycleBin.length : 0,
+          notesContent: stored.curatorBookmarkNewTabNotes?.content || '',
+          recoveryRows: document.querySelectorAll('#settings-recovery-points ol li').length
+        }
+      })
+      assert.equal(afterCancelState.recycleCount, 2, 'cancelling restore must perform zero writes to recycle bin')
+      assert.equal(afterCancelState.notesContent, 'QA 本地便签', 'cancelling restore must preserve local notes')
+      assert.equal(afterCancelState.recoveryRows, 5, 'cancelling restore must not create auto backups')
+
+      await page.keyboard.press('Escape')
+      await page.waitForSelector('#backup-preview-title', { state: 'hidden' })
+
+      await page.setInputFiles('[aria-label="导入完整备份文件"]', [withNotesPath])
+      await page.waitForSelector('#backup-preview-title')
+      const newTabWithNotesLines = await inspectConfirmAndCancel(async () => {
+        await page.click('[aria-label="部分恢复"]')
+        await page.click('[role="menuitem"][aria-label="仅新标签页设置"]')
+      })
+      assert.match(newTabWithNotesLines[0], /^会替换：.*新标签页外观与布局.*便签/)
+      assert.doesNotMatch(newTabWithNotesLines[0], /订阅|提醒|稍后读/)
+      await page.keyboard.press('Escape')
+      await page.waitForSelector('#backup-preview-title', { state: 'hidden' })
+
+      const shieldBackupPath = `${directory}/curator-backup-privacy-shield-close.json`
+      await writeFile(shieldBackupPath, JSON.stringify({
+        ...baseBackupPayload,
+        storage: {
+          ...baseBackupPayload.storage,
+          newTab: {
+            privacyMode: false,
+            folderSettings: { selectedFolderIds: [] },
+            frequentSitesPrefs: { hiddenHosts: ['new.example'] }
+          }
+        }
+      }), 'utf8')
+      const prevShield = await page.evaluate(async () => {
+        const keys = ['curatorBookmarkNewTabPrivacyMode', 'curatorBookmarkNewTabFolderSettings', 'curatorBookmarkNewTabFrequentSitesPrefs']
+        const prev = await chrome.storage.local.get(keys)
+        await chrome.storage.local.set({
+          curatorBookmarkNewTabPrivacyMode: true,
+          curatorBookmarkNewTabFolderSettings: { selectedFolderIds: ['1'] },
+          curatorBookmarkNewTabFrequentSitesPrefs: { viewMode: 'top', hiddenHosts: ['old.example'] }
+        })
+        return prev
+      })
+      try {
+        await page.setInputFiles('[aria-label="导入完整备份文件"]', [shieldBackupPath])
+        await page.waitForSelector('#backup-preview-title')
+        const shieldWarning = await page.evaluate(() => document.querySelector('#backup-preview-title')?.closest('[role="dialog"]')?.querySelector('[aria-label="恢复提示"]')?.textContent || '')
+        assert.match(shieldWarning, /关闭当前已开启的演示隐私护盾/)
+        const shieldNewTabLines = await inspectConfirmAndCancel(async () => {
+          await page.click('[aria-label="部分恢复"]')
+          await page.click('[role="menuitem"][aria-label="仅新标签页设置"]')
+        })
+        assert.doesNotMatch(shieldNewTabLines[0], /新标签页外观与布局/)
+        assert.match(shieldNewTabLines[0], /演示隐私护盾（将关闭当前护盾）/)
+        assert.match(shieldNewTabLines[0], /书签来源文件夹（备份为空，将清空当前 1 个）/)
+        assert.match(shieldNewTabLines[0], /常访站隐藏列表/)
+        assert.equal(await page.evaluate(async () => (await chrome.storage.local.get('curatorBookmarkNewTabPrivacyMode')).curatorBookmarkNewTabPrivacyMode), true)
+        await page.keyboard.press('Escape')
+        await page.waitForSelector('#backup-preview-title', { state: 'hidden' })
+      } finally {
+        await page.evaluate(async prev => {
+          const toSet = {}, toRemove = []
+          for (const key of ['curatorBookmarkNewTabPrivacyMode', 'curatorBookmarkNewTabFolderSettings', 'curatorBookmarkNewTabFrequentSitesPrefs']) {
+            if (Object.prototype.hasOwnProperty.call(prev, key)) toSet[key] = prev[key]
+            else toRemove.push(key)
+          }
+          if (Object.keys(toSet).length) await chrome.storage.local.set(toSet)
+          if (toRemove.length) await chrome.storage.local.remove(toRemove)
+        }, prevShield)
+      }
+      record(`${width}px: restore preview and confirmation disclose exact replace/preserve scope with long filename and cancel safety`)
+    }
+  } finally {
+    await page.evaluate(async prev => {
+      const toSet = {}
+      const toRemove = []
+      for (const key of ['curatorBookmarkRecycleBin', 'curatorBookmarkNewTabNotes']) {
+        if (Object.prototype.hasOwnProperty.call(prev, key)) toSet[key] = prev[key]
+        else toRemove.push(key)
+      }
+      if (Object.keys(toSet).length) await chrome.storage.local.set(toSet)
+      if (toRemove.length) await chrome.storage.local.remove(toRemove)
+    }, previousLocalBackupFixtures)
+    await page.cdp('Emulation.setDeviceMetricsOverride', { width: 1440, height: 1000, deviceScaleFactor: 1, mobile: false })
+  }
+
   return { checks, screenshots }
 }

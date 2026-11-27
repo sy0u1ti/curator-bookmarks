@@ -191,12 +191,13 @@
   - **最小改动范围**：成功回执到达即记录已导入数量及待补全配置 ID，消费本次提交。读列表失败，在原状态槽说明「已导入，列表未刷新」；重试只读列表，成功后接回原配置的授权或文件夹选择。没有拿到成功回执时不宣称成功，也不自动重发。保留用户以后主动再次选择同一文件的能力；不改同步协议或凭据处理。
   - **DoD**：隔离 Ego 三表面导入一份含两项配置的文件，使导入成功后的列表读取失败。连续重试，断言 `sync:import` 总计 1 次、只增加两个 ID；恢复读取后能打开回执指向的待补全项。验证文件预校验失败时零写入；回执丢失时提示先刷新核对，不声称“零写入”。正常授权流程和自动同步默认关闭的行为不变。
 
-- [ ] **R4-3 在最终确认前说清备份会替换什么**
+- [!] **R4-3 在最终确认前说清备份会替换什么**
   - **目标**：用户能分清「保留现有 Chrome 书签」与「保留本地数据」；不必先执行恢复才知道区别。
   - **证据/用户影响**：`src/shared/backup.ts:437` 已生成集合替换警告，`src/options/components/BackupRestoreDialog.tsx:82` 却只留下密钥或图标类提示。`src/options/options-controller.ts:5474` 的完整恢复确认强调保留书签树，没有点出回收站、忽略规则等会被写回；实际写入见 `src/shared/backup.ts:871`。「仅新标签页设置」也可能写入便签、订阅、提醒和稍后读，并非只改外观（`src/shared/backup-newtab.ts:34`、`src/shared/backup.ts:812`）。
   - **涉及文件**：`src/shared/backup.ts`、`src/options/components/BackupRestoreDialog.tsx`、`src/options/options-controller.ts`、`src/testing/backup-interface-scenarios.mjs`。
   - **最小改动范围**：只打磨预览与现有确认框。按恢复模式及实际待写字段，用「会替换／会保留」两句明文说明；空集合会替换时不能隐去，不会写入的缺省字段不能标成覆盖。复用已有模式描述；关键后果不藏在悬停、修饰键或帮助按钮后。沿用中性正文，仅警示项用语义色；在原确认正文按两行排版，窄屏自然换行；不增加卡片、确认步骤或新的动画。沿用现有对话框及减少动态效果设置，不动恢复引擎。
   - **DoD**：本地回收站非空、备份回收站为空时，完整恢复在确认前明确说明后果；取消后零写入。「书签与标签」明确保留清理记录；「仅新标签页」用含与不含便签的两份备份，提示分别符合实际写入。1440／768／390px 长文件名下说明和按钮均可读、可键盘操作；返回焦点、成功后不再提供重复恢复的行为保持不变。
+  - **未解决问题（第 5 轮审查未过）**：1）`src/shared/repositories/curator-data-db.ts:102` 只读打开 `curatorData` 未校验版本 1，当数据库版本高于 1（如版本 2）时未按 `VersionError` 走正式仓库回退或「无法核实」分支，自动恢复点确认可能低报标签清除数；2）`src/shared/backup-restore-summary.ts:494,508` 天气提示仍依据兼容字段 `weatherPrefs.enabled` / `weatherPrefs.city`，未按真实生效来源 `moduleSettings.weather`（`src/newtab/newtab-controller.ts:7769`）与 `weatherPrefs.location`（`src/newtab/newtab-weather.ts:448`）判断组件关闭与地点清空。
 
 - [ ] **R4-4 为只补标签或备注的外部文件导入保留恢复点**
   - **目标**：同一份 HTML、CSV 或 Markdown 文件，无论新建书签还是只补已有书签的字段，第一次实际改动前都受到保护；完全无变化时不占恢复点。

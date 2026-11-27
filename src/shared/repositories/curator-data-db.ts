@@ -75,6 +75,102 @@ export async function readCuratorDataStoreWithMeta<T extends object>(
   })
 }
 
+export async function readExistingCuratorDataStoreWithMeta<T extends object>(
+  storeName: CuratorDataStoreName,
+  metaKey: string
+): Promise<{ meta: CuratorDataStoreMeta | null; records: T[]; storedCount: number } | null> {
+  const factory = getIndexedDbFactory()
+  if (!factory) {
+    throw new Error('IndexedDB is unavailable.')
+  }
+  if (typeof factory.databases === 'function') {
+    let databases: IDBDatabaseInfo[] | null = null
+    try {
+      databases = await factory.databases()
+    } catch {
+      databases = null
+    }
+    if (Array.isArray(databases) && !databases.some((entry) => entry?.name === CURATOR_DATA_DB_NAME)) {
+      return null
+    }
+  }
+
+  const db = await new Promise<IDBDatabase | null>((resolve, reject) => {
+    let abortedNewDb = false
+    let request: IDBOpenDBRequest
+    try {
+      request = factory.open(CURATOR_DATA_DB_NAME)
+    } catch (error) {
+      reject(error)
+      return
+    }
+    request.addEventListener('upgradeneeded', () => {
+      abortedNewDb = true
+      try {
+        request.transaction?.abort()
+      } catch {
+        // Ignore abort errors when preventing accidental DB creation on read-only probes.
+      }
+    })
+    request.addEventListener('success', () => {
+      const result = request.result
+      if (abortedNewDb) {
+        result.close()
+        resolve(null)
+        return
+      }
+      resolve(result)
+    })
+    request.addEventListener('error', () => {
+      if (abortedNewDb) {
+        resolve(null)
+        return
+      }
+      reject(request.error || new Error('无法打开数据仓库。'))
+    })
+    request.addEventListener('blocked', () => {
+      reject(new Error('数据仓库升级被其他页面阻塞。'))
+    })
+  })
+  if (!db) {
+    return null
+  }
+
+  try {
+    return await new Promise<{ meta: CuratorDataStoreMeta | null; records: T[]; storedCount: number }>((resolve, reject) => {
+      let transaction: IDBTransaction
+      let metaRequest: IDBRequest
+      let recordsRequest: IDBRequest<T[]>
+      try {
+        transaction = db.transaction([storeName, CURATOR_DATA_STORES.metadata], 'readonly')
+        metaRequest = transaction.objectStore(CURATOR_DATA_STORES.metadata).get(metaKey)
+        recordsRequest = transaction.objectStore(storeName).getAll() as IDBRequest<T[]>
+      } catch (error) {
+        reject(error)
+        return
+      }
+      transaction.addEventListener('complete', () => {
+        const rawMeta = metaRequest.result as CuratorDataStoreMeta | undefined
+        const meta = rawMeta && typeof rawMeta === 'object' ? rawMeta : null
+        const records = recordsRequest.result || []
+        resolve({
+          meta,
+          records,
+          storedCount: records.length
+        })
+      })
+      transaction.addEventListener('error', () => {
+        reject(transaction.error || new Error('数据仓库读取失败。'))
+      })
+      transaction.addEventListener('abort', () => {
+        reject(transaction.error || new Error('数据仓库读取中断。'))
+      })
+    })
+  } finally {
+    db.close()
+  }
+}
+
 export async function replaceCuratorDataStoreWithMeta<T extends object>(
   storeName: CuratorDataStoreName,
   records: T[],
