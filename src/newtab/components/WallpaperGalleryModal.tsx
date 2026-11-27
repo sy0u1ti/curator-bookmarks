@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type SyntheticEvent } from 'react'
 import { Button } from '../../ui/base/Button'
 import { CloseButton } from '../../ui/base/CloseButton'
 import { DialogBackdrop, DialogOverlay, DialogPanel } from '../../ui/base/Dialog'
@@ -41,8 +41,11 @@ import {
   useWallpaperGalleryModalView
 } from '../wallpaper-gallery-store'
 import {
+  createWallpaperThumbnailRevealTracker,
   defaultWallpaperThumbnailCache,
-  shouldDownsampleGalleryThumbnail
+  resolveWallpaperThumbnailSettledState,
+  shouldDownsampleGalleryThumbnail,
+  type WallpaperThumbnailRevealTracker
 } from '../wallpaper-thumbnail-cache'
 
 export interface WallpaperGalleryModalProps {
@@ -57,6 +60,7 @@ interface BackgroundSnapshot {
   url: string
 }
 
+const GALLERY_GRID_CLASS = 'grid grid-cols-1 gap-3 min-[480px]:grid-cols-2 md:grid-cols-3'
 const SKELETON_COUNT = 9
 const INITIAL_EAGER_CARD_COUNT = 3
 const DIRECT_IMAGE_MAX_CONCURRENCY = 4
@@ -234,17 +238,40 @@ interface WallpaperGalleryCardProps {
     priority: 'high' | 'normal',
     onGranted: () => void
   ) => () => void
-  markDirectImageLoaded: (src: string) => void
-  isDirectImageLoaded: (src: string) => boolean
+  revealTracker: WallpaperThumbnailRevealTracker
   onApply: (item: WallpaperGalleryItem) => void
   onToggleFavorite: (item: WallpaperGalleryItem) => void
-  onImageError: (item: WallpaperGalleryItem) => void
+  onImageError: (item: WallpaperGalleryItem, failedSourceUrl: string) => void
 }
 
 interface CardResolvedThumbState {
   sourceUrl: string
   src: string
   isObjectUrl: boolean
+}
+
+interface DirectSelectionAdmission {
+  selectionId: number
+  src: string
+}
+
+interface DirectSlotTicket {
+  selectionId: number
+  src: string
+  released: boolean
+  release: () => void
+}
+
+interface CardImageAttempt {
+  selectionId: number
+  image: HTMLImageElement
+  sourceUrl: string
+  displaySrc: string
+  isObjectUrl: boolean
+  skipReveal: boolean
+  wasWarmHit: boolean
+  capturedEpoch: number
+  phase: 'idle' | 'decoding' | 'succeeded' | 'failed'
 }
 
 const WallpaperGalleryCard = memo(function WallpaperGalleryCard({
@@ -260,8 +287,7 @@ const WallpaperGalleryCard = memo(function WallpaperGalleryCard({
   favoritesLoadError,
   observeCard,
   requestDirectImageSlot,
-  markDirectImageLoaded,
-  isDirectImageLoaded,
+  revealTracker,
   onApply,
   onToggleFavorite,
   onImageError
@@ -269,16 +295,18 @@ const WallpaperGalleryCard = memo(function WallpaperGalleryCard({
   const rawImageSrc = useFullFallback ? item.fullUrl : item.thumbUrl
   const needsDownsample = shouldDownsampleGalleryThumbnail(rawImageSrc, item.fullUrl)
   const cardRef = useRef<HTMLDivElement | null>(null)
-  const directSlotReleaseRef = useRef<(() => void) | null>(null)
+  const imageElementRef = useRef<HTMLImageElement | null>(null)
+  const directSlotReleaseRef = useRef<DirectSlotTicket | null>(null)
+  const attemptRef = useRef<CardImageAttempt | null>(null)
+  const activeMountedSelectionRef = useRef<DirectSelectionAdmission | null>(null)
+  const selectionTrackerRef = useRef<{ signature: string; id: number }>({ signature: '', id: 0 })
+  const latestItemRef = useRef(item)
+  const latestOnImageErrorRef = useRef(onImageError)
   const priorityRef = useRef<'high' | 'normal'>(eager ? 'high' : 'normal')
   priorityRef.current = eager ? 'high' : 'normal'
   const [isVisible, setIsVisible] = useState(eager)
-  const [imageLoadedSrc, setImageLoadedSrc] = useState(() =>
-    !needsDownsample && isDirectImageLoaded(rawImageSrc) ? rawImageSrc : ''
-  )
-  const [directSlotGrantedSrc, setDirectSlotGrantedSrc] = useState(() =>
-    !needsDownsample && isDirectImageLoaded(rawImageSrc) ? rawImageSrc : ''
-  )
+  const [admittedSelection, setAdmittedSelection] = useState<DirectSelectionAdmission | null>(null)
+  const [settledSelection, setSettledSelection] = useState<DirectSelectionAdmission | null>(null)
   const [resolvedThumb, setResolvedThumb] = useState<CardResolvedThumbState | null>(() => {
     if (!needsDownsample) {
       return { sourceUrl: rawImageSrc, src: rawImageSrc, isObjectUrl: false }
@@ -287,12 +315,54 @@ const WallpaperGalleryCard = memo(function WallpaperGalleryCard({
     return cached ? { sourceUrl: rawImageSrc, ...cached } : null
   })
 
+  useLayoutEffect(() => {
+    latestItemRef.current = item
+    latestOnImageErrorRef.current = onImageError
+  })
+
   const activeThumb = resolvedThumb && resolvedThumb.sourceUrl === rawImageSrc ? resolvedThumb : null
+  const activeThumbIsObjectUrl = Boolean(activeThumb?.isObjectUrl)
+  const directImageCandidateSrc =
+    activeThumb && !activeThumb.isObjectUrl ? activeThumb.src : ''
+
+  const directSelectionSignature =
+    !isBrokenFavorite && directImageCandidateSrc
+      ? `${directGateSession}\0${rawImageSrc}\0${directImageCandidateSrc}`
+      : ''
+  if (selectionTrackerRef.current.signature !== directSelectionSignature) {
+    selectionTrackerRef.current = {
+      signature: directSelectionSignature,
+      id: selectionTrackerRef.current.id + 1
+    }
+  }
+  const currentSelectionId = selectionTrackerRef.current.id
+
+  const hasSharedWarmHit =
+    Boolean(directImageCandidateSrc) &&
+    revealTracker.isDirectImageLoaded(directImageCandidateSrc)
+  const hasGrantedAdmission = Boolean(
+    directImageCandidateSrc &&
+      admittedSelection &&
+      admittedSelection.selectionId === currentSelectionId &&
+      admittedSelection.src === directImageCandidateSrc
+  )
+  const hasMountedNodeContinuation = Boolean(
+    directImageCandidateSrc &&
+      activeMountedSelectionRef.current &&
+      activeMountedSelectionRef.current.selectionId === currentSelectionId &&
+      activeMountedSelectionRef.current.src === directImageCandidateSrc
+  )
+  const isDirectAdmitted =
+    !isBrokenFavorite &&
+    Boolean(directImageCandidateSrc) &&
+    (hasSharedWarmHit || hasGrantedAdmission || hasMountedNodeContinuation)
+
   const hasSettledThumb = Boolean(
     activeThumb &&
       (activeThumb.isObjectUrl ||
-        imageLoadedSrc === activeThumb.src ||
-        isDirectImageLoaded(activeThumb.src))
+        (settledSelection?.selectionId === currentSelectionId &&
+          settledSelection.src === activeThumb.src) ||
+        revealTracker.isDirectImageLoaded(activeThumb.src))
   )
 
   useEffect(() => {
@@ -375,89 +445,262 @@ const WallpaperGalleryCard = memo(function WallpaperGalleryCard({
     }
   }, [isBrokenFavorite, isVisible, needsDownsample, rawImageSrc])
 
-  const directImageCandidateSrc =
-    activeThumb && !activeThumb.isObjectUrl ? activeThumb.src : ''
-
   useEffect(() => {
     if (!directImageCandidateSrc || isBrokenFavorite) {
       return undefined
     }
-    if (imageLoadedSrc === directImageCandidateSrc || isDirectImageLoaded(directImageCandidateSrc)) {
-      setDirectSlotGrantedSrc(directImageCandidateSrc)
+    const isSettledThisSelection =
+      attemptRef.current?.selectionId === currentSelectionId &&
+      attemptRef.current?.phase === 'succeeded'
+    if (isSettledThisSelection || revealTracker.isDirectImageLoaded(directImageCandidateSrc)) {
+      return undefined
+    }
+    const hasMountedWarmNode =
+      activeMountedSelectionRef.current?.selectionId === currentSelectionId &&
+      activeMountedSelectionRef.current?.src === directImageCandidateSrc &&
+      directSlotReleaseRef.current?.selectionId !== currentSelectionId
+    if (hasMountedWarmNode) {
       return undefined
     }
     if (!isVisible) {
-      setDirectSlotGrantedSrc((previous) => (previous === directImageCandidateSrc ? '' : previous))
+      if (activeMountedSelectionRef.current?.selectionId === currentSelectionId) {
+        activeMountedSelectionRef.current = null
+      }
+      setAdmittedSelection((previous) =>
+        previous?.selectionId === currentSelectionId ? null : previous
+      )
       return undefined
     }
 
     let cancelled = false
-    const releaseSlot = requestDirectImageSlot(
+    const ticket: DirectSlotTicket = {
+      selectionId: currentSelectionId,
+      src: directImageCandidateSrc,
+      released: false,
+      release: () => {}
+    }
+    directSlotReleaseRef.current = ticket
+
+    const release = requestDirectImageSlot(
       directImageCandidateSrc,
       priorityRef.current,
       () => {
-        if (!cancelled) {
-          setDirectSlotGrantedSrc(directImageCandidateSrc)
+        if (!cancelled && selectionTrackerRef.current.id === currentSelectionId) {
+          setAdmittedSelection({
+            selectionId: currentSelectionId,
+            src: directImageCandidateSrc
+          })
         }
       }
     )
-    directSlotReleaseRef.current = releaseSlot
+    ticket.release = release
+    if (ticket.released) {
+      release()
+    }
 
     return () => {
       cancelled = true
-      if (directSlotReleaseRef.current === releaseSlot) {
+      if (directSlotReleaseRef.current === ticket) {
         directSlotReleaseRef.current = null
       }
-      releaseSlot()
-      if (!isDirectImageLoaded(directImageCandidateSrc)) {
-        setDirectSlotGrantedSrc((previous) => (previous === directImageCandidateSrc ? '' : previous))
+      if (!ticket.released) {
+        ticket.released = true
+        release()
+      }
+      const settledCurrent =
+        attemptRef.current?.selectionId === currentSelectionId &&
+        attemptRef.current?.phase === 'succeeded'
+      if (!settledCurrent && !revealTracker.isDirectImageLoaded(directImageCandidateSrc)) {
+        if (activeMountedSelectionRef.current?.selectionId === currentSelectionId) {
+          activeMountedSelectionRef.current = null
+        }
+        setAdmittedSelection((previous) =>
+          previous?.selectionId === currentSelectionId ? null : previous
+        )
       }
     }
   }, [
-    directGateSession,
+    currentSelectionId,
     directImageCandidateSrc,
-    imageLoadedSrc,
     isBrokenFavorite,
-    isDirectImageLoaded,
     isVisible,
-    requestDirectImageSlot
+    requestDirectImageSlot,
+    revealTracker
   ])
 
   const displayImageSrc = !activeThumb
     ? ''
     : activeThumb.isObjectUrl
       ? activeThumb.src
-      : directSlotGrantedSrc === activeThumb.src ||
-          imageLoadedSrc === activeThumb.src ||
-          isDirectImageLoaded(activeThumb.src)
+      : isDirectAdmitted
         ? activeThumb.src
         : ''
 
-  const handleCardImageLoad = useCallback(() => {
-    if (directSlotReleaseRef.current) {
-      const release = directSlotReleaseRef.current
+  const releaseDirectSlotFor = useCallback((selectionId: number) => {
+    const ticket = directSlotReleaseRef.current
+    if (ticket && ticket.selectionId === selectionId) {
       directSlotReleaseRef.current = null
-      release()
+      if (!ticket.released) {
+        ticket.released = true
+        ticket.release()
+      }
     }
-    if (displayImageSrc && !activeThumb?.isObjectUrl) {
-      markDirectImageLoaded(displayImageSrc)
-      setImageLoadedSrc(displayImageSrc)
-    }
-  }, [activeThumb?.isObjectUrl, displayImageSrc, markDirectImageLoaded])
+  }, [])
 
-  const handleCardImageError = useCallback(() => {
-    if (directSlotReleaseRef.current) {
-      const release = directSlotReleaseRef.current
-      directSlotReleaseRef.current = null
-      release()
-    }
-    if (activeThumb?.isObjectUrl && rawImageSrc) {
-      defaultWallpaperThumbnailCache.invalidate(rawImageSrc, activeThumb.src)
-      setResolvedThumb({ sourceUrl: rawImageSrc, src: rawImageSrc, isObjectUrl: false })
+  const failAttempt = useCallback((attempt: CardImageAttempt) => {
+    if (
+      attempt.phase === 'failed' ||
+      attempt.phase === 'succeeded' ||
+      attemptRef.current !== attempt ||
+      imageElementRef.current !== attempt.image
+    ) {
       return
     }
-    onImageError(item)
-  }, [activeThumb?.isObjectUrl, activeThumb?.src, item, onImageError, rawImageSrc])
+    attempt.phase = 'failed'
+    releaseDirectSlotFor(attempt.selectionId)
+    if (attempt.isObjectUrl && attempt.sourceUrl) {
+      defaultWallpaperThumbnailCache.invalidate(attempt.sourceUrl, attempt.displaySrc)
+      setResolvedThumb({ sourceUrl: attempt.sourceUrl, src: attempt.sourceUrl, isObjectUrl: false })
+      return
+    }
+    if (attempt.displaySrc) {
+      revealTracker.invalidateDirectUrl(attempt.displaySrc, attempt.capturedEpoch, attempt.sourceUrl)
+      if (activeMountedSelectionRef.current?.selectionId === attempt.selectionId) {
+        activeMountedSelectionRef.current = null
+      }
+      setAdmittedSelection((previous) =>
+        previous?.selectionId === attempt.selectionId ? null : previous
+      )
+      setSettledSelection((previous) =>
+        previous?.selectionId === attempt.selectionId ? null : previous
+      )
+    }
+    latestOnImageErrorRef.current(latestItemRef.current, attempt.sourceUrl)
+  }, [releaseDirectSlotFor, revealTracker])
+
+  const verifyAndSettleAttempt = useCallback(async (attempt: CardImageAttempt) => {
+    if (
+      attempt.phase !== 'idle' ||
+      attemptRef.current !== attempt ||
+      imageElementRef.current !== attempt.image
+    ) {
+      return
+    }
+    const image = attempt.image
+    const epochStillValid =
+      attempt.isObjectUrl || revealTracker.getDirectUrlEpoch(attempt.displaySrc) === attempt.capturedEpoch
+    const canTrustWarmCached =
+      attempt.wasWarmHit &&
+      epochStillValid &&
+      revealTracker.isDirectImageLoaded(attempt.displaySrc)
+
+    attempt.phase = 'decoding'
+    if (!canTrustWarmCached && typeof image.decode === 'function') {
+      try {
+        await image.decode()
+      } catch {
+        if (image.isConnected) {
+          failAttempt(attempt)
+        }
+        return
+      }
+    }
+    if (
+      !image.isConnected ||
+      attemptRef.current !== attempt ||
+      imageElementRef.current !== image ||
+      attempt.phase !== 'decoding'
+    ) {
+      return
+    }
+    attempt.phase = 'succeeded'
+    releaseDirectSlotFor(attempt.selectionId)
+    image.dataset.thumbnailState = resolveWallpaperThumbnailSettledState(attempt.skipReveal)
+    const recorded = revealTracker.recordSettled({
+      sourceKey: attempt.sourceUrl,
+      displaySrc: attempt.displaySrc,
+      isObjectUrl: attempt.isObjectUrl,
+      capturedEpoch: attempt.capturedEpoch,
+      wasWarmHit: attempt.wasWarmHit
+    })
+    if (!attempt.isObjectUrl && recorded) {
+      setSettledSelection({ selectionId: attempt.selectionId, src: attempt.displaySrc })
+    }
+  }, [failAttempt, releaseDirectSlotFor, revealTracker])
+
+  useLayoutEffect(() => {
+    const image = imageElementRef.current
+    if (!image || !displayImageSrc) {
+      attemptRef.current = null
+      activeMountedSelectionRef.current = null
+      return
+    }
+    const current = attemptRef.current
+    if (
+      current &&
+      current.image === image &&
+      current.selectionId === currentSelectionId &&
+      current.sourceUrl === rawImageSrc &&
+      current.displaySrc === displayImageSrc &&
+      current.isObjectUrl === activeThumbIsObjectUrl
+    ) {
+      return
+    }
+    const decision = revealTracker.resolveMountDecision({
+      sourceKey: rawImageSrc,
+      displaySrc: displayImageSrc,
+      isObjectUrl: activeThumbIsObjectUrl
+    })
+    const attempt: CardImageAttempt = {
+      selectionId: currentSelectionId,
+      image,
+      sourceUrl: rawImageSrc,
+      displaySrc: displayImageSrc,
+      isObjectUrl: activeThumbIsObjectUrl,
+      skipReveal: decision.skipReveal,
+      wasWarmHit: decision.directHit,
+      capturedEpoch: decision.capturedEpoch,
+      phase: 'idle'
+    }
+    attemptRef.current = attempt
+    activeMountedSelectionRef.current = activeThumbIsObjectUrl
+      ? null
+      : { selectionId: currentSelectionId, src: displayImageSrc }
+    image.dataset.thumbnailState = decision.initialState
+    if (image.complete && image.naturalWidth > 0) {
+      void verifyAndSettleAttempt(attempt)
+    }
+  }, [
+    activeThumbIsObjectUrl,
+    currentSelectionId,
+    displayImageSrc,
+    isBrokenFavorite,
+    rawImageSrc,
+    revealTracker,
+    verifyAndSettleAttempt
+  ])
+
+  const handleCardImageLoad = useCallback(
+    ({ currentTarget: image }: SyntheticEvent<HTMLImageElement>) => {
+      const attempt = attemptRef.current
+      if (!attempt || attempt.image !== image) {
+        return
+      }
+      void verifyAndSettleAttempt(attempt)
+    },
+    [verifyAndSettleAttempt]
+  )
+
+  const handleCardImageError = useCallback(
+    ({ currentTarget: image }: SyntheticEvent<HTMLImageElement>) => {
+      const attempt = attemptRef.current
+      if (!attempt || attempt.image !== image) {
+        return
+      }
+      failAttempt(attempt)
+    },
+    [failAttempt]
+  )
 
   return (
     <div
@@ -473,9 +716,9 @@ const WallpaperGalleryCard = memo(function WallpaperGalleryCard({
       {isBrokenFavorite ? (
         <div
           data-wallpaper-broken={item.id}
-          className="flex size-full flex-col justify-between bg-ds-surface-2 px-3 pb-2.5 pt-3 text-left"
+          className="flex size-full flex-col justify-between bg-ds-surface-2 px-3 pb-2 pt-3 text-left"
         >
-          <div className="flex flex-1 flex-col items-center justify-center gap-1.5 text-center text-ds-text-muted">
+          <div className="flex flex-1 flex-col items-center justify-center gap-2 text-center text-ds-text-muted">
             <Icon name="AlertTriangle" size={16} aria-hidden="true" />
             <span className="text-xs font-medium leading-4">图片暂不可用</span>
           </div>
@@ -485,13 +728,13 @@ const WallpaperGalleryCard = memo(function WallpaperGalleryCard({
                 {item.title}
               </div>
               {item.credit ? (
-                <div className="mt-0.5 truncate text-xs leading-4 text-ds-text-secondary">
+                <div className="mt-1 truncate text-xs leading-4 text-ds-text-secondary">
                   {item.credit}
                 </div>
               ) : null}
             </div>
             {item.resolutionLabel ? (
-              <span className="shrink-0 rounded-ds-xs bg-ds-surface-3 px-1.5 py-0.5 text-xs font-medium leading-none text-ds-text-secondary">
+              <span title={item.resolutionLabel} className="max-w-[45%] shrink-0 truncate rounded-ds-xs bg-ds-surface-3 px-2 py-1 text-xs font-medium leading-none text-ds-text-secondary">
                 {item.resolutionLabel}
               </span>
             ) : null}
@@ -507,6 +750,8 @@ const WallpaperGalleryCard = memo(function WallpaperGalleryCard({
         >
           {displayImageSrc ? (
             <img
+              key={displayImageSrc}
+              ref={imageElementRef}
               src={displayImageSrc}
               alt={item.title}
               loading={eager ? 'eager' : 'lazy'}
@@ -515,31 +760,24 @@ const WallpaperGalleryCard = memo(function WallpaperGalleryCard({
               referrerPolicy="no-referrer"
               onLoad={handleCardImageLoad}
               onError={handleCardImageError}
-              className="size-full object-cover"
+              className="wallpaper-gallery-thumbnail size-full object-cover"
             />
           ) : (
             <div className="size-full bg-ds-surface-2" aria-hidden="true" />
           )}
-          <div
-            className={cx(
-              'pointer-events-none absolute inset-x-0 bottom-0 flex items-end justify-between gap-2 bg-gradient-to-t from-ds-page/85 via-ds-page/40 to-transparent px-3 pb-2.5 pt-8 transition-opacity duration-ds-fast ease-ds-standard motion-reduce:transition-none',
-              isActive
-                ? 'opacity-100'
-                : 'opacity-90 group-hover:opacity-100 group-focus-within:opacity-100'
-            )}
-          >
+          <div className="wallpaper-gallery-caption pointer-events-none absolute inset-x-0 bottom-0 flex items-center justify-between gap-2 border-t border-ds-border-subtle px-3 py-1">
             <div className="min-w-0 flex-1">
               <div className="truncate text-xs font-medium leading-4 text-ds-text-primary">
                 {item.title}
               </div>
               {item.credit ? (
-                <div className="mt-0.5 truncate text-xs leading-4 text-ds-text-secondary">
+                <div className="mt-1 truncate text-xs leading-4 text-ds-text-secondary">
                   {item.credit}
                 </div>
               ) : null}
             </div>
             {item.resolutionLabel ? (
-              <span className="shrink-0 rounded-ds-xs bg-ds-page/70 px-1.5 py-0.5 text-xs font-medium leading-none text-ds-text-primary">
+              <span title={item.resolutionLabel} className="max-w-[45%] shrink-0 truncate rounded-ds-xs bg-ds-surface-3 px-2 py-1 text-xs font-medium leading-none text-ds-text-primary">
                 {item.resolutionLabel}
               </span>
             ) : null}
@@ -548,7 +786,7 @@ const WallpaperGalleryCard = memo(function WallpaperGalleryCard({
       )}
 
       {isActive ? (
-        <span className="pointer-events-none absolute left-2.5 top-2.5 inline-flex items-center gap-1 rounded-ds-full bg-ds-accent px-2 py-0.5 text-xs font-medium leading-4 text-ds-accent-contrast shadow-ds-card">
+        <span className="pointer-events-none absolute left-2 top-2 inline-flex items-center gap-1 rounded-ds-full bg-ds-accent px-2 py-1 text-xs font-medium leading-4 text-ds-accent-contrast shadow-ds-card">
           <Icon name="Check" size={12} aria-hidden="true" />
           <span>使用中</span>
         </span>
@@ -582,7 +820,7 @@ const WallpaperGalleryCard = memo(function WallpaperGalleryCard({
           onToggleFavorite(item)
         }}
         className={cx(
-          'absolute right-2.5 top-2.5 inline-flex size-8 cursor-pointer items-center justify-center rounded-ds-full border outline-none transition-[background-color,border-color,color,transform,opacity] duration-ds-fast ease-ds-standard focus-visible:border-ds-focus focus-visible:shadow-ds-focus active:scale-[var(--ds-press-scale)] disabled:pointer-events-none disabled:opacity-40 motion-reduce:transition-none motion-reduce:active:scale-100',
+          'absolute right-2 top-2 inline-flex size-8 cursor-pointer items-center justify-center rounded-ds-full border outline-none transition-[background-color,border-color,color,transform,opacity] duration-ds-fast ease-ds-standard focus-visible:border-ds-focus focus-visible:shadow-ds-focus active:scale-[var(--ds-press-scale)] disabled:pointer-events-none disabled:opacity-40 motion-reduce:transition-none motion-reduce:active:scale-100',
           favorited
             ? 'border-ds-accent/50 bg-ds-accent/20 text-ds-accent hover:bg-ds-accent/30'
             : 'border-ds-border-subtle bg-ds-page/65 text-ds-text-primary opacity-85 hover:border-ds-border-hover hover:bg-ds-page/85 group-hover:opacity-100 focus-visible:opacity-100'
@@ -644,7 +882,11 @@ export function WallpaperGalleryModal({
   const directImageGateRef = useRef<DirectImageLoadGate>(
     createDirectImageLoadGate(DIRECT_IMAGE_MAX_CONCURRENCY)
   )
-  const loadedDirectImageUrlsRef = useRef<Set<string>>(new Set())
+  const revealTrackerRef = useRef<WallpaperThumbnailRevealTracker | null>(null)
+  if (revealTrackerRef.current === null) {
+    revealTrackerRef.current = createWallpaperThumbnailRevealTracker(240, defaultWallpaperThumbnailCache)
+  }
+  const revealTracker = revealTrackerRef.current
   const scrollPauseTimerRef = useRef<ReturnType<typeof globalThis.setTimeout> | null>(null)
   const suppressScrollPauseRef = useRef(false)
   const initialBackgroundRef = useRef<BackgroundSnapshot>({
@@ -745,30 +987,8 @@ export function WallpaperGalleryModal({
     clearScrollPause()
   }, [clearScrollPause])
 
-  const isDirectImageLoaded = useCallback((src: string) => {
-    return loadedDirectImageUrlsRef.current.has(src)
-  }, [])
-
-  const markDirectImageLoaded = useCallback((src: string) => {
-    if (!src) {
-      return
-    }
-    const loadedSet = loadedDirectImageUrlsRef.current
-    loadedSet.add(src)
-    if (loadedSet.size > 240) {
-      const oldest = loadedSet.values().next().value
-      if (oldest !== undefined) {
-        loadedSet.delete(oldest)
-      }
-    }
-  }, [])
-
   const requestDirectImageSlot = useCallback(
-    (src: string, priority: 'high' | 'normal', onGranted: () => void) => {
-      if (loadedDirectImageUrlsRef.current.has(src)) {
-        onGranted()
-        return () => {}
-      }
+    (_src: string, priority: 'high' | 'normal', onGranted: () => void) => {
       return directImageGateRef.current.acquire(priority, onGranted)
     },
     []
@@ -1297,16 +1517,15 @@ export function WallpaperGalleryModal({
       })
   }, [])
 
-  const handleImageError = useCallback((item: WallpaperGalleryItem) => {
-    const canFallbackToFull =
-      Boolean(item.fullUrl) &&
-      item.fullUrl !== item.thumbUrl &&
-      !fallbackFullIdsRef.current.has(item.id)
-    if (canFallbackToFull) {
-      const nextFallbackSet = new Set(fallbackFullIdsRef.current)
-      nextFallbackSet.add(item.id)
-      fallbackFullIdsRef.current = nextFallbackSet
-      setFallbackFullIds(nextFallbackSet)
+  const handleImageError = useCallback((item: WallpaperGalleryItem, failedSourceUrl: string) => {
+    const hasDistinctFullUrl = Boolean(item.fullUrl) && item.fullUrl !== item.thumbUrl
+    if (hasDistinctFullUrl && failedSourceUrl === item.thumbUrl) {
+      if (!fallbackFullIdsRef.current.has(item.id)) {
+        const nextFallbackSet = new Set(fallbackFullIdsRef.current)
+        nextFallbackSet.add(item.id)
+        fallbackFullIdsRef.current = nextFallbackSet
+        setFallbackFullIds(nextFallbackSet)
+      }
       return
     }
     setBrokenIds((previous) => {
@@ -1486,7 +1705,7 @@ export function WallpaperGalleryModal({
         className="relative z-10 flex h-[min(84vh,720px)] w-[min(94vw,960px)] flex-col overflow-hidden rounded-ds-dialog border border-ds-border-subtle bg-ds-surface-1 text-ds-text-primary shadow-ds-dialog outline-none"
       >
         <header className="flex h-[60px] shrink-0 items-center justify-between gap-3 border-b border-ds-border-subtle px-5 max-sm:h-auto max-sm:min-h-[60px] max-sm:flex-wrap max-sm:py-3">
-          <div className="flex min-w-0 flex-1 items-center gap-2.5">
+          <div className="flex min-w-0 flex-1 items-center gap-3 max-sm:basis-full">
             <h2
               id="wallpaper-gallery-title"
               className="m-0 shrink-0 text-base font-semibold tracking-tight text-ds-text-primary"
@@ -1589,7 +1808,7 @@ export function WallpaperGalleryModal({
             role="tablist"
             aria-label="壁纸分类"
             onKeyDown={handleTabListKeyDown}
-            className="ds-scrollbar flex items-center gap-1.5 overflow-x-auto py-0.5"
+            className="ds-scrollbar flex items-center gap-2 overflow-x-auto py-1"
           >
             {WALLPAPER_GALLERY_CATEGORIES.map((category) => {
               const isActive = category.id === activeCategory
@@ -1629,7 +1848,7 @@ export function WallpaperGalleryModal({
           className="ds-scrollbar isolate min-h-0 flex-1 overflow-y-auto overscroll-contain bg-ds-surface-1 px-5 py-4 [contain:layout_paint_style] [scrollbar-gutter:stable]"
         >
           {showSkeletons ? (
-            <div className="grid grid-cols-2 gap-3 sm:grid-cols-3" aria-busy="true" aria-label="正在加载壁纸">
+            <div className={GALLERY_GRID_CLASS} aria-busy="true" aria-label="正在加载壁纸">
               {SKELETON_KEYS.map((skeletonKey) => (
                 <div
                   key={skeletonKey}
@@ -1677,7 +1896,7 @@ export function WallpaperGalleryModal({
               ) : null}
             </div>
           ) : (
-            <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
+            <div className={GALLERY_GRID_CLASS}>
               {visibleItems.map((item, itemIndex) => {
                 const isActive =
                   backgroundSettings.type === 'urls' && backgroundSettings.url === item.fullUrl
@@ -1699,8 +1918,7 @@ export function WallpaperGalleryModal({
                     favoritesLoadError={favoritesLoadError}
                     observeCard={observeCard}
                     requestDirectImageSlot={requestDirectImageSlot}
-                    markDirectImageLoaded={markDirectImageLoaded}
-                    isDirectImageLoaded={isDirectImageLoaded}
+                    revealTracker={revealTracker}
                     onApply={applyWallpaper}
                     onToggleFavorite={handleToggleFavorite}
                     onImageError={handleImageError}
@@ -1712,7 +1930,7 @@ export function WallpaperGalleryModal({
         </div>
 
         <footer className="flex h-[52px] shrink-0 items-center justify-between gap-3 border-t border-ds-border-subtle bg-ds-surface-1 px-5">
-          <div className="flex min-w-0 flex-1 items-center gap-2.5">
+          <div className="flex min-w-0 flex-1 items-center gap-3">
             <div className="flex shrink-0 items-center gap-2">
               <SwitchControl
                 id="wallpaper-daily-rotate-switch"
@@ -1734,7 +1952,7 @@ export function WallpaperGalleryModal({
               <div
                 role="group"
                 aria-label="每日轮换壁纸频道"
-                className="ds-scrollbar flex min-w-0 flex-1 items-center gap-1 overflow-x-auto py-0.5"
+                className="ds-scrollbar flex min-w-0 flex-1 items-center gap-1 overflow-x-auto py-1"
               >
                 {dailyRotateCategories.map((category) => {
                   const isSelected = dailySettings.category === category.id

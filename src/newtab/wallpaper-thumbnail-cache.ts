@@ -32,6 +32,8 @@ export interface WallpaperThumbnailCache {
   retain: (url: string, expectedSrc?: string) => () => void
   release: (url: string) => void
   invalidate: (url: string, expectedSrc?: string) => void
+  isObjectUrlRevealed: (url: string, src: string) => boolean
+  markObjectUrlRevealed: (url: string, src: string) => boolean
   acquire: (
     url: string,
     signal?: AbortSignal,
@@ -53,6 +55,8 @@ interface CacheEntry {
   isObjectUrl: boolean
   refCount: number
   evicted: boolean
+  revealed: boolean
+  invalidated: boolean
 }
 
 interface Waiter {
@@ -506,7 +510,9 @@ export function createWallpaperThumbnailCache(
       src,
       isObjectUrl,
       refCount: 0,
-      evicted: false
+      evicted: false,
+      revealed: false,
+      invalidated: false
     }
     cache.set(url, nextEntry)
     evictIfNeeded(url)
@@ -576,19 +582,54 @@ export function createWallpaperThumbnailCache(
 
   function invalidate(url: string, expectedSrc?: string): void {
     const entry = cache.get(url)
-    if (!entry) {
+    if (entry && (!expectedSrc || entry.src === expectedSrc)) {
+      cache.delete(url)
+      entry.evicted = true
+      entry.invalidated = true
+      entry.revealed = false
+      if (entry.refCount <= 0) {
+        safelyRevoke(entry)
+      } else if (entry.isObjectUrl) {
+        retainEvictedEntry(entry)
+      }
       return
     }
-    if (expectedSrc && entry.src !== expectedSrc) {
-      return
+    if (expectedSrc) {
+      const evictedList = retainedEvictedEntries.get(url)
+      const evictedMatch = evictedList?.find(
+        (candidate) => candidate.isObjectUrl && candidate.src === expectedSrc
+      )
+      if (evictedMatch) {
+        evictedMatch.invalidated = true
+        evictedMatch.revealed = false
+      }
     }
-    cache.delete(url)
-    entry.evicted = true
-    if (entry.refCount <= 0) {
-      safelyRevoke(entry)
-    } else if (entry.isObjectUrl) {
-      retainEvictedEntry(entry)
+  }
+
+  function isObjectUrlRevealed(url: string, src: string): boolean {
+    if (!url || !src) {
+      return false
     }
+    const entry = cache.get(url)
+    return Boolean(
+      entry &&
+        entry.isObjectUrl &&
+        entry.src === src &&
+        !entry.invalidated &&
+        entry.revealed
+    )
+  }
+
+  function markObjectUrlRevealed(url: string, src: string): boolean {
+    if (!url || !src) {
+      return false
+    }
+    const entry = findEntryForRetain(url, src)
+    if (!entry || entry.invalidated) {
+      return false
+    }
+    entry.revealed = true
+    return true
   }
 
   function detachWaiter(task: PendingThumbnailTask, waiter: Waiter): void {
@@ -1021,6 +1062,8 @@ export function createWallpaperThumbnailCache(
     retain,
     release,
     invalidate,
+    isObjectUrlRevealed,
+    markObjectUrlRevealed,
     acquire,
     setPaused,
     clear,
@@ -1029,3 +1072,201 @@ export function createWallpaperThumbnailCache(
 }
 
 export const defaultWallpaperThumbnailCache = createWallpaperThumbnailCache()
+
+export type WallpaperThumbnailRevealState = 'pending' | 'rehydrating' | 'revealed' | 'cached'
+
+export interface WallpaperThumbnailMountDecision {
+  initialState: WallpaperThumbnailRevealState
+  skipReveal: boolean
+  directHit: boolean
+  capturedEpoch: number
+}
+
+export type WallpaperThumbnailObjectUrlRegistry = Pick<
+  WallpaperThumbnailCache,
+  'isObjectUrlRevealed' | 'markObjectUrlRevealed'
+>
+
+export interface WallpaperThumbnailRevealTracker {
+  getDirectUrlEpoch: (url: string) => number
+  isDirectImageLoaded: (url: string) => boolean
+  isDirectUrlRevealed: (url: string) => boolean
+  isBlobSourceRevealed: (sourceKey: string) => boolean
+  resolveMountDecision: (options: {
+    sourceKey: string
+    displaySrc: string
+    isObjectUrl: boolean
+  }) => WallpaperThumbnailMountDecision
+  recordSettled: (options: {
+    sourceKey: string
+    displaySrc: string
+    isObjectUrl: boolean
+    capturedEpoch: number
+    wasWarmHit: boolean
+  }) => boolean
+  invalidateDirectUrl: (url: string, expectedEpoch: number, sourceKey?: string) => boolean
+}
+
+function touchBoundedSet(set: Set<string>, key: string, maxEntries: number): void {
+  if (!key) {
+    return
+  }
+  set.delete(key)
+  set.add(key)
+  if (set.size > maxEntries) {
+    const oldest = set.values().next().value
+    if (oldest !== undefined) {
+      set.delete(oldest)
+    }
+  }
+}
+
+export function resolveWallpaperThumbnailMountDecision(options: {
+  sourceKey: string
+  displaySrc: string
+  isObjectUrl: boolean
+  isDirectImageLoaded: (src: string) => boolean
+  isDirectUrlRevealed: (url: string) => boolean
+  isBlobSourceRevealed: (sourceKey: string) => boolean
+  isObjectUrlRevealed?: (sourceKey: string, displaySrc: string) => boolean
+  directUrlEpoch?: number
+}): WallpaperThumbnailMountDecision {
+  if (options.isObjectUrl) {
+    const instanceRevealed = Boolean(
+      options.sourceKey &&
+        options.displaySrc &&
+        options.isObjectUrlRevealed?.(options.sourceKey, options.displaySrc)
+    )
+    const sourceRevealed = Boolean(options.sourceKey) && options.isBlobSourceRevealed(options.sourceKey)
+    const skipReveal = instanceRevealed || sourceRevealed
+    return {
+      initialState: skipReveal ? 'rehydrating' : 'pending',
+      skipReveal,
+      directHit: false,
+      capturedEpoch: 0
+    }
+  }
+
+  const directHit = Boolean(options.displaySrc) && options.isDirectImageLoaded(options.displaySrc)
+  const skipReveal =
+    directHit ||
+    (Boolean(options.displaySrc) && options.isDirectUrlRevealed(options.displaySrc)) ||
+    (Boolean(options.sourceKey) && options.isDirectUrlRevealed(options.sourceKey))
+  return {
+    initialState: directHit ? 'cached' : skipReveal ? 'rehydrating' : 'pending',
+    skipReveal,
+    directHit,
+    capturedEpoch: options.displaySrc ? (options.directUrlEpoch ?? 0) : 0
+  }
+}
+
+export function resolveWallpaperThumbnailSettledState(skipReveal: boolean): 'cached' | 'revealed' {
+  return skipReveal ? 'cached' : 'revealed'
+}
+
+export function createWallpaperThumbnailRevealTracker(
+  maxEntries = 240,
+  objectUrlRegistry?: WallpaperThumbnailObjectUrlRegistry
+): WallpaperThumbnailRevealTracker {
+  const limit = Math.max(1, Math.floor(maxEntries))
+  const loadedDirectUrls = new Set<string>()
+  const revealedDirectUrls = new Set<string>()
+  const revealedBlobSourceKeys = new Set<string>()
+  const directUrlEpochs = new Map<string, number>()
+
+  function getDirectUrlEpoch(url: string): number {
+    return url ? (directUrlEpochs.get(url) ?? 0) : 0
+  }
+
+  function isDirectImageLoaded(url: string): boolean {
+    return Boolean(url) && loadedDirectUrls.has(url)
+  }
+
+  function isDirectUrlRevealed(url: string): boolean {
+    return Boolean(url) && revealedDirectUrls.has(url)
+  }
+
+  function isBlobSourceRevealed(sourceKey: string): boolean {
+    return Boolean(sourceKey) && revealedBlobSourceKeys.has(sourceKey)
+  }
+
+  function resolveMountDecision(options: {
+    sourceKey: string
+    displaySrc: string
+    isObjectUrl: boolean
+  }): WallpaperThumbnailMountDecision {
+    return resolveWallpaperThumbnailMountDecision({
+      ...options,
+      isDirectImageLoaded,
+      isDirectUrlRevealed,
+      isBlobSourceRevealed,
+      isObjectUrlRevealed: objectUrlRegistry
+        ? (sourceKey, displaySrc) => objectUrlRegistry.isObjectUrlRevealed(sourceKey, displaySrc)
+        : undefined,
+      directUrlEpoch: getDirectUrlEpoch(options.displaySrc)
+    })
+  }
+
+  function recordSettled(options: {
+    sourceKey: string
+    displaySrc: string
+    isObjectUrl: boolean
+    capturedEpoch: number
+    wasWarmHit: boolean
+  }): boolean {
+    if (options.isObjectUrl) {
+      if (objectUrlRegistry) {
+        if (!objectUrlRegistry.markObjectUrlRevealed(options.sourceKey, options.displaySrc)) {
+          return false
+        }
+      }
+      touchBoundedSet(revealedBlobSourceKeys, options.sourceKey, limit)
+      return true
+    }
+    if (!options.displaySrc || getDirectUrlEpoch(options.displaySrc) !== options.capturedEpoch) {
+      return false
+    }
+    if (options.wasWarmHit) {
+      const stillLoaded = loadedDirectUrls.has(options.displaySrc)
+      if (stillLoaded) {
+        touchBoundedSet(loadedDirectUrls, options.displaySrc, limit)
+      }
+      if (revealedDirectUrls.has(options.displaySrc)) {
+        touchBoundedSet(revealedDirectUrls, options.displaySrc, limit)
+      }
+      if (options.sourceKey && options.sourceKey !== options.displaySrc && revealedDirectUrls.has(options.sourceKey)) {
+        touchBoundedSet(revealedDirectUrls, options.sourceKey, limit)
+      }
+      return stillLoaded
+    }
+    touchBoundedSet(loadedDirectUrls, options.displaySrc, limit)
+    touchBoundedSet(revealedDirectUrls, options.displaySrc, limit)
+    if (options.sourceKey && options.sourceKey !== options.displaySrc) {
+      touchBoundedSet(revealedDirectUrls, options.sourceKey, limit)
+    }
+    return true
+  }
+
+  function invalidateDirectUrl(url: string, expectedEpoch: number, sourceKey?: string): boolean {
+    if (!url || getDirectUrlEpoch(url) !== expectedEpoch) {
+      return false
+    }
+    directUrlEpochs.set(url, expectedEpoch + 1)
+    loadedDirectUrls.delete(url)
+    revealedDirectUrls.delete(url)
+    if (sourceKey && sourceKey !== url) {
+      revealedDirectUrls.delete(sourceKey)
+    }
+    return true
+  }
+
+  return {
+    getDirectUrlEpoch,
+    isDirectImageLoaded,
+    isDirectUrlRevealed,
+    isBlobSourceRevealed,
+    resolveMountDecision,
+    recordSettled,
+    invalidateDirectUrl
+  }
+}

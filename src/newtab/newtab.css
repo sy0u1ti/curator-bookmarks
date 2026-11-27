@@ -1996,6 +1996,35 @@ body.newtab-widget-dragging *,
   }
 }
 
+.wallpaper-gallery-caption {
+  background-color: var(--newtab-panel-bg-raised, var(--ds-bg-page));
+  background-color: rgb(from var(--ds-bg-page) r g b / 95%);
+}
+
+.wallpaper-gallery-thumbnail[data-thumbnail-state="pending"],
+.wallpaper-gallery-thumbnail[data-thumbnail-state="rehydrating"] {
+  opacity: 0;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .wallpaper-gallery-thumbnail[data-thumbnail-state="pending"] {
+    filter: blur(var(--blur-small));
+  }
+
+  .wallpaper-gallery-thumbnail[data-thumbnail-state="revealed"] {
+    --ease-out-quart: cubic-bezier(0.25, 1, 0.5, 1);
+    transition: opacity var(--ds-motion-enter-opacity) var(--ease-out-quart),
+      filter var(--ds-motion-enter-opacity) var(--ease-out-quart);
+  }
+
+  @starting-style {
+    .wallpaper-gallery-thumbnail[data-thumbnail-state="revealed"] {
+      opacity: 0;
+      filter: blur(var(--blur-small));
+    }
+  }
+}
+
 #wallpaper-gallery-dialog.newtab-glass {
   --glass-fill: var(--newtab-panel-bg-raised, var(--ds-surface-1));
   --glass-blur: 0px;

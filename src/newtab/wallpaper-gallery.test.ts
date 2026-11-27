@@ -48,7 +48,10 @@ import {
 import {
   computeThumbnailTargetDimensions,
   createWallpaperThumbnailCache,
+  createWallpaperThumbnailRevealTracker,
   parseImageHeaderDimensions,
+  resolveWallpaperThumbnailMountDecision,
+  resolveWallpaperThumbnailSettledState,
   shouldDownsampleGalleryThumbnail
 } from './wallpaper-thumbnail-cache.js'
 
@@ -2142,6 +2145,14 @@ describe('wallpaper thumbnail downsampling cache', () => {
 
     assert.equal(modalSource.includes('backdrop-blur'), false)
     assert.equal(modalSource.includes('group-hover:scale-'), false)
+    assert.doesNotMatch(modalSource, /(?:bg-gradient-|bg-linear-|linear-gradient\()/)
+    assert.ok(modalSource.includes('wallpaper-gallery-caption'))
+    assert.ok(modalSource.includes('key={displayImageSrc}'))
+    assert.match(newtabCss, /@media \(prefers-reduced-motion: no-preference\)\s*\{\s*\.wallpaper-gallery-thumbnail/)
+    assert.ok(newtabCss.includes('filter var(--ds-motion-enter-opacity) var(--ease-out-quart)'))
+    assert.ok(newtabCss.includes('.wallpaper-gallery-thumbnail[data-thumbnail-state="rehydrating"]'))
+    assert.ok(modalSource.includes('createWallpaperThumbnailRevealTracker'))
+    assert.ok(modalSource.includes('revealTracker.invalidateDirectUrl('))
     assert.ok(modalSource.includes('data-squircle-subtree="off"'))
     assert.ok(modalSource.includes('decoding="async"'))
     assert.ok(modalSource.includes("loading={eager ? 'eager' : 'lazy'}"))
@@ -2314,5 +2325,271 @@ describe('wallpaper thumbnail downsampling cache', () => {
 
     releaseFirstA()
     assert.equal(revokedUrls.includes(firstA.src), true)
+  })
+
+  test('thumbnail reveal tracker isolates mount attempts, epoch invalidation, and direct vs blob representations', async () => {
+    let blobSeq = 0
+    const revokedUrls: string[] = []
+    const cache = createWallpaperThumbnailCache({
+      maxEntries: 96,
+      maxConcurrency: 4,
+      fetchImpl: (async () =>
+        new Response(new Uint8Array([1, 2, 3, 4]), {
+          status: 200,
+          headers: { 'content-type': 'image/webp' }
+        })) as unknown as typeof fetch,
+      createImageBitmapImpl: async () =>
+        ({
+          width: 1920,
+          height: 1080,
+          close() {}
+        }) as unknown as ImageBitmap,
+      encodeBitmapToBlob: async () => new Blob([new Uint8Array([1])], { type: 'image/jpeg' }),
+      createObjectUrl: () => {
+        blobSeq += 1
+        return `blob:probe-${blobSeq}`
+      },
+      revokeObjectUrl: (url) => {
+        revokedUrls.push(url)
+      }
+    })
+    const tracker = createWallpaperThumbnailRevealTracker(240, cache)
+
+    // 1. Two visible cards sharing the same thumbUrl both mount as pending with skipReveal=false
+    const sharedThumb = 'https://images.unsplash.com/photo-shared?w=640'
+    const mountA = tracker.resolveMountDecision({
+      sourceKey: sharedThumb,
+      displaySrc: sharedThumb,
+      isObjectUrl: false
+    })
+    const mountB = tracker.resolveMountDecision({
+      sourceKey: sharedThumb,
+      displaySrc: sharedThumb,
+      isObjectUrl: false
+    })
+    assert.deepEqual(mountA, { initialState: 'pending', skipReveal: false, directHit: false, capturedEpoch: 0 })
+    assert.deepEqual(mountB, { initialState: 'pending', skipReveal: false, directHit: false, capturedEpoch: 0 })
+    assert.equal(
+      tracker.recordSettled({
+        sourceKey: sharedThumb,
+        displaySrc: sharedThumb,
+        isObjectUrl: false,
+        capturedEpoch: mountA.capturedEpoch,
+        wasWarmHit: mountA.directHit
+      }),
+      true
+    )
+    assert.equal(resolveWallpaperThumbnailSettledState(mountA.skipReveal), 'revealed')
+    assert.equal(resolveWallpaperThumbnailSettledState(mountB.skipReveal), 'revealed')
+
+    // 2. Preheated shared direct URL: A.error invalidates epoch 0; stale B.load at epoch 0 MUST NOT re-insert
+    const warmA = tracker.resolveMountDecision({ sourceKey: sharedThumb, displaySrc: sharedThumb, isObjectUrl: false })
+    const warmB = tracker.resolveMountDecision({ sourceKey: sharedThumb, displaySrc: sharedThumb, isObjectUrl: false })
+    assert.equal(warmA.initialState, 'cached')
+    assert.equal(warmA.directHit, true)
+    assert.equal(warmB.initialState, 'cached')
+    assert.equal(warmB.capturedEpoch, 0)
+
+    assert.equal(tracker.invalidateDirectUrl(sharedThumb, warmA.capturedEpoch, sharedThumb), true)
+    assert.equal(tracker.isDirectImageLoaded(sharedThumb), false)
+    assert.equal(tracker.isDirectUrlRevealed(sharedThumb), false)
+    assert.equal(tracker.getDirectUrlEpoch(sharedThumb), 1)
+
+    assert.equal(
+      tracker.recordSettled({
+        sourceKey: sharedThumb,
+        displaySrc: sharedThumb,
+        isObjectUrl: false,
+        capturedEpoch: warmB.capturedEpoch,
+        wasWarmHit: warmB.directHit
+      }),
+      false
+    )
+    assert.equal(tracker.isDirectImageLoaded(sharedThumb), false)
+    assert.equal(tracker.isDirectUrlRevealed(sharedThumb), false)
+
+    // New card C mounts at epoch 1 -> restores cache on success; late B.error at epoch 0 does NOT invalidate C
+    const mountC = tracker.resolveMountDecision({ sourceKey: sharedThumb, displaySrc: sharedThumb, isObjectUrl: false })
+    assert.deepEqual(mountC, { initialState: 'pending', skipReveal: false, directHit: false, capturedEpoch: 1 })
+    assert.equal(
+      tracker.recordSettled({
+        sourceKey: sharedThumb,
+        displaySrc: sharedThumb,
+        isObjectUrl: false,
+        capturedEpoch: mountC.capturedEpoch,
+        wasWarmHit: mountC.directHit
+      }),
+      true
+    )
+    assert.equal(tracker.isDirectImageLoaded(sharedThumb), true)
+    assert.equal(tracker.invalidateDirectUrl(sharedThumb, warmB.capturedEpoch, sharedThumb), false)
+    assert.equal(tracker.isDirectImageLoaded(sharedThumb), true)
+
+    // 3. Cross-representation isolation: B (blob for U) stays revealed even when A (direct for U) fails,
+    //    AND even when 245 direct URLs or 245 other blobs flood the 240-entry LRUs while B's blob stays resident!
+    const crossU = 'https://t.alcy.cc/pic/pc/cross-u.webp'
+    const residentBlob = await cache.acquire(crossU)
+    assert.equal(residentBlob.isObjectUrl, true)
+    const releaseResident = cache.retain(crossU, residentBlob.src)
+
+    const bFirst = tracker.resolveMountDecision({
+      sourceKey: crossU,
+      displaySrc: residentBlob.src,
+      isObjectUrl: true
+    })
+    assert.equal(bFirst.initialState, 'pending')
+    assert.equal(
+      tracker.recordSettled({
+        sourceKey: crossU,
+        displaySrc: residentBlob.src,
+        isObjectUrl: true,
+        capturedEpoch: 0,
+        wasWarmHit: false
+      }),
+      true
+    )
+
+    // Direct card A using the same U starts cold (blob reveal does NOT mark direct URL as loaded or revealed)
+    const aDirect = tracker.resolveMountDecision({
+      sourceKey: crossU,
+      displaySrc: crossU,
+      isObjectUrl: false
+    })
+    assert.equal(aDirect.initialState, 'pending')
+    assert.equal(aDirect.directHit, false)
+    // A direct fails -> invalidates direct U, MUST NOT disturb B's resident blob or B's blob history
+    assert.equal(tracker.invalidateDirectUrl(crossU, aDirect.capturedEpoch, crossU), true)
+    assert.equal(cache.peek(crossU)?.src, residentBlob.src)
+    assert.equal(revokedUrls.includes(residentBlob.src), false)
+
+    const bAfterDirectFail = tracker.resolveMountDecision({
+      sourceKey: crossU,
+      displaySrc: residentBlob.src,
+      isObjectUrl: true
+    })
+    assert.equal(bAfterDirectFail.initialState, 'rehydrating')
+    assert.equal(bAfterDirectFail.skipReveal, true)
+
+    // Flood 245 distinct direct URLs AND 245 distinct other blobs (while residentBlob is retained)
+    for (let index = 0; index < 245; index += 1) {
+      const directUrl = `https://images.unsplash.com/photo-flood-${index}?w=640`
+      tracker.recordSettled({
+        sourceKey: directUrl,
+        displaySrc: directUrl,
+        isObjectUrl: false,
+        capturedEpoch: 0,
+        wasWarmHit: false
+      })
+      const otherBlobUrl = `https://t.alcy.cc/pic/pc/flood-${index}.webp`
+      const otherEntry = await cache.acquire(otherBlobUrl)
+      tracker.recordSettled({
+        sourceKey: otherBlobUrl,
+        displaySrc: otherEntry.src,
+        isObjectUrl: true,
+        capturedEpoch: 0,
+        wasWarmHit: false
+      })
+    }
+    releaseResident()
+    assert.equal(cache.peek(crossU)?.src, residentBlob.src)
+    assert.equal(tracker.isBlobSourceRevealed(crossU), false)
+    // CacheEntry.revealed STILL protects residentBlob from replaying reveal!
+    const bAfterFlood = tracker.resolveMountDecision({
+      sourceKey: crossU,
+      displaySrc: residentBlob.src,
+      isObjectUrl: true
+    })
+    assert.equal(bAfterFlood.initialState, 'rehydrating')
+    assert.equal(bAfterFlood.skipReveal, true)
+
+    // 4. Normal LRU eviction of blob -> rebuilt b2 still skips reveal via revealedBlobSourceKeys (240 LRU)
+    const evictU = 'https://t.alcy.cc/pic/pc/evict-u.webp'
+    const evictB1 = await cache.acquire(evictU)
+    tracker.recordSettled({
+      sourceKey: evictU,
+      displaySrc: evictB1.src,
+      isObjectUrl: true,
+      capturedEpoch: 0,
+      wasWarmHit: false
+    })
+    for (let index = 0; index < 96; index += 1) {
+      await cache.acquire(`https://t.alcy.cc/pic/pc/evict-fill-${index}.webp`)
+    }
+    assert.equal(cache.peek(evictU), null)
+    const evictB2 = await cache.acquire(evictU)
+    assert.notEqual(evictB2.src, evictB1.src)
+    const evictRevisit = tracker.resolveMountDecision({
+      sourceKey: evictU,
+      displaySrc: evictB2.src,
+      isObjectUrl: true
+    })
+    assert.equal(evictRevisit.initialState, 'rehydrating')
+    assert.equal(evictRevisit.skipReveal, true)
+
+    // 5. Invalidated b1 vs rebuilt b2: late b1 success MUST NOT record b1 or poison never-revealed source
+    const brokenU = 'https://t.alcy.cc/pic/pc/broken-blob-u.webp'
+    const badB1 = await cache.acquire(brokenU)
+    const releaseBadB1 = cache.retain(brokenU, badB1.src)
+    cache.invalidate(brokenU, badB1.src)
+    const freshB2 = await cache.acquire(brokenU)
+    assert.notEqual(freshB2.src, badB1.src)
+    // Late decode success from invalidated badB1 returns false and does NOT mark brokenU revealed
+    assert.equal(
+      tracker.recordSettled({
+        sourceKey: brokenU,
+        displaySrc: badB1.src,
+        isObjectUrl: true,
+        capturedEpoch: 0,
+        wasWarmHit: false
+      }),
+      false
+    )
+    assert.equal(tracker.isBlobSourceRevealed(brokenU), false)
+    assert.equal(cache.isObjectUrlRevealed(brokenU, freshB2.src), false)
+    // Fresh b2 mounts as pending (first reveal since badB1 never succeeded)
+    const freshB2Mount = tracker.resolveMountDecision({
+      sourceKey: brokenU,
+      displaySrc: freshB2.src,
+      isObjectUrl: true
+    })
+    assert.equal(freshB2Mount.initialState, 'pending')
+    assert.equal(freshB2Mount.skipReveal, false)
+    // Once freshB2 succeeds, late invalidate on badB1 MUST NOT disturb freshB2
+    assert.equal(
+      tracker.recordSettled({
+        sourceKey: brokenU,
+        displaySrc: freshB2.src,
+        isObjectUrl: true,
+        capturedEpoch: 0,
+        wasWarmHit: false
+      }),
+      true
+    )
+    cache.invalidate(brokenU, badB1.src)
+    releaseBadB1()
+    assert.equal(cache.isObjectUrlRevealed(brokenU, freshB2.src), true)
+
+    // 6. Warm direct hit evicted from loadedDirectUrls returns false from recordSettled and does not resurrect
+    const smallTracker = createWallpaperThumbnailRevealTracker(2)
+    const u0 = 'https://images.unsplash.com/photo-u0?w=640'
+    const u1 = 'https://images.unsplash.com/photo-u1?w=640'
+    const u2 = 'https://images.unsplash.com/photo-u2?w=640'
+    smallTracker.recordSettled({ sourceKey: u0, displaySrc: u0, isObjectUrl: false, capturedEpoch: 0, wasWarmHit: false })
+    const warmU0 = smallTracker.resolveMountDecision({ sourceKey: u0, displaySrc: u0, isObjectUrl: false })
+    assert.equal(warmU0.directHit, true)
+    smallTracker.recordSettled({ sourceKey: u1, displaySrc: u1, isObjectUrl: false, capturedEpoch: 0, wasWarmHit: false })
+    smallTracker.recordSettled({ sourceKey: u2, displaySrc: u2, isObjectUrl: false, capturedEpoch: 0, wasWarmHit: false })
+    assert.equal(smallTracker.isDirectImageLoaded(u0), false)
+    assert.equal(
+      smallTracker.recordSettled({
+        sourceKey: u0,
+        displaySrc: u0,
+        isObjectUrl: false,
+        capturedEpoch: warmU0.capturedEpoch,
+        wasWarmHit: true
+      }),
+      false
+    )
+    assert.equal(smallTracker.isDirectImageLoaded(u0), false)
   })
 })
