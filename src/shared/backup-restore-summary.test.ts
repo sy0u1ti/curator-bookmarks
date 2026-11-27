@@ -967,3 +967,20 @@ test('whole-key object replacement discloses omitted subfield resets while omitt
   assert.equal((storageState[NEWTAB_BACKUP_FIELDS.focus] as { breakMinutes: number }).breakMinutes, 12)
 })
 
+test('note-only backfill record without manualTags opens auto recovery point preview and restores cleanly', async () => {
+  const bm = { id: '10', title: 'Alpha', url: 'https://alpha.example/a', path: 'Bookmarks Bar' }
+  await setBookmarkNotes(bm, '仅备注回填内容')
+  const autoEmpty = makeBaseBackup({
+    source: 'auto',
+    chromeBookmarks: {
+      exportedAt: '2026-11-27T00:00:00.000Z',
+      tree: [{ id: '0', title: '', children: [{ id: '1', parentId: '0', title: 'Bookmarks Bar', children: [{ id: '10', parentId: '1', title: 'Alpha', url: 'https://alpha.example/a' }] }] }]
+    }
+  })
+  const preview = await buildBackupRestorePreview(autoEmpty, 'note-only-point.json')
+  const mode = await describeBackupRestoreMode(autoEmpty, 'tagsOnly')
+  assert.match(mode.willReplace, /清除 1 条本地标签\/笔记记录/)
+  assert.ok(preview.warnings.some((w) => w.includes('清除当前 1 条范围内无备份记录的本地标签/笔记')))
+  await restoreCuratorBackup(autoEmpty, 'tagsOnly')
+  assert.equal((await loadBookmarkTagIndex()).records['10'], undefined)
+})

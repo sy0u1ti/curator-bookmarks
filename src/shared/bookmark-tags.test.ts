@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { IDBFactory } from 'fake-indexeddb'
+import { setCuratorDataDbFailureForTest } from './repositories/curator-data-db.js'
 import {
   __resetBookmarkTagRepositoryForTest,
   BOOKMARK_TAG_NOTES_LIMIT,
@@ -9,6 +10,7 @@ import {
   addManualTagsToBookmarksDetailed,
   appendBookmarkNotes,
   backfillMissingBookmarkMetadata,
+  previewMissingBookmarkMetadataBackfill,
   collectBookmarkLibraryTags,
   createEmptyBookmarkTagIndex,
   getEffectiveBookmarkTags,
@@ -201,8 +203,15 @@ test('tag import accepts an explicitly newer manual choice', () => {
   assert.equal(result.index.records['25'].manualUpdatedAt, 40)
 })
 
-function setupIsolatedTagStorage(): void {
-  let storageState: Record<string, unknown> = {}
+function setupIsolatedTagStorage(): {
+  getStorage: () => Record<string, unknown>
+  getSetCalls: () => number
+  setFailSet: (message: string | null) => void
+} {
+  const storageState: Record<string, unknown> = {}
+  let setCalls = 0
+  let failSetMessage: string | null = null
+  let lastErrorMessage = ''
   __resetBookmarkTagRepositoryForTest()
   Object.defineProperty(globalThis, 'indexedDB', {
     configurable: true,
@@ -214,7 +223,7 @@ function setupIsolatedTagStorage(): void {
     value: {
       runtime: {
         get lastError() {
-          return undefined
+          return lastErrorMessage ? { message: lastErrorMessage } : undefined
         }
       },
       storage: {
@@ -230,6 +239,16 @@ function setupIsolatedTagStorage(): void {
             callback(result)
           },
           set(payload: Record<string, unknown>, callback: () => void) {
+            setCalls += 1
+            if (failSetMessage) {
+              lastErrorMessage = failSetMessage
+              try {
+                callback()
+              } finally {
+                lastErrorMessage = ''
+              }
+              return
+            }
             for (const [key, value] of Object.entries(payload)) {
               storageState[key] = structuredClone(value)
             }
@@ -245,7 +264,11 @@ function setupIsolatedTagStorage(): void {
       }
     } as unknown as typeof chrome
   })
-  storageState = {}
+  return {
+    getStorage: () => storageState,
+    getSetCalls: () => setCalls,
+    setFailSet: (message: string | null) => { failSetMessage = message }
+  }
 }
 
 test('normalizeBookmarkNotes trims, normalizes newlines, strips empty notes, and clamps length', () => {
@@ -680,4 +703,236 @@ test('backfillMissingBookmarkMetadata fills empty manualTags and notes without o
   assert.equal(result.index.records['bf-2']?.source, 'auto_analyze')
   assert.deepEqual(result.index.records['bf-3']?.manualTags, ['已有完整标签'])
   assert.equal(result.index.records['bf-3']?.notes, '已有完整笔记')
+})
+
+test('previewMissingBookmarkMetadataBackfill performs zero writes on legacy copy and matches empty-field rules', async () => {
+  const env = setupIsolatedTagStorage()
+  const storage = env.getStorage()
+  const existingRecord = buildRecord('bf-complete', 'https://complete.example/', {
+    manualTags: ['已有标签'],
+    notes: '已有笔记',
+    updatedAt: 500
+  })
+  const partialRecord = buildRecord('bf-partial', 'https://partial.example/', {
+    manualTags: ['已有标签'],
+    notes: '',
+    updatedAt: 500
+  })
+  storage.curatorBookmarkTagIndex = {
+    version: 1,
+    updatedAt: 500,
+    records: {
+      'bf-complete': existingRecord,
+      'bf-partial': partialRecord
+    }
+  }
+
+  const noopPreview = await previewMissingBookmarkMetadataBackfill([
+    {
+      bookmark: { id: 'bf-complete', title: 'Complete', url: 'https://complete.example/', path: '书签栏' },
+      manualTags: ['导入标签'],
+      notes: '导入笔记'
+    }
+  ], 1000)
+  assert.deepEqual(noopPreview.updatedBookmarkIds, [])
+  assert.deepEqual(noopPreview.actionableEntries, [])
+  assert.equal(env.getSetCalls(), 0)
+  const dbs = typeof indexedDB.databases === 'function' ? await indexedDB.databases() : []
+  assert.equal(dbs.some((db) => db.name === 'curatorData'), false)
+
+  const partialPreview = await previewMissingBookmarkMetadataBackfill([
+    {
+      bookmark: { id: 'bf-complete', title: 'Complete', url: 'https://complete.example/', path: '书签栏' },
+      manualTags: ['忽略'],
+      notes: '忽略'
+    },
+    {
+      bookmark: { id: 'bf-partial', title: 'Partial', url: 'https://partial.example/', path: '书签栏' },
+      manualTags: ['忽略标签'],
+      notes: '补全的笔记'
+    }
+  ], 1000)
+  assert.deepEqual(partialPreview.updatedBookmarkIds, ['bf-partial'])
+  assert.equal(partialPreview.actionableEntries.length, 1)
+  assert.equal(env.getSetCalls(), 0)
+})
+
+test('backfillMissingBookmarkMetadata re-checks live notes at commit time without overwriting concurrent user notes', async () => {
+  setupIsolatedTagStorage()
+  const target = { id: 'bf-race', title: 'Race', url: 'https://race.example/', path: '书签栏' }
+  const entry = { bookmark: target, manualTags: ['导入标签'], notes: '导入笔记' }
+
+  const preview = await previewMissingBookmarkMetadataBackfill([entry], 1000)
+  assert.deepEqual(preview.updatedBookmarkIds, ['bf-race'])
+
+  // User adds a manual note between preview/backup and commit
+  await setBookmarkNotes(target, '用户刚刚写下的笔记', 1500)
+
+  const committed = await backfillMissingBookmarkMetadata(preview.actionableEntries, 2000)
+  assert.deepEqual(committed.updatedBookmarkIds, ['bf-race'])
+  assert.deepEqual(committed.index.records['bf-race']?.manualTags, ['导入标签'])
+  assert.equal(committed.index.records['bf-race']?.notes, '用户刚刚写下的笔记')
+
+  // If both manualTags and notes were added concurrently, commit performs zero overwrite
+  const target2 = { id: 'bf-race-2', title: 'Race 2', url: 'https://race2.example/', path: '书签栏' }
+  const entry2 = { bookmark: target2, notes: '旧导入笔记' }
+  const preview2 = await previewMissingBookmarkMetadataBackfill([entry2], 2100)
+  assert.deepEqual(preview2.updatedBookmarkIds, ['bf-race-2'])
+  await setBookmarkNotes(target2, '用户新笔记', 2200)
+  const committed2 = await backfillMissingBookmarkMetadata(preview2.actionableEntries, 2300)
+  assert.deepEqual(committed2.updatedBookmarkIds, [])
+  assert.equal(committed2.index.records['bf-race-2']?.notes, '用户新笔记')
+})
+
+test('101-item batched backfill stops cleanly on batch 2 failure and retry preview selects only the remaining 1 item', async () => {
+  const env = setupIsolatedTagStorage()
+  const entries = Array.from({ length: 101 }, (_, idx) => ({
+    bookmark: {
+      id: `bf-batch-${idx + 1}`,
+      title: `Item ${idx + 1}`,
+      url: `https://batch.example/item-${idx + 1}`,
+      path: '书签栏'
+    },
+    manualTags: [`tag-${idx + 1}`],
+    notes: `note-${idx + 1}`
+  }))
+
+  const initialPreview = await previewMissingBookmarkMetadataBackfill(entries, 1000)
+  assert.equal(initialPreview.updatedBookmarkIds.length, 101)
+
+  const batch1 = await backfillMissingBookmarkMetadata(initialPreview.actionableEntries.slice(0, 100), 1000)
+  assert.equal(batch1.updatedBookmarkIds.length, 100)
+
+  // Simulate batch 2 write failure (IDB write + local fallback both fail after reading batch 1)
+  setCuratorDataDbFailureForTest(() => new Error('idb write blocked'))
+  env.setFailSet('QUOTA_BYTES quota exceeded')
+  try {
+    await assert.rejects(
+      () => backfillMissingBookmarkMetadata(initialPreview.actionableEntries.slice(100), 1000),
+      /QUOTA_BYTES/
+    )
+  } finally {
+    setCuratorDataDbFailureForTest(null)
+    env.setFailSet(null)
+  }
+
+  // Retry preview against the same 101 entries selects only the 1 remaining item
+  const retryPreview = await previewMissingBookmarkMetadataBackfill(entries, 2000)
+  assert.deepEqual(retryPreview.updatedBookmarkIds, ['bf-batch-101'])
+  assert.equal(retryPreview.actionableEntries.length, 1)
+
+  const retryCommit = await backfillMissingBookmarkMetadata(retryPreview.actionableEntries, 2000)
+  assert.deepEqual(retryCommit.updatedBookmarkIds, ['bf-batch-101'])
+  assert.equal(Object.keys(retryCommit.index.records).length, 101)
+  assert.equal(retryCommit.index.records['bf-batch-101']?.notes, 'note-101')
+})
+
+test('previewMissingBookmarkMetadataBackfill rejects unreadable migrated tag store instead of pretending empty', async () => {
+  const env = setupIsolatedTagStorage()
+  env.getStorage().curatorBookmarkTagIndex = {
+    version: 1,
+    updatedAt: 500,
+    migratedTo: 'indexedDB',
+    repository: 'bookmarkTags',
+    recordCount: 1,
+    records: {}
+  }
+  await assert.rejects(
+    () => previewMissingBookmarkMetadataBackfill([
+      {
+        bookmark: { id: 'bf-broken', title: 'Broken', url: 'https://broken.example/', path: '书签栏' },
+        manualTags: ['tag'],
+        notes: 'note'
+      }
+    ], 1000),
+    /标签与备注主库缺少已迁移记录/
+  )
+})
+
+test('backfillMissingBookmarkMetadata skips deleted bookmarks and URL-changed bookmarks when resolveLiveBookmarks is supplied', async () => {
+  setupIsolatedTagStorage()
+  const bmEdited = { id: 'bf-edit', title: 'Edited', url: 'https://orig-a.example/', path: '书签栏' }
+  const bmDeleted = { id: 'bf-del', title: 'Deleted', url: 'https://orig-b.example/', path: '书签栏' }
+  const bmValid = { id: 'bf-ok', title: 'Valid', url: 'https://orig-c.example/', path: '书签栏' }
+
+  const res = await backfillMissingBookmarkMetadata([
+    { bookmark: bmEdited, manualTags: ['t-a'], notes: 'n-a' },
+    { bookmark: bmDeleted, manualTags: ['t-b'], notes: 'n-b' },
+    { bookmark: bmValid, manualTags: ['t-c'], notes: 'n-c' }
+  ], 3000, {
+    async resolveLiveBookmarks() {
+      return new Map([
+        ['bf-edit', { url: 'https://changed-a.example/', title: 'Edited', path: '书签栏' }],
+        ['bf-ok', { url: 'https://orig-c.example/', title: 'Valid Renamed', path: '书签栏 / 新目录' }]
+      ])
+    }
+  })
+
+  assert.deepEqual(res.updatedBookmarkIds, ['bf-ok'])
+  assert.equal(res.index.records['bf-edit'], undefined)
+  assert.equal(res.index.records['bf-del'], undefined)
+  assert.equal(res.index.records['bf-ok']?.notes, 'n-c')
+  assert.equal(res.index.records['bf-ok']?.title, 'Valid Renamed')
+})
+
+test('previewMissingBookmarkMetadataBackfill applies VersionError compatibility matching formal loadBookmarkTagIndex with zero writes', async () => {
+  const env = setupIsolatedTagStorage()
+  const v2Db = await new Promise<IDBDatabase>((resolve, reject) => {
+    const req = indexedDB.open('curatorData', 2)
+    req.onupgradeneeded = () => {
+      const db = req.result
+      if (!db.objectStoreNames.contains('bookmarkTags')) db.createObjectStore('bookmarkTags', { keyPath: 'bookmarkId' })
+      if (!db.objectStoreNames.contains('metadata')) db.createObjectStore('metadata', { keyPath: 'key' })
+    }
+    req.onsuccess = () => resolve(req.result)
+    req.onerror = () => reject(req.error)
+  })
+  const v2Row = buildRecord('bf-v2', 'https://v2.example/', { notes: '主库高版本已有备注', updatedAt: 500 })
+  await new Promise<void>((resolve, reject) => {
+    const tx = v2Db.transaction(['bookmarkTags', 'metadata'], 'readwrite')
+    tx.objectStore('bookmarkTags').put(v2Row)
+    tx.objectStore('metadata').put({ key: 'bookmarkTags', version: 1, updatedAt: 500, recordCount: 1, migratedAt: 500 })
+    tx.oncomplete = () => resolve()
+    tx.onerror = () => reject(tx.error)
+  })
+  v2Db.close()
+
+  const localEmptyNoteRow = buildRecord('bf-v2', 'https://v2.example/', { manualTags: ['已有标签'], notes: '', updatedAt: 500 })
+  env.getStorage().curatorBookmarkTagIndex = {
+    version: 1,
+    updatedAt: 500,
+    records: { 'bf-v2': localEmptyNoteRow }
+  }
+
+  const entry = { bookmark: { id: 'bf-v2', title: 'V2', url: 'https://v2.example/', path: '书签栏' }, notes: '应补全的备注' }
+  const preview = await previewMissingBookmarkMetadataBackfill([entry], 1000)
+  assert.deepEqual(preview.updatedBookmarkIds, ['bf-v2'])
+  assert.equal(env.getSetCalls(), 0)
+  const formal = await loadBookmarkTagIndex()
+  assert.equal(formal.records['bf-v2']?.notes || '', '')
+})
+
+test('backfillMissingBookmarkMetadata rejects live URL whose hash route changed while keeping tag duplicateKey format', async () => {
+  const env = setupIsolatedTagStorage()
+  const hashEntry = {
+    bookmark: { id: 'bf-hash-changed', title: 'App A', url: 'https://docs.example/app#/A', path: '书签栏' },
+    notes: 'route A note'
+  }
+  const skipped = await backfillMissingBookmarkMetadata([hashEntry], 1000, {
+    resolveLiveBookmarks: async () => new Map([
+      ['bf-hash-changed', { url: 'https://docs.example/app#/B', title: 'App B', path: '书签栏' }]
+    ])
+  })
+  assert.deepEqual(skipped.updatedBookmarkIds, [])
+  assert.equal(skipped.index.records['bf-hash-changed'], undefined)
+  assert.equal(env.getSetCalls(), 0)
+
+  const matched = await backfillMissingBookmarkMetadata([hashEntry], 2000, {
+    resolveLiveBookmarks: async () => new Map([
+      ['bf-hash-changed', { url: 'https://DOCS.EXAMPLE/app#/A', title: 'App A', path: '书签栏' }]
+    ])
+  })
+  assert.deepEqual(matched.updatedBookmarkIds, ['bf-hash-changed'])
+  assert.equal(matched.index.records['bf-hash-changed']?.notes, 'route A note')
+  assert.equal(matched.index.records['bf-hash-changed']?.duplicateKey, 'https://docs.example/app')
 })

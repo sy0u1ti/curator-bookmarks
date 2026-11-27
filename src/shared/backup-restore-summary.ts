@@ -258,7 +258,7 @@ function simulateAutoTagRestoreImpact(
   for (const [id, existing] of Object.entries(localTagIndex.records)) {
     const next = simulated.index.records[id]
     if (!next) {
-      if (existing.tags.length > 0 || existing.manualTags.length > 0 || Boolean(existing.notes)) {
+      if ((existing.tags?.length || 0) > 0 || (existing.manualTags?.length || 0) > 0 || Boolean(existing.notes)) {
         clearedRecordCount += 1
       }
     } else if (existing.notes && !next.notes) {

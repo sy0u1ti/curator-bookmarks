@@ -159,6 +159,21 @@ export interface BackfillBookmarkMetadataResult {
   updatedBookmarkIds: string[]
 }
 
+export interface BackfillBookmarkMetadataPreview {
+  updatedBookmarkIds: string[]
+  actionableEntries: BookmarkMetadataBackfillEntry[]
+}
+
+export interface LiveBookmarkMetadataTarget {
+  url: string
+  title?: string
+  path?: string
+}
+
+export interface BackfillMissingBookmarkMetadataOptions {
+  resolveLiveBookmarks?: () => Promise<ReadonlyMap<string, LiveBookmarkMetadataTarget>>
+}
+
 export interface BookmarkTagRestoreScope {
   bookmarkIds?: Iterable<string>
   duplicateKeys?: Iterable<string>
@@ -1197,9 +1212,132 @@ export async function restoreManualTagsSnapshot(
   })
 }
 
-export async function backfillMissingBookmarkMetadata(
+function computeMissingBookmarkMetadataBackfill(
+  current: BookmarkTagIndex,
+  entries: readonly BookmarkMetadataBackfillEntry[],
+  now: number,
+  liveBookmarksById?: ReadonlyMap<string, LiveBookmarkMetadataTarget>
+): {
+  nextRecords: Record<string, BookmarkTagRecord>
+  changed: boolean
+  updatedBookmarkIds: string[]
+  actionableEntries: BookmarkMetadataBackfillEntry[]
+} {
+  let nextRecords = current.records
+  const updatedIds = new Set<string>()
+  const actionableEntries: BookmarkMetadataBackfillEntry[] = []
+
+  for (const entry of entries) {
+    const resolvedTarget = resolveBookmarkTagTarget(entry.bookmark)
+    if (!resolvedTarget.bookmarkId) {
+      continue
+    }
+
+    const incomingTags = normalizeBookmarkTags(entry.manualTags)
+    const incomingNotes = normalizeBookmarkNotes(entry.notes)
+    if (!incomingTags.length && !incomingNotes) {
+      continue
+    }
+
+    const existingRecord = nextRecords[resolvedTarget.bookmarkId]
+    const expectedUrl = resolvedTarget.url || existingRecord?.url || ''
+    if (!expectedUrl) {
+      continue
+    }
+
+    let url = expectedUrl
+    let targetTitle = resolvedTarget.title
+    let targetPath = resolvedTarget.path
+    if (liveBookmarksById) {
+      const liveTarget = liveBookmarksById.get(resolvedTarget.bookmarkId)
+      const liveUrl = typeof liveTarget?.url === 'string' ? liveTarget.url.trim() : ''
+      if (!liveUrl || buildDuplicateKey(liveUrl) !== buildDuplicateKey(expectedUrl)) {
+        continue
+      }
+      url = liveUrl
+      targetTitle = liveTarget?.title || targetTitle
+      targetPath = liveTarget?.path || targetPath
+    }
+
+    const shouldBackfillTags = incomingTags.length > 0 && !normalizeBookmarkTags(existingRecord?.manualTags).length
+    const shouldBackfillNotes = Boolean(incomingNotes) && !normalizeBookmarkNotes(existingRecord?.notes)
+    if (!shouldBackfillTags && !shouldBackfillNotes) {
+      continue
+    }
+
+    const baseRecord = existingRecord || createManualBaseTagRecord(
+      resolvedTarget.bookmarkId,
+      url,
+      targetTitle,
+      targetPath,
+      now
+    )
+    if (!baseRecord) {
+      continue
+    }
+
+    const normalizedRecord = normalizeBookmarkTagRecord({
+      ...baseRecord,
+      bookmarkId: resolvedTarget.bookmarkId,
+      url,
+      normalizedUrl: normalizeBookmarkTagUrl(url),
+      duplicateKey: buildBookmarkTagDuplicateKey(url),
+      title: existingRecord?.title || targetTitle || baseRecord.title,
+      path: existingRecord?.path || targetPath || baseRecord.path,
+      source: existingRecord?.source || 'imported',
+      ...(shouldBackfillTags ? {
+        manualTags: incomingTags,
+        manualUpdatedAt: now
+      } : {}),
+      ...(shouldBackfillNotes ? {
+        notes: incomingNotes,
+        notesUpdatedAt: now
+      } : {}),
+      updatedAt: now
+    })
+    if (!hasUsefulBookmarkTagData(normalizedRecord)) {
+      continue
+    }
+
+    if (nextRecords === current.records) {
+      nextRecords = { ...current.records }
+    }
+    nextRecords[resolvedTarget.bookmarkId] = normalizedRecord
+    updatedIds.add(resolvedTarget.bookmarkId)
+    actionableEntries.push(entry)
+  }
+
+  return {
+    nextRecords,
+    changed: nextRecords !== current.records,
+    updatedBookmarkIds: [...updatedIds],
+    actionableEntries
+  }
+}
+
+export async function previewMissingBookmarkMetadataBackfill(
   entries: readonly BookmarkMetadataBackfillEntry[],
   now = Date.now()
+): Promise<BackfillBookmarkMetadataPreview> {
+  if (!Array.isArray(entries) || !entries.length) {
+    return {
+      updatedBookmarkIds: [],
+      actionableEntries: []
+    }
+  }
+  await bookmarkTagIndexWriteQueue.catch(() => {})
+  const current = await loadBookmarkTagIndexReadOnly()
+  const planned = computeMissingBookmarkMetadataBackfill(current, entries, now)
+  return {
+    updatedBookmarkIds: planned.updatedBookmarkIds,
+    actionableEntries: planned.actionableEntries
+  }
+}
+
+export async function backfillMissingBookmarkMetadata(
+  entries: readonly BookmarkMetadataBackfillEntry[],
+  now = Date.now(),
+  options?: BackfillMissingBookmarkMetadataOptions
 ): Promise<BackfillBookmarkMetadataResult> {
   if (!Array.isArray(entries) || !entries.length) {
     return {
@@ -1208,90 +1346,36 @@ export async function backfillMissingBookmarkMetadata(
     }
   }
 
-  let updatedIds = new Set<string>()
-  const index = await updateBookmarkTagIndex((current) => {
-    let nextRecords = current.records
-    updatedIds = new Set<string>()
+  let updatedBookmarkIds: string[] = []
+  const task = bookmarkTagIndexWriteQueue.then(async () => {
+    return withLocalStorageTransaction(async (transaction) => {
+      const liveBookmarksById = options?.resolveLiveBookmarks
+        ? await options.resolveLiveBookmarks()
+        : undefined
+      return updateBookmarkTagIndexInRepository((current) => {
+        const computed = computeMissingBookmarkMetadataBackfill(current, entries, now, liveBookmarksById)
+        updatedBookmarkIds = computed.updatedBookmarkIds
+        if (!computed.changed) {
+          return current
+        }
 
-    for (const entry of entries) {
-      const resolvedTarget = resolveBookmarkTagTarget(entry.bookmark)
-      if (!resolvedTarget.bookmarkId) {
-        continue
-      }
-
-      const incomingTags = normalizeBookmarkTags(entry.manualTags)
-      const incomingNotes = normalizeBookmarkNotes(entry.notes)
-      if (!incomingTags.length && !incomingNotes) {
-        continue
-      }
-
-      const existingRecord = nextRecords[resolvedTarget.bookmarkId]
-      const url = resolvedTarget.url || existingRecord?.url || ''
-      if (!url) {
-        continue
-      }
-
-      const shouldBackfillTags = incomingTags.length > 0 && !normalizeBookmarkTags(existingRecord?.manualTags).length
-      const shouldBackfillNotes = Boolean(incomingNotes) && !normalizeBookmarkNotes(existingRecord?.notes)
-      if (!shouldBackfillTags && !shouldBackfillNotes) {
-        continue
-      }
-
-      const baseRecord = existingRecord || createManualBaseTagRecord(
-        resolvedTarget.bookmarkId,
-        url,
-        resolvedTarget.title,
-        resolvedTarget.path,
-        now
-      )
-      if (!baseRecord) {
-        continue
-      }
-
-      const normalizedRecord = normalizeBookmarkTagRecord({
-        ...baseRecord,
-        bookmarkId: resolvedTarget.bookmarkId,
-        url,
-        normalizedUrl: normalizeBookmarkTagUrl(url),
-        duplicateKey: buildBookmarkTagDuplicateKey(url),
-        title: existingRecord?.title || resolvedTarget.title || baseRecord.title,
-        path: existingRecord?.path || resolvedTarget.path || baseRecord.path,
-        source: existingRecord?.source || 'imported',
-        ...(shouldBackfillTags ? {
-          manualTags: incomingTags,
-          manualUpdatedAt: now
-        } : {}),
-        ...(shouldBackfillNotes ? {
-          notes: incomingNotes,
-          notesUpdatedAt: now
-        } : {}),
-        updatedAt: now
-      })
-      if (!hasUsefulBookmarkTagData(normalizedRecord)) {
-        continue
-      }
-
-      if (nextRecords === current.records) {
-        nextRecords = { ...current.records }
-      }
-      nextRecords[resolvedTarget.bookmarkId] = normalizedRecord
-      updatedIds.add(resolvedTarget.bookmarkId)
-    }
-
-    if (nextRecords === current.records) {
-      return current
-    }
-
-    return {
-      version: BOOKMARK_TAG_INDEX_VERSION,
-      updatedAt: now,
-      records: nextRecords
-    }
+        const nextIndex = normalizeBookmarkTagIndex({
+          version: BOOKMARK_TAG_INDEX_VERSION,
+          updatedAt: now,
+          records: computed.nextRecords
+        })
+        assertBookmarkTagIndexWithinQuota(nextIndex)
+        return nextIndex
+      }, transaction)
+    })
   })
+
+  bookmarkTagIndexWriteQueue = task.catch(() => {})
+  const index = await task
 
   return {
     index,
-    updatedBookmarkIds: [...updatedIds]
+    updatedBookmarkIds
   }
 }
 

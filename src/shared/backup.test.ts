@@ -11,6 +11,7 @@ import {
   readAutoBackupPoint,
   recoverInterruptedCuratorBackupRestore,
   restoreCuratorBackup,
+  stageAutoBackupBeforeDangerousOperation,
   type BackupRestoreMutationLock,
   type BackupRestoreMode,
   type CuratorBackupFileV1
@@ -2309,3 +2310,96 @@ test('safeFull failure after RSS cache pruning rolls back RSS_CACHE_STORAGE_KEY'
   assert.deepEqual(storageState[RSS_CACHE_STORAGE_KEY], previousCache)
 })
 
+test('stageAutoBackupBeforeDangerousOperation performs zero tag migration writes on autoBackups failure, cleans orphan payload on index failure, and discard preserves 5 existing points', async () => {
+  const legacyCopy = {
+    version: 1,
+    updatedAt: 500,
+    records: {
+      '10': {
+        bookmarkId: '10', url: 'https://legacy.example/1', normalizedUrl: 'https://legacy.example/1',
+        duplicateKey: 'https://legacy.example/1', title: 'Legacy', path: 'Bookmarks bar',
+        tags: [], manualTags: ['keep'], notes: '', updatedAt: 500, manualUpdatedAt: 500, source: 'manual'
+      }
+    }
+  }
+  storageState[STORAGE_KEYS.bookmarkTagIndex] = structuredClone(legacyCopy)
+
+  const origIdb = globalThis.indexedDB
+  globalThis.indexedDB = {
+    databases: () => origIdb.databases(),
+    open(name: string, version?: number) {
+      if (name === AUTO_BACKUP_DB_NAME) {
+        throw new DOMException('quota exceeded', 'QuotaExceededError')
+      }
+      return origIdb.open(name, version)
+    }
+  } as unknown as IDBFactory
+  try {
+    await assert.rejects(
+      () => stageAutoBackupBeforeDangerousOperation({ kind: 'external-import', source: 'options', reason: 'quota fail', estimatedChangeCount: 1 }),
+      /自动备份失败/
+    )
+  } finally {
+    globalThis.indexedDB = origIdb
+  }
+  assert.equal(storageSetCalls, 0)
+  assert.deepEqual(storageState[STORAGE_KEYS.bookmarkTagIndex], legacyCopy)
+  const dbsAfterFail = typeof indexedDB.databases === 'function' ? await indexedDB.databases() : []
+  assert.equal(dbsAfterFail.some((db) => db.name === 'curatorData'), false)
+
+  // Index write failure cleans up orphan IDB payload
+  beforeStorageSet = (payload) => {
+    if (Object.prototype.hasOwnProperty.call(payload, STORAGE_KEYS.autoBackupIndex)) {
+      throw new Error('auto backup index write blocked')
+    }
+  }
+  try {
+    await assert.rejects(
+      () => stageAutoBackupBeforeDangerousOperation({ kind: 'external-import', source: 'options', reason: 'index fail', estimatedChangeCount: 1 }),
+      /auto backup index write blocked/
+    )
+  } finally {
+    beforeStorageSet = null
+  }
+  assert.deepEqual(await listAutoBackupPoints(), [])
+  const countAutoBackupsInIdb = async () => {
+    const db = await new Promise<IDBDatabase>((resolve, reject) => {
+      const req = indexedDB.open(AUTO_BACKUP_DB_NAME, AUTO_BACKUP_DB_VERSION)
+      req.onsuccess = () => resolve(req.result)
+      req.onerror = () => reject(req.error)
+    })
+    try {
+      return await new Promise<string[]>((resolve, reject) => {
+        const tx = db.transaction(AUTO_BACKUP_STORE, 'readonly')
+        const req = tx.objectStore(AUTO_BACKUP_STORE).getAllKeys()
+        tx.oncomplete = () => resolve((req.result || []).map(String))
+        tx.onerror = () => reject(tx.error)
+      })
+    } finally { db.close() }
+  }
+  assert.deepEqual(await countAutoBackupsInIdb(), [])
+
+  // Seed 5 existing recovery points; staged discard preserves all 5 without evicting oldest, while commit trims oldest
+  const seedIds: string[] = []
+  const seedIndex: Array<Record<string, unknown>> = []
+  for (let i = 1; i <= 5; i += 1) {
+    const id = `auto-${1000 * i}-seed0${i}`
+    seedIds.push(id)
+    seedIndex.push({ backupId: id, fileName: `seed-${i}.json`, createdAt: 1000 * i, skipped: false, sizeBytes: 100, kind: 'external-import', source: 'options', operationReason: `seed ${i}` })
+    await putAutoBackupRecord({ backupId: id, createdAt: 1000 * i, payload: buildBackup({ includeMissingBookmark: false }) })
+  }
+  storageState[STORAGE_KEYS.autoBackupIndex] = seedIndex
+
+  const stagedDiscard = await stageAutoBackupBeforeDangerousOperation({ kind: 'external-import', source: 'options', reason: 'zero commit', estimatedChangeCount: 1, now: 6000 })
+  await stagedDiscard.discard()
+  assert.deepEqual((await listAutoBackupPoints()).map((p) => p.backupId), [...seedIds].reverse())
+  assert.deepEqual((await countAutoBackupsInIdb()).sort(), [...seedIds].sort())
+
+  const stagedCommit = await stageAutoBackupBeforeDangerousOperation({ kind: 'external-import', source: 'options', reason: 'real commit', estimatedChangeCount: 1, now: 7000 })
+  await stagedCommit.commit()
+  const finalPoints = (await listAutoBackupPoints()).map((p) => p.backupId)
+  assert.equal(finalPoints.length, 5)
+  assert.equal(finalPoints[0], stagedCommit.result.backupId)
+  assert.equal(finalPoints.includes(seedIds[0]), false)
+  assert.equal((await countAutoBackupsInIdb()).includes(seedIds[0]), false)
+})

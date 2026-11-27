@@ -90,8 +90,17 @@ export async function readExistingCuratorDataStoreWithMeta<T extends object>(
     } catch {
       databases = null
     }
-    if (Array.isArray(databases) && !databases.some((entry) => entry?.name === CURATOR_DATA_DB_NAME)) {
-      return null
+    if (Array.isArray(databases)) {
+      const existingEntry = databases.find((entry) => entry?.name === CURATOR_DATA_DB_NAME)
+      if (!existingEntry) {
+        return null
+      }
+      if (typeof existingEntry.version === 'number' && existingEntry.version > CURATOR_DATA_DB_VERSION) {
+        throw new DOMException(
+          `The requested version (${CURATOR_DATA_DB_VERSION}) is less than the existing version (${existingEntry.version}).`,
+          'VersionError'
+        )
+      }
     }
   }
 
@@ -134,6 +143,13 @@ export async function readExistingCuratorDataStoreWithMeta<T extends object>(
   })
   if (!db) {
     return null
+  }
+  if (db.version > CURATOR_DATA_DB_VERSION) {
+    db.close()
+    throw new DOMException(
+      `The requested version (${CURATOR_DATA_DB_VERSION}) is less than the existing version (${db.version}).`,
+      'VersionError'
+    )
   }
 
   try {

@@ -1,0 +1,643 @@
+import { BOOKMARKS_BAR_ID } from '../shared/constants.js'
+import {
+  createBookmark,
+  getBookmarkTree,
+  removeBookmark
+} from '../shared/bookmarks-api.js'
+import { withSuppressedAutoBookmarkMutations } from '../shared/auto-mutation-suppression.js'
+import { buildDuplicateKey } from '../shared/text.js'
+import {
+  backfillMissingBookmarkMetadata,
+  normalizeBookmarkNotes,
+  normalizeBookmarkTags,
+  previewMissingBookmarkMetadataBackfill,
+  type BookmarkMetadataBackfillEntry,
+  type BookmarkTagIndex
+} from '../shared/bookmark-tags.js'
+import { classifyBookmarkTagErrorReason } from '../shared/repositories/tag-repository.js'
+import {
+  reconcileAutoBackupSettlements,
+  stageAutoBackupBeforeDangerousOperation,
+  type StagedAutoBackupHandle
+} from '../shared/backup.js'
+import { parseExternalBookmarksFile } from '../shared/bookmark-external-import.js'
+
+export interface ExistingImportBookmarkMatch {
+  id: string
+  url: string
+  title: string
+  path: string
+}
+
+export interface ExternalBookmarkImportDeps {
+  getBookmarkTree?: typeof getBookmarkTree
+  createBookmark?: typeof createBookmark
+  removeBookmark?: typeof removeBookmark
+  withSuppressedAutoBookmarkMutations?: typeof withSuppressedAutoBookmarkMutations
+  previewMissingBookmarkMetadataBackfill?: typeof previewMissingBookmarkMetadataBackfill
+  backfillMissingBookmarkMetadata?: typeof backfillMissingBookmarkMetadata
+  stageAutoBackupBeforeDangerousOperation?: typeof stageAutoBackupBeforeDangerousOperation
+  reconcileAutoBackupSettlements?: () => Promise<void>
+  now?: () => number
+}
+
+export interface ExternalBookmarkImportRunInput {
+  rawText: string
+  fileName: string
+  onProgress?: (status: string) => void
+  onTagIndexUpdated?: (index: BookmarkTagIndex) => void
+  onRefreshCatalog?: () => Promise<void>
+  deps?: ExternalBookmarkImportDeps
+}
+
+export interface ExternalBookmarkImportRunResult {
+  status: string
+  statusTone: 'neutral' | 'success' | 'error'
+  importedCount: number
+  persistedMetadataCount: number
+  backfilledMetadataCount: number
+  duplicateSkippedCount: number
+  invalidSkippedCount: number
+  failedEmptyFolderLabels: string[]
+  latestTagIndex?: BookmarkTagIndex
+}
+
+interface CreatedImportFolder {
+  id: string
+  label: string
+}
+
+export function collectExistingBookmarksByUrlKey(
+  nodes: readonly chrome.bookmarks.BookmarkTreeNode[]
+): Map<string, ExistingImportBookmarkMatch[]> {
+  const bookmarksByUrlKey = new Map<string, ExistingImportBookmarkMatch[]>()
+  const visit = (currentNode: chrome.bookmarks.BookmarkTreeNode, folderPath: string[]) => {
+    if (typeof currentNode.url === 'string' && currentNode.url.trim()) {
+      const duplicateKey = buildDuplicateKey(currentNode.url)
+      const bookmarkId = String(currentNode.id || '').trim()
+      if (duplicateKey && bookmarkId) {
+        const matches = bookmarksByUrlKey.get(duplicateKey) || []
+        matches.push({
+          id: bookmarkId,
+          url: currentNode.url.trim(),
+          title: String(currentNode.title || '').trim(),
+          path: folderPath.join(' / ')
+        })
+        bookmarksByUrlKey.set(duplicateKey, matches)
+      }
+      return
+    }
+    const folderTitle = String(currentNode.title || '').trim()
+    const nextFolderPath = folderTitle ? [...folderPath, folderTitle] : folderPath
+    for (const childNode of currentNode.children || []) {
+      visit(childNode, nextFolderPath)
+    }
+  }
+  for (const rootNode of nodes) {
+    visit(rootNode, [])
+  }
+  return bookmarksByUrlKey
+}
+
+function findBookmarkNodeById(
+  nodes: readonly chrome.bookmarks.BookmarkTreeNode[],
+  targetId: string
+): chrome.bookmarks.BookmarkTreeNode | null {
+  for (const node of nodes) {
+    if (String(node.id) === targetId) return node
+    if (node.children?.length) {
+      const found = findBookmarkNodeById(node.children, targetId)
+      if (found) return found
+    }
+  }
+  return null
+}
+
+function formatFailedEmptyFoldersSuffix(labels: readonly string[]): string {
+  if (!labels.length) return ''
+  return `（以下空目录未能自动清理：${labels.map((label) => `「${label}」`).join('、')}）`
+}
+
+async function settleStagedBackup(
+  handle: StagedAutoBackupHandle,
+  action: 'commit' | 'discard'
+): Promise<string | null> {
+  try {
+    if (action === 'commit') {
+      await handle.commit()
+    } else {
+      await handle.discard()
+    }
+    return null
+  } catch (error) {
+    console.warn(
+      action === 'commit' ? '[Curator] 确认自动恢复点失败' : '[Curator] 回滚未使用自动备份点失败',
+      {
+        stage: action === 'commit' ? 'commit-auto-backup' : 'discard-auto-backup',
+        reason: classifyBookmarkTagErrorReason(error, { allowGenericErrorNames: true, fallback: 'unknown-error' })
+      }
+    )
+    return error instanceof Error ? error.message : '请重试。'
+  }
+}
+
+export async function executeExternalBookmarkFileImport(
+  input: ExternalBookmarkImportRunInput
+): Promise<ExternalBookmarkImportRunResult> {
+  const getTree = input.deps?.getBookmarkTree ?? getBookmarkTree
+  const createNode = input.deps?.createBookmark ?? createBookmark
+  const removeNode = input.deps?.removeBookmark ?? removeBookmark
+  const runSuppressed = input.deps?.withSuppressedAutoBookmarkMutations ?? withSuppressedAutoBookmarkMutations
+  const previewBackfill = input.deps?.previewMissingBookmarkMetadataBackfill ?? previewMissingBookmarkMetadataBackfill
+  const applyBackfill = input.deps?.backfillMissingBookmarkMetadata ?? backfillMissingBookmarkMetadata
+  const stageAutoBackup = input.deps?.stageAutoBackupBeforeDangerousOperation ?? stageAutoBackupBeforeDangerousOperation
+  const reconcilePending = input.deps?.reconcileAutoBackupSettlements
+    ?? (() => reconcileAutoBackupSettlements({ strict: false }))
+  const nowFn = input.deps?.now ?? Date.now
+
+  let importStage = 'parse-file'
+  let importedCount = 0
+  let duplicateSkippedCount = 0
+  let invalidSkippedCount = 0
+  let persistedMetadataCount = 0
+  let backfilledMetadataCount = 0
+  let failedEmptyFolderLabels: string[] = []
+  let latestTagIndex: BookmarkTagIndex | undefined
+  let stagedBackup: StagedAutoBackupHandle | null = null
+  let backupCommitAttempted = false
+  let backupCommitted = false
+  const committedBackfillIds = new Set<string>()
+
+  const buildResult = (
+    status: string,
+    statusTone: 'neutral' | 'success' | 'error'
+  ): ExternalBookmarkImportRunResult => ({
+    status,
+    statusTone,
+    importedCount,
+    persistedMetadataCount,
+    backfilledMetadataCount,
+    duplicateSkippedCount,
+    invalidSkippedCount,
+    failedEmptyFolderLabels: [...failedEmptyFolderLabels],
+    ...(latestTagIndex ? { latestTagIndex } : {})
+  })
+
+  const notifyProgress = (status: string) => {
+    try {
+      input.onProgress?.(status)
+    } catch (callbackError) {
+      console.warn('[Curator] 外部书签导入更新进度失败', {
+        stage: 'notify-progress',
+        reason: classifyBookmarkTagErrorReason(callbackError, { allowGenericErrorNames: true, fallback: 'unknown-error' })
+      })
+    }
+  }
+
+  const notifyTagIndexUpdated = (index: BookmarkTagIndex) => {
+    try {
+      input.onTagIndexUpdated?.(index)
+    } catch (callbackError) {
+      console.warn('[Curator] 外部书签导入更新界面标签索引失败', {
+        stage: 'notify-tag-index',
+        reason: classifyBookmarkTagErrorReason(callbackError, { allowGenericErrorNames: true, fallback: 'unknown-error' })
+      })
+    }
+  }
+
+  const ensureBackupCommittedOnce = async () => {
+    if (!stagedBackup || backupCommitted || backupCommitAttempted) {
+      return
+    }
+    backupCommitAttempted = true
+    const failure = await settleStagedBackup(stagedBackup, 'commit')
+    if (failure === null) {
+      backupCommitted = true
+      stagedBackup = null
+    }
+  }
+
+  const resolveLiveBookmarkTargets = async () => {
+    const liveTree = await getTree()
+    const liveMap = new Map<string, { url: string; title: string; path: string }>()
+    for (const group of collectExistingBookmarksByUrlKey(liveTree).values()) {
+      for (const entry of group) {
+        liveMap.set(entry.id, { url: entry.url, title: entry.title, path: entry.path })
+      }
+    }
+    return liveMap
+  }
+
+  const cleanupEmptyCreatedFolders = async (
+    createdFolders: readonly CreatedImportFolder[]
+  ): Promise<string[]> => {
+    const failedLabels: string[] = []
+    for (let index = createdFolders.length - 1; index >= 0; index -= 1) {
+      const folder = createdFolders[index]
+      try {
+        const liveTree = await getTree()
+        const node = findBookmarkNodeById(liveTree, folder.id)
+        if (!node || node.url || (node.children && node.children.length > 0)) {
+          continue
+        }
+        await removeNode(folder.id)
+      } catch (cleanupError) {
+        if (!failedLabels.includes(folder.label)) {
+          failedLabels.push(folder.label)
+        }
+        console.warn('[Curator] 清理外部导入空目录失败', {
+          stage: 'cleanup-empty-folder',
+          reason: classifyBookmarkTagErrorReason(cleanupError, { allowGenericErrorNames: true, fallback: 'unknown-error' })
+        })
+      }
+    }
+    return failedLabels
+  }
+
+  const refreshCatalog = async () => {
+    if (!input.onRefreshCatalog) return
+    try {
+      await input.onRefreshCatalog()
+    } catch (refreshError) {
+      console.warn('[Curator] 外部书签导入刷新书签目录失败', {
+        stage: 'refresh-catalog',
+        reason: classifyBookmarkTagErrorReason(refreshError, { allowGenericErrorNames: true, fallback: 'unknown-error' })
+      })
+    }
+  }
+
+  // Reconcile any pending recovery-point settlements from previous runs before even no-op checks
+  try {
+    await reconcilePending()
+  } catch (reconcileError) {
+    console.warn('[Curator] 外部书签导入前续办自动恢复点失败', {
+      stage: 'reconcile-auto-backup',
+      reason: classifyBookmarkTagErrorReason(reconcileError, { allowGenericErrorNames: true, fallback: 'unknown-error' })
+    })
+  }
+
+  let importFolderTitle = ''
+  let invalidSuffix = ''
+  let totalToImport = 0
+
+  try {
+    const parsed = parseExternalBookmarksFile(input.rawText, input.fileName)
+    invalidSkippedCount = parsed.skippedCount
+    if (!parsed.items.length) {
+      const status = parsed.skippedCount > 0
+        ? `未找到可导入的 http/https 书签，已跳过 ${parsed.skippedCount} 条无效链接。`
+        : '未在文件中找到可导入的书签，请确认文件为 HTML、CSV 或 Markdown 格式。'
+      return buildResult(status, 'error')
+    }
+
+    const now = nowFn()
+    const nowDate = new Date(now)
+    const dateLabel = `${nowDate.getFullYear()}-${String(nowDate.getMonth() + 1).padStart(2, '0')}-${String(nowDate.getDate()).padStart(2, '0')}`
+    importFolderTitle = `外部导入 ${dateLabel}`
+
+    const tree = await getTree()
+    const rootChildren = tree[0]?.children || []
+    const otherBookmarksRoot = rootChildren.find((node) => node.id === '2' && typeof node.url !== 'string')
+    const fallbackRoot = rootChildren.find((node) => typeof node.url !== 'string' && Boolean(node.id))
+    const targetParentId = otherBookmarksRoot?.id || fallbackRoot?.id || BOOKMARKS_BAR_ID
+    const targetParentTitle = otherBookmarksRoot?.title || fallbackRoot?.title || ''
+
+    const existingBookmarksByUrlKey = collectExistingBookmarksByUrlKey(tree)
+    const seenImportUrlKeys = new Set<string>()
+    const itemsToImport: typeof parsed.items = []
+    const metadataBackfillEntries: BookmarkMetadataBackfillEntry[] = []
+    for (const item of parsed.items) {
+      const exactUrl = item.url.trim()
+      const urlKey = buildDuplicateKey(exactUrl)
+      if (!urlKey) {
+        duplicateSkippedCount += 1
+        continue
+      }
+      const existingMatches = existingBookmarksByUrlKey.get(urlKey)
+      if (existingMatches?.length) {
+        duplicateSkippedCount += 1
+        const normalizedTags = normalizeBookmarkTags(item.tags)
+        const normalizedNotes = normalizeBookmarkNotes(item.notes)
+        if (normalizedTags.length || normalizedNotes) {
+          for (const existingBookmark of existingMatches) {
+            metadataBackfillEntries.push({
+              bookmark: {
+                id: existingBookmark.id,
+                url: existingBookmark.url,
+                title: existingBookmark.title,
+                path: existingBookmark.path
+              },
+              ...(normalizedTags.length ? { manualTags: normalizedTags } : {}),
+              ...(normalizedNotes ? { notes: normalizedNotes } : {})
+            })
+          }
+        }
+        continue
+      }
+      if (seenImportUrlKeys.has(urlKey)) {
+        duplicateSkippedCount += 1
+        continue
+      }
+      seenImportUrlKeys.add(urlKey)
+      itemsToImport.push({ ...item, url: exactUrl })
+    }
+
+    importStage = 'preview-backfill'
+    const backfillPreview = metadataBackfillEntries.length
+      ? await previewBackfill(metadataBackfillEntries, now)
+      : { updatedBookmarkIds: [], actionableEntries: [] }
+    const actionableBackfillEntries = backfillPreview.actionableEntries
+    const plannedBackfillCount = backfillPreview.updatedBookmarkIds.length
+    totalToImport = itemsToImport.length
+    invalidSuffix = parsed.skippedCount > 0 ? `，另有 ${parsed.skippedCount} 条无效链接` : ''
+
+    if (!totalToImport && !plannedBackfillCount) {
+      return buildResult(`全部书签已存在，已跳过 ${duplicateSkippedCount} 条重复链接${invalidSuffix}。`, 'neutral')
+    }
+
+    const TAG_FLUSH_BATCH_SIZE = 100
+    const flushMetadataBackfills = async (): Promise<number> => {
+      if (!actionableBackfillEntries.length) {
+        return 0
+      }
+      importStage = 'backfill-metadata'
+      for (let start = 0; start < actionableBackfillEntries.length; start += TAG_FLUSH_BATCH_SIZE) {
+        if (!totalToImport) {
+          notifyProgress(`正在补全标签/笔记（${committedBackfillIds.size}/${plannedBackfillCount}）…`)
+        }
+        const chunk = actionableBackfillEntries.slice(start, start + TAG_FLUSH_BATCH_SIZE)
+        if (stagedBackup) {
+          await stagedBackup.markWriteStarted()
+        }
+        const backfillResult = await applyBackfill(chunk, nowFn(), {
+          resolveLiveBookmarks: resolveLiveBookmarkTargets
+        })
+        latestTagIndex = backfillResult.index
+        for (const updatedId of backfillResult.updatedBookmarkIds) {
+          committedBackfillIds.add(updatedId)
+        }
+        backfilledMetadataCount = committedBackfillIds.size
+        if (backfilledMetadataCount > 0) {
+          await ensureBackupCommittedOnce()
+        }
+        notifyTagIndexUpdated(backfillResult.index)
+      }
+      return backfilledMetadataCount
+    }
+
+    importStage = 'auto-backup'
+    notifyProgress('正在创建自动备份…')
+    const estimatedChangeCount = totalToImport + plannedBackfillCount
+    const backupReason = totalToImport > 0 && plannedBackfillCount > 0
+      ? `外部书签导入 ${totalToImport} 条并补全 ${plannedBackfillCount} 条标签/笔记`
+      : totalToImport > 0
+        ? `外部书签导入 ${totalToImport} 条`
+        : `外部书签补全 ${plannedBackfillCount} 条标签/笔记`
+    stagedBackup = await stageAutoBackup({
+      kind: 'external-import',
+      source: 'options',
+      reason: backupReason,
+      estimatedChangeCount,
+      ...(plannedBackfillCount > 0 ? { targetBookmarkIds: backfillPreview.updatedBookmarkIds } : {})
+    })
+
+    if (!totalToImport) {
+      backfilledMetadataCount = await flushMetadataBackfills()
+    } else {
+      importStage = 'import-bookmarks'
+      notifyProgress(`正在导入书签（0/${totalToImport}）…`)
+
+      const folderIdByKey = new Map<string, string>()
+      const folderDisplayPathById = new Map<string, string>()
+      const folderRelativeLabelById = new Map<string, string>()
+      const createdFolders: CreatedImportFolder[] = []
+      const basePath = targetParentTitle ? `${targetParentTitle} / ${importFolderTitle}` : importFolderTitle
+      let pendingNewMetadataEntries: BookmarkMetadataBackfillEntry[] = []
+      const PROGRESS_UPDATE_INTERVAL = 25
+
+      const flushPendingNewMetadata = async () => {
+        if (!pendingNewMetadataEntries.length) {
+          return
+        }
+        const batch = pendingNewMetadataEntries
+        pendingNewMetadataEntries = []
+        const result = await applyBackfill(batch, nowFn(), {
+          resolveLiveBookmarks: resolveLiveBookmarkTargets
+        })
+        latestTagIndex = result.index
+        persistedMetadataCount += result.updatedBookmarkIds.length
+        if (persistedMetadataCount > 0) {
+          await ensureBackupCommittedOnce()
+        }
+        notifyTagIndexUpdated(result.index)
+      }
+
+      let metadataFlushError: unknown = null
+      let importLoopFailed = false
+      await runSuppressed(async () => {
+        try {
+          const importRootNode = await createNode({
+            parentId: targetParentId,
+            title: importFolderTitle
+          })
+          createdFolders.push({ id: importRootNode.id, label: importFolderTitle })
+          folderDisplayPathById.set(importRootNode.id, basePath)
+
+          for (const item of itemsToImport) {
+            let currentParentId = importRootNode.id
+            for (const segment of item.folderPath) {
+              const cleanedSegment = segment.trim()
+              if (!cleanedSegment) continue
+              const folderKey = `${currentParentId}\u0000${cleanedSegment.toLowerCase()}`
+              let childFolderId = folderIdByKey.get(folderKey)
+              if (!childFolderId) {
+                const createdFolder = await createNode({
+                  parentId: currentParentId,
+                  title: cleanedSegment
+                })
+                childFolderId = createdFolder.id
+                const parentRel = folderRelativeLabelById.get(currentParentId)
+                const childRel = parentRel ? `${parentRel} / ${cleanedSegment}` : cleanedSegment
+                folderRelativeLabelById.set(childFolderId, childRel)
+                createdFolders.push({ id: childFolderId, label: childRel })
+                folderIdByKey.set(folderKey, childFolderId)
+                const parentPath = folderDisplayPathById.get(currentParentId) || basePath
+                folderDisplayPathById.set(childFolderId, `${parentPath} / ${cleanedSegment}`)
+              }
+              currentParentId = childFolderId
+            }
+
+            if (stagedBackup && importedCount === 0) {
+              await stagedBackup.markWriteStarted()
+            }
+            const createdBookmark = await createNode({
+              parentId: currentParentId,
+              title: item.title,
+              url: item.url
+            })
+            importedCount += 1
+            await ensureBackupCommittedOnce()
+
+            const normalizedTags = normalizeBookmarkTags(item.tags)
+            const normalizedNotes = normalizeBookmarkNotes(item.notes)
+            if (normalizedTags.length || normalizedNotes) {
+              pendingNewMetadataEntries.push({
+                bookmark: {
+                  id: createdBookmark.id,
+                  url: item.url,
+                  title: item.title,
+                  path: folderDisplayPathById.get(currentParentId) || basePath
+                },
+                ...(normalizedTags.length ? { manualTags: normalizedTags } : {}),
+                ...(normalizedNotes ? { notes: normalizedNotes } : {})
+              })
+            }
+
+            if (pendingNewMetadataEntries.length >= TAG_FLUSH_BATCH_SIZE) {
+              await flushPendingNewMetadata()
+            }
+
+            if (importedCount % PROGRESS_UPDATE_INTERVAL === 0 || importedCount === totalToImport) {
+              notifyProgress(`正在导入书签（${importedCount}/${totalToImport}）…`)
+            }
+          }
+        } catch (loopError) {
+          importLoopFailed = true
+          throw loopError
+        } finally {
+          if (pendingNewMetadataEntries.length) {
+            try {
+              await flushPendingNewMetadata()
+            } catch (flushError) {
+              metadataFlushError = flushError
+              if (importLoopFailed) {
+                console.warn('[Curator] 外部书签导入中断后刷新元数据失败', {
+                  stage: 'flush-new-metadata',
+                  reason: classifyBookmarkTagErrorReason(flushError, { allowGenericErrorNames: true, fallback: 'unknown-error' })
+                })
+              }
+            }
+          }
+          if (importLoopFailed && createdFolders.length) {
+            failedEmptyFolderLabels = await cleanupEmptyCreatedFolders(createdFolders)
+          }
+        }
+      }, { reason: 'options-external-import', ttlMs: 120_000 })
+
+      if (metadataFlushError) {
+        importStage = 'flush-new-metadata'
+        throw metadataFlushError
+      }
+
+      backfilledMetadataCount = await flushMetadataBackfills()
+    }
+  } catch (error) {
+    let settlementFailureSuffix = ''
+    const hasWrites = importedCount > 0 || backfilledMetadataCount > 0
+    if (stagedBackup) {
+      const settlementFailure = await settleStagedBackup(stagedBackup, hasWrites ? 'commit' : 'discard')
+      stagedBackup = null
+      if (settlementFailure) {
+        settlementFailureSuffix = hasWrites
+          ? `（另：自动恢复点确认未完成：${settlementFailure}）`
+          : `（另：自动恢复点撤回未完成：${settlementFailure}）`
+      }
+    }
+    const errorMessage = error instanceof Error ? error.message : '请重试。'
+    const reason = classifyBookmarkTagErrorReason(error, { allowGenericErrorNames: true, fallback: 'unknown-error' })
+    console.warn('[Curator] 外部书签导入失败', {
+      stage: importStage,
+      importedCount,
+      persistedMetadataCount,
+      backfilledMetadataCount,
+      failedEmptyFolderCount: failedEmptyFolderLabels.length,
+      reason
+    })
+    const failedFoldersSuffix = formatFailedEmptyFoldersSuffix(failedEmptyFolderLabels)
+    if (hasWrites) {
+      await refreshCatalog()
+      const committedParts: string[] = []
+      if (importedCount > 0) {
+        const metadataSuffix = persistedMetadataCount > 0 ? `（含 ${persistedMetadataCount} 条标签/笔记）` : ''
+        committedParts.push(`已导入 ${importedCount} 条${metadataSuffix}`)
+      }
+      if (backfilledMetadataCount > 0) {
+        committedParts.push(`已补全 ${backfilledMetadataCount} 条已有书签的标签/笔记`)
+      }
+      return buildResult(
+        `${committedParts.join('，')}${failedFoldersSuffix}，剩余失败：${errorMessage}${settlementFailureSuffix}；请重新选择同一文件重试，已写入项会自动跳过。`,
+        'error'
+      )
+    }
+    if (importStage === 'auto-backup') {
+      return buildResult(
+        `${errorMessage}；未写入任何书签或标签/笔记，请排查后重新选择同一文件重试。`,
+        'error'
+      )
+    }
+    return buildResult(
+      `未写入任何书签或标签/笔记${failedFoldersSuffix}，导入失败：${errorMessage}${settlementFailureSuffix}；请重新选择同一文件重试。`,
+      'error'
+    )
+  }
+
+  if (!totalToImport) {
+    if (backfilledMetadataCount > 0) {
+      await refreshCatalog()
+      const settlementFailure = stagedBackup
+        ? await settleStagedBackup(stagedBackup, 'commit')
+        : null
+      stagedBackup = null
+      const baseSummary = `全部书签已存在（已跳过 ${duplicateSkippedCount} 条重复链接），已补全 ${backfilledMetadataCount} 条标签/笔记${invalidSuffix}`
+      if (settlementFailure) {
+        return buildResult(
+          `${baseSummary}；数据已保存，无需重复导入文件，但自动恢复点确认未完成：${settlementFailure}。`,
+          'error'
+        )
+      }
+      return buildResult(`${baseSummary}。`, 'success')
+    }
+    const settlementFailure = stagedBackup
+      ? await settleStagedBackup(stagedBackup, 'discard')
+      : null
+    stagedBackup = null
+    const baseSummary = `全部书签已存在，已跳过 ${duplicateSkippedCount} 条重复链接${invalidSuffix}`
+    if (settlementFailure) {
+      return buildResult(
+        `${baseSummary}；未写入任何书签或标签/笔记，但自动恢复点撤回未完成：${settlementFailure}。`,
+        'error'
+      )
+    }
+    return buildResult(`${baseSummary}。`, 'neutral')
+  }
+
+  await refreshCatalog()
+  const settlementFailure = stagedBackup
+    ? await settleStagedBackup(stagedBackup, 'commit')
+    : null
+  stagedBackup = null
+
+  const metadataSummary = persistedMetadataCount > 0 && backfilledMetadataCount > 0
+    ? `（含 ${persistedMetadataCount} 条标签/笔记，另补全 ${backfilledMetadataCount} 条已有书签的标签/笔记）`
+    : persistedMetadataCount > 0
+      ? `（含 ${persistedMetadataCount} 条标签/笔记）`
+      : backfilledMetadataCount > 0
+        ? `（另补全 ${backfilledMetadataCount} 条已有书签的标签/笔记）`
+        : ''
+  const skippedParts: string[] = []
+  if (duplicateSkippedCount > 0) {
+    skippedParts.push(`已跳过 ${duplicateSkippedCount} 条重复链接`)
+  }
+  if (invalidSkippedCount > 0) {
+    skippedParts.push(`已跳过 ${invalidSkippedCount} 条无效链接`)
+  }
+  const skippedSummary = skippedParts.length > 0 ? `，${skippedParts.join('，')}` : ''
+  const baseSummary = `已导入 ${importedCount} 条书签${metadataSummary}到「${importFolderTitle}」${skippedSummary}`
+  if (settlementFailure) {
+    return buildResult(
+      `${baseSummary}；数据已保存，无需重复导入文件，但自动恢复点确认未完成：${settlementFailure}。`,
+      'error'
+    )
+  }
+  return buildResult(`${baseSummary}。`, 'success')
+}

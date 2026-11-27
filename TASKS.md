@@ -199,12 +199,18 @@
   - **DoD**：本地回收站非空、备份回收站为空时，完整恢复在确认前明确说明后果；取消后零写入。「书签与标签」明确保留清理记录；「仅新标签页」用含与不含便签的两份备份，提示分别符合实际写入。1440／768／390px 长文件名下说明和按钮均可读、可键盘操作；返回焦点、成功后不再提供重复恢复的行为保持不变。
   - **未解决问题（第 5 轮审查未过）**：1）`src/shared/repositories/curator-data-db.ts:102` 只读打开 `curatorData` 未校验版本 1，当数据库版本高于 1（如版本 2）时未按 `VersionError` 走正式仓库回退或「无法核实」分支，自动恢复点确认可能低报标签清除数；2）`src/shared/backup-restore-summary.ts:494,508` 天气提示仍依据兼容字段 `weatherPrefs.enabled` / `weatherPrefs.city`，未按真实生效来源 `moduleSettings.weather`（`src/newtab/newtab-controller.ts:7769`）与 `weatherPrefs.location`（`src/newtab/newtab-weather.ts:448`）判断组件关闭与地点清空。
 
-- [ ] **R4-4 为只补标签或备注的外部文件导入保留恢复点**
+- [!] **R4-4 为只补标签或备注的外部文件导入保留恢复点**
   - **目标**：同一份 HTML、CSV 或 Markdown 文件，无论新建书签还是只补已有书签的字段，第一次实际改动前都受到保护；完全无变化时不占恢复点。
   - **证据/用户影响**：`src/options/options-controller.ts:5244` 的「全部已存在」分支直接回填，绕过 `src/options/options-controller.ts:5262` 的恢复点。内存注入恢复点创建失败：已有 URL 带待补元数据时仍调用写入并报成功；同一 URL 改为新增时则先请求备份、停止导入。回填每 100 条分批，若后批失败且未新建书签，错误分支也不报告已补全数量（`src/options/options-controller.ts:5233`、`src/options/options-controller.ts:5390`）。
   - **涉及文件**：`src/options/options-controller.ts`、`src/shared/bookmark-tags.ts`、`src/shared/bookmark-tags.test.ts`、`src/testing/backup-interface-scenarios.mjs`。
   - **最小改动范围**：复用 `src/shared/bookmark-tags.ts:1229` 的只补空字段判定。只读预判后，有新增或可补空字段才建一个恢复点；成功后才写，提交时复核，不覆盖期间新增的用户笔记。不在已持有的存储锁内递归创建备份。逐批记实数，失败时说明已提交部分和重试方式；不改去重规则，不涉及粘贴导入卡片。
   - **DoD**：重复 URL 且无字段可补时，新增书签、元数据写入、恢复点均为 0；有可补字段时为 0 个新书签、1 个恢复点。备份失败时零写入并显示原因。用 101 个不同的已有书签使第二批失败，应报告首批已提交 100 条；重试仅补剩余 1 条；混合新旧 URL 仍只建一个恢复点。
+  - **未解决问题（第 5 轮审查仍 FAIL，依规则标 [!] 暂结）**：
+    1. `src/shared/auto-backup-index.ts` 续办按旧读数调用 `markAutoBackupIndexEntryDiscarding` 时，事务内未复核当前 `stagePhase`，迟到列表读取可能误删已进入 `writing` 并落盘的恢复点。
+    2. `src/shared/auto-backup-index.ts` 以 `typeof document !== 'undefined'` 判定是否走 Web Lock，MV3 Service Worker（无 `document`）建点时看不到同源 Options 页持有的 Web Lock，可能误清活跃暂存点。
+    3. `src/shared/backup.ts` 全库指纹/URL 总数与 `!leaseHeld` 误晋升判定未精确归因到本次目标写入，并发编辑/删除或账本读失败时可能误占恢复点、挤掉旧点或漏判新建。
+    4. IDB `put` 落盘后回调未返回即关页可能留下无索引载荷；`external-bookmark-import.ts` 先建导入空目录、首条 URL 前才标 `writing`，目录建完关页时可能留空目录而快照被回收。
+    5. `src/options/options-controller.ts` 的 `commitAiNamingTagIndex` 在只读导出标签时递增了标签与正文共用的 `largeRepositoryHydrationVersion`，可能取消正在进行的首次正文快照水合。
 
 - [ ] **R4-5 让新标签页的「打开待整理」直达可处理的队列**
   - **目标**：从命令面板或「书签动态」打开待整理，落到同一列表，并能完成一次实际分拣。

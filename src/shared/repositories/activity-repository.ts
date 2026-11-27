@@ -4,7 +4,7 @@ import {
   CURATOR_DATA_STORES,
   applyCuratorDataStoreDeltaWithMeta,
   isCuratorDataDbAvailable,
-  readCuratorDataStoreWithMeta,
+  readExistingCuratorDataStoreWithMeta,
   resetCuratorDataDbForTest,
   replaceCuratorDataStoreWithMeta,
   type CuratorDataStoreMeta
@@ -157,13 +157,15 @@ async function loadNewTabActivityFromIndexedDb(
     return null
   }
 
-  const { meta, records } = await readCuratorDataStoreWithMeta<NewTabActivityRepositoryRecord>(
+  const existing = await readExistingCuratorDataStoreWithMeta<NewTabActivityRepositoryRecord>(
     CURATOR_DATA_STORES.activityRecords,
     NEW_TAB_ACTIVITY_REPOSITORY_META_KEY
   )
+  const meta = existing?.meta
   if (!meta) {
     return null
   }
+  const { records } = existing
 
   if (records.length < meta.recordCount) {
     return null

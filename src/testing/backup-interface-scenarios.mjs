@@ -29,9 +29,9 @@ export async function runBackupInterfaceChecks(page, directory) {
   })
   await page.evaluate(async () => {
     const reasons = ['清理重复书签之前', '批量更新 23 条重定向 URL', '批量更新 5 条重定向 URL', '整理工作资料之前', '清理失效书签之前']
-    for (const [index, reason] of reasons.entries()) {
+    for (let index = reasons.length - 1; index >= 0; index -= 1) {
       await window.__qaApi.createAutoBackupBeforeDangerousOperation({
-        kind: 'restore', source: 'options', reason, now: Date.now() - index * 86400000
+        kind: 'restore', source: 'options', reason: reasons[index], now: Date.now() - index * 86400000
       })
     }
   })
@@ -490,21 +490,26 @@ export async function runBackupInterfaceChecks(page, directory) {
         return modal.lines
       }
 
+      const openPartialMenuAndClick = async (itemLabel) => {
+        await page.waitForFunction(() => {
+          const trigger = document.querySelector('[aria-label="部分恢复"]')
+          const confirmDlg = document.querySelector('#confirm-modal-title')?.closest('[role="dialog"]')
+          return Boolean(trigger) && (!confirmDlg || confirmDlg.hasAttribute('data-closed') || confirmDlg.hasAttribute('hidden'))
+        }, undefined, { timeout: 5000 })
+        await page.click('[aria-label="部分恢复"]')
+        await page.waitForSelector('[role="menu"][aria-label="部分恢复"]')
+        await page.click(`[role="menuitem"][aria-label="${itemLabel}"]`)
+      }
+
       const fullLines = await inspectConfirmAndCancel(() => page.click('[aria-label="从备份预览恢复全部可安全恢复的数据"]'))
       assert.match(fullLines[0], /^会替换：.*回收站（备份为空，将清空当前 2 条）/)
       assert.match(fullLines[1], /^会保留：.*现有 Chrome 书签树/)
 
-      const bookmarksLines = await inspectConfirmAndCancel(async () => {
-        await page.click('[aria-label="部分恢复"]')
-        await page.click('[role="menuitem"][aria-label="书签与标签"]')
-      })
+      const bookmarksLines = await inspectConfirmAndCancel(() => openPartialMenuAndClick('书签与标签'))
       assert.match(bookmarksLines[0], /^会替换：/)
       assert.match(bookmarksLines[1], /^会保留：.*回收站、忽略规则与其他清理记录/)
 
-      const newTabNoNotesLines = await inspectConfirmAndCancel(async () => {
-        await page.click('[aria-label="部分恢复"]')
-        await page.click('[role="menuitem"][aria-label="仅新标签页设置"]')
-      })
+      const newTabNoNotesLines = await inspectConfirmAndCancel(() => openPartialMenuAndClick('仅新标签页设置'))
       assert.match(newTabNoNotesLines[0], /^会替换：.*新标签页外观与布局/)
       assert.doesNotMatch(newTabNoNotesLines[0], /便签|订阅|提醒|稍后读/)
       assert.match(newTabNoNotesLines[1], /^会保留：.*本备份未包含的新标签页项/)
@@ -526,10 +531,7 @@ export async function runBackupInterfaceChecks(page, directory) {
 
       await page.setInputFiles('[aria-label="导入完整备份文件"]', [withNotesPath])
       await page.waitForSelector('#backup-preview-title')
-      const newTabWithNotesLines = await inspectConfirmAndCancel(async () => {
-        await page.click('[aria-label="部分恢复"]')
-        await page.click('[role="menuitem"][aria-label="仅新标签页设置"]')
-      })
+      const newTabWithNotesLines = await inspectConfirmAndCancel(() => openPartialMenuAndClick('仅新标签页设置'))
       assert.match(newTabWithNotesLines[0], /^会替换：.*新标签页外观与布局.*便签/)
       assert.doesNotMatch(newTabWithNotesLines[0], /订阅|提醒|稍后读/)
       await page.keyboard.press('Escape')
@@ -562,10 +564,7 @@ export async function runBackupInterfaceChecks(page, directory) {
         await page.waitForSelector('#backup-preview-title')
         const shieldWarning = await page.evaluate(() => document.querySelector('#backup-preview-title')?.closest('[role="dialog"]')?.querySelector('[aria-label="恢复提示"]')?.textContent || '')
         assert.match(shieldWarning, /关闭当前已开启的演示隐私护盾/)
-        const shieldNewTabLines = await inspectConfirmAndCancel(async () => {
-          await page.click('[aria-label="部分恢复"]')
-          await page.click('[role="menuitem"][aria-label="仅新标签页设置"]')
-        })
+        const shieldNewTabLines = await inspectConfirmAndCancel(() => openPartialMenuAndClick('仅新标签页设置'))
         assert.doesNotMatch(shieldNewTabLines[0], /新标签页外观与布局/)
         assert.match(shieldNewTabLines[0], /演示隐私护盾（将关闭当前护盾）/)
         assert.match(shieldNewTabLines[0], /书签来源文件夹（备份为空，将清空当前 1 个）/)
@@ -598,6 +597,380 @@ export async function runBackupInterfaceChecks(page, directory) {
       if (toRemove.length) await chrome.storage.local.remove(toRemove)
     }, previousLocalBackupFixtures)
     await page.cdp('Emulation.setDeviceMetricsOverride', { width: 1440, height: 1000, deviceScaleFactor: 1, mobile: false })
+  }
+
+  // R4-4: External bookmark file import recovery point & batched backfill failure/retry
+  const r44Fixture = await page.evaluate(async () => {
+    const folder = await chrome.bookmarks.create({ parentId: '1', title: 'QA R4-4 External Import' })
+    const dupNoop = await chrome.bookmarks.create({ parentId: folder.id, title: 'R4-4 Noop', url: 'https://qa-r4-4.invalid/noop' })
+    const dupFill = await chrome.bookmarks.create({ parentId: folder.id, title: 'R4-4 Fill', url: 'https://qa-r4-4.invalid/fill' })
+    const dupMixed = await chrome.bookmarks.create({ parentId: folder.id, title: 'R4-4 Mixed Existing', url: 'https://qa-r4-4.invalid/mixed-existing' })
+    const batchBookmarks = []
+    for (let i = 1; i <= 101; i += 1) {
+      const bm = await chrome.bookmarks.create({
+        parentId: folder.id,
+        title: `Batch Item ${i}`,
+        url: `https://qa-r4-4-batch.invalid/item-${i}`
+      })
+      batchBookmarks.push({ id: bm.id, url: bm.url, title: bm.title })
+    }
+    await window.__qaApi.saveManualBookmarkTags(
+      { id: dupNoop.id, title: dupNoop.title, url: dupNoop.url, path: 'Bookmarks Bar / QA R4-4 External Import' },
+      ['existing-tag']
+    )
+    await window.__qaApi.setBookmarkNotes(
+      { id: dupNoop.id, title: dupNoop.title, url: dupNoop.url, path: 'Bookmarks Bar / QA R4-4 External Import' },
+      'existing-note'
+    )
+    return { folderId: folder.id, dupNoopId: dupNoop.id, dupFillId: dupFill.id, dupMixedId: dupMixed.id, batchBookmarks }
+  })
+
+  await page.evaluate(() => {
+    const origTx = IDBDatabase.prototype.transaction
+    const origPut = IDBObjectStore.prototype.put
+    const origSet = chrome.storage.local.set.bind(chrome.storage.local)
+    const origCreate = chrome.bookmarks.create.bind(chrome.bookmarks)
+    const origWarn = console.warn.bind(console)
+    window.__qaR44 = {
+      bookmarkCreates: 0,
+      tagWriteBatches: 0,
+      autoBackupWrites: 0,
+      failAutoBackup: false,
+      failNthTagWrite: 0,
+      failNextTagLocalFallback: false,
+      failBookmarkUrl: '',
+      warnings: [],
+      reset() {
+        this.bookmarkCreates = 0
+        this.tagWriteBatches = 0
+        this.autoBackupWrites = 0
+        this.failAutoBackup = false
+        this.failNthTagWrite = 0
+        this.failNextTagLocalFallback = false
+        this.failBookmarkUrl = ''
+        this.warnings = []
+      },
+      restore() {
+        IDBDatabase.prototype.transaction = origTx
+        IDBObjectStore.prototype.put = origPut
+        chrome.storage.local.set = origSet
+        chrome.bookmarks.create = origCreate
+        console.warn = origWarn
+      }
+    }
+    IDBDatabase.prototype.transaction = function(storeNames, mode, ...rest) {
+      const names = Array.isArray(storeNames) ? storeNames : [storeNames]
+      if (mode === 'readwrite' && names.includes('autoBackups') && window.__qaR44.failAutoBackup) {
+        throw new DOMException('simulated auto-backup storage failure', 'QuotaExceededError')
+      }
+      if (mode === 'readwrite' && this.name === 'curatorData' && names.includes('bookmarkTags')) {
+        window.__qaR44.tagWriteBatches += 1
+        if (window.__qaR44.failNthTagWrite > 0 && window.__qaR44.tagWriteBatches === window.__qaR44.failNthTagWrite) {
+          window.__qaR44.failNextTagLocalFallback = true
+          throw new DOMException('simulated batch 2 IDB write failure', 'QuotaExceededError')
+        }
+      }
+      return origTx.call(this, storeNames, mode, ...rest)
+    }
+    IDBObjectStore.prototype.put = function(...args) {
+      if (this.name === 'autoBackups') {
+        window.__qaR44.autoBackupWrites += 1
+      }
+      return origPut.apply(this, args)
+    }
+    chrome.storage.local.set = (payload, callback) => {
+      if (payload && Object.prototype.hasOwnProperty.call(payload, 'curatorBookmarkTagIndex') && window.__qaR44.failNextTagLocalFallback) {
+        window.__qaR44.failNextTagLocalFallback = false
+        throw new Error('QUOTA_BYTES simulated batch 2 fallback failure')
+      }
+      return origSet(payload, callback)
+    }
+    chrome.bookmarks.create = (details, ...rest) => {
+      if (details && window.__qaR44.failBookmarkUrl && details.url === window.__qaR44.failBookmarkUrl) {
+        throw new Error('simulated bookmark create failure')
+      }
+      window.__qaR44.bookmarkCreates += 1
+      return origCreate(details, ...rest)
+    }
+    console.warn = (...args) => {
+      window.__qaR44.warnings.push(args.map(v => typeof v === 'string' ? v : JSON.stringify(v)).join(' '))
+      return origWarn(...args)
+    }
+  })
+
+  const waitForExternalImportStatus = async (expectedSubstring) => {
+    await page.waitForFunction((needle) => {
+      const status = document.querySelector('#backup-action-status')?.textContent || ''
+      const busy = document.querySelector('[aria-label="备份到文件"]')?.hasAttribute('disabled')
+      return !busy && status.includes(needle)
+    }, expectedSubstring, { timeout: 20000 })
+    return page.evaluate(() => document.querySelector('#backup-action-status')?.textContent || '')
+  }
+
+  try {
+    const noopCsvPath = `${directory}/r4-4-noop.csv`
+    await writeFile(noopCsvPath, [
+      'Title,URL,Tags,Note',
+      'R4-4 Noop,https://qa-r4-4.invalid/noop,ignored-tag,ignored-note'
+    ].join('\n'), 'utf8')
+    await page.evaluate(() => window.__qaR44.reset())
+    await page.setInputFiles('[aria-label="导入外部书签文件"]', [noopCsvPath])
+    await waitForExternalImportStatus('全部书签已存在，已跳过 1 条重复链接')
+    const noopState = await page.evaluate(async (id) => ({
+      counts: {
+        bookmarks: window.__qaR44.bookmarkCreates,
+        tagWrites: window.__qaR44.tagWriteBatches,
+        backups: window.__qaR44.autoBackupWrites
+      },
+      record: (await window.__qaApi.loadBookmarkTagIndex()).records[id]
+    }), r44Fixture.dupNoopId)
+    assert.deepEqual(noopState.counts, { bookmarks: 0, tagWrites: 0, backups: 0 })
+    assert.deepEqual(noopState.record?.manualTags, ['existing-tag'])
+    assert.equal(noopState.record?.notes, 'existing-note')
+
+    const fillHtmlPath = `${directory}/r4-4-fill.html`
+    await writeFile(fillHtmlPath, [
+      '<!DOCTYPE NETSCAPE-Bookmark-file-1>',
+      '<DL><p>',
+      '<DT><A HREF="https://qa-r4-4.invalid/fill" TAGS="r44-filled-tag">R4-4 Fill</A>',
+      '<DD>r44-filled-note',
+      '</DL><p>'
+    ].join('\n'), 'utf8')
+    await page.evaluate(() => {
+      window.__qaR44.reset()
+      window.__qaR44.failAutoBackup = true
+    })
+    await page.setInputFiles('[aria-label="导入外部书签文件"]', [fillHtmlPath])
+    const backupFailText = await waitForExternalImportStatus('自动备份失败')
+    assert.match(backupFailText, /自动备份失败/)
+    const backupFailState = await page.evaluate(async (id) => ({
+      bookmarks: window.__qaR44.bookmarkCreates,
+      tagWrites: window.__qaR44.tagWriteBatches,
+      backups: window.__qaR44.autoBackupWrites,
+      record: (await window.__qaApi.loadBookmarkTagIndex()).records[id] || null
+    }), r44Fixture.dupFillId)
+    assert.equal(backupFailState.bookmarks, 0)
+    assert.equal(backupFailState.tagWrites, 0)
+    assert.equal(backupFailState.backups, 0)
+    assert.equal(backupFailState.record, null)
+
+    await page.evaluate(() => window.__qaR44.reset())
+    await page.setInputFiles('[aria-label="导入外部书签文件"]', [fillHtmlPath])
+    await waitForExternalImportStatus('已补全 1 条标签/笔记')
+    const fillOkState = await page.evaluate(async (id) => ({
+      bookmarks: window.__qaR44.bookmarkCreates,
+      backups: window.__qaR44.autoBackupWrites,
+      record: (await window.__qaApi.loadBookmarkTagIndex()).records[id]
+    }), r44Fixture.dupFillId)
+    assert.equal(fillOkState.bookmarks, 0)
+    assert.equal(fillOkState.backups, 1)
+    assert.deepEqual(fillOkState.record?.manualTags, ['r44-filled-tag'])
+    assert.equal(fillOkState.record?.notes, 'r44-filled-note')
+
+    const batchCsvPath = `${directory}/r4-4-batch101.csv`
+    const batchLines = ['Title,URL,Tags,Note']
+    for (let i = 1; i <= 101; i += 1) {
+      batchLines.push(`Batch Item ${i},https://qa-r4-4-batch.invalid/item-${i},btag-${i},bnote-${i}`)
+    }
+    await writeFile(batchCsvPath, batchLines.join('\n'), 'utf8')
+    await page.evaluate(() => {
+      window.__qaR44.reset()
+      window.__qaR44.failNthTagWrite = 2
+    })
+    await page.setInputFiles('[aria-label="导入外部书签文件"]', [batchCsvPath])
+    const batchFailText = await waitForExternalImportStatus('已补全 100 条已有书签的标签/笔记')
+    assert.match(batchFailText, /重试/)
+    const batchFailState = await page.evaluate(async (items) => {
+      const idx = await window.__qaApi.loadBookmarkTagIndex()
+      const filledCount = items.filter((it) => Boolean(idx.records[it.id]?.notes)).length
+      return {
+        bookmarks: window.__qaR44.bookmarkCreates,
+        backups: window.__qaR44.autoBackupWrites,
+        filledCount,
+        lastRecord: idx.records[items[100].id] || null,
+        warnings: [...window.__qaR44.warnings]
+      }
+    }, r44Fixture.batchBookmarks)
+    assert.equal(batchFailState.bookmarks, 0)
+    assert.equal(batchFailState.backups, 1)
+    assert.equal(batchFailState.filledCount, 100)
+    assert.equal(batchFailState.lastRecord, null)
+    assert.ok(batchFailState.warnings.some((line) => line.includes('[Curator] 外部书签导入失败') && line.includes('"backfilledMetadataCount":100')))
+
+    await page.evaluate(() => window.__qaR44.reset())
+    await page.setInputFiles('[aria-label="导入外部书签文件"]', [batchCsvPath])
+    await waitForExternalImportStatus('已补全 1 条标签/笔记')
+    const batchRetryState = await page.evaluate(async (items) => {
+      const idx = await window.__qaApi.loadBookmarkTagIndex()
+      return {
+        bookmarks: window.__qaR44.bookmarkCreates,
+        tagWriteBatches: window.__qaR44.tagWriteBatches,
+        backups: window.__qaR44.autoBackupWrites,
+        lastRecord: idx.records[items[100].id]
+      }
+    }, r44Fixture.batchBookmarks)
+    assert.equal(batchRetryState.bookmarks, 0)
+    assert.equal(batchRetryState.tagWriteBatches, 1)
+    assert.equal(batchRetryState.backups, 1)
+    assert.equal(batchRetryState.lastRecord?.notes, 'bnote-101')
+
+    const mixedMdPath = `${directory}/r4-4-mixed.md`
+    await writeFile(mixedMdPath, [
+      '# Mixed Import',
+      '- [R4-4 Mixed Existing](https://qa-r4-4.invalid/mixed-existing) `#mixed-old`',
+      '  > 笔记：old-mixed-note',
+      '- [R4-4 Mixed New](https://qa-r4-4.invalid/mixed-new) `#mixed-new`',
+      '  > 笔记：new-mixed-note'
+    ].join('\n'), 'utf8')
+    await page.evaluate(() => window.__qaR44.reset())
+    await page.setInputFiles('[aria-label="导入外部书签文件"]', [mixedMdPath])
+    await waitForExternalImportStatus('另补全 1 条已有书签的标签/笔记')
+    const mixedState = await page.evaluate(async (existingId) => {
+      const idx = await window.__qaApi.loadBookmarkTagIndex()
+      const newRec = Object.values(idx.records).find((r) => r.url === 'https://qa-r4-4.invalid/mixed-new') || null
+      return {
+        backups: window.__qaR44.autoBackupWrites,
+        existingRecord: idx.records[existingId],
+        newRecord: newRec
+      }
+    }, r44Fixture.dupMixedId)
+    assert.equal(mixedState.backups, 1)
+    assert.equal(mixedState.existingRecord?.notes, 'old-mixed-note')
+    assert.equal(mixedState.newRecord?.notes, 'new-mixed-note')
+    record('External import protects backfill-only and mixed imports with one recovery point, zero-writes no-ops, and retries 101-item batch 2 cleanly')
+    // 6. Note-only CSV backfill -> open newly created recovery point in UI -> restore back to empty pre-import state
+    const noteOnlyBm = await page.evaluate(async (folderId) => {
+      const bm = await chrome.bookmarks.create({ parentId: folderId, title: 'R4-4 Note Only', url: 'https://qa-r4-4.invalid/note-only' })
+      return { id: bm.id, url: bm.url }
+    }, r44Fixture.folderId)
+    const noteOnlyCsvPath = `${directory}/r4-4-note-only.csv`
+    await writeFile(noteOnlyCsvPath, ['Title,URL,Tags,Note', 'R4-4 Note Only,https://qa-r4-4.invalid/note-only,,r44-note-only-body'].join('\n'), 'utf8')
+    await page.evaluate(() => window.__qaR44.reset())
+    await page.setInputFiles('[aria-label="导入外部书签文件"]', [noteOnlyCsvPath])
+    await waitForExternalImportStatus('已补全 1 条标签/笔记')
+    const afterNoteImport = await page.evaluate(async (id) => (await window.__qaApi.loadBookmarkTagIndex()).records[id] || null, noteOnlyBm.id)
+    assert.equal(afterNoteImport?.notes, 'r44-note-only-body')
+    assert.equal(afterNoteImport?.manualTags, undefined)
+    await page.waitForFunction(() => document.querySelector('#settings-recovery-points ol li button')?.getAttribute('aria-label')?.includes('外部书签补全 1 条标签/笔记'), undefined, { timeout: 10000 })
+    await page.click('#settings-recovery-points ol li button >> nth=0')
+    await page.waitForSelector('#backup-preview-title')
+    const notePointPreviewText = await page.evaluate(() => document.querySelector('#backup-restore-preview')?.textContent || '')
+    assert.match(notePointPreviewText, /清除 1 条本地标签\/笔记记录|清除当前 1 条范围内无备份记录的本地标签\/笔记/)
+    await page.click('[aria-label="部分恢复"]')
+    await page.waitForSelector('[role="menu"][aria-label="部分恢复"]')
+    await page.click('[role="menuitem"][aria-label="仅标签数据"]')
+    await page.waitForSelector('#confirm-modal-title')
+    await page.click('[role="dialog"][aria-labelledby="confirm-modal-title"] button:has-text("只恢复标签数据")')
+    await page.waitForFunction(() => document.querySelector('#backup-preview-title')?.closest('[role="dialog"]')
+      ?.querySelector('.curator-dialog-footer [role="status"]')?.textContent.includes('恢复完成'), undefined, { timeout: 20000 })
+    const afterNoteRestore = await page.evaluate(async (id) => (await window.__qaApi.loadBookmarkTagIndex()).records[id] || null, noteOnlyBm.id)
+    assert.equal(afterNoteRestore, null)
+    await page.click('[role="dialog"][aria-labelledby="backup-preview-title"] button:has-text("完成")')
+    await page.waitForSelector('#backup-preview-title', { state: 'hidden' })
+    // 7. First-bookmark failure with Folder=QA-A/QA-B cleans up empty folders, discards unused staged backup, and shows retry guidance
+    const folderFailCsvPath = `${directory}/r4-4-folder-fail.csv`
+    await writeFile(folderFailCsvPath, ['Title,URL,Folder,Tags,Note', 'Fail First,https://qa-r4-4.invalid/folder-fail,QA-A / QA-B,tag1,note1'].join('\n'), 'utf8')
+    const backupIdsBeforeFolderFail = await page.evaluate(async () => {
+      window.__qaR44.reset()
+      window.__qaR44.failBookmarkUrl = 'https://qa-r4-4.invalid/folder-fail'
+      const stored = await chrome.storage.local.get('curatorBookmarkAutoBackupIndex')
+      return (stored.curatorBookmarkAutoBackupIndex || []).map((e) => e.backupId)
+    })
+    await page.setInputFiles('[aria-label="导入外部书签文件"]', [folderFailCsvPath])
+    const folderFailText = await waitForExternalImportStatus('未写入任何书签或标签/笔记')
+    assert.match(folderFailText, /请重新选择同一文件重试/)
+    const folderFailAfter = await page.evaluate(async () => {
+      const stored = await chrome.storage.local.get('curatorBookmarkAutoBackupIndex')
+      const tree = await chrome.bookmarks.getTree()
+      let foundEmptyQa = false
+      const walk = (nodes) => {
+        for (const n of nodes || []) {
+          if (!n.url && (n.title === 'QA-A' || n.title === 'QA-B')) foundEmptyQa = true
+          if (n.children) walk(n.children)
+        }
+      }
+      walk(tree)
+      return { backupIds: (stored.curatorBookmarkAutoBackupIndex || []).map((e) => e.backupId), foundEmptyQa }
+    })
+    assert.equal(folderFailAfter.foundEmptyQa, false)
+    assert.deepEqual(folderFailAfter.backupIds, backupIdsBeforeFolderFail)
+    record('Note-only recovery point previews/restores cleanly and first-bookmark folder failure cleans up empty folders & staged backup')
+    // 8. Concurrent tag write during suspended onRefreshCatalog never regresses Options tagIndex count
+    const raceSetup = await page.evaluate(async (folderId) => {
+      const bmA = await chrome.bookmarks.create({ parentId: folderId, title: 'R4-4 Race A', url: 'https://qa-r4-4.invalid/race-a' })
+      const bmB = await chrome.bookmarks.create({ parentId: folderId, title: 'R4-4 Race B', url: 'https://qa-r4-4.invalid/race-b' })
+      const beforeCount = Object.keys((await window.__qaApi.loadBookmarkTagIndex()).records).length
+      window.__qaR44.reset()
+      const origGetTree = chrome.bookmarks.getTree.bind(chrome.bookmarks)
+      let pausedRefresh = false
+      let releaseRefresh = null
+      const refreshGate = new Promise((resolve) => { releaseRefresh = resolve })
+      window.__qaR44Race = {
+        paused: false,
+        release() { releaseRefresh?.() },
+        restore() { chrome.bookmarks.getTree = origGetTree }
+      }
+      chrome.bookmarks.getTree = (cb) => {
+        const run = async () => {
+          if (!pausedRefresh && window.__qaR44.tagWriteBatches > 0) {
+            pausedRefresh = true
+            window.__qaR44Race.paused = true
+            await refreshGate
+          }
+          return await origGetTree()
+        }
+        if (typeof cb === 'function') {
+          void run().then((res) => cb(res))
+          return
+        }
+        return run()
+      }
+      return { bmA: { id: bmA.id, url: bmA.url, title: bmA.title }, bmB: { id: bmB.id, url: bmB.url, title: bmB.title }, beforeCount }
+    }, r44Fixture.folderId)
+    const raceCsvPath = `${directory}/r4-4-race-a.csv`
+    await writeFile(raceCsvPath, ['Title,URL,Tags,Note', 'R4-4 Race A,https://qa-r4-4.invalid/race-a,,r44-race-a-note'].join('\n'), 'utf8')
+    try {
+      await page.setInputFiles('[aria-label="导入外部书签文件"]', [raceCsvPath])
+      await page.waitForFunction(() => Boolean(window.__qaR44Race?.paused), undefined, { timeout: 10000 })
+      await page.evaluate(async (bmB) => {
+        await window.__qaApi.setBookmarkNotes({ id: bmB.id, url: bmB.url, title: bmB.title, path: 'QA Bookmarks Bar / QA R4-4 External Import' }, 'r44-race-b-note')
+      }, raceSetup.bmB)
+      await page.evaluate(() => new Promise((r) => setTimeout(r, 260)))
+      await page.evaluate(() => window.__qaR44Race.release())
+      await waitForExternalImportStatus('已补全 1 条标签/笔记')
+      await page.click('[aria-label="其他备份操作"]')
+      await page.waitForSelector('[role="menu"][aria-label="其他备份操作"]')
+      await page.click('[role="menuitem"][aria-label="清空标签数据"]')
+      await page.waitForSelector('#confirm-modal-title')
+      const clearTitle = await page.evaluate(() => document.querySelector('#confirm-modal-title')?.textContent?.trim() || '')
+      assert.equal(clearTitle, `清空 ${raceSetup.beforeCount + 2} 条标签数据？`)
+      await page.keyboard.press('Escape')
+      await page.waitForSelector('#confirm-modal-title', { state: 'hidden' })
+      record('Concurrent tag write during suspended import catalog refresh preserves latest Options tagIndex count')
+    } finally {
+      await page.evaluate(() => {
+        window.__qaR44Race?.release?.()
+        window.__qaR44Race?.restore?.()
+        delete window.__qaR44Race
+      })
+    }
+  } finally {
+    await page.evaluate(async (folderId) => {
+      window.__qaR44?.restore?.()
+      delete window.__qaR44
+      await chrome.bookmarks.removeTree(folderId).catch(() => {})
+      const tree = await chrome.bookmarks.getTree()
+      const removeImportFolders = async (nodes) => {
+        for (const node of nodes || []) {
+          if (!node.url && typeof node.title === 'string' && node.title.startsWith('外部导入 ')) {
+            await chrome.bookmarks.removeTree(node.id).catch(() => {})
+          } else if (node.children) {
+            await removeImportFolders(node.children)
+          }
+        }
+      }
+      await removeImportFolders(tree)
+    }, r44Fixture.folderId)
   }
 
   return { checks, screenshots }

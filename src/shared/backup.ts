@@ -1,5 +1,4 @@
 import {
-  AUTO_BACKUP_RETENTION_LIMIT,
   BOOKMARKS_BAR_ID,
   STORAGE_KEYS
 } from './constants.js'
@@ -11,6 +10,7 @@ import {
 import { extractBookmarkData } from './bookmark-tree.js'
 import {
   loadBookmarkTagIndex,
+  loadBookmarkTagIndexReadOnly,
   mergeBookmarkTagImport,
   normalizeBookmarkTagIndex,
   restoreBookmarkTagIndexSnapshot,
@@ -50,7 +50,34 @@ import {
   type BackupRestoreModeSummary
 } from './backup-restore-summary.js'
 
-export { describeBackupRestoreMode, type BackupRestoreModeSummary }
+import {
+  buildAutoBackupMutationBaseline,
+  computeAutoBackupTagFingerprint,
+  countAutoBackupBookmarkUrls,
+  createAutoBackupWithStore,
+  getBackupFileName,
+  listAutoBackupPointsWithStore,
+  normalizeAutoBackupSettlementLedger,
+  reconcileAutoBackupSettlementsWithStore,
+  stageAutoBackupWithStore,
+  type AutoBackupBeforeDangerousOperationOptions,
+  type AutoBackupHookResult,
+  type AutoBackupIndexEntry,
+  type AutoBackupSettlementLedger,
+  type DangerousOperationKind,
+  type StagedAutoBackupHandle
+} from './auto-backup-index.js'
+
+export {
+  describeBackupRestoreMode,
+  getBackupFileName,
+  type AutoBackupBeforeDangerousOperationOptions,
+  type AutoBackupHookResult,
+  type AutoBackupIndexEntry,
+  type BackupRestoreModeSummary,
+  type DangerousOperationKind,
+  type StagedAutoBackupHandle
+}
 
 const BACKUP_SCHEMA_VERSION = 1
 const BACKUP_APP = 'curator-bookmarks'
@@ -61,6 +88,7 @@ const AUTO_BACKUP_STORE = 'autoBackups'
 const CONTENT_FULL_TEXT_STORE = 'contentFullText'
 const BACKUP_RESTORE_LOCK_NAME = 'curator:backup-restore'
 const BACKUP_RESTORE_JOURNAL_KEY = 'restore-journal:active'
+const AUTO_BACKUP_SETTLEMENT_LEDGER_KEY = 'settlement-ledger:active'
 const BACKUP_RESTORE_RECEIPT_PREFIX = 'restore-receipt:'
 const BACKUP_RESTORE_JOURNAL_SCHEMA_VERSION = 2
 type BackupRestoreJournalSchemaVersion = 1 | 2
@@ -68,49 +96,7 @@ export const BACKUP_RESTORE_ROLLED_BACK_CODE = 'backup-restore-rolled-back'
 
 let fallbackBackupRestoreQueue = Promise.resolve()
 
-export type DangerousOperationKind =
-  | 'batch-delete'
-  | 'batch-move'
-  | 'duplicate-cleanup'
-  | 'availability-cleanup'
-  | 'folder-cleanup-delete'
-  | 'folder-cleanup-merge'
-  | 'folder-cleanup-move'
-  | 'redirect-url-update'
-  | 'batch-tag-update'
-  | 'tag-import'
-  | 'external-import'
-  | 'restore'
-  | 'sync-download'
-
 export type BackupRestoreMode = 'bookmarksOnly' | 'tagsOnly' | 'newTabOnly' | 'safeFull'
-
-export interface AutoBackupBeforeDangerousOperationOptions {
-  kind: DangerousOperationKind
-  source: 'options' | 'popup' | 'newtab' | 'service-worker'
-  reason: string
-  targetBookmarkIds?: string[]
-  targetFolderIds?: string[]
-  estimatedChangeCount?: number
-  retentionLimit?: number
-  now?: number
-  allowSkipOnFailure?: boolean
-}
-
-export interface AutoBackupHookResult {
-  backupId: string
-  fileName: string
-  createdAt: number
-  skipped: boolean
-  reason?: string
-  sizeBytes?: number
-}
-
-export interface AutoBackupIndexEntry extends AutoBackupHookResult {
-  kind: DangerousOperationKind
-  source: AutoBackupBeforeDangerousOperationOptions['source']
-  operationReason: string
-}
 
 export interface CuratorBackupFileV1 {
   app: 'curator-bookmarks'
@@ -278,7 +264,7 @@ export async function createCuratorBackupFile(
     getBackupStorageSnapshot()
   ])
   const [bookmarkTagIndex, newTabActivity] = await Promise.all([
-    loadBookmarkTagIndex(),
+    loadBookmarkTagIndexReadOnly(),
     loadNewTabActivityFromRepository(normalizeNewTabActivityForBackup)
   ])
 
@@ -348,10 +334,6 @@ export async function createCuratorBackupFile(
       ...iconWarnings
     ]
   }
-}
-
-export function getBackupFileName(now = Date.now()): string {
-  return `curator-backup-${new Date(now).toISOString().slice(0, 10)}.json`
 }
 
 export function parseCuratorBackupFile(payload: unknown): CuratorBackupFileV1 {
@@ -883,61 +865,116 @@ async function applyCuratorBackupRestore(
   return result
 }
 
-export async function createAutoBackupBeforeDangerousOperation(
-  options: AutoBackupBeforeDangerousOperationOptions
-): Promise<AutoBackupHookResult> {
-  const createdAt = options.now ?? Date.now()
-  const retentionLimit = Math.max(1, options.retentionLimit ?? AUTO_BACKUP_RETENTION_LIMIT)
-
-  try {
-    const backup = await createCuratorBackupFile('auto', createdAt)
-    const backupId = `auto-${createdAt}-${Math.random().toString(36).slice(2, 8)}`
-    const fileName = getBackupFileName(createdAt)
-    const sizeBytes = estimateJsonSizeBytes(backup)
-    const { pruned } = await putAutoBackup({
-      backupId,
-      createdAt,
-      fileName,
-      kind: options.kind,
-      source: options.source,
-      operationReason: options.reason,
-      targetBookmarkIds: options.targetBookmarkIds || [],
-      targetFolderIds: options.targetFolderIds || [],
-      estimatedChangeCount: options.estimatedChangeCount || 0,
-      payload: backup
-    }).then(() => updateAutoBackupIndex({
-      backupId,
-      fileName,
-      createdAt,
-      skipped: false,
-      sizeBytes,
-      kind: options.kind,
-      source: options.source,
-      operationReason: options.reason
-    }, retentionLimit))
-    await pruneAutoBackups(pruned)
-
-    return {
-      backupId,
-      fileName,
-      createdAt,
-      skipped: false,
-      sizeBytes
+async function readAutoBackupSettlementLedger(): Promise<AutoBackupSettlementLedger> {
+  if (typeof indexedDB !== 'undefined' && typeof indexedDB.databases === 'function') {
+    let databases: IDBDatabaseInfo[] | null = null
+    try {
+      databases = await indexedDB.databases()
+    } catch {
+      databases = null
     }
-  } catch (error) {
-    const reason = error instanceof Error ? error.message : '自动备份失败'
-    if (!options.allowSkipOnFailure) {
-      throw new Error(`自动备份失败，已停止执行高风险操作：${reason}`)
-    }
-
-    return {
-      backupId: `failed-${createdAt}`,
-      fileName: '',
-      createdAt,
-      skipped: true,
-      reason
+    if (Array.isArray(databases) && !databases.some((entry) => entry?.name === AUTO_BACKUP_DB_NAME)) {
+      return {}
     }
   }
+  const record = await getAutoBackupRecord<{ intents?: unknown }>(AUTO_BACKUP_SETTLEMENT_LEDGER_KEY)
+  return normalizeAutoBackupSettlementLedger(record?.intents)
+}
+
+async function updateAutoBackupSettlementLedger(
+  updater: (current: AutoBackupSettlementLedger) => AutoBackupSettlementLedger
+): Promise<void> {
+  const db = await openAutoBackupDb()
+  try {
+    await new Promise<void>((resolve, reject) => {
+      let settled = false
+      const fail = (err: unknown) => {
+        if (settled) return
+        settled = true
+        reject(err)
+      }
+      const tx = db.transaction(AUTO_BACKUP_STORE, 'readwrite')
+      const store = tx.objectStore(AUTO_BACKUP_STORE)
+      const getReq = store.get(AUTO_BACKUP_SETTLEMENT_LEDGER_KEY)
+      getReq.onerror = () => fail(getReq.error || new Error('读取自动恢复点结算账本失败。'))
+      getReq.onsuccess = () => {
+        try {
+          const record = getReq.result as { intents?: unknown } | undefined
+          const current = normalizeAutoBackupSettlementLedger(record?.intents)
+          const next = normalizeAutoBackupSettlementLedger(updater(current))
+          const isEmpty = Object.keys(next).length === 0
+          if (isEmpty && !record) return
+          const writeReq = isEmpty
+            ? store.delete(AUTO_BACKUP_SETTLEMENT_LEDGER_KEY)
+            : store.put({ backupId: AUTO_BACKUP_SETTLEMENT_LEDGER_KEY, kind: 'settlement-ledger', intents: next })
+          writeReq.onerror = () => fail(writeReq.error || new Error('更新自动恢复点结算账本失败。'))
+        } catch (err) {
+          try { tx.abort() } catch { /* ignore abort failure */ }
+          fail(err)
+        }
+      }
+      tx.oncomplete = () => { if (!settled) { settled = true; resolve() } }
+      tx.onerror = () => fail(tx.error || new Error('更新自动恢复点结算账本失败。'))
+      tx.onabort = () => fail(tx.error || new Error('更新自动恢复点结算账本中断。'))
+    })
+  } finally {
+    db.close()
+  }
+}
+
+function createAutoBackupStoreAdapter() {
+  return {
+    async createPayload(createdAt: number) {
+      const backup = await createCuratorBackupFile('auto', createdAt)
+      return {
+        payload: backup,
+        sizeBytes: estimateJsonSizeBytes(backup),
+        baseline: buildAutoBackupMutationBaseline(normalizeBookmarkTagIndex(backup.storage.bookmarkTagIndex), backup.chromeBookmarks.tree)
+      }
+    },
+    putPayload: putAutoBackup,
+    deletePayload: deleteAutoBackup,
+    readSettlementLedger: readAutoBackupSettlementLedger,
+    updateSettlementLedger: updateAutoBackupSettlementLedger,
+    async hasPostStageMutation(entry: AutoBackupIndexEntry) {
+      const baseline = entry.mutationBaseline
+      if (!baseline) return false
+      const liveTags = await loadBookmarkTagIndexReadOnly()
+      if (
+        (Number(liveTags.updatedAt) || 0) !== baseline.tagUpdatedAt ||
+        Object.keys(liveTags.records).length !== baseline.tagCount ||
+        computeAutoBackupTagFingerprint(liveTags) !== baseline.tagFingerprint
+      ) {
+        return true
+      }
+      const liveTree = await getBookmarkTree()
+      return countAutoBackupBookmarkUrls(liveTree) !== baseline.bookmarkUrlCount
+    }
+  }
+}
+
+export function listAutoBackupPoints(): Promise<AutoBackupIndexEntry[]> {
+  return listAutoBackupPointsWithStore(createAutoBackupStoreAdapter())
+}
+
+export function reconcileAutoBackupSettlements(
+  options: { strict?: boolean } = {}
+): Promise<void> {
+  return reconcileAutoBackupSettlementsWithStore(createAutoBackupStoreAdapter(), {
+    strict: options.strict ?? true
+  })
+}
+
+export function stageAutoBackupBeforeDangerousOperation(
+  options: AutoBackupBeforeDangerousOperationOptions
+): Promise<StagedAutoBackupHandle> {
+  return stageAutoBackupWithStore(options, createAutoBackupStoreAdapter())
+}
+
+export function createAutoBackupBeforeDangerousOperation(
+  options: AutoBackupBeforeDangerousOperationOptions
+): Promise<AutoBackupHookResult> {
+  return createAutoBackupWithStore(options, createAutoBackupStoreAdapter())
 }
 
 function normalizeNewTabActivityForBackup(rawActivity: unknown): NewTabActivityRepositoryState {
@@ -1712,25 +1749,6 @@ async function deleteAutoBackup(backupId: string): Promise<void> {
   }
 }
 
-export async function listAutoBackupPoints(): Promise<AutoBackupIndexEntry[]> {
-  const stored = await getLocalStorage([STORAGE_KEYS.autoBackupIndex])
-  const entries = stored[STORAGE_KEYS.autoBackupIndex]
-  if (!Array.isArray(entries)) return []
-  const seen = new Set<string>()
-  return entries.filter((entry): entry is AutoBackupIndexEntry => {
-    if (!entry || typeof entry !== 'object' || !/^auto-\d+-[a-z0-9]+$/i.test(String(entry.backupId || '')) ||
-      !Number.isFinite(entry.createdAt) || !Number.isFinite(new Date(entry.createdAt).getTime()) ||
-      entry.skipped || seen.has(entry.backupId)) return false
-    seen.add(entry.backupId)
-    return true
-  }).map((entry) => ({
-    ...entry,
-    operationReason: typeof entry.operationReason === 'string' ? entry.operationReason.slice(0, 500) : '自动恢复点',
-    fileName: getBackupFileName(entry.createdAt),
-    sizeBytes: Number.isFinite(entry.sizeBytes) ? Math.max(0, entry.sizeBytes) : 0
-  })).sort((left, right) => right.createdAt - left.createdAt)
-}
-
 // Expose only image references, never journal payloads or private settings.
 export async function loadBackupProtectedIconReferences(): Promise<Set<string>> {
   const db = await openAutoBackupDb()
@@ -1939,30 +1957,4 @@ function normalizeBackupRestoreReceipt(value: unknown): BackupRestoreReceipt {
     result: source.result as BackupRestoreResult | undefined,
     error: typeof source.error === 'string' ? source.error : undefined
   }
-}
-
-async function updateAutoBackupIndex(
-  entry: AutoBackupIndexEntry,
-  retentionLimit: number
-): Promise<{ kept: AutoBackupIndexEntry[]; pruned: AutoBackupIndexEntry[] }> {
-  const stored = await getLocalStorage([STORAGE_KEYS.autoBackupIndex])
-  const current = Array.isArray(stored[STORAGE_KEYS.autoBackupIndex])
-    ? stored[STORAGE_KEYS.autoBackupIndex] as AutoBackupIndexEntry[]
-    : []
-  const sorted = [entry, ...current]
-    .filter((item) => item && typeof item.backupId === 'string')
-    .sort((a, b) => Number(b.createdAt) - Number(a.createdAt))
-  const kept = sorted.slice(0, retentionLimit)
-  const pruned = sorted.slice(retentionLimit)
-
-  await setLocalStorage({
-    [STORAGE_KEYS.autoBackupIndex]: kept
-  })
-  return { kept, pruned }
-}
-
-async function pruneAutoBackups(prunedEntries: AutoBackupIndexEntry[]): Promise<void> {
-  await Promise.all(
-    prunedEntries.flatMap((combineValue, combineIndex, combineArray) => { if (!((entry) => entry?.backupId)(combineValue)) return []; const combinedResult = ((entry) => deleteAutoBackup(entry.backupId))(combineValue); return [combinedResult] })
-  )
 }
