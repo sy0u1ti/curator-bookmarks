@@ -220,3 +220,91 @@
   - **DoD**：隔离环境放入一条待整理书签、保持 AI 历史为空。从命令面板输入「待整理」，键盘选中并执行，以及从小组件点击，两者均到 `#inbox`，能处理同一条书签；空队列显示待整理空态。模拟首次打开失败时，当前页可见原因，重试成功只开一个目标页。
 
 各项可独立提交，无需新增抽象层或扩展点；已有长控制器只改相应动作分支。实现时运行对应单测、`npm run typecheck` 与 `npm test`；浏览器验收使用已构建产物和自有隔离 Ego，不触及用户书签、账号或安装。以上是待验收规格，不是测试通过声明。
+
+## Round 5
+
+### 查阅情况
+- 已重读磁盘最新 `AGENTS.md`、`DESIGN.md`、`package.json` 与 `TASKS.md` 完整历史（`HEAD = f5cb8b28`，工作树干净）。严格避开 R1–R4 全部 `[x]` 与 `[!]` 条目（含 `R4-1`、`R4-3`、`R4-4`），不重开已结项，不恢复 `U-1` 已移除的书签行「已打开」标记。
+- 在单个自有隔离 Ego 空间查阅了 `https://detail.design` 与 `https://vibedesign.tips/zh/`，并在 `finally` 执行 `await task.finish({ keep: [] })` 关闭（核验残留代理空间数为 `0`，全程零文件写盘）。`detail.design` 实测播放并核对了 **Name-Derived Placeholder**（`file.detail.design/name-derived-placeholder.mp4`、`readyState=4`，依据已填字段实时派生目标输入框占位提示）与 **Blurred Image Appearing**（`file.detail.design/soft-image-reveal.mp4`、`readyState=4`，异步图片到达时轻柔显影）；原 `prevent-continuous-click` 路径现返回 404，按规则跳过不引用。`vibedesign.tips` 实测阅读并核对了 **开关、复选框、单选和下拉怎么选**（`/zh/020-choice-controls/`，动态候选单选带搜索过滤、选中打勾与无匹配反馈）、**善用界面连续性，让切换更流畅**（`/zh/015-ui-continuity/`）与 **中英文排版的 CSS 细节**（`/zh/007-type-switches/`，弹性子项 `min-w-0` 防溢出与 `tabular-nums` 等宽数字），页面内嵌演示视频（`025.av1-psj_cv55.mp4`、`readyState=4`）均已在内存核实。
+- 本轮聚焦 R1–R4 未覆盖的四块高价值链路与界面：标签治理与自动归类联动、目录合并/套娃清理的跨模块目录引用同步、跨表面窗口标签页快照落点与回滚、以及设置页标签管理器/摘录库/归类规则表单与新标签页壁纸画廊的 `DESIGN.md` 合规演进。
+
+### 关键矩阵与判断
+行是可调整的设计参数（DP），列是功能需求（FR）。单元格格式为**当前 → 建议后**；`×` 表示有源码或行为证据的直接影响，`—` 表示无直接影响。
+
+**1. 标签治理与自动归类规则联动（对应 R5-1）**
+
+| DP ↓ / FR → | FR1 书签库历史标签重命名/合并/删除且可单步撤销 | FR2 后续新存匹配书签与移动建议不再写入已废弃标签 |
+|---|---|---|
+| DP1 标签索引批处理与撤销补丁（`src/shared/tag-manager.ts`） | × → × | — → — |
+| DP2 自动归类规则 `addTags` 事务重写与原规则快照还原（`src/shared/domain-rules.ts`） | — → — | —（缺失） → × |
+
+当前缺失 `DP2` 导致 `FR2` 落空，建议后为**对角阵（无耦合）**。`DomainRulesSection`（`src/options/components/DomainRulesSection.tsx:337`）、`popup-controller`（`src/popup/popup-controller.ts:1252`）、`newtab-controller`（`src/newtab/newtab-controller.ts:1249`）与 `auto-routing`（`src/service-worker/auto-routing.ts:382`）均已监听或实时读取 `BOOKMARK_ROUTING_RULES_STORAGE_KEY`。按最小信息量原则，在 `domain-rules.ts` 用既有本地存储事务同步重写 `addTags` 并返回变更前规则快照即可一次闭环，无需引入跨存储两阶段账本或扩充规则结构。
+
+**2. 目录合并/套娃展开与辅助目录引用迁移（对应 R5-2）**
+
+| DP ↓ / FR → | FR1 重复夹合并或套娃外层移除后书签归入承接目录 | FR2 新标签页书签来源、最近目录与忽略规则不断链 |
+|---|---|---|
+| DP1 书签迁入承接目录并删除被合并/外层旧目录（`folder-cleanup.ts` / `folder-structure-cleaner.ts`） | × → × | ×（删旧夹留死 ID 或清空最近目录） → × |
+| DP2 按已确认的旧目录 → 承接目录映射表原位替换三处目录引用（`backup-restore-sync.ts`） | — → — | —（缺失） → × |
+
+当前缺少 `DP2`：`DP1` 删除旧目录后，`selectedFolderIds` 保留失效目录 ID 且因非空不回退默认目录（`src/newtab/folder-settings.ts:46`），导致新标签页书签区直接少块或变空；`recentTargetFolderIds` 被直接剔除（`src/shared/backup-restore-sync.ts:125`）；`ignoreRules.folders` 保留失效 `folderId`。建议后为**下三角矩阵（可按序解耦）**，执行次序固定：**先由 `DP1` 完成书签树合并/展开并收集实际成功的 `{ fromFolderId, toFolderId }` 映射，再由 `DP2` 在删除清理收敛后事务更新三处目录引用**。相比在后台 `onRemoved` 猜测被删目录去向，由发起合并处直接传入确定映射零歧义、信息量最小。
+
+**3. 跨表面窗口标签页快照落点与失败回滚（对应 R5-3）**
+
+| DP ↓ / FR → | FR1 三表面保存的窗口快照归入同一根目录并可管理 | FR2 零有效网页或中途建书签失败时不残留空目录 |
+|---|---|---|
+| DP1 通过可存网页非空校验后惰性解析/创建「标签页快照」根目录 | ×（新标签页写死书签栏） → × | ×（`open-tabs-workspace.ts:228` 校验前建根夹） → — |
+| DP2 会话/分组目录失败时调用 `removeBookmark` 回滚空夹并透传清理异常 | — → — | ×（新标签页漏传删除函数 + `tab-session-bookmarks.ts:585` 吞错） → × |
+
+当前两行耦合且残缺，把根目录创建移至可存标签页校验之后并补齐删除回调，建议后收敛为**对角阵**。直接复用 `TabSessionsCard.tsx:475-493` 已验证的惰性根目录创建模式，避免重写会话格式。
+
+**4. 表单候选控件、线框层级与壁纸缩略图显影（对应 R5-4、R5-5）**
+
+| DP ↓ / FR → | FR1 满足无装饰箭头、无嵌套线框、无渐变与 4px 栅格 | FR2 提供即时上下文反馈与柔和显影且全程零重排 |
+|---|---|---|
+| DP1 静态容器结构（去原生 `datalist`、去内层套框、纯色底栏替渐变、固定 `aspect-video` 画框） | × → × | ×（原生弹层与套框挤压） → — |
+| DP2 有界槽位内容与一次性图片显影态（候选胶囊过滤、派生 `placeholder`、加载完成清 `filter: none`） | — → — | — → × |
+
+建议后为**对角阵**。容器尺寸与边框层级由 `DP1` 静态锁定，`DP2` 仅在固定槽位更新文案或在未缓存图片首次解码完成时执行一次性过渡、稳态恢复 `filter: none`（遵守 `src/newtab/wallpaper-gallery.test.ts:2139` 防合成层风暴契约），互不触发重排。
+
+### Round 5 任务清单
+
+- [ ] **R5-1 同步标签治理与自动归类规则，防止已改名或已删除标签在新存书签上复活**
+  - **类别**：功能闭环
+  - **目标**：在标签管理器重命名、合并、删除标签或执行单步撤销时，同步更新自动归类规则中的附加标签，避免后台自动归类与目录建议继续写入已废弃标签。
+  - **证据/问题点**：`src/options/components/TagManagerPanel.tsx:295`、`361`、`414` 调用 `renameTagAcrossLibrary`、`mergeTagsAcrossLibrary`、`deleteTagAcrossLibrary`（`src/shared/tag-manager.ts`），仅修改 `bookmarkTagIndex`，未更新 `BOOKMARK_ROUTING_RULES_STORAGE_KEY`（`src/shared/domain-rules.ts:9, 22, 135`）。后台 `src/service-worker/auto-routing.ts:124, 382` 在新建书签命中规则时继续写入旧 `addTags`，`src/popup/popup-controller.ts:623` 与 `src/newtab/newtab-controller.ts:2957` 也继续引用旧规则标签，导致刚删除或已合并的旧标签在新存书签上立即复活；`TagManagerPanel.tsx:448` 的撤销（`undoTagMutationPatch`）同样不会还原规则。此外 `src/shared/domain-rules.ts:137` 在 `targetFolderPath` 为空且 `addTags` 变空时会静默丢弃整条纯打标规则，缺乏明确计数与撤销恢复。
+  - **涉及文件**：`src/shared/domain-rules.ts`、`src/options/components/TagManagerPanel.tsx`、`src/shared/domain-rules.test.ts`、`src/shared/tag-manager.test.ts`。
+  - **设计规格（最小改动范围）**：在 `src/shared/domain-rules.ts`（现 438 行，不膨胀超千行的 `tag-manager.ts`）新增基于 `withLocalStorageTransaction` 的规则标签同步与按规则 ID 还原辅助函数：重命名/合并按大小写不敏感匹配将 `addTags` 中的源标签替换为目标标签并去重；删除移除目标标签，对 `targetFolderPath` 为空且移除后无剩余标签的空动作规则记录原规则快照并在移除后计入提示，不新增规则字段。`TagManagerPanel` 在重命名、合并、删除成功后汇总已更新书签数与同步规则数（含书签命中为 0 但规则命中的情形），将规则快照并入 `lastUndo`，点击撤销时同时还原书签标签补丁与受影响规则（保留期间新增的其他规则）。若书签标签已写入而规则同步失败，不回滚已提交书签标签，保留撤销入口并在原状态槽以警告态展示原因、输出 `[Curator]` 日志。
+  - **验收标准（DoD）**：创建一条含目录路径与 `addTags: ['old']` 的规则及一条仅含 `addTags: ['only-tag']` 的纯标签规则；在标签管理器将 `old` 重命名和合并为 `new` 后，规则自动更新为 `['new']`，新建匹配书签仅写入 `new`；删除 `only-tag` 后提示已同步清理空动作规则，点击「撤销」完整恢复书签标签与两条原规则；模拟规则存储写失败时状态栏呈警告态且控制台有 `[Curator]` 记录；通过 `npm run typecheck`、`npm test` 及隔离 Ego 端到端验证。
+
+- [ ] **R5-2 目录合并、套娃展开与移出清理时同步迁移新标签页书签来源、最近目录与忽略规则引用**
+  - **类别**：功能闭环
+  - **目标**：合并重复文件夹、移出小文件夹书签并删夹、或展开单子目录套娃链时，自动将指向旧目录的新标签页书签来源、最近移动目录与体检目录忽略规则迁移至承接目录，避免新标签页书签视图变空或忽略规则失效。
+  - **证据/问题点**：`src/options/sections/folder-cleanup.ts:232, 244`（`moveBookmarksAndRemoveFolders`、`mergeFolders`）与 `src/shared/folder-structure-cleaner.ts:1269, 1421`（同名目录合并、套娃包装目录移除）把书签迁入目标目录后直接调用 `removeBookmark` 删除旧目录，未迁移辅助存储中的目录 ID：`STORAGE_KEYS.newTabFolderSettings.selectedFolderIds`（`src/newtab/folder-settings.ts:41-48`）因数组非空既不切换到保留目录也不回退默认目录，当用户仅勾选被合并目录时新标签页书签直接变空；`src/shared/backup-restore-sync.ts:125-137` 在删除事件中直接把旧目录从 `STORAGE_KEYS.recentTargetFolderIds` 移除；`STORAGE_KEYS.ignoreRules.folders`（`src/options/sections/ignore.ts:52-65`）继续保留已删除的 `folderId`，体检再次扫描时忽略规则失效。
+  - **涉及文件**：`src/shared/backup-restore-sync.ts`、`src/options/sections/folder-cleanup.ts`、`src/options/components/FolderStructureCleanerPanel.tsx`、`src/shared/backup.test.ts`、`src/options/folder-cleanup-safety.test.mjs`。
+  - **设计规格（最小改动范围）**：在 `src/shared/backup-restore-sync.ts`（现 230 行，不膨胀 `folder-structure-cleaner.ts`）新增目录引用迁移与快照还原函数：接收实际执行成功的目录映射列表，在存储事务中将 `STORAGE_KEYS.newTabFolderSettings.selectedFolderIds`、`STORAGE_KEYS.recentTargetFolderIds` 与 `STORAGE_KEYS.ignoreRules.folders` 中的旧目录 ID 原位替换为承接目录 ID 并保序去重（`ignoreRules.folders` 同步更新承接目录的 `title` 与 `path`）；对纯空目录删除（无承接目录）剔除失效目录 ID，若剔除后原本非空的 `selectedFolderIds` 变为空数组则回退至 `findDefaultNewTabSourceFolder` 默认来源而非留死 ID。按矩阵次序先执行目录树整理、待删除事件收敛后写入映射；`FolderStructureCleanerPanel.tsx:562` 保存引用变更快照并在点击「撤销上次瘦身」重建目录后迁移回新目录 ID。辅助存储写失败不回滚已完成目录整理，在状态栏附加警告并记录 `[Curator]` 日志。
+  - **验收标准（DoD）**：将源目录设为新标签页唯一书签来源，并加入最近移动目录与体检目录忽略规则；分别执行「同名目录合并」与「套娃链展开」，新标签页自动切换显示承接目录书签且不出现空白态，最近目录与忽略规则均指向承接目录且无重复项；执行「撤销上次瘦身」后引用切回恢复目录；删除纯空已选目录后新标签页自动回退有效来源；模拟本地存储写失败时显示明确警告；通过 `npm run typecheck`、`npm test` 与 `src/options/folder-cleanup-safety.test.mjs`。
+
+- [ ] **R5-3 统一新标签页与打开标签页工作台的窗口快照落点及部分失败空目录回滚**
+  - **类别**：功能闭环
+  - **目标**：新标签页「保存当前窗口标签页」与打开标签页工作台、设置页统一归入「标签页快照」根目录，并在无有效标签页或中途创建书签失败时回收空会话夹与本次新建的空根目录，禁止静默吞掉清理失败。
+  - **证据/问题点**：1）跨表面落点不一致：`src/options/components/TabSessionsCard.tsx:485` 与 `src/shared/open-tabs-workspace.ts:228` 均通过 `findOrCreateTabSessionsRootFolder` 存入「标签页快照」根目录，而 `src/newtab/newtab-controller.ts:10944-10947` 硬编码写入顶层书签栏 `{ parentId: bookmarksBar?.id || BOOKMARKS_BAR_ID }` 且漏传第 3 个参数 `removeBookmarkFn`（`src/shared/tab-session-bookmarks.ts:1078`）；2）提前建空根夹：`src/shared/open-tabs-workspace.ts:227-229` 在 `saveWindowTabsToFolder` 校验可保存网页前就创建「标签页快照」根目录，当无有效网页或建会话目录失败时残留空根目录；3）静默吞错：`src/shared/tab-session-bookmarks.ts:585` 的 `cleanupEmptyBookmarkFolder` 用空 `catch { return }` 忽略空目录回滚失败。
+  - **涉及文件**：`src/shared/tab-session-bookmarks.ts`、`src/shared/open-tabs-workspace.ts`、`src/newtab/newtab-controller.ts`、`src/shared/tab-session-bookmarks.test.ts`、`src/shared/open-tabs-workspace.test.ts`。
+  - **设计规格（最小改动范围）**：在 `src/shared/tab-session-bookmarks.ts` 提炼统一的惰性快照根目录保存入口（复用 `TabSessionsCard.tsx:475-493` 模式：先校验可存网页非空，真正创建会话目录时才查找或创建「标签页快照」根目录；若会话内 0 条书签保存成功且根目录为本次新建，回滚删除会话空夹后再回收该空根目录）。`src/newtab/newtab-controller.ts:10944-10955` 改调该统一入口并传入 `removeBookmarkLazy`（原控制器改动不超 10 行）；`src/shared/open-tabs-workspace.ts:224-244` 同步改用惰性根目录解析。`cleanupEmptyBookmarkFolder` 删除空夹失败时输出 `[Curator]` 警告日志，并将未能清理的空目录名并入抛出的错误消息。
+  - **验收标准（DoD）**：从新标签页执行「保存当前窗口标签页」，快照归入「标签页快照」根目录而非顶层书签栏，设置页「标签页快照」立即可见并支持重命名与恢复；在零有效网页或首条/分组书签创建失败场景下，书签树不残留空会话夹或本次新建的空「标签页快照」根目录；模拟空目录删除失败时错误提示点明残留目录名且有 `[Curator]` 警告；通过 `npm run typecheck`、`npm test` 及隔离 Ego 跨表面实测。
+
+- [ ] **R5-4 消除标签管理器与书签摘录库的嵌套线框及原生 `datalist` 箭头，补齐归类规则派生占位提示**
+  - **类别**：UI 与动效
+  - **目标**：清理 `TagManagerPanel`、`HighlightsLibraryPanel` 与 `DomainRulesSection` 三处未打磨设置面板中的嵌套线框、非 4px 间距与浏览器原生 `datalist` 装饰箭头，并为自动归类规则名称提供随匹配内容实时派生的占位提示。
+  - **证据/问题点**：1）原生下拉箭头与无主题弹层：`src/options/components/TagManagerPanel.tsx:751, 768` 在合并目标 `<Input>` 上挂载 `<datalist id={mergeListId}>`，Chromium 悬停或聚焦输入框右侧会自动绘制原生下拉箭头（违反 `DESIGN.md §4` 禁止装饰性下拉箭头），且系统弹层不随亮暗主题切换、无空匹配反馈；2）大框套小框与非 4px 栅格：`TagManagerPanel.tsx:55-61, 77` 含 `mt-5`、`px-5`、`gap-1.5`、`mt-2.5`、`py-2.5` 且 `INLINE_EDITOR_CLASS` 在带边框列表行内再套四周边框；`HighlightsLibraryPanel.tsx:96, 104-108, 1161, 1218` 在带边框列表行内嵌套四周边框的 `CLIP_CARD_CLASS` 与 `PLAIN_NOTES_CLASS`（违反 `DESIGN.md §1` 禁止大框套小框），并含 `px-2.5`、`py-0.5`、`px-3.5`、`py-2.5`、`gap-1.5`；3）静态泛化占位：`src/options/components/DomainRulesSection.tsx:1220, 1303` 含 `mt-3.5`，且用户输入匹配内容后，「规则名称（可选）」仍固定显示 `留空则默认使用匹配内容`，未直观展示 `src/shared/domain-rules.ts:205` 实际生成的默认名称。
+  - **涉及文件**：`src/options/components/TagManagerPanel.tsx`、`src/options/components/HighlightsLibraryPanel.tsx`、`src/options/components/DomainRulesSection.tsx`、`src/options/sections/power-toolbox.test.ts`。
+  - **设计规格（最小改动范围）**：1）转化 `vibedesign.tips`《开关、复选框、单选和下拉怎么选》与《中英文排版的 CSS 细节》：移除 `TagManagerPanel.tsx:751, 768` 的 `list` 属性与 `<datalist>`，在原行内已有快捷候选槽位随 `draftTargetTag` 实时过滤前 8 个匹配标签胶囊（附 `tabular-nums` 书签计数，精确匹配当前选中目标项显示勾选态，无已有标签匹配且输入合法时在同一有界行提示「将合并至新标签『…』」）；2）去除嵌套线框并对齐 4px 栅格：`TagManagerPanel` 的 `INLINE_EDITOR_CLASS` 去掉四周边框，改为行内顶部分隔线（`border-t border-ds-border-subtle mt-3 pt-3`）；`HighlightsLibraryPanel` 的 `PLAIN_NOTES_CLASS` 去掉四周边框与底色盒直接排版正文（保留既有 `.t-icon-swap` 复制按钮），`CLIP_CARD_CLASS` 去掉四周边框仅保留左侧 `2px` 引用竖线与内边距；将上述三处组件的 `mt-5`、`px-5`、`mt-3.5`、`mt-2.5`、`px-3.5`、`py-2.5`、`px-2.5`、`gap-1.5` 收敛至 4 / 8 / 12 / 16 / 24px；3）转化 `detail.design`《Name-Derived Placeholder》：`DomainRulesSection.tsx:1303` 在 `ruleName` 为空且 `pattern.trim()` 非空时，将 `placeholder` 动态设为 `默认：${pattern.trim()}`，不改写受控输入值与提交逻辑。
+  - **验收标准（DoD）**：在隔离 Ego（1440 / 768 / 390px，亮暗双模式）验证：标签合并输入框无 `<datalist>` 与原生悬停箭头，输入关键字实时过滤候选胶囊并正确提示新建标签；摘录库笔记与片段无四周边框套框，复制图标切换契约保持通过；自动归类规则输入 `github.com` 时规则名称占位实时显示 `默认：github.com`；涉及节点计算间距均为 4px 整数倍且 390px 无横向滚动；通过 `npm run typecheck` 与 `npm test`（含 `test:interface-quality`）。
+
+- [ ] **R5-5 打磨新标签页壁纸画廊的纯色底栏替代渐变与异步缩略图柔焦显影**
+  - **类别**：UI 与动效
+  - **目标**：移除 `WallpaperGalleryModal` 违反 `DESIGN.md` 的线性渐变遮罩与非 4px 间距，并为首次异步解码到达的壁纸缩略图补齐零重排柔焦显影，消除远程缩略图硬闪跳出。
+  - **证据/问题点**：Round 1–4 未打磨 `src/newtab/components/WallpaperGalleryModal.tsx`。现状存在三处缺陷：1）`WallpaperGalleryModal.tsx:525` 使用 `bg-gradient-to-t from-ds-page/85 via-ds-page/40 to-transparent`，直接违反 `DESIGN.md §2`「禁止渐变：禁用线性渐变、径向渐变、圆锥渐变及彩色发光阴影」；2）`WallpaperGalleryModal.tsx:426-446, 508-522` 中远程缩略图经并发槽位排队解码后从纯色块瞬间 `100%` 硬切上屏，且 `handleCardImageLoad`（第 442 行）仅对非 `isObjectUrl` 图片更新 `imageLoadedSrc`；3）第 476–495、525–555 行存在 `pb-2.5`、`gap-1.5`、`mt-0.5`、`px-1.5`、`py-0.5`、`left-2.5`、`top-2.5` 等非 4px 栅格间距。
+  - **涉及文件**：`src/newtab/components/WallpaperGalleryModal.tsx`、`src/newtab/newtab.css`、`src/newtab/wallpaper-gallery.test.ts`。
+  - **设计规格（最小改动范围）**：1）纯色语义底栏替代渐变：移除 `WallpaperGalleryModal.tsx:525` 的 `bg-gradient-to-t` 类，改为底部紧凑纯色语义信息条（使用 `--ds-page` 透明度语义色与 `border-t border-ds-border-subtle`，严禁引入 `backdrop-blur`、`group-hover:scale-*` 或任何渐变，保持 `src/newtab/wallpaper-gallery.test.ts:2139` 性能与无障碍契约）；将第 476–495、525–555 行的非 4px 间距统一校准为 `0 / 4 / 8 / 12px`；2）异步缩略图柔焦显影（转化 `detail.design`《Blurred Image Appearing》与 `vibedesign.tips`《善用界面连续性，让切换更流畅》）：统一跟踪 `isObjectUrl` 与直连缩略图的就绪态（已在缓存命中 `isDirectImageLoaded` 或已完成解码的卡片直接呈终态，切分类不重播）；仅首次异步加载中的缩略图从 `opacity: 0` + 轻微模糊经 `180ms` `--ease-out-quart` 过渡至清晰不透明，过渡完成后稳态样式保持 `filter: none` 避免常驻离屏滤镜层，`prefers-reduced-motion: reduce` 下禁用模糊仅保留无位移瞬时切换，外框维持 `aspect-video` 确保 `0px` 重排。
+  - **验收标准（DoD）**：在隔离 Ego（1440 / 768 / 390px，亮暗双模式）打开新标签页壁纸画廊：任一壁纸卡片底栏计算样式 `backgroundImage` 为 `none`、`backdropFilter` 为 `none`，标题与分辨率标签清晰可读，间距符合 4px 栅格；首次加载远程缩略图平滑显影且稳态 `filter` 为 `none`，切换分类回到已加载壁纸不重复闪烁，网格全程 `0px` 布局跳动；开启 `prefers-reduced-motion: reduce` 时无模糊动画；通过 `npm run typecheck`、`npm test`（含 `test:newtab-ui` 与 `wallpaper-gallery.test.ts`）及隔离 Ego 渲染核查。
