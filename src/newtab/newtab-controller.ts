@@ -5856,6 +5856,7 @@ function publishNewTabNotice(
   action?: { label: string; onAction: () => void }
 ): void {
   clearNoticeToastAutoDismiss()
+  requestNewtabDeferredHosts()
   const noticeView: NewtabNoticeToastView = {
     title,
     detail,
@@ -5864,6 +5865,9 @@ function publishNewTabNotice(
   }
   activeNoticeToast = noticeView
   dispatchNewtabNoticeToastView(noticeView)
+  if (tone === 'error' && action) {
+    return
+  }
   noticeToastAutoDismissTimer = window.setTimeout(() => {
     noticeToastAutoDismissTimer = 0
     if (activeNoticeToast === noticeView) {
@@ -5888,6 +5892,7 @@ function dismissNewTabDeleteToast(): void {
 function dismissNewTabNoticeToast(): void {
   clearNoticeToastAutoDismiss()
   activeNoticeToast = null
+  activeOptionsOpenFailure = null
   dispatchNewtabNoticeToastView(null)
 }
 
@@ -6007,13 +6012,136 @@ function openRecycleBin(): void {
   clearToast()
 }
 
-function openOptionsHash(hash: string): void {
-  const normalizedHash = String(hash || '').startsWith('#') ? String(hash) : `#${String(hash || '').trim()}`
-  const url = chrome.runtime.getURL(`src/options/options.html${normalizedHash}`)
-  void chrome.tabs?.create?.({ url })?.catch?.(() => {
-    setBackgroundStatus('设置页打开失败，请手动打开扩展设置。', 'error')
-    render()
+const pendingOptionsHashOpens = new Map<string, symbol>()
+let activeOptionsOpenFailure: { hash: string; notice: NewtabNoticeToastView } | null = null
+
+function resolveOptionsHashLabel(normalizedHash: string): string {
+  const section = normalizedHash.replace(/^#/, '').split(':')[0]
+  if (section === 'inbox') return '待整理'
+  if (section === 'bookmarks') return '书签管理'
+  if (section === 'ai-settings') return 'AI 设置'
+  if (section === 'insights') return '书签洞察'
+  if (section === 'url-cleaner') return '链接清理'
+  if (section === 'rules') return '自动归类规则'
+  return '设置页'
+}
+
+function formatOptionsOpenErrorReason(error: unknown): string {
+  if (error instanceof Error && error.message.trim()) {
+    return error.message.trim()
+  }
+  if (typeof error === 'string' && error.trim()) {
+    return error.trim()
+  }
+  if (error && typeof error === 'object' && 'message' in error) {
+    const message = String((error as { message?: unknown }).message || '').trim()
+    if (message) {
+      return message
+    }
+  }
+  return '请重试或手动打开扩展设置。'
+}
+
+function createExtensionTab(url: string): Promise<chrome.tabs.Tab | undefined> {
+  const create = chrome.tabs?.create
+  if (typeof create !== 'function') {
+    return Promise.reject(new Error('浏览器标签页接口不可用'))
+  }
+  return new Promise((resolve, reject) => {
+    let settled = false
+    const finishResolve = (tab?: chrome.tabs.Tab) => {
+      if (settled) return
+      settled = true
+      resolve(tab)
+    }
+    const finishReject = (error: unknown) => {
+      if (settled) return
+      settled = true
+      reject(error)
+    }
+    const onCreated = (tab?: chrome.tabs.Tab) => {
+      const lastError = chrome.runtime?.lastError
+      if (lastError) {
+        finishReject(new Error(lastError.message || '无法创建新标签页'))
+        return
+      }
+      finishResolve(tab)
+    }
+    try {
+      const maybePromise = (
+        create as (properties: chrome.tabs.CreateProperties, callback?: (tab: chrome.tabs.Tab) => void) => Promise<chrome.tabs.Tab> | void
+      ).call(chrome.tabs, { url }, onCreated)
+      if (maybePromise && typeof maybePromise.then === 'function') {
+        void maybePromise.then(finishResolve, finishReject)
+      }
+    } catch (syncError) {
+      finishReject(syncError)
+    }
   })
+}
+
+function openOptionsHash(hash: string): void {
+  const trimmed = String(hash || '').trim()
+  const normalizedHash = trimmed ? (trimmed.startsWith('#') ? trimmed : `#${trimmed}`) : ''
+  if (pendingOptionsHashOpens.has(normalizedHash)) {
+    return
+  }
+  const session = newTabControllerGeneration
+  const requestToken = Symbol(normalizedHash)
+  const targetLabel = resolveOptionsHashLabel(normalizedHash)
+  pendingOptionsHashOpens.set(normalizedHash, requestToken)
+  let openPromise: Promise<chrome.tabs.Tab | undefined>
+  try {
+    const getUrl = chrome.runtime?.getURL
+    const url = typeof getUrl === 'function'
+      ? getUrl.call(chrome.runtime, `src/options/options.html${normalizedHash}`)
+      : ''
+    if (!url) {
+      throw new Error('无法解析扩展设置页地址')
+    }
+    openPromise = createExtensionTab(url)
+  } catch (syncError) {
+    openPromise = Promise.reject(syncError)
+  }
+  void openPromise.then(
+    () => {
+      if (session !== newTabControllerGeneration) {
+        return
+      }
+      if (pendingOptionsHashOpens.get(normalizedHash) === requestToken) {
+        pendingOptionsHashOpens.delete(normalizedHash)
+      }
+      if (
+        activeOptionsOpenFailure &&
+        activeOptionsOpenFailure.hash === normalizedHash &&
+        activeNoticeToast === activeOptionsOpenFailure.notice
+      ) {
+        dismissNewTabNoticeToast()
+      }
+    },
+    (error) => {
+      if (session !== newTabControllerGeneration) {
+        return
+      }
+      if (pendingOptionsHashOpens.get(normalizedHash) === requestToken) {
+        pendingOptionsHashOpens.delete(normalizedHash)
+      }
+      const reason = formatOptionsOpenErrorReason(error)
+      console.warn('[Curator] 打开设置页失败', { hash: normalizedHash, reason, error })
+      publishNewTabNotice(
+        `无法打开${targetLabel}`,
+        `${targetLabel}打开失败：${reason}`,
+        'error',
+        {
+          label: '重试',
+          onAction: () => openOptionsHash(normalizedHash)
+        }
+      )
+      if (activeNoticeToast) {
+        activeOptionsOpenFailure = { hash: normalizedHash, notice: activeNoticeToast }
+      }
+    }
+  )
 }
 
 function openAiProviderSettings(): void {
@@ -9541,9 +9669,9 @@ const NEWTAB_COMMAND_SUGGESTIONS: NewTabCommandSuggestion[] = [
   {
     id: 'open-inbox',
     title: '打开待整理',
-    subtitle: '查看待整理和自动分析记录',
+    subtitle: '进入待整理队列，审核并分拣待处理书签',
     keywords: ['inbox', '收件箱', '待整理', '未分类', '临时收藏', '稍后整理'],
-    run: () => openOptionsHash('#bookmark-history')
+    run: () => handleOpenInboxFromWidget()
   },
   {
     id: 'toggle-clock-widget',
@@ -10949,6 +11077,7 @@ function cleanupNewTabController(): void {
   dismissedSearchQuery = null
   clearUndoToastAutoDismiss()
   dismissNewTabNoticeToast()
+  pendingOptionsHashOpens.clear()
   state.deleteToastBusy = false
   state.deleteToastTitle = ''
   state.deleteToastTone = 'success'

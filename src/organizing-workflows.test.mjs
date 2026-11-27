@@ -136,6 +136,178 @@ try {
   await page.screenshot({ path: path.join(output, 'glass-controls.png') })
   await page.reload()
   assert.equal(await page.evaluate(() => JSON.parse(localStorage.getItem('curator-newtab-glass-v1')).tint), 60)
+
+  // R4-5: New Tab command palette & Digest widget both open #inbox, triage same item, show empty state, and retry failed opens
+  const r45Item = await worker.evaluate(async () => {
+    const r45Folder = await chrome.bookmarks.create({ parentId: '1', title: 'R4-5 待整理夹' })
+    const bm = await chrome.bookmarks.create({ parentId: r45Folder.id, title: 'R4-5 队列验证书签', url: 'https://r4-5.invalid/triage-single' })
+    const item = {
+      captureId: 'r45-capture-1',
+      bookmarkId: bm.id,
+      title: bm.title,
+      url: bm.url,
+      inboxFolderId: r45Folder.id,
+      originalParentId: r45Folder.id,
+      status: 'needs-review',
+      createdAt: Date.now(),
+      updatedAt: Date.now()
+    }
+    await chrome.storage.local.set({
+      curatorBookmarkInboxState: { version: 1, folderId: r45Folder.id, items: [item] },
+      curatorBookmarkAddHistory: [],
+      curatorBookmarkNewTabModuleSettings: { digest: true }
+    })
+    return item
+  })
+  await page.reload()
+  const searchBox = page.locator('[role="combobox"]').first()
+  await searchBox.waitFor()
+  await searchBox.click()
+  await searchBox.fill('>待整理')
+  const openInboxOption = page.locator('#newtab-search-suggestions [role="option"]').filter({ hasText: '打开待整理' }).first()
+  await openInboxOption.waitFor()
+  const optionText = await openInboxOption.innerText()
+  assert.match(optionText, /待整理队列/)
+  assert.doesNotMatch(optionText, /自动分析记录/)
+  await searchBox.press('ArrowDown')
+  await page.waitForFunction(() => document.querySelector('#newtab-search-suggestions [role="option"][aria-selected="true"]')?.textContent?.includes('打开待整理'))
+  const [cmdInboxPage] = await Promise.all([
+    context.waitForEvent('page'),
+    searchBox.press('Enter')
+  ])
+  await cmdInboxPage.waitForLoadState('domcontentloaded')
+  assert.equal(cmdInboxPage.url(), origin + '/src/options/options.html#inbox')
+  await cmdInboxPage.getByRole('heading', { name: '待整理 1 条', exact: true }).waitFor()
+  await cmdInboxPage.getByText(r45Item.title, { exact: true }).waitFor()
+  await cmdInboxPage.close()
+
+  // Simulate string rejection, cross-target success not clearing #inbox notice, callback-only lastError, and single-tab retry
+  await page.evaluate(() => {
+    const origCreate = chrome.tabs.create.bind(chrome.tabs)
+    let releaseOther = null
+    window.__r45TabsState = {
+      inboxCalls: 0,
+      otherPending: false,
+      mode: 'string-reject',
+      releaseOther() { releaseOther?.() },
+      restore() { chrome.tabs.create = origCreate }
+    }
+    chrome.tabs.create = (opts, cb) => {
+      if (opts?.url?.includes('#bookmarks')) {
+        window.__r45TabsState.otherPending = true
+        return new Promise((resolve) => {
+          releaseOther = () => resolve(origCreate(opts))
+        })
+      }
+      window.__r45TabsState.inboxCalls += 1
+      if (window.__r45TabsState.mode === 'string-reject') {
+        window.__r45TabsState.mode = 'callback-last-error'
+        return Promise.reject('策略限制')
+      }
+      if (window.__r45TabsState.mode === 'callback-last-error') {
+        window.__r45TabsState.mode = 'succeed'
+        setTimeout(() => {
+          const prev = Object.getOwnPropertyDescriptor(chrome.runtime, 'lastError')
+          Object.defineProperty(chrome.runtime, 'lastError', { configurable: true, get: () => ({ message: '回调通道受限' }) })
+          try { cb?.(undefined) } finally {
+            if (prev) Object.defineProperty(chrome.runtime, 'lastError', prev)
+            else delete chrome.runtime.lastError
+          }
+        }, 15)
+        return undefined
+      }
+      return origCreate(opts)
+    }
+  })
+  const pagesBeforeRetry = context.pages().length
+  // Start an unrelated #bookmarks open that hangs
+  await searchBox.click()
+  await searchBox.fill('>打开书签管理')
+  await page.locator('#newtab-search-suggestions [role="option"]').filter({ hasText: '打开书签管理' }).first().waitFor()
+  await searchBox.press('ArrowDown')
+  await searchBox.press('Enter')
+  await page.waitForFunction(() => Boolean(window.__r45TabsState?.otherPending))
+
+  // Trigger #inbox which fails with string rejection '策略限制'
+  await searchBox.click()
+  await searchBox.fill('>待整理')
+  await openInboxOption.waitFor()
+  await searchBox.press('ArrowDown')
+  await searchBox.press('Enter')
+  const noticeToast = page.locator('[data-toast-id="newtab-notice-toast"]')
+  await noticeToast.waitFor()
+  assert.match(await noticeToast.innerText(), /无法打开待整理/)
+  assert.match(await noticeToast.innerText(), /策略限制/)
+  assert.equal(context.pages().length, pagesBeforeRetry, 'failed open must not create a tab')
+
+  // Let unrelated #bookmarks open succeed -> must NOT dismiss #inbox error notice!
+  const [otherBookmarksPage] = await Promise.all([
+    context.waitForEvent('page'),
+    page.evaluate(() => window.__r45TabsState.releaseOther())
+  ])
+  await otherBookmarksPage.waitForLoadState('domcontentloaded')
+  await otherBookmarksPage.close()
+  assert.equal(await noticeToast.isVisible(), true, 'unrelated target success must keep #inbox failure notice visible')
+  assert.match(await noticeToast.innerText(), /策略限制/)
+
+  // Click Retry -> hits callback-only lastError -> toast re-surfaces with callback error reason
+  await noticeToast.getByRole('button', { name: '重试', exact: true }).click()
+  await page.waitForFunction(() => document.querySelector('[data-toast-id="newtab-notice-toast"]')?.textContent?.includes('回调通道受限'))
+  assert.equal(context.pages().length, pagesBeforeRetry, 'callback error must not count as success or open a tab')
+
+  // Click Retry again -> succeeds and opens exactly 1 #inbox tab
+  const [retriedInboxPage] = await Promise.all([
+    context.waitForEvent('page'),
+    noticeToast.getByRole('button', { name: '重试', exact: true }).click()
+  ])
+  await noticeToast.waitFor({ state: 'hidden' })
+  await retriedInboxPage.waitForLoadState('domcontentloaded')
+  assert.equal(retriedInboxPage.url(), origin + '/src/options/options.html#inbox')
+  assert.equal(context.pages().length, pagesBeforeRetry + 1, 'retry must open exactly one target tab')
+  assert.equal(await page.evaluate(() => window.__r45TabsState.inboxCalls), 3)
+  await retriedInboxPage.getByRole('heading', { name: '待整理 1 条', exact: true }).waitFor()
+  await retriedInboxPage.close()
+  await page.evaluate(() => { window.__r45TabsState?.restore?.(); delete window.__r45TabsState })
+
+  // Verify wallpaper settings #background-status was never polluted by the failed open
+  await page.getByRole('button', { name: '打开设置', exact: true }).click()
+  await page.getByRole('tab', { name: '外观', exact: true }).click()
+  const bgStatusText = await page.locator('#background-status').innerText()
+  assert.doesNotMatch(bgStatusText, /打开失败|模拟标签页受限|设置页/)
+  await page.keyboard.press('Escape')
+  await page.locator('#background-status').waitFor({ state: 'hidden' })
+
+  // Digest widget entry opens the same #inbox queue, completes triage, and shows empty state
+  const inboxWidgetTab = page.locator('#newtab-digest-tab-inbox')
+  await inboxWidgetTab.waitFor()
+  await inboxWidgetTab.click()
+  const [widgetInboxPage] = await Promise.all([
+    context.waitForEvent('page'),
+    page.getByRole('button', { name: '前往整理', exact: true }).click()
+  ])
+  await widgetInboxPage.waitForLoadState('domcontentloaded')
+  assert.equal(widgetInboxPage.url(), origin + '/src/options/options.html#inbox')
+  await widgetInboxPage.getByRole('heading', { name: '待整理 1 条', exact: true }).waitFor()
+  await widgetInboxPage.getByText(r45Item.title, { exact: true }).waitFor()
+  await widgetInboxPage.getByRole('button', { name: '保留原位', exact: true }).click()
+  await widgetInboxPage.getByRole('heading', { name: '待整理 0 条', exact: true }).waitFor()
+  await widgetInboxPage.getByText('没有待整理的书签', { exact: true }).waitFor()
+  await widgetInboxPage.close()
+
+  // Re-opening via command palette when queue is empty shows the inbox empty state
+  await searchBox.click()
+  await searchBox.fill('>待整理')
+  await openInboxOption.waitFor()
+  await searchBox.press('ArrowDown')
+  const [emptyInboxPage] = await Promise.all([
+    context.waitForEvent('page'),
+    searchBox.press('Enter')
+  ])
+  await emptyInboxPage.waitForLoadState('domcontentloaded')
+  assert.equal(emptyInboxPage.url(), origin + '/src/options/options.html#inbox')
+  await emptyInboxPage.getByText('没有待整理的书签', { exact: true }).waitFor()
+  await emptyInboxPage.close()
+
   assert.deepEqual(errors, [])
   console.log('Organizing workflows passed: 230 pending items, pagination, stale records, live counts, capture mode, legacy AI link, backup disclosure, cross-page recycle selection and clearing, glass controls and undo.')
 } finally {

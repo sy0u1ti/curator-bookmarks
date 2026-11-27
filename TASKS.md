@@ -212,7 +212,7 @@
     4. IDB `put` 落盘后回调未返回即关页可能留下无索引载荷；`external-bookmark-import.ts` 先建导入空目录、首条 URL 前才标 `writing`，目录建完关页时可能留空目录而快照被回收。
     5. `src/options/options-controller.ts` 的 `commitAiNamingTagIndex` 在只读导出标签时递增了标签与正文共用的 `largeRepositoryHydrationVersion`，可能取消正在进行的首次正文快照水合。
 
-- [ ] **R4-5 让新标签页的「打开待整理」直达可处理的队列**
+- [x] **R4-5 让新标签页的「打开待整理」直达可处理的队列**
   - **目标**：从命令面板或「书签动态」打开待整理，落到同一列表，并能完成一次实际分拣。
   - **证据/用户影响**：命令 `open-inbox` 在 `src/newtab/newtab-controller.ts:9542` 打开 `#bookmark-history`；小组件入口在 `src/newtab/newtab-controller.ts:7061` 打开 `#inbox`。Options 分别渲染 AI 整理记录和待整理操作页（`src/options/OptionsApp.tsx:773`）。现有测试只检查小组件处理函数，不会发现同名命令走错页（`src/newtab/digest-inbox-triage.test.ts:35`）。
   - **涉及文件**：`src/newtab/newtab-controller.ts`、`src/newtab/digest-inbox-triage.test.ts`、`src/organizing-workflows.test.mjs`。
