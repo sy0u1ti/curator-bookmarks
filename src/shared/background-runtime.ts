@@ -11,6 +11,17 @@ export interface BackgroundInfoMessage { type: typeof BACKGROUND_INFO_MESSAGE }
 const PAGE_RECOVERY_KEY = 'curator:background-page-recovery'
 const PAGE_RECOVERY_COOLDOWN_MS = 30_000
 let recoveringPage = false
+const pageReloadSuppressionTokens = new Set<object>()
+
+export function suppressBackgroundPageReload(): () => void {
+  const token = {}
+  pageReloadSuppressionTokens.add(token)
+  return () => { pageReloadSuppressionTokens.delete(token) }
+}
+
+export function isBackgroundPageReloadSuppressed(): boolean {
+  return pageReloadSuppressionTokens.size > 0
+}
 
 export class BackgroundRuntimeError extends Error {
   constructor(public readonly code: 'background-outdated' | 'background-unavailable') {
@@ -49,14 +60,15 @@ export function createBackgroundReadyCheck(buildId: string, send: Transport, tim
 
 const check = createBackgroundReadyCheck(CURATOR_BUILD_ID, message => chrome.runtime.sendMessage(message))
 
-export function ensureBackgroundReady(): Promise<void> {
+export function ensureBackgroundReady(options?: { recover?: boolean | (() => boolean) }): Promise<void> {
   // Standalone component fixtures have no installed background. Production and
   // the Vite dev server both supply a build id.
   if (CURATOR_BUILD_ID === 'development') return Promise.resolve()
   return check().then(
     () => { clearPageRecoveryMarker() },
     error => {
-      recoverFromBackgroundRuntime(error)
+      const shouldRecover = typeof options?.recover === 'function' ? options.recover() : options?.recover !== false
+      if (shouldRecover) recoverFromBackgroundRuntime(error)
       throw error
     }
   )
@@ -69,6 +81,7 @@ export function isBackgroundRuntimeError(error: unknown): error is BackgroundRun
 /** Reload the stale extension page once; reloading the whole extension would close its other surfaces. */
 export function recoverFromBackgroundRuntime(error: unknown): boolean {
   if (!(error instanceof BackgroundRuntimeError)) return false
+  if (pageReloadSuppressionTokens.size > 0) return false
   if (typeof window === 'undefined' || typeof document === 'undefined' || typeof sessionStorage === 'undefined') return false
   if (!document.documentElement?.dataset?.curatorSurface) return false
   if (recoveringPage) return false

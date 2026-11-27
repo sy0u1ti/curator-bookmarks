@@ -1,8 +1,10 @@
 import { requestSync } from '../../shared/sync/sync-messages.js'
+import { isBackgroundRuntimeError } from '../../shared/background-runtime.js'
 import {
   SYNC_TABS_ROOT,
   SYNC_STALE_MS,
   type SyncAdapterType,
+  type SyncImportResult,
   type SyncOAuthAdapterType,
   type SyncProfileInput,
   type SyncProfileView,
@@ -185,8 +187,115 @@ export function requestSyncProfilePermissions(profiles: SyncProfileInput[]): Pro
 }
 
 /** The worker can return an empty list without evaluating the sync engine. */
-export async function loadSyncProfiles(): Promise<SyncProfileView[]> {
-  return sortSyncProfiles(await requestSync({ type: 'sync:list' }))
+export async function loadSyncProfiles(options?: { recoverOnChannelError?: boolean | (() => boolean) }): Promise<SyncProfileView[]> {
+  return sortSyncProfiles(await requestSync({ type: 'sync:list' }, options))
+}
+
+const MAX_SYNC_IMPORT_FILE_BYTES = 5 * 1024 * 1024
+const MAX_SYNC_IMPORT_PROFILES = 100
+const PRE_WRITE_SYNC_IMPORT_ERRORS: ReadonlySet<string> = new Set([
+  '无权操作书签同步。', '同步请求无效。', '文件里没有可导入的同步配置。', '文件里没有同步配置。',
+  '文件包含不支持的同步方式，未导入任何配置。', '请填写有效的服务器地址。',
+  '服务器地址需要以 http:// 或 https:// 开头。', '书签文件路径不能为空，也不能以“/”开头或结尾。',
+  '书签文件名不能包含“/”。', '请填写存储桶名称，且不能包含“/”。',
+  '请把服务地址中的占位符替换为你的账号。', '服务器文件夹需要以“/”开头，且不能以“/”结尾。'
+])
+
+export const SYNC_IMPORT_UNCONFIRMED_TEXT = '未收到导入回执，请先刷新列表核对结果，再决定是否重新导入。'
+export const SYNC_IMPORT_UNCONFIRMED_REFRESHED_TEXT = '列表已刷新，请核对同步配置后再决定是否重新导入。'
+
+export function formatSyncImportRefreshFailedMessage(count: number): string {
+  return `已导入 ${count} 项配置，列表未刷新，请重试刷新列表。`
+}
+export function formatSyncImportIncompleteMissingMessage(count: number): string {
+  return `已导入 ${count} 项配置，但尚未在列表中找到待补全项，请重试刷新列表。`
+}
+
+export async function parseSyncImportFile(file: File): Promise<Record<string, unknown>[]> {
+  if (file.size > MAX_SYNC_IMPORT_FILE_BYTES) throw new Error('请选择 5 MB 以内的同步配置文件。')
+  let value: unknown
+  try {
+    value = JSON.parse(await file.text())
+  } catch {
+    throw new Error('文件不是有效的 JSON 同步配置。')
+  }
+  const list = Array.isArray(value) ? value : [value]
+  if (!list.length || list.length > MAX_SYNC_IMPORT_PROFILES || list.some(item => !item || typeof item !== 'object' || Array.isArray(item))) {
+    throw new Error('文件里没有可导入的同步配置。')
+  }
+  const profiles = list as Record<string, unknown>[]
+  for (const item of profiles) {
+    const adapterType = item.type === 'nextcloud-folders' ? 'nextcloud-bookmarks' : item.type
+    if (typeof adapterType !== 'string' || !Object.prototype.hasOwnProperty.call(SYNC_ADAPTERS, adapterType)) {
+      throw new Error('文件包含不支持的同步方式，未导入任何配置。')
+    }
+    const spec = SYNC_ADAPTERS[adapterType as SyncAdapterType]
+    if (!spec.oauth) {
+      const rawUrl = typeof item.url === 'string' ? item.url.trim() : ''
+      let parsedUrl: URL
+      try {
+        parsedUrl = new URL(rawUrl)
+      } catch {
+        throw new Error('请填写有效的服务器地址。')
+      }
+      if (parsedUrl.protocol !== 'https:' && parsedUrl.protocol !== 'http:') {
+        throw new Error('服务器地址需要以 http:// 或 https:// 开头。')
+      }
+      if (adapterType === 'webdav' && /\{[^}]+\}/.test(rawUrl)) {
+        throw new Error('请把服务地址中的占位符替换为你的账号。')
+      }
+    }
+    if (typeof item.bookmark_file === 'string') {
+      const filePath = item.bookmark_file.trim()
+      if (!filePath || filePath.startsWith('/') || filePath.endsWith('/')) {
+        throw new Error('书签文件路径不能为空，也不能以“/”开头或结尾。')
+      }
+      if (spec.oauth && filePath.includes('/')) {
+        throw new Error('书签文件名不能包含“/”。')
+      }
+    }
+    if (adapterType === 's3') {
+      const bucket = typeof item.bucket === 'string' ? item.bucket.trim() : ''
+      if (!bucket || bucket.includes('/')) throw new Error('请填写存储桶名称，且不能包含“/”。')
+    }
+    const serverRoot = typeof item.serverRoot === 'string' ? item.serverRoot.trim() : ''
+    if (serverRoot && serverRoot !== '/' && (!serverRoot.startsWith('/') || serverRoot.endsWith('/'))) {
+      throw new Error('服务器文件夹需要以“/”开头，且不能以“/”结尾。')
+    }
+  }
+  return profiles
+}
+
+export function normalizeSyncImportReceipt(value: unknown): SyncImportResult | null {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null
+  const candidate = value as { ids?: unknown; incomplete?: unknown }
+  if (!Object.prototype.hasOwnProperty.call(candidate, 'incomplete')) return null
+  if (!Array.isArray(candidate.ids) || !candidate.ids.length || !candidate.ids.every(id => typeof id === 'string' && id.trim().length > 0)) return null
+  const ids = candidate.ids.map(id => id.trim())
+  const idSet = new Set(ids)
+  if (idSet.size !== ids.length) return null
+  let incomplete: SyncImportResult['incomplete'] = null
+  if (candidate.incomplete !== null) {
+    if (!candidate.incomplete || typeof candidate.incomplete !== 'object' || Array.isArray(candidate.incomplete)) return null
+    const raw = candidate.incomplete as { id?: unknown; reason?: unknown }
+    if (typeof raw.id !== 'string' || !raw.id.trim() || !idSet.has(raw.id.trim()) || (raw.reason !== 'authorization' && raw.reason !== 'folder')) return null
+    incomplete = { id: raw.id.trim(), reason: raw.reason }
+  }
+  return { ids, incomplete }
+}
+
+export function isBackgroundOutdatedError(reason: unknown): boolean {
+  return isBackgroundRuntimeError(reason) && reason.code === 'background-outdated'
+}
+
+export function isPreWriteSyncImportError(reason: unknown): boolean {
+  return isBackgroundOutdatedError(reason) || (reason instanceof Error && PRE_WRITE_SYNC_IMPORT_ERRORS.has(reason.message))
+}
+
+export function classifySyncImportErrorReason(reason: unknown): string {
+  if (isBackgroundRuntimeError(reason)) return reason.code
+  if (reason instanceof Error && reason.name) return reason.name
+  return 'unknown-error'
 }
 
 export type SyncProfileState =

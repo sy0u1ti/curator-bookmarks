@@ -27,7 +27,7 @@ export function usePopupSyncMonitor() {
         try {
           const prefetched = usePrefetch ? await consumePrefetchedPopupSyncStatus().catch(() => null) : null
           usePrefetch = false
-          const status = prefetched ?? await requestSync({ type: 'sync:status' })
+          const status = prefetched ?? await requestSync({ type: 'sync:status' }, { recoverOnChannelError: () => alive && !dirty })
           if (alive && !dirty) statusStore.setState({ status, error: '', settled: true })
         } catch (reason) {
           if (alive && !dirty) statusStore.setState({

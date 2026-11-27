@@ -7,14 +7,18 @@ import { StableLabel } from '../../ui/base/StatusMessage'
 import { Icon, type IconName } from '../../ui/icons/Icon'
 import { downloadBlobFile, downloadJsonFile } from '../../shared/download'
 import { isSidePanelSurface } from '../../shared/extension-surfaces'
-import { isBackgroundRuntimeError, openExtensionManager } from '../../shared/background-runtime'
+import { isBackgroundRuntimeError, openExtensionManager, suppressBackgroundPageReload } from '../../shared/background-runtime'
 import { getMotionDurationMs, prefersReducedMotion } from '../../shared/motion'
-import { SYNC_ACCOUNTS_STORAGE_KEY, SYNC_TABS_ROOT, type SyncProfileView, type SyncRunMode } from '../../shared/sync/sync-contract'
+import { SYNC_ACCOUNTS_STORAGE_KEY, SYNC_TABS_ROOT, type SyncImportResult, type SyncProfileView, type SyncRunMode } from '../../shared/sync/sync-contract'
 import { requestSync } from '../../shared/sync/sync-messages'
 import { formatSyncTime } from '../../shared/sync/sync-status'
 import {
-  SYNC_ADAPTERS, SYNC_DIRECTION_LABELS, formatSyncInterval, getSyncProfileStatus, getSyncProfileTitle, loadSyncProfiles,
-  requestSyncPermissions, requestSyncProfilePermissions, type SyncProfileStatus
+  SYNC_ADAPTERS, SYNC_DIRECTION_LABELS, SYNC_IMPORT_UNCONFIRMED_REFRESHED_TEXT, SYNC_IMPORT_UNCONFIRMED_TEXT,
+  classifySyncImportErrorReason, formatSyncImportIncompleteMissingMessage, formatSyncImportRefreshFailedMessage,
+  formatSyncInterval, getSyncProfileStatus, getSyncProfileTitle, isBackgroundOutdatedError,
+  isPreWriteSyncImportError, loadSyncProfiles,
+  normalizeSyncImportReceipt, parseSyncImportFile, requestSyncPermissions, requestSyncProfilePermissions,
+  type SyncProfileStatus
 } from '../../options/sync/sync-model'
 import { SyncProfileEditor } from '../../ui/sync/SyncProfileEditor'
 import { OptionActionsMenu } from '../../ui/base/OptionActionsMenu'
@@ -295,6 +299,8 @@ export function PopupSyncWorkspace({ active, onBackToBookmarks, onHeaderModeChan
   const [confirmation, setConfirmation] = useState<{ profile: SyncProfileView; mode: 'download' | 'upload' | 'force' } | null>(null)
   const [imported, setImported] = useState<unknown[] | null>(null)
   const [importName, setImportName] = useState('')
+  const [pendingImportReceipt, setPendingImportReceipt] = useState<SyncImportResult | null>(null)
+  const [importUnconfirmed, setImportUnconfirmed] = useState(false)
   const [exportIds, setExportIds] = useState<string[]>([])
   const [logs, setLogs] = useState<string[]>([])
   const [fullLogs, setFullLogs] = useState(false)
@@ -305,10 +311,29 @@ export function PopupSyncWorkspace({ active, onBackToBookmarks, onHeaderModeChan
   const closeTimer = useRef<number | null>(null)
   const alive = useRef(true)
   const busy = useRef(false)
-  const refreshState = useRef({ pending: false, dirty: false })
+  const refreshState = useRef({ pending: false, dirty: false, activeEpoch: 0 })
+  const refreshEpochRef = useRef(0)
   const requestEpoch = useRef(0)
   const editorKey = useRef(0)
+  const viewRef = useRef<View>(view)
+  const importInFlightRef = useRef(false)
+  const pendingImportReceiptRef = useRef<SyncImportResult | null>(null)
+  const importUnconfirmedRef = useRef(false)
+  const reloadGuardReleaseRef = useRef<(() => void) | null>(null)
+  const prevActiveRef = useRef(active)
   const [, tick] = useState(0)
+  viewRef.current = view
+
+  const syncReloadGuard = useCallback(() => {
+    const shouldHold = alive.current && (importInFlightRef.current || Boolean(pendingImportReceiptRef.current) || importUnconfirmedRef.current)
+    if (shouldHold) {
+      if (!reloadGuardReleaseRef.current) reloadGuardReleaseRef.current = suppressBackgroundPageReload()
+    } else if (reloadGuardReleaseRef.current) {
+      const release = reloadGuardReleaseRef.current
+      reloadGuardReleaseRef.current = null
+      release()
+    }
+  }, [])
 
   const clearCloseTimer = useCallback(() => {
     if (closeTimer.current !== null) {
@@ -317,60 +342,9 @@ export function PopupSyncWorkspace({ active, onBackToBookmarks, onHeaderModeChan
     }
   }, [])
 
-  const refresh = useCallback(async () => {
-    const state = refreshState.current
-    if (state.pending) { state.dirty = true; return }
-    state.pending = true
-    do {
-      state.dirty = false
-      try {
-        const next = await loadSyncProfiles()
-        if (alive.current && !state.dirty) { setProfiles(next); setLoaded(true); setLoadFailure(null) }
-      } catch (reason) {
-        if (alive.current && !state.dirty) setLoadFailure({
-          text: failure(reason, '同步状态读取失败，请重试。'), needsReload: isBackgroundRuntimeError(reason)
-        })
-      }
-    } while (alive.current && state.dirty)
-    state.pending = false
-  }, [])
-
-  useEffect(() => {
-    alive.current = true
-    void refresh()
-    const changed = (changes: Record<string, chrome.storage.StorageChange>, area: string) => {
-      if (area === 'local' && changes[SYNC_ACCOUNTS_STORAGE_KEY]) void refresh()
-    }
-    chrome.storage.onChanged.addListener(changed)
-    const timer = setInterval(() => tick(value => value + 1), 60000)
-    return () => {
-      alive.current = false
-      requestEpoch.current++
-      clearCloseTimer()
-      clearInterval(timer)
-      chrome.storage.onChanged.removeListener(changed)
-    }
-  }, [clearCloseTimer, refresh])
-
-  useEffect(() => {
-    if (active) {
-      void refresh()
-    } else if (subviewLayer?.phase === 'closing') {
-      clearCloseTimer()
-      setSubviewLayer(null)
-    }
-  }, [active, clearCloseTimer, refresh, subviewLayer?.phase])
-  useLayoutEffect(() => {
-    if (!active || view.kind === 'home') return
-    if (document.documentElement.dataset.motionInput === 'keyboard') {
-      subviewRef.current?.querySelector<HTMLButtonElement>('[data-sync-back]')?.focus({ preventScroll: true })
-    } else {
-      subviewRef.current?.focus({ preventScroll: true })
-    }
-  }, [view, active])
-
-  const navigate = (next: View) => {
+  const navigate = useCallback((next: View) => {
     requestEpoch.current++
+    viewRef.current = next
     setView(next)
     setMessage({ text: '', error: false })
     clearCloseTimer()
@@ -388,15 +362,140 @@ export function PopupSyncWorkspace({ active, onBackToBookmarks, onHeaderModeChan
     } else {
       setSubviewLayer({ view: next, phase: 'open' })
     }
-  }
+  }, [clearCloseTimer])
+
+  const editor = useCallback((profile: SyncProfileView | null) => {
+    navigate({ kind: 'editor', profile, key: ++editorKey.current })
+  }, [navigate])
+
+  const applyImportRefreshSuccess = useCallback((next: SyncProfileView[], receipt: SyncImportResult, allowNavigate: boolean) => {
+    const incomplete = receipt.incomplete ? next.find(profile => profile.id === receipt.incomplete?.id) ?? null : null
+    if (receipt.incomplete && !incomplete) {
+      const missingText = formatSyncImportIncompleteMissingMessage(receipt.ids.length)
+      setProfiles(next)
+      setLoaded(true)
+      setLoadFailure({ text: missingText, needsReload: false })
+      if (allowNavigate) setMessage({ text: missingText, error: true })
+      return
+    }
+    pendingImportReceiptRef.current = null
+    setPendingImportReceipt(null)
+    importUnconfirmedRef.current = false
+    setImportUnconfirmed(false)
+    syncReloadGuard()
+    setProfiles(next)
+    setLoaded(true)
+    setLoadFailure(null)
+    if (allowNavigate) {
+      if (incomplete) editor(incomplete)
+      else navigate({ kind: 'home' })
+      setMessage({ text: `已导入 ${receipt.ids.length} 项配置${incomplete ? '，请完成账号或文件夹设置。' : '。'}`, error: false })
+    }
+  }, [editor, navigate, syncReloadGuard])
+
+  const applyUnconfirmedRefreshSuccess = useCallback((next: SyncProfileView[], allowNavigate: boolean) => {
+    importUnconfirmedRef.current = false
+    setImportUnconfirmed(false)
+    syncReloadGuard()
+    setProfiles(next)
+    setLoaded(true)
+    setLoadFailure(null)
+    if (allowNavigate) navigate({ kind: 'home' })
+    setMessage({ text: SYNC_IMPORT_UNCONFIRMED_REFRESHED_TEXT, error: false })
+  }, [navigate, syncReloadGuard])
+
+  const refresh = useCallback(async () => {
+    if (!alive.current || importInFlightRef.current) return
+    const state = refreshState.current
+    if (state.pending && state.activeEpoch === refreshEpochRef.current) { state.dirty = true; return }
+    let epoch = 0
+    state.pending = true
+    do {
+      state.dirty = false
+      epoch = ++refreshEpochRef.current
+      state.activeEpoch = epoch
+      const canRecover = () => alive.current && !state.dirty && epoch === refreshEpochRef.current && !importInFlightRef.current && !pendingImportReceiptRef.current && !importUnconfirmedRef.current
+      try {
+        const next = await loadSyncProfiles({ recoverOnChannelError: canRecover })
+        if (alive.current && !state.dirty && epoch === refreshEpochRef.current) {
+          const pendingReceipt = pendingImportReceiptRef.current
+          const wasUnconfirmed = importUnconfirmedRef.current
+          if (pendingReceipt) {
+            const canOpen = viewRef.current.kind === 'home' || viewRef.current.kind === 'import' || viewRef.current.kind === 'detail'
+            applyImportRefreshSuccess(next, pendingReceipt, canOpen)
+          } else if (wasUnconfirmed) {
+            const canReturn = viewRef.current.kind === 'import' || viewRef.current.kind === 'detail'
+            applyUnconfirmedRefreshSuccess(next, canReturn)
+          } else {
+            setProfiles(next); setLoaded(true); setLoadFailure(null)
+          }
+        }
+      } catch (reason) {
+        if (alive.current && !state.dirty && epoch === refreshEpochRef.current) {
+          const pendingReceipt = pendingImportReceiptRef.current
+          const wasUnconfirmed = importUnconfirmedRef.current
+          setLoadFailure({
+            text: pendingReceipt ? formatSyncImportRefreshFailedMessage(pendingReceipt.ids.length)
+              : wasUnconfirmed ? SYNC_IMPORT_UNCONFIRMED_TEXT : failure(reason, '同步状态读取失败，请重试。'),
+            needsReload: pendingReceipt || wasUnconfirmed ? isBackgroundOutdatedError(reason) : isBackgroundRuntimeError(reason)
+          })
+        }
+      }
+    } while (alive.current && state.dirty && state.activeEpoch === epoch && epoch === refreshEpochRef.current && !importInFlightRef.current)
+    if (state.activeEpoch === epoch) state.pending = false
+  }, [applyImportRefreshSuccess, applyUnconfirmedRefreshSuccess])
+
+  useEffect(() => {
+    alive.current = true
+    void refresh()
+    const changed = (changes: Record<string, chrome.storage.StorageChange>, area: string) => {
+      if (area === 'local' && changes[SYNC_ACCOUNTS_STORAGE_KEY] && !importInFlightRef.current && !pendingImportReceiptRef.current && !importUnconfirmedRef.current) void refresh()
+    }
+    chrome.storage.onChanged.addListener(changed)
+    const timer = setInterval(() => tick(value => value + 1), 60000)
+    return () => {
+      alive.current = false
+      requestEpoch.current++
+      refreshEpochRef.current++
+      importInFlightRef.current = false
+      pendingImportReceiptRef.current = null
+      importUnconfirmedRef.current = false
+      if (reloadGuardReleaseRef.current) { reloadGuardReleaseRef.current(); reloadGuardReleaseRef.current = null }
+      clearCloseTimer()
+      clearInterval(timer)
+      chrome.storage.onChanged.removeListener(changed)
+    }
+  }, [clearCloseTimer, refresh])
+
+  useEffect(() => {
+    if (!active && subviewLayer?.phase === 'closing') {
+      clearCloseTimer()
+      setSubviewLayer(null)
+    }
+  }, [active, clearCloseTimer, subviewLayer?.phase])
+  useEffect(() => {
+    const wasActive = prevActiveRef.current
+    prevActiveRef.current = active
+    if (active && !wasActive && !importInFlightRef.current && !pendingImportReceiptRef.current && !importUnconfirmedRef.current) {
+      void refresh()
+    }
+  }, [active, refresh])
+  useLayoutEffect(() => {
+    if (!active || view.kind === 'home') return
+    if (document.documentElement.dataset.motionInput === 'keyboard') {
+      subviewRef.current?.querySelector<HTMLButtonElement>('[data-sync-back]')?.focus({ preventScroll: true })
+    } else {
+      subviewRef.current?.focus({ preventScroll: true })
+    }
+  }, [view, active])
+
   const back = () => {
     const keyboard = document.documentElement.dataset.motionInput === 'keyboard'
     navigate({ kind: 'home' })
     if (keyboard) document.getElementById('popup-sync-collapse')?.focus({ preventScroll: true })
   }
-  const editor = (profile: SyncProfileView | null) => navigate({ kind: 'editor', profile, key: ++editorKey.current })
 
-  const perform = (id: string, task: (current: () => boolean) => Promise<string | void>, fallback: string) => {
+  const perform = (id: string, task: (current: () => boolean) => Promise<string | void>, fallback: string, options?: { skipFinallyRefresh?: boolean }) => {
     if (busy.current) return
     busy.current = true
     setPending(id)
@@ -409,7 +508,7 @@ export function PopupSyncWorkspace({ active, onBackToBookmarks, onHeaderModeChan
       if (current()) setMessage({ text: failure(reason, fallback), error: true })
     }).finally(() => {
       busy.current = false
-      if (alive.current) { setPending(null); void refresh() }
+      if (alive.current) { setPending(null); if (!options?.skipFinallyRefresh) void refresh() }
     })
   }
   const run = (profile: SyncProfileView, mode: SyncRunMode) => {
@@ -440,7 +539,7 @@ export function PopupSyncWorkspace({ active, onBackToBookmarks, onHeaderModeChan
     setMessage({ text: '', error: false })
     const epoch = requestEpoch.current
     const current = () => alive.current && epoch === requestEpoch.current
-    void requestSync({ type: 'sync:logs', anonymous }).then(result => {
+    void requestSync({ type: 'sync:logs', anonymous }, { recoverOnChannelError: current }).then(result => {
       if (current()) { setLogs(result); setLogsLoaded(true) }
     }, reason => {
       if (current()) {
@@ -460,29 +559,114 @@ export function PopupSyncWorkspace({ active, onBackToBookmarks, onHeaderModeChan
     setImported(null)
     setImportName('')
     perform('read-import', async current => {
-      if (file.size > 5 * 1024 * 1024) throw new Error('请选择 5 MB 以内的同步配置文件。')
-      let value: unknown
-      try { value = JSON.parse(await file.text()) } catch { throw new Error('文件不是有效的 JSON 同步配置。') }
-      const list = Array.isArray(value) ? value : [value]
-      if (!list.length || list.length > 100 || list.some(item => !item || typeof item !== 'object' || Array.isArray(item))) {
-        throw new Error('文件里没有可导入的同步配置。')
+      const list = await parseSyncImportFile(file)
+      if (current()) {
+        pendingImportReceiptRef.current = null; setPendingImportReceipt(null)
+        importUnconfirmedRef.current = false; setImportUnconfirmed(false)
+        syncReloadGuard()
+        setImported(list); setImportName(file.name)
       }
-      if (current()) { setImported(list); setImportName(file.name) }
-    }, '同步配置读取失败。')
+    }, '同步配置读取失败。', { skipFinallyRefresh: true })
   }
   const commitImport = () => {
-    if (!imported) return
+    if (!imported || busy.current) return
+    const payload = imported
     perform('import', async current => {
-      const result = await requestSync({ type: 'sync:import', profiles: imported })
-      const next = await loadSyncProfiles()
-      if (!current()) return
-      setProfiles(next)
-      const incomplete = result.incomplete && next.find(profile => profile.id === result.incomplete?.id)
-      setImported(null)
-      if (incomplete) editor(incomplete)
-      else navigate({ kind: 'home' })
-      setMessage({ text: `已导入 ${result.ids.length} 项配置${incomplete ? '，请完成账号或文件夹设置。' : '。'}`, error: false })
-    }, '同步配置导入失败。')
+      importInFlightRef.current = true
+      syncReloadGuard()
+      refreshEpochRef.current++
+      refreshState.current.dirty = false
+      let rawResult: unknown
+      try {
+        rawResult = await requestSync({ type: 'sync:import', profiles: payload })
+      } catch (reason) {
+        importInFlightRef.current = false
+        if (!alive.current) { syncReloadGuard(); return }
+        if (isPreWriteSyncImportError(reason)) {
+          syncReloadGuard()
+          console.warn('[Curator] 同步配置导入被拒绝', { stage: 'sync-import:rejected', reason: classifySyncImportErrorReason(reason) })
+          setImported(null); setImportName('')
+          if (isBackgroundOutdatedError(reason)) setLoadFailure({ text: failure(reason, '同步配置导入失败。'), needsReload: true })
+          throw reason
+        }
+        refreshEpochRef.current++
+        refreshState.current.dirty = false
+        console.warn('[Curator] 同步配置导入未收到有效回执', { stage: 'sync-import:missing-receipt', reason: classifySyncImportErrorReason(reason) })
+        setImported(null); setImportName('')
+        pendingImportReceiptRef.current = null; setPendingImportReceipt(null)
+        importUnconfirmedRef.current = true; setImportUnconfirmed(true)
+        syncReloadGuard()
+        setLoadFailure({ text: SYNC_IMPORT_UNCONFIRMED_TEXT, needsReload: false })
+        if (current()) setMessage({ text: SYNC_IMPORT_UNCONFIRMED_TEXT, error: true })
+        return
+      }
+      const receipt = normalizeSyncImportReceipt(rawResult)
+      if (!receipt) {
+        importInFlightRef.current = false
+        if (!alive.current) { syncReloadGuard(); return }
+        refreshEpochRef.current++
+        refreshState.current.dirty = false
+        console.warn('[Curator] 同步配置导入回执无效', { stage: 'sync-import:invalid-receipt' })
+        setImported(null); setImportName('')
+        pendingImportReceiptRef.current = null; setPendingImportReceipt(null)
+        importUnconfirmedRef.current = true; setImportUnconfirmed(true)
+        syncReloadGuard()
+        setLoadFailure({ text: SYNC_IMPORT_UNCONFIRMED_TEXT, needsReload: false })
+        if (current()) setMessage({ text: SYNC_IMPORT_UNCONFIRMED_TEXT, error: true })
+        return
+      }
+      if (!alive.current) {
+        importInFlightRef.current = false
+        syncReloadGuard()
+        return
+      }
+      setImported(null); setImportName('')
+      importUnconfirmedRef.current = false; setImportUnconfirmed(false)
+      pendingImportReceiptRef.current = receipt; setPendingImportReceipt(receipt)
+      syncReloadGuard()
+      const refreshEpoch = ++refreshEpochRef.current
+      refreshState.current.dirty = false
+      try {
+        const next = await loadSyncProfiles({ recoverOnChannelError: false })
+        importInFlightRef.current = false
+        if (!alive.current) { syncReloadGuard(); return }
+        syncReloadGuard()
+        if (refreshEpoch !== refreshEpochRef.current) return
+        applyImportRefreshSuccess(next, receipt, current() || viewRef.current.kind === 'home')
+      } catch (refreshReason) {
+        importInFlightRef.current = false
+        if (!alive.current) { syncReloadGuard(); return }
+        syncReloadGuard()
+        const failText = formatSyncImportRefreshFailedMessage(receipt.ids.length)
+        console.warn('[Curator] 同步配置已导入但刷新列表失败', { stage: 'sync-import:refresh-list', importedCount: receipt.ids.length, hasIncomplete: Boolean(receipt.incomplete), reason: classifySyncImportErrorReason(refreshReason) })
+        if (refreshEpoch === refreshEpochRef.current) {
+          setLoadFailure({ text: failText, needsReload: isBackgroundOutdatedError(refreshReason) })
+          if (current()) setMessage({ text: failText, error: true })
+        }
+      }
+    }, '同步配置导入失败。', { skipFinallyRefresh: true })
+  }
+  const retryImportRefresh = () => {
+    const receipt = pendingImportReceiptRef.current
+    const unconfirmed = importUnconfirmedRef.current
+    if ((!receipt && !unconfirmed) || busy.current) return
+    perform('retry-import-refresh', async current => {
+      const refreshEpoch = ++refreshEpochRef.current
+      refreshState.current.dirty = false
+      try {
+        const next = await loadSyncProfiles({ recoverOnChannelError: false })
+        if (!alive.current || refreshEpoch !== refreshEpochRef.current) return
+        if (receipt) applyImportRefreshSuccess(next, receipt, current() || viewRef.current.kind === 'home')
+        else applyUnconfirmedRefreshSuccess(next, current() || viewRef.current.kind === 'import' || viewRef.current.kind === 'detail')
+      } catch (refreshReason) {
+        const failText = receipt ? formatSyncImportRefreshFailedMessage(receipt.ids.length) : SYNC_IMPORT_UNCONFIRMED_TEXT
+        console.warn('[Curator] 同步配置导入后重试刷新列表失败', { stage: 'sync-import:retry-refresh-list', hasReceipt: Boolean(receipt), reason: classifySyncImportErrorReason(refreshReason) })
+        if (alive.current && refreshEpoch === refreshEpochRef.current) {
+          setLoadFailure({ text: failText, needsReload: isBackgroundOutdatedError(refreshReason) })
+          if (current()) setMessage({ text: failText, error: true })
+        }
+      }
+    }, '同步列表刷新失败，请重试。', { skipFinallyRefresh: true })
   }
   const commitExport = () => {
     perform('export', async current => {
@@ -576,7 +760,7 @@ export function PopupSyncWorkspace({ active, onBackToBookmarks, onHeaderModeChan
               <li className="popup-sync-notice popup-sync-notice--error">
                 <ErrorState
                   size="compact"
-                  title={loadFailure.needsReload ? '同步后台需要重新加载' : '无法读取同步配置'}
+                  title={loadFailure.needsReload ? '同步后台需要重新加载' : pendingImportReceipt ? '配置已导入，列表未刷新' : importUnconfirmed ? '未收到导入回执' : '无法读取同步配置'}
                   detail={loadFailure.text}
                   actions={loadFailure.needsReload ? (
                     <>
@@ -619,9 +803,9 @@ export function PopupSyncWorkspace({ active, onBackToBookmarks, onHeaderModeChan
         </div>
         <button className="popup-sync-footer-message" data-error={Boolean(loadFailure || message.error)}
           title={loadFailure?.text || message.text} onClick={errorDetail} disabled={!loadFailure && !message.text}>
-          {loadFailure ? '刷新失败，查看详情' : message.text}
+          {loadFailure ? (pendingImportReceipt ? `已导入 ${pendingImportReceipt.ids.length} 项，列表未刷新` : importUnconfirmed ? '未收到回执，请刷新核对' : '刷新失败，查看详情') : message.text}
         </button>
-        {loadFailure ? <Button size="sm" variant="secondary" onClick={() => loadFailure.needsReload ? void openExtensionManager() : void refresh()}>{loadFailure.needsReload ? '扩展管理' : '重试'}</Button>
+        {loadFailure ? <Button size="sm" variant="secondary" disabled={!loadFailure.needsReload && Boolean(pending)} onClick={() => loadFailure.needsReload ? void openExtensionManager() : void refresh()}>{loadFailure.needsReload ? '扩展管理' : '重试'}</Button>
           : profiles.length > 1 ? <Button className="popup-sync-run" data-primary="true" disabled={Boolean(pending) || anyRunning} onClick={runAll} unstyled>
             <Icon name="RefreshCw" size={14} aria-hidden="true" />同步全部
           </Button> : null}
@@ -682,7 +866,11 @@ export function PopupSyncWorkspace({ active, onBackToBookmarks, onHeaderModeChan
                 <input aria-label="同步配置文件" type="file" accept=".json,application/json" disabled={Boolean(pending)}
                   onChange={event => { readImport(event.currentTarget.files?.[0]); event.currentTarget.value = '' }} />
               </label>
-              <p>{imported ? `${importName} · 将添加 ${imported.length} 项配置` : '支持 Curator 与 floccus 导出的同步配置。'}</p>
+              <p>{pendingImportReceipt
+                ? `已导入 ${pendingImportReceipt.ids.length} 项配置，列表未刷新。请点击「刷新列表」重试，勿重复导入。`
+                : importUnconfirmed
+                  ? '未收到导入回执，无法确认后台是否已写入。请先刷新列表核对结果，再决定是否重新选择文件导入。'
+                  : imported ? `${importName} · 将添加 ${imported.length} 项配置` : '支持 Curator 与 floccus 导出的同步配置。'}</p>
             </> : null}
             {activeSubview.kind === 'export' ? <>
               <p>文件包含服务器密码和账号凭据，请妥善保管。</p>
@@ -693,8 +881,17 @@ export function PopupSyncWorkspace({ active, onBackToBookmarks, onHeaderModeChan
             </> : null}
           </div>
           {!(activeSubview.kind === 'logs' && Boolean(logsError)) ? <footer className="popup-sync-footer">
-            <span className="popup-sync-footer-message" data-error={message.error} title={message.text} role="status">{message.text}</span>
-            {activeSubview.kind === 'import' ? <Button size="sm" variant="primary" disabled={!imported || Boolean(pending)} onClick={commitImport}>导入配置</Button> : null}
+            {(() => {
+              const fallbackImportError = activeSubview.kind === 'import' && !message.text && (pendingImportReceipt || importUnconfirmed) ? (loadFailure?.text || '') : ''
+              const footerText = message.text || fallbackImportError
+              const footerError = Boolean(message.error || fallbackImportError)
+              return <span className="popup-sync-footer-message" data-error={footerError} title={footerText} role={footerError ? 'alert' : 'status'}>{footerText}</span>
+            })()}
+            {activeSubview.kind === 'import' ? (
+              pendingImportReceipt || importUnconfirmed
+                ? <Button size="sm" variant="primary" disabled={Boolean(pending)} onClick={retryImportRefresh}>刷新列表</Button>
+                : <Button size="sm" variant="primary" disabled={!imported || Boolean(pending)} onClick={commitImport}>导入配置</Button>
+            ) : null}
             {activeSubview.kind === 'export' ? <Button size="sm" variant="primary" disabled={!exportIds.length || Boolean(pending)} onClick={commitExport}>导出 {exportIds.length} 项</Button> : null}
             {activeSubview.kind === 'logs' ? <>
               <OptionActionsMenu label="日志操作" triggerLabel="更多" side="top" disabled={Boolean(pending)} actions={[
@@ -708,7 +905,7 @@ export function PopupSyncWorkspace({ active, onBackToBookmarks, onHeaderModeChan
             </> : null}
             {activeSubview.kind === 'detail' ? <>
               <Button size="sm" variant="secondary" onClick={() => readLogs()}>查看日志</Button>
-              {loadFailure ? <Button size="sm" variant="primary" onClick={() => loadFailure.needsReload ? void openExtensionManager() : void refresh()}>{loadFailure.needsReload ? '扩展管理' : '重试'}</Button> : null}
+              {loadFailure ? <Button size="sm" variant="primary" disabled={!loadFailure.needsReload && Boolean(pending)} onClick={() => loadFailure.needsReload ? void openExtensionManager() : void refresh()}>{loadFailure.needsReload ? '扩展管理' : '重试'}</Button> : null}
             </> : null}
           </footer> : null}
         </section>}

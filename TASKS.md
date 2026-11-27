@@ -184,7 +184,7 @@
     2. 本地完整回退副本（`localResult.status === 'full'`）与有效主库并存时仍仅按业务时间戳比较，未纳入提交序号核验，同毫秒离线写入或时钟回拨场景下可能选错或覆盖有效主库。
     3. 从无 `revision`/`commitSeq` 的旧版迁移标记首次升级全量写入、遇时钟回拨且本次压缩标记写失败时，未在主库保留可核验的旧标记前序凭据，导致恢复后连续重试仍被阻断。
 
-- [ ] **R4-2 同步配置导入成功后，重试只刷新列表**
+- [x] **R4-2 同步配置导入成功后，重试只刷新列表**
   - **目标**：Popup、Side Panel 和 Options 收到写入回执后，不因后续读取失败而让用户重复添加账号配置。
   - **证据/用户影响**：`src/popup/components/PopupSyncWorkspace.tsx:473` 先请求导入，再读列表，最后才清掉待导入文件。内存复现：写入成功、首次读取失败后，提交入口仍在；再按一次，写请求累计 2 次。Options 在 `src/options/components/SyncCard.tsx:175` 也把写和读合在同一个错误分支。`src/vendor/floccus/src/lib/browser/BrowserAccount.ts:32` 每次创建都会分配新 ID，因此重复写不是无害刷新。
   - **涉及文件**：`src/popup/components/PopupSyncWorkspace.tsx`、`src/options/components/SyncCard.tsx`、`src/testing/popup-sync-scenarios.mjs`、`src/options/sync-ui-scenarios.mjs`。

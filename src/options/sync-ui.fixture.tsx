@@ -1,5 +1,8 @@
+import { useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import '../styles/globals.css'
+import { isBackgroundPageReloadSuppressed } from '../shared/background-runtime'
+import { requestSync } from '../shared/sync/sync-messages'
 import { SyncCard } from './components/SyncCard'
 
 // The production sync card over an in-page sync service; no server or bookmark is touched.
@@ -29,7 +32,20 @@ const scenes: Record<string, ReturnType<typeof profile>[]> = {
 }
 
 const listeners = new Set<(changes: Record<string, unknown>, area: string) => void>()
-const sync = { profiles: scenes.empty, calls: [] as unknown[], failNext: '' }
+const sync = {
+  profiles: scenes.empty,
+  calls: [] as unknown[],
+  failNext: '',
+  failListRemaining: 0,
+  failListMode: 'error' as 'error' | 'reject',
+  holdNextListMode: '' as '' | 'resolve' | 'reject',
+  heldListResolvers: [] as Array<() => void>,
+  dropNextImport: '' as '' | 'reject' | 'empty' | 'contradictory' | 'write-then-reject',
+  heldImportResolvers: [] as Array<() => void>,
+  failStatusReject: false,
+  importSeq: 0
+}
+let setFixtureMounted: ((mounted: boolean) => void) | null = null
 const bookmarkTree = [{ id: '0', title: '', children: [
   { id: '1', parentId: '0', title: '书签栏', children: [{ id: '5', parentId: '1', title: '工作资料', children: [] as Record<string, unknown>[] }] },
   { id: '2', parentId: '0', title: '其他书签', children: [] as Record<string, unknown>[] }
@@ -40,23 +56,99 @@ const event = () => ({ addListener() {}, removeListener() {} })
 Object.assign(window, {
   __sync: {
     calls: sync.calls,
+    getProfiles: () => sync.profiles,
     scene(name: string) {
       sync.profiles = scenes[name]
       listeners.forEach(listener => listener({ 'curatorSync:accounts': {} }, 'local'))
     },
-    fail(message: string) { sync.failNext = message }
+    fail(message: string) { sync.failNext = message },
+    failList(count: number, mode: 'error' | 'reject' = 'error') { sync.failListRemaining = count; sync.failListMode = mode },
+    holdNextList(mode: 'resolve' | 'reject' = 'resolve') { sync.holdNextListMode = mode },
+    heldListCount: () => sync.heldListResolvers.length,
+    releaseHeldLists() { while (sync.heldListResolvers.length) sync.heldListResolvers.shift()?.() },
+    dropNextImport(mode: '' | 'reject' | 'empty' | 'contradictory' | 'write-then-reject') { sync.dropNextImport = mode },
+    heldImportCount: () => sync.heldImportResolvers.length,
+    releaseHeldImports() { while (sync.heldImportResolvers.length) sync.heldImportResolvers.shift()?.() },
+    setMounted(mounted: boolean) { setFixtureMounted?.(mounted) },
+    isReloadSuppressed: () => isBackgroundPageReloadSuppressed(),
+    triggerStatusChannelDrop() {
+      sync.failStatusReject = true
+      return requestSync({ type: 'sync:status' }).catch(() => {})
+    }
   },
   chrome: {
     runtime: {
       id: 'curator-sync-fixture', getURL: (value: string) => '/' + value, onMessage: event(),
-      async sendMessage(message: { type: string; ids?: string[]; id?: string; data?: Record<string, unknown> }) {
+      async sendMessage(message: { type: string; ids?: string[]; id?: string; data?: Record<string, unknown>; profiles?: Record<string, unknown>[] }) {
         sync.calls.push(message)
         if (sync.failNext) {
           const error = sync.failNext
           sync.failNext = ''
           return { ok: false, error }
         }
-        if (message.type === 'sync:list') return { ok: true, result: sync.profiles }
+        if (message.type === 'sync:status' && sync.failStatusReject) {
+          sync.failStatusReject = false
+          throw new Error('The message port closed before a response was received.')
+        }
+        if (message.type === 'sync:list') {
+          if (sync.holdNextListMode) {
+            const mode = sync.holdNextListMode
+            sync.holdNextListMode = ''
+            const snapshot = sync.profiles
+            await new Promise<void>(resolve => { sync.heldListResolvers.push(resolve) })
+            if (mode === 'reject') throw new Error('The message port closed before a response was received.')
+            return { ok: true, result: snapshot }
+          }
+          if (sync.failListRemaining > 0) {
+            sync.failListRemaining -= 1
+            if (sync.failListMode === 'reject') throw new Error('The message port closed before a response was received.')
+            return { ok: false, error: '模拟列表读取失败。' }
+          }
+          return { ok: true, result: sync.profiles }
+        }
+        if (message.type === 'sync:import') {
+          if (sync.dropNextImport === 'reject') {
+            sync.dropNextImport = ''
+            throw new Error('The message port closed before a response was received.')
+          }
+          if (sync.dropNextImport === 'empty') {
+            sync.dropNextImport = ''
+            return { ok: true, result: null }
+          }
+          if (sync.dropNextImport === 'contradictory') {
+            sync.dropNextImport = ''
+            const existingId = sync.profiles[0]?.id || 'a'
+            return { ok: true, result: { ids: [`imp-${++sync.importSeq}`, `imp-${++sync.importSeq}`], incomplete: { id: existingId, reason: 'authorization' } } }
+          }
+          const items = Array.isArray(message.profiles) ? message.profiles : []
+          const created = items.map(item => {
+            const id = `imp-${++sync.importSeq}`
+            const type = item.type === 'nextcloud-folders' ? 'nextcloud-bookmarks' : String(item.type || 'webdav')
+            const oauth = type === 'google-drive' || type === 'dropbox'
+            return profile(id, {
+              ...item, type, localRoot: null, enabled: false, syncIntervalEnabled: false, syncOnStartupEnabled: false, lastSync: 0
+            }, {
+              label: oauth ? `${type === 'google-drive' ? 'Google Drive' : 'Dropbox'}: ${String(item.bookmark_file || 'bookmarks.xbel')}` : String(item.url || 'imported@dav.example.org'),
+              folderPath: [],
+              localFolderExists: false,
+              needsAuthorization: oauth
+            })
+          })
+          sync.profiles = [...sync.profiles, ...created]
+          if (sync.dropNextImport === 'write-then-reject') {
+            sync.dropNextImport = ''
+            await new Promise<void>(resolve => { sync.heldImportResolvers.push(resolve) })
+            throw new Error('The message port closed before a response was received.')
+          }
+          const firstIncomplete = created.find(item => item.needsAuthorization) || created.find(item => !item.localFolderExists)
+          return {
+            ok: true,
+            result: {
+              ids: created.map(item => item.id),
+              incomplete: firstIncomplete ? { id: firstIncomplete.id, reason: firstIncomplete.needsAuthorization ? 'authorization' : 'folder' } : null
+            }
+          }
+        }
         if (message.type === 'sync:update') {
           sync.profiles = sync.profiles.map(profile => profile.id === message.id
             ? { ...profile, data: { ...profile.data, ...message.data } } : profile)
@@ -93,8 +185,14 @@ Object.assign(window, {
   }
 })
 
-createRoot(document.getElementById('root')!).render(
-  <main className="options-main-scroll mx-auto w-[min(100%,1120px)] px-6 pb-12 pt-6 max-[760px]:px-4">
-    <section id="backup"><SyncCard /></section>
-  </main>
-)
+function FixtureHost() {
+  const [mounted, setMounted] = useState(true)
+  setFixtureMounted = setMounted
+  return (
+    <main className="options-main-scroll mx-auto w-[min(100%,1120px)] px-6 pb-12 pt-6 max-[760px]:px-4">
+      <section id="backup">{mounted ? <SyncCard /> : null}</section>
+    </main>
+  )
+}
+
+createRoot(document.getElementById('root')!).render(<FixtureHost />)

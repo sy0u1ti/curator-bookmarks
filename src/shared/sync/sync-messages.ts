@@ -122,20 +122,34 @@ export function parseSyncMessage(message: unknown): { value: SyncMessage } | { e
   }
 }
 
+export type RecoverOnChannelError = boolean | (() => boolean)
+let syncRequestSeq = 0
+let latestSucceededSyncRequestSeq = 0
+
 export async function requestSync<TMessage extends SyncMessage>(
-  message: TMessage
+  message: TMessage,
+  options?: { recoverOnChannelError?: RecoverOnChannelError }
 ): Promise<SyncMessageResults[TMessage['type']]> {
-  await ensureBackgroundReady()
+  const requestSeq = ++syncRequestSeq
+  const shouldRecover = () => {
+    if (latestSucceededSyncRequestSeq > requestSeq) return false
+    const setting = options?.recoverOnChannelError
+    if (typeof setting === 'function') return setting()
+    if (typeof setting === 'boolean') return setting
+    return message.type !== 'sync:import'
+  }
+  await ensureBackgroundReady({ recover: shouldRecover })
   let response: { ok?: boolean; error?: unknown; result?: unknown } | undefined
   try {
     response = await chrome.runtime.sendMessage(message)
   } catch {
     const runtimeError = new BackgroundRuntimeError('background-unavailable')
-    recoverFromBackgroundRuntime(runtimeError)
+    if (shouldRecover()) recoverFromBackgroundRuntime(runtimeError)
     throw runtimeError
   }
   if (!response?.ok) {
     throw new Error(String(response?.error || '同步服务没有响应，请重试。'))
   }
+  if (requestSeq > latestSucceededSyncRequestSeq) latestSucceededSyncRequestSeq = requestSeq
   return response.result as SyncMessageResults[TMessage['type']]
 }

@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { parseSyncMessage, requestSync } from './sync-messages.js'
-import { BackgroundRuntimeError } from '../background-runtime.js'
+import { BackgroundRuntimeError, isBackgroundPageReloadSuppressed, recoverFromBackgroundRuntime, suppressBackgroundPageReload } from '../background-runtime.js'
 import { summarizeStoredSyncProfiles } from './sync-profile-summary.js'
 import {
-  SYNC_ADAPTERS, getSyncPermissions, getSyncProfileStatus, getSyncProfileTitle, listSyncFolders, requestSyncProfilePermissions, sortSyncProfiles
+  SYNC_ADAPTERS, formatSyncImportRefreshFailedMessage, getSyncPermissions, getSyncProfileStatus, getSyncProfileTitle,
+  isPreWriteSyncImportError, listSyncFolders, normalizeSyncImportReceipt, parseSyncImportFile, requestSyncProfilePermissions, sortSyncProfiles
 } from '../../options/sync/sync-model.js'
 import { SYNC_ADAPTER_TYPES, SYNC_STALE_MS, type SyncProfileView } from './sync-contract.js'
 import { getSyncToolbarState } from './sync-toolbar-state.js'
@@ -195,4 +196,160 @@ test('profiles and folders are named by where they are', () => {
   assert.deepEqual(listSyncFolders(tree), [
     { id: '0', path: '全部书签' }, { id: '1', path: '书签栏' }, { id: '5', path: '书签栏 / 工作' }, { id: '7', path: '书签栏 / 未命名文件夹' }
   ])
+})
+
+test('sync import pre-validation rejects invalid files before any write and validates receipts strictly', async () => {
+  const makeFile = (text: string, size?: number) => ({
+    name: 'profiles.json',
+    size: size ?? Buffer.byteLength(text, 'utf8'),
+    text: async () => text
+  } as unknown as File)
+
+  await assert.rejects(() => parseSyncImportFile(makeFile('{}', 6 * 1024 * 1024)), /5 MB/)
+  await assert.rejects(() => parseSyncImportFile(makeFile('{broken')), /有效的 JSON/)
+  await assert.rejects(() => parseSyncImportFile(makeFile('[]')), /没有可导入/)
+  await assert.rejects(() => parseSyncImportFile(makeFile('["bad"]')), /没有可导入/)
+  await assert.rejects(() => parseSyncImportFile(makeFile(JSON.stringify([{ type: 'unknown', url: 'https://a.example/' }]))), /不支持/)
+  await assert.rejects(() => parseSyncImportFile(makeFile(JSON.stringify([{ type: 'constructor', url: 'https://sample.test/' }]))), /不支持/)
+  await assert.rejects(() => parseSyncImportFile(makeFile(JSON.stringify([{ type: 'toString', url: 'https://sample.test/' }]))), /不支持/)
+  await assert.rejects(() => parseSyncImportFile(makeFile(JSON.stringify([{ type: '__proto__', url: 'https://sample.test/' }]))), /不支持/)
+  await assert.rejects(() => parseSyncImportFile(makeFile(JSON.stringify([{ type: 'webdav', url: 'file:///etc/passwd' }]))), /http/)
+  await assert.rejects(() => parseSyncImportFile(makeFile(JSON.stringify([{ type: 'google-drive', bookmark_file: 'dir/a.xbel' }]))), /不能包含/)
+
+  const validList = await parseSyncImportFile(makeFile(JSON.stringify([
+    { type: 'google-drive', bookmark_file: 'bookmarks.xbel' },
+    { type: 'webdav', url: 'https://dav.example/remote/', bookmark_file: 'bookmarks.xbel' }
+  ])))
+  assert.equal(validList.length, 2)
+  const legacyNextcloud = await parseSyncImportFile(makeFile(JSON.stringify({ type: 'nextcloud-folders', url: 'https://nc.example/' })))
+  assert.equal(legacyNextcloud.length, 1)
+
+  assert.deepEqual(normalizeSyncImportReceipt({ ids: ['a', 'b'], incomplete: { id: 'a', reason: 'authorization' } }), {
+    ids: ['a', 'b'], incomplete: { id: 'a', reason: 'authorization' }
+  })
+  assert.deepEqual(normalizeSyncImportReceipt({ ids: ['a'], incomplete: null }), { ids: ['a'], incomplete: null })
+  assert.equal(normalizeSyncImportReceipt(null), null)
+  assert.equal(normalizeSyncImportReceipt({ ids: [], incomplete: null }), null)
+  assert.equal(normalizeSyncImportReceipt({ ids: ['a', 'a'], incomplete: null }), null)
+  assert.equal(normalizeSyncImportReceipt({ ids: ['a'] }), null)
+  assert.equal(normalizeSyncImportReceipt({ ids: ['a'], incomplete: undefined }), null)
+  assert.equal(normalizeSyncImportReceipt({ ids: ['new1', 'new2'], incomplete: { id: 'existing', reason: 'authorization' } }), null)
+  assert.equal(normalizeSyncImportReceipt({ ids: ['a'], incomplete: { id: 'a', reason: 'other' } }), null)
+
+  assert.equal(isPreWriteSyncImportError(new BackgroundRuntimeError('background-outdated')), true)
+  assert.equal(isPreWriteSyncImportError(new Error('服务器地址需要以 http:// 或 https:// 开头。')), true)
+  assert.equal(isPreWriteSyncImportError(new BackgroundRuntimeError('background-unavailable')), false)
+  assert.equal(isPreWriteSyncImportError(new Error('同步服务没有响应，请重试。')), false)
+  assert.equal(isPreWriteSyncImportError(new Error('The message port closed')), false)
+  assert.match(formatSyncImportRefreshFailedMessage(2), /已导入 2 项配置，列表未刷新/)
+})
+
+test('sync:import channel failure surfaces background-unavailable without reloading the page', async () => {
+  const previousChrome = Object.getOwnPropertyDescriptor(globalThis, 'chrome')
+  const previousWindow = Object.getOwnPropertyDescriptor(globalThis, 'window')
+  const previousDocument = Object.getOwnPropertyDescriptor(globalThis, 'document')
+  const previousSession = Object.getOwnPropertyDescriptor(globalThis, 'sessionStorage')
+  let reloaded = false
+  const store = new Map<string, string>()
+  let sendImpl: (message: unknown) => Promise<unknown> = async () => { throw new Error('The message port closed before a response was received.') }
+  Object.defineProperty(globalThis, 'chrome', {
+    configurable: true,
+    value: { runtime: { sendMessage: (message: unknown) => sendImpl(message) } }
+  })
+  Object.defineProperty(globalThis, 'window', {
+    configurable: true,
+    value: { location: { reload() { reloaded = true } } }
+  })
+  Object.defineProperty(globalThis, 'document', {
+    configurable: true,
+    value: { documentElement: { dataset: { curatorSurface: 'popup' } } }
+  })
+  Object.defineProperty(globalThis, 'sessionStorage', {
+    configurable: true,
+    value: { getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => store.set(k, v), removeItem: (k: string) => store.delete(k) }
+  })
+  try {
+    await assert.rejects(requestSync({ type: 'sync:import', profiles: [{ type: 'google-drive' }] }), error =>
+      error instanceof BackgroundRuntimeError && error.code === 'background-unavailable')
+    assert.equal(reloaded, false)
+    await assert.rejects(requestSync({ type: 'sync:list' }, { recoverOnChannelError: false }), error =>
+      error instanceof BackgroundRuntimeError && error.code === 'background-unavailable')
+    assert.equal(reloaded, false)
+    assert.equal(store.size, 0)
+    assert.equal(isBackgroundPageReloadSuppressed(), false)
+    const releaseFirst = suppressBackgroundPageReload()
+    const releaseSecond = suppressBackgroundPageReload()
+    try {
+      assert.equal(isBackgroundPageReloadSuppressed(), true)
+      assert.equal(recoverFromBackgroundRuntime(new BackgroundRuntimeError('background-unavailable')), false)
+      await assert.rejects(requestSync({ type: 'sync:list' }), error =>
+        error instanceof BackgroundRuntimeError && error.code === 'background-unavailable')
+      await assert.rejects(requestSync({ type: 'sync:status' }), error =>
+        error instanceof BackgroundRuntimeError && error.code === 'background-unavailable')
+      assert.equal(reloaded, false)
+      assert.equal(store.size, 0)
+      releaseFirst()
+      releaseFirst()
+      assert.equal(isBackgroundPageReloadSuppressed(), true)
+      await assert.rejects(requestSync({ type: 'sync:status' }), error =>
+        error instanceof BackgroundRuntimeError && error.code === 'background-unavailable')
+      assert.equal(reloaded, false)
+      assert.equal(store.size, 0)
+    } finally {
+      releaseFirst()
+      releaseSecond()
+      releaseSecond()
+    }
+    assert.equal(isBackgroundPageReloadSuppressed(), false)
+
+    // Dynamic predicate evaluated at error time: superseded/unmounted request never reloads
+    let stillCurrent = true
+    let rejectHeldPredicate!: (error: Error) => void
+    sendImpl = () => new Promise((_, reject) => { rejectHeldPredicate = reject })
+    const predicateReq = requestSync({ type: 'sync:list' }, { recoverOnChannelError: () => stillCurrent })
+    await Promise.resolve()
+    stillCurrent = false
+    rejectHeldPredicate(new Error('The message port closed before a response was received.'))
+    await assert.rejects(predicateReq, error => error instanceof BackgroundRuntimeError && error.code === 'background-unavailable')
+    assert.equal(reloaded, false)
+    assert.equal(store.size, 0)
+
+    // Older in-flight request rejecting after a newer sync response succeeded never reloads
+    let rejectStaleStatus!: (error: Error) => void
+    sendImpl = (msg: any) => msg?.type === 'sync:status'
+      ? new Promise((_, reject) => { rejectStaleStatus = reject })
+      : Promise.resolve({ ok: true, result: [] })
+    const staleStatusReq = requestSync({ type: 'sync:status' })
+    await requestSync({ type: 'sync:list' })
+    rejectStaleStatus(new Error('The message port closed before a response was received.'))
+    await assert.rejects(staleStatusReq, error => error instanceof BackgroundRuntimeError && error.code === 'background-unavailable')
+    assert.equal(reloaded, false)
+    assert.equal(store.size, 0)
+
+    // Older in-flight request succeeding after a newer request starts must NOT mark the newer request stale: newer failure still reloads
+    let resolveOlderList!: (value: unknown) => void
+    let rejectNewerList!: (error: Error) => void
+    let listAttempt = 0
+    sendImpl = () => {
+      listAttempt++
+      return listAttempt === 1
+        ? new Promise(resolve => { resolveOlderList = resolve })
+        : new Promise((_, reject) => { rejectNewerList = reject })
+    }
+    const olderListReq = requestSync({ type: 'sync:list' })
+    const newerListReq = requestSync({ type: 'sync:list' })
+    await Promise.resolve()
+    resolveOlderList({ ok: true, result: [] })
+    await olderListReq
+    assert.equal(reloaded, false)
+    rejectNewerList(new Error('The message port closed before a response was received.'))
+    await assert.rejects(newerListReq, error =>
+      error instanceof BackgroundRuntimeError && error.code === 'background-unavailable')
+    assert.equal(reloaded, true)
+  } finally {
+    if (previousChrome) Object.defineProperty(globalThis, 'chrome', previousChrome); else Reflect.deleteProperty(globalThis, 'chrome')
+    if (previousWindow) Object.defineProperty(globalThis, 'window', previousWindow); else Reflect.deleteProperty(globalThis, 'window')
+    if (previousDocument) Object.defineProperty(globalThis, 'document', previousDocument); else Reflect.deleteProperty(globalThis, 'document')
+    if (previousSession) Object.defineProperty(globalThis, 'sessionStorage', previousSession); else Reflect.deleteProperty(globalThis, 'sessionStorage')
+  }
 })

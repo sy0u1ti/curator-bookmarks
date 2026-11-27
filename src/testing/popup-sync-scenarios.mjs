@@ -64,10 +64,15 @@ export async function runPopupSyncChecks(task, config) {
       const folder = await chrome.bookmarks.create({ parentId: '1', title: '同步测试' })
       const current = await chrome.bookmarks.create({ parentId: folder.id, title: 'Curator QA current page', url: 'https://curator-qa.invalid/current' })
       for (let index = 0; index < 15; index++) await chrome.bookmarks.create({ parentId: folder.id, title: `Reference ${index}`, url: `https://curator-qa.invalid/${index}` })
-      const response = await chrome.runtime.sendMessage({ type: 'sync:create', data: {
-        type: 'webdav', localRoot: folder.id, url: base + '/dav/', username: 'curator', password: 'fixture-token',
-        bookmark_file: 'popup.xbel', enabled: false, syncIntervalEnabled: false, syncOnStartupEnabled: false, failsafe: true, strategy: 'default'
-      } })
+      let response
+      for (let attempt = 0; attempt < 20; attempt++) {
+        response = await chrome.runtime.sendMessage({ type: 'sync:create', data: {
+          type: 'webdav', localRoot: folder.id, url: base + '/dav/', username: 'curator', password: 'fixture-token',
+          bookmark_file: 'popup.xbel', enabled: false, syncIntervalEnabled: false, syncOnStartupEnabled: false, failsafe: true, strategy: 'default'
+        } })
+        if (response?.ok || !String(response?.error || '').includes('批量书签变更期间已暂停同步触发')) break
+        await new Promise(resolve => setTimeout(resolve, 100))
+      }
       if (!response?.ok) throw new Error(response?.error)
       return { folder: folder.id, profile: response.result, current: current.id }
     }, config.base)
@@ -240,6 +245,249 @@ export async function runPopupSyncChecks(task, config) {
     const second = imported.find(profile => profile.id !== seeded.profile)
     await send({ type: 'sync:delete', id: second.id })
     await page.waitForFunction(() => Boolean(document.querySelector('.popup-sync-cockpit')))
+    await finishMotion()
+
+    const twoProfilesPath = `${config.root}/two-import-profiles.json`
+    const badJsonPath = `${config.root}/bad-import.json`
+    const badAdapterPath = `${config.root}/bad-adapter.json`
+    const protoAdapterPath = `${config.root}/proto-adapter.json`
+    await writeFile(twoProfilesPath, JSON.stringify([
+      { type: 'google-drive', bookmark_file: 'qa-import-gd.xbel', enabled: true, syncIntervalEnabled: true },
+      { type: 'webdav', url: `${config.base}/dav/`, username: 'qa', password: 'qa', bookmark_file: 'qa-import-dav.xbel', bookmark_file_type: 'xbel', enabled: true, syncIntervalEnabled: true }
+    ]), 'utf8')
+    await writeFile(badJsonPath, '{broken', 'utf8')
+    await writeFile(badAdapterPath, JSON.stringify([{ type: 'unknown', url: 'https://x.example/' }]), 'utf8')
+    await writeFile(protoAdapterPath, JSON.stringify([{ type: 'constructor', url: 'https://sample.test/' }]), 'utf8')
+
+    const verifyImportRefreshRetry = async (surfaceLabel) => {
+      const beforeProfiles = await send({ type: 'sync:list' })
+      const beforeIds = new Set(beforeProfiles.map(item => item.id))
+      const bootId = `${surfaceLabel}-boot-${Date.now()}`
+      await page.evaluate(id => {
+        window.__pageBootId = id
+        sessionStorage.removeItem('curator:background-page-recovery')
+        const origSend = chrome.runtime.sendMessage
+        window.__importQa = {
+          origSend,
+          failList: false,
+          failListReject: false,
+          failStatusReject: false,
+          holdNextListMode: '',
+          heldLists: [],
+          dropImport: false,
+          writeThenDropImport: false,
+          heldImports: [],
+          extraAddedIds: [],
+          importCalls: 0,
+          listCalls: 0,
+          statusCalls: 0,
+          lastReceipt: null,
+          restore() { chrome.runtime.sendMessage = origSend }
+        }
+        chrome.runtime.sendMessage = async (...args) => {
+          const msg = args[0]
+          if (msg?.type === 'sync:status') {
+            window.__importQa.statusCalls += 1
+            if (window.__importQa.failStatusReject) throw new Error('The message port closed before a response was received.')
+          }
+          if (msg?.type === 'sync:import') {
+            window.__importQa.importCalls += 1
+            if (window.__importQa.dropImport) {
+              window.__importQa.dropImport = false
+              throw new Error('The message port closed before a response was received.')
+            }
+            if (window.__importQa.writeThenDropImport) {
+              window.__importQa.writeThenDropImport = false
+              const reply = await origSend(...args)
+              if (reply?.ok && Array.isArray(reply.result?.ids)) window.__importQa.extraAddedIds.push(...reply.result.ids)
+              await new Promise(resolve => { window.__importQa.heldImports.push(resolve) })
+              throw new Error('The message port closed before a response was received.')
+            }
+            const reply = await origSend(...args)
+            if (reply?.ok) window.__importQa.lastReceipt = reply.result
+            return reply
+          }
+          if (msg?.type === 'sync:list') {
+            window.__importQa.listCalls += 1
+            if (window.__importQa.holdNextListMode) {
+              const mode = window.__importQa.holdNextListMode
+              window.__importQa.holdNextListMode = ''
+              return new Promise((resolve, reject) => {
+                window.__importQa.heldLists.push(() => {
+                  if (mode === 'reject') reject(new Error('The message port closed before a response was received.'))
+                  else resolve({ ok: true, result: [] })
+                })
+              })
+            }
+            if (window.__importQa.failListReject) throw new Error('The message port closed before a response was received.')
+            if (window.__importQa.failList) return { ok: false, error: 'simulated list refresh failure' }
+          }
+          return origSend(...args)
+        }
+      }, bootId)
+      let addedIds = []
+      try {
+        await page.click('button[aria-label="更多同步操作"]')
+        await page.click('button[aria-label="导入配置"]')
+        await page.waitForSelector('input[aria-label="同步配置文件"]')
+        await page.setInputFiles('input[aria-label="同步配置文件"]', [badJsonPath])
+        await page.waitForFunction(() => document.querySelector('.popup-sync-subview .popup-sync-footer-message')?.textContent.includes('有效的 JSON'))
+        await page.setInputFiles('input[aria-label="同步配置文件"]', [badAdapterPath])
+        await page.waitForFunction(() => document.querySelector('.popup-sync-subview .popup-sync-footer-message')?.textContent.includes('不支持的同步方式'))
+        await page.setInputFiles('input[aria-label="同步配置文件"]', [protoAdapterPath])
+        await page.waitForFunction(() => document.querySelector('.popup-sync-subview .popup-sync-footer-message')?.textContent.includes('不支持的同步方式'))
+        assert.equal(await page.evaluate(() => window.__importQa.importCalls), 0)
+        assert.equal(await page.evaluate(() => document.querySelector('.popup-sync-subview .popup-sync-footer button')?.disabled), true)
+
+        // Case A: pre-import hung sync:list (rejecting) + usePopupSyncMonitor sync:status channel drop must not reload page
+        await page.evaluate(async () => {
+          window.__importQa.holdNextListMode = 'reject'
+          window.__importQa.listCalls = 0
+          const key = 'curatorSync:accounts'
+          const raw = (await chrome.storage.local.get(key))[key]
+          const nextRaw = typeof raw === 'string' && raw.endsWith(' ') ? raw.trimEnd() : `${raw} `
+          await chrome.storage.local.set({ [key]: nextRaw })
+        })
+        await page.waitForFunction(() => window.__importQa.heldLists.length === 1)
+        await page.evaluate(() => { window.__importQa.failListReject = true; window.__importQa.failList = true; window.__importQa.failStatusReject = true; window.__importQa.statusCalls = 0 })
+        await page.setInputFiles('input[aria-label="同步配置文件"]', [twoProfilesPath])
+        await page.waitForFunction(() => document.querySelector('.popup-sync-subview')?.textContent.includes('将添加 2 项配置'))
+        await page.click('.popup-sync-subview button:text-is("导入配置")')
+        await page.waitForFunction(() =>
+          document.querySelector('.popup-sync-subview .popup-sync-footer button')?.textContent === '刷新列表' &&
+          document.querySelector('.popup-sync-subview .popup-sync-footer-message')?.textContent.includes('已导入 2 项配置，列表未刷新'))
+        await page.evaluate(async () => {
+          const key = 'curatorSync:accounts'
+          const raw = (await chrome.storage.local.get(key))[key]
+          const nextRaw = typeof raw === 'string' && raw.endsWith(' ') ? raw.trimEnd() : `${raw} `
+          await chrome.storage.local.set({ [key]: nextRaw })
+        })
+        await page.waitForFunction(() => window.__importQa.statusCalls > 0)
+        await page.waitForTimeout(60)
+        assert.equal(await page.evaluate(() => window.__pageBootId), bootId)
+        assert.equal(await page.evaluate(() => sessionStorage.getItem('curator:background-page-recovery')), null)
+        assert.ok(await page.evaluate(() =>
+          document.querySelector('.popup-sync-subview .popup-sync-footer button')?.textContent === '刷新列表' &&
+          document.querySelector('.popup-sync-subview .popup-sync-footer-message')?.textContent.includes('已导入 2 项配置，列表未刷新')))
+        await page.evaluate(() => { window.__importQa.failStatusReject = false })
+        assert.ok(await page.evaluate(() => {
+          const shell = document.getElementById('popup-app-shell')
+          return shell.scrollWidth <= shell.clientWidth
+        }))
+        const afterFirstFail = await page.evaluate(() => ({
+          importCalls: window.__importQa.importCalls,
+          listCalls: window.__importQa.listCalls,
+          receipt: window.__importQa.lastReceipt
+        }))
+        assert.equal(afterFirstFail.importCalls, 1)
+        assert.equal(afterFirstFail.receipt?.ids?.length, 2)
+        assert.equal(afterFirstFail.receipt?.incomplete?.id, afterFirstFail.receipt?.ids?.[0])
+        addedIds = afterFirstFail.receipt.ids
+
+        await page.click('.popup-sync-subview button:text-is("刷新列表")')
+        await page.waitForFunction(prev => window.__importQa.listCalls > prev && !document.querySelector('.popup-sync-subview .popup-sync-footer button')?.disabled, afterFirstFail.listCalls)
+        const afterSecondFail = await page.evaluate(() => ({ importCalls: window.__importQa.importCalls, listCalls: window.__importQa.listCalls }))
+        await page.evaluate(() => { window.__importQa.failListReject = false })
+        await page.click('.popup-sync-subview button:text-is("刷新列表")')
+        await page.waitForFunction(prev => window.__importQa.listCalls > prev && !document.querySelector('.popup-sync-subview .popup-sync-footer button')?.disabled, afterSecondFail.listCalls)
+        assert.equal(await page.evaluate(() => window.__importQa.importCalls), 1)
+
+        await page.evaluate(() => { window.__importQa.failList = false; window.__importQa.failListReject = false })
+        await page.click('.popup-sync-subview button:text-is("刷新列表")')
+        await page.waitForSelector('#sync-editor-title', { state: 'visible' })
+        // Reject stale pre-import sync:list AFTER retry succeeded and opened the auth editor -> must not reload or close editor
+        assert.equal(await page.evaluate(() => window.__importQa.heldLists.length), 1)
+        await page.evaluate(() => { while (window.__importQa.heldLists.length) window.__importQa.heldLists.shift()() })
+        await page.waitForTimeout(60)
+        assert.equal(await page.evaluate(() => window.__pageBootId), bootId)
+        assert.equal(await page.evaluate(() => sessionStorage.getItem('curator:background-page-recovery')), null)
+        assert.equal(await page.evaluate(() => window.__importQa.importCalls), 1)
+        assert.ok(await page.evaluate(() =>
+          document.getElementById('sync-editor-title')?.textContent === '同步设置' &&
+          [...document.querySelectorAll('.popup-sync-editor button')].some(b => b.textContent?.includes('使用 Google 登录'))))
+        const listAfterImport = await send({ type: 'sync:list' })
+        const createdProfiles = listAfterImport.filter(item => !beforeIds.has(item.id))
+        assert.equal(createdProfiles.length, 2)
+        assert.deepEqual(createdProfiles.map(item => item.id).sort(), [...addedIds].sort())
+        assert.ok(createdProfiles.every(item => !item.data.enabled && !item.data.syncIntervalEnabled && !item.data.syncOnStartupEnabled))
+        await page.keyboard.press('Escape')
+        await page.waitForSelector('#sync-editor-title', { state: 'hidden' })
+        await finishMotion()
+
+        await page.click('button[aria-label="更多同步操作"]')
+        await page.click('button[aria-label="导入配置"]')
+        await page.waitForSelector('input[aria-label="同步配置文件"]')
+        await page.evaluate(() => { window.__importQa.dropImport = true })
+        await page.setInputFiles('input[aria-label="同步配置文件"]', [twoProfilesPath])
+        await page.waitForFunction(() => document.querySelector('.popup-sync-subview')?.textContent.includes('将添加 2 项配置'))
+        await page.click('.popup-sync-subview button:text-is("导入配置")')
+        await page.waitForFunction(() =>
+          document.querySelector('.popup-sync-subview .popup-sync-footer button')?.textContent === '刷新列表' &&
+          document.querySelector('.popup-sync-subview .popup-sync-footer-message')?.textContent.includes('未收到导入回执'))
+        const dropText = await page.evaluate(() => (document.querySelector('.popup-sync-subview')?.textContent || ''))
+        assert.match(dropText, /未收到导入回执/)
+        assert.match(dropText, /刷新列表核对/)
+        assert.doesNotMatch(dropText, /已导入|零写入|未导入/)
+        assert.equal(await page.evaluate(() => window.__importQa.importCalls), 2)
+        await page.click('.popup-sync-subview button:text-is("刷新列表")')
+        await page.waitForSelector('.popup-sync-subview', { state: 'hidden' })
+        await finishMotion()
+        assert.equal(await page.evaluate(() => window.__importQa.importCalls), 2)
+        assert.match(await page.evaluate(() => document.querySelector('.popup-sync-footer-message')?.textContent || ''), /列表已刷新，请核对同步配置/)
+        // Case B: real write + lost receipt while returning to home + stale pre-write empty sync:list must stay unconfirmed
+        const profilesBeforeCaseB = (await send({ type: 'sync:list' })).length
+        await page.click('button[aria-label="更多同步操作"]')
+        await page.click('button[aria-label="导入配置"]')
+        await page.waitForSelector('input[aria-label="同步配置文件"]')
+        await page.evaluate(async () => {
+          window.__importQa.holdNextListMode = 'resolve'
+          const key = 'curatorSync:accounts'
+          const raw = (await chrome.storage.local.get(key))[key]
+          const nextRaw = typeof raw === 'string' && raw.endsWith(' ') ? raw.trimEnd() : `${raw} `
+          await chrome.storage.local.set({ [key]: nextRaw })
+        })
+        await page.waitForFunction(() => window.__importQa.heldLists.length === 1)
+        await page.evaluate(() => { window.__importQa.writeThenDropImport = true })
+        await page.setInputFiles('input[aria-label="同步配置文件"]', [twoProfilesPath])
+        await page.waitForFunction(() => document.querySelector('.popup-sync-subview')?.textContent.includes('将添加 2 项配置'))
+        await page.click('.popup-sync-subview button:text-is("导入配置")')
+        await page.waitForFunction(() => window.__importQa.heldImports.length === 1)
+        await page.click('.popup-sync-subview button[data-sync-back]')
+        await page.waitForSelector('.popup-sync-subview', { state: 'hidden' })
+        await finishMotion()
+        assert.equal(await page.evaluate(() => window.__importQa.heldLists.length), 1)
+        await page.evaluate(() => { while (window.__importQa.heldImports.length) window.__importQa.heldImports.shift()() })
+        await page.waitForFunction(() => {
+          const msg = document.querySelector('.popup-sync-home .popup-sync-footer-message')?.textContent || ''
+          const retry = [...document.querySelectorAll('.popup-sync-home .popup-sync-footer button')].find(b => b.textContent?.trim() === '重试')
+          return msg.includes('未收到回执，请刷新核对') && Boolean(retry) && !retry.disabled
+        })
+        await page.evaluate(() => { while (window.__importQa.heldLists.length) window.__importQa.heldLists.shift()() })
+        await page.waitForTimeout(60)
+        assert.equal(await page.evaluate(() => window.__pageBootId), bootId)
+        assert.equal(await page.evaluate(() => sessionStorage.getItem('curator:background-page-recovery')), null)
+        assert.ok(await page.evaluate(() => {
+          const msg = document.querySelector('.popup-sync-home .popup-sync-footer-message')?.textContent || ''
+          const homeText = document.querySelector('.popup-sync-home')?.textContent || ''
+          const retry = [...document.querySelectorAll('.popup-sync-home .popup-sync-footer button')].find(b => b.textContent?.trim() === '重试')
+          return msg.includes('未收到回执，请刷新核对') && !msg.includes('列表已刷新') && !homeText.includes('还没有同步配置') && Boolean(retry) && !retry.disabled
+        }))
+        await page.click('.popup-sync-home .popup-sync-footer button:text-is("重试")')
+        await page.waitForFunction(expectedCount =>
+          (document.querySelector('.popup-sync-home .popup-sync-footer-message')?.textContent || '').includes('列表已刷新，请核对同步配置') &&
+          document.querySelectorAll('.popup-sync-profile').length === expectedCount, profilesBeforeCaseB + 2)
+        assert.equal(await page.evaluate(() => window.__importQa.importCalls), 3)
+        assert.equal(await page.evaluate(() => window.__importQa.extraAddedIds.length), 2)
+        assert.equal(await page.evaluate(() => window.__pageBootId), bootId)
+        note(`${surfaceLabel}: two-profile import retries refresh only, blocks bystander reloads, ignores stale empty lists, and handles lost receipts safely`)
+      } finally {
+        const extraIds = await page.evaluate(() => { const ids = [...(window.__importQa?.extraAddedIds || [])]; window.__importQa?.restore(); delete window.__importQa; return ids }).catch(() => [])
+        for (const id of [...addedIds, ...extraIds]) await send({ type: 'sync:delete', id }).catch(() => {})
+        await page.waitForFunction(count => count === 1 ? Boolean(document.querySelector('.popup-sync-cockpit')) : document.querySelectorAll('.popup-sync-profile').length === count, beforeProfiles.length).catch(() => {})
+        await finishMotion()
+      }
+    }
+    await verifyImportRefreshRetry('Popup')
 
     await profilePatch(seeded.profile, { error: '网络连接失败。'.repeat(60), syncing: false, scheduled: false })
     await page.waitForFunction(() => document.querySelector('.popup-sync-profile-status')?.dataset.tone === 'error')
@@ -303,6 +551,7 @@ export async function runPopupSyncChecks(task, config) {
       }))
       await shot(`sidepanel-${width}`)
       assert.deepEqual(await page.evaluate(() => window.__syncQa.errors), [])
+      if (width === 390) await verifyImportRefreshRetry('Side Panel 390px')
     }
     await page.cdp('Emulation.clearDeviceMetricsOverride')
     note('The production side panel keeps sync controls inside its 1440/768/390px container')

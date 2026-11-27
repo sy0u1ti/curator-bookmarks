@@ -11,17 +11,26 @@ import { MotionDisclosure } from '../../ui/motion/MotionDisclosure'
 import { Icon } from '../../ui/icons/Icon'
 import { downloadBlobFile, downloadJsonFile } from '../../shared/download'
 import { formatDateTime } from '../../shared/format'
-import { SYNC_ACCOUNTS_STORAGE_KEY, SYNC_TABS_ROOT, type SyncProfileView, type SyncRunMode } from '../../shared/sync/sync-contract'
+import { SYNC_ACCOUNTS_STORAGE_KEY, SYNC_TABS_ROOT, type SyncImportResult, type SyncProfileView, type SyncRunMode } from '../../shared/sync/sync-contract'
 import { requestSync } from '../../shared/sync/sync-messages'
 import { takeSyncEditorTransfer, type SyncEditorTransfer } from '../../shared/sync/sync-editor-transfer'
-import { isBackgroundRuntimeError, openExtensionManager } from '../../shared/background-runtime'
+import { isBackgroundRuntimeError, openExtensionManager, suppressBackgroundPageReload } from '../../shared/background-runtime'
 import {
   SYNC_ADAPTERS,
   SYNC_DIRECTION_LABELS,
+  SYNC_IMPORT_UNCONFIRMED_REFRESHED_TEXT,
+  SYNC_IMPORT_UNCONFIRMED_TEXT,
+  classifySyncImportErrorReason,
+  formatSyncImportIncompleteMissingMessage,
+  formatSyncImportRefreshFailedMessage,
   getSyncProfileStatus,
   getSyncProfileTitle,
   getSyncRestingText,
+  isBackgroundOutdatedError,
+  isPreWriteSyncImportError,
   loadSyncProfiles,
+  normalizeSyncImportReceipt,
+  parseSyncImportFile,
   requestSyncPermissions,
   requestSyncProfilePermissions
 } from '../sync/sync-model'
@@ -81,29 +90,96 @@ export function SyncCard() {
   const [, tick] = useState(0)
   const importInputRef = useRef<HTMLInputElement | null>(null)
   const generation = useRef(0)
+  const mountedRef = useRef(true)
+  const busyRef = useRef(false)
+  const importInFlightRef = useRef(false)
+  const pendingImportReceiptRef = useRef<SyncImportResult | null>(null)
+  const pendingImportUnconfirmedRef = useRef(false)
+  const reloadGuardReleaseRef = useRef<(() => void) | null>(null)
+  const editorOpenRef = useRef(false)
+  editorOpenRef.current = editor.open
 
-  const refresh = useCallback(async () => {
-    const request = ++generation.current
-    setLoading(true)
-    try {
-      const next = await loadSyncProfiles()
-      if (request === generation.current) { setProfiles(next); setLoadFailure(null) }
-    } catch (reason) {
-      if (request === generation.current) setLoadFailure({
-        text: errorText(reason, '同步状态读取失败，请重试。'), needsReload: isBackgroundRuntimeError(reason)
-      })
-    } finally {
-      if (request === generation.current) setLoading(false)
+  const syncReloadGuard = useCallback(() => {
+    const shouldHold = mountedRef.current && (importInFlightRef.current || Boolean(pendingImportReceiptRef.current) || pendingImportUnconfirmedRef.current)
+    if (shouldHold) {
+      if (!reloadGuardReleaseRef.current) reloadGuardReleaseRef.current = suppressBackgroundPageReload()
+    } else if (reloadGuardReleaseRef.current) {
+      const release = reloadGuardReleaseRef.current
+      reloadGuardReleaseRef.current = null
+      release()
     }
   }, [])
+
+  const openEditor = useCallback((profile: SyncProfileView | null) => {
+    setEditor(current => ({ open: true, key: current.key + 1, profile }))
+  }, [])
+
+  const formatImportSuccessText = useCallback((receipt: SyncImportResult, hasIncomplete: boolean) => (
+    hasIncomplete
+      ? `已导入 ${receipt.ids.length} 项。${receipt.incomplete?.reason === 'folder' ? '请为它选择本地文件夹。' : '请重新连接账号。'}`
+      : `已导入 ${receipt.ids.length} 项，首次同步时会请求访问服务器。`
+  ), [])
+
+  const refresh = useCallback(async () => {
+    if (!mountedRef.current || importInFlightRef.current) return
+    const request = ++generation.current
+    setLoading(true)
+    const canRecover = () => mountedRef.current && request === generation.current && !importInFlightRef.current && !pendingImportReceiptRef.current && !pendingImportUnconfirmedRef.current
+    try {
+      const next = await loadSyncProfiles({ recoverOnChannelError: canRecover })
+      if (request === generation.current && mountedRef.current) {
+        setProfiles(next)
+        const pendingReceipt = pendingImportReceiptRef.current
+        const wasUnconfirmed = pendingImportUnconfirmedRef.current
+        if (pendingReceipt) {
+          const incomplete = pendingReceipt.incomplete ? next.find(profile => profile.id === pendingReceipt.incomplete?.id) ?? null : null
+          if (pendingReceipt.incomplete && !incomplete) {
+            setLoadFailure({ text: formatSyncImportIncompleteMissingMessage(pendingReceipt.ids.length), needsReload: false })
+            return
+          }
+          pendingImportReceiptRef.current = null
+          pendingImportUnconfirmedRef.current = false
+          syncReloadGuard()
+          setLoadFailure(null)
+          if (incomplete && !editorOpenRef.current) openEditor(incomplete)
+          setStatus({ text: formatImportSuccessText(pendingReceipt, Boolean(incomplete)), failed: false })
+        } else if (wasUnconfirmed) {
+          pendingImportUnconfirmedRef.current = false
+          syncReloadGuard()
+          setLoadFailure(null)
+          setStatus({ text: SYNC_IMPORT_UNCONFIRMED_REFRESHED_TEXT, failed: false })
+        } else {
+          setLoadFailure(null)
+        }
+      }
+    } catch (reason) {
+      if (request === generation.current && mountedRef.current) {
+        const pendingReceipt = pendingImportReceiptRef.current
+        const wasUnconfirmed = pendingImportUnconfirmedRef.current
+        setLoadFailure({
+          text: pendingReceipt ? formatSyncImportRefreshFailedMessage(pendingReceipt.ids.length)
+            : wasUnconfirmed ? SYNC_IMPORT_UNCONFIRMED_TEXT : errorText(reason, '同步状态读取失败，请重试。'),
+          needsReload: pendingReceipt || wasUnconfirmed ? isBackgroundOutdatedError(reason) : isBackgroundRuntimeError(reason)
+        })
+      }
+    } finally {
+      if (request === generation.current && mountedRef.current) setLoading(false)
+    }
+  }, [formatImportSuccessText, openEditor, syncReloadGuard])
   useEffect(() => {
+    mountedRef.current = true
     void refresh()
     const changed = (changes: Record<string, chrome.storage.StorageChange>, area: string) => {
-      if (area === 'local' && changes[SYNC_ACCOUNTS_STORAGE_KEY]) void refresh()
+      if (area === 'local' && changes[SYNC_ACCOUNTS_STORAGE_KEY] && !importInFlightRef.current && !pendingImportReceiptRef.current && !pendingImportUnconfirmedRef.current) void refresh()
     }
     chrome.storage.onChanged.addListener(changed)
     return () => {
+      mountedRef.current = false
       generation.current++
+      importInFlightRef.current = false
+      pendingImportReceiptRef.current = null
+      pendingImportUnconfirmedRef.current = false
+      if (reloadGuardReleaseRef.current) { reloadGuardReleaseRef.current(); reloadGuardReleaseRef.current = null }
       chrome.storage.onChanged.removeListener(changed)
     }
   }, [refresh])
@@ -121,7 +197,7 @@ export function SyncCard() {
     let current = true
     void takeSyncEditorTransfer().then(async transfer => {
       if (!transfer || !current) return
-      const next = await loadSyncProfiles()
+      const next = await loadSyncProfiles({ recoverOnChannelError: () => current })
       if (!current) return
       const profile = transfer.profileId ? next.find(item => item.id === transfer.profileId) : null
       if (transfer.profileId && !profile) throw new Error('这项同步配置已不存在，请重新添加。')
@@ -134,12 +210,14 @@ export function SyncCard() {
 
   /** Runs a request to the sync service; what the sync itself did shows on its row. */
   const act = (task: () => Promise<string | void>, failure: string) => {
+    if (busyRef.current) return
+    busyRef.current = true
     setBusy(true)
     setStatus({ text: '', failed: false })
     void task().then(
-      text => setStatus({ text: text || '', failed: false }),
-      reason => setStatus({ text: errorText(reason, failure), failed: true })
-    ).finally(() => setBusy(false))
+      text => { if (mountedRef.current) setStatus({ text: text || '', failed: false }) },
+      reason => { if (mountedRef.current) setStatus({ text: errorText(reason, failure), failed: true }) }
+    ).finally(() => { busyRef.current = false; if (mountedRef.current) setBusy(false) })
   }
 
   const run = (profile: SyncProfileView, mode: SyncRunMode) => {
@@ -151,7 +229,6 @@ export function SyncCard() {
     }, '同步未能开始，请重试。')
   }
 
-  const openEditor = (profile: SyncProfileView | null) => setEditor(current => ({ open: true, key: current.key + 1, profile }))
   const exportProfiles = (selected: SyncProfileView[]) => act(async () => {
     downloadJsonFile('curator-sync-profiles.json', await requestSync({ type: 'sync:export', ids: selected.map(profile => profile.id) }))
   }, '同步配置导出失败。')
@@ -164,23 +241,120 @@ export function SyncCard() {
   }
 
   const importProfiles = (file?: File) => {
-    if (!file) return
-    act(async () => {
-      let parsed: unknown
+    if (!file || busyRef.current) return
+    busyRef.current = true
+    setBusy(true)
+    setStatus({ text: '', failed: false })
+    let request = -1
+    void (async () => {
+      let profilesToImport: Record<string, unknown>[]
       try {
-        parsed = JSON.parse(await file.text())
-      } catch {
-        throw new Error('文件不是有效的同步配置。')
+        profilesToImport = await parseSyncImportFile(file)
+      } catch (validationError) {
+        if (!mountedRef.current) return
+        const validationMessage = errorText(validationError, '文件不是有效的同步配置。')
+        const pendingReceipt = pendingImportReceiptRef.current
+        if (pendingReceipt) {
+          setLoadFailure({ text: `${validationMessage} 此前${formatSyncImportRefreshFailedMessage(pendingReceipt.ids.length)}`, needsReload: false })
+        } else if (pendingImportUnconfirmedRef.current) {
+          setLoadFailure({ text: `${validationMessage} 此前${SYNC_IMPORT_UNCONFIRMED_TEXT}`, needsReload: false })
+        } else {
+          setStatus({ text: validationMessage, failed: true })
+          setLoadFailure(current => current ? { ...current, text: `${validationMessage}（列表尚未加载，可点击重试）` } : null)
+        }
+        return
       }
-      const result = await requestSync({ type: 'sync:import', profiles: Array.isArray(parsed) ? parsed : [parsed] })
-      const next = await loadSyncProfiles()
-      setProfiles(next)
-      const incomplete = result.incomplete && next.find(profile => profile.id === result.incomplete?.id)
-      if (incomplete) openEditor(incomplete)
-      return incomplete
-        ? `已导入 ${result.ids.length} 项。${result.incomplete?.reason === 'folder' ? '请为它选择本地文件夹。' : '请重新连接账号。'}`
-        : `已导入 ${result.ids.length} 项，首次同步时会请求访问服务器。`
-    }, '同步配置导入失败。')
+      if (!mountedRef.current) return
+      request = ++generation.current
+      importInFlightRef.current = true
+      syncReloadGuard()
+      setLoading(false); setLoadFailure(null)
+      let rawResult: unknown
+      try {
+        rawResult = await requestSync({ type: 'sync:import', profiles: profilesToImport })
+      } catch (importError) {
+        importInFlightRef.current = false
+        if (!mountedRef.current) { syncReloadGuard(); return }
+        if (isPreWriteSyncImportError(importError)) {
+          syncReloadGuard()
+          console.warn('[Curator] 同步配置导入被拒绝', { stage: 'sync-import:rejected', reason: classifySyncImportErrorReason(importError) })
+          const rejectedText = errorText(importError, '同步配置导入失败。')
+          const priorReceipt = pendingImportReceiptRef.current
+          if (isBackgroundOutdatedError(importError)) setLoadFailure({ text: rejectedText, needsReload: true })
+          else if (priorReceipt) setLoadFailure({ text: `${rejectedText} 此前${formatSyncImportRefreshFailedMessage(priorReceipt.ids.length)}`, needsReload: false })
+          else if (pendingImportUnconfirmedRef.current) setLoadFailure({ text: `${rejectedText} 此前${SYNC_IMPORT_UNCONFIRMED_TEXT}`, needsReload: false })
+          else setStatus({ text: rejectedText, failed: true })
+          return
+        }
+        request = ++generation.current
+        console.warn('[Curator] 同步配置导入未收到有效回执', { stage: 'sync-import:missing-receipt', reason: classifySyncImportErrorReason(importError) })
+        pendingImportReceiptRef.current = null
+        pendingImportUnconfirmedRef.current = true
+        syncReloadGuard()
+        setLoadFailure({ text: SYNC_IMPORT_UNCONFIRMED_TEXT, needsReload: false })
+        return
+      }
+      const receipt = normalizeSyncImportReceipt(rawResult)
+      if (!receipt) {
+        importInFlightRef.current = false
+        if (!mountedRef.current) { syncReloadGuard(); return }
+        request = ++generation.current
+        console.warn('[Curator] 同步配置导入回执无效', { stage: 'sync-import:invalid-receipt' })
+        pendingImportReceiptRef.current = null
+        pendingImportUnconfirmedRef.current = true
+        syncReloadGuard()
+        setLoadFailure({ text: SYNC_IMPORT_UNCONFIRMED_TEXT, needsReload: false })
+        return
+      }
+      if (!mountedRef.current) {
+        importInFlightRef.current = false
+        syncReloadGuard()
+        return
+      }
+      pendingImportUnconfirmedRef.current = false
+      pendingImportReceiptRef.current = receipt
+      syncReloadGuard()
+      request = ++generation.current
+      try {
+        const next = await loadSyncProfiles({ recoverOnChannelError: false })
+        importInFlightRef.current = false
+        if (!mountedRef.current) { syncReloadGuard(); return }
+        if (request === generation.current) {
+          const incomplete = receipt.incomplete ? next.find(profile => profile.id === receipt.incomplete?.id) ?? null : null
+          if (receipt.incomplete && !incomplete) {
+            syncReloadGuard()
+            setProfiles(next)
+            setLoadFailure({ text: formatSyncImportIncompleteMissingMessage(receipt.ids.length), needsReload: false })
+            return
+          }
+          pendingImportReceiptRef.current = null
+          syncReloadGuard()
+          setProfiles(next)
+          setLoadFailure(null)
+          if (incomplete) openEditor(incomplete)
+          setStatus({ text: formatImportSuccessText(receipt, Boolean(incomplete)), failed: false })
+        } else {
+          syncReloadGuard()
+        }
+      } catch (refreshError) {
+        importInFlightRef.current = false
+        if (!mountedRef.current) { syncReloadGuard(); return }
+        syncReloadGuard()
+        const failText = formatSyncImportRefreshFailedMessage(receipt.ids.length)
+        console.warn('[Curator] 同步配置已导入但刷新列表失败', { stage: 'sync-import:refresh-list', importedCount: receipt.ids.length, hasIncomplete: Boolean(receipt.incomplete), reason: classifySyncImportErrorReason(refreshError) })
+        if (request === generation.current) {
+          setLoadFailure({ text: failText, needsReload: isBackgroundOutdatedError(refreshError) })
+        }
+      }
+    })().finally(() => {
+      importInFlightRef.current = false
+      syncReloadGuard()
+      busyRef.current = false
+      if (mountedRef.current) {
+        if (request === generation.current) setLoading(false)
+        setBusy(false)
+      }
+    })
   }
 
   const downloadLogs = (anonymous: boolean) => act(async () => {
@@ -229,7 +403,7 @@ export function SyncCard() {
                 { id: 'full-logs', label: '下载完整日志', description: '包含书签标题和网址', onSelect: () => downloadLogs(false) }
               ]}
             />
-            <Button size="sm" variant={loadFailure ? 'secondary' : 'primary'} disabled={loading && Boolean(loadFailure)}
+            <Button size="sm" variant={loadFailure ? 'secondary' : 'primary'} disabled={busy || (loading && Boolean(loadFailure))}
               aria-label={loadFailure ? loadFailure.needsReload ? '打开扩展管理以更新后台' : '重新读取同步状态' : '添加同步'}
               onClick={() => loadFailure
                 ? loadFailure.needsReload ? void openExtensionManager() : void refresh()
@@ -237,7 +411,7 @@ export function SyncCard() {
               <Icon name={loadFailure ? 'RefreshCw' : 'Plus'} size={14} aria-hidden="true" />
               <StableLabel reserve={['添加', '扩展管理', '重试']} text={loadFailure ? loadFailure.needsReload ? '扩展管理' : '重试' : '添加'} />
             </Button>
-            <Input ref={importInputRef} aria-label="导入同步配置文件" type="file" accept="application/json,.json" hidden
+            <Input ref={importInputRef} aria-label="导入同步配置文件" type="file" accept="application/json,.json" disabled={busy} hidden
               onChange={(event) => {
                 importProfiles(event.currentTarget.files?.[0])
                 event.currentTarget.value = ''

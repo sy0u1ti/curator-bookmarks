@@ -1,7 +1,20 @@
+import { writeFile } from 'node:fs/promises'
+
 // Runs inside ego-browser's Node.js runtime; `page` is an Ego Page.
 export async function runSyncInterfaceChecks(page, url, directory) {
   const report = { checks: 0, failures: [], screenshots: [] }
   let viewport = 0
+  const twoProfilesPath = `${directory}/two-sync-profiles.json`
+  const badJsonPath = `${directory}/bad-sync.json`
+  const badAdapterPath = `${directory}/bad-adapter.json`
+  const protoAdapterPath = `${directory}/proto-adapter.json`
+  await writeFile(twoProfilesPath, JSON.stringify([
+    { type: 'google-drive', bookmark_file: 'qa-import-gd.xbel', enabled: true, syncIntervalEnabled: true },
+    { type: 'webdav', url: 'https://import-qa.example.org/dav/', username: 'qa', bookmark_file: 'qa-import-dav.xbel', enabled: true, syncIntervalEnabled: true }
+  ]), 'utf8')
+  await writeFile(badJsonPath, '{broken', 'utf8')
+  await writeFile(badAdapterPath, JSON.stringify([{ type: 'unknown', url: 'https://x.example/' }]), 'utf8')
+  await writeFile(protoAdapterPath, JSON.stringify([{ type: 'constructor', url: 'https://sample.test/' }]), 'utf8')
   // A pointer action that cannot reach its target says which one, and at what width.
   const click = (selector) => page.click(selector).catch((error) => {
     throw new Error(`${viewport}px: click ${selector}: ${error.message}`)
@@ -306,6 +319,10 @@ export async function runSyncInterfaceChecks(page, url, directory) {
       return call?.adapter === 'dropbox' && !('client' in call)
     }), `${width}: Dropbox login also uses the publisher client`)
     await click('[role="dialog"][aria-labelledby="sync-editor-title"] button:has-text("高级")')
+    await page.evaluate(() => Promise.allSettled((document.querySelector('[role="dialog"][aria-labelledby="sync-editor-title"] .t-acc-panel')?.getAnimations({ subtree: true }) || []).map(a => a.finished)))
+    await page.evaluate(() => {
+      document.querySelector('[role="switch"][aria-label="使用自定义 OAuth 客户端"]')?.scrollIntoView({ block: 'center' })
+    })
     await click('[role="switch"][aria-label="使用自定义 OAuth 客户端"]')
     check(await page.evaluate(() => document.querySelector('[role="dialog"][aria-labelledby="sync-editor-title"] code')?.textContent.endsWith('.chromiumapp.org/')),
       `${width}: custom clients retain their redirect address in advanced settings`)
@@ -325,6 +342,10 @@ export async function runSyncInterfaceChecks(page, url, directory) {
         panel.querySelector('[aria-label="同步服务"]').hasAttribute('disabled') || panel.querySelector('[aria-label="同步服务"]').getAttribute('aria-disabled') === 'true'
     }), `${width}: an existing profile must not expose its secrets or let its service change`)
     check(await page.evaluate(() => Boolean(document.querySelector('[role="dialog"][aria-labelledby="sync-editor-title"] .curator-hold-button'))), `${width}: deleting is a hold-to-confirm action`)
+    await page.evaluate(() => {
+      const btn = [...document.querySelectorAll('[role="dialog"][aria-labelledby="sync-editor-title"] button')].find(node => node.textContent?.includes('高级'))
+      btn?.scrollIntoView({ block: 'center' })
+    })
     await click('[role="dialog"][aria-labelledby="sync-editor-title"] button:has-text("高级")')
     await page.waitForFunction(() => [...document.querySelectorAll('[role="dialog"][aria-labelledby="sync-editor-title"] [role="switch"]')].some(node => node.getAttribute('aria-label') === '安全保护'))
     // Keyboard focus scrolls a newly opened control into view. No resize observer
@@ -386,10 +407,14 @@ export async function runSyncInterfaceChecks(page, url, directory) {
     await page.waitForSelector('#sync-editor-title', { state: 'visible' })
     await click('[role="dialog"][aria-labelledby="sync-editor-title"] button:has-text("高级")')
     await page.waitForSelector(orderSwitch)
+    await page.evaluate(() => Promise.allSettled((document.querySelector('[role="dialog"][aria-labelledby="sync-editor-title"] .t-acc-panel')?.getAnimations({ subtree: true }) || []).map(a => a.finished)))
     check(await page.evaluate(selector => document.querySelector(selector)?.getAttribute('aria-checked') === 'false', orderSwitch),
       `${width}: older Linkwarden profiles retain disabled ordering`)
     await page.focus(orderSwitch)
     await page.keyboard.press('Space')
+    await page.evaluate(() => {
+      document.querySelector('[role="dialog"][aria-labelledby="sync-editor-title"] [aria-label="同步方向"]')?.scrollIntoView({ block: 'center' })
+    })
     await click('[role="dialog"][aria-labelledby="sync-editor-title"] [aria-label="同步方向"]')
     await click('[role="option"]:has-text("只上传：本机覆盖服务器")')
     await click('[role="dialog"][aria-labelledby="sync-editor-title"] button:text-is("保存")')
@@ -399,7 +424,164 @@ export async function runSyncInterfaceChecks(page, url, directory) {
     await page.waitForFunction(() => document.querySelector('#settings-sync li').textContent.includes('只上传'))
     check(await page.evaluate(() => window.__sync.calls.filter(call => call.type === 'sync:update' && call.id === 'lw').at(-1)?.data.strategy === 'overwrite'), `${width}: the list shows the direction after saving it`)
 
+    await scene('empty')
+    const importCallsBefore = await page.evaluate(() => window.__sync.calls.filter(call => call.type === 'sync:import').length)
+    await page.setInputFiles('#settings-sync input[aria-label="导入同步配置文件"]', [badJsonPath])
+    await page.waitForFunction(() => document.querySelector('#settings-sync .curator-status-message-live')?.textContent.includes('有效的 JSON'))
+    await page.setInputFiles('#settings-sync input[aria-label="导入同步配置文件"]', [badAdapterPath])
+    await page.waitForFunction(() => document.querySelector('#settings-sync .curator-status-message-live')?.textContent.includes('不支持的同步方式'))
+    await page.setInputFiles('#settings-sync input[aria-label="导入同步配置文件"]', [protoAdapterPath])
+    await page.waitForFunction(() => document.querySelector('#settings-sync .curator-status-message-live')?.textContent.includes('不支持的同步方式'))
+    check(await page.evaluate(n => window.__sync.calls.filter(call => call.type === 'sync:import').length === n, importCallsBefore),
+      `${width}: invalid sync import files fail pre-validation with zero sync:import writes`)
+
+    const headerBtnBefore = (await measure()).add
+    await page.evaluate(() => { window.__sync.holdNextList(); window.__sync.scene('empty'); window.__sync.failList(3, 'reject') })
+    await page.setInputFiles('#settings-sync input[aria-label="导入同步配置文件"]', [twoProfilesPath])
+    await page.waitForFunction(() => document.querySelector('#settings-sync .curator-status-message-live')?.textContent.includes('已导入 2 项配置，列表未刷新') && Boolean(document.querySelector('#settings-sync button[aria-label="重新读取同步状态"]')))
+    await page.evaluate(() => window.__sync.releaseHeldLists())
+    await page.waitForTimeout(40)
+    check(await page.evaluate(() => !document.querySelector('#settings-sync button[aria-label="重新读取同步状态"]')?.hasAttribute('disabled')),
+      `${width}: releasing an older hung refresh leaves retry clickable after post-import channel drop`)
+    check(JSON.stringify((await measure()).add) === JSON.stringify(headerBtnBefore), `${width}: import refresh retry button keeps stable geometry`)
+    check(await page.evaluate(n => window.__sync.calls.filter(call => call.type === 'sync:import').length === n + 1 && window.__sync.getProfiles().length === 2, importCallsBefore),
+      `${width}: two-profile import commits once and creates exactly 2 IDs`)
+    await click('#settings-sync button[aria-label="重新读取同步状态"]')
+    await page.waitForFunction(() => !document.querySelector('#settings-sync button[aria-label="重新读取同步状态"]')?.hasAttribute('disabled'))
+    await click('#settings-sync button[aria-label="重新读取同步状态"]')
+    await page.waitForFunction(() => !document.querySelector('#settings-sync button[aria-label="重新读取同步状态"]')?.hasAttribute('disabled'))
+    check(await page.evaluate(n => window.__sync.calls.filter(call => call.type === 'sync:import').length === n + 1 && window.__sync.getProfiles().length === 2 && document.querySelector('#settings-sync .curator-status-message-live')?.textContent.includes('已导入 2 项配置，列表未刷新'), importCallsBefore),
+      `${width}: repeated retries only refresh list and never resend sync:import`)
+    await click('#settings-sync button[aria-label="重新读取同步状态"]')
+    await page.waitForSelector('#sync-editor-title', { state: 'visible' })
+    check(await page.evaluate(n => {
+      const dialog = document.querySelector('[role="dialog"][aria-labelledby="sync-editor-title"]')
+      const profiles = window.__sync.getProfiles()
+      const allManual = profiles.length === 2 && profiles.every(p => !p.data.enabled && !p.data.syncIntervalEnabled && !p.data.syncOnStartupEnabled)
+      return window.__sync.calls.filter(call => call.type === 'sync:import').length === n + 1 && allManual &&
+        dialog?.querySelector('#sync-editor-title')?.textContent === '同步设置' &&
+        Boolean([...dialog?.querySelectorAll('button') || []].some(b => b.textContent?.includes('使用 Google 登录')))
+    }, importCallsBefore), `${width}: recovered list refresh opens exact incomplete profile from receipt with auto-sync off`)
+    await page.keyboard.press('Escape')
+    await page.waitForSelector('#sync-editor-title', { state: 'hidden' })
+    check((await measure()).scroll <= 0 && (await measure()).spill === 0, `${width}: imported list fits card without overflow`)
+
+    const importCallsBeforeDrop = await page.evaluate(() => window.__sync.calls.filter(call => call.type === 'sync:import').length)
+    await page.evaluate(() => window.__sync.dropNextImport('reject'))
+    await page.setInputFiles('#settings-sync input[aria-label="导入同步配置文件"]', [twoProfilesPath])
+    await page.waitForFunction(() => document.querySelector('#settings-sync .curator-status-message-live')?.textContent.includes('未收到导入回执') && Boolean(document.querySelector('#settings-sync button[aria-label="重新读取同步状态"]')))
+    check(await page.evaluate(n => {
+      const text = document.querySelector('#settings-sync .curator-status-message-live')?.textContent || ''
+      return window.__sync.calls.filter(call => call.type === 'sync:import').length === n + 1 &&
+        text.includes('未收到导入回执') && text.includes('刷新列表核对') && !/已导入|零写入|未导入/.test(text)
+    }, importCallsBeforeDrop), `${width}: lost receipt prompts refresh verification without claiming success or zero writes`)
+    await click('#settings-sync button[aria-label="重新读取同步状态"]')
+    await page.waitForFunction(() => document.querySelector('#settings-sync .curator-status-message-live')?.textContent.includes('列表已刷新，请核对同步配置'))
+    check(await page.evaluate(n => window.__sync.calls.filter(call => call.type === 'sync:import').length === n + 1, importCallsBeforeDrop),
+      `${width}: refreshing after lost receipt does not re-send sync:import`)
+
+    await scene('idle')
+    await page.evaluate(() => window.__sync.dropNextImport('contradictory'))
+    await page.setInputFiles('#settings-sync input[aria-label="导入同步配置文件"]', [twoProfilesPath])
+    await page.waitForFunction(() => document.querySelector('#settings-sync .curator-status-message-live')?.textContent.includes('未收到导入回执'))
+    check(await page.evaluate(() => {
+      const title = document.querySelector('#sync-editor-title')
+      const dialog = title?.closest('[role="dialog"]')
+      return !title || !dialog || !dialog.hasAttribute('data-open')
+    }),
+      `${width}: contradictory receipt pointing to an existing profile never opens that profile editor`)
+    await click('#settings-sync button[aria-label="重新读取同步状态"]')
+    await page.waitForFunction(() => document.querySelector('#settings-sync .curator-status-message-live')?.textContent.includes('列表已刷新，请核对同步配置'))
+
+    // Case A: pre-import hung sync:list rejecting on channel drop must not reload page or clear pending receipt
+    const bootId = `options-boot-${width}`
+    await scene('empty')
+    await page.evaluate(id => { window.__pageBootId = id; sessionStorage.removeItem('curator:background-page-recovery'); window.__sync.holdNextList('reject'); window.__sync.scene('empty'); window.__sync.failList(1, 'reject') }, bootId)
+    await page.waitForFunction(() => window.__sync.heldListCount() === 1)
+    const importCallsCaseA = await page.evaluate(() => window.__sync.calls.filter(call => call.type === 'sync:import').length)
+    await page.setInputFiles('#settings-sync input[aria-label="导入同步配置文件"]', [twoProfilesPath])
+    await page.waitForFunction(() => document.querySelector('#settings-sync .curator-status-message-live')?.textContent.includes('已导入 2 项配置，列表未刷新') && !document.querySelector('#settings-sync button[aria-label="重新读取同步状态"]')?.hasAttribute('disabled'))
+    await page.evaluate(() => window.__sync.releaseHeldLists())
+    await page.waitForTimeout(50)
+    check(await page.evaluate(({ id, n }) => window.__pageBootId === id && sessionStorage.getItem('curator:background-page-recovery') === null && document.querySelector('#settings-sync .curator-status-message-live')?.textContent.includes('已导入 2 项配置，列表未刷新') && !document.querySelector('#settings-sync button[aria-label="重新读取同步状态"]')?.hasAttribute('disabled') && window.__sync.calls.filter(call => call.type === 'sync:import').length === n + 1, { id: bootId, n: importCallsCaseA }), `${width}: pre-import channel-drop sync:list never reloads page or clears pending receipt`)
+    await click('#settings-sync button[aria-label="重新读取同步状态"]')
+    await page.waitForSelector('#sync-editor-title', { state: 'visible' })
+    check(await page.evaluate(({ id, n }) => window.__pageBootId === id && window.__sync.calls.filter(call => call.type === 'sync:import').length === n + 1 && [...document.querySelectorAll('[role="dialog"][aria-labelledby="sync-editor-title"] button')].some(b => b.textContent?.includes('使用 Google 登录')), { id: bootId, n: importCallsCaseA }), `${width}: Case A retry recovers incomplete Google Drive editor without resending sync:import`)
+    await page.keyboard.press('Escape')
+    await page.waitForSelector('#sync-editor-title', { state: 'hidden' })
+
+    // Case A2: pre-import hung sync:list rejecting AFTER retry succeeds and opens editor must not reload page or close editor
+    await scene('empty')
+    await page.evaluate(() => { sessionStorage.removeItem('curator:background-page-recovery'); window.__sync.holdNextList('reject'); window.__sync.scene('empty'); window.__sync.failList(1, 'reject') })
+    await page.waitForFunction(() => window.__sync.heldListCount() === 1)
+    const importCallsCaseA2 = await page.evaluate(() => window.__sync.calls.filter(call => call.type === 'sync:import').length)
+    await page.setInputFiles('#settings-sync input[aria-label="导入同步配置文件"]', [twoProfilesPath])
+    await page.waitForFunction(() => document.querySelector('#settings-sync .curator-status-message-live')?.textContent.includes('已导入 2 项配置，列表未刷新') && !document.querySelector('#settings-sync button[aria-label="重新读取同步状态"]')?.hasAttribute('disabled'))
+    await click('#settings-sync button[aria-label="重新读取同步状态"]')
+    await page.waitForSelector('#sync-editor-title', { state: 'visible' })
+    check(await page.evaluate(() => !window.__sync.isReloadSuppressed()), `${width}: reload suppression lease releases once retry succeeds and editor opens`)
+    await page.evaluate(() => window.__sync.releaseHeldLists())
+    await page.waitForTimeout(60)
+    check(await page.evaluate(({ id, n }) => {
+      const dialog = document.querySelector('[role="dialog"][aria-labelledby="sync-editor-title"]')
+      return window.__pageBootId === id &&
+        sessionStorage.getItem('curator:background-page-recovery') === null &&
+        Boolean(dialog?.hasAttribute('data-open')) &&
+        [...dialog.querySelectorAll('button')].some(b => b.textContent?.includes('使用 Google 登录')) &&
+        window.__sync.calls.filter(call => call.type === 'sync:import').length === n + 1
+    }, { id: bootId, n: importCallsCaseA2 }), `${width}: stale pre-import sync:list rejecting after editor opens never reloads page or closes editor`)
+    await page.keyboard.press('Escape')
+    await page.waitForSelector('#sync-editor-title', { state: 'hidden' })
+
+    // Case B: pre-write stale empty sync:list arriving after write-then-reject import must never clear unconfirmed state
+    await scene('empty')
+    await page.evaluate(() => { window.__sync.holdNextList('resolve'); window.__sync.scene('empty') })
+    await page.waitForFunction(() => window.__sync.heldListCount() === 1)
+    const importCallsCaseB = await page.evaluate(() => window.__sync.calls.filter(call => call.type === 'sync:import').length)
+    await page.evaluate(() => window.__sync.dropNextImport('write-then-reject'))
+    await page.setInputFiles('#settings-sync input[aria-label="导入同步配置文件"]', [twoProfilesPath])
+    await page.waitForFunction(() => window.__sync.heldImportCount() === 1)
+    await page.evaluate(() => window.__sync.releaseHeldImports())
+    await page.waitForFunction(() => document.querySelector('#settings-sync .curator-status-message-live')?.textContent.includes('未收到导入回执') && !document.querySelector('#settings-sync button[aria-label="重新读取同步状态"]')?.hasAttribute('disabled'))
+    await page.evaluate(() => window.__sync.releaseHeldLists())
+    await page.waitForTimeout(50)
+    check(await page.evaluate(({ id, n }) => {
+      const text = document.querySelector('#settings-sync .curator-status-message-live')?.textContent || ''
+      const retry = document.querySelector('#settings-sync button[aria-label="重新读取同步状态"]')
+      return window.__pageBootId === id && text.includes('未收到导入回执') && !text.includes('列表已刷新') && Boolean(retry) && !retry.hasAttribute('disabled') && window.__sync.getProfiles().length === 2 && window.__sync.calls.filter(call => call.type === 'sync:import').length === n + 1
+    }, { id: bootId, n: importCallsCaseB }), `${width}: stale pre-write empty sync:list never falsely marks unconfirmed import refreshed`)
+    await click('#settings-sync button[aria-label="重新读取同步状态"]')
+    await page.waitForFunction(() => document.querySelector('#settings-sync .curator-status-message-live')?.textContent.includes('列表已刷新，请核对同步配置') && document.querySelectorAll('#settings-sync .sync-profile-item').length === 2)
+    check(await page.evaluate(({ id, n }) => window.__pageBootId === id && window.__sync.calls.filter(call => call.type === 'sync:import').length === n + 1 && document.querySelectorAll('#settings-sync .sync-profile-item').length === 2, { id: bootId, n: importCallsCaseB }), `${width}: explicit retry after unconfirmed import fetches real newly written profiles without resending sync:import`)
+
     check((await page.evaluate(() => window.__fixtureErrors || [])).length === 0, `${width}: page errors`)
+
+    // Case C: unmounting SyncCard while post-import sync:list is hung releases lease and late reject/resolve never re-acquires it; normal sync:status still reloads
+    for (const mode of ['reject', 'resolve']) {
+      await scene('empty')
+      await page.evaluate(m => { window.__sync.holdNextList(m) }, mode)
+      await page.setInputFiles('#settings-sync input[aria-label="导入同步配置文件"]', [twoProfilesPath])
+      await page.waitForFunction(() => window.__sync.heldListCount() === 1)
+      check(await page.evaluate(() => window.__sync.isReloadSuppressed()), `${width}: post-import hung sync:list (${mode}) holds reload suppression lease`)
+      await page.evaluate(() => window.__sync.setMounted(false))
+      await page.waitForFunction(() => !document.querySelector('#settings-sync'))
+      check(await page.evaluate(() => !window.__sync.isReloadSuppressed()), `${width}: unmounting SyncCard (${mode}) immediately releases reload suppression lease`)
+      await page.evaluate(() => window.__sync.releaseHeldLists())
+      await page.waitForTimeout(60)
+      check(await page.evaluate(id => window.__pageBootId === id && !window.__sync.isReloadSuppressed(), bootId),
+        `${width}: late post-import sync:list (${mode}) after unmount never re-acquires reload lease`)
+      if (mode === 'reject') {
+        await page.evaluate(() => window.__sync.setMounted(true))
+        await page.waitForSelector('#settings-sync')
+      }
+    }
+    await page.evaluate(() => { sessionStorage.removeItem('curator:background-page-recovery'); setTimeout(() => { void window.__sync.triggerStatusChannelDrop() }, 10) })
+    let reloadedAfterUnmount = false
+    for (let attempt = 0; attempt < 40 && !reloadedAfterUnmount; attempt++) {
+      await page.waitForTimeout(50)
+      reloadedAfterUnmount = await page.evaluate(id => window.__pageBootId !== id && Boolean(sessionStorage.getItem('curator:background-page-recovery')), bootId).catch(() => false)
+    }
+    check(reloadedAfterUnmount, `${width}: normal sync:status channel drop still recovers via page reload after unmounted import settles`)
   }
   return report
 }
