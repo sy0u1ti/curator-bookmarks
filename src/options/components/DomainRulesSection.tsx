@@ -65,14 +65,11 @@ import {
   resolveRuleTargetFolder,
   ROUTING_RULE_PRESETS,
   subscribeToBookmarkLibraryChanges,
-  type RoutingRulePreset
+  type RoutingRulePreset,
+  deriveRoutingRuleNamePlaceholder
 } from '../sections/power-toolbox.js'
 import {
-  OPTION_LIST_HEADER_CLASS,
-  OPTION_LIST_ROW_CLASS,
-  OPTION_LIST_SECTION_CLASS,
-  OPTION_PANEL_CLASS,
-  OPTION_TOOL_PANEL_CLASS
+  OPTION_PANEL_CLASS
 } from './option-layout-classes.js'
 import { OptionEmptyState } from './OptionEmptyState.js'
 import { OptionPanelHeader } from './OptionPanelHeader.js'
@@ -168,18 +165,26 @@ const OPERATOR_LABEL_MAP: Record<RoutingRuleOperator, string> = {
 const PREVIEW_PAGE_SIZE = 100
 const ROUTING_APPLY_CHUNK_SIZE = 50
 
+const RULES_TOOL_PANEL_CLASS =
+  'options-interactive-surface curator-motion-surface mt-4 rounded-ds-md border border-ds-border-subtle bg-ds-surface-1 p-4 shadow-none'
+const RULES_LIST_SECTION_CLASS =
+  'options-interactive-surface curator-motion-surface mt-4 overflow-hidden rounded-ds-md border border-ds-border-subtle bg-ds-surface-1 shadow-none'
+const RULES_LIST_HEADER_CLASS =
+  'flex min-w-0 flex-wrap items-center justify-between gap-3 border-b border-ds-border-subtle bg-ds-page/45 px-4 py-3 max-[760px]:flex-col max-[760px]:items-start'
+const RULES_LIST_ROW_CLASS =
+  'min-w-0 bg-transparent px-4 py-3 transition-colors duration-ds-fast ease-ds-standard hover:bg-ds-hover/40'
 const SUMMARY_GRID_CLASS =
-  'options-interactive-surface m-0 mt-5 grid grid-cols-3 gap-px overflow-hidden rounded-ds-md border border-ds-border-subtle bg-ds-border-subtle max-[760px]:mt-4 max-[600px]:grid-cols-1'
-const SUMMARY_CELL_CLASS = 'grid content-center gap-1.5 bg-ds-surface-1 px-5 py-4 max-[760px]:px-4'
+  'options-interactive-surface m-0 mt-4 grid grid-cols-3 gap-px overflow-hidden rounded-ds-md border border-ds-border-subtle bg-ds-border-subtle max-[600px]:grid-cols-1'
+const SUMMARY_CELL_CLASS = 'grid content-center gap-2 bg-ds-surface-1 px-4 py-4'
 const SUMMARY_LABEL_CLASS = 'block text-xs font-medium leading-4 text-ds-text-muted'
 const SUMMARY_VALUE_CLASS =
   'm-0 text-2xl font-semibold leading-none tracking-[-0.03em] text-ds-text-primary tabular-nums'
 const FORM_GRID_CLASS =
   'mt-4 grid grid-cols-2 gap-3 max-[760px]:grid-cols-1'
 const FIELD_LABEL_CLASS =
-  'mb-1.5 block text-xs font-medium leading-4 text-ds-text-secondary'
+  'mb-2 block text-xs font-medium leading-4 text-ds-text-secondary'
 const PRESET_CHIP_CLASS = [
-  'inline-flex items-center gap-1.5 rounded-ds-sm border border-ds-border-subtle bg-ds-page/60 px-2.5 py-1.5 text-xs text-ds-text-secondary',
+  'inline-flex items-center gap-2 rounded-ds-sm border border-ds-border-subtle bg-ds-page/60 px-3 py-2 text-xs text-ds-text-secondary',
   'transition-colors duration-ds-fast ease-ds-standard hover:border-ds-border-hover hover:bg-ds-hover hover:text-ds-text-primary',
   'focus-visible:outline-none focus-visible:border-ds-focus focus-visible:shadow-ds-focus disabled:pointer-events-none disabled:opacity-50'
 ].join(' ')
@@ -1391,6 +1396,7 @@ export function DomainRulesSection({ active = true }: DomainRulesSectionProps = 
         ariaLabel="规则与整理视图"
         value={activeTab}
         items={RULES_TAB_ITEMS}
+        className="!p-1 [&_[role=tab]]:gap-2"
         onValueChange={handleSelectTab}
       />
 
@@ -1432,7 +1438,7 @@ export function DomainRulesSection({ active = true }: DomainRulesSectionProps = 
         </div>
       </dl>
 
-      <section className={OPTION_TOOL_PANEL_CLASS} aria-labelledby="rules-create-title">
+      <section className={RULES_TOOL_PANEL_CLASS} aria-labelledby="rules-create-title">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="min-w-0">
             <h2 id="rules-create-title" className="m-0 text-sm font-semibold text-ds-text-primary">
@@ -1441,7 +1447,7 @@ export function DomainRulesSection({ active = true }: DomainRulesSectionProps = 
           </div>
         </div>
 
-        <div className="mt-3.5 flex flex-wrap items-center gap-2" aria-label="快速预设模板">
+        <div className="mt-4 flex flex-wrap items-center gap-2" aria-label="快速预设模板">
           <span className="text-xs text-ds-text-muted">快速预设：</span>
           {ROUTING_RULE_PRESETS.map((preset) => (
             <button
@@ -1472,6 +1478,7 @@ export function DomainRulesSection({ active = true }: DomainRulesSectionProps = 
                 }
               }}
               triggerClassName="w-full"
+              className="!gap-2"
             />
           </div>
 
@@ -1494,6 +1501,7 @@ export function DomainRulesSection({ active = true }: DomainRulesSectionProps = 
                 }
               }}
               triggerClassName="w-full"
+              className="!gap-2"
             />
           </div>
 
@@ -1524,7 +1532,7 @@ export function DomainRulesSection({ active = true }: DomainRulesSectionProps = 
               id="routing-rule-name"
               value={ruleName}
               disabled={isBusy}
-              placeholder="留空则默认使用匹配内容"
+              placeholder={deriveRoutingRuleNamePlaceholder(ruleName, pattern)}
               onChange={(event) => setRuleName(event.target.value)}
             />
           </div>
@@ -1556,7 +1564,7 @@ export function DomainRulesSection({ active = true }: DomainRulesSectionProps = 
           </div>
 
           <div className="col-span-full flex flex-wrap items-center justify-end gap-2 pt-1">
-            <Button size="sm" type="submit" variant="primary" disabled={isBusy}>
+            <Button size="sm" type="submit" variant="primary" disabled={isBusy} className="!px-3">
               <Icon name="Plus" size={14} aria-hidden="true" />
               <span>添加规则</span>
             </Button>
@@ -1564,7 +1572,7 @@ export function DomainRulesSection({ active = true }: DomainRulesSectionProps = 
         </form>
       </section>
 
-      <section className={OPTION_TOOL_PANEL_CLASS} aria-label="批量归类执行操作">
+      <section className={RULES_TOOL_PANEL_CLASS} aria-label="批量归类执行操作">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <Checkbox
             checked={onlyInbox}
@@ -1584,6 +1592,7 @@ export function DomainRulesSection({ active = true }: DomainRulesSectionProps = 
               variant="secondary"
               disabled={isBusy || enabledRuleCount === 0}
               onClick={() => void handlePreviewMatches()}
+              className="!px-3"
             >
               <Icon name="Search" size={14} aria-hidden="true" />
               <StableLabel
@@ -1597,6 +1606,7 @@ export function DomainRulesSection({ active = true }: DomainRulesSectionProps = 
               variant="primary"
               disabled={isBusy || enabledRuleCount === 0 || !previewSnapshot || previewMatches.length === 0}
               onClick={() => void handleExecuteRouting()}
+              className="!px-3"
             >
               <Icon name="Play" size={14} aria-hidden="true" />
               <StableLabel
@@ -1610,6 +1620,7 @@ export function DomainRulesSection({ active = true }: DomainRulesSectionProps = 
               variant="secondary"
               disabled={busyAction !== 'apply' || applyStopping}
               onClick={handleStopRouting}
+              className="!px-3"
             >
               <StableLabel
                 reserve={['停止', '停止中…']}
@@ -1622,6 +1633,7 @@ export function DomainRulesSection({ active = true }: DomainRulesSectionProps = 
               variant="secondary"
               disabled={isBusy || !lastAppliedUndo}
               onClick={() => void handleUndoLastRouting()}
+              className="!px-3"
             >
               <Icon name="RotateCcw" size={14} aria-hidden="true" />
               <StableLabel
@@ -1642,49 +1654,49 @@ export function DomainRulesSection({ active = true }: DomainRulesSectionProps = 
       </section>
 
       {previewSnapshot ? (
-        <section className={OPTION_LIST_SECTION_CLASS} aria-labelledby="rules-preview-title">
-          <div className={OPTION_LIST_HEADER_CLASS}>
+        <section className={RULES_LIST_SECTION_CLASS} aria-labelledby="rules-preview-title">
+          <div className={RULES_LIST_HEADER_CLASS}>
             <div className="min-w-0">
               <h2 id="rules-preview-title" className="m-0 text-sm font-semibold text-ds-text-primary">
                 匹配预览结果
               </h2>
-              <p className="m-0 mt-0.5 text-xs text-ds-text-muted">
+              <p className="m-0 mt-1 text-xs text-ds-text-muted">
                 已扫描 {previewSnapshot.scannedCount} 条
                 {previewSnapshot.onlyInbox ? '待整理' : ''}
                 书签 · 待移动 {previewMoveCount} 条 · 待补标签 {previewTagCount} 条
               </p>
             </div>
-            <Badge tone={previewMatches.length > 0 ? 'success' : 'neutral'} className="tabular-nums">
+            <Badge tone={previewMatches.length > 0 ? 'success' : 'neutral'} className="tabular-nums !py-1">
               {previewMatches.length} 条待执行
             </Badge>
           </div>
 
           {previewMatches.length === 0 ? (
-            <div className="px-5 py-6 text-xs text-ds-text-secondary">
+            <div className="px-4 py-6 text-xs text-ds-text-secondary">
               当前范围内没有需要移动或新增标签的书签。
             </div>
           ) : (
             <>
               <ul className="m-0 flex max-h-[420px] list-none flex-col divide-y divide-ds-border-subtle overflow-y-auto p-0">
                 {previewMatches.slice(0, visibleLimit).map((match) => (
-                <li key={match.bookmarkId} className={OPTION_LIST_ROW_CLASS}>
+                <li key={match.bookmarkId} className={RULES_LIST_ROW_CLASS}>
                   <div className="flex flex-wrap items-start justify-between gap-2">
                     <div className="min-w-0 flex-1">
                       <strong className="block truncate text-[14px] font-semibold leading-5 text-ds-text-primary">
                         {match.title}
                       </strong>
-                      <span className="mt-0.5 block truncate font-mono text-xs text-ds-text-muted">
+                      <span className="mt-1 block truncate font-mono text-xs text-ds-text-muted">
                         {match.url}
                       </span>
                     </div>
-                    <Badge tone="neutral" className="shrink-0">
+                    <Badge tone="neutral" className="shrink-0 !py-1">
                       {match.rule.name}
                     </Badge>
                   </div>
 
                   <div className="mt-2 flex flex-wrap items-center gap-2 text-xs">
                     {match.needsMove ? (
-                      <span className="inline-flex min-w-0 flex-wrap items-center gap-1.5 rounded-ds-xs border border-ds-border-subtle bg-ds-page/60 px-2 py-1 text-ds-text-secondary">
+                      <span className="inline-flex min-w-0 flex-wrap items-center gap-2 rounded-ds-xs border border-ds-border-subtle bg-ds-page/60 px-2 py-1 text-ds-text-secondary">
                         <Icon name="Folder" size={12} className="shrink-0 text-ds-text-muted" aria-hidden="true" />
                         <span className="truncate">{match.currentPath || '根目录'}</span>
                         <Icon name="ArrowRight" size={12} className="shrink-0 text-ds-accent-text" aria-hidden="true" />
@@ -1692,7 +1704,7 @@ export function DomainRulesSection({ active = true }: DomainRulesSectionProps = 
                           {match.targetFolderPath}
                         </span>
                         {match.folderWillBeCreated ? (
-                          <Badge tone="warning" className="ml-0.5">
+                          <Badge tone="warning" className="ml-1 !py-1">
                             新建目录
                           </Badge>
                         ) : null}
@@ -1701,7 +1713,7 @@ export function DomainRulesSection({ active = true }: DomainRulesSectionProps = 
 
                     {match.needsTags
                       ? match.addTags.map((tag) => (
-                          <Badge key={`${match.bookmarkId}-${tag}`} tone="success">
+                          <Badge key={`${match.bookmarkId}-${tag}`} tone="success" className="!py-1">
                             +{tag}
                           </Badge>
                         ))
@@ -1711,12 +1723,13 @@ export function DomainRulesSection({ active = true }: DomainRulesSectionProps = 
                 ))}
               </ul>
               {previewMatches.length > visibleLimit ? (
-                <div className="flex items-center justify-center border-t border-ds-border-subtle px-4 py-2.5">
+                <div className="flex items-center justify-center border-t border-ds-border-subtle px-4 py-3">
                   <Button
                     size="sm"
                     type="button"
                     variant="ghost"
                     onClick={() => setVisibleLimit((current) => current + PREVIEW_PAGE_SIZE)}
+                    className="!px-3"
                   >
                     加载更多（剩余 {previewMatches.length - visibleLimit} 条）
                   </Button>
@@ -1728,7 +1741,7 @@ export function DomainRulesSection({ active = true }: DomainRulesSectionProps = 
       ) : null}
 
       {!loadingRules && rules.length === 0 ? (
-        <div className="mt-5">
+        <div className="mt-4">
           <OptionEmptyState
             title="还没有自动归类规则"
             description="在上方自定义匹配条件，或直接点击一个快速预设模板，即可按域名、网址或标题自动整理书签。"
@@ -1737,27 +1750,27 @@ export function DomainRulesSection({ active = true }: DomainRulesSectionProps = 
       ) : null}
 
       {rules.length > 0 ? (
-        <section className={OPTION_LIST_SECTION_CLASS} aria-labelledby="rules-list-title">
-          <div className={OPTION_LIST_HEADER_CLASS}>
+        <section className={RULES_LIST_SECTION_CLASS} aria-labelledby="rules-list-title">
+          <div className={RULES_LIST_HEADER_CLASS}>
             <div className="min-w-0">
               <h2 id="rules-list-title" className="m-0 text-sm font-semibold text-ds-text-primary">
                 已保存规则
               </h2>
-              <p className="m-0 mt-0.5 text-xs text-ds-text-muted">
+              <p className="m-0 mt-1 text-xs text-ds-text-muted">
                 按从上到下的顺序命中第一条已启用规则。
               </p>
             </div>
-            <Badge tone="neutral" className="tabular-nums">
+            <Badge tone="neutral" className="tabular-nums !py-1">
               {enabledRuleCount} / {rules.length} 启用
             </Badge>
           </div>
 
           <ul className="m-0 flex max-h-[460px] list-none flex-col divide-y divide-ds-border-subtle overflow-y-auto p-0">
             {rules.map((rule, ruleIndex) => (
-              <li key={rule.id} className={OPTION_LIST_ROW_CLASS}>
+              <li key={rule.id} className={RULES_LIST_ROW_CLASS}>
                 <div className="flex flex-wrap items-center justify-between gap-3">
                   <div className="flex min-w-0 flex-1 items-start gap-3">
-                    <div className="pt-0.5">
+                    <div className="pt-1">
                       <SwitchControl
                         checked={rule.enabled}
                         disabled={isBusy}
@@ -1775,14 +1788,14 @@ export function DomainRulesSection({ active = true }: DomainRulesSectionProps = 
                         >
                           {rule.name}
                         </strong>
-                        <Badge tone="neutral">
+                        <Badge tone="neutral" className="!py-1">
                           {FIELD_LABEL_MAP[rule.field]} · {OPERATOR_LABEL_MAP[rule.operator]} · {rule.pattern}
                         </Badge>
                       </div>
 
                       <div className="mt-2 flex flex-wrap items-center gap-2 text-xs text-ds-text-secondary">
                         {rule.targetFolderPath ? (
-                          <span className="inline-flex items-center gap-1 rounded-ds-xs border border-ds-border-subtle bg-ds-page/60 px-2 py-0.5">
+                          <span className="inline-flex items-center gap-1 rounded-ds-xs border border-ds-border-subtle bg-ds-page/60 px-2 py-1">
                             <Icon name="FolderPlus" size={12} className="shrink-0 text-ds-text-muted" aria-hidden="true" />
                             <span>{rule.targetFolderPath}</span>
                           </span>
@@ -1790,7 +1803,7 @@ export function DomainRulesSection({ active = true }: DomainRulesSectionProps = 
                         {rule.addTags.map((tag) => (
                           <span
                             key={`${rule.id}-tag-${tag}`}
-                            className="inline-flex items-center gap-1 rounded-ds-xs border border-ds-border-subtle bg-ds-page/60 px-2 py-0.5"
+                            className="inline-flex items-center gap-1 rounded-ds-xs border border-ds-border-subtle bg-ds-page/60 px-2 py-1"
                           >
                             <Icon name="Tag" size={11} className="shrink-0 text-ds-text-muted" aria-hidden="true" />
                             <span>{tag}</span>
@@ -1830,6 +1843,7 @@ export function DomainRulesSection({ active = true }: DomainRulesSectionProps = 
                       disabled={isBusy}
                       aria-label={`删除规则：${rule.name}`}
                       onClick={() => void handleDeleteRule(rule.id)}
+                      className="!px-3"
                     >
                       <Icon name="Trash2" size={14} aria-hidden="true" />
                       <span>删除</span>
@@ -1848,7 +1862,7 @@ export function DomainRulesSection({ active = true }: DomainRulesSectionProps = 
 
 export function DomainRulesPanel({ hidden }: { hidden: boolean }) {
   return (
-    <section id="rules" className={OPTION_PANEL_CLASS} aria-labelledby="rules-title" hidden={hidden}>
+    <section id="rules" className={`${OPTION_PANEL_CLASS} [&>header]:pb-4`} aria-labelledby="rules-title" hidden={hidden}>
       <OptionPanelHeader titleId="rules-title" title="自动归类规则" />
       <DomainRulesSection active={!hidden} />
     </section>

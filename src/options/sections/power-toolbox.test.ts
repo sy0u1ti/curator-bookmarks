@@ -28,7 +28,10 @@ import {
   reconcileUrlCleanerSelection,
   reorderRoutingRules,
   resolveRulesForPlanning,
-  resolveRuleTargetFolder
+  deriveRoutingRuleNamePlaceholder,
+  isImeComposingKeyEvent,
+  resolveRuleTargetFolder,
+  resolveTagMergeCandidateState
 } from './power-toolbox.js'
 
 function makeFolder(overrides: Partial<FolderRecord> & { id: string; title: string; path: string }): FolderRecord {
@@ -646,4 +649,167 @@ test('options power-toolbox panels enforce P1/P2 performance, batch control, und
 
   assert.match(folderSortSource, /animate-spin motion-reduce:animate-none/)
   assert.match(titleCleanerSource, /animate-spin motion-reduce:animate-none/)
+})
+
+test('R5-4: resolveTagMergeCandidateState, IME guard, and deriveRoutingRuleNamePlaceholder enforce canonical behavior', () => {
+  const inventory = [
+    { tag: 'Source', totalCount: 3 },
+    { tag: 'Rust', totalCount: 5 },
+    { tag: 'Big Data', totalCount: 2 },
+    { tag: 'Source Docs', totalCount: 1 },
+    { tag: '网页设计', totalCount: 4 },
+    { tag: 'Alpha', totalCount: 1 },
+    { tag: 'Beta', totalCount: 1 },
+    { tag: 'Gamma', totalCount: 1 },
+    { tag: 'Delta', totalCount: 1 },
+    { tag: 'Epsilon', totalCount: 1 }
+  ]
+
+  // 1. #Rust and Big  Data normalize identically to submit validation -> match existing pills, NEVER new-tag
+  const hashRust = resolveTagMergeCandidateState('#Rust', 'Source', inventory)
+  assert.equal(hashRust.kind, 'candidates')
+  assert.equal(hashRust.exactExistingTarget?.tag, 'Rust')
+  assert.equal(hashRust.resolvedSubmitTarget, 'Rust')
+  assert.deepEqual(hashRust.candidates.map((c) => c.tag), ['Rust'])
+
+  const spacedBigData = resolveTagMergeCandidateState('Big  Data', 'Source', inventory)
+  assert.equal(spacedBigData.kind, 'candidates')
+  assert.equal(spacedBigData.exactExistingTarget?.tag, 'Big Data')
+  assert.equal(spacedBigData.resolvedSubmitTarget, 'Big Data')
+
+  // 2. #Source and Source -> same-source warning, NEVER new-tag and NEVER masked by Source Docs
+  const hashSource = resolveTagMergeCandidateState('#Source', 'Source', inventory)
+  assert.equal(hashSource.kind, 'same-source')
+  assert.deepEqual(hashSource.candidates, [])
+
+  const rawSource = resolveTagMergeCandidateState('Source', 'Source', inventory)
+  assert.equal(rawSource.kind, 'same-source')
+  assert.deepEqual(rawSource.candidates, [])
+
+  // 3. Disallowed generic tag "网页" -> invalid error, NEVER masked by substring candidate "网页设计"
+  const genericTag = resolveTagMergeCandidateState('网页', 'Source', inventory)
+  assert.equal(genericTag.kind, 'invalid')
+  assert.deepEqual(genericTag.candidates, [])
+  assert.ok(genericTag.message.length > 0)
+
+  // 4. Case-insensitive match rUsT -> selects Rust AND submits canonical 'Rust'
+  const mixedCase = resolveTagMergeCandidateState('rUsT', 'Source', inventory)
+  assert.equal(mixedCase.kind, 'candidates')
+  assert.equal(mixedCase.exactExistingTarget?.tag, 'Rust')
+  assert.equal(mixedCase.resolvedSubmitTarget, 'Rust')
+
+  // 5. Genuinely new valid tag -> bounded new-tag hint
+  const brandNew = resolveTagMergeCandidateState('全栈架构', 'Source', inventory)
+  assert.equal(brandNew.kind, 'new-tag')
+  assert.equal(brandNew.message, '将合并至新标签『全栈架构』')
+  assert.equal(brandNew.resolvedSubmitTarget, '全栈架构')
+
+  // 6. Empty draft caps at 8 candidates; single-tag inventory keeps slot populated via empty-hint
+  const emptyDraft = resolveTagMergeCandidateState('', 'Source', inventory)
+  assert.equal(emptyDraft.kind, 'candidates')
+  assert.equal(emptyDraft.candidates.length, 8)
+
+  const soloInventory = resolveTagMergeCandidateState('', 'Source', [{ tag: 'Source', totalCount: 1 }])
+  assert.equal(soloInventory.kind, 'empty-hint')
+  assert.ok(soloInventory.message.length > 0)
+
+  // 7. IME composition guard
+  assert.equal(isImeComposingKeyEvent({ nativeEvent: { isComposing: true }, keyCode: 13 }), true)
+  assert.equal(isImeComposingKeyEvent({ keyCode: 229 }), true)
+  assert.equal(isImeComposingKeyEvent({ nativeEvent: { isComposing: false }, keyCode: 13 }), false)
+
+  // 8. Name-Derived Placeholder
+  assert.equal(deriveRoutingRuleNamePlaceholder('', 'github.com'), '默认：github.com')
+  assert.equal(deriveRoutingRuleNamePlaceholder('', '  github.com  '), '默认：github.com')
+  assert.equal(deriveRoutingRuleNamePlaceholder('Custom Rule', 'github.com'), '留空则默认使用匹配内容')
+  assert.equal(deriveRoutingRuleNamePlaceholder('', '   '), '留空则默认使用匹配内容')
+})
+
+test('R5-4: TagManagerPanel, HighlightsLibraryPanel, and DomainRulesSection enforce no datalist, fixed candidate slot, no nested borders, and control-level 4px grid', async () => {
+  const readSource = (relativePath: string) =>
+    readFile(path.resolve(process.cwd(), relativePath), 'utf8')
+  const [tagSource, highlightsSource, rulesSource] = await Promise.all([
+    readSource('src/options/components/TagManagerPanel.tsx'),
+    readSource('src/options/components/HighlightsLibraryPanel.tsx'),
+    readSource('src/options/components/DomainRulesSection.tsx')
+  ])
+
+  // 1. TagManagerPanel: no <datalist>, always-mounted fixed-height candidate slot (h-8 flex-nowrap), fixed-height pills (h-6 shrink-0), IME & busy guards, canonical case submit
+  assert.doesNotMatch(tagSource, /<datalist\b|\blist=\{/, 'TagManagerPanel must not render native <datalist> or input list attribute')
+  assert.match(tagSource, /resolveTagMergeCandidateState\(draftTargetTag, item\.tag, inventory\)/)
+  assert.match(tagSource, /resolvedSubmitTarget: normalizedTarget/)
+  assert.match(tagSource, /isImeComposingKeyEvent\(event\)/)
+  assert.match(tagSource, /className="flex h-8 w-full min-w-0 flex-nowrap items-center gap-2 overflow-x-auto overflow-y-hidden whitespace-nowrap/)
+  assert.ok(tagSource.includes('[scrollbar-width:none]'))
+  assert.match(tagSource, /inline-flex h-6 shrink-0 cursor-pointer/)
+
+  // 2. Borderless nested editors / notes / clips
+  const inlineEditorMatch = tagSource.match(/const INLINE_EDITOR_CLASS =\s*([\s\S]*?\n)/)
+  assert.ok(inlineEditorMatch)
+  assert.match(inlineEditorMatch[0], /border-t\b/)
+  assert.doesNotMatch(inlineEditorMatch[0], /(?:^|['"\s])border(?:['"\s])/)
+
+  const clipCardMatch = highlightsSource.match(/const CLIP_CARD_CLASS =\s*([\s\S]*?\n)/)
+  assert.ok(clipCardMatch)
+  assert.match(clipCardMatch[0], /border-l-2\b/)
+  assert.doesNotMatch(clipCardMatch[0], /(?:^|['"\s])border(?:['"\s])/)
+
+  const plainNotesMatch = highlightsSource.match(/const PLAIN_NOTES_CLASS =\s*([\s\S]*?\n)/)
+  assert.ok(plainNotesMatch)
+  assert.doesNotMatch(plainNotesMatch[0], /\bborder\b|\bbg-ds-/)
+
+  // 3. DomainRulesSection uses deriveRoutingRuleNamePlaceholder
+  assert.match(rulesSource, /placeholder=\{deriveRoutingRuleNamePlaceholder\(ruleName, pattern\)\}/)
+
+  // 4. Panel-level AND control-level 4px spacing audit
+  const non4pxPattern = /\b(?:[mp][trblxy]?|gap|space-[xy]|inset|top|right|bottom|left)-(?:0\.5|1\.5|2\.5|3\.5|5|7|9|11|13|15)\b/
+  const extractOpenTags = (src: string, tagName: string): string[] => {
+    const tags: string[] = []
+    let i = 0
+    while (i < src.length) {
+      const start = src.indexOf('<' + tagName, i)
+      if (start === -1) break
+      const after = src[start + 1 + tagName.length]
+      if (after && /[A-Za-z0-9_]/.test(after)) { i = start + 1; continue }
+      let j = start + 1 + tagName.length
+      let depth = 0
+      let str: string | null = null
+      while (j < src.length) {
+        const ch = src[j]
+        if (str) {
+          if (ch === '\\') { j += 2; continue }
+          if (ch === str) str = null
+        } else {
+          if (ch === '"' || ch === "'" || ch === '`') str = ch
+          else if (ch === '{') depth += 1
+          else if (ch === '}') depth -= 1
+          else if (ch === '>' && depth === 0) break
+        }
+        j += 1
+      }
+      tags.push(src.slice(start, j + 1))
+      i = j + 1
+    }
+    return tags
+  }
+
+  for (const [name, src] of [
+    ['TagManagerPanel', tagSource],
+    ['HighlightsLibraryPanel', highlightsSource],
+    ['DomainRulesSection', rulesSource]
+  ] as const) {
+    assert.doesNotMatch(src, non4pxPattern, `${name} must not contain non-4px spacing utilities`)
+    for (const btn of extractOpenTags(src, 'Button').filter((t) => /size="sm"/.test(t))) {
+      assert.ok(btn.includes('!px-3') || btn.includes('CONTROL_SM_PX_CLASS'), `${name} sm Button must override px-2.5 to !px-3: ${btn.slice(0, 80)}`)
+    }
+    for (const inp of extractOpenTags(src, 'Input').filter((t) => /size="sm"/.test(t))) {
+      assert.ok(inp.includes('!px-3') || inp.includes('CONTROL_SM_PX_CLASS') || inp.includes('!pl-3'), `${name} sm Input must override px-2.5 to 4px grid: ${inp.slice(0, 80)}`)
+    }
+    for (const sel of extractOpenTags(src, 'Select')) {
+      assert.ok(sel.includes('!gap-2'), `${name} Select must override gap-1.5 to !gap-2: ${sel.slice(0, 80)}`)
+    }
+    for (const badge of extractOpenTags(src, 'Badge')) {
+      assert.ok(badge.includes('!py-1'), `${name} Badge must override py-0.5 to !py-1: ${badge.slice(0, 80)}`)
+    }
+  }
 })

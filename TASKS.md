@@ -305,7 +305,7 @@
     3. `src/shared/recycle-bin.ts:709, 746, 790` 多分组 `[GA/U1, GB/U2, U3]` 首次失败于 `U3`、外部仅删 `U1/U2` 留空组后，第二次在 `U1` 即失败时未遍历到的既有空组 `GB` 会阻止会话夹回收。
     4. `src/shared/recycle-bin.ts:737, 740, 903` 与 `src/options/components/TabSessionsCard.tsx:688` 首次部分恢复已消费回收项，外部删 `U1` 后二次撤销降级为无 `index` 裸 `createBookmark`，丢失顺序与标签/笔记元数据而面板仍提示「及关联元数据」。
 
-- [ ] **R5-4 消除标签管理器与书签摘录库的嵌套线框及原生 `datalist` 箭头，补齐归类规则派生占位提示**
+- [x] **R5-4 消除标签管理器与书签摘录库的嵌套线框及原生 `datalist` 箭头，补齐归类规则派生占位提示**
   - **类别**：UI 与动效
   - **目标**：清理 `TagManagerPanel`、`HighlightsLibraryPanel` 与 `DomainRulesSection` 三处未打磨设置面板中的嵌套线框、非 4px 间距与浏览器原生 `datalist` 装饰箭头，并为自动归类规则名称提供随匹配内容实时派生的占位提示。
   - **证据/问题点**：1）原生下拉箭头与无主题弹层：`src/options/components/TagManagerPanel.tsx:751, 768` 在合并目标 `<Input>` 上挂载 `<datalist id={mergeListId}>`，Chromium 悬停或聚焦输入框右侧会自动绘制原生下拉箭头（违反 `DESIGN.md §4` 禁止装饰性下拉箭头），且系统弹层不随亮暗主题切换、无空匹配反馈；2）大框套小框与非 4px 栅格：`TagManagerPanel.tsx:55-61, 77` 含 `mt-5`、`px-5`、`gap-1.5`、`mt-2.5`、`py-2.5` 且 `INLINE_EDITOR_CLASS` 在带边框列表行内再套四周边框；`HighlightsLibraryPanel.tsx:96, 104-108, 1161, 1218` 在带边框列表行内嵌套四周边框的 `CLIP_CARD_CLASS` 与 `PLAIN_NOTES_CLASS`（违反 `DESIGN.md §1` 禁止大框套小框），并含 `px-2.5`、`py-0.5`、`px-3.5`、`py-2.5`、`gap-1.5`；3）静态泛化占位：`src/options/components/DomainRulesSection.tsx:1220, 1303` 含 `mt-3.5`，且用户输入匹配内容后，「规则名称（可选）」仍固定显示 `留空则默认使用匹配内容`，未直观展示 `src/shared/domain-rules.ts:205` 实际生成的默认名称。

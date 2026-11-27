@@ -33,14 +33,9 @@ import { ToggleGroup, type ToggleGroupItem } from '../../ui/base/ToggleGroup'
 import { Icon } from '../../ui/icons/Icon'
 import { subscribeToBookmarkLibraryChanges } from '../sections/power-toolbox.js'
 import {
-  OPTION_LIST_HEADER_CLASS,
-  OPTION_LIST_ROW_CLASS,
-  OPTION_LIST_SECTION_CLASS,
-  OPTION_PAGINATION_CLASS,
   OPTION_PAGINATION_LABEL_CLASS,
   OPTION_PAGINATION_PAGE_VALUE_CLASS,
-  OPTION_PAGINATION_RANGE_VALUE_CLASS,
-  OPTION_TOOL_PANEL_CLASS
+  OPTION_PAGINATION_RANGE_VALUE_CLASS
 } from './option-layout-classes.js'
 import { OptionEmptyState } from './OptionEmptyState.js'
 
@@ -81,8 +76,18 @@ const SORT_OPTIONS: SelectOption[] = [
   { value: 'title-asc', label: '按标题' }
 ]
 
+const HIGHLIGHTS_TOOL_PANEL_CLASS =
+  'options-interactive-surface curator-motion-surface mt-4 rounded-ds-md border border-ds-border-subtle bg-ds-surface-1 p-4 shadow-none'
+const HIGHLIGHTS_LIST_SECTION_CLASS =
+  'options-interactive-surface curator-motion-surface mt-4 overflow-hidden rounded-ds-md border border-ds-border-subtle bg-ds-surface-1 shadow-none'
+const HIGHLIGHTS_LIST_HEADER_CLASS =
+  'flex min-w-0 flex-wrap items-center justify-between gap-3 border-b border-ds-border-subtle bg-ds-page/45 px-4 py-3 max-[760px]:flex-col max-[760px]:items-start'
+const HIGHLIGHTS_PAGINATION_CLASS =
+  'mt-4 flex min-h-8 flex-wrap items-center justify-end gap-3 text-[13px] text-ds-text-secondary transition-opacity duration-ds-fast ease-ds-standard motion-reduce:duration-[80ms]'
+const HIGHLIGHTS_LIST_ROW_CLASS =
+  'min-w-0 bg-transparent px-4 py-3 transition-colors duration-ds-fast ease-ds-standard hover:bg-ds-hover/40'
 const MODE_TOGGLE_GROUP_CLASS =
-  'shrink-0 border-ds-border-subtle bg-ds-page/70 p-0.5'
+  'shrink-0 border-ds-border-subtle bg-ds-page/70 p-1'
 
 const COPY_ALL_BUTTON_CLASS =
   'data-[copied=true]:!border-ds-success/35 data-[copied=true]:!bg-ds-success-soft data-[copied=true]:!text-ds-success-text data-[copied=true]:hover:!border-ds-success/35 data-[copied=true]:hover:!bg-ds-success-soft data-[copied=true]:hover:!text-ds-success-text'
@@ -90,10 +95,10 @@ const COPY_ALL_BUTTON_CLASS =
 const COPY_INLINE_BUTTON_CLASS =
   'data-[copied=true]:bg-ds-success-soft data-[copied=true]:text-ds-success-text data-[copied=true]:hover:bg-ds-success-soft data-[copied=true]:hover:text-ds-success-text'
 const MODE_TOGGLE_ITEM_CLASS =
-  'h-7 rounded-ds-xs px-2.5 py-0 text-xs font-medium data-[pressed]:bg-ds-active data-[pressed]:text-ds-text-primary'
+  'h-7 rounded-ds-xs px-3 !py-0 text-xs font-medium data-[pressed]:bg-ds-active data-[pressed]:text-ds-text-primary'
 
 const TAG_PILL_BASE_CLASS = [
-  'inline-flex min-h-6 items-center gap-1 rounded-full border px-2.5 py-0.5 text-xs font-medium transition-colors duration-ds-fast ease-ds-standard',
+  'inline-flex min-h-6 items-center gap-1 rounded-full border px-3 py-1 text-xs font-medium transition-colors duration-ds-fast ease-ds-standard',
   'focus-visible:outline-none focus-visible:border-ds-focus focus-visible:shadow-ds-focus'
 ].join(' ')
 const TAG_PILL_ACTIVE_CLASS =
@@ -102,10 +107,10 @@ const TAG_PILL_IDLE_CLASS =
   'border-ds-border-subtle bg-ds-surface-2/60 text-ds-text-secondary hover:border-ds-border-hover hover:bg-ds-hover hover:text-ds-text-primary'
 
 const CLIP_CARD_CLASS =
-  'rounded-ds-xs border border-ds-border-subtle border-l-2 border-l-ds-border-hover bg-ds-page/55 px-3.5 py-2.5'
+  'border-l-2 border-l-ds-border-hover pl-3 py-1'
 
 const PLAIN_NOTES_CLASS =
-  'm-0 whitespace-pre-wrap break-words rounded-ds-xs border border-ds-border-subtle/70 bg-ds-page/40 px-3 py-2 text-[13px] leading-[1.6] text-ds-text-secondary'
+  'm-0 whitespace-pre-wrap break-words text-[13px] leading-[1.6] text-ds-text-secondary'
 
 function formatEntryTimestamp(timestamp: number): string {
   if (!Number.isFinite(timestamp) || timestamp <= 0) {
@@ -911,8 +916,8 @@ export function HighlightsLibraryPanel({ active = true }: HighlightsLibraryPanel
 
   return (
     <div>
-      <section className={OPTION_TOOL_PANEL_CLASS} aria-label="摘录与笔记筛选工具栏">
-        <div className="flex flex-wrap items-center gap-2.5">
+      <section className={HIGHLIGHTS_TOOL_PANEL_CLASS} aria-label="摘录与笔记筛选工具栏">
+        <div className="flex flex-wrap items-center gap-3">
           <div className="relative flex min-w-[220px] flex-1 items-center max-[760px]:w-full max-[760px]:min-w-0">
             <Input
               id="highlights-library-search"
@@ -923,7 +928,7 @@ export function HighlightsLibraryPanel({ active = true }: HighlightsLibraryPanel
               value={searchQuery}
               placeholder="搜索标题、摘录、备注、域名或标签…"
               aria-label="搜索摘录与笔记"
-              className={searchQuery ? 'pr-8' : undefined}
+              className={searchQuery ? '!pl-3 !pr-8' : '!px-3'}
               onChange={(event) => setSearchQuery(event.target.value)}
             />
             {searchQuery ? (
@@ -973,6 +978,7 @@ export function HighlightsLibraryPanel({ active = true }: HighlightsLibraryPanel
                 setSortMode(nextValue)
               }
             }}
+            className="!gap-2"
           />
 
           <div className="flex flex-wrap items-center gap-2">
@@ -982,7 +988,7 @@ export function HighlightsLibraryPanel({ active = true }: HighlightsLibraryPanel
               variant="secondary"
               disabled={isBusy || filteredEntries.length === 0}
               data-copied={copiedKey === 'all' ? 'true' : undefined}
-              className={COPY_ALL_BUTTON_CLASS}
+              className={`${COPY_ALL_BUTTON_CLASS} !px-3`}
               onClick={() => void handleCopyAllMarkdown()}
             >
               <span className="t-icon-swap h-4 w-4 shrink-0" aria-hidden="true">
@@ -1001,6 +1007,7 @@ export function HighlightsLibraryPanel({ active = true }: HighlightsLibraryPanel
               variant="secondary"
               disabled={isBusy || filteredEntries.length === 0}
               onClick={handleExportMarkdownFile}
+              className="!px-3"
             >
               <Icon name="Download" size={13} aria-hidden="true" />
               <span>导出 .md</span>
@@ -1012,6 +1019,7 @@ export function HighlightsLibraryPanel({ active = true }: HighlightsLibraryPanel
               disabled={isBusy}
               aria-label="刷新摘录与笔记"
               onClick={() => void loadLibrary()}
+              className="!px-3"
             >
               <Icon name="RefreshCw" size={13} aria-hidden="true" />
               <span>{loading ? '刷新中…' : '刷新'}</span>
@@ -1020,7 +1028,7 @@ export function HighlightsLibraryPanel({ active = true }: HighlightsLibraryPanel
         </div>
 
         {topTags.length > 0 || activeTag ? (
-          <div className="mt-3 flex flex-wrap items-center gap-1.5" role="group" aria-label="按标签筛选">
+          <div className="mt-3 flex flex-wrap items-center gap-2" role="group" aria-label="按标签筛选">
             <span className="inline-flex items-center gap-1 text-xs text-ds-text-muted">
               <Icon name="Tag" size={12} aria-hidden="true" />
               <span>标签：</span>
@@ -1069,7 +1077,7 @@ export function HighlightsLibraryPanel({ active = true }: HighlightsLibraryPanel
               size="sm"
               type="button"
               variant="secondary"
-              className="shrink-0"
+              className="shrink-0 !px-3"
               disabled={mutating}
               onClick={() => void handleUndoSnapshot()}
             >
@@ -1082,10 +1090,10 @@ export function HighlightsLibraryPanel({ active = true }: HighlightsLibraryPanel
 
       <section
         ref={listSectionRef}
-        className={OPTION_LIST_SECTION_CLASS}
+        className={HIGHLIGHTS_LIST_SECTION_CLASS}
         aria-labelledby="highlights-list-heading"
       >
-        <div className={OPTION_LIST_HEADER_CLASS}>
+        <div className={HIGHLIGHTS_LIST_HEADER_CLASS}>
           <div className="flex min-w-0 items-center gap-2">
             <Icon name="StickyNote" size={15} className="shrink-0 text-ds-text-muted" aria-hidden="true" />
             <h2 id="highlights-list-heading" className="m-0 text-sm font-semibold text-ds-text-primary">
@@ -1093,14 +1101,14 @@ export function HighlightsLibraryPanel({ active = true }: HighlightsLibraryPanel
             </h2>
           </div>
           <div className="flex flex-wrap items-center gap-2">
-            <Badge tone="neutral" className="tabular-nums">
+            <Badge tone="neutral" className="tabular-nums !py-1">
               总笔记数 {entries.length}
             </Badge>
-            <Badge tone="neutral" className="tabular-nums">
+            <Badge tone="neutral" className="tabular-nums !py-1">
               网页摘录 {totalClipsCount} 条
             </Badge>
             {hasActiveFilter ? (
-              <Badge tone="warning" className="tabular-nums">
+              <Badge tone="warning" className="tabular-nums !py-1">
                 当前匹配 {filteredEntries.length} 条
               </Badge>
             ) : null}
@@ -1108,11 +1116,11 @@ export function HighlightsLibraryPanel({ active = true }: HighlightsLibraryPanel
         </div>
 
         {loading && entries.length === 0 ? (
-          <div className="px-5 py-8 text-xs text-ds-text-secondary">
+          <div className="px-4 py-8 text-xs text-ds-text-secondary">
             正在加载本地书签摘录与笔记…
           </div>
         ) : entries.length === 0 ? (
-          <div className="p-5 max-[760px]:p-4">
+          <div className="p-4">
             <OptionEmptyState
               embedded
               title="暂无书签摘录或笔记"
@@ -1120,9 +1128,10 @@ export function HighlightsLibraryPanel({ active = true }: HighlightsLibraryPanel
             />
           </div>
         ) : filteredEntries.length === 0 ? (
-          <div className="p-5 max-[760px]:p-4">
+          <div className="p-4">
             <OptionEmptyState
               embedded
+              className="[&>div]:gap-2 [&_button]:!px-3"
               title="没有符合条件的摘录或笔记"
               description="试试清空搜索词、切换筛选模式或取消当前标签过滤。"
               actions={[
@@ -1147,7 +1156,7 @@ export function HighlightsLibraryPanel({ active = true }: HighlightsLibraryPanel
                 <li
                   key={entry.bookmarkId}
                   data-highlight-bookmark-id={entry.bookmarkId}
-                  className={OPTION_LIST_ROW_CLASS}
+                  className={HIGHLIGHTS_LIST_ROW_CLASS}
                 >
                   <div className="flex min-w-0 flex-col gap-3">
                     <div className="flex min-w-0 items-start justify-between gap-3 max-[760px]:flex-col">
@@ -1158,7 +1167,7 @@ export function HighlightsLibraryPanel({ active = true }: HighlightsLibraryPanel
                               href={entry.url}
                               target="_blank"
                               rel="noopener noreferrer"
-                              className="inline-flex max-w-full items-center gap-1.5 rounded-ds-xs text-sm font-medium leading-5 text-ds-text-primary no-underline hover:underline focus-visible:outline-none focus-visible:shadow-ds-focus"
+                              className="inline-flex max-w-full items-center gap-2 rounded-ds-xs text-sm font-medium leading-5 text-ds-text-primary no-underline hover:underline focus-visible:outline-none focus-visible:shadow-ds-focus"
                             >
                               <span className="truncate">{entry.title}</span>
                               <Icon
@@ -1174,7 +1183,7 @@ export function HighlightsLibraryPanel({ active = true }: HighlightsLibraryPanel
                             </span>
                           )}
                           {!entry.existsInBookmarks ? (
-                            <Badge tone="warning">已移出书签树</Badge>
+                            <Badge tone="warning" className="!py-1">已移出书签树</Badge>
                           ) : null}
                         </div>
 
@@ -1197,7 +1206,7 @@ export function HighlightsLibraryPanel({ active = true }: HighlightsLibraryPanel
                         </div>
 
                         {entry.tags.length > 0 ? (
-                          <div className="mt-2 flex flex-wrap items-center gap-1.5">
+                          <div className="mt-2 flex flex-wrap items-center gap-2">
                             {entry.tags.map((tag) => (
                               <button
                                 key={tag}
@@ -1206,7 +1215,7 @@ export function HighlightsLibraryPanel({ active = true }: HighlightsLibraryPanel
                                 aria-label={`按标签 ${tag} 筛选`}
                                 onClick={() => toggleTagFilter(tag)}
                               >
-                                <Badge tone={activeTag === tag ? 'warning' : 'neutral'}>
+                                <Badge tone={activeTag === tag ? 'warning' : 'neutral'} className="!py-1">
                                   {tag}
                                 </Badge>
                               </button>
@@ -1215,14 +1224,14 @@ export function HighlightsLibraryPanel({ active = true }: HighlightsLibraryPanel
                         ) : null}
                       </div>
 
-                      <div className="flex shrink-0 flex-wrap items-center gap-1.5">
+                      <div className="flex shrink-0 flex-wrap items-center gap-2">
                         <Button
                           size="sm"
                           type="button"
                           variant="ghost"
                           disabled={mutating}
                           data-copied={copiedKey === `entry:${entry.bookmarkId}` ? 'true' : undefined}
-                          className={COPY_INLINE_BUTTON_CLASS}
+                          className={`${COPY_INLINE_BUTTON_CLASS} !px-3`}
                           onClick={() => void handleCopyEntry(entry)}
                         >
                           <span className="t-icon-swap h-3 w-3 shrink-0" aria-hidden="true">
@@ -1241,6 +1250,7 @@ export function HighlightsLibraryPanel({ active = true }: HighlightsLibraryPanel
                           variant={isEditing ? 'secondary' : 'ghost'}
                           disabled={mutating}
                           onClick={() => (isEditing ? cancelEditing() : startEditing(entry))}
+                          className="!px-3"
                         >
                           <Icon name="Pencil" size={12} aria-hidden="true" />
                           <span>{isEditing ? '收起编辑' : '编辑笔记'}</span>
@@ -1249,7 +1259,7 @@ export function HighlightsLibraryPanel({ active = true }: HighlightsLibraryPanel
                     </div>
 
                     {isEditing ? (
-                      <div className="flex flex-col gap-2.5 rounded-ds-sm border border-ds-border-subtle bg-ds-page/60 p-3.5">
+                      <div className="flex flex-col gap-3 border-t border-ds-border-subtle pt-3">
                         <Textarea
                           aria-label={`编辑「${entry.title}」的笔记`}
                           rows={5}
@@ -1269,6 +1279,7 @@ export function HighlightsLibraryPanel({ active = true }: HighlightsLibraryPanel
                               variant="ghost"
                               disabled={mutating}
                               onClick={() => reloadLatestIntoEditor(entry)}
+                              className="!px-3"
                             >
                               载入最新内容
                             </Button>
@@ -1295,6 +1306,7 @@ export function HighlightsLibraryPanel({ active = true }: HighlightsLibraryPanel
                               variant="danger"
                               disabled={mutating}
                               onClick={() => void handleClearNotes(entry)}
+                              className="!px-3"
                             >
                               <Icon name="Trash2" size={12} aria-hidden="true" />
                               <span>清空笔记</span>
@@ -1305,6 +1317,7 @@ export function HighlightsLibraryPanel({ active = true }: HighlightsLibraryPanel
                               variant="ghost"
                               disabled={mutating}
                               onClick={cancelEditing}
+                              className="!px-3"
                             >
                               取消
                             </Button>
@@ -1318,6 +1331,7 @@ export function HighlightsLibraryPanel({ active = true }: HighlightsLibraryPanel
                                   forceOverwrite: hasExternalConflict
                                 })
                               }
+                              className="!px-3"
                             >
                               <Icon name="Check" size={12} aria-hidden="true" />
                               <span>{hasExternalConflict ? '仍要覆盖保存' : '保存'}</span>
@@ -1339,7 +1353,7 @@ export function HighlightsLibraryPanel({ active = true }: HighlightsLibraryPanel
                                   <blockquote className="m-0 whitespace-pre-wrap break-words text-[13px] leading-[1.6] text-ds-text-primary">
                                     {clip.quote}
                                   </blockquote>
-                                  <div className="mt-2 flex flex-wrap items-center gap-1.5">
+                                  <div className="mt-2 flex flex-wrap items-center gap-2">
                                     {canJumpToHighlight ? (
                                       <Button
                                         size="sm"
@@ -1347,6 +1361,7 @@ export function HighlightsLibraryPanel({ active = true }: HighlightsLibraryPanel
                                         variant="secondary"
                                         disabled={mutating}
                                         onClick={() => void handleOpenFragmentUrl(clip.fragmentUrl)}
+                                        className="!px-3"
                                       >
                                         <Icon name="ExternalLink" size={12} aria-hidden="true" />
                                         <span>定位原文</span>
@@ -1358,7 +1373,7 @@ export function HighlightsLibraryPanel({ active = true }: HighlightsLibraryPanel
                                       variant="ghost"
                                       disabled={mutating}
                                       data-copied={copiedKey === `clip:${entry.bookmarkId}:${clip.blockIndex}` ? 'true' : undefined}
-                                      className={COPY_INLINE_BUTTON_CLASS}
+                                      className={`${COPY_INLINE_BUTTON_CLASS} !px-3`}
                                       onClick={() => void handleCopyClip(entry.bookmarkId, clip)}
                                     >
                                       <span className="t-icon-swap h-3 w-3 shrink-0" aria-hidden="true">
@@ -1376,7 +1391,7 @@ export function HighlightsLibraryPanel({ active = true }: HighlightsLibraryPanel
                                       type="button"
                                       variant="ghost"
                                       disabled={mutating}
-                                      className="text-ds-text-muted hover:text-ds-danger-text"
+                                      className="text-ds-text-muted hover:text-ds-danger-text !px-3"
                                       onClick={() => void handleDeleteClip(entry, clip)}
                                     >
                                       <Icon name="Trash2" size={12} aria-hidden="true" />
@@ -1403,7 +1418,7 @@ export function HighlightsLibraryPanel({ active = true }: HighlightsLibraryPanel
       </section>
 
       {filteredEntries.length > PAGE_SIZE ? (
-        <div className={OPTION_PAGINATION_CLASS} aria-label="摘录列表分页">
+        <div className={HIGHLIGHTS_PAGINATION_CLASS} aria-label="摘录列表分页">
           <span className={OPTION_PAGINATION_LABEL_CLASS}>显示范围</span>
           <span className={OPTION_PAGINATION_RANGE_VALUE_CLASS}>
             {rangeStart}–{rangeEnd} / {filteredEntries.length}
@@ -1414,6 +1429,7 @@ export function HighlightsLibraryPanel({ active = true }: HighlightsLibraryPanel
             variant="secondary"
             disabled={safePage <= 1}
             onClick={() => setCurrentPage((page) => Math.max(1, page - 1))}
+            className="!px-3"
           >
             上一页
           </Button>
@@ -1426,6 +1442,7 @@ export function HighlightsLibraryPanel({ active = true }: HighlightsLibraryPanel
             variant="secondary"
             disabled={safePage >= totalPages}
             onClick={() => setCurrentPage((page) => Math.min(totalPages, page + 1))}
+            className="!px-3"
           >
             下一页
           </Button>

@@ -1,3 +1,4 @@
+import { validateManagedTargetTag } from '../../shared/tag-manager.js'
 import { splitBookmarkPath } from '../../shared/bookmark-path.js'
 import {
   BOOKMARK_TAG_TAGS_LIMIT,
@@ -627,4 +628,63 @@ export function subscribeToBookmarkLibraryChanges(onChange: () => void): () => v
       bookmarkEvent?.removeListener(scheduleRefresh)
     }
   }
+}
+
+interface TagMergeCandidateItem {
+  tag: string
+  totalCount: number
+}
+
+interface TagMergeCandidateState<T extends TagMergeCandidateItem = TagMergeCandidateItem> {
+  kind: 'candidates' | 'new-tag' | 'same-source' | 'invalid' | 'empty-hint'
+  normalizedQueryLower: string
+  candidates: T[]
+  exactExistingTarget: T | null
+  resolvedSubmitTarget: string
+  message: string
+}
+
+export function resolveTagMergeCandidateState<T extends TagMergeCandidateItem>(
+  rawDraft: string,
+  sourceTag: string,
+  inventory: readonly T[]
+): TagMergeCandidateState<T> {
+  const validation = validateManagedTargetTag(rawDraft)
+  const query = validation.normalizedTag.toLowerCase()
+  const source = sourceTag.toLowerCase()
+  const base = { normalizedQueryLower: query, candidates: [] as T[], exactExistingTarget: null, resolvedSubmitTarget: '' }
+  if (rawDraft.trim() && !validation.valid) {
+    return { ...base, kind: 'invalid', message: validation.error ?? '请输入有效的目标标签名称。' }
+  }
+  if (query && query === source) {
+    return { ...base, kind: 'same-source', message: '目标标签与当前标签相同，请选择其他标签。' }
+  }
+
+  const matches = inventory.filter(({ tag }) => tag.toLowerCase() !== source && tag.toLowerCase().includes(query))
+  const rank = ({ tag }: T) => tag.toLowerCase() === query ? 0 : tag.toLowerCase().startsWith(query) ? 1 : 2
+  const candidates = (query ? matches.sort((left, right) => rank(left) - rank(right)) : matches).slice(0, 8)
+  const exactExistingTarget = query && candidates[0]?.tag.toLowerCase() === query ? candidates[0] : null
+  const resolvedSubmitTarget = exactExistingTarget?.tag ?? validation.normalizedTag
+  if (candidates.length) {
+    return { ...base, kind: 'candidates', candidates, exactExistingTarget, resolvedSubmitTarget, message: '' }
+  }
+  return resolvedSubmitTarget
+    ? { ...base, kind: 'new-tag', resolvedSubmitTarget, message: `将合并至新标签『${resolvedSubmitTarget}』` }
+    : { ...base, kind: 'empty-hint', message: '暂无其他已有标签，可直接输入新标签名' }
+}
+
+export function isImeComposingKeyEvent(event: {
+  keyCode?: number
+  isComposing?: boolean
+  nativeEvent?: { isComposing?: boolean }
+}): boolean {
+  return Boolean(event.nativeEvent?.isComposing || event.isComposing || event.keyCode === 229)
+}
+
+export function deriveRoutingRuleNamePlaceholder(ruleName: string, pattern: string): string {
+  const trimmedPattern = pattern.trim()
+  if (!ruleName && trimmedPattern) {
+    return `默认：${trimmedPattern}`
+  }
+  return '留空则默认使用匹配内容'
 }

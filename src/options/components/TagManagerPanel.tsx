@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { createAutoBackupBeforeDangerousOperation } from '../../shared/backup.js'
 import { getEffectiveBookmarkTags, loadBookmarkTagIndex } from '../../shared/bookmark-tags.js'
 import { STORAGE_KEYS } from '../../shared/constants.js'
@@ -41,14 +41,11 @@ import { StatusMessage } from '../../ui/base/StatusMessage'
 import { Icon } from '../../ui/icons/Icon'
 import { navigateToOptionsSectionHash } from '../options-section-store.js'
 import {
+  isImeComposingKeyEvent,
   loadPowerToolboxLibrarySnapshot,
+  resolveTagMergeCandidateState,
   subscribeToBookmarkLibraryChanges
 } from '../sections/power-toolbox.js'
-import {
-  OPTION_LIST_HEADER_CLASS,
-  OPTION_LIST_ROW_CLASS,
-  OPTION_LIST_SECTION_CLASS
-} from './option-layout-classes.js'
 import { OptionEmptyState } from './OptionEmptyState.js'
 
 export interface TagManagerPanelProps {
@@ -77,29 +74,39 @@ interface TagUndoSnapshot {
 }
 
 const SUMMARY_GRID_CLASS =
-  'options-interactive-surface m-0 mt-5 grid grid-cols-4 gap-px overflow-hidden rounded-ds-md border border-ds-border-subtle bg-ds-border-subtle max-[760px]:mt-4 max-[760px]:grid-cols-2'
-const SUMMARY_CELL_CLASS = 'grid content-center gap-1.5 bg-ds-surface-1 px-5 py-4 max-[760px]:px-4'
+  'options-interactive-surface m-0 mt-4 grid grid-cols-4 gap-px overflow-hidden rounded-ds-md border border-ds-border-subtle bg-ds-border-subtle max-[760px]:grid-cols-2'
+const SUMMARY_CELL_CLASS = 'grid content-center gap-2 bg-ds-surface-1 px-4 py-4'
 const SUMMARY_LABEL_CLASS = 'block text-xs font-medium leading-4 text-ds-text-muted'
 const SUMMARY_VALUE_CLASS =
   'm-0 text-2xl font-semibold leading-none tracking-[-0.03em] text-ds-text-primary tabular-nums'
 const TOOLBAR_CLASS =
-  'mt-5 flex flex-wrap items-center justify-between gap-3 max-[760px]:mt-4'
+  'mt-4 flex flex-wrap items-center justify-between gap-3'
 const SEARCH_BOX_CLASS = 'relative flex min-w-[220px] flex-1 max-w-[360px] items-center'
 const ACTION_GROUP_CLASS = 'flex min-w-0 flex-wrap items-center gap-2'
 const STATUS_CLASS =
   'm-0 mt-3 text-xs leading-[1.5] text-ds-text-secondary [overflow-wrap:anywhere]'
+const TAG_LIST_SECTION_CLASS =
+  'options-interactive-surface curator-motion-surface mt-4 overflow-hidden rounded-ds-md border border-ds-border-subtle bg-ds-surface-1 shadow-none'
+const TAG_LIST_HEADER_CLASS =
+  'flex min-w-0 flex-wrap items-center justify-between gap-3 border-b border-ds-border-subtle bg-ds-page/45 px-4 py-3 max-[760px]:flex-col max-[760px]:items-start'
+const TAG_LIST_ROW_CLASS =
+  'min-w-0 bg-transparent px-4 py-3 transition-colors duration-ds-fast ease-ds-standard hover:bg-ds-hover/40'
 const TAG_PILL_BUTTON_CLASS = [
-  'inline-flex max-w-full cursor-pointer items-center gap-1.5 rounded-ds-full border border-ds-border bg-ds-surface-2 px-2.5 py-1',
+  'inline-flex max-w-full cursor-pointer items-center gap-2 rounded-ds-full border border-ds-border bg-ds-surface-2 px-3 py-1',
   'text-xs font-medium leading-4 text-ds-text-primary transition-colors duration-ds-fast ease-ds-standard',
   'hover:border-ds-border-hover hover:bg-ds-hover focus-visible:border-ds-focus focus-visible:shadow-ds-focus focus-visible:outline-none'
 ].join(' ')
-const SUGGESTION_CHIP_CLASS = [
-  'inline-flex cursor-pointer items-center rounded-ds-full border border-ds-border-subtle bg-ds-surface-2 px-2 py-0.5',
-  'text-xs text-ds-text-secondary transition-colors duration-ds-fast ease-ds-standard',
-  'hover:border-ds-border-hover hover:bg-ds-hover hover:text-ds-text-primary focus-visible:border-ds-focus focus-visible:shadow-ds-focus focus-visible:outline-none'
+const CONTROL_SM_PX_CLASS = '!px-3'
+const SUGGESTION_CHIP_BASE_CLASS = [
+  'inline-flex h-6 shrink-0 cursor-pointer items-center gap-1 rounded-ds-full border px-2 py-0 text-xs leading-none',
+  'transition-colors duration-ds-fast ease-ds-standard focus-visible:border-ds-focus focus-visible:shadow-ds-focus focus-visible:outline-none disabled:pointer-events-none disabled:opacity-50'
 ].join(' ')
+const SUGGESTION_CHIP_IDLE_CLASS =
+  'border-ds-border-subtle bg-ds-surface-2 text-ds-text-secondary hover:border-ds-border-hover hover:bg-ds-hover hover:text-ds-text-primary'
+const SUGGESTION_CHIP_ACTIVE_CLASS =
+  'border-ds-accent bg-ds-accent-soft text-ds-accent-text'
 const INLINE_EDITOR_CLASS =
-  'mt-2.5 flex flex-wrap items-center gap-2 rounded-ds-sm border border-ds-border-subtle bg-ds-page/60 px-3 py-2.5'
+  'mt-3 flex flex-wrap items-center gap-2 border-t border-ds-border-subtle pt-3'
 
 const RESTING_STATUS_RESERVE = ['标签更改前会自动创建恢复点，支持一键撤销上次操作。'] as const
 
@@ -171,7 +178,6 @@ async function resolveLiveTagMutationScope(
 }
 
 export function TagManagerPanel({ active = true, onOpenTagFilter }: TagManagerPanelProps = {}) {
-  const mergeListId = useId()
   const [inventory, setInventory] = useState<ManagedTagInventoryItem[]>([])
   const [taggedBookmarkCount, setTaggedBookmarkCount] = useState(0)
   const [searchQuery, setSearchQuery] = useState('')
@@ -467,14 +473,9 @@ export function TagManagerPanel({ active = true, onOpenTagFilter }: TagManagerPa
 
   const handleConfirmMerge = async (item: ManagedTagInventoryItem) => {
     if (mutatingRef.current || loading) return
-    const validation = validateManagedTargetTag(draftTargetTag)
-    if (!validation.valid) {
-      updateStatus(validation.error ?? '请输入或选择有效的目标标签。', 'warning')
-      return
-    }
-    const normalizedTarget = validation.normalizedTag
-    if (normalizedTarget.toLowerCase() === item.tag.toLowerCase()) {
-      updateStatus('目标标签与当前标签相同，请选择其他标签。', 'warning')
+    const { resolvedSubmitTarget: normalizedTarget, message } = resolveTagMergeCandidateState(draftTargetTag, item.tag, inventory)
+    if (!normalizedTarget) {
+      updateStatus(draftTargetTag.trim() ? message : '请输入或选择有效的目标标签。', 'warning')
       return
     }
     await runTagMutation({
@@ -648,7 +649,7 @@ export function TagManagerPanel({ active = true, onOpenTagFilter }: TagManagerPa
             value={searchQuery}
             placeholder="筛选标签..."
             aria-label="筛选标签"
-            className={searchQuery ? 'pr-8' : undefined}
+            className={searchQuery ? '!pl-3 !pr-8' : CONTROL_SM_PX_CLASS}
             onChange={(event) => setSearchQuery(event.target.value)}
           />
           {searchQuery ? (
@@ -673,6 +674,7 @@ export function TagManagerPanel({ active = true, onOpenTagFilter }: TagManagerPa
               variant="secondary"
               disabled={isBusy}
               onClick={() => void handleUndoLastMutation()}
+              className="!px-3"
             >
               <Icon name="RotateCcw" size={14} aria-hidden="true" />
               <span>{busyAction === 'undoing' ? '正在撤销…' : '撤销上次操作'}</span>
@@ -684,6 +686,7 @@ export function TagManagerPanel({ active = true, onOpenTagFilter }: TagManagerPa
             variant="secondary"
             disabled={isBusy}
             onClick={() => void loadInventory()}
+            className="!px-3"
           >
             <Icon name="RefreshCw" size={14} aria-hidden="true" />
             <span>{loading ? '刷新中…' : '刷新'}</span>
@@ -700,8 +703,9 @@ export function TagManagerPanel({ active = true, onOpenTagFilter }: TagManagerPa
       </StatusMessage>
 
       {!loading && inventory.length === 0 ? (
-        <div className="mt-5 max-[760px]:mt-4">
+        <div className="mt-4">
           <OptionEmptyState
+            className="[&>div]:gap-2 [&_button]:!px-3"
             title="暂无可管理的书签标签"
             description="在书签管理中手动添加标签，或使用 AI 分析生成标签与主题后，即可在这里统一重命名、合并或清理。"
             actions={[
@@ -714,20 +718,20 @@ export function TagManagerPanel({ active = true, onOpenTagFilter }: TagManagerPa
           />
         </div>
       ) : (
-        <section className={OPTION_LIST_SECTION_CLASS} aria-labelledby="tag-manager-list-title">
-          <div className={OPTION_LIST_HEADER_CLASS}>
-            <div className="flex min-w-0 items-center gap-2.5">
+        <section className={TAG_LIST_SECTION_CLASS} aria-labelledby="tag-manager-list-title">
+          <div className={TAG_LIST_HEADER_CLASS}>
+            <div className="flex min-w-0 items-center gap-3">
               <Icon name="Tag" size={16} className="shrink-0 text-ds-text-muted" aria-hidden="true" />
               <div className="min-w-0">
                 <h2 id="tag-manager-list-title" className="m-0 text-sm font-semibold text-ds-text-primary">
                   标签清单
                 </h2>
-                <p className="m-0 mt-0.5 text-xs text-ds-text-muted">
+                <p className="m-0 mt-1 text-xs text-ds-text-muted">
                   点击标签名可在书签管理中筛选对应书签
                 </p>
               </div>
             </div>
-            <Badge tone="neutral" className="tabular-nums">
+            <Badge tone="neutral" className="tabular-nums !py-1">
               {filteredInventory.length === inventory.length
                 ? `${inventory.length} 个标签`
                 : `${filteredInventory.length} / ${inventory.length} 个`}
@@ -735,11 +739,11 @@ export function TagManagerPanel({ active = true, onOpenTagFilter }: TagManagerPa
           </div>
 
           {loading && inventory.length === 0 ? (
-            <div className="px-5 py-6 text-xs text-ds-text-muted">
+            <div className="px-4 py-6 text-xs text-ds-text-muted">
               正在加载标签清单…
             </div>
           ) : filteredInventory.length === 0 ? (
-            <div className="px-5 py-6 text-xs text-ds-text-secondary">
+            <div className="px-4 py-6 text-xs text-ds-text-secondary">
               未找到包含「{searchQuery.trim()}」的标签。
             </div>
           ) : (
@@ -748,18 +752,13 @@ export function TagManagerPanel({ active = true, onOpenTagFilter }: TagManagerPa
               {filteredInventory.slice(0, visibleLimit).map((item) => {
                 const isCurrentRowActive = activeAction?.tag === item.tag
                 const currentMode = isCurrentRowActive ? activeAction.mode : null
-                const normalizedDraft = draftTargetTag.trim().toLowerCase()
-                const mergeTargets =
+                const mergeState =
                   currentMode === 'merge'
-                    ? inventory.filter(
-                        (candidate) =>
-                          candidate.tag.toLowerCase() !== item.tag.toLowerCase() &&
-                          (!normalizedDraft || candidate.tag.toLowerCase().includes(normalizedDraft))
-                      ).slice(0, 50)
-                    : []
+                    ? resolveTagMergeCandidateState(draftTargetTag, item.tag, inventory)
+                    : null
 
                 return (
-                  <li key={item.tag} className={OPTION_LIST_ROW_CLASS}>
+                  <li key={item.tag} className={TAG_LIST_ROW_CLASS}>
                     <div className="flex min-w-0 flex-wrap items-center justify-between gap-3">
                       <div className="flex min-w-0 flex-wrap items-center gap-2">
                         <button
@@ -770,15 +769,15 @@ export function TagManagerPanel({ active = true, onOpenTagFilter }: TagManagerPa
                           <Icon name="Tag" size={12} className="shrink-0 text-ds-text-muted" aria-hidden="true" />
                           <span className="truncate">{item.tag}</span>
                         </button>
-                        <Badge tone="neutral" className="tabular-nums">
+                        <Badge tone="neutral" className="tabular-nums !py-1">
                           {item.totalCount > 0 ? `${item.totalCount} 条` : '0 条书签'}
                         </Badge>
-                        <Badge tone="neutral" className="tabular-nums text-ds-text-muted">
+                        <Badge tone="neutral" className="tabular-nums text-ds-text-muted !py-1">
                           {formatSourceBreakdown(item)}
                         </Badge>
                       </div>
 
-                      <div className="flex shrink-0 flex-wrap items-center gap-1.5">
+                      <div className="flex shrink-0 flex-wrap items-center gap-2">
                         <Button
                           size="sm"
                           type="button"
@@ -789,6 +788,7 @@ export function TagManagerPanel({ active = true, onOpenTagFilter }: TagManagerPa
                               ? cancelRowAction()
                               : startRowAction(item, 'rename')
                           }
+                          className="!px-3"
                         >
                           <Icon name="Pencil" size={12} aria-hidden="true" />
                           <span>重命名</span>
@@ -803,6 +803,7 @@ export function TagManagerPanel({ active = true, onOpenTagFilter }: TagManagerPa
                               ? cancelRowAction()
                               : startRowAction(item, 'merge')
                           }
+                          className="!px-3"
                         >
                           <Icon name="Layers" size={12} aria-hidden="true" />
                           <span>合并到…</span>
@@ -817,6 +818,7 @@ export function TagManagerPanel({ active = true, onOpenTagFilter }: TagManagerPa
                               ? cancelRowAction()
                               : startRowAction(item, 'delete')
                           }
+                          className="!px-3"
                         >
                           <Icon name="Trash2" size={12} aria-hidden="true" />
                           <span>删除</span>
@@ -829,12 +831,14 @@ export function TagManagerPanel({ active = true, onOpenTagFilter }: TagManagerPa
                         <Input
                           size="sm"
                           value={draftTargetTag}
+                          disabled={isBusy}
                           placeholder="输入新标签名..."
                           aria-label={`将标签 ${item.tag} 重命名为`}
-                          className="min-w-[180px] flex-1"
+                          className={`min-w-[180px] flex-1 ${CONTROL_SM_PX_CLASS}`}
                           autoFocus
                           onChange={(event) => setDraftTargetTag(event.target.value)}
                           onKeyDown={(event) => {
+                            if (isBusy || isImeComposingKeyEvent(event)) return
                             if (event.key === 'Enter') {
                               event.preventDefault()
                               void handleConfirmRename(item)
@@ -848,6 +852,7 @@ export function TagManagerPanel({ active = true, onOpenTagFilter }: TagManagerPa
                           size="sm"
                           type="button"
                           variant="primary"
+                          className={CONTROL_SM_PX_CLASS}
                           disabled={isBusy}
                           onClick={() => void handleConfirmRename(item)}
                         >
@@ -858,6 +863,7 @@ export function TagManagerPanel({ active = true, onOpenTagFilter }: TagManagerPa
                           size="sm"
                           type="button"
                           variant="ghost"
+                          className={CONTROL_SM_PX_CLASS}
                           disabled={isBusy}
                           onClick={cancelRowAction}
                         >
@@ -866,19 +872,20 @@ export function TagManagerPanel({ active = true, onOpenTagFilter }: TagManagerPa
                       </div>
                     ) : null}
 
-                    {currentMode === 'merge' ? (
+                    {currentMode === 'merge' && mergeState ? (
                       <div className={`${INLINE_EDITOR_CLASS} flex-col items-stretch`}>
                         <div className="flex flex-wrap items-center gap-2">
                           <Input
                             size="sm"
-                            list={mergeListId}
                             value={draftTargetTag}
+                            disabled={isBusy}
                             placeholder="输入或选择要合并到的目标标签..."
                             aria-label={`将标签 ${item.tag} 合并到`}
-                            className="min-w-[200px] flex-1"
+                            className={`min-w-[200px] flex-1 ${CONTROL_SM_PX_CLASS}`}
                             autoFocus
                             onChange={(event) => setDraftTargetTag(event.target.value)}
                             onKeyDown={(event) => {
+                              if (isBusy || isImeComposingKeyEvent(event)) return
                               if (event.key === 'Enter') {
                                 event.preventDefault()
                                 void handleConfirmMerge(item)
@@ -888,15 +895,11 @@ export function TagManagerPanel({ active = true, onOpenTagFilter }: TagManagerPa
                               }
                             }}
                           />
-                          <datalist id={mergeListId}>
-                            {mergeTargets.map((targetItem) => (
-                              <option key={targetItem.tag} value={targetItem.tag} />
-                            ))}
-                          </datalist>
                           <Button
                             size="sm"
                             type="button"
                             variant="primary"
+                            className={CONTROL_SM_PX_CLASS}
                             disabled={isBusy}
                             onClick={() => void handleConfirmMerge(item)}
                           >
@@ -907,6 +910,7 @@ export function TagManagerPanel({ active = true, onOpenTagFilter }: TagManagerPa
                             size="sm"
                             type="button"
                             variant="ghost"
+                            className={CONTROL_SM_PX_CLASS}
                             disabled={isBusy}
                             onClick={cancelRowAction}
                           >
@@ -914,21 +918,58 @@ export function TagManagerPanel({ active = true, onOpenTagFilter }: TagManagerPa
                           </Button>
                         </div>
 
-                        {mergeTargets.length > 0 ? (
-                          <div className="flex flex-wrap items-center gap-1.5 text-xs text-ds-text-muted">
-                            <span>快捷选择：</span>
-                            {mergeTargets.slice(0, 5).map((targetItem) => (
-                              <button
-                                key={targetItem.tag}
-                                type="button"
-                                className={SUGGESTION_CHIP_CLASS}
-                                onClick={() => setDraftTargetTag(targetItem.tag)}
-                              >
-                                {targetItem.tag}
-                              </button>
-                            ))}
-                          </div>
-                        ) : null}
+                        <div
+                          className="flex h-8 w-full min-w-0 flex-nowrap items-center gap-2 overflow-x-auto overflow-y-hidden whitespace-nowrap text-xs text-ds-text-muted [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+                          role="group"
+                          aria-label="候选目标标签"
+                        >
+                          {mergeState.kind === 'candidates' ? (
+                            <>
+                              <span className="shrink-0 leading-none">
+                                {mergeState.normalizedQueryLower ? '匹配标签：' : '快捷选择：'}
+                              </span>
+                              {mergeState.candidates.map((targetItem) => {
+                                const isSelected = targetItem === mergeState.exactExistingTarget
+                                return (
+                                  <button
+                                    key={targetItem.tag}
+                                    type="button"
+                                    disabled={isBusy}
+                                    aria-pressed={isSelected}
+                                    className={`${SUGGESTION_CHIP_BASE_CLASS} ${isSelected ? SUGGESTION_CHIP_ACTIVE_CLASS : SUGGESTION_CHIP_IDLE_CLASS}`}
+                                    onClick={() => {
+                                      if (!mutatingRef.current) setDraftTargetTag(targetItem.tag)
+                                    }}
+                                  >
+                                    {isSelected ? (
+                                      <Icon name="Check" size={12} className="shrink-0" aria-hidden="true" />
+                                    ) : null}
+                                    <span>{targetItem.tag}</span>
+                                    <span
+                                      className={`tabular-nums ${isSelected ? 'text-ds-accent-text' : 'text-ds-text-muted'}`}
+                                    >
+                                      {targetItem.totalCount}
+                                    </span>
+                                  </button>
+                                )
+                              })}
+                            </>
+                          ) : mergeState.kind === 'invalid' ? (
+                            <span className="truncate leading-none text-ds-danger-text">
+                              {mergeState.message}
+                            </span>
+                          ) : mergeState.kind === 'same-source' ? (
+                            <span className="truncate leading-none text-ds-warning">
+                              {mergeState.message}
+                            </span>
+                          ) : mergeState.kind === 'new-tag' ? (
+                            <span className="truncate leading-none text-ds-accent-text">
+                              {mergeState.message}
+                            </span>
+                          ) : (
+                            <span className="truncate leading-none">{mergeState.message}</span>
+                          )}
+                        </div>
                       </div>
                     ) : null}
 
@@ -948,6 +989,7 @@ export function TagManagerPanel({ active = true, onOpenTagFilter }: TagManagerPa
                             variant="danger"
                             disabled={isBusy}
                             onClick={() => void handleConfirmDelete(item)}
+                            className="!px-3"
                           >
                             <Icon name="Trash2" size={12} aria-hidden="true" />
                             <span>确认删除</span>
@@ -958,6 +1000,7 @@ export function TagManagerPanel({ active = true, onOpenTagFilter }: TagManagerPa
                             variant="ghost"
                             disabled={isBusy}
                             onClick={cancelRowAction}
+                            className="!px-3"
                           >
                             取消
                           </Button>
@@ -969,12 +1012,13 @@ export function TagManagerPanel({ active = true, onOpenTagFilter }: TagManagerPa
               })}
             </ul>
             {filteredInventory.length > visibleLimit ? (
-              <div className="flex items-center justify-center border-t border-ds-border-subtle px-4 py-2.5">
+              <div className="flex items-center justify-center border-t border-ds-border-subtle px-4 py-3">
                 <Button
                   size="sm"
                   type="button"
                   variant="ghost"
                   onClick={() => setVisibleLimit((current) => current + 100)}
+                  className="!px-3"
                 >
                   加载更多（剩余 {filteredInventory.length - visibleLimit} 个）
                 </Button>
