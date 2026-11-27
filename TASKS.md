@@ -292,13 +292,18 @@
     2. `src/shared/folder-reference-sync.ts` 补偿 `A` 的 `pendingFallback` 临时回退来源时仅将其替换为接入键 `T`，当同批 `B` 还将另一独立来源 `U→K` 合并至同一承接目录（初始 `[W, U]`）时，`B.snapshot.before` 漏记 `U`，撤销后丢失 `U′`。
     3. `src/shared/folder-reference-sync.ts` 跨跳原序继承采用整列表投影完全相等判据；当初始 `[W, T]` 在 `B` 与 `A` 两次引用事务之间被用户仅于末尾追加无关项 `X` 时，未继承含 `T` 的原序，`B→A` 撤销后丢掉原有的 `T′`。
 
-- [ ] **R5-3 统一新标签页与打开标签页工作台的窗口快照落点及部分失败空目录回滚**
+- [!] **R5-3 统一新标签页与打开标签页工作台的窗口快照落点及部分失败空目录回滚**
   - **类别**：功能闭环
   - **目标**：新标签页「保存当前窗口标签页」与打开标签页工作台、设置页统一归入「标签页快照」根目录，并在无有效标签页或中途创建书签失败时回收空会话夹与本次新建的空根目录，禁止静默吞掉清理失败。
   - **证据/问题点**：1）跨表面落点不一致：`src/options/components/TabSessionsCard.tsx:485` 与 `src/shared/open-tabs-workspace.ts:228` 均通过 `findOrCreateTabSessionsRootFolder` 存入「标签页快照」根目录，而 `src/newtab/newtab-controller.ts:10944-10947` 硬编码写入顶层书签栏 `{ parentId: bookmarksBar?.id || BOOKMARKS_BAR_ID }` 且漏传第 3 个参数 `removeBookmarkFn`（`src/shared/tab-session-bookmarks.ts:1078`）；2）提前建空根夹：`src/shared/open-tabs-workspace.ts:227-229` 在 `saveWindowTabsToFolder` 校验可保存网页前就创建「标签页快照」根目录，当无有效网页或建会话目录失败时残留空根目录；3）静默吞错：`src/shared/tab-session-bookmarks.ts:585` 的 `cleanupEmptyBookmarkFolder` 用空 `catch { return }` 忽略空目录回滚失败。
   - **涉及文件**：`src/shared/tab-session-bookmarks.ts`、`src/shared/open-tabs-workspace.ts`、`src/newtab/newtab-controller.ts`、`src/shared/tab-session-bookmarks.test.ts`、`src/shared/open-tabs-workspace.test.ts`。
   - **设计规格（最小改动范围）**：在 `src/shared/tab-session-bookmarks.ts` 提炼统一的惰性快照根目录保存入口（复用 `TabSessionsCard.tsx:475-493` 模式：先校验可存网页非空，真正创建会话目录时才查找或创建「标签页快照」根目录；若会话内 0 条书签保存成功且根目录为本次新建，回滚删除会话空夹后再回收该空根目录）。`src/newtab/newtab-controller.ts:10944-10955` 改调该统一入口并传入 `removeBookmarkLazy`（原控制器改动不超 10 行）；`src/shared/open-tabs-workspace.ts:224-244` 同步改用惰性根目录解析。`cleanupEmptyBookmarkFolder` 删除空夹失败时输出 `[Curator]` 警告日志，并将未能清理的空目录名并入抛出的错误消息。
   - **验收标准（DoD）**：从新标签页执行「保存当前窗口标签页」，快照归入「标签页快照」根目录而非顶层书签栏，设置页「标签页快照」立即可见并支持重命名与恢复；在零有效网页或首条/分组书签创建失败场景下，书签树不残留空会话夹或本次新建的空「标签页快照」根目录；模拟空目录删除失败时错误提示点明残留目录名且有 `[Curator]` 警告；通过 `npm run typecheck`、`npm test` 及隔离 Ego 跨表面实测。
+  - **未解决问题（第 5 轮审查仍 FAIL，依规则标 [!] 暂结）**：
+    1. `src/shared/tab-session-root-coordinator.ts:508, 532, 913, 931` 在 A 已读完 `session/local` 尚未查 Web Locks 租约的窄窗口内，若 B 转正取锁失败并向双区落盘兜底 token 且成功返回，A 放行后仍会删除已腾空的根（B 的非空会话未丢）。
+    2. `src/shared/tab-session-root-coordinator.ts:341, 599, 635, 648, 710` 双区主账本 `set` 均失败时未降级写兜底键且无警告；并发无锁写不同根的兜底键存在读改写互盖；双区读均失败时未阻止删根。
+    3. `src/shared/recycle-bin.ts:709, 746, 790` 多分组 `[GA/U1, GB/U2, U3]` 首次失败于 `U3`、外部仅删 `U1/U2` 留空组后，第二次在 `U1` 即失败时未遍历到的既有空组 `GB` 会阻止会话夹回收。
+    4. `src/shared/recycle-bin.ts:737, 740, 903` 与 `src/options/components/TabSessionsCard.tsx:688` 首次部分恢复已消费回收项，外部删 `U1` 后二次撤销降级为无 `index` 裸 `createBookmark`，丢失顺序与标签/笔记元数据而面板仍提示「及关联元数据」。
 
 - [ ] **R5-4 消除标签管理器与书签摘录库的嵌套线框及原生 `datalist` 箭头，补齐归类规则派生占位提示**
   - **类别**：UI 与动效

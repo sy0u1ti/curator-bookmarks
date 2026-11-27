@@ -4,6 +4,35 @@ function invalidateInFlightBookmarkTree(): void {
   inFlightBookmarkTreePromise = null
 }
 
+export function getFreshBookmarkTree(): Promise<chrome.bookmarks.BookmarkTreeNode[]> {
+  return new Promise<chrome.bookmarks.BookmarkTreeNode[]>((resolve, reject) => {
+    let settled = false
+    const onResult = (tree: chrome.bookmarks.BookmarkTreeNode[]) => {
+      if (settled) return
+      settled = true
+      const error = typeof chrome !== 'undefined' ? chrome.runtime?.lastError : undefined
+      if (error) {
+        reject(new Error(error.message))
+        return
+      }
+      resolve(Array.isArray(tree) ? tree : [])
+    }
+    const onError = (err: unknown) => {
+      if (settled) return
+      settled = true
+      reject(err instanceof Error ? err : new Error(String(err || '读取书签目录失败')))
+    }
+    try {
+      const maybePromise = chrome.bookmarks.getTree(onResult) as unknown as Promise<chrome.bookmarks.BookmarkTreeNode[]> | undefined
+      if (maybePromise && typeof maybePromise.then === 'function') {
+        maybePromise.then(onResult, onError)
+      }
+    } catch (syncError) {
+      onError(syncError)
+    }
+  })
+}
+
 export function getBookmarkTree(): Promise<chrome.bookmarks.BookmarkTreeNode[]> {
   if (inFlightBookmarkTreePromise) {
     return inFlightBookmarkTreePromise

@@ -96,3 +96,122 @@ test('archiveSelectedOpenTabs exposes tab close error without hiding saved resul
   assert.equal(result.closedCount, 0)
   assert.match(result.closeError, /tab locked/)
 })
+
+test('R5-3: archiveSelectedOpenTabs validates saveable tabs before tree lookup and rolls back newly created empty root on failure', async () => {
+  let treeCalls = 0
+  let createCalls = 0
+  await assert.rejects(
+    () =>
+      archiveSelectedOpenTabs(
+        {
+          tabs: [
+            { tabId: 1, windowId: 1, title: 'Settings', url: 'chrome://settings', domain: '', favIconUrl: '', active: false, pinned: false, bookmarked: false }
+          ],
+          createSubfolder: true,
+          closeArchivedTabs: false
+        },
+        {
+          getBookmarkTree: async () => {
+            treeCalls += 1
+            return []
+          },
+          createBookmark: async (d) => {
+            createCalls += 1
+            return { id: 'x', title: d.title }
+          }
+        }
+      ),
+    /请先勾选至少一个可保存的网页标签页/
+  )
+  assert.equal(treeCalls, 0)
+  assert.equal(createCalls, 0)
+
+  // Lazy root creation + full rollback when session creation or first bookmark fails
+  const removedIds: string[] = []
+  const otherChildren: Array<{ id: string; title: string; children?: Array<{ id: string; title: string }> }> = []
+  await assert.rejects(
+    () =>
+      archiveSelectedOpenTabs(
+        {
+          tabs: [
+            { tabId: 2, windowId: 1, title: 'Docs', url: 'https://docs.example.test', domain: 'docs.example.test', favIconUrl: '', active: false, pinned: false, bookmarked: false }
+          ],
+          folderTitle: 'Workspace Snapshot',
+          createSubfolder: true,
+          closeArchivedTabs: true
+        },
+        {
+          getBookmarkTree: async () => [
+            { id: '0', title: '', children: [{ id: '1', title: 'Bar', children: [] }, { id: '2', title: 'Other', children: otherChildren }] } as chrome.bookmarks.BookmarkTreeNode
+          ],
+          createBookmark: async (details) => {
+            if (!details.url && details.title === '标签页快照') {
+              const node = { id: 'ws-root', title: details.title, children: [] }
+              otherChildren.push(node)
+              return node
+            }
+            if (!details.url) {
+              const node = { id: 'ws-sess', title: details.title }
+              otherChildren[0].children!.push(node)
+              return node
+            }
+            throw new Error('workspace write failed')
+          },
+          removeBookmark: async (id) => {
+            removedIds.push(id)
+            if (id === 'ws-sess') otherChildren[0].children = []
+            else if (id === 'ws-root') otherChildren.length = 0
+          },
+          removeTabs: async () => {
+            throw new Error('should not close tabs when save failed')
+          }
+        }
+      ),
+    { message: 'workspace write failed' }
+  )
+  assert.deepEqual(removedIds, ['ws-sess', 'ws-root'])
+  assert.equal(otherChildren.length, 0)
+
+  // Rollback failure exposes residual folder name and logs [Curator] warning
+  const warnings: unknown[][] = []
+  const originalWarn = console.warn
+  console.warn = (...args: unknown[]) => warnings.push(args)
+  try {
+    await assert.rejects(
+      () =>
+        archiveSelectedOpenTabs(
+          {
+            tabs: [
+              { tabId: 3, windowId: 1, title: 'Docs', url: 'https://docs.example.test', domain: 'docs.example.test', favIconUrl: '', active: false, pinned: false, bookmarked: false }
+            ],
+            folderTitle: 'Residual Workspace Snapshot',
+            createSubfolder: true,
+            closeArchivedTabs: false
+          },
+          {
+            getBookmarkTree: async () => [
+              { id: '0', title: '', children: [{ id: '1', title: 'Bar', children: [] }, { id: '2', title: 'Other', children: [] }] } as chrome.bookmarks.BookmarkTreeNode
+            ],
+            createBookmark: async (details) => {
+              if (!details.url && details.title === '标签页快照') return { id: 'ws-root-2', title: details.title }
+              if (!details.url) return { id: 'ws-sess-2', title: details.title }
+              throw new Error('workspace quota full')
+            },
+            removeBookmark: async () => {
+              throw new Error('delete blocked')
+            }
+          }
+        ),
+      (err: unknown) => {
+        assert.ok(err instanceof Error)
+        assert.match(err.message, /workspace quota full/)
+        assert.match(err.message, /Residual Workspace Snapshot/)
+        assert.match(err.message, /标签页快照/)
+        return true
+      }
+    )
+    assert.ok(warnings.some((args) => String(args[0]).includes('[Curator]') && String(args[0]).includes('Residual Workspace Snapshot')))
+  } finally {
+    console.warn = originalWarn
+  }
+})

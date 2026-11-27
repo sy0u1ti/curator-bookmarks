@@ -3,6 +3,7 @@ import {
   createBookmark,
   getBookmarkById,
   getBookmarkTree,
+  getFreshBookmarkTree,
   removeBookmark,
   removeBookmarkTree
 } from './bookmarks-api.js'
@@ -22,6 +23,12 @@ import {
   withLocalStorageTransaction,
   type LocalStorageTransaction
 } from './storage.js'
+import {
+  appendCleanupFailureToError,
+  cleanupEmptyBookmarkFolder,
+  type CleanupFailureDetail,
+  type EmptyFolderCleanupStatus
+} from './tab-session-root-coordinator.js'
 
 export interface RecycleEntry {
   recycleId: string
@@ -492,62 +499,316 @@ export async function deleteFolderTreeToRecycle(
   }
 }
 
-export async function restoreFolderTreeFromUndo(
-  blueprint: DeletedFolderBlueprint
-): Promise<chrome.bookmarks.BookmarkTreeNode> {
-  const [root] = await getBookmarkTree()
-  const originalParent = findNodeById(root, String(blueprint.parentId || ''))
-  const parent = originalParent && !originalParent.url && originalParent.parentId
-    ? originalParent
-    : findBookmarksBar(root)
-  if (!parent) {
-    throw new Error('找不到可恢复的书签目录，请稍后重试。')
+export interface RestoreFolderTreeUndoFailureSummary {
+  restoredBookmarkCount: number
+  rootSessionStatus: EmptyFolderCleanupStatus | 'not-created'
+  cleanedRestoredRootId?: string
+  failedCleanups: CleanupFailureDetail[]
+}
+
+export interface RestoreFolderTreeUndoPreparedRoot {
+  tree: chrome.bookmarks.BookmarkTreeNode[]
+  parent: chrome.bookmarks.BookmarkTreeNode
+  restoredRoot: chrome.bookmarks.BookmarkTreeNode
+  reusedRoot: boolean
+}
+
+export interface RestoreFolderTreeUndoOptions {
+  progressKey?: object
+  deferCleanupErrorFormatting?: boolean
+  requireExactParent?: boolean
+  prepareRootSessionFolder?: (context: {
+    blueprint: DeletedFolderBlueprint
+    reusableProgress: { parentId: string; rootFolderId: string } | null
+  }) => Promise<RestoreFolderTreeUndoPreparedRoot>
+  onFailureSummary?: (summary: RestoreFolderTreeUndoFailureSummary) => void
+}
+
+interface RestoreUndoProgressState {
+  parentId: string
+  rootFolderId: string
+  folderIdByPath: Map<string, string>
+  restoredLeafIds: Map<string, string>
+}
+
+interface CreatedEmptyFolderRecord {
+  id: string
+  title: string
+  path: string
+  parentId: string
+}
+
+interface LevelRestoreState {
+  restoredBookmarks: number
+  cleanedFolderIds: string[]
+  hasConcurrentNonEmpty: boolean
+  failedCleanups: CleanupFailureDetail[]
+  createdEmptyFolders: CreatedEmptyFolderRecord[]
+}
+
+const restoreUndoProgressMap = new WeakMap<object, RestoreUndoProgressState>()
+
+function createLevelRestoreState(): LevelRestoreState {
+  return { restoredBookmarks: 0, cleanedFolderIds: [], hasConcurrentNonEmpty: false, failedCleanups: [], createdEmptyFolders: [] }
+}
+
+function mergeLevelRestoreState(target: LevelRestoreState, source: LevelRestoreState): void {
+  target.restoredBookmarks += source.restoredBookmarks
+  target.cleanedFolderIds.push(...source.cleanedFolderIds)
+  if (source.hasConcurrentNonEmpty) target.hasConcurrentNonEmpty = true
+  if (source.failedCleanups.length > 0) target.failedCleanups.push(...source.failedCleanups)
+}
+
+function hasSurvivingLeafUnderPath(restoredLeafIds: Map<string, string>, folderPath: string): boolean {
+  const prefix = `${folderPath}/`
+  for (const path of restoredLeafIds.keys()) {
+    if (path.startsWith(prefix)) return true
   }
+  return false
+}
 
-  const destinationIndex = parent === originalParent && Number.isFinite(blueprint.index)
-    ? Math.max(0, Math.min(Math.trunc(blueprint.index), parent.children?.length || 0))
-    : undefined
-  const restoredRoot = await createBookmark({
-    parentId: parent.id,
-    title: blueprint.title || '未命名文件夹',
-    index: destinationIndex
-  })
+function validateReusableUndoProgress(
+  rootTreeNode: chrome.bookmarks.BookmarkTreeNode | undefined,
+  parentId: string,
+  rootFolderId: string,
+  existing: RestoreUndoProgressState
+): RestoreUndoProgressState {
+  const validFolders = new Map<string, string>()
+  const validLeaves = new Map<string, string>()
+  if (rootTreeNode) {
+    const sortedFolders = [...existing.folderIdByPath.entries()].sort(
+      (a, b) => a[0].split('/').length - b[0].split('/').length
+    )
+    for (const [folderPath, folderId] of sortedFolders) {
+      const sep = folderPath.lastIndexOf('/')
+      const expectedParentId = sep < 0 ? rootFolderId : validFolders.get(folderPath.slice(0, sep))
+      if (!expectedParentId) continue
+      const node = findNodeById(rootTreeNode, folderId)
+      if (node && !node.url && String(node.parentId ?? '') === expectedParentId) {
+        validFolders.set(folderPath, folderId)
+      }
+    }
+    for (const [leafPath, leafId] of existing.restoredLeafIds.entries()) {
+      const sep = leafPath.lastIndexOf('/')
+      const expectedParentId = sep < 0 ? rootFolderId : validFolders.get(leafPath.slice(0, sep))
+      if (!expectedParentId) continue
+      const node = findNodeById(rootTreeNode, leafId)
+      if (node && Boolean(node.url) && String(node.parentId ?? '') === expectedParentId) {
+        validLeaves.set(leafPath, leafId)
+      }
+    }
+  }
+  return { parentId, rootFolderId, folderIdByPath: validFolders, restoredLeafIds: validLeaves }
+}
 
-  const existingRecycleIds = new Set(
-    (await loadRecycleBinEntries()).map((entry) => String(entry.recycleId))
-  )
+export async function restoreFolderTreeFromUndo(
+  blueprint: DeletedFolderBlueprint,
+  options: RestoreFolderTreeUndoOptions = {}
+): Promise<chrome.bookmarks.BookmarkTreeNode> {
+  const progressKey = options.progressKey ?? blueprint
+  const existingProgress = restoreUndoProgressMap.get(progressKey)
+  let root: chrome.bookmarks.BookmarkTreeNode | undefined
+  let parent: chrome.bookmarks.BookmarkTreeNode | null = null
+  let restoredRoot: chrome.bookmarks.BookmarkTreeNode
+  let canReuseRoot = false
 
-  async function restoreChildren(
-    parentId: string,
-    children: readonly DeletedFolderBlueprintChild[]
-  ): Promise<void> {
-    for (const child of children) {
-      if (child.kind === 'folder') {
-        const createdFolder = await createBookmark({
-          parentId,
-          title: child.title || '未命名文件夹'
-        })
-        await restoreChildren(createdFolder.id, child.children)
-      } else if (existingRecycleIds.has(child.recycleId)) {
-        await restoreBookmarkFromRecycleEntry(child.recycleId, () =>
-          createBookmark({
-            parentId,
-            title: child.title || '未命名书签',
-            url: child.url
-          })
-        )
-      } else {
-        await createBookmark({
-          parentId,
-          title: child.title || '未命名书签',
-          url: child.url
-        })
+  if (options.prepareRootSessionFolder) {
+    try {
+      const prepared = await options.prepareRootSessionFolder({
+        blueprint,
+        reusableProgress: existingProgress
+          ? { parentId: existingProgress.parentId, rootFolderId: existingProgress.rootFolderId }
+          : null
+      })
+      root = prepared.tree[0]
+      parent = prepared.parent
+      restoredRoot = prepared.restoredRoot
+      canReuseRoot = prepared.reusedRoot
+    } catch (prepareError) {
+      options.onFailureSummary?.({ restoredBookmarkCount: 0, rootSessionStatus: 'not-created', failedCleanups: [] })
+      throw prepareError
+    }
+  } else {
+    ;[root] = await getFreshBookmarkTree()
+    const originalParent = findNodeById(root, String(blueprint.parentId || ''))
+    parent = originalParent && !originalParent.url && originalParent.parentId
+      ? originalParent
+      : (options.requireExactParent ? null : findBookmarksBar(root))
+    if (!parent) {
+      options.onFailureSummary?.({ restoredBookmarkCount: 0, rootSessionStatus: 'not-created', failedCleanups: [] })
+      throw new Error(options.requireExactParent ? '目标书签目录已不存在，无法恢复快照。' : '找不到可恢复的书签目录，请稍后重试。')
+    }
+    const reusableRoot = existingProgress?.parentId === parent.id ? findNodeById(root, existingProgress.rootFolderId) : null
+    canReuseRoot = Boolean(reusableRoot && !reusableRoot.url && reusableRoot.parentId === parent.id)
+    if (canReuseRoot && reusableRoot) {
+      restoredRoot = reusableRoot
+    } else {
+      const destinationIndex = parent === originalParent && Number.isFinite(blueprint.index)
+        ? Math.max(0, Math.min(Math.trunc(blueprint.index), parent.children?.length || 0))
+        : undefined
+      try {
+        restoredRoot = await createBookmark({ parentId: parent.id, title: blueprint.title || '未命名文件夹', index: destinationIndex })
+      } catch (createRootError) {
+        options.onFailureSummary?.({ restoredBookmarkCount: 0, rootSessionStatus: 'not-created', failedCleanups: [] })
+        throw createRootError
       }
     }
   }
 
-  await restoreChildren(restoredRoot.id, blueprint.children)
-  return restoredRoot
+  const progress = canReuseRoot && existingProgress
+    ? validateReusableUndoProgress(root, parent.id, restoredRoot.id, existingProgress)
+    : { parentId: parent.id, rootFolderId: restoredRoot.id, folderIdByPath: new Map<string, string>(), restoredLeafIds: new Map<string, string>() }
+
+  const restoredRootTitle = restoredRoot.title?.trim() || blueprint.title || '未命名文件夹'
+  const cleanupDeps = {
+    removeBookmark: typeof chrome !== 'undefined' && typeof chrome.bookmarks?.remove === 'function' ? removeBookmark : undefined,
+    getBookmarkTree: getFreshBookmarkTree
+  }
+  const rootState = createLevelRestoreState()
+
+  try {
+    const existingRecycleIds = new Set((await loadRecycleBinEntries()).map((entry) => String(entry.recycleId)))
+
+    const cleanupSubfolder = async (
+      folderId: string,
+      folderTitle: string,
+      folderPath: string,
+      anchorIds: readonly (string | undefined)[],
+      levelState: LevelRestoreState,
+      ignoreRemovedChildIds?: readonly string[]
+    ): Promise<EmptyFolderCleanupStatus> => {
+      const res = await cleanupEmptyBookmarkFolder(folderId, folderTitle, cleanupDeps, { liveTreeAnchorIds: anchorIds, ignoreRemovedChildIds })
+      if (res.status === 'cleaned') {
+        progress.folderIdByPath.delete(folderPath)
+        levelState.cleanedFolderIds.push(folderId)
+      } else if (res.status === 'non-empty') levelState.hasConcurrentNonEmpty = true
+      else levelState.failedCleanups.push({ title: res.folderTitle, error: res.error })
+      return res.status
+    }
+
+    const restoreChildren = async (
+      parentId: string,
+      children: readonly DeletedFolderBlueprintChild[],
+      pathPrefix: string,
+      anchorIds: readonly (string | undefined)[],
+      levelState: LevelRestoreState
+    ): Promise<void> => {
+      try {
+        for (let idx = 0; idx < children.length; idx += 1) {
+          const child = children[idx]
+          const childPath = pathPrefix ? `${pathPrefix}/${idx}` : String(idx)
+          if (child.kind === 'folder') {
+            const childTitle = child.title || '未命名文件夹'
+            const cachedFolderId = progress.folderIdByPath.get(childPath)
+            const targetFolderId = cachedFolderId ?? (await createBookmark({ parentId, title: childTitle })).id
+            progress.folderIdByPath.set(childPath, targetFolderId)
+            const subState = createLevelRestoreState()
+            try {
+              await restoreChildren(targetFolderId, child.children, childPath, [...anchorIds, targetFolderId], subState)
+              mergeLevelRestoreState(levelState, subState)
+              if (subState.restoredBookmarks === 0 && !subState.hasConcurrentNonEmpty && !hasSurvivingLeafUnderPath(progress.restoredLeafIds, childPath)) {
+                levelState.createdEmptyFolders.push(...subState.createdEmptyFolders, {
+                  id: targetFolderId,
+                  title: childTitle,
+                  path: childPath,
+                  parentId
+                })
+              }
+            } catch (subError) {
+              if (subState.restoredBookmarks === 0 && !hasSurvivingLeafUnderPath(progress.restoredLeafIds, childPath)) {
+                if (subState.hasConcurrentNonEmpty) {
+                  levelState.hasConcurrentNonEmpty = true
+                } else if (subState.failedCleanups.length > 0) {
+                  levelState.failedCleanups.push(...subState.failedCleanups, { title: childTitle })
+                  console.warn(`[Curator] 因下级空目录未能清理，保留残留空目录「${childTitle}」`)
+                } else {
+                  await cleanupSubfolder(targetFolderId, childTitle, childPath, anchorIds, levelState, subState.cleanedFolderIds)
+                }
+              } else {
+                mergeLevelRestoreState(levelState, subState)
+              }
+              throw subError
+            }
+          } else {
+            if (progress.restoredLeafIds.has(childPath)) {
+              levelState.restoredBookmarks += 1
+              continue
+            }
+            const createLeaf = () => createBookmark({ parentId, title: child.title || '未命名书签', url: child.url })
+            const createdLeaf = existingRecycleIds.has(child.recycleId)
+              ? await restoreBookmarkFromRecycleEntry(child.recycleId, createLeaf)
+              : await createLeaf()
+            progress.restoredLeafIds.set(childPath, createdLeaf.id)
+            levelState.restoredBookmarks += 1
+          }
+        }
+      } catch (levelError) {
+        if (levelState.restoredBookmarks === 0 && levelState.createdEmptyFolders.length > 0) {
+          const failedBlockedParents = new Set<string>()
+          const nonEmptyBlockedParents = new Set<string>()
+          for (const rec of levelState.createdEmptyFolders) {
+            if (failedBlockedParents.has(rec.id)) {
+              failedBlockedParents.add(rec.parentId)
+              console.warn(`[Curator] 因下级空目录未能清理，保留残留空目录「${rec.title}」`)
+              levelState.failedCleanups.push({ title: rec.title })
+            } else if (nonEmptyBlockedParents.has(rec.id)) {
+              nonEmptyBlockedParents.add(rec.parentId)
+              levelState.hasConcurrentNonEmpty = true
+            } else {
+              const status = await cleanupSubfolder(rec.id, rec.title, rec.path, [...anchorIds, rec.parentId], levelState, levelState.cleanedFolderIds)
+              if (status === 'failed') failedBlockedParents.add(rec.parentId)
+              else if (status === 'non-empty') nonEmptyBlockedParents.add(rec.parentId)
+            }
+          }
+          levelState.createdEmptyFolders.length = 0
+        }
+        throw levelError
+      }
+    }
+
+    await restoreChildren(restoredRoot.id, blueprint.children, '', [parent.id, restoredRoot.id], rootState)
+    restoreUndoProgressMap.delete(progressKey)
+    return restoredRoot
+  } catch (restoreError) {
+    const totalRestored = progress.restoredLeafIds.size
+    const allFailedCleanups: CleanupFailureDetail[] = [...rootState.failedCleanups]
+    let rootSessionStatus: EmptyFolderCleanupStatus = 'non-empty'
+    let cleanedRestoredRootId: string | undefined
+
+    if (totalRestored > 0) {
+      restoreUndoProgressMap.set(progressKey, progress)
+      rootSessionStatus = 'non-empty'
+    } else if (rootState.hasConcurrentNonEmpty) {
+      restoreUndoProgressMap.set(progressKey, progress)
+      rootSessionStatus = 'non-empty'
+    } else if (allFailedCleanups.length > 0) {
+      restoreUndoProgressMap.set(progressKey, progress)
+      rootSessionStatus = 'failed'
+      console.warn(`[Curator] 因分组空目录未能清理，保留残留快照空目录「${restoredRootTitle}」`)
+      allFailedCleanups.push({ title: restoredRootTitle })
+    } else {
+      const rootCleanup = await cleanupEmptyBookmarkFolder(restoredRoot.id, restoredRootTitle, cleanupDeps, {
+        liveTreeAnchorIds: [parent.id],
+        ignoreRemovedChildIds: rootState.cleanedFolderIds
+      })
+      rootSessionStatus = rootCleanup.status
+      if (rootCleanup.status === 'cleaned') {
+        cleanedRestoredRootId = restoredRoot.id
+        restoreUndoProgressMap.delete(progressKey)
+      } else {
+        restoreUndoProgressMap.set(progressKey, progress)
+        if (rootCleanup.status === 'failed') {
+          allFailedCleanups.push({ title: rootCleanup.folderTitle, error: rootCleanup.error })
+        }
+      }
+    }
+
+    options.onFailureSummary?.({ restoredBookmarkCount: totalRestored, rootSessionStatus, cleanedRestoredRootId, failedCleanups: allFailedCleanups })
+    if (!options.deferCleanupErrorFormatting && allFailedCleanups.length > 0) {
+      throw appendCleanupFailureToError(restoreError, allFailedCleanups)
+    }
+    throw restoreError
+  }
 }
 
 export async function restoreBookmarkFromRecycleEntry(

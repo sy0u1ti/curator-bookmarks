@@ -1,4 +1,29 @@
 import { withSuppressedAutoBookmarkMutations } from './auto-mutation-suppression.js'
+import {
+  appendCleanupFailureToError,
+  cleanupEmptyBookmarkFolder,
+  confirmProvisionalRootInLock,
+  confirmTabSessionsRootClaim,
+  findBookmarkNodeInTreeById,
+  readBookmarkTreeForSessions,
+  registerOrJoinProvisionalRootInLock,
+  releaseProvisionalClaimWithoutDeleting,
+  rollbackProvisionalRootClaimInLock,
+  rollbackTabSessionsRootClaim,
+  withTabSessionsRootLock,
+  type CleanupFailureDetail,
+  type EmptyFolderCleanupStatus,
+  type ProvisionalRootClaim
+} from './tab-session-root-coordinator.js'
+
+export {
+  appendCleanupFailureToError,
+  confirmTabSessionsRootClaim,
+  releaseProvisionalClaimWithoutDeleting,
+  rollbackTabSessionsRootClaim,
+  type CleanupFailureDetail,
+  type ProvisionalRootClaim
+}
 
 export interface SaveableTabLike {
   id?: number
@@ -108,6 +133,7 @@ export interface RestoreDeletedTabSessionSubtreeDeps {
     url?: string
   }) => Promise<{ id: string; title?: string }>
   getBookmarkTree: () => Promise<readonly TabSessionBookmarkNode[]>
+  removeBookmark?: (folderId: string) => Promise<void>
   removeBookmarkTree?: (folderId: string) => Promise<void>
 }
 
@@ -136,6 +162,13 @@ export interface SaveWindowTabsDeps {
     url?: string
   }) => Promise<{ id: string; title?: string }>
   removeBookmark?: (bookmarkId: string) => Promise<unknown>
+  getBookmarkTree?: () => Promise<readonly TabSessionBookmarkNode[]>
+}
+
+export interface ResolvedTabSessionsRootFolder {
+  folderId: string
+  created: boolean
+  folderTitle: string
 }
 
 export interface OpenFolderTabsDeps {
@@ -430,14 +463,15 @@ export interface FindTabSessionsRootOptions {
   excludeFolderId?: string
 }
 
-export async function findOrCreateTabSessionsRootFolder(
+async function resolveOrCreateTabSessionsRootFolder(
   tree: readonly TabSessionBookmarkNode[],
   createBookmark: SaveWindowTabsDeps['createBookmark'],
-  options: FindTabSessionsRootOptions = {}
-): Promise<string> {
-  let preferredRootId = ''
-  let bookmarksBarRootId = ''
-  let firstMatchingRootId = ''
+  options: FindTabSessionsRootOptions = {},
+  suppressAutoMutations = true
+): Promise<ResolvedTabSessionsRootFolder> {
+  let preferredRoot: { id: string; title: string } | null = null
+  let bookmarksBarRoot: { id: string; title: string } | null = null
+  let firstMatchingRoot: { id: string; title: string } | null = null
   let hasOtherBookmarks = false
   let hasBookmarksBar = false
   const excludedFolderId = String(options.excludeFolderId ?? '').trim()
@@ -487,28 +521,28 @@ export async function findOrCreateTabSessionsRootFolder(
       ) {
         continue
       }
+      const childTitle = String(child.title ?? '').trim() || TAB_SESSIONS_ROOT_FOLDER_TITLE
       if (containerId === OTHER_BOOKMARKS_FOLDER_ID) {
-        if (!preferredRootId) {
-          preferredRootId = childId
+        if (!preferredRoot) {
+          preferredRoot = { id: childId, title: childTitle }
         }
       } else if (containerId === BOOKMARKS_BAR_FOLDER_ID) {
-        if (!bookmarksBarRootId) {
-          bookmarksBarRootId = childId
+        if (!bookmarksBarRoot) {
+          bookmarksBarRoot = { id: childId, title: childTitle }
         }
-      } else if (!firstMatchingRootId) {
-        firstMatchingRootId = childId
+      } else if (!firstMatchingRoot) {
+        firstMatchingRoot = { id: childId, title: childTitle }
       }
     }
   }
 
-  if (preferredRootId) {
-    return preferredRootId
-  }
-  if (bookmarksBarRootId) {
-    return bookmarksBarRootId
-  }
-  if (firstMatchingRootId) {
-    return firstMatchingRootId
+  const existingRoot = preferredRoot || bookmarksBarRoot || firstMatchingRoot
+  if (existingRoot) {
+    return {
+      folderId: existingRoot.id,
+      created: false,
+      folderTitle: existingRoot.title
+    }
   }
 
   const primaryParentId = hasOtherBookmarks
@@ -521,76 +555,316 @@ export async function findOrCreateTabSessionsRootFolder(
       ? BOOKMARKS_BAR_FOLDER_ID
       : undefined
 
-  return withSuppressedAutoBookmarkMutations(
-    async () => {
-      try {
-        const createdFolder = await createBookmark({
-          parentId: primaryParentId,
-          title: TAB_SESSIONS_ROOT_FOLDER_TITLE
-        })
-        return String(createdFolder.id)
-      } catch (primaryError) {
-        if (!fallbackParentId) {
-          throw primaryError
-        }
-        const fallbackFolder = await createBookmark({
-          parentId: fallbackParentId,
-          title: TAB_SESSIONS_ROOT_FOLDER_TITLE
-        })
-        return String(fallbackFolder.id)
+  const createRoot = async (): Promise<ResolvedTabSessionsRootFolder> => {
+    try {
+      const createdFolder = await createBookmark({
+        parentId: primaryParentId,
+        title: TAB_SESSIONS_ROOT_FOLDER_TITLE
+      })
+      return {
+        folderId: String(createdFolder.id),
+        created: true,
+        folderTitle: createdFolder.title?.trim() || TAB_SESSIONS_ROOT_FOLDER_TITLE
       }
-    },
-    { reason: 'tab-session-root-create' }
-  )
+    } catch (primaryError) {
+      if (!fallbackParentId) {
+        throw primaryError
+      }
+      const fallbackFolder = await createBookmark({
+        parentId: fallbackParentId,
+        title: TAB_SESSIONS_ROOT_FOLDER_TITLE
+      })
+      return {
+        folderId: String(fallbackFolder.id),
+        created: true,
+        folderTitle: fallbackFolder.title?.trim() || TAB_SESSIONS_ROOT_FOLDER_TITLE
+      }
+    }
+  }
+
+  if (!suppressAutoMutations) {
+    return createRoot()
+  }
+  return withSuppressedAutoBookmarkMutations(createRoot, { reason: 'tab-session-root-create' })
 }
 
-async function cleanupEmptyBookmarkFolder(
-  folderId: string | undefined,
-  deps: SaveWindowTabsDeps
-): Promise<void> {
-  const normalizedFolderId = String(folderId ?? '').trim()
-  if (!normalizedFolderId) {
-    return
+export async function findOrCreateTabSessionsRootFolder(
+  tree: readonly TabSessionBookmarkNode[],
+  createBookmark: SaveWindowTabsDeps['createBookmark'],
+  options: FindTabSessionsRootOptions = {}
+): Promise<string> {
+  const resolved = await resolveOrCreateTabSessionsRootFolder(tree, createBookmark, options, true)
+  return resolved.folderId
+}
+
+export async function moveSessionFolderIntoSessionsRoot(
+  options: {
+    folderId: string
+    currentParentId?: string
+  },
+  deps: {
+    getBookmarkTree: () => Promise<readonly TabSessionBookmarkNode[]>
+    createBookmark: SaveWindowTabsDeps['createBookmark']
+    moveBookmark: (bookmarkId: string, parentId: string) => Promise<unknown>
+    removeBookmark?: SaveWindowTabsDeps['removeBookmark']
   }
-  try {
-    if (typeof deps.removeBookmark === 'function') {
-      await deps.removeBookmark(normalizedFolderId)
-      return
-    }
-    if (typeof chrome !== 'undefined' && typeof chrome.bookmarks?.removeTree === 'function') {
-      await new Promise<void>((resolve, reject) => {
-        chrome.bookmarks.removeTree(normalizedFolderId, () => {
-          const error = chrome.runtime?.lastError
-          if (error) {
-            reject(new Error(error.message))
-            return
+): Promise<boolean> {
+  const folderId = String(options.folderId ?? '').trim()
+  const currentParentId = String(options.currentParentId ?? '').trim()
+  if (!folderId) return false
+
+  return withTabSessionsRootLock(async () => {
+    const latestTree = await readBookmarkTreeForSessions(deps)
+    const rootResolution = await resolveOrCreateTabSessionsRootFolder(
+      latestTree,
+      deps.createBookmark,
+      { excludeFolderId: folderId },
+      false
+    )
+    const provisionalClaim = await registerOrJoinProvisionalRootInLock(
+      rootResolution.folderId,
+      rootResolution.folderTitle,
+      rootResolution.created,
+      latestTree
+    )
+
+    if (
+      rootResolution.folderId &&
+      rootResolution.folderId !== folderId &&
+      rootResolution.folderId !== currentParentId
+    ) {
+      try {
+        await deps.moveBookmark(folderId, rootResolution.folderId)
+        await confirmProvisionalRootInLock(rootResolution.folderId, provisionalClaim?.claimId)
+        return true
+      } catch (moveError) {
+        if (provisionalClaim) {
+          const cleanup = await rollbackProvisionalRootClaimInLock(provisionalClaim, deps)
+          if (cleanup.status === 'failed') {
+            throw appendCleanupFailureToError(moveError, [
+              { title: cleanup.folderTitle, error: cleanup.error }
+            ])
           }
-          resolve()
-        })
-      })
-      return
+        }
+        throw moveError
+      }
     }
-    if (typeof chrome !== 'undefined' && typeof chrome.bookmarks?.remove === 'function') {
-      await new Promise<void>((resolve, reject) => {
-        chrome.bookmarks.remove(normalizedFolderId, () => {
-          const error = chrome.runtime?.lastError
-          if (error) {
-            reject(new Error(error.message))
-            return
-          }
-          resolve()
-        })
-      })
+
+    if (rootResolution.folderId && rootResolution.folderId !== folderId) {
+      await confirmProvisionalRootInLock(rootResolution.folderId, provisionalClaim?.claimId)
     }
-  } catch {
-    return
+    return false
+  })
+}
+
+export async function acquireTabSessionsRootForRecycleRestore(
+  options: {
+    expectedParentId?: string
+    sessionTitle: string
+    destinationIndex?: number
+    reusableProgress?: { parentId: string; rootFolderId: string } | null
+  },
+  deps: {
+    getBookmarkTree: () => Promise<readonly TabSessionBookmarkNode[]>
+    createBookmark: SaveWindowTabsDeps['createBookmark']
+    removeBookmark?: (bookmarkId: string) => Promise<unknown>
   }
+): Promise<{
+  tree: chrome.bookmarks.BookmarkTreeNode[]
+  parent: chrome.bookmarks.BookmarkTreeNode
+  restoredRoot: chrome.bookmarks.BookmarkTreeNode
+  reusedRoot: boolean
+  provisionalClaim: ProvisionalRootClaim | null
+}> {
+  const normalizedExpected = String(options.expectedParentId ?? '').trim()
+  const sessionTitle = options.sessionTitle.trim() || '未命名文件夹'
+
+  return withTabSessionsRootLock(async () => {
+    let latestTree = await readBookmarkTreeForSessions(deps)
+    let rootId = ''
+    let rootTitle = TAB_SESSIONS_ROOT_FOLDER_TITLE
+    let createdRootNow = false
+    let usedOriginalParent = false
+
+    const existingExpected =
+      normalizedExpected && normalizedExpected !== '0'
+        ? findBookmarkNodeInTreeById(latestTree, normalizedExpected)
+        : null
+    if (existingExpected && !existingExpected.url) {
+      rootId = normalizedExpected
+      rootTitle = existingExpected.title?.trim() || TAB_SESSIONS_ROOT_FOLDER_TITLE
+      createdRootNow = false
+      usedOriginalParent = true
+    } else {
+      const rootRes = await resolveOrCreateTabSessionsRootFolder(
+        latestTree,
+        deps.createBookmark,
+        {},
+        false
+      )
+      rootId = rootRes.folderId
+      rootTitle = rootRes.folderTitle
+      createdRootNow = rootRes.created
+    }
+
+    let activeClaim = await registerOrJoinProvisionalRootInLock(
+      rootId,
+      rootTitle,
+      createdRootNow,
+      latestTree
+    )
+
+    const parentNode = findBookmarkNodeInTreeById(latestTree, rootId)
+    if (options.reusableProgress && options.reusableProgress.parentId === rootId) {
+      const existingSession = findBookmarkNodeInTreeById(
+        latestTree,
+        options.reusableProgress.rootFolderId
+      )
+      if (existingSession && !existingSession.url && String(existingSession.parentId ?? '') === rootId) {
+        return {
+          tree: latestTree as chrome.bookmarks.BookmarkTreeNode[],
+          parent: (parentNode ?? {
+            id: rootId,
+            title: rootTitle,
+            syncing: false
+          }) as chrome.bookmarks.BookmarkTreeNode,
+          restoredRoot: existingSession as chrome.bookmarks.BookmarkTreeNode,
+          reusedRoot: true,
+          provisionalClaim: activeClaim
+        }
+      }
+    }
+
+    const destinationIndex =
+      usedOriginalParent && Number.isFinite(options.destinationIndex)
+        ? Math.max(0, Math.min(Math.trunc(options.destinationIndex!), parentNode?.children?.length || 0))
+        : undefined
+
+    let createdSession: { id: string; title?: string } | undefined
+    try {
+      createdSession = await deps.createBookmark({
+        parentId: rootId,
+        title: sessionTitle,
+        ...(destinationIndex !== undefined ? { index: destinationIndex } : {})
+      })
+    } catch (initialError) {
+      let effectiveError: unknown = initialError
+      let retried = false
+      const retryTree = await readBookmarkTreeForSessions(deps).catch(() => null)
+      if (retryTree && !findBookmarkNodeInTreeById(retryTree, rootId)) {
+        if (activeClaim) {
+          await rollbackProvisionalRootClaimInLock(activeClaim, deps).catch(() => undefined)
+          activeClaim = null
+        }
+        try {
+          const retryRoot = await resolveOrCreateTabSessionsRootFolder(
+            retryTree,
+            deps.createBookmark,
+            {},
+            false
+          )
+          rootId = retryRoot.folderId
+          rootTitle = retryRoot.folderTitle
+          createdRootNow = retryRoot.created
+          latestTree = retryTree
+          activeClaim = await registerOrJoinProvisionalRootInLock(
+            rootId,
+            rootTitle,
+            createdRootNow,
+            retryTree
+          )
+          createdSession = await deps.createBookmark({
+            parentId: rootId,
+            title: sessionTitle
+          })
+          retried = true
+        } catch (retryError) {
+          effectiveError = retryError
+        }
+      }
+      if (!retried) {
+        if (activeClaim) {
+          const rootCleanup = await rollbackProvisionalRootClaimInLock(activeClaim, deps)
+          if (rootCleanup.status === 'failed') {
+            throw appendCleanupFailureToError(effectiveError, [
+              { title: rootCleanup.folderTitle, error: rootCleanup.error }
+            ])
+          }
+        }
+        throw effectiveError
+      }
+    }
+
+    const finalParentNode = findBookmarkNodeInTreeById(latestTree, rootId)
+    return {
+      tree: latestTree as chrome.bookmarks.BookmarkTreeNode[],
+      parent: (finalParentNode ?? {
+        id: rootId,
+        title: rootTitle,
+        syncing: false
+      }) as chrome.bookmarks.BookmarkTreeNode,
+      restoredRoot: createdSession as chrome.bookmarks.BookmarkTreeNode,
+      reusedRoot: false,
+      provisionalClaim: activeClaim
+    }
+  })
+}
+
+export async function ensureTabSessionsRootForRecycleRestore(
+  expectedParentId: string | undefined,
+  deps: {
+    getBookmarkTree: () => Promise<readonly TabSessionBookmarkNode[]>
+    createBookmark: SaveWindowTabsDeps['createBookmark']
+  }
+): Promise<{
+  parentId: string
+  replacedParentId: boolean
+  provisionalClaim: ProvisionalRootClaim | null
+}> {
+  const normalizedExpected = String(expectedParentId ?? '').trim()
+  return withTabSessionsRootLock(async () => {
+    const latestTree = await readBookmarkTreeForSessions(deps)
+    if (normalizedExpected && normalizedExpected !== '0') {
+      const existing = findBookmarkNodeInTreeById(latestTree, normalizedExpected)
+      if (existing && !existing.url) {
+        const provisionalClaim = await registerOrJoinProvisionalRootInLock(
+          normalizedExpected,
+          existing.title?.trim() || TAB_SESSIONS_ROOT_FOLDER_TITLE,
+          false,
+          latestTree
+        )
+        return {
+          parentId: normalizedExpected,
+          replacedParentId: false,
+          provisionalClaim
+        }
+      }
+    }
+    const rootResolution = await resolveOrCreateTabSessionsRootFolder(
+      latestTree,
+      deps.createBookmark,
+      {},
+      false
+    )
+    const provisionalClaim = await registerOrJoinProvisionalRootInLock(
+      rootResolution.folderId,
+      rootResolution.folderTitle,
+      rootResolution.created,
+      latestTree
+    )
+    return {
+      parentId: rootResolution.folderId,
+      replacedParentId: true,
+      provisionalClaim
+    }
+  })
 }
 
 export async function saveWindowTabsToFolder(
   options: {
     tabs: SaveableTabLike[]
     parentId?: string
+    useTabSessionsRoot?: boolean
     folderTitle?: string
     date?: Date
     tabGroups?: readonly TabGroupLike[]
@@ -611,21 +885,110 @@ export async function saveWindowTabsToFolder(
   }
 
   const resolvedFolderTitle = options.folderTitle?.trim() || buildTabSessionFolderTitle(options.date)
-  const folderCreateDetails: { parentId?: string; title: string } = {
-    title: resolvedFolderTitle
-  }
-  if (options.parentId) {
-    folderCreateDetails.parentId = options.parentId
-  }
+  const explicitParentId = String(options.parentId ?? '').trim()
 
   return withSuppressedAutoBookmarkMutations(
     async () => {
-      const createdFolder = await deps.createBookmark(folderCreateDetails)
-      const hasGroupedTabs = saveableTabs.some((tab) => typeof tab.groupId === 'number')
+      let provisionalRootClaim: ProvisionalRootClaim | null = null
+      let resolvedRootFolderId = ''
+      let resolvedRootFolderTitle = TAB_SESSIONS_ROOT_FOLDER_TITLE
+      let createdSessionFolder: { id: string; title: string } | null = null
       let savedBookmarkCount = 0
-      const emptySubfolderIds: string[] = []
+      const emptySubfolders: Array<{ id: string; title: string }> = []
 
       try {
+        let createdFolder: { id: string; title?: string }
+        if (!explicitParentId && options.useTabSessionsRoot) {
+          const acquired = await withTabSessionsRootLock(async () => {
+            const latestTree = await readBookmarkTreeForSessions(deps)
+            let rootResolution = await resolveOrCreateTabSessionsRootFolder(
+              latestTree,
+              deps.createBookmark,
+              {},
+              false
+            )
+            let activeClaim = await registerOrJoinProvisionalRootInLock(
+              rootResolution.folderId,
+              rootResolution.folderTitle,
+              rootResolution.created,
+              latestTree
+            )
+            let sessionFolder: { id: string; title?: string }
+            try {
+              sessionFolder = await deps.createBookmark({
+                parentId: rootResolution.folderId,
+                title: resolvedFolderTitle
+              })
+            } catch (initialError) {
+              let effectiveError: unknown = initialError
+              let retried = false
+              if (!rootResolution.created) {
+                const retryTree = await readBookmarkTreeForSessions(deps).catch(() => null)
+                if (retryTree && !findBookmarkNodeInTreeById(retryTree, rootResolution.folderId)) {
+                  if (activeClaim) {
+                    await rollbackProvisionalRootClaimInLock(activeClaim, deps).catch(() => undefined)
+                    activeClaim = null
+                  }
+                  try {
+                    rootResolution = await resolveOrCreateTabSessionsRootFolder(
+                      retryTree,
+                      deps.createBookmark,
+                      {},
+                      false
+                    )
+                    activeClaim = await registerOrJoinProvisionalRootInLock(
+                      rootResolution.folderId,
+                      rootResolution.folderTitle,
+                      rootResolution.created,
+                      retryTree
+                    )
+                    sessionFolder = await deps.createBookmark({
+                      parentId: rootResolution.folderId,
+                      title: resolvedFolderTitle
+                    })
+                    retried = true
+                  } catch (retryError) {
+                    effectiveError = retryError
+                  }
+                }
+              }
+              if (!retried) {
+                if (activeClaim) {
+                  const rootCleanup = await rollbackProvisionalRootClaimInLock(activeClaim, deps)
+                  if (rootCleanup.status === 'failed') {
+                    throw appendCleanupFailureToError(effectiveError, [
+                      { title: rootCleanup.folderTitle, error: rootCleanup.error }
+                    ])
+                  }
+                }
+                throw effectiveError
+              }
+            }
+            return {
+              rootFolderId: rootResolution.folderId,
+              rootFolderTitle: rootResolution.folderTitle,
+              provisionalClaim: activeClaim,
+              sessionFolder: sessionFolder!
+            }
+          })
+          resolvedRootFolderId = acquired.rootFolderId
+          resolvedRootFolderTitle = acquired.rootFolderTitle
+          provisionalRootClaim = acquired.provisionalClaim
+          createdFolder = acquired.sessionFolder
+        } else {
+          const folderCreateDetails: { parentId?: string; title: string } = {
+            title: resolvedFolderTitle
+          }
+          if (explicitParentId) {
+            folderCreateDetails.parentId = explicitParentId
+          }
+          createdFolder = await deps.createBookmark(folderCreateDetails)
+        }
+
+        const sessionFolderTitle = createdFolder.title?.trim() || resolvedFolderTitle
+        createdSessionFolder = { id: createdFolder.id, title: sessionFolderTitle }
+        const hasGroupedTabs = saveableTabs.some((tab) => typeof tab.groupId === 'number')
+
         if (!hasGroupedTabs) {
           for (const tab of saveableTabs) {
             await deps.createBookmark({
@@ -636,9 +999,14 @@ export async function saveWindowTabsToFolder(
             savedBookmarkCount += 1
           }
 
+          await confirmTabSessionsRootClaim(
+            provisionalRootClaim,
+            resolvedRootFolderId,
+            resolvedRootFolderTitle
+          )
           return {
             folderId: createdFolder.id,
-            folderTitle: createdFolder.title?.trim() || resolvedFolderTitle,
+            folderTitle: sessionFolderTitle,
             savedCount: saveableTabs.length,
             skippedCount: inputTabs.length - saveableTabs.length
           }
@@ -711,6 +1079,7 @@ export async function saveWindowTabsToFolder(
             parentId: createdFolder.id,
             title: groupTitle
           })
+          const resolvedGroupTitle = createdGroupFolder.title?.trim() || groupTitle
           let groupSavedCount = 0
           try {
             for (const tab of bucketTabs) {
@@ -724,25 +1093,111 @@ export async function saveWindowTabsToFolder(
             }
           } catch (error) {
             if (groupSavedCount === 0) {
-              emptySubfolderIds.push(createdGroupFolder.id)
+              emptySubfolders.push({ id: createdGroupFolder.id, title: resolvedGroupTitle })
             }
             throw error
           }
         }
 
+        await confirmTabSessionsRootClaim(
+          provisionalRootClaim,
+          resolvedRootFolderId,
+          resolvedRootFolderTitle
+        )
         return {
           folderId: createdFolder.id,
-          folderTitle: createdFolder.title?.trim() || resolvedFolderTitle,
+          folderTitle: sessionFolderTitle,
           savedCount: saveableTabs.length,
           skippedCount: inputTabs.length - saveableTabs.length,
           groupCount: orderedGroupIds.length
         }
       } catch (error) {
-        for (const emptySubfolderId of emptySubfolderIds) {
-          await cleanupEmptyBookmarkFolder(emptySubfolderId, deps)
+        const failedCleanups: CleanupFailureDetail[] = []
+        const cleanedSubfolderIds: string[] = []
+        let failedSubfolderCount = 0
+        let nonEmptySubfolderCount = 0
+
+        for (const emptySubfolder of emptySubfolders) {
+          const cleanup = await cleanupEmptyBookmarkFolder(
+            emptySubfolder.id,
+            emptySubfolder.title,
+            deps,
+            { liveTreeAnchorIds: [createdSessionFolder?.id, provisionalRootClaim?.folderId] }
+          )
+          if (cleanup.status === 'cleaned') {
+            cleanedSubfolderIds.push(emptySubfolder.id)
+          } else if (cleanup.status === 'non-empty') {
+            nonEmptySubfolderCount += 1
+          } else {
+            failedSubfolderCount += 1
+            failedCleanups.push({ title: cleanup.folderTitle, error: cleanup.error })
+          }
         }
-        if (savedBookmarkCount === 0) {
-          await cleanupEmptyBookmarkFolder(createdFolder.id, deps)
+
+        if (savedBookmarkCount > 0) {
+          await confirmTabSessionsRootClaim(
+            provisionalRootClaim,
+            resolvedRootFolderId,
+            resolvedRootFolderTitle
+          )
+        } else {
+          let sessionStatus: EmptyFolderCleanupStatus = 'cleaned'
+          if (createdSessionFolder) {
+            if (nonEmptySubfolderCount > 0) {
+              sessionStatus = 'non-empty'
+            } else if (failedSubfolderCount > 0) {
+              sessionStatus = 'failed'
+              console.warn(
+                `[Curator] 因分组空目录未能清理，保留残留会话空目录「${createdSessionFolder.title}」`
+              )
+              failedCleanups.push({ title: createdSessionFolder.title })
+            } else {
+              const cleanup = await cleanupEmptyBookmarkFolder(
+                createdSessionFolder.id,
+                createdSessionFolder.title,
+                deps,
+                {
+                  liveTreeAnchorIds: [provisionalRootClaim?.folderId],
+                  ignoreRemovedChildIds: cleanedSubfolderIds
+                }
+              )
+              sessionStatus = cleanup.status
+              if (cleanup.status === 'failed') {
+                failedCleanups.push({ title: cleanup.folderTitle, error: cleanup.error })
+              }
+            }
+          }
+
+          if (sessionStatus === 'non-empty') {
+            await confirmTabSessionsRootClaim(
+              provisionalRootClaim,
+              resolvedRootFolderId,
+              resolvedRootFolderTitle
+            )
+          } else if (provisionalRootClaim) {
+            if (sessionStatus === 'failed') {
+              await releaseProvisionalClaimWithoutDeleting(provisionalRootClaim)
+              console.warn(
+                `[Curator] 因会话空目录未能清理，保留新建空根目录「${provisionalRootClaim.folderTitle}」`
+              )
+              failedCleanups.push({ title: provisionalRootClaim.folderTitle })
+            } else {
+              const rootCleanup = await rollbackTabSessionsRootClaim(
+                provisionalRootClaim,
+                deps,
+                {
+                  ignoreRemovedChildIds: createdSessionFolder ? [createdSessionFolder.id] : []
+                }
+              )
+              if (rootCleanup.status === 'failed') {
+                failedCleanups.push({ title: rootCleanup.folderTitle, error: rootCleanup.error })
+              }
+            }
+          }
+        }
+
+        if (failedCleanups.length > 0) {
+          throw appendCleanupFailureToError(error, failedCleanups)
         }
         throw error
       }
@@ -1071,11 +1526,13 @@ async function queryCurrentWindowTabGroups(): Promise<TabGroupLike[] | undefined
 export async function saveCurrentWindowTabsToChromeFolder(
   options: {
     parentId?: string
+    useTabSessionsRoot?: boolean
     folderTitle?: string
     date?: Date
   },
   createBookmarkFn: SaveWindowTabsDeps['createBookmark'],
-  removeBookmarkFn?: SaveWindowTabsDeps['removeBookmark']
+  removeBookmarkFn?: SaveWindowTabsDeps['removeBookmark'],
+  getBookmarkTreeFn?: SaveWindowTabsDeps['getBookmarkTree']
 ): Promise<{
   folderId: string
   folderTitle: string
@@ -1103,10 +1560,40 @@ export async function saveCurrentWindowTabsToChromeFolder(
       tabs,
       tabGroups,
       parentId: options.parentId,
+      useTabSessionsRoot: options.useTabSessionsRoot,
       folderTitle: options.folderTitle,
       date: options.date
     },
-    { createBookmark: createBookmarkFn, removeBookmark: removeBookmarkFn }
+    {
+      createBookmark: createBookmarkFn,
+      removeBookmark: removeBookmarkFn,
+      getBookmarkTree: getBookmarkTreeFn
+    }
+  )
+}
+
+export function saveCurrentWindowTabsToSessionsRoot(
+  options: {
+    folderTitle?: string
+    date?: Date
+  },
+  deps: SaveWindowTabsDeps
+): Promise<{
+  folderId: string
+  folderTitle: string
+  savedCount: number
+  skippedCount: number
+  groupCount?: number
+}> {
+  return saveCurrentWindowTabsToChromeFolder(
+    {
+      folderTitle: options.folderTitle,
+      date: options.date,
+      useTabSessionsRoot: true
+    },
+    deps.createBookmark,
+    deps.removeBookmark,
+    deps.getBookmarkTree
   )
 }
 
@@ -1348,71 +1835,139 @@ export async function restoreDeletedTabSessionSubtree(
 
   return withSuppressedAutoBookmarkMutations(
     async () => {
-      const latestTree = await deps.getBookmarkTree()
-      const folderMap = indexRestorableFolders(latestTree)
       const normalizedParentId = String(snapshot.parentId ?? '').trim()
-      const existingParent =
-        normalizedParentId && normalizedParentId !== '0'
-          ? folderMap.get(normalizedParentId)
-          : undefined
-
       let targetParentId = ''
       let usedFallbackParent = false
-      let targetIndex: number | undefined
+      let provisionalRootClaim: ProvisionalRootClaim | null = null
+      let resolvedSessionsRootId = ''
+      let createdRootFolder: { id: string; title?: string }
+
+      const initialTree = await deps.getBookmarkTree()
+      const initialFolderMap = indexRestorableFolders(initialTree)
+      const existingParent =
+        normalizedParentId && normalizedParentId !== '0'
+          ? initialFolderMap.get(normalizedParentId)
+          : undefined
 
       if (existingParent) {
         targetParentId = normalizedParentId
+        if (snapshot.inSnapshotRoot) {
+          resolvedSessionsRootId = targetParentId
+        }
         const desiredIndex = resolveNonNegativeIndex(snapshot.index)
+        let targetIndex: number | undefined
         if (desiredIndex !== undefined) {
           const siblingCount = Array.isArray(existingParent.children)
             ? existingParent.children.length
             : 0
           targetIndex = Math.min(desiredIndex, siblingCount)
         }
+        if (targetIndex !== undefined) {
+          try {
+            createdRootFolder = await deps.createBookmark({
+              parentId: targetParentId,
+              index: targetIndex,
+              title: snapshot.title
+            })
+          } catch {
+            createdRootFolder = await deps.createBookmark({
+              parentId: targetParentId,
+              title: snapshot.title
+            })
+          }
+        } else {
+          createdRootFolder = await deps.createBookmark({
+            parentId: targetParentId,
+            title: snapshot.title
+          })
+        }
       } else {
         usedFallbackParent = true
-        if (snapshot.inSnapshotRoot) {
-          targetParentId = await findOrCreateTabSessionsRootFolder(latestTree, deps.createBookmark)
-        } else if (folderMap.has(OTHER_BOOKMARKS_FOLDER_ID)) {
-          targetParentId = OTHER_BOOKMARKS_FOLDER_ID
-        } else if (folderMap.has(BOOKMARKS_BAR_FOLDER_ID)) {
-          targetParentId = BOOKMARKS_BAR_FOLDER_ID
-        } else {
-          targetParentId = await findOrCreateTabSessionsRootFolder(latestTree, deps.createBookmark)
-        }
-      }
+        const needsSessionsRoot =
+          snapshot.inSnapshotRoot ||
+          (!initialFolderMap.has(OTHER_BOOKMARKS_FOLDER_ID) &&
+            !initialFolderMap.has(BOOKMARKS_BAR_FOLDER_ID))
 
-      let createdRootFolder: { id: string; title?: string }
-      if (targetIndex !== undefined) {
-        try {
-          createdRootFolder = await deps.createBookmark({
-            parentId: targetParentId,
-            index: targetIndex,
-            title: snapshot.title
+        if (needsSessionsRoot) {
+          const acquired = await withTabSessionsRootLock(async () => {
+            const latestTree = await deps.getBookmarkTree()
+            const rootResolution = await resolveOrCreateTabSessionsRootFolder(
+              latestTree,
+              deps.createBookmark,
+              {},
+              false
+            )
+            const activeClaim = await registerOrJoinProvisionalRootInLock(
+              rootResolution.folderId,
+              rootResolution.folderTitle,
+              rootResolution.created,
+              latestTree
+            )
+            try {
+              const folder = await deps.createBookmark({
+                parentId: rootResolution.folderId,
+                title: snapshot.title
+              })
+              return { rootId: rootResolution.folderId, provisionalClaim: activeClaim, folder }
+            } catch (createError) {
+              if (activeClaim) {
+                const rootCleanup = await rollbackProvisionalRootClaimInLock(activeClaim, {
+                  removeBookmark: deps.removeBookmark,
+                  getBookmarkTree: deps.getBookmarkTree
+                })
+                if (rootCleanup.status === 'failed') {
+                  throw appendCleanupFailureToError(createError, [
+                    { title: rootCleanup.folderTitle, error: rootCleanup.error }
+                  ])
+                }
+              }
+              throw createError
+            }
           })
-        } catch {
+          targetParentId = acquired.rootId
+          resolvedSessionsRootId = acquired.rootId
+          provisionalRootClaim = acquired.provisionalClaim
+          createdRootFolder = acquired.folder
+        } else {
+          targetParentId = initialFolderMap.has(OTHER_BOOKMARKS_FOLDER_ID)
+            ? OTHER_BOOKMARKS_FOLDER_ID
+            : BOOKMARKS_BAR_FOLDER_ID
           createdRootFolder = await deps.createBookmark({
             parentId: targetParentId,
             title: snapshot.title
           })
         }
-      } else {
-        createdRootFolder = await deps.createBookmark({
-          parentId: targetParentId,
-          title: snapshot.title
-        })
       }
 
       const createdRootId = String(createdRootFolder.id)
-      let restoredBookmarkCount = 0
-      let restoredSubfolderCount = 0
+      const createdRootTitle = createdRootFolder.title?.trim() || snapshot.title || '未命名文件夹'
+      const cleanupDeps = {
+        removeBookmark: deps.removeBookmark,
+        getBookmarkTree: deps.getBookmarkTree
+      }
       let failedBookmarkCount = 0
       let failedSubfolderCount = 0
 
+      interface RecreateSubtreeStats {
+        restoredBookmarks: number
+        restoredSubfolders: number
+        cleanedFolderIds: string[]
+        failedCleanups: CleanupFailureDetail[]
+        hasConcurrentNonEmptyChild: boolean
+      }
+
       async function recreateChildren(
         parentId: string,
-        nodes: readonly DeletedTabSessionChildNode[]
-      ): Promise<void> {
+        nodes: readonly DeletedTabSessionChildNode[],
+        anchorIds: readonly (string | undefined)[]
+      ): Promise<RecreateSubtreeStats> {
+        const stats: RecreateSubtreeStats = {
+          restoredBookmarks: 0,
+          restoredSubfolders: 0,
+          cleanedFolderIds: [],
+          failedCleanups: [],
+          hasConcurrentNonEmptyChild: false
+        }
         for (const node of nodes) {
           if (node.kind === 'bookmark') {
             try {
@@ -1421,53 +1976,137 @@ export async function restoreDeletedTabSessionSubtree(
                 title: node.title,
                 url: node.url
               })
-              restoredBookmarkCount += 1
+              stats.restoredBookmarks += 1
             } catch {
               failedBookmarkCount += 1
             }
             continue
           }
 
+          const expectedSub = countDeletedSubtreeEntries(node.children)
+          let createdSubfolder: { id: string; title?: string }
           try {
-            const createdSubfolder = await deps.createBookmark({
+            createdSubfolder = await deps.createBookmark({
               parentId,
               title: node.title
             })
-            restoredSubfolderCount += 1
-            await recreateChildren(String(createdSubfolder.id), node.children)
           } catch {
             failedSubfolderCount += 1
-            const skippedCounts = countDeletedSubtreeEntries(node.children)
-            failedBookmarkCount += skippedCounts.bookmarkCount
-            failedSubfolderCount += skippedCounts.subfolderCount
+            failedBookmarkCount += expectedSub.bookmarkCount
+            failedSubfolderCount += expectedSub.subfolderCount
+            continue
+          }
+
+          const subId = String(createdSubfolder.id)
+          const subTitle = createdSubfolder.title?.trim() || node.title || '未命名文件夹'
+          const subStats = await recreateChildren(subId, node.children, [...anchorIds, subId])
+
+          if (expectedSub.bookmarkCount > 0 && subStats.restoredBookmarks === 0) {
+            failedSubfolderCount += 1
+            if (subStats.hasConcurrentNonEmptyChild) {
+              stats.hasConcurrentNonEmptyChild = true
+            } else if (subStats.failedCleanups.length > 0) {
+              stats.failedCleanups.push(...subStats.failedCleanups)
+              console.warn(`[Curator] 因嵌套空目录未能清理，保留残留分组空目录「${subTitle}」`)
+              stats.failedCleanups.push({ title: subTitle })
+            } else {
+              const subCleanup = await cleanupEmptyBookmarkFolder(subId, subTitle, cleanupDeps, {
+                liveTreeAnchorIds: anchorIds,
+                ignoreRemovedChildIds: subStats.cleanedFolderIds
+              })
+              if (subCleanup.status === 'cleaned') {
+                stats.cleanedFolderIds.push(subId)
+              } else if (subCleanup.status === 'non-empty') {
+                stats.hasConcurrentNonEmptyChild = true
+              } else {
+                stats.failedCleanups.push({ title: subCleanup.folderTitle, error: subCleanup.error })
+              }
+            }
+          } else {
+            stats.restoredSubfolders += 1 + subStats.restoredSubfolders
+            stats.restoredBookmarks += subStats.restoredBookmarks
+            if (subStats.hasConcurrentNonEmptyChild) {
+              stats.hasConcurrentNonEmptyChild = true
+            }
+            if (subStats.failedCleanups.length > 0) {
+              stats.failedCleanups.push(...subStats.failedCleanups)
+            }
           }
         }
+        return stats
       }
 
-      await recreateChildren(createdRootId, snapshot.children)
+      const rootStats = await recreateChildren(createdRootId, snapshot.children, [
+        createdRootId,
+        provisionalRootClaim?.folderId
+      ])
 
-      const expectedTotalEntries = snapshot.bookmarkCount + snapshot.subfolderCount
-      if (
-        expectedTotalEntries > 0 &&
-        restoredBookmarkCount === 0 &&
-        restoredSubfolderCount === 0
-      ) {
-        if (deps.removeBookmarkTree) {
-          try {
-            await deps.removeBookmarkTree(createdRootId)
-          } catch {
-            undefined
+      const totalFailed =
+        snapshot.bookmarkCount > 0
+          ? rootStats.restoredBookmarks === 0
+          : snapshot.subfolderCount > 0 && rootStats.restoredSubfolders === 0
+
+      if (totalFailed) {
+        const restoreError = new Error('无法恢复该快照中的任何书签或分组。')
+        const failedCleanups: CleanupFailureDetail[] = [...rootStats.failedCleanups]
+        let sessionStatus: EmptyFolderCleanupStatus = 'cleaned'
+
+        if (rootStats.hasConcurrentNonEmptyChild) {
+          sessionStatus = 'non-empty'
+        } else if (rootStats.failedCleanups.length > 0) {
+          sessionStatus = 'failed'
+          console.warn(`[Curator] 因分组空目录未能清理，保留残留快照空目录「${createdRootTitle}」`)
+          failedCleanups.push({ title: createdRootTitle })
+        } else {
+          const sessionCleanup = await cleanupEmptyBookmarkFolder(
+            createdRootId,
+            createdRootTitle,
+            cleanupDeps,
+            {
+              liveTreeAnchorIds: [provisionalRootClaim?.folderId],
+              ignoreRemovedChildIds: rootStats.cleanedFolderIds
+            }
+          )
+          sessionStatus = sessionCleanup.status
+          if (sessionCleanup.status === 'failed') {
+            failedCleanups.push({ title: sessionCleanup.folderTitle, error: sessionCleanup.error })
           }
         }
-        throw new Error('无法恢复该快照中的任何书签或分组。')
+
+        if (sessionStatus === 'non-empty') {
+          await confirmTabSessionsRootClaim(provisionalRootClaim, resolvedSessionsRootId)
+        } else if (provisionalRootClaim) {
+          if (sessionStatus === 'failed') {
+            await releaseProvisionalClaimWithoutDeleting(provisionalRootClaim)
+            console.warn(
+              `[Curator] 因恢复失败的空快照目录未能清理，保留新建空根目录「${provisionalRootClaim.folderTitle}」`
+            )
+            failedCleanups.push({ title: provisionalRootClaim.folderTitle })
+          } else {
+            const rootCleanup = await rollbackTabSessionsRootClaim(
+              provisionalRootClaim,
+              cleanupDeps,
+              { ignoreRemovedChildIds: [createdRootId] }
+            )
+            if (rootCleanup.status === 'failed') {
+              failedCleanups.push({ title: rootCleanup.folderTitle, error: rootCleanup.error })
+            }
+          }
+        }
+
+        if (failedCleanups.length > 0) {
+          throw appendCleanupFailureToError(restoreError, failedCleanups)
+        }
+        throw restoreError
       }
 
+      await confirmTabSessionsRootClaim(provisionalRootClaim, resolvedSessionsRootId)
       return {
         folderId: createdRootId,
         parentId: targetParentId,
         usedFallbackParent,
-        restoredBookmarkCount,
-        restoredSubfolderCount,
+        restoredBookmarkCount: rootStats.restoredBookmarks,
+        restoredSubfolderCount: rootStats.restoredSubfolders,
         failedBookmarkCount,
         failedSubfolderCount
       }

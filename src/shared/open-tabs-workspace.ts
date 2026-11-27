@@ -2,7 +2,6 @@ import { withSuppressedAutoBookmarkMutations } from './auto-mutation-suppression
 import {
   buildTabSessionFolderTitle,
   collectSaveableWindowTabs,
-  findOrCreateTabSessionsRootFolder,
   isSaveableTabUrl,
   saveWindowTabsToFolder,
   type SaveableTabLike,
@@ -192,24 +191,59 @@ export async function archiveSelectedOpenTabs(
     removeTabs?: (tabIds: number[]) => Promise<void>
   }
 ): Promise<ArchiveOpenTabsResult> {
-  const selectedTabs = options.tabs.filter((tab) => isSaveableTabUrl(tab.url))
+  const selectedTabs = Array.isArray(options.tabs)
+    ? options.tabs.filter((tab) => isSaveableTabUrl(tab?.url))
+    : []
   if (!selectedTabs.length) {
     throw new Error('请先勾选至少一个可保存的网页标签页。')
   }
 
   const createBookmark =
     deps?.createBookmark ??
-    (async (details) => {
-      const node = await chrome.bookmarks.create(details)
-      return { id: String(node.id), title: node.title }
-    })
-  const removeBookmark =
-    deps?.removeBookmark ??
-    (async (id) => {
-      await chrome.bookmarks.remove(id)
-    })
-  const getBookmarkTree =
-    deps?.getBookmarkTree ?? (async () => chrome.bookmarks.getTree())
+    ((details) =>
+      new Promise<{ id: string; title?: string }>((resolve, reject) => {
+        if (typeof chrome === 'undefined' || typeof chrome.bookmarks?.create !== 'function') {
+          reject(new Error('当前环境不可访问浏览器书签接口。'))
+          return
+        }
+        let settled = false
+        const finishResolve = (node: chrome.bookmarks.BookmarkTreeNode | undefined) => {
+          if (settled) return
+          settled = true
+          if (!node || !node.id) {
+            reject(new Error('创建书签失败。'))
+            return
+          }
+          resolve({ id: String(node.id), title: node.title })
+        }
+        const finishReject = (err: unknown) => {
+          if (settled) return
+          settled = true
+          reject(err instanceof Error ? err : new Error(String(err || '创建书签失败。')))
+        }
+        try {
+          const maybePromise = chrome.bookmarks.create(details, (node) => {
+            const lastError = chrome.runtime?.lastError
+            if (lastError) {
+              finishReject(new Error(lastError.message))
+              return
+            }
+            finishResolve(node)
+          }) as unknown as Promise<chrome.bookmarks.BookmarkTreeNode> | undefined
+          if (maybePromise && typeof maybePromise.then === 'function') {
+            maybePromise.then((node) => {
+              const lastError = chrome.runtime?.lastError
+              if (lastError) {
+                finishReject(new Error(lastError.message))
+                return
+              }
+              finishResolve(node)
+            }, finishReject)
+          }
+        } catch (syncError) {
+          finishReject(syncError)
+        }
+      }))
   const removeTabs =
     deps?.removeTabs ??
     (async (tabIds) => {
@@ -222,20 +256,20 @@ export async function archiveSelectedOpenTabs(
   let skippedCount = 0
 
   if (options.createSubfolder || !folderId) {
-    let targetParentId = folderId
-    if (!targetParentId) {
-      const tree = await getBookmarkTree()
-      targetParentId = await findOrCreateTabSessionsRootFolder(tree, createBookmark)
-    }
     const result = await saveWindowTabsToFolder(
       {
         tabs: selectedTabs,
-        parentId: targetParentId,
+        parentId: folderId || undefined,
+        useTabSessionsRoot: !folderId,
         folderTitle: folderTitle || buildTabSessionFolderTitle(options.date),
         date: options.date,
         tabGroups: options.tabGroups
       },
-      { createBookmark, removeBookmark }
+      {
+        createBookmark,
+        removeBookmark: deps?.removeBookmark,
+        getBookmarkTree: deps?.getBookmarkTree
+      }
     )
     folderId = result.folderId
     folderTitle = result.folderTitle

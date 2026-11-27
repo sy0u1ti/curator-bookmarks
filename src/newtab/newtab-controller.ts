@@ -23,7 +23,7 @@ import {
 } from '../shared/bookmark-markdown.js'
 import {
   openBookmarksInChromeTabGroup,
-  saveCurrentWindowTabsToChromeFolder
+  saveCurrentWindowTabsToSessionsRoot
 } from '../shared/tab-session-bookmarks.js'
 import { buildBookmarkManagerHash } from '../shared/extension-surfaces.js'
 import { getLocalStorage, setLocalStorage, withLocalStorageTransaction, type LocalStorageTransaction } from '../shared/storage.js'
@@ -634,6 +634,13 @@ async function createBookmarkLazy(
 ): ReturnType<typeof import('../shared/bookmarks-api.js').createBookmark> {
   const { createBookmark } = await import('../shared/bookmarks-api.js')
   return createBookmark(...args)
+}
+
+async function removeBookmarkLazy(
+  ...args: Parameters<typeof import('../shared/bookmarks-api.js').removeBookmark>
+): ReturnType<typeof import('../shared/bookmarks-api.js').removeBookmark> {
+  const { removeBookmark } = await import('../shared/bookmarks-api.js')
+  return removeBookmark(...args)
 }
 
 async function deleteBookmarkToRecycleLazy(
@@ -10939,11 +10946,13 @@ async function saveCurrentWindowTabsFromNewtab(): Promise<void> {
   const session = newTabControllerGeneration
   state.savingWindowTabs = true
   try {
-    const rootNode = state.rootNode || (await getBookmarkTree())[0] || null
-    const bookmarksBar = findBookmarksBar(rootNode)
-    const result = await saveCurrentWindowTabsToChromeFolder(
-      { parentId: bookmarksBar?.id || BOOKMARKS_BAR_ID },
-      createBookmarkLazy
+    const result = await saveCurrentWindowTabsToSessionsRoot(
+      {},
+      {
+        createBookmark: createBookmarkLazy,
+        removeBookmark: removeBookmarkLazy,
+        getBookmarkTree
+      }
     )
     if (session !== newTabControllerGeneration || !newTabControllerStarted) {
       return

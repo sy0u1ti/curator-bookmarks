@@ -702,3 +702,618 @@ test('auxiliary read failure during restore rolls back created bookmark and logs
     env.restoreChrome()
   }
 })
+
+
+test('R5-3 R3-Fix4: recycle-bin folder undo rolls back empty group/session/root on URL failure and reuses partial progress without duplicate session on retry', async () => {
+  const {
+    appendCleanupFailureToError,
+    confirmTabSessionsRootClaim,
+    ensureTabSessionsRootForRecycleRestore,
+    releaseProvisionalClaimWithoutDeleting,
+    rollbackTabSessionsRootClaim
+  } = await import('./tab-session-bookmarks.js')
+  const { createBookmark, getBookmarkTree, removeBookmark } = await import('./bookmarks-api.js')
+
+  const futureAt = Date.now() + 9_000_000
+  const remInit = upsertBookmarkReminder(
+    createDefaultBookmarkRemindersState(1000),
+    { bookmarkId: 'sess-u1', url: 'https://undo-one.example.test/', title: 'Only Link', remindAt: futureAt },
+    1000
+  )
+  assert.equal(remInit.ok, true)
+
+  const env = createRecycleEnvironment(
+    {
+      [BOOKMARK_REMINDERS_STORAGE_KEY]: remInit.state,
+      [STORAGE_KEYS.newTabWorkspaceSettings]: {
+        activeWorkspaceId: 'default',
+        workspaces: [{ id: 'default', name: '固定入口', pinnedIds: ['sess-u1'], createdAt: 1, updatedAt: 1 }]
+      }
+    },
+    {
+      id: '0',
+      title: '',
+      syncing: false,
+      children: [
+        { id: '1', parentId: '0', title: '书签栏', syncing: false, children: [] },
+        {
+          id: '2',
+          parentId: '0',
+          title: '其他书签',
+          syncing: false,
+          children: [
+            {
+              id: 'snap-root-1',
+              parentId: '2',
+              index: 0,
+              title: '标签页快照',
+              syncing: false,
+              children: [
+                {
+                  id: 'sess-1',
+                  parentId: 'snap-root-1',
+                  index: 0,
+                  title: '标签页快照 2026-11-28 10:00',
+                  syncing: false,
+                  children: [
+                    {
+                      id: 'grp-1',
+                      parentId: 'sess-1',
+                      index: 0,
+                      title: 'Work Group',
+                      syncing: false,
+                      children: [
+                        {
+                          id: 'sess-u1',
+                          parentId: 'grp-1',
+                          index: 0,
+                          title: 'Only Link',
+                          url: 'https://undo-one.example.test/',
+                          syncing: false
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  id: 'sess-2',
+                  parentId: 'snap-root-1',
+                  index: 1,
+                  title: '标签页快照 2026-11-28 11:00',
+                  syncing: false,
+                  children: [
+                    {
+                      id: 'grp-2',
+                      parentId: 'sess-2',
+                      index: 0,
+                      title: 'Partial Group',
+                      syncing: false,
+                      children: [
+                        {
+                          id: 'sess-p1',
+                          parentId: 'grp-2',
+                          index: 0,
+                          title: 'Part 1',
+                          url: 'https://part-1.example.test/',
+                          syncing: false
+                        },
+                        {
+                          id: 'sess-p2',
+                          parentId: 'grp-2',
+                          index: 1,
+                          title: 'Part 2',
+                          url: 'https://part-2.example.test/',
+                          syncing: false
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  )
+
+  // Wrap bookmarks API to enforce real non-empty remove rejection, track removeTree calls, and inject URL errors
+  const origCreate = chrome.bookmarks.create
+  const origRemove = chrome.bookmarks.remove
+  const origRemoveTree = chrome.bookmarks.removeTree
+  let removeTreeCalls = 0
+  let createHook: ((details: chrome.bookmarks.CreateDetails) => string | null) | null = null
+  let beforeUrlFailureHook: ((details: chrome.bookmarks.CreateDetails) => void) | null = null
+
+  chrome.bookmarks.removeTree = ((id: string, cb?: () => void) => {
+    removeTreeCalls += 1
+    return (origRemoveTree as (id: string, cb?: () => void) => void)(id, cb)
+  }) as typeof chrome.bookmarks.removeTree
+
+  chrome.bookmarks.remove = ((id: string, cb?: () => void) => {
+    const node = env.findBookmarkById(id)
+    if (node && !node.url && (node.children?.length ?? 0) > 0) {
+      ;(chrome.runtime as { lastError?: { message: string } }).lastError = {
+        message: 'Cannot remove a non-empty folder.'
+      }
+      cb?.()
+      delete (chrome.runtime as { lastError?: { message: string } }).lastError
+      return
+    }
+    return (origRemove as (id: string, cb?: () => void) => void)(id, cb)
+  }) as typeof chrome.bookmarks.remove
+
+  chrome.bookmarks.create = ((details: chrome.bookmarks.CreateDetails, cb?: (node: chrome.bookmarks.BookmarkTreeNode) => void) => {
+    const err = createHook?.(details) ?? null
+    if (err) {
+      beforeUrlFailureHook?.(details)
+      ;(chrome.runtime as { lastError?: { message: string } }).lastError = { message: err }
+      cb?.({ id: '', title: '', syncing: false })
+      delete (chrome.runtime as { lastError?: { message: string } }).lastError
+      return
+    }
+    return (origCreate as (d: chrome.bookmarks.CreateDetails, cb?: (n: chrome.bookmarks.BookmarkTreeNode) => void) => void)(details, cb)
+  }) as typeof chrome.bookmarks.create
+
+  async function runOptionsRecycleUndo(recycleBlueprint: Awaited<ReturnType<typeof deleteFolderTreeToRecycle>>['blueprint']) {
+    let effectiveBlueprint = recycleBlueprint
+    const resolvedParent = await ensureTabSessionsRootForRecycleRestore(recycleBlueprint.parentId, {
+      getBookmarkTree,
+      createBookmark
+    })
+    const resolvedRootFolderId = resolvedParent.parentId
+    const provisionalRootClaim = resolvedParent.provisionalClaim
+    if (resolvedParent.replacedParentId) {
+      effectiveBlueprint = { ...recycleBlueprint, parentId: resolvedParent.parentId, index: Number.NaN }
+    }
+    let failureSummary: import('./recycle-bin.js').RestoreFolderTreeUndoFailureSummary | null = null
+    try {
+      await restoreFolderTreeFromUndo(effectiveBlueprint, {
+        progressKey: recycleBlueprint,
+        deferCleanupErrorFormatting: true,
+        onFailureSummary: (summary) => {
+          failureSummary = summary
+        }
+      })
+      await confirmTabSessionsRootClaim(provisionalRootClaim, resolvedRootFolderId)
+    } catch (restoreError) {
+      const summary = failureSummary as import('./recycle-bin.js').RestoreFolderTreeUndoFailureSummary | null
+      const combinedFailedCleanups = summary ? [...summary.failedCleanups] : []
+      if (summary && (summary.restoredBookmarkCount > 0 || summary.rootSessionStatus === 'non-empty')) {
+        await confirmTabSessionsRootClaim(provisionalRootClaim, resolvedRootFolderId)
+      } else if (provisionalRootClaim) {
+        if (summary?.rootSessionStatus === 'failed') {
+          await releaseProvisionalClaimWithoutDeleting(provisionalRootClaim)
+          combinedFailedCleanups.push({ title: provisionalRootClaim.folderTitle })
+        } else {
+          const cleanup = await rollbackTabSessionsRootClaim(
+            provisionalRootClaim,
+            { removeBookmark, getBookmarkTree },
+            { ignoreRemovedChildIds: summary?.cleanedRestoredRootId ? [summary.cleanedRestoredRootId] : [] }
+          )
+          if (cleanup.status === 'failed') {
+            combinedFailedCleanups.push({ title: cleanup.folderTitle, error: cleanup.error })
+          }
+        }
+      }
+      if (combinedFailedCleanups.length > 0) {
+        throw appendCleanupFailureToError(restoreError, combinedFailedCleanups)
+      }
+      throw restoreError
+    }
+  }
+
+  try {
+    // Delete both sessions into recycle bin, then remove snapshot root to simulate missing root
+    const del1 = await deleteFolderTreeToRecycle(env.findBookmarkById('sess-1')!, { path: '其他书签 / 标签页快照 / 会话1' })
+    await env.runOnRemovedCleanup(['sess-u1'])
+    const del2 = await deleteFolderTreeToRecycle(env.findBookmarkById('sess-2')!, { path: '其他书签 / 标签页快照 / 会话2' })
+    await env.runOnRemovedCleanup(['sess-p1', 'sess-p2'])
+    env.root.children![1].children = []
+    removeTreeCalls = 0
+
+    // 4A. Total URL failure -> rolls back Group, Session, AND newly created 标签页快照 root
+    createHook = (d) => (d.url ? 'url create rejected' : null)
+    await assert.rejects(() => runOptionsRecycleUndo(del1.blueprint), { message: 'url create rejected' })
+    assert.equal(removeTreeCalls, 0, 'rollback must NEVER invoke removeTree')
+    assert.equal(env.root.children![1].children!.length, 0, 'empty root, session, and group must all be rolled back')
+
+    // Retry after clearing fault -> single clean hierarchy + auxiliary metadata restored, NO duplicate session
+    createHook = null
+    await runOptionsRecycleUndo(del1.blueprint)
+    const otherChildrenA = env.root.children![1].children!
+    assert.equal(otherChildrenA.length, 1)
+    assert.equal(otherChildrenA[0].title, '标签页快照')
+    assert.equal(otherChildrenA[0].children!.length, 1, 'exactly 1 session after retry')
+    assert.equal(otherChildrenA[0].children![0].children!.length, 1)
+    assert.equal(otherChildrenA[0].children![0].children![0].children!.length, 1)
+    const remAfter = normalizeBookmarkRemindersState(env.store[BOOKMARK_REMINDERS_STORAGE_KEY])
+    assert.ok(remAfter.items.some((item) => item.url === 'https://undo-one.example.test/'))
+
+    // 4B. Partial failure on 2-URL session (URL 1 succeeds, URL 2 fails) -> retry reuses session & skips URL 1 (NO duplicate)
+    env.root.children![1].children = []
+    createHook = (d) => (d.url === 'https://part-2.example.test/' ? 'second url denied' : null)
+    await assert.rejects(() => runOptionsRecycleUndo(del2.blueprint), { message: 'second url denied' })
+    assert.equal(env.root.children![1].children!.length, 1)
+    assert.equal(env.root.children![1].children![0].children!.length, 1, 'partial session preserved')
+    const partialSessionId = env.root.children![1].children![0].children![0].id
+
+    createHook = null
+    await runOptionsRecycleUndo(del2.blueprint)
+    const rootAfterRetry = env.root.children![1].children![0]
+    assert.equal(rootAfterRetry.children!.length, 1, 'retry MUST reuse existing partial session folder without creating a duplicate')
+    assert.equal(rootAfterRetry.children![0].id, partialSessionId)
+    const restoredGroup = rootAfterRetry.children![0].children![0]
+    assert.deepEqual(
+      restoredGroup.children!.map((c) => c.url),
+      ['https://part-1.example.test/', 'https://part-2.example.test/'],
+      'retry must restore only the missing URL without duplicating URL 1'
+    )
+
+    // 4C. Concurrent user bookmark written inside Group before URL fails -> preserves Group, Session, Root, and user bookmark with 0 removeTree
+    env.root.children![1].children = []
+    const del1Again = { ...del1.blueprint }
+    let injectedConcurrent = false
+    createHook = (d) => (d.url ? 'url rejected with concurrent bookmark' : null)
+    beforeUrlFailureHook = (d) => {
+      if (!injectedConcurrent && d.parentId) {
+        injectedConcurrent = true
+        const grp = env.findBookmarkById(d.parentId)
+        grp?.children?.push({
+          id: 'user-concurrent-bm',
+          parentId: d.parentId,
+          index: 0,
+          title: 'Concurrent User Bookmark',
+          url: 'https://concurrent.example.test/',
+          syncing: false
+        })
+      }
+    }
+    await assert.rejects(() => runOptionsRecycleUndo(del1Again), { message: 'url rejected with concurrent bookmark' })
+    assert.equal(removeTreeCalls, 0)
+    assert.equal(env.root.children![1].children!.length, 1)
+    assert.equal(env.findBookmarkById('user-concurrent-bm')?.title, 'Concurrent User Bookmark')
+  } finally {
+    env.restoreChrome()
+  }
+})
+
+
+test('R5-3 R4-Fix3 & R4-Fix4: atomic recycle root restore never falls back to Bookmarks Bar, rolls back nested empty folders, and verifies live leaves on retry', async () => {
+  const {
+    acquireTabSessionsRootForRecycleRestore,
+    appendCleanupFailureToError,
+    collectSavedTabSessions,
+    confirmTabSessionsRootClaim,
+    releaseProvisionalClaimWithoutDeleting,
+    rollbackTabSessionsRootClaim
+  } = await import('./tab-session-bookmarks.js')
+  const { createBookmark, getFreshBookmarkTree, removeBookmark } = await import('./bookmarks-api.js')
+
+  const env = createRecycleEnvironment(
+    {},
+    {
+      id: '0',
+      title: '',
+      syncing: false,
+      children: [
+        { id: '1', parentId: '0', title: '书签栏', syncing: false, children: [] },
+        {
+          id: '2',
+          parentId: '0',
+          title: '其他书签',
+          syncing: false,
+          children: [
+            {
+              id: 'root-snap',
+              parentId: '2',
+              index: 0,
+              title: '标签页快照',
+              syncing: false,
+              children: [
+                {
+                  id: 'sess-custom',
+                  parentId: 'root-snap',
+                  index: 0,
+                  title: 'Custom session',
+                  syncing: false,
+                  children: [
+                    { id: 'c-u1', parentId: 'sess-custom', index: 0, title: 'One', url: 'https://custom.example.test/1', syncing: false }
+                  ]
+                },
+                {
+                  id: 'sess-nested',
+                  parentId: 'root-snap',
+                  index: 1,
+                  title: 'Nested Empty Session',
+                  syncing: false,
+                  children: [
+                    {
+                      id: 'outer-dir',
+                      parentId: 'sess-nested',
+                      index: 0,
+                      title: 'Outer',
+                      syncing: false,
+                      children: [
+                        { id: 'empty-dir', parentId: 'outer-dir', index: 0, title: 'Empty', syncing: false, children: [] }
+                      ]
+                    },
+                    { id: 'n-u1', parentId: 'sess-nested', index: 1, title: 'Fail Link', url: 'https://nested.example.test/fail', syncing: false }
+                  ]
+                },
+                {
+                  id: 'sess-two',
+                  parentId: 'root-snap',
+                  index: 2,
+                  title: 'Two Url Session',
+                  syncing: false,
+                  children: [
+                    {
+                      id: 'two-grp',
+                      parentId: 'sess-two',
+                      index: 0,
+                      title: 'Group',
+                      syncing: false,
+                      children: [
+                        { id: 't-u1', parentId: 'two-grp', index: 0, title: 'One', url: 'https://two.example.test/1', syncing: false },
+                        { id: 't-u2', parentId: 'two-grp', index: 1, title: 'Two', url: 'https://two.example.test/2', syncing: false }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  id: 'sess-three',
+                  parentId: 'root-snap',
+                  index: 3,
+                  title: 'Three Url Session',
+                  syncing: false,
+                  children: [
+                    {
+                      id: 'three-grp',
+                      parentId: 'sess-three',
+                      index: 0,
+                      title: 'Three Group',
+                      syncing: false,
+                      children: [
+                        { id: 'th-u1', parentId: 'three-grp', index: 0, title: 'U1', url: 'https://three.example.test/1', syncing: false },
+                        { id: 'th-u2', parentId: 'three-grp', index: 1, title: 'U2', url: 'https://three.example.test/2', syncing: false },
+                        { id: 'th-u3', parentId: 'three-grp', index: 2, title: 'U3', url: 'https://three.example.test/3', syncing: false }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  )
+
+  const origCreate = chrome.bookmarks.create
+  const origRemove = chrome.bookmarks.remove
+  const origRemoveTree = chrome.bookmarks.removeTree
+  let removeTreeCalls = 0
+  let createInterceptor: ((d: chrome.bookmarks.CreateDetails) => string | null) | null = null
+  let removeInterceptor: ((id: string) => string | null) | null = null
+
+  chrome.bookmarks.removeTree = ((id: string, cb?: () => void) => {
+    removeTreeCalls += 1
+    return (origRemoveTree as (id: string, cb?: () => void) => void)(id, cb)
+  }) as typeof chrome.bookmarks.removeTree
+
+  chrome.bookmarks.remove = ((id: string, cb?: () => void) => {
+    const customErr = removeInterceptor?.(id) ?? null
+    if (customErr) {
+      ;(chrome.runtime as { lastError?: { message: string } }).lastError = { message: customErr }
+      cb?.()
+      delete (chrome.runtime as { lastError?: { message: string } }).lastError
+      return
+    }
+    const node = env.findBookmarkById(id)
+    if (node && !node.url && (node.children?.length ?? 0) > 0) {
+      ;(chrome.runtime as { lastError?: { message: string } }).lastError = { message: 'Cannot remove a non-empty folder.' }
+      cb?.()
+      delete (chrome.runtime as { lastError?: { message: string } }).lastError
+      return
+    }
+    return (origRemove as (id: string, cb?: () => void) => void)(id, cb)
+  }) as typeof chrome.bookmarks.remove
+
+  chrome.bookmarks.create = ((details: chrome.bookmarks.CreateDetails, cb?: (node: chrome.bookmarks.BookmarkTreeNode) => void) => {
+    const err = createInterceptor?.(details) ?? null
+    if (err) {
+      ;(chrome.runtime as { lastError?: { message: string } }).lastError = { message: err }
+      cb?.({ id: '', title: '', syncing: false })
+      delete (chrome.runtime as { lastError?: { message: string } }).lastError
+      return
+    }
+    return (origCreate as (d: chrome.bookmarks.CreateDetails, cb?: (n: chrome.bookmarks.BookmarkTreeNode) => void) => void)(details, cb)
+  }) as typeof chrome.bookmarks.create
+
+  async function runAtomicOptionsUndo(recycleBlueprint: Awaited<ReturnType<typeof deleteFolderTreeToRecycle>>['blueprint']) {
+    let provisionalRootClaim: import('./tab-session-bookmarks.js').ProvisionalRootClaim | null = null
+    let resolvedRootFolderId = ''
+    let failureSummary: import('./recycle-bin.js').RestoreFolderTreeUndoFailureSummary | null = null
+    try {
+      await restoreFolderTreeFromUndo(recycleBlueprint, {
+        progressKey: recycleBlueprint,
+        deferCleanupErrorFormatting: true,
+        prepareRootSessionFolder: async ({ blueprint, reusableProgress }) => {
+          const acquired = await acquireTabSessionsRootForRecycleRestore(
+            {
+              expectedParentId: blueprint.parentId,
+              sessionTitle: blueprint.title || '未命名文件夹',
+              destinationIndex: blueprint.index,
+              reusableProgress
+            },
+            { getBookmarkTree: getFreshBookmarkTree, createBookmark, removeBookmark }
+          )
+          resolvedRootFolderId = acquired.parent.id
+          provisionalRootClaim = acquired.provisionalClaim
+          return {
+            tree: acquired.tree,
+            parent: acquired.parent,
+            restoredRoot: acquired.restoredRoot,
+            reusedRoot: acquired.reusedRoot
+          }
+        },
+        onFailureSummary: (summary) => {
+          failureSummary = summary
+        }
+      })
+      await confirmTabSessionsRootClaim(provisionalRootClaim, resolvedRootFolderId)
+    } catch (restoreError) {
+      const summary = failureSummary as import('./recycle-bin.js').RestoreFolderTreeUndoFailureSummary | null
+      const combinedFailedCleanups = summary ? [...summary.failedCleanups] : []
+      if (summary && (summary.restoredBookmarkCount > 0 || summary.rootSessionStatus === 'non-empty')) {
+        await confirmTabSessionsRootClaim(provisionalRootClaim, resolvedRootFolderId)
+      } else if (provisionalRootClaim) {
+        if (summary?.rootSessionStatus === 'failed') {
+          await releaseProvisionalClaimWithoutDeleting(provisionalRootClaim)
+          combinedFailedCleanups.push({ title: provisionalRootClaim.folderTitle })
+        } else {
+          const cleanup = await rollbackTabSessionsRootClaim(
+            provisionalRootClaim,
+            { removeBookmark, getBookmarkTree: getFreshBookmarkTree },
+            { ignoreRemovedChildIds: summary?.cleanedRestoredRootId ? [summary.cleanedRestoredRootId] : [] }
+          )
+          if (cleanup.status === 'failed') {
+            combinedFailedCleanups.push({ title: cleanup.folderTitle, error: cleanup.error })
+          }
+        }
+      }
+      if (combinedFailedCleanups.length > 0) {
+        throw appendCleanupFailureToError(restoreError, combinedFailedCleanups)
+      }
+      throw restoreError
+    }
+  }
+
+  try {
+    const delCustom = await deleteFolderTreeToRecycle(env.findBookmarkById('sess-custom')!, { path: '标签页快照 / Custom session' })
+    const delNested = await deleteFolderTreeToRecycle(env.findBookmarkById('sess-nested')!, { path: '标签页快照 / Nested Empty Session' })
+    const delTwo = await deleteFolderTreeToRecycle(env.findBookmarkById('sess-two')!, { path: '标签页快照 / Two Url Session' })
+    const delThree = await deleteFolderTreeToRecycle(env.findBookmarkById('sess-three')!, { path: '标签页快照 / Three Url Session' })
+    env.root.children![1].children = []
+    removeTreeCalls = 0
+
+    // R4-Fix3: External deletion of freshly created empty root right before session folder create -> retries into canonical root, NEVER Bookmarks Bar!
+    let deletedOnceBeforeSession = false
+    createInterceptor = (d) => {
+      if (!deletedOnceBeforeSession && !d.url && d.title === 'Custom session' && d.parentId) {
+        deletedOnceBeforeSession = true
+        env.root.children![1].children = []
+      }
+      return null
+    }
+    await runAtomicOptionsUndo(delCustom.blueprint)
+    createInterceptor = null
+    assert.equal(env.root.children![0].children!.length, 0, 'must NEVER fall back to Bookmarks Bar')
+    assert.equal(env.root.children![1].children!.length, 1)
+    assert.equal(env.root.children![1].children![0].title, '标签页快照')
+    const visibleSessions = collectSavedTabSessions([env.root])
+    assert.equal(visibleSessions.length, 1)
+    assert.equal(visibleSessions[0].title, 'Custom session')
+
+    // R4-Fix3b: requireExactParent rejects instead of falling back to Bookmarks Bar when parent is missing
+    await assert.rejects(
+      () => restoreFolderTreeFromUndo({ ...delCustom.blueprint, parentId: 'non-existent-root' }, { requireExactParent: true }),
+      /目标书签目录已不存在/
+    )
+    assert.equal(env.root.children![0].children!.length, 0)
+
+    // R4-Fix4(a): Nested empty folders Outer/Empty + failing URL -> cleans Empty, Outer, Session, AND newly created root!
+    env.root.children![1].children = []
+    createInterceptor = (d) => (d.url ? 'nested url denied' : null)
+    await assert.rejects(() => runAtomicOptionsUndo(delNested.blueprint), { message: 'nested url denied' })
+    createInterceptor = null
+    assert.equal(removeTreeCalls, 0)
+    assert.equal(env.root.children![1].children!.length, 0, 'Outer, Empty, Session, and new root must ALL be cleaned')
+
+    // R4-Fix4(a) failure propagation: when removing Empty fails, Outer is NOT blindly removed and error names Empty, Outer, Session, Root
+    let emptyFolderIdCreated = ''
+    const origWrappedCreate = chrome.bookmarks.create
+    createInterceptor = (d) => (d.url ? 'nested url denied 2' : null)
+    removeInterceptor = (id) => {
+      const node = env.findBookmarkById(id)
+      if (node?.title === 'Empty') {
+        emptyFolderIdCreated = id
+        return 'empty remove locked'
+      }
+      return null
+    }
+    await assert.rejects(
+      () => runAtomicOptionsUndo(delNested.blueprint),
+      (err: unknown) => {
+        assert.ok(err instanceof Error)
+        assert.match(err.message, /nested url denied 2/)
+        assert.match(err.message, /Empty/)
+        assert.match(err.message, /empty remove locked/)
+        assert.match(err.message, /Outer/)
+        assert.match(err.message, /Nested Empty Session/)
+        assert.match(err.message, /标签页快照/)
+        return true
+      }
+    )
+    assert.ok(emptyFolderIdCreated)
+    createInterceptor = null
+    removeInterceptor = null
+    assert.equal(origWrappedCreate, chrome.bookmarks.create)
+
+    // R4-Fix4(b): 2-URL partial success -> external delete of Group -> 2nd undo all URLs fail -> 3rd undo succeeds with EXACTLY 1 session (no empty duplicate!)
+    env.root.children![1].children = []
+    createInterceptor = (d) => (d.url === 'https://two.example.test/2' ? 'two denied' : null)
+    await assert.rejects(() => runAtomicOptionsUndo(delTwo.blueprint), { message: 'two denied' })
+    const rootB = env.root.children![1].children![0]
+    assert.equal(rootB.children!.length, 1)
+    // Externally delete Group inside Session (leaving Session empty!)
+    rootB.children![0].children = []
+    // 2nd undo fails ALL URLs -> must clean now-empty Session!
+    createInterceptor = (d) => (d.url ? 'all urls denied on retry 2' : null)
+    await assert.rejects(() => runAtomicOptionsUndo(delTwo.blueprint), { message: 'all urls denied on retry 2' })
+    assert.equal(rootB.children!.length, 0, 'empty reused session must be cleaned when 2nd undo restores 0 bookmarks')
+    // 3rd undo succeeds -> EXACTLY 1 session with BOTH URLs!
+    createInterceptor = null
+    await runAtomicOptionsUndo(delTwo.blueprint)
+    assert.equal(rootB.children!.length, 1, 'must have ONLY 1 session after 3rd undo, no empty duplicate')
+    assert.deepEqual(
+      rootB.children![0].children![0].children!.map((c) => c.url),
+      ['https://two.example.test/1', 'https://two.example.test/2']
+    )
+
+    // R4-Fix4(c): 2-URL partial success -> externally delete ONLY leaf One (keep Group) -> 2nd undo recreates One + creates Two -> BOTH present!
+    env.root.children![1].children = []
+    const delTwoC = structuredClone(delTwo.blueprint)
+    createInterceptor = (d) => (d.url === 'https://two.example.test/2' ? 'two denied c' : null)
+    await assert.rejects(() => runAtomicOptionsUndo(delTwoC), { message: 'two denied c' })
+    const rootC = env.root.children![1].children![0]
+    const groupC = rootC.children![0].children![0]
+    assert.equal(groupC.children!.length, 1)
+    // Delete ONLY leaf One, keep Group!
+    groupC.children = []
+    createInterceptor = null
+    await runAtomicOptionsUndo(delTwoC)
+    assert.equal(rootC.children!.length, 1)
+    assert.deepEqual(
+      rootC.children![0].children![0].children!.map((c) => c.url),
+      ['https://two.example.test/1', 'https://two.example.test/2'],
+      'deleted leaf One must be re-restored so live tree matches 2 restored tabs'
+    )
+
+    // R4-Fix4(c) Advisor blindspot: U1 & U2 restored, dies on U3 -> user deletes BOTH U1 and U2 -> 2nd undo immediately fails on U1 -> empty Group & Session BOTH cleaned!
+    env.root.children![1].children = []
+    createInterceptor = (d) => (d.url === 'https://three.example.test/3' ? 'u3 denied' : null)
+    await assert.rejects(() => runAtomicOptionsUndo(delThree.blueprint), { message: 'u3 denied' })
+    const rootD = env.root.children![1].children![0]
+    assert.equal(rootD.children![0].children![0].children!.length, 2)
+    // Externally delete BOTH U1 and U2 (keeping empty Three Group)
+    rootD.children![0].children![0].children = []
+    // 2nd undo immediately throws on U1 before loop ever reaches U2 -> upfront pre-validation sees 0 surviving leaves and cleans empty Group + Session!
+    createInterceptor = (d) => (d.url === 'https://three.example.test/1' ? 'u1 denied immediately' : null)
+    await assert.rejects(() => runAtomicOptionsUndo(delThree.blueprint), { message: 'u1 denied immediately' })
+    assert.equal(rootD.children!.length, 0, 'empty Group and Session must both be cleaned when all previously restored leaves were deleted')
+  } finally {
+    env.restoreChrome()
+  }
+})

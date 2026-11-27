@@ -4,8 +4,9 @@ import { createAutoBackupBeforeDangerousOperation } from '../../shared/backup.js
 import {
   createBookmark,
   createTab,
-  getBookmarkTree,
+  getFreshBookmarkTree,
   moveBookmark,
+  removeBookmark,
   removeBookmarkTree,
   updateBookmark
 } from '../../shared/bookmarks-api.js'
@@ -13,19 +14,27 @@ import { formatDateTime } from '../../shared/format.js'
 import {
   deleteFolderTreeToRecycle,
   restoreFolderTreeFromUndo,
-  type DeletedFolderBlueprint
+  type DeletedFolderBlueprint,
+  type RestoreFolderTreeUndoFailureSummary
 } from '../../shared/recycle-bin.js'
 import {
   DEFAULT_MAX_FOLDER_OPEN_TABS,
   captureTabSessionSubtreeSnapshot,
   collectSavedTabSessions,
-  findOrCreateTabSessionsRootFolder,
+  appendCleanupFailureToError,
+  confirmTabSessionsRootClaim,
+  acquireTabSessionsRootForRecycleRestore,
+  moveSessionFolderIntoSessionsRoot,
+  releaseProvisionalClaimWithoutDeleting,
+  rollbackTabSessionsRootClaim,
+  type CleanupFailureDetail,
+  type ProvisionalRootClaim,
   findTabSessionFolderInTree,
   isTabSessionsRootFolderTitle,
   isTimestampedTabSessionTitle,
   restoreDeletedTabSessionSubtree,
   restoreTabSessionFolderInChrome,
-  saveCurrentWindowTabsToChromeFolder,
+  saveCurrentWindowTabsToSessionsRoot,
   type DeletedTabSessionSubtreeSnapshot,
   type RestoreDeletedTabSessionSubtreeResult,
   type RestoreTabSessionFolderResult,
@@ -55,22 +64,6 @@ type SessionStatusTone = 'neutral' | 'success' | 'warning' | 'error'
 interface DeletedTabSessionUndoEntry {
   snapshot: DeletedTabSessionSubtreeSnapshot
   recycleBlueprint?: DeletedFolderBlueprint
-}
-
-function hasFolderIdInBookmarkTree(
-  nodes: readonly chrome.bookmarks.BookmarkTreeNode[],
-  folderId: string
-): boolean {
-  const targetId = String(folderId || '').trim()
-  if (!targetId) return false
-  const stack: chrome.bookmarks.BookmarkTreeNode[] = [...nodes]
-  while (stack.length > 0) {
-    const current = stack.pop()
-    if (!current || current.url) continue
-    if (String(current.id || '') === targetId) return true
-    if (Array.isArray(current.children)) stack.push(...current.children)
-  }
-  return false
 }
 
 const DEFAULT_DESCRIPTION_COPY =
@@ -365,7 +358,7 @@ export function TabSessionsCard({ active = true }: TabSessionsCardProps = {}) {
     }
 
     try {
-      const tree = await getBookmarkTree()
+      const tree = await getFreshBookmarkTree()
       if (!mountedRef.current || requestGeneration !== loadGenerationRef.current) {
         return
       }
@@ -471,31 +464,13 @@ export function TabSessionsCard({ active = true }: TabSessionsCardProps = {}) {
     setStatusMessage('正在保存当前窗口标签页…')
     setStatusTone('neutral')
 
-    let rootFolderIdPromise: Promise<string> | null = null
-    const createBookmarkInSessionsRoot = async (details: {
-      parentId?: string
-      title: string
-      url?: string
-    }) => {
-      if (details.parentId) {
-        return createBookmark(details)
-      }
-      if (!rootFolderIdPromise) {
-        rootFolderIdPromise = getBookmarkTree().then((latestTree) =>
-          findOrCreateTabSessionsRootFolder(latestTree, createBookmark)
-        )
-      }
-      const rootFolderId = await rootFolderIdPromise
-      return createBookmark({
-        ...details,
-        parentId: rootFolderId
-      })
-    }
-
-    const savePromise = saveCurrentWindowTabsToChromeFolder(
+    const savePromise = saveCurrentWindowTabsToSessionsRoot(
       {},
-      createBookmarkInSessionsRoot,
-      removeBookmarkTree
+      {
+        createBookmark,
+        removeBookmark,
+        getBookmarkTree: getFreshBookmarkTree
+      }
     )
 
     void savePromise
@@ -628,19 +603,83 @@ export function TabSessionsCard({ active = true }: TabSessionsCardProps = {}) {
         if (recycleBlueprint) {
           await withSuppressedAutoBookmarkMutations(
             async () => {
-              let effectiveBlueprint = recycleBlueprint
-              if (snapshot.inSnapshotRoot) {
-                const latestTree = await getBookmarkTree()
-                if (!hasFolderIdInBookmarkTree(latestTree, recycleBlueprint.parentId)) {
-                  const ensuredRootFolderId = await findOrCreateTabSessionsRootFolder(latestTree, createBookmark)
-                  effectiveBlueprint = {
-                    ...recycleBlueprint,
-                    parentId: ensuredRootFolderId,
-                    index: Number.NaN
+              let provisionalRootClaim: ProvisionalRootClaim | null = null
+              let resolvedRootFolderId = ''
+              let failureSummary: RestoreFolderTreeUndoFailureSummary | null = null
+              try {
+                await restoreFolderTreeFromUndo(recycleBlueprint, {
+                  progressKey: recycleBlueprint,
+                  deferCleanupErrorFormatting: true,
+                  prepareRootSessionFolder: snapshot.inSnapshotRoot
+                    ? async ({ blueprint, reusableProgress }) => {
+                        const acquired = await acquireTabSessionsRootForRecycleRestore(
+                          {
+                            expectedParentId: blueprint.parentId,
+                            sessionTitle: blueprint.title || '未命名文件夹',
+                            destinationIndex: blueprint.index,
+                            reusableProgress
+                          },
+                          {
+                            getBookmarkTree: getFreshBookmarkTree,
+                            createBookmark,
+                            removeBookmark
+                          }
+                        )
+                        resolvedRootFolderId = acquired.parent.id
+                        provisionalRootClaim = acquired.provisionalClaim
+                        return {
+                          tree: acquired.tree,
+                          parent: acquired.parent,
+                          restoredRoot: acquired.restoredRoot,
+                          reusedRoot: acquired.reusedRoot
+                        }
+                      }
+                    : undefined,
+                  onFailureSummary: (summary) => {
+                    failureSummary = summary
+                  }
+                })
+                await confirmTabSessionsRootClaim(provisionalRootClaim, resolvedRootFolderId)
+              } catch (restoreError) {
+                const summary = failureSummary as RestoreFolderTreeUndoFailureSummary | null
+                const combinedFailedCleanups: CleanupFailureDetail[] = summary
+                  ? [...summary.failedCleanups]
+                  : []
+                if (
+                  summary &&
+                  (summary.restoredBookmarkCount > 0 || summary.rootSessionStatus === 'non-empty')
+                ) {
+                  await confirmTabSessionsRootClaim(provisionalRootClaim, resolvedRootFolderId)
+                } else if (provisionalRootClaim) {
+                  if (summary?.rootSessionStatus === 'failed') {
+                    await releaseProvisionalClaimWithoutDeleting(provisionalRootClaim)
+                    console.warn(
+                      `[Curator] 因恢复失败的空快照目录未能清理，保留新建空根目录「${provisionalRootClaim.folderTitle}」`
+                    )
+                    combinedFailedCleanups.push({ title: provisionalRootClaim.folderTitle })
+                  } else {
+                    const cleanup = await rollbackTabSessionsRootClaim(
+                      provisionalRootClaim,
+                      { removeBookmark, getBookmarkTree: getFreshBookmarkTree },
+                      {
+                        ignoreRemovedChildIds: summary?.cleanedRestoredRootId
+                          ? [summary.cleanedRestoredRootId]
+                          : []
+                      }
+                    )
+                    if (cleanup.status === 'failed') {
+                      combinedFailedCleanups.push({
+                        title: cleanup.folderTitle,
+                        error: cleanup.error
+                      })
+                    }
                   }
                 }
+                if (combinedFailedCleanups.length > 0) {
+                  throw appendCleanupFailureToError(restoreError, combinedFailedCleanups)
+                }
+                throw restoreError
               }
-              await restoreFolderTreeFromUndo(effectiveBlueprint)
             },
             { reason: 'tab-session-delete-undo' }
           )
@@ -654,8 +693,8 @@ export function TabSessionsCard({ active = true }: TabSessionsCardProps = {}) {
             () =>
               restoreDeletedTabSessionSubtree(snapshot, {
                 createBookmark,
-                getBookmarkTree,
-                removeBookmarkTree
+                getBookmarkTree: getFreshBookmarkTree,
+                removeBookmark
               }),
             { reason: 'tab-session-delete-undo' }
           )
@@ -730,7 +769,7 @@ export function TabSessionsCard({ active = true }: TabSessionsCardProps = {}) {
       setStatusTone('neutral')
 
       try {
-        const latestTree = await getBookmarkTree()
+        const latestTree = await getFreshBookmarkTree()
         const locatedFolder = findTabSessionFolderInTree(latestTree, session.folderId)
         if (!locatedFolder) {
           if (mountedRef.current) {
@@ -882,20 +921,18 @@ export function TabSessionsCard({ active = true }: TabSessionsCardProps = {}) {
         await withSuppressedAutoBookmarkMutations(
           async () => {
             if (needsMoveToSnapshotRoot) {
-              const latestTree = await getBookmarkTree()
-              const rootFolderId = await findOrCreateTabSessionsRootFolder(
-                latestTree,
-                createBookmark,
-                { excludeFolderId: session.folderId }
+              movedToSnapshotRoot = await moveSessionFolderIntoSessionsRoot(
+                {
+                  folderId: session.folderId,
+                  currentParentId: session.parentId
+                },
+                {
+                  getBookmarkTree: getFreshBookmarkTree,
+                  createBookmark,
+                  moveBookmark,
+                  removeBookmark
+                }
               )
-              if (
-                rootFolderId &&
-                rootFolderId !== session.folderId &&
-                rootFolderId !== session.parentId
-              ) {
-                await moveBookmark(session.folderId, rootFolderId)
-                movedToSnapshotRoot = true
-              }
             }
             await updateBookmark(session.folderId, { title: trimmedTitle })
           },
