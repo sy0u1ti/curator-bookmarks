@@ -112,8 +112,95 @@ try {
       moveKinds.push({ kind, cancelled, moved: (await chrome.bookmarks.get(bookmark.id))[0].parentId === suggestion.targetFolderId,
         removed: (await Promise.all(suggestion.folderIds.map(exists))).every(value => !value) })
     }
+
+    // R5-2: verify merge, pure empty folder delete, and storage write failure warning in real extension runtime
+    const r5Keep = await chrome.bookmarks.create({ parentId: '1', title: 'R5迁移同名' })
+    const r5Dup = await chrome.bookmarks.create({ parentId: '2', title: 'R5迁移同名' })
+    const r5DupChild = await chrome.bookmarks.create({ parentId: r5Dup.id, title: '子夹' })
+    await chrome.bookmarks.create({ parentId: r5Keep.id, title: '主书签1', url: 'https://r5-keep-1.example.com' })
+    await chrome.bookmarks.create({ parentId: r5Keep.id, title: '主书签2', url: 'https://r5-keep-2.example.com' })
+    await chrome.bookmarks.create({ parentId: r5DupChild.id, title: '迁入书签', url: 'https://r5-dup.example.com' })
+    await chrome.storage.local.set({
+      curatorBookmarkNewTabFolderSettings: { selectedFolderIds: [r5Dup.id], hideFolderNames: false, browseMode: 'expanded' },
+      curatorBookmarkRecentTargetFolderIds: [r5Dup.id, '1'],
+      curatorBookmarkIgnoreRules: {
+        bookmarks: [],
+        domains: [],
+        folders: [{ folderId: r5Dup.id, title: 'R5迁移同名', path: '其他书签 / R5迁移同名', createdAt: 100 }]
+      }
+    })
+    await refresh()
+    const r5Merge = api.folderCleanupState.suggestions.find(item => item.kind === 'same-name-folders' && item.targetFolderId === r5Keep.id)
+    await api.executeFolderCleanupAction(r5Merge.id, callbacks)
+    await new Promise(resolve => setTimeout(resolve, 120))
+    const afterMergeStore = await chrome.storage.local.get([
+      'curatorBookmarkNewTabFolderSettings',
+      'curatorBookmarkRecentTargetFolderIds',
+      'curatorBookmarkIgnoreRules'
+    ])
+    const r5MergeRefs = {
+      selectedFolderIds: afterMergeStore.curatorBookmarkNewTabFolderSettings?.selectedFolderIds,
+      recentTargetFolderIds: afterMergeStore.curatorBookmarkRecentTargetFolderIds,
+      ignoreFolderIds: (afterMergeStore.curatorBookmarkIgnoreRules?.folders || []).map(f => f.folderId),
+      ignorePath: afterMergeStore.curatorBookmarkIgnoreRules?.folders?.[0]?.path,
+      keeperId: r5Keep.id
+    }
+
+    // Pure empty folder selected as sole NewTab source -> fallback to valid default folder
+    const r5Empty = await chrome.bookmarks.create({ parentId: '1', title: 'R5纯空目录' })
+    await chrome.storage.local.set({
+      curatorBookmarkNewTabFolderSettings: { selectedFolderIds: [r5Empty.id], hideFolderNames: false, browseMode: 'expanded' },
+      curatorBookmarkRecentTargetFolderIds: [r5Empty.id, r5Keep.id],
+      curatorBookmarkIgnoreRules: {
+        bookmarks: [],
+        domains: [],
+        folders: [{ folderId: r5Empty.id, title: 'R5纯空目录', path: '书签栏 / R5纯空目录', createdAt: 200 }]
+      }
+    })
+    await refresh()
+    await api.executeFolderCleanupAction(`empty-folder:${r5Empty.id}`, callbacks)
+    const afterEmptyStore = await chrome.storage.local.get([
+      'curatorBookmarkNewTabFolderSettings',
+      'curatorBookmarkRecentTargetFolderIds',
+      'curatorBookmarkIgnoreRules'
+    ])
+    const r5EmptyFallback = {
+      selectedFolderIds: afterEmptyStore.curatorBookmarkNewTabFolderSettings?.selectedFolderIds,
+      recentTargetFolderIds: afterEmptyStore.curatorBookmarkRecentTargetFolderIds,
+      ignoreFolderCount: (afterEmptyStore.curatorBookmarkIgnoreRules?.folders || []).length,
+      deletedId: r5Empty.id
+    }
+
+    // Storage write failure during folder reference migration keeps bookmark cleanup & surfaces explicit warning
+    const r5FailKeep = await chrome.bookmarks.create({ parentId: '1', title: 'R5失败告警夹' })
+    const r5FailDup = await chrome.bookmarks.create({ parentId: '2', title: 'R5失败告警夹' })
+    await chrome.bookmarks.create({ parentId: r5FailKeep.id, title: '主书签A', url: 'https://r5-fail-a.example.com' })
+    await chrome.bookmarks.create({ parentId: r5FailKeep.id, title: '主书签B', url: 'https://r5-fail-b.example.com' })
+    await chrome.bookmarks.create({ parentId: r5FailDup.id, title: '迁入C', url: 'https://r5-fail-c.example.com' })
+    await chrome.storage.local.set({
+      curatorBookmarkNewTabFolderSettings: { selectedFolderIds: [r5FailDup.id], hideFolderNames: false, browseMode: 'expanded' }
+    })
+    await refresh()
+    const r5FailMerge = api.folderCleanupState.suggestions.find(item => item.kind === 'same-name-folders' && item.targetFolderId === r5FailKeep.id)
+    const origSet = chrome.storage.local.set.bind(chrome.storage.local)
+    chrome.storage.local.set = (items, cb) => {
+      if (items && Object.prototype.hasOwnProperty.call(items, 'curatorBookmarkNewTabFolderSettings')) {
+        const fakeErr = { message: 'Injected local storage quota failure' }
+        Object.defineProperty(chrome.runtime, 'lastError', { value: fakeErr, configurable: true })
+        try { cb?.() } finally { delete chrome.runtime.lastError }
+        return
+      }
+      return origSet(items, cb)
+    }
+    await api.executeFolderCleanupAction(r5FailMerge.id, callbacks)
+    chrome.storage.local.set = origSet
+    const r5StorageFail = {
+      removed: !(await exists(r5FailDup.id)),
+      status: api.folderCleanupState.statusMessage
+    }
+
     if (locked) throw new Error('Cleanup leaked its mutation lease')
-    return { stale, racing, merged, splitUndo, moveKinds }
+    return { stale, racing, merged, splitUndo, moveKinds, r5MergeRefs, r5EmptyFallback, r5StorageFail }
   })
   await writeFile(path.join(output, 'report.json'), JSON.stringify(result, null, 2))
   assert.equal(result.stale.preserved, true, 'An outdated empty-folder suggestion must preserve newly added contents')
@@ -122,6 +209,15 @@ try {
   assert.equal(result.splitUndo.manualMovePreserved, true, 'Undo must preserve later manual folder choices')
   assert.equal(result.splitUndo.restored, 41)
   assert.ok(result.moveKinds.every(item => item.cancelled && item.moved && item.removed), 'Deep and chain cleanup must preserve bookmarks and honor cancellation')
+  assert.deepEqual(result.r5MergeRefs.selectedFolderIds, [result.r5MergeRefs.keeperId], 'Merge must migrate NewTab selectedFolderIds to keeper')
+  assert.deepEqual(result.r5MergeRefs.recentTargetFolderIds, [result.r5MergeRefs.keeperId, '1'], 'Merge must migrate recentTargetFolderIds to keeper even with SW onRemoved')
+  assert.deepEqual(result.r5MergeRefs.ignoreFolderIds, [result.r5MergeRefs.keeperId], 'Merge must migrate ignoreRules.folders to keeper')
+  assert.ok(String(result.r5MergeRefs.ignorePath || '').includes('R5迁移同名'), 'Merge must update ignore rule path')
+  assert.ok(Array.isArray(result.r5EmptyFallback.selectedFolderIds) && result.r5EmptyFallback.selectedFolderIds.length > 0 && !result.r5EmptyFallback.selectedFolderIds.includes(result.r5EmptyFallback.deletedId), 'Deleting sole empty NewTab source folder must fall back to a valid source')
+  assert.ok(!result.r5EmptyFallback.recentTargetFolderIds.includes(result.r5EmptyFallback.deletedId), 'Deleting empty folder must prune recentTargetFolderIds')
+  assert.equal(result.r5EmptyFallback.ignoreFolderCount, 0, 'Deleting empty folder must prune ignoreRules.folders')
+  assert.equal(result.r5StorageFail.removed, true, 'Storage failure must not roll back completed folder merge')
+  assert.match(result.r5StorageFail.status, /部分目录引用同步失败/, 'Storage failure must surface explicit warning in status message')
   console.log('Folder cleanup stale-preview, concurrent save, nested merge and split undo passed.', result)
 } finally {
   await context.close()

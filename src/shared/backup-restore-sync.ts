@@ -228,3 +228,21 @@ export function isNewtabPrebootStaleForRestore(
   }
   return prebootUpdatedAt < backupRestoredAt
 }
+
+export {
+  FOLDER_CLEANUP_REDIRECT_JOURNAL_KEY,
+  captureRecentTargetFolderIdsSnapshot,
+  captureRecentTargetFolderIdsSnapshotDetailed,
+  readRecreatedFolderAliasesFromJournal,
+  collectFolderReferenceMappingsFromCleanResult,
+  migrateFolderReferencesAfterCleanup,
+  restoreFolderReferencesAfterUndo,
+  type FolderReferenceIgnoreEntrySnapshot,
+  type FolderReferenceIgnoreRulesPayload,
+  type FolderReferenceMapping,
+  type FolderReferenceMigrationSnapshot,
+  type MigrateFolderReferencesOptions,
+  type MigrateFolderReferencesResult,
+  type RestoreFolderReferencesAfterUndoOptions,
+  type RestoreFolderReferencesAfterUndoResult
+} from './folder-reference-sync.js'

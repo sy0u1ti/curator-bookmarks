@@ -889,3 +889,344 @@ test('returns empty no-op result without calling suppression when selection is e
   assert.equal(env.suppressionReasons.length, 0)
   assert.ok(await env.getSubTree('empty-one'))
 })
+
+test('undoFolderStructureClean exposes recreatedFolderIdMap without leaking rolled-back wrapper aliases and tracks partial empty deletions', async () => {
+  const tree = [
+    makeFolder('0', '', [
+      makeFolder('1', '书签栏', [
+        makeFolder('wrap-outer', '外层', [
+          makeFolder('wrap-inner', '内层', [
+            makeFolder('wrap-target', '资料', [makeBookmark('bm-1', 'Doc', 'https://doc.example')])
+          ])
+        ]),
+        makeFolder('dup-keep', 'Work', [makeBookmark('bm-2', 'W1', 'https://w1.example')]),
+        makeFolder('dup-drop', 'work', [makeBookmark('bm-3', 'W2', 'https://w2.example')]),
+        makeFolder('empty-outer', '空外层', [makeFolder('empty-leaf', '空底层', [])])
+      ])
+    ])
+  ]
+
+  const env = createSimulatedBookmarkEnv(tree)
+  const plan = scanFolderStructureIssues(env.getTreeSnapshot())
+
+  // Inject failure on removing empty-outer after empty-leaf succeeds
+  const failingDeps = {
+    ...env.deps,
+    removeBookmark: async (id: string) => {
+      if (id === 'empty-outer') throw new Error('blocked empty-outer')
+      return env.deps.removeBookmark(id)
+    }
+  }
+  const applyResult = await applyFolderStructureClean(
+    plan,
+    plan.allIssues.map((issue) => issue.id),
+    failingDeps
+  )
+  assert.equal(applyResult.appliedCount, 2)
+  assert.equal(applyResult.failedCount, 1)
+  assert.deepEqual(applyResult.partiallyRemovedEmptyFolderIds, ['empty-leaf'])
+
+  // Undo wrapper with move failure must roll back wrappers and NOT leak their IDs into recreatedFolderIdMap
+  const undoDeps = {
+    ...env.deps,
+    moveBookmark: async (id: string, parentId: string, index?: number) => {
+      if (id === 'wrap-target') throw new Error('blocked wrapper target move')
+      return env.deps.moveBookmark(id, parentId, index)
+    }
+  }
+  const undoResult = await undoFolderStructureClean(applyResult.undoSnapshot, undoDeps)
+  assert.equal(undoResult.failedCount, 1)
+  assert.ok(undoResult.recreatedFolderIdMap?.['dup-drop'])
+  assert.equal(undoResult.recreatedFolderIdMap?.['wrap-outer'], undefined)
+  assert.equal(undoResult.recreatedFolderIdMap?.['wrap-inner'], undefined)
+  assert.ok(undoResult.remainingSnapshot)
+  assert.equal(undoResult.remainingSnapshot.records.length, 1)
+  assert.equal(undoResult.remainingSnapshot.records[0].kind, 'wrapper')
+})
+
+test('Issue 6a: empty subtree undo rolls back parent on child creation failure and partial leaf deletion emits undo record', async () => {
+  // 6a-apply: E -> [Leaf1, Leaf2]; Leaf1 deleted, Leaf2 fails -> emits undo record for Leaf1 under E
+  {
+    const tree = [
+      makeFolder('0', '', [
+        makeFolder('1', '书签栏', [
+          makeFolder('E', '空父夹', [
+            makeFolder('leaf1', '叶夹1', []),
+            makeFolder('leaf2', '叶夹2', [])
+          ])
+        ])
+      ])
+    ]
+    const env = createSimulatedBookmarkEnv(tree)
+    const plan = scanFolderStructureIssues(env.getTreeSnapshot())
+    const failingDeps = {
+      ...env.deps,
+      removeBookmark: async (id: string) => {
+        if (id === 'leaf2') throw new Error('blocked leaf2')
+        return env.deps.removeBookmark(id)
+      }
+    }
+    const applyRes = await applyFolderStructureClean(plan, plan.allIssues.map((i) => i.id), failingDeps)
+    assert.equal(applyRes.failedCount, 1)
+    assert.ok(applyRes.undoSnapshot, 'Partial leaf deletion must emit undoSnapshot')
+    assert.equal(applyRes.undoSnapshot.records.length, 1)
+    assert.equal(applyRes.undoSnapshot.records[0].kind, 'empty')
+    assert.equal(applyRes.undoSnapshot.records[0].parentId, 'E')
+
+    const undoRes = await undoFolderStructureClean(applyRes.undoSnapshot, env.deps)
+    assert.equal(undoRes.failedCount, 0)
+    assert.ok(undoRes.recreatedFolderIdMap?.['leaf1'])
+    const eChildren = await env.getChildren('E')
+    assert.deepEqual(eChildren.map((c) => c.title), ['叶夹1', '叶夹2'])
+  }
+
+  // 6a-undo: E -> C deleted; undo creates E then fails creating C -> must roll back E without duplicate or alias leak
+  {
+    const tree = [
+      makeFolder('0', '', [
+        makeFolder('1', '书签栏', [
+          makeFolder('E', '空父夹', [makeFolder('C', '空子夹', [])])
+        ])
+      ])
+    ]
+    const env = createSimulatedBookmarkEnv(tree)
+    const plan = scanFolderStructureIssues(env.getTreeSnapshot())
+    const applyRes = await applyFolderStructureClean(plan, plan.allIssues.map((i) => i.id), env.deps)
+    assert.equal(applyRes.failedCount, 0)
+    assert.ok(applyRes.undoSnapshot)
+
+    let failChildOnce = true
+    const undoFailDeps = {
+      ...env.deps,
+      createBookmark: async (payload: chrome.bookmarks.CreateDetails) => {
+        if (payload.title === '空子夹' && failChildOnce) {
+          failChildOnce = false
+          throw new Error('blocked child C')
+        }
+        return env.deps.createBookmark(payload)
+      }
+    }
+    const undo1 = await undoFolderStructureClean(applyRes.undoSnapshot, undoFailDeps)
+    assert.equal(undo1.failedCount, 1)
+    assert.equal(undo1.recreatedFolderIdMap?.['E'], undefined, 'Rolled-back E must not leak into recreatedFolderIdMap')
+    assert.equal((await env.getChildren('1')).length, 0, 'Rolled-back E must not remain as orphan folder')
+    assert.ok(undo1.remainingSnapshot)
+
+    const undo2 = await undoFolderStructureClean(undo1.remainingSnapshot, env.deps)
+    assert.equal(undo2.failedCount, 0)
+    assert.equal(undo2.remainingSnapshot, null)
+    const barChildren = await env.getChildren('1')
+    assert.equal(barChildren.length, 1, 'Retry must produce exactly one E folder')
+    assert.equal(barChildren[0].id, undo2.recreatedFolderIdMap?.['E'])
+    const eChildren = await env.getChildren(barChildren[0].id)
+    assert.equal(eChildren.length, 1)
+    assert.equal(eChildren[0].title, '空子夹')
+  }
+})
+
+test('Issue 6b: partial wrapper chain removal (Inner removed, Outer failed) restores Inner inside surviving Outer', async () => {
+  const tree = [
+    makeFolder('0', '', [
+      makeFolder('1', '书签栏', [
+        makeFolder('Outer', '外层', [
+          makeFolder('Inner', '内层', [
+            makeFolder('Projects', '项目', [makeBookmark('bm1', 'P1', 'https://p1.example')])
+          ])
+        ])
+      ])
+    ])
+  ]
+  const env = createSimulatedBookmarkEnv(tree)
+  const plan = scanFolderStructureIssues(env.getTreeSnapshot())
+  const failingDeps = {
+    ...env.deps,
+    removeBookmark: async (id: string) => {
+      if (id === 'Outer') throw new Error('blocked Outer removal')
+      return env.deps.removeBookmark(id)
+    }
+  }
+  const applyRes = await applyFolderStructureClean(plan, plan.allIssues.map((i) => i.id), failingDeps)
+  assert.equal(applyRes.failedCount, 1)
+  assert.ok(applyRes.undoSnapshot)
+  assert.equal(applyRes.undoSnapshot.records.length, 1)
+  assert.equal(applyRes.undoSnapshot.records[0].kind, 'wrapper')
+  assert.equal(applyRes.undoSnapshot.records[0].survivingWrapperId, 'Outer')
+
+  const undoRes = await undoFolderStructureClean(applyRes.undoSnapshot, env.deps)
+  assert.equal(undoRes.failedCount, 0)
+  assert.equal(undoRes.restoredOperationCount, 1)
+  assert.ok(undoRes.recreatedFolderIdMap?.['Inner'])
+
+  // Verify real hierarchy: Bar -> Outer -> Inner' -> Projects -> bm1
+  const barChildren = await env.getChildren('1')
+  assert.deepEqual(barChildren.map((c) => c.id), ['Outer'])
+  const outerChildren = await env.getChildren('Outer')
+  assert.equal(outerChildren.length, 1)
+  assert.equal(outerChildren[0].id, undoRes.recreatedFolderIdMap?.['Inner'])
+  const innerChildren = await env.getChildren(outerChildren[0].id)
+  assert.deepEqual(innerChildren.map((c) => c.id), ['Projects'])
+})
+
+test('R2 Issue 3: duplicate-sibling undo rolls back empty folder when all child moves fail and reuses folder when partial moves fail', async () => {
+  // 3a: Sole child move fails once -> rolls back empty duplicate folder, no alias leak, retry restores cleanly
+  {
+    const tree = [
+      makeFolder('0', '', [
+        makeFolder('1', '书签栏', [
+          makeFolder('K', 'Dev', [makeBookmark('bm-k1', 'K1', 'https://k1.example'), makeBookmark('bm-k2', 'K2', 'https://k2.example')]),
+          makeFolder('D', 'dev', [makeBookmark('bm-d1', 'D1', 'https://d1.example')])
+        ])
+      ])
+    ]
+    const env = createSimulatedBookmarkEnv(tree)
+    const plan = scanFolderStructureIssues(env.getTreeSnapshot())
+    const applyRes = await applyFolderStructureClean(plan, plan.allIssues.map((i) => i.id), env.deps)
+    assert.ok(applyRes.undoSnapshot)
+
+    let failMoveOnce = true
+    const failMoveDeps = {
+      ...env.deps,
+      moveBookmark: async (id: string, parentId: string, index?: number) => {
+        if (id === 'bm-d1' && failMoveOnce) {
+          failMoveOnce = false
+          throw new Error('blocked move bm-d1')
+        }
+        return env.deps.moveBookmark(id, parentId, index)
+      }
+    }
+    const undo1 = await undoFolderStructureClean(applyRes.undoSnapshot, failMoveDeps)
+    assert.equal(undo1.failedCount, 1)
+    assert.equal(undo1.recreatedFolderIdMap?.['D'], undefined, 'Must not publish alias for rolled-back empty duplicate folder')
+    assert.equal((await env.getChildren('1')).length, 1, 'Empty duplicate folder must be rolled back')
+    assert.ok(undo1.remainingSnapshot, 'Must retain remainingSnapshot for retry')
+
+    const undo2 = await undoFolderStructureClean(undo1.remainingSnapshot, env.deps)
+    assert.equal(undo2.failedCount, 0)
+    assert.equal(undo2.remainingSnapshot, null)
+    assert.ok(undo2.recreatedFolderIdMap?.['D'])
+    const restoredChildren = await env.getChildren(undo2.recreatedFolderIdMap!['D'])
+    assert.deepEqual(restoredChildren.map((c) => c.id), ['bm-d1'])
+  }
+
+  // 3b: 2 children in D -> 1st succeeds, 2nd fails -> keeps folder & alias, retry reuses same folder without duplicate
+  {
+    const tree = [
+      makeFolder('0', '', [
+        makeFolder('1', '书签栏', [
+          makeFolder('K', 'Dev', [makeBookmark('bm-k1', 'K1', 'https://k1.example'), makeBookmark('bm-k2', 'K2', 'https://k2.example'), makeBookmark('bm-k3', 'K3', 'https://k3.example')]),
+          makeFolder('D', 'dev', [makeBookmark('bm-d1', 'D1', 'https://d1.example'), makeBookmark('bm-d2', 'D2', 'https://d2.example')])
+        ])
+      ])
+    ]
+    const env = createSimulatedBookmarkEnv(tree)
+    const plan = scanFolderStructureIssues(env.getTreeSnapshot())
+    const applyRes = await applyFolderStructureClean(plan, plan.allIssues.map((i) => i.id), env.deps)
+    assert.ok(applyRes.undoSnapshot)
+
+    let failSecondOnce = true
+    const partialDeps = {
+      ...env.deps,
+      moveBookmark: async (id: string, parentId: string, index?: number) => {
+        if (id === 'bm-d2' && failSecondOnce) {
+          failSecondOnce = false
+          throw new Error('blocked move bm-d2')
+        }
+        return env.deps.moveBookmark(id, parentId, index)
+      }
+    }
+    const undo1 = await undoFolderStructureClean(applyRes.undoSnapshot, partialDeps)
+    assert.equal(undo1.failedCount, 1)
+    const createdId = undo1.recreatedFolderIdMap?.['D']
+    assert.ok(createdId, 'Partial move folder with restored child must publish alias')
+    assert.ok(undo1.remainingSnapshot)
+
+    const undo2 = await undoFolderStructureClean(undo1.remainingSnapshot, env.deps)
+    assert.equal(undo2.failedCount, 0)
+    assert.equal(undo2.remainingSnapshot, null)
+    assert.equal((await env.getChildren('1')).length, 2, 'Retry must reuse created folder instead of duplicating')
+    const finalChildren = await env.getChildren(createdId!)
+    assert.deepEqual(finalChildren.map((c) => c.id), ['bm-d1', 'bm-d2'])
+  }
+})
+
+test('R2 Issue 1B (cleaner): undoFolderStructureClean honors initialAliasMap so wrapper A can wrap recreated target T-new after B undo', async () => {
+  const tree = [
+    makeFolder('0', '', [
+      makeFolder('1', '书签栏', [
+        makeFolder('W', '外层W', [
+          makeFolder('T', '内层T', [makeBookmark('bm1', 'Doc', 'https://doc.example')])
+        ])
+      ])
+    ])
+  ]
+  const env = createSimulatedBookmarkEnv(tree)
+  const plan = scanFolderStructureIssues(env.getTreeSnapshot())
+  const applyA = await applyFolderStructureClean(plan, plan.allIssues.map((i) => i.id), env.deps)
+  assert.ok(applyA.undoSnapshot)
+
+  // Simulate B merging T->K and then undoing T->9001: T is gone, 9001 now holds bm1 under Bar ('1')
+  await env.deps.removeBookmark('bm1')
+  await env.deps.removeBookmark('T')
+  const recreatedT = await env.deps.createBookmark({ parentId: '1', title: '内层T', index: 0 })
+  await env.deps.createBookmark({ parentId: recreatedT.id, title: 'Doc', url: 'https://doc.example' })
+
+  const undoA = await undoFolderStructureClean(applyA.undoSnapshot, {
+    ...env.deps,
+    initialAliasMap: { T: recreatedT.id }
+  })
+  assert.equal(undoA.failedCount, 0)
+  assert.equal(undoA.restoredOperationCount, 1)
+  assert.ok(undoA.recreatedFolderIdMap?.['W'])
+  assert.equal(undoA.recreatedFolderIdMap?.['T'], undefined, 'External alias T must not leak into A recreatedFolderIdMap')
+  const wChildren = await env.getChildren(undoA.recreatedFolderIdMap!['W'])
+  assert.deepEqual(wChildren.map((c) => c.id), [recreatedT.id])
+})
+
+test('R3 Issue 5: partial duplicate-sibling undo retry restores original [first, second, third] child order', async () => {
+  const tree = [
+    makeFolder('0', '', [
+      makeFolder('1', '书签栏', [
+        makeFolder('K', 'Dev', [
+          makeBookmark('k1', 'K1', 'https://k1.example'),
+          makeBookmark('k2', 'K2', 'https://k2.example'),
+          makeBookmark('k3', 'K3', 'https://k3.example'),
+          makeBookmark('k4', 'K4', 'https://k4.example')
+        ]),
+        makeFolder('D', 'dev', [
+          makeBookmark('first', 'First', 'https://first.example'),
+          makeBookmark('second', 'Second', 'https://second.example'),
+          makeBookmark('third', 'Third', 'https://third.example')
+        ])
+      ])
+    ])
+  ]
+  const env = createSimulatedBookmarkEnv(tree)
+  const plan = scanFolderStructureIssues(env.getTreeSnapshot())
+  const applyRes = await applyFolderStructureClean(plan, plan.allIssues.map((i) => i.id), env.deps)
+  assert.ok(applyRes.undoSnapshot)
+
+  // First undo: fail only 'first', let 'second' and 'third' move into recreated folder
+  let failFirstOnce = true
+  const failFirstDeps = {
+    ...env.deps,
+    moveBookmark: async (id: string, parentId: string, index?: number) => {
+      if (id === 'first' && failFirstOnce) {
+        failFirstOnce = false
+        throw new Error('transient move failure on first')
+      }
+      return env.deps.moveBookmark(id, parentId, index)
+    }
+  }
+  const undo1 = await undoFolderStructureClean(applyRes.undoSnapshot, failFirstDeps)
+  assert.equal(undo1.failedCount, 1)
+  const recreatedId = undo1.recreatedFolderIdMap?.['D']
+  assert.ok(recreatedId)
+  assert.deepEqual((await env.getChildren(recreatedId!)).map((c) => c.id), ['second', 'third'])
+  assert.ok(undo1.remainingSnapshot)
+
+  // Retry undo: 'first' must be inserted at index 0 -> ['first', 'second', 'third']
+  const undo2 = await undoFolderStructureClean(undo1.remainingSnapshot, env.deps)
+  assert.equal(undo2.failedCount, 0)
+  assert.equal(undo2.remainingSnapshot, null)
+  assert.deepEqual((await env.getChildren(recreatedId!)).map((c) => c.id), ['first', 'second', 'third'])
+})

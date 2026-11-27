@@ -280,13 +280,17 @@
     1. `src/shared/auto-backup-index.ts` 仍以 `typeof document !== 'undefined'` 判断是否查询 Web Lock；无 DOM 的 MV3 Service Worker 回退查本模块 Map，会把仍在持锁的 Options 页误判为已离开（`!leaseHeld`），在零写入批量归类微窗口内绕过 `promoteOnLiveMutation: false` 提前晋升并淘汰最旧恢复点。
     2. `src/shared/domain-rules.ts` 的常规规则写入（`mutateBookmarkRoutingRules`）未推进 `curatorTagGovernanceEpoch`；在 `stageAutoBackup` 读取规则与标签之间交替执行“新增临时规则 -> 删除临时规则 -> 改标签”时，仍可能提交包含已删临时规则与新标签的混合快照。
 
-- [ ] **R5-2 目录合并、套娃展开与移出清理时同步迁移新标签页书签来源、最近目录与忽略规则引用**
+- [!] **R5-2 目录合并、套娃展开与移出清理时同步迁移新标签页书签来源、最近目录与忽略规则引用**
   - **类别**：功能闭环
   - **目标**：合并重复文件夹、移出小文件夹书签并删夹、或展开单子目录套娃链时，自动将指向旧目录的新标签页书签来源、最近移动目录与体检目录忽略规则迁移至承接目录，避免新标签页书签视图变空或忽略规则失效。
   - **证据/问题点**：`src/options/sections/folder-cleanup.ts:232, 244`（`moveBookmarksAndRemoveFolders`、`mergeFolders`）与 `src/shared/folder-structure-cleaner.ts:1269, 1421`（同名目录合并、套娃包装目录移除）把书签迁入目标目录后直接调用 `removeBookmark` 删除旧目录，未迁移辅助存储中的目录 ID：`STORAGE_KEYS.newTabFolderSettings.selectedFolderIds`（`src/newtab/folder-settings.ts:41-48`）因数组非空既不切换到保留目录也不回退默认目录，当用户仅勾选被合并目录时新标签页书签直接变空；`src/shared/backup-restore-sync.ts:125-137` 在删除事件中直接把旧目录从 `STORAGE_KEYS.recentTargetFolderIds` 移除；`STORAGE_KEYS.ignoreRules.folders`（`src/options/sections/ignore.ts:52-65`）继续保留已删除的 `folderId`，体检再次扫描时忽略规则失效。
   - **涉及文件**：`src/shared/backup-restore-sync.ts`、`src/options/sections/folder-cleanup.ts`、`src/options/components/FolderStructureCleanerPanel.tsx`、`src/shared/backup.test.ts`、`src/options/folder-cleanup-safety.test.mjs`。
   - **设计规格（最小改动范围）**：在 `src/shared/backup-restore-sync.ts`（现 230 行，不膨胀 `folder-structure-cleaner.ts`）新增目录引用迁移与快照还原函数：接收实际执行成功的目录映射列表，在存储事务中将 `STORAGE_KEYS.newTabFolderSettings.selectedFolderIds`、`STORAGE_KEYS.recentTargetFolderIds` 与 `STORAGE_KEYS.ignoreRules.folders` 中的旧目录 ID 原位替换为承接目录 ID 并保序去重（`ignoreRules.folders` 同步更新承接目录的 `title` 与 `path`）；对纯空目录删除（无承接目录）剔除失效目录 ID，若剔除后原本非空的 `selectedFolderIds` 变为空数组则回退至 `findDefaultNewTabSourceFolder` 默认来源而非留死 ID。按矩阵次序先执行目录树整理、待删除事件收敛后写入映射；`FolderStructureCleanerPanel.tsx:562` 保存引用变更快照并在点击「撤销上次瘦身」重建目录后迁移回新目录 ID。辅助存储写失败不回滚已完成目录整理，在状态栏附加警告并记录 `[Curator]` 日志。
   - **验收标准（DoD）**：将源目录设为新标签页唯一书签来源，并加入最近移动目录与体检目录忽略规则；分别执行「同名目录合并」与「套娃链展开」，新标签页自动切换显示承接目录书签且不出现空白态，最近目录与忽略规则均指向承接目录且无重复项；执行「撤销上次瘦身」后引用切回恢复目录；删除纯空已选目录后新标签页自动回退有效来源；模拟本地存储写失败时显示明确警告；通过 `npm run typecheck`、`npm test` 与 `src/options/folder-cleanup-safety.test.mjs`。
+  - **未解决问题（第 5 轮审查仍 FAIL，依规则标 [!] 暂结）**：
+    1. `src/shared/folder-reference-sync.ts` 在多页并发链式清理（`W→T` 与 `T→K`，`B` 先写、`A` 后写）且最近目录初始为 `[T, W, K]` 并经 SW 删空后，按已折叠的 `K` 回插 `W` 得到 `[W, K]`，整序列相等校验无法继承 `[T, W, K]`，`B→A` 撤销后最近目录漏掉排在 `W` 之前的独立 `T′`。
+    2. `src/shared/folder-reference-sync.ts` 补偿 `A` 的 `pendingFallback` 临时回退来源时仅将其替换为接入键 `T`，当同批 `B` 还将另一独立来源 `U→K` 合并至同一承接目录（初始 `[W, U]`）时，`B.snapshot.before` 漏记 `U`，撤销后丢失 `U′`。
+    3. `src/shared/folder-reference-sync.ts` 跨跳原序继承采用整列表投影完全相等判据；当初始 `[W, T]` 在 `B` 与 `A` 两次引用事务之间被用户仅于末尾追加无关项 `X` 时，未继承含 `T` 的原序，`B→A` 撤销后丢掉原有的 `T′`。
 
 - [ ] **R5-3 统一新标签页与打开标签页工作台的窗口快照落点及部分失败空目录回滚**
   - **类别**：功能闭环

@@ -8,6 +8,14 @@ import {
   useState
 } from 'react'
 import { withSuppressedAutoBookmarkMutations } from '../../shared/auto-mutation-suppression.js'
+import {
+  captureRecentTargetFolderIdsSnapshotDetailed,
+  collectFolderReferenceMappingsFromCleanResult,
+  migrateFolderReferencesAfterCleanup,
+  readRecreatedFolderAliasesFromJournal,
+  restoreFolderReferencesAfterUndo,
+  type FolderReferenceMigrationSnapshot
+} from '../../shared/backup-restore-sync.js'
 import { createAutoBackupBeforeDangerousOperation } from '../../shared/backup.js'
 import { getBookmarkTree } from '../../shared/bookmarks-api.js'
 import {
@@ -305,6 +313,7 @@ export function FolderStructureCleanerPanel({
   const [statusMessage, setStatusMessage] = useState<string>('')
   const [statusTone, setStatusTone] = useState<StatusTone>('neutral')
   const [undoSnapshot, setUndoSnapshot] = useState<FolderStructureUndoSnapshot | null>(null)
+  const [referenceUndoSnapshot, setReferenceUndoSnapshot] = useState<FolderReferenceMigrationSnapshot | null>(null)
   const [cleanConfirmOpen, setCleanConfirmOpen] = useState<boolean>(false)
 
   const searchInputId = useId()
@@ -468,7 +477,12 @@ export function FolderStructureCleanerPanel({
     filteredItems.every((indexedItem) => effectiveSelectedIds.has(indexedItem.issue.id))
 
   const isBusy = loading || busyAction !== 'idle'
-  const hasUndoSnapshot = hasUndoableFolderStructureCleanChanges(undoSnapshot)
+  const hasPendingReferenceUndo = Boolean(
+    referenceUndoSnapshot &&
+    Object.keys(referenceUndoSnapshot.pendingRecreatedFolderIdMap || {}).length > 0
+  )
+  const hasUndoSnapshot =
+    hasUndoableFolderStructureCleanChanges(undoSnapshot) || hasPendingReferenceUndo
 
   const filterTabs: ReadonlyArray<{
     tab: CleanerFilterTab
@@ -559,10 +573,23 @@ export function FolderStructureCleanerPanel({
         estimatedChangeCount
       })
 
+      const preRecentSnapshot = await captureRecentTargetFolderIdsSnapshotDetailed()
       const applyResult = await withSuppressedAutoBookmarkMutations(
         () => applyFolderStructureClean(scanPlan, selectedIdList, { suppressAutoMutations: false }),
         { reason: 'folder-structure-cleaner-apply' }
       )
+
+      const refMappings = collectFolderReferenceMappingsFromCleanResult(
+        applyResult.undoSnapshot,
+        applyResult.partiallyRemovedEmptyFolderIds
+      )
+      const refMigration = refMappings.length > 0
+        ? await migrateFolderReferencesAfterCleanup({
+            mappings: refMappings,
+            preOperationRecentTargetFolderIds: preRecentSnapshot.ids,
+            preOperationRecentReadError: preRecentSnapshot.error
+          })
+        : null
 
       if (!mountedRef.current) {
         return
@@ -570,6 +597,7 @@ export function FolderStructureCleanerPanel({
 
       if (applyResult.undoSnapshot) {
         setUndoSnapshot(applyResult.undoSnapshot)
+        setReferenceUndoSnapshot(refMigration?.snapshot ?? null)
       }
       setSelectedIssueIds(new Set())
 
@@ -593,13 +621,22 @@ export function FolderStructureCleanerPanel({
       if (applyResult.failedCount > 0) {
         summaryParts.push(`${applyResult.failedCount} 项执行失败`)
       }
+      const refWarning = refMigration && refMigration.errors.length > 0
+        ? `部分目录引用同步失败（${refMigration.errors.join('；')}）`
+        : ''
+      if (refWarning) {
+        summaryParts.push(refWarning)
+      }
 
       if (applyResult.failedCount > 0) {
         setStatusMessage(`${summaryParts.join('，')}。`)
-        setStatusTone(applyResult.appliedCount > 0 ? 'warning' : 'error')
+        setStatusTone(applyResult.appliedCount > 0 || Boolean(applyResult.undoSnapshot) ? 'warning' : 'error')
       } else if (applyResult.appliedCount === 0) {
-        setStatusMessage('选中的目录在扫描后已被外部修改或清理，未执行改动。')
-        setStatusTone('neutral')
+        setStatusMessage(refWarning ? `未执行完整目录改动，且${refWarning}。` : '选中的目录在扫描后已被外部修改或清理，未执行改动。')
+        setStatusTone(refWarning ? 'warning' : 'neutral')
+      } else if (refWarning) {
+        setStatusMessage(`已完成结构瘦身：${summaryParts.join('，')}。可随时点击「撤销上次瘦身」。`)
+        setStatusTone('warning')
       } else {
         setStatusMessage(`已完成结构瘦身：${summaryParts.join('，')}。可随时点击「撤销上次瘦身」。`)
         setStatusTone('success')
@@ -622,27 +659,65 @@ export function FolderStructureCleanerPanel({
   }
 
   const handleUndoClean = async () => {
-    if (mutatingRef.current || isBusy || !undoSnapshot || !hasUndoSnapshot) {
+    if (mutatingRef.current || isBusy || !hasUndoSnapshot) {
       return
     }
 
     const snapshotToRestore = undoSnapshot
+    const refSnapshotToRestore = referenceUndoSnapshot
+    const hasTreeUndo = hasUndoableFolderStructureCleanChanges(snapshotToRestore)
     mutatingRef.current = true
     setBusyAction('undoing')
-    setStatusMessage('正在撤销上次瘦身并还原目录层级与位置…')
+    setStatusMessage(hasTreeUndo ? '正在撤销上次瘦身并还原目录层级与位置…' : '正在重试恢复上次瘦身的目录引用…')
     setStatusTone('neutral')
 
     try {
-      const undoResult = await withSuppressedAutoBookmarkMutations(
-        () => undoFolderStructureClean(snapshotToRestore, { suppressAutoMutations: false }),
-        { reason: 'folder-structure-cleaner-undo' }
+      const journalAliases = hasTreeUndo ? await readRecreatedFolderAliasesFromJournal() : {}
+      const undoResult = hasTreeUndo
+        ? await withSuppressedAutoBookmarkMutations(
+            () => undoFolderStructureClean(snapshotToRestore, { suppressAutoMutations: false, initialAliasMap: journalAliases }),
+            { reason: 'folder-structure-cleaner-undo' }
+          )
+        : {
+            restoredOperationCount: 0,
+            recreatedFolderCount: 0,
+            movedBackChildCount: 0,
+            skippedCount: 0,
+            failedCount: 0,
+            remainingSnapshot: null,
+            recreatedFolderIdMap: {} as Record<string, string>
+          }
+
+      const hasPendingAliases = Boolean(
+        refSnapshotToRestore &&
+        Object.keys(refSnapshotToRestore.pendingRecreatedFolderIdMap || {}).length > 0
       )
+      const shouldRestoreReferences = Boolean(
+        refSnapshotToRestore &&
+        ((undoResult.recreatedFolderIdMap && Object.keys(undoResult.recreatedFolderIdMap).length > 0) ||
+          hasPendingAliases)
+      )
+      const refRestore = shouldRestoreReferences
+        ? await restoreFolderReferencesAfterUndo({
+            snapshot: refSnapshotToRestore,
+            recreatedFolderIdMap: undoResult.recreatedFolderIdMap || {}
+          })
+        : null
 
       if (!mountedRef.current) {
         return
       }
 
-      setUndoSnapshot(undoResult.remainingSnapshot)
+      const nextTreeUndo = undoResult.remainingSnapshot
+      const candidateRefUndo = refRestore ? refRestore.remainingSnapshot : refSnapshotToRestore
+      const candidateHasPendingAliases = Boolean(
+        candidateRefUndo &&
+        Object.keys(candidateRefUndo.pendingRecreatedFolderIdMap || {}).length > 0
+      )
+      setUndoSnapshot(nextTreeUndo)
+      setReferenceUndoSnapshot(
+        nextTreeUndo ? candidateRefUndo : candidateHasPendingAliases ? candidateRefUndo : null
+      )
 
       const summaryParts: string[] = []
       if (undoResult.recreatedFolderCount > 0) {
@@ -657,13 +732,41 @@ export function FolderStructureCleanerPanel({
       if (undoResult.failedCount > 0) {
         summaryParts.push(`${undoResult.failedCount} 项撤销失败`)
       }
+      const refRestoreWarning = refRestore && refRestore.errors.length > 0
+        ? `部分目录引用恢复失败（${refRestore.errors.join('；')}）`
+        : ''
+      if (refRestoreWarning) {
+        summaryParts.push(refRestoreWarning)
+      }
 
-      if (undoResult.failedCount > 0) {
+      if (!hasTreeUndo) {
+        if (refRestoreWarning) {
+          setStatusMessage(`${refRestoreWarning}。可再次点击「撤销上次瘦身」重试。`)
+          setStatusTone('warning')
+        } else if (refRestore?.changed) {
+          setStatusMessage('已恢复上次瘦身的目录引用。')
+          setStatusTone('success')
+        } else {
+          setStatusMessage('上次瘦身涉及的目录引用已是最新，无需重复恢复。')
+          setStatusTone('neutral')
+        }
+      } else if (undoResult.failedCount > 0) {
         setStatusMessage(`${summaryParts.join('，')}。`)
-        setStatusTone(undoResult.restoredOperationCount > 0 ? 'warning' : 'error')
+        setStatusTone(undoResult.restoredOperationCount > 0 || Boolean(refRestore?.changed) ? 'warning' : 'error')
       } else if (undoResult.restoredOperationCount === 0) {
-        setStatusMessage('上次瘦身涉及的目录已在外部变更或恢复，无需重复撤销。')
-        setStatusTone('neutral')
+        if (refRestoreWarning) {
+          setStatusMessage(`${refRestoreWarning}。`)
+          setStatusTone('warning')
+        } else if (refRestore?.changed) {
+          setStatusMessage('已恢复上次瘦身的目录引用。')
+          setStatusTone('success')
+        } else {
+          setStatusMessage('上次瘦身涉及的目录已在外部变更或恢复，无需重复撤销。')
+          setStatusTone('neutral')
+        }
+      } else if (refRestoreWarning) {
+        setStatusMessage(`已撤销上次瘦身：${summaryParts.join('，')}。`)
+        setStatusTone('warning')
       } else {
         setStatusMessage(`已撤销上次瘦身：${summaryParts.join('，')}。`)
         setStatusTone('success')

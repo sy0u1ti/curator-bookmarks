@@ -6,6 +6,7 @@ import {
   moveBookmark,
   removeBookmark
 } from './bookmarks-api.js'
+import { readRecreatedFolderAliasesFromJournal } from './folder-reference-sync.js'
 
 export const BOOKMARK_ROOT_CONTAINER_ID = '0'
 
@@ -140,6 +141,7 @@ export interface WrapperUnwrapUndoRecord {
     originalId: string
     title: string
   }>
+  survivingWrapperId?: string
 }
 
 export interface DuplicateSiblingMovedChildUndoEntry {
@@ -156,6 +158,8 @@ export interface DuplicateSiblingMergedFolderUndoEntry {
   parentId: string
   originalIndex: number
   movedChildren: DuplicateSiblingMovedChildUndoEntry[]
+  recreatedFolderId?: string
+  originalChildOrder?: ReadonlyArray<{ nodeId: string; originalIndex: number }>
 }
 
 export interface DuplicateSiblingMergeUndoRecord {
@@ -194,6 +198,7 @@ export interface FolderStructureCleanExecutionDeps {
     operation: () => Promise<Result>,
     reason: string
   ) => Promise<Result>
+  initialAliasMap?: ReadonlyMap<string, string> | Readonly<Record<string, string>>
 }
 
 export interface FolderStructureCleanApplyResult {
@@ -207,6 +212,7 @@ export interface FolderStructureCleanApplyResult {
   removedDuplicateFolderCount: number
   movedChildCount: number
   undoSnapshot: FolderStructureUndoSnapshot | null
+  partiallyRemovedEmptyFolderIds?: string[]
 }
 
 export interface FolderStructureCleanUndoResult {
@@ -216,6 +222,7 @@ export interface FolderStructureCleanUndoResult {
   skippedCount: number
   failedCount: number
   remainingSnapshot: FolderStructureUndoSnapshot | null
+  recreatedFolderIdMap?: Record<string, string>
 }
 
 interface AnalyzedFolderNode {
@@ -1063,12 +1070,18 @@ async function resolveLiveChildIndex(
   return 0
 }
 
-function resolveAliasedId(originalId: string, aliasMap: ReadonlyMap<string, string>): string {
+function resolveAliasedId(
+  originalId: string,
+  aliasMap: ReadonlyMap<string, string>,
+  externalAliasMap?: ReadonlyMap<string, string>
+): string {
   let currentId = normalizeId(originalId)
   const visitedIds = new Set<string>()
-  while (currentId && aliasMap.has(currentId) && !visitedIds.has(currentId)) {
+  while (currentId && !visitedIds.has(currentId)) {
+    const nextId = aliasMap.get(currentId) || externalAliasMap?.get(currentId)
+    if (!nextId) break
     visitedIds.add(currentId)
-    currentId = aliasMap.get(currentId) || currentId
+    currentId = nextId
   }
   return currentId
 }
@@ -1125,6 +1138,7 @@ export async function applyFolderStructureClean(
     async () => {
       const resolvedDeps = resolveExecutionDeps(deps)
       const undoRecords: FolderStructureUndoRecord[] = []
+      const partiallyRemovedEmptyFolderIds: string[] = []
 
       let appliedCount = 0
       let skippedCount = 0
@@ -1428,6 +1442,9 @@ export async function applyFolderStructureClean(
 
         if (wrapperRemovalFailed) {
           failedCount += 1
+          const survivingWrapper =
+            verifiedWrapperFolders[verifiedWrapperFolders.length - removedInThisChain - 1]
+          const survivingWrapperId = survivingWrapper?.originalId || ''
           if (removedInThisChain > 0) {
             removedWrapperFolderCount += removedInThisChain
             undoRecords.push({
@@ -1438,8 +1455,28 @@ export async function applyFolderStructureClean(
               targetFolderId: wrapperChain.targetFolderId,
               wrapperFolders: verifiedWrapperFolders.slice(
                 verifiedWrapperFolders.length - removedInThisChain
-              )
+              ),
+              ...(survivingWrapperId ? { survivingWrapperId } : {})
             })
+          } else if (survivingWrapperId) {
+            let rolledBackMove = false
+            try {
+              await resolvedDeps.moveBookmark(wrapperChain.targetFolderId, survivingWrapperId, 0)
+              rolledBackMove = true
+            } catch {
+              rolledBackMove = false
+            }
+            if (!rolledBackMove) {
+              undoRecords.push({
+                kind: 'wrapper',
+                candidateId: wrapperChain.id,
+                outerParentId: liveOuterParentId,
+                outerIndex: liveOuterIndex,
+                targetFolderId: wrapperChain.targetFolderId,
+                wrapperFolders: [],
+                survivingWrapperId
+              })
+            }
           }
           continue
         }
@@ -1495,11 +1532,11 @@ export async function applyFolderStructureClean(
         collectPostOrderEmptyFolderIds(subtreeSnapshot, orderedIdsToDelete)
 
         let removeFailed = false
-        let removedSubtreeFolders = 0
+        const removedInSubtree: string[] = []
         for (const folderIdToDelete of orderedIdsToDelete) {
           try {
             await resolvedDeps.removeBookmark(folderIdToDelete)
-            removedSubtreeFolders += 1
+            removedInSubtree.push(folderIdToDelete)
           } catch {
             removeFailed = true
             break
@@ -1508,8 +1545,33 @@ export async function applyFolderStructureClean(
 
         if (removeFailed) {
           failedCount += 1
+          if (removedInSubtree.length > 0) {
+            removedEmptyFolderCount += removedInSubtree.length
+            partiallyRemovedEmptyFolderIds.push(...removedInSubtree)
+            const removedSet = new Set(removedInSubtree)
+            const collectPartialDeleted = (node: EmptyFolderTreeSnapshotNode): void => {
+              let deletedBefore = 0
+              for (let childIndex = 0; childIndex < node.children.length; childIndex += 1) {
+                const child = node.children[childIndex]
+                if (removedSet.has(child.originalId)) {
+                  undoRecords.push({
+                    kind: 'empty',
+                    candidateId: emptyFolder.id + ':partial:' + child.originalId,
+                    parentId: node.originalId,
+                    originalIndex: Math.max(0, childIndex - deletedBefore),
+                    rootNode: child
+                  })
+                  deletedBefore += 1
+                } else {
+                  collectPartialDeleted(child)
+                }
+              }
+            }
+            collectPartialDeleted(subtreeSnapshot)
+          }
           continue
         }
+        const removedSubtreeFolders = removedInSubtree.length
 
         appliedCount += 1
         removedEmptyFolderCount += removedSubtreeFolders
@@ -1538,7 +1600,8 @@ export async function applyFolderStructureClean(
                 createdAt: Date.now(),
                 records: undoRecords
               }
-            : null
+            : null,
+        ...(partiallyRemovedEmptyFolderIds.length > 0 ? { partiallyRemovedEmptyFolderIds } : {})
       }
     },
     'folder-structure-clean',
@@ -1550,7 +1613,8 @@ async function recreateEmptyFolderTree(
   snapshotNode: EmptyFolderTreeSnapshotNode,
   parentId: string,
   insertIndex: number,
-  aliasMap: Map<string, string>,
+  createdIds: string[],
+  pendingAliases: Array<[string, string]>,
   createBookmarkFn: (
     payload: chrome.bookmarks.CreateDetails
   ) => Promise<chrome.bookmarks.BookmarkTreeNode>
@@ -1561,8 +1625,11 @@ async function recreateEmptyFolderTree(
     index: insertIndex
   })
   const createdId = normalizeId(createdFolder.id)
-  if (createdId && snapshotNode.originalId) {
-    aliasMap.set(snapshotNode.originalId, createdId)
+  if (createdId) {
+    createdIds.push(createdId)
+    if (snapshotNode.originalId) {
+      pendingAliases.push([snapshotNode.originalId, createdId])
+    }
   }
 
   let recreatedCount = 1
@@ -1572,7 +1639,8 @@ async function recreateEmptyFolderTree(
       childSnapshot,
       createdId,
       childIndex,
-      aliasMap,
+      createdIds,
+      pendingAliases,
       createBookmarkFn
     )
   }
@@ -1590,7 +1658,8 @@ export async function undoFolderStructureClean(
       movedBackChildCount: 0,
       skippedCount: 0,
       failedCount: 0,
-      remainingSnapshot: null
+      remainingSnapshot: null,
+      recreatedFolderIdMap: {}
     }
   }
 
@@ -1598,6 +1667,20 @@ export async function undoFolderStructureClean(
     async () => {
       const resolvedDeps = resolveExecutionDeps(deps)
       const aliasMap = new Map<string, string>()
+      const externalAliasMap = new Map<string, string>()
+      const rawExternalAliases =
+        deps.initialAliasMap !== undefined
+          ? deps.initialAliasMap instanceof Map
+            ? Array.from(deps.initialAliasMap.entries())
+            : Object.entries(deps.initialAliasMap || {})
+          : Object.entries(await readRecreatedFolderAliasesFromJournal())
+      for (const [origId, mappedId] of rawExternalAliases) {
+        const fromId = normalizeId(origId)
+        const toId = normalizeId(mappedId)
+        if (fromId && toId && fromId !== toId) {
+          externalAliasMap.set(fromId, toId)
+        }
+      }
       const failedRecordsReversed: FolderStructureUndoRecord[] = []
 
       let restoredOperationCount = 0
@@ -1610,7 +1693,7 @@ export async function undoFolderStructureClean(
         const record = snapshot.records[recordIndex]
 
         if (record.kind === 'empty') {
-          const liveParentId = resolveAliasedId(record.parentId, aliasMap)
+          const liveParentId = resolveAliasedId(record.parentId, aliasMap, externalAliasMap)
           const liveParent = await safeGetBookmarkById(resolvedDeps.getBookmarkById, liveParentId)
           if (!liveParent || !isFolderNode(liveParent)) {
             skippedCount += 1
@@ -1628,26 +1711,78 @@ export async function undoFolderStructureClean(
             Math.min(record.originalIndex, parentChildren.length)
           )
 
+          const createdEmptyIds: string[] = []
+          const pendingEmptyAliases: Array<[string, string]> = []
           try {
             const createdCount = await recreateEmptyFolderTree(
               record.rootNode,
               liveParentId,
               clampedIndex,
-              aliasMap,
+              createdEmptyIds,
+              pendingEmptyAliases,
               resolvedDeps.createBookmark
             )
+            for (const [originalId, createdId] of pendingEmptyAliases) {
+              aliasMap.set(originalId, createdId)
+            }
             recreatedFolderCount += createdCount
             restoredOperationCount += 1
           } catch {
+            let rollbackFailed = false
+            const removedRollbackIds = new Set<string>()
+            for (let rollbackIndex = createdEmptyIds.length - 1; rollbackIndex >= 0; rollbackIndex -= 1) {
+              const idToRemove = createdEmptyIds[rollbackIndex]
+              try {
+                await resolvedDeps.removeBookmark(idToRemove)
+                removedRollbackIds.add(idToRemove)
+              } catch {
+                rollbackFailed = true
+              }
+            }
             failedCount += 1
-            failedRecordsReversed.push(record)
+            if (!rollbackFailed) {
+              failedRecordsReversed.push(record)
+            } else {
+              const survivingAliasByOriginal = new Map<string, string>()
+              for (const [originalId, createdId] of pendingEmptyAliases) {
+                if (!removedRollbackIds.has(createdId)) {
+                  aliasMap.set(originalId, createdId)
+                  survivingAliasByOriginal.set(originalId, createdId)
+                }
+              }
+              const pendingSubRecords: EmptyFolderRemoveUndoRecord[] = []
+              const collectUncreated = (
+                node: EmptyFolderTreeSnapshotNode,
+                currentParentId: string,
+                currentIndex: number
+              ): void => {
+                const existingNewId = survivingAliasByOriginal.get(node.originalId)
+                if (!existingNewId) {
+                  pendingSubRecords.push({
+                    kind: 'empty',
+                    candidateId: record.candidateId + ':retry:' + node.originalId,
+                    parentId: currentParentId,
+                    originalIndex: currentIndex,
+                    rootNode: node
+                  })
+                  return
+                }
+                for (let idx = 0; idx < node.children.length; idx += 1) {
+                  collectUncreated(node.children[idx], existingNewId, idx)
+                }
+              }
+              collectUncreated(record.rootNode, liveParentId, clampedIndex)
+              for (let idx = pendingSubRecords.length - 1; idx >= 0; idx -= 1) {
+                failedRecordsReversed.push(pendingSubRecords[idx])
+              }
+            }
           }
           continue
         }
 
         if (record.kind === 'wrapper') {
-          const liveOuterParentId = resolveAliasedId(record.outerParentId, aliasMap)
-          const liveTargetId = resolveAliasedId(record.targetFolderId, aliasMap)
+          const liveOuterParentId = resolveAliasedId(record.outerParentId, aliasMap, externalAliasMap)
+          const liveTargetId = resolveAliasedId(record.targetFolderId, aliasMap, externalAliasMap)
           const liveOuterParent = await safeGetBookmarkById(
             resolvedDeps.getBookmarkById,
             liveOuterParentId
@@ -1656,35 +1791,44 @@ export async function undoFolderStructureClean(
             resolvedDeps.getBookmarkById,
             liveTargetId
           )
+          const liveSurvivingWrapperId = record.survivingWrapperId
+            ? resolveAliasedId(record.survivingWrapperId, aliasMap, externalAliasMap)
+            : ''
+          const liveSurvivingWrapper = liveSurvivingWrapperId
+            ? await safeGetBookmarkById(resolvedDeps.getBookmarkById, liveSurvivingWrapperId)
+            : null
           if (
             !liveOuterParent ||
             !isFolderNode(liveOuterParent) ||
             !liveTarget ||
             !isFolderNode(liveTarget) ||
             normalizeId(liveTarget.parentId) !== liveOuterParentId ||
-            record.wrapperFolders.length === 0
+            (liveSurvivingWrapperId ? (!liveSurvivingWrapper || !isFolderNode(liveSurvivingWrapper)) : record.wrapperFolders.length === 0)
           ) {
             skippedCount += 1
             continue
           }
 
-          const outerChildren = await safeGetChildren(resolvedDeps.getChildren, liveOuterParentId)
-          if (!outerChildren) {
-            skippedCount += 1
-            continue
+          let insertIndex = 0
+          if (!liveSurvivingWrapperId) {
+            const outerChildren = await safeGetChildren(resolvedDeps.getChildren, liveOuterParentId)
+            if (!outerChildren) {
+              skippedCount += 1
+              continue
+            }
+            const targetLiveIndex = outerChildren.findIndex(
+              (childNode) => normalizeId(childNode.id) === liveTargetId
+            )
+            insertIndex =
+              targetLiveIndex >= 0
+                ? targetLiveIndex
+                : Math.max(0, Math.min(record.outerIndex, outerChildren.length))
           }
 
-          const targetLiveIndex = outerChildren.findIndex(
-            (childNode) => normalizeId(childNode.id) === liveTargetId
-          )
-          const insertIndex =
-            targetLiveIndex >= 0
-              ? targetLiveIndex
-              : Math.max(0, Math.min(record.outerIndex, outerChildren.length))
-
           const createdWrapperIds: string[] = []
+          const pendingWrapperAliases: Array<[string, string]> = []
           try {
-            let currentParentId = liveOuterParentId
+            let currentParentId = liveSurvivingWrapperId || liveOuterParentId
             for (
               let wrapperIndex = 0;
               wrapperIndex < record.wrapperFolders.length;
@@ -1699,12 +1843,15 @@ export async function undoFolderStructureClean(
               const createdWrapperId = normalizeId(createdWrapper.id)
               createdWrapperIds.push(createdWrapperId)
               if (wrapperMeta.originalId && createdWrapperId) {
-                aliasMap.set(wrapperMeta.originalId, createdWrapperId)
+                pendingWrapperAliases.push([wrapperMeta.originalId, createdWrapperId])
               }
               currentParentId = createdWrapperId
             }
 
             await resolvedDeps.moveBookmark(liveTargetId, currentParentId, 0)
+            for (const [originalId, createdId] of pendingWrapperAliases) {
+              aliasMap.set(originalId, createdId)
+            }
             recreatedFolderCount += createdWrapperIds.length
             movedBackChildCount += 1
             restoredOperationCount += 1
@@ -1727,8 +1874,8 @@ export async function undoFolderStructureClean(
         }
 
         if (record.kind === 'duplicate-sibling') {
-          const liveParentId = resolveAliasedId(record.parentId, aliasMap)
-          const liveKeeperId = resolveAliasedId(record.keeperFolderId, aliasMap)
+          const liveParentId = resolveAliasedId(record.parentId, aliasMap, externalAliasMap)
+          const liveKeeperId = resolveAliasedId(record.keeperFolderId, aliasMap, externalAliasMap)
           const liveParent = await safeGetBookmarkById(resolvedDeps.getBookmarkById, liveParentId)
           if (!liveParent || !isFolderNode(liveParent)) {
             skippedCount += 1
@@ -1765,22 +1912,50 @@ export async function undoFolderStructureClean(
             )
 
             let createdDuplicateId = ''
-            try {
-              const createdDuplicate = await resolvedDeps.createBookmark({
-                parentId: liveParentId,
-                title: mergedEntry.title,
-                index: clampedFolderIndex
-              })
-              createdDuplicateId = normalizeId(createdDuplicate.id)
-              if (mergedEntry.removedFolderId && createdDuplicateId) {
-                aliasMap.set(mergedEntry.removedFolderId, createdDuplicateId)
+            let reusedExistingFolder = false
+            let liveTargetChildIds: string[] = []
+            const candidateExistingId = mergedEntry.recreatedFolderId
+              ? resolveAliasedId(mergedEntry.recreatedFolderId, aliasMap, externalAliasMap)
+              : ''
+            if (candidateExistingId) {
+              const liveExisting = await safeGetBookmarkById(resolvedDeps.getBookmarkById, candidateExistingId)
+              if (liveExisting && isFolderNode(liveExisting)) {
+                createdDuplicateId = candidateExistingId
+                reusedExistingFolder = true
+                liveTargetChildIds = ((await safeGetChildren(resolvedDeps.getChildren, createdDuplicateId)) || [])
+                  .map((child) => normalizeId(child.id))
+                  .filter(Boolean)
               }
-              recreatedFolderCount += 1
-              restoredAnyInGroup = true
-            } catch {
-              failedCount += 1
-              failedMergedDuplicatesReversed.push(mergedEntry)
-              continue
+            }
+            const existingChildCount = liveTargetChildIds.length
+            if (!reusedExistingFolder) {
+              try {
+                const createdDuplicate = await resolvedDeps.createBookmark({
+                  parentId: liveParentId,
+                  title: mergedEntry.title,
+                  index: clampedFolderIndex
+                })
+                createdDuplicateId = normalizeId(createdDuplicate.id)
+              } catch {
+                failedCount += 1
+                failedMergedDuplicatesReversed.push(mergedEntry)
+                continue
+              }
+            }
+
+            const originalOrderEntries =
+              mergedEntry.originalChildOrder && mergedEntry.originalChildOrder.length > 0
+                ? mergedEntry.originalChildOrder
+                : mergedEntry.movedChildren.map((child) => ({
+                    nodeId: child.nodeId,
+                    originalIndex: child.originalIndex
+                  }))
+            const originalIndexByLiveId = new Map<string, number>()
+            for (const orderEntry of originalOrderEntries) {
+              const resolvedOrderId = resolveAliasedId(orderEntry.nodeId, aliasMap, externalAliasMap)
+              if (resolvedOrderId) {
+                originalIndexByLiveId.set(resolvedOrderId, orderEntry.originalIndex)
+              }
             }
 
             const sortedMovedChildren = mergedEntry.movedChildren
@@ -1788,8 +1963,9 @@ export async function undoFolderStructureClean(
               .sort((leftChild, rightChild) => leftChild.originalIndex - rightChild.originalIndex)
 
             let restoredChildCount = 0
+            const unmovedChildren: DuplicateSiblingMovedChildUndoEntry[] = []
             for (const movedChild of sortedMovedChildren) {
-              const liveChildId = resolveAliasedId(movedChild.nodeId, aliasMap)
+              const liveChildId = resolveAliasedId(movedChild.nodeId, aliasMap, externalAliasMap)
               const liveChildNode = await safeGetBookmarkById(
                 resolvedDeps.getBookmarkById,
                 liveChildId
@@ -1801,17 +1977,78 @@ export async function undoFolderStructureClean(
                 skippedCount += 1
                 continue
               }
+              let insertIndex = liveTargetChildIds.length
+              for (let idx = 0; idx < liveTargetChildIds.length; idx += 1) {
+                const existingId = liveTargetChildIds[idx]
+                const existingOrigIndex = originalIndexByLiveId.has(existingId)
+                  ? originalIndexByLiveId.get(existingId)!
+                  : Number.POSITIVE_INFINITY
+                if (existingOrigIndex > movedChild.originalIndex) {
+                  insertIndex = idx
+                  break
+                }
+              }
               try {
                 await resolvedDeps.moveBookmark(
                   liveChildId,
                   createdDuplicateId,
-                  restoredChildCount
+                  insertIndex
                 )
+                liveTargetChildIds.splice(insertIndex, 0, liveChildId)
                 restoredChildCount += 1
                 movedBackChildCount += 1
               } catch {
                 failedCount += 1
+                unmovedChildren.push(movedChild)
               }
+            }
+
+            if (unmovedChildren.length === 0) {
+              if (mergedEntry.removedFolderId && createdDuplicateId) {
+                aliasMap.set(mergedEntry.removedFolderId, createdDuplicateId)
+              }
+              if (!reusedExistingFolder) {
+                recreatedFolderCount += 1
+              }
+              restoredAnyInGroup = true
+            } else if (restoredChildCount === 0 && existingChildCount === 0) {
+              if (!reusedExistingFolder) {
+                let rollbackRemoved = false
+                try {
+                  await resolvedDeps.removeBookmark(createdDuplicateId)
+                  rollbackRemoved = true
+                } catch {
+                  rollbackRemoved = false
+                }
+                failedMergedDuplicatesReversed.push(
+                  rollbackRemoved
+                    ? { ...mergedEntry, movedChildren: unmovedChildren, originalChildOrder: originalOrderEntries }
+                    : { ...mergedEntry, recreatedFolderId: createdDuplicateId, movedChildren: unmovedChildren, originalChildOrder: originalOrderEntries }
+                )
+              } else {
+                failedMergedDuplicatesReversed.push({
+                  ...mergedEntry,
+                  recreatedFolderId: createdDuplicateId,
+                  movedChildren: unmovedChildren,
+                  originalChildOrder: originalOrderEntries
+                })
+              }
+            } else {
+              if (mergedEntry.removedFolderId && createdDuplicateId) {
+                aliasMap.set(mergedEntry.removedFolderId, createdDuplicateId)
+              }
+              if (!reusedExistingFolder) {
+                recreatedFolderCount += 1
+              }
+              if (restoredChildCount > 0 || !reusedExistingFolder) {
+                restoredAnyInGroup = true
+              }
+              failedMergedDuplicatesReversed.push({
+                ...mergedEntry,
+                recreatedFolderId: createdDuplicateId,
+                movedChildren: unmovedChildren,
+                originalChildOrder: originalOrderEntries
+              })
             }
           }
 
@@ -1840,7 +2077,8 @@ export async function undoFolderStructureClean(
                 createdAt: snapshot.createdAt,
                 records: remainingRecords
               }
-            : null
+            : null,
+        recreatedFolderIdMap: Object.fromEntries(aliasMap)
       }
     },
     'folder-structure-clean-undo',

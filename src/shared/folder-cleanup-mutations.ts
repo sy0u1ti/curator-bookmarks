@@ -26,6 +26,8 @@ function fingerprint(node: Node | undefined): string {
 export function createFolderCleanupMutations(root: Node | null, suggestion: FolderCleanupSuggestion) {
   const original = indexTree(root)
   const snapshots = new Map(suggestion.folderIds.map(id => [id, fingerprint(original.get(id))]))
+  const removedFolderIds: string[] = []
+  const removedFolderIdSet = new Set<string>()
   return {
     async validate() {
       const current = indexTree((await getBookmarkTree())[0])
@@ -61,8 +63,16 @@ export function createFolderCleanupMutations(root: Node | null, suggestion: Fold
         for (const child of node.children || []) if (approved.has(child.id)) await removeEmpty(child.id)
         await removeBookmark(id)
         removed.add(id)
+        if (!removedFolderIdSet.has(id)) {
+          removedFolderIdSet.add(id)
+          removedFolderIds.push(id)
+        }
       }
       for (const id of folderIds) await removeEmpty(id)
+      return Array.from(removed)
+    },
+    getRemovedFolderIds() {
+      return removedFolderIds.slice()
     }
   }
 }

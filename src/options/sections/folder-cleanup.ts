@@ -1,4 +1,9 @@
 import { STORAGE_KEYS } from '../../shared/constants.js'
+import {
+  captureRecentTargetFolderIdsSnapshotDetailed,
+  migrateFolderReferencesAfterCleanup,
+  type FolderReferenceMapping
+} from '../../shared/backup-restore-sync.js'
 import { createAutoBackupBeforeDangerousOperation } from '../../shared/backup.js'
 import { createBookmark, getBookmarkById, getBookmarkTree, moveBookmark, removeBookmark } from '../../shared/bookmarks-api.js'
 import { createFolderCleanupMutations, type FolderCleanupMutations } from '../../shared/folder-cleanup-mutations.js'
@@ -14,6 +19,7 @@ import {
   type FolderCleanupSuggestion
 } from '../../shared/folder-cleanup.js'
 import { availabilityState, aiNamingState, folderCleanupState, managerState } from '../shared-options/state.js'
+import { normalizeIgnoreRules, renderIgnoreSection } from './ignore.js'
 import { isInteractionLocked } from '../shared-options/utils.js'
 
 interface FolderCleanupCallbacks {
@@ -170,6 +176,40 @@ async function executeFolderCleanupSuggestion(
 
   let splitUndo: FolderCleanupSplitUndo | null = null
   let completed = false
+  let preOperationRecentTargetFolderIds: string[] | undefined
+  let preOperationRecentReadError: string | undefined
+  let referenceMigrationSynced = false
+  let referenceMigrationWarning = ''
+
+  const syncRemovedFolderReferences = async () => {
+    if (referenceMigrationSynced || suggestion.operation === 'split') {
+      return
+    }
+    const removedFolderIds = mutations.getRemovedFolderIds()
+    if (!removedFolderIds.length) {
+      return
+    }
+    referenceMigrationSynced = true
+    const targetFolderId = suggestion.operation === 'delete'
+      ? null
+      : String(suggestion.targetFolderId || '').trim() || null
+    const mappings: FolderReferenceMapping[] = removedFolderIds.map((folderId) => ({
+      fromFolderId: folderId,
+      toFolderId: targetFolderId
+    }))
+    const migration = await migrateFolderReferencesAfterCleanup({
+      mappings,
+      preOperationRecentTargetFolderIds,
+      preOperationRecentReadError
+    })
+    if (migration.nextIgnoreRules) {
+      managerState.ignoreRules = normalizeIgnoreRules(migration.nextIgnoreRules)
+      renderIgnoreSection()
+    }
+    if (migration.errors.length > 0) {
+      referenceMigrationWarning = `部分目录引用同步失败（${migration.errors.join('；')}）`
+    }
+  }
 
   try {
     await mutations.validate()
@@ -183,6 +223,11 @@ async function executeFolderCleanupSuggestion(
     })
 
     await mutations.validate()
+    if (suggestion.operation !== 'split') {
+      const preRecent = await captureRecentTargetFolderIdsSnapshotDetailed()
+      preOperationRecentTargetFolderIds = preRecent.ids
+      preOperationRecentReadError = preRecent.error
+    }
     if (suggestion.operation === 'delete') {
       await mutations.removeFolders(suggestion.folderIds)
     } else if (suggestion.operation === 'move') {
@@ -193,13 +238,17 @@ async function executeFolderCleanupSuggestion(
       splitUndo = await splitLargeFolder(suggestion, mutations)
     }
 
+    await syncRemovedFolderReferences()
+
     if (splitUndo) {
       folderCleanupState.lastSplitUndo = splitUndo
     }
     folderCleanupState.executedSuggestionIds.add(suggestion.id)
     folderCleanupState.statusMessage = splitUndo
       ? '拆分已完成，已记录本次移动；可在建议区撤销本次拆分。'
-      : '清理操作已完成。'
+      : referenceMigrationWarning
+        ? `清理操作已完成，但${referenceMigrationWarning}，请检查新标签页书签来源、最近目录与忽略规则。`
+        : '清理操作已完成。'
     completed = true
     await persistFolderCleanupState()
     await callbacks.hydrateAvailabilityCatalog({ preserveResults: true, throwOnError: true })
@@ -212,11 +261,13 @@ async function executeFolderCleanupSuggestion(
       await persistFolderCleanupState()
     }
   } catch (error) {
+    await syncRemovedFolderReferences()
     if (!completed) await callbacks.hydrateAvailabilityCatalog({ preserveResults: true }).catch(() => undefined)
     const detail = error instanceof Error ? error.message : '请重新读取目录。'
+    const warningSuffix = referenceMigrationWarning ? `；且${referenceMigrationWarning}` : ''
     folderCleanupState.statusMessage = completed
-      ? `清理已完成，但记录保存或目录刷新失败：${detail}`
-      : `清理中断：${detail} 已完成的移动或删除会保留，请重新扫描后核对。`
+      ? `清理已完成，但记录保存或目录刷新失败：${detail}${warningSuffix}`
+      : `清理中断：${detail}${warningSuffix} 已完成的移动或删除会保留，请重新扫描后核对。`
   } finally {
     folderCleanupState.executing = false
     callbacks.renderAvailabilitySection()
@@ -330,6 +381,32 @@ async function undoFolderCleanupSplit(
   folderCleanupState.statusMessage = '正在撤销本次拆分…'
   renderFolderCleanupSection(callbacks)
   let completed = false
+  let preSplitUndoRecent: string[] | undefined
+  let preSplitUndoRecentError: string | undefined
+  const removedSplitFolderIds: string[] = []
+  let splitRefSynced = false
+  let splitRefWarning = ''
+
+  const syncRemovedSplitFolders = async () => {
+    if (splitRefSynced || !removedSplitFolderIds.length) return
+    splitRefSynced = true
+    const splitMigration = await migrateFolderReferencesAfterCleanup({
+      mappings: removedSplitFolderIds.map((folderId) => ({
+        fromFolderId: folderId,
+        toFolderId: splitUndo.targetFolderId || null
+      })),
+      preOperationRecentTargetFolderIds: preSplitUndoRecent,
+      preOperationRecentReadError: preSplitUndoRecentError
+    })
+    if (splitMigration.nextIgnoreRules) {
+      managerState.ignoreRules = normalizeIgnoreRules(splitMigration.nextIgnoreRules)
+      renderIgnoreSection()
+    }
+    if (splitMigration.errors.length > 0) {
+      splitRefWarning = `部分目录引用同步失败（${splitMigration.errors.join('；')}）`
+    }
+  }
+
   try {
     await createAutoBackupBeforeDangerousOperation({
       kind: 'folder-cleanup-move',
@@ -343,13 +420,18 @@ async function undoFolderCleanupSplit(
     await runFolderCleanupSequentially(sortSplitUndoMoves(splitUndo.moves), async (move) => {
       if (!await restoreSplitUndoMove(move)) skipped++
     })
-    const retainedFolderCount = await removeEmptySplitFolders(splitUndo.createdFolderIds)
+    const splitRecent = await captureRecentTargetFolderIdsSnapshotDetailed()
+    preSplitUndoRecent = splitRecent.ids
+    preSplitUndoRecentError = splitRecent.error
+    const retainedFolderCount = await removeEmptySplitFolders(splitUndo.createdFolderIds, removedSplitFolderIds)
+    await syncRemovedSplitFolders()
     folderCleanupState.lastSplitUndo = null
     folderCleanupState.executedSuggestionIds.delete(splitUndo.suggestionId)
     folderCleanupState.statusMessage = [
       `已撤销本次拆分，恢复 ${splitUndo.moves.length - skipped} 个书签。`,
       skipped ? `已跳过 ${skipped} 个已删除或手动移走的书签。` : '',
-      retainedFolderCount ? `${retainedFolderCount} 个新建文件夹仍有额外内容，已保留。` : ''
+      retainedFolderCount ? `${retainedFolderCount} 个新建文件夹仍有额外内容，已保留。` : '',
+      splitRefWarning ? `${splitRefWarning}。` : ''
     ].filter(Boolean).join(' ')
 
     completed = true
@@ -364,10 +446,12 @@ async function undoFolderCleanupSplit(
     }
     await persistFolderCleanupState()
   } catch (error) {
+    await syncRemovedSplitFolders()
     const detail = error instanceof Error ? error.message : '请重新读取目录。'
+    const warningSuffix = splitRefWarning ? `；且${splitRefWarning}` : ''
     folderCleanupState.statusMessage = completed
-      ? `已撤销拆分，但记录保存或目录刷新失败：${detail}`
-      : `撤销拆分中断：${detail} 已移回的书签会保留。`
+      ? `已撤销拆分，但记录保存或目录刷新失败：${detail}${warningSuffix}`
+      : `撤销拆分中断：${detail}${warningSuffix} 已移回的书签会保留。`
   } finally {
     folderCleanupState.executing = false
     callbacks.renderAvailabilitySection()
@@ -403,7 +487,10 @@ function sortSplitUndoMoves(moves: FolderCleanupSplitUndoMove[]): FolderCleanupS
   ))
 }
 
-async function removeEmptySplitFolders(folderIds: string[]): Promise<number> {
+async function removeEmptySplitFolders(
+  folderIds: string[],
+  removedFolderIds: string[]
+): Promise<number> {
   const roots = await getBookmarkTree()
   let retainedFolderCount = 0
 
@@ -417,6 +504,7 @@ async function removeEmptySplitFolders(folderIds: string[]): Promise<number> {
       return
     }
     await removeBookmark(folderId)
+    removedFolderIds.push(folderId)
   })
 
   return retainedFolderCount
