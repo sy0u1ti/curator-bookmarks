@@ -300,23 +300,19 @@ function resolveStartNodes(
   nodes: readonly chrome.bookmarks.BookmarkTreeNode[]
   scopeTitle: string
 } {
-  const normalizedScopeId = String(scopeFolderId ?? '').trim()
-  if (normalizedScopeId && normalizedScopeId !== SYNTHETIC_ROOT_ID) {
-    const scopedFolder = findFolderNodeById(tree, normalizedScopeId)
-    if (scopedFolder) {
-      const folderTitle =
-        normalizeSingleLineText(scopedFolder.title, MAX_TITLE_TEXT_LENGTH) ||
-        FALLBACK_FOLDER_TITLE
-      return {
-        nodes: [scopedFolder],
-        scopeTitle: folderTitle
-      }
-    }
+  if (scopeFolderId === undefined) {
+    return { nodes: tree, scopeTitle: DEFAULT_ALL_SCOPE_TITLE }
+  }
+  const scopeId = String(scopeFolderId ?? '').trim()
+  const folder = scopeId ? findFolderNodeById(tree, scopeId) : null
+  if (!folder) {
+    throw new Error('所选目录已不可用，请重新选择导出范围。')
   }
 
   return {
-    nodes: tree,
-    scopeTitle: DEFAULT_ALL_SCOPE_TITLE
+    nodes: [folder],
+    scopeTitle: scopeId === SYNTHETIC_ROOT_ID ? DEFAULT_ALL_SCOPE_TITLE
+      : normalizeSingleLineText(folder.title, MAX_TITLE_TEXT_LENGTH) || FALLBACK_FOLDER_TITLE
   }
 }
 

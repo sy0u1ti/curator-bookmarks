@@ -15,7 +15,13 @@ export function getFreshBookmarkTree(): Promise<chrome.bookmarks.BookmarkTreeNod
         reject(new Error(error.message))
         return
       }
-      resolve(Array.isArray(tree) ? tree : [])
+      const root = Array.isArray(tree) && tree.length === 1 ? tree[0] : null
+      if (!root || typeof root.id !== 'string' || !root.id.trim() || typeof root.title !== 'string' ||
+          root.parentId !== undefined || root.url !== undefined || !Array.isArray(root.children)) {
+        reject(new Error('书签树数据无效，请重新读取。'))
+        return
+      }
+      resolve(tree)
     }
     const onError = (err: unknown) => {
       if (settled) return
@@ -38,17 +44,7 @@ export function getBookmarkTree(): Promise<chrome.bookmarks.BookmarkTreeNode[]> 
     return inFlightBookmarkTreePromise
   }
 
-  const requestPromise = new Promise<chrome.bookmarks.BookmarkTreeNode[]>((resolve, reject) => {
-    chrome.bookmarks.getTree((tree) => {
-      const error = chrome.runtime.lastError
-      if (error) {
-        reject(new Error(error.message))
-        return
-      }
-
-      resolve(tree)
-    })
-  }).finally(() => {
+  const requestPromise = getFreshBookmarkTree().finally(() => {
     if (inFlightBookmarkTreePromise === requestPromise) {
       inFlightBookmarkTreePromise = null
     }

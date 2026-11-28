@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
+import { getBookmarkTree, getFreshBookmarkTree } from './bookmarks-api.js'
 import type { BookmarkTagIndex, BookmarkTagRecord } from './bookmark-tags.js'
 import {
   buildStartpageExportModel,
@@ -139,7 +140,7 @@ function createSampleTree(): chrome.bookmarks.BookmarkTreeNode[] {
   ]
 }
 
-test('full library export and scopeFolderId subtree export with missing-folder fallback', () => {
+test('full library export and scopeFolderId subtree export', () => {
   const tree = createSampleTree()
   const tagIndex = createTagIndex([
     createTagRecord({
@@ -194,12 +195,47 @@ test('full library export and scopeFolderId subtree export with missing-folder f
   assert.equal(scopedModel.payload.folders[1]?.id, 'f-sub')
   assert.equal(scopedModel.payload.folders[1]?.depth, 1)
 
-  const fallbackModel = buildStartpageExportModel(tree, tagIndex, {
-    scopeFolderId: 'non-existent-folder'
+  assert.deepEqual(extractEmbeddedPayload(generateStartpageHtml(tree, tagIndex, { scopeFolderId: 'f-dev' }).html).payload.bookmarks.map(item => item.id), ['b2', 'b3'])
+})
+
+test('API reads reject missing tree receipts, not a valid empty bookmark root', async context => {
+  const previous = Object.getOwnPropertyDescriptor(globalThis, 'chrome')
+  context.after(() => {
+    if (previous) Object.defineProperty(globalThis, 'chrome', previous)
+    else Reflect.deleteProperty(globalThis, 'chrome')
   })
-  assert.equal(fallbackModel.summary.scopeTitle, '全部书签')
-  assert.equal(fallbackModel.summary.bookmarkCount, 4)
-  assert.equal(fallbackModel.summary.folderCount, 4)
+  let reply: unknown
+  const emptyRoot = [createBookmarkNode({ id: '0', title: '', children: [] })]
+  for (const delivery of ['callback', 'promise']) {
+    Object.defineProperty(globalThis, 'chrome', { configurable: true, value: { runtime: {}, bookmarks: {
+      getTree(callback: (tree: unknown) => void) {
+        if (delivery === 'promise') return Promise.resolve(reply)
+        callback(reply)
+      }
+    } } })
+    for (const readTree of [getFreshBookmarkTree, getBookmarkTree]) {
+      for (reply of [undefined, null, {}, [], [null], [{ id: '0', title: '' }], [{ ...emptyRoot[0], parentId: '1' }]]) {
+        await assert.rejects(readTree(), /书签树数据无效/)
+      }
+      reply = emptyRoot
+      assert.deepEqual(await readTree(), emptyRoot)
+    }
+  }
+})
+
+test('a missing or invalid explicit scope cannot generate a preview model or an HTML file', () => {
+  const tree = createSampleTree()
+  const folder = tree[0].children[0].children.find(node => node.id === 'f-dev')
+  assert.ok(folder)
+  folder.id = 'replacement-with-the-same-name'
+  for (const scopeFolderId of ['f-dev', 'b1', '', '  ']) {
+    assert.throws(() => buildStartpageExportModel(tree, null, { scopeFolderId }), /目录已不可用/)
+    assert.throws(() => generateStartpageHtml(tree, null, { scopeFolderId }), /目录已不可用/)
+  }
+  assert.equal(buildStartpageExportModel(tree, null, { scopeFolderId: folder.id }).summary.bookmarkCount, 2)
+  assert.equal(buildStartpageExportModel(tree, null, { scopeFolderId: '0' }).summary.bookmarkCount, 4)
+  assert.throws(() => generateStartpageHtml([folder], null, { scopeFolderId: '0' }), /目录已不可用/)
+  assert.deepEqual(buildStartpageExportModel(tree, null, { scopeFolderId: '3' }).payload.bookmarks, [])
 })
 
 test('strictly filters unsafe schemes and malformed URLs and tracks skippedUnsafeCount', () => {

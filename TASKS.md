@@ -447,7 +447,7 @@
 
 ### Round 7 任务清单
 
-- [ ] **R7-1 导出离线导航页时，所选目录消失不能退回全部书签**
+- [x] **R7-1 导出离线导航页时，所选目录消失不能退回全部书签**
   - **类别／目标**：导出范围保护。用户选择分享一个目录，预览和下载就只能包含这个目录；「全部书签」须来自明确的全库选择。
   - **依据／问题点**：`src/options/components/StartpageExportCard.tsx:400` 把找不到的已选 ID 转为全库；`src/shared/bookmark-startpage-export.ts:303` 查不到指定目录也返回整棵树。下载与预览另在 `src/options/components/StartpageExportCard.tsx:437`、`src/options/components/StartpageExportCard.tsx:496` 读树失败时退回旧树。内存实测指定 `deleted-id` 得「全部书签」，包含两条范围外 ID。旧测试 `src/shared/bookmark-startpage-export.test.ts:197` 明确固化了这个回退，需要有意改掉该断言。
   - **涉及文件**：`src/options/components/StartpageExportCard.tsx`、`src/shared/bookmark-startpage-export.ts` 及其测试；复用 `src/shared/bookmarks-api.ts:7` 的新鲜读树入口。

@@ -4,11 +4,10 @@ import {
   generateStartpageHtml,
   type StartpageExportOptions,
   type StartpageExportModel,
-  type StartpageExportSummary,
   type StartpageExportTheme
 } from '../../shared/bookmark-startpage-export.js'
 import { loadBookmarkTagIndex, type BookmarkTagIndex } from '../../shared/bookmark-tags.js'
-import { getBookmarkTree } from '../../shared/bookmarks-api.js'
+import { getFreshBookmarkTree } from '../../shared/bookmarks-api.js'
 import { ROOT_ID, STORAGE_KEYS } from '../../shared/constants.js'
 import { AiProviderCard } from '../../ui/ai/AiProviderCard'
 import { Badge } from '../../ui/base/Badge'
@@ -63,7 +62,9 @@ interface ScopeFolderOption {
   path: string
 }
 
-const ALL_BOOKMARKS_SCOPE_VALUE = '__all__'
+const ALL_BOOKMARKS_SCOPE: ScopeFolderOption = { id: '__all__', label: '全部书签', path: '全部书签' }
+let documentExportScope: ScopeFolderOption | null = null
+const DOWNLOAD_BUTTON_CLASS = 'shrink-0 whitespace-nowrap disabled:text-ds-text-secondary! disabled:transition-none!'
 const DEFAULT_PAGE_TITLE = '我的书签导航'
 const DEFAULT_STATUS_COPY =
   '生成单文件离线交互式书签导航页，双击即可本地浏览，支持即时搜索、目录与标签筛选，零外部网络请求。'
@@ -72,15 +73,6 @@ const TAG_STORAGE_DEBOUNCE_MS = 180
 const PREVIEW_PAGE_SIZE = 120
 const PREVIEW_MAX_VISIBLE_FOLDERS = 18
 const PREVIEW_MAX_VISIBLE_TAGS = 20
-
-const EMPTY_SUMMARY: StartpageExportSummary = {
-  bookmarkCount: 0,
-  folderCount: 0,
-  skippedUnsafeCount: 0,
-  taggedCount: 0,
-  notedCount: 0,
-  scopeTitle: '全部书签'
-}
 
 const THEME_OPTIONS: ToggleGroupItem[] = [
   { value: 'dark', label: '深色' },
@@ -211,14 +203,15 @@ export function StartpageExportCard({ active = true }: StartpageExportCardProps 
     () => active && readOptionsSectionKey() === 'backup' && readOptionsSectionAnchor() === 'startpage'
   )
   const [loadError, setLoadError] = useState('')
-  const [scopeFolderId, setScopeFolderId] = useState(ALL_BOOKMARKS_SCOPE_VALUE)
+  const [selectedScope, setSelectedScope] = useState(() => documentExportScope)
   const [pageTitle, setPageTitle] = useState(DEFAULT_PAGE_TITLE)
   const [defaultTheme, setDefaultTheme] = useState<StartpageExportTheme>('dark')
   const [includeTags, setIncludeTags] = useState(true)
   const [includeNotes, setIncludeNotes] = useState(false)
   const [statusMessage, setStatusMessage] = useState('')
   const [statusTone, setStatusTone] = useState<ExportStatusTone>('neutral')
-  const [exporting, setExporting] = useState(false)
+  const [generating, setGenerating] = useState(false)
+  const outputPendingRef = useRef(false)
   const [previewOpen, setPreviewOpen] = useState(false)
   const [previewModel, setPreviewModel] = useState<StartpageExportModel | null>(null)
   const [previewSearch, setPreviewSearch] = useState('')
@@ -263,55 +256,37 @@ export function StartpageExportCard({ active = true }: StartpageExportCardProps 
     downloadRevokeTimersRef.current.clear()
   }, [])
 
-  const loadLibraryData = useCallback(
-    async (options?: {
-      silent?: boolean
-    }): Promise<{
-      tree: chrome.bookmarks.BookmarkTreeNode[]
-      tagIndex: BookmarkTagIndex | null
-    } | null> => {
-    if (!hasChromeBookmarksApi()) {
-      if (mountedRef.current) {
-        setLoading(false)
-        setLoadError('当前环境不可访问浏览器书签接口，无法读取书签库。')
-      }
-      return null
-    }
-
+  const loadLibraryData = useCallback(async (mode: 'load' | 'refresh' = 'load') => {
     const requestId = loadRequestIdRef.current + 1
     loadRequestIdRef.current = requestId
 
-    if (!options?.silent && mountedRef.current) {
+    if (mode === 'load' && mountedRef.current) {
       setLoading(true)
     }
 
     try {
-      const [treeResult, tagIndexResult] = await Promise.all([
-        getBookmarkTree(),
-        loadBookmarkTagIndex().catch(() => null)
-      ])
+      if (!hasChromeBookmarksApi()) throw new Error('当前环境不可访问浏览器书签接口，无法读取书签库。')
+      const tagIndexResult = await loadBookmarkTagIndex().catch(error => {
+        console.warn('读取导航页标签与笔记失败。', error)
+        return null
+      })
+      const tree = await getFreshBookmarkTree()
+      if (loadRequestIdRef.current !== requestId) return { error: '读取期间书签库已更新，请重试。' }
 
-      const normalizedTree = Array.isArray(treeResult) ? treeResult : []
-
-      if (mountedRef.current && loadRequestIdRef.current === requestId) {
+      if (mountedRef.current) {
         hasLoadedOnceRef.current = true
         needsRefreshRef.current = false
-        setBookmarkTree(normalizedTree)
+        setBookmarkTree(tree)
         setTagIndex(tagIndexResult)
         setLoadError('')
       }
-      return {
-        tree: normalizedTree,
-        tagIndex: tagIndexResult
-      }
+      return { tree, tagIndex: tagIndexResult }
     } catch (error) {
+      const detail = error instanceof Error && error.message ? error.message : '无法读取当前书签库，请重试。'
       if (mountedRef.current && loadRequestIdRef.current === requestId) {
-        const detail = error instanceof Error ? error.message : '读取书签库失败，请稍后重试。'
-        if (!options?.silent || !hasLoadedOnceRef.current) {
-          setLoadError(detail)
-        }
+        setLoadError(detail)
       }
-      return null
+      return { error: detail }
     } finally {
       if (mountedRef.current && loadRequestIdRef.current === requestId) {
         setLoading(false)
@@ -322,7 +297,7 @@ export function StartpageExportCard({ active = true }: StartpageExportCardProps 
   useEffect(() => {
     workspaceActiveRef.current = workspaceActive
     if (workspaceActive && needsRefreshRef.current) {
-      void loadLibraryData({ silent: hasLoadedOnceRef.current })
+      void loadLibraryData(hasLoadedOnceRef.current ? 'refresh' : 'load')
     }
   }, [loadLibraryData, workspaceActive])
 
@@ -337,7 +312,7 @@ export function StartpageExportCard({ active = true }: StartpageExportCardProps 
         needsRefreshRef.current = true
         return
       }
-      void loadLibraryData({ silent: true })
+      void loadLibraryData('refresh')
     })
 
     const storageOnChanged = typeof chrome !== 'undefined' ? chrome.storage?.onChanged : undefined
@@ -364,7 +339,7 @@ export function StartpageExportCard({ active = true }: StartpageExportCardProps 
           needsRefreshRef.current = true
           return
         }
-        void loadLibraryData({ silent: true })
+        void loadLibraryData('refresh')
       }, TAG_STORAGE_DEBOUNCE_MS)
     }
     storageOnChanged?.addListener(handleStorageChanged)
@@ -385,147 +360,103 @@ export function StartpageExportCard({ active = true }: StartpageExportCardProps 
     () => collectScopeFolderOptions(bookmarkTree),
     [bookmarkTree]
   )
+  const scopeFolderId = selectedScope?.id === ALL_BOOKMARKS_SCOPE.id ? undefined : selectedScope?.id
+  const unlistedScope = scopeFolderId && !scopeFolderOptions.some(folder => folder.id === scopeFolderId) ? selectedScope : null
+  const missingScope = hasLoadedOnceRef.current ? unlistedScope : null
 
   const scopeSelectOptions = useMemo<SelectOption[]>(
     () => [
-      { value: ALL_BOOKMARKS_SCOPE_VALUE, label: '全部书签' },
+      { value: ALL_BOOKMARKS_SCOPE.id, label: ALL_BOOKMARKS_SCOPE.label },
+      ...(unlistedScope ? [{ value: unlistedScope.id, label: missingScope ? '重新选择目录' : unlistedScope.label, disabled: true }] : []),
       ...scopeFolderOptions.map((folder) => ({
         value: folder.id,
         label: folder.label
       }))
     ],
-    [scopeFolderOptions]
+    [missingScope, scopeFolderOptions, unlistedScope]
   )
 
-  const resolvedScopeFolderId = useMemo(() => {
-    if (scopeFolderId === ALL_BOOKMARKS_SCOPE_VALUE) {
-      return ALL_BOOKMARKS_SCOPE_VALUE
-    }
-    const exists = scopeFolderOptions.some((folder) => folder.id === scopeFolderId)
-    return exists ? scopeFolderId : ALL_BOOKMARKS_SCOPE_VALUE
-  }, [scopeFolderId, scopeFolderOptions])
+  useEffect(() => {
+    if (missingScope || loadError) setPreviewOpen(false)
+  }, [missingScope, loadError])
 
   const baseExportOptions = useMemo<StartpageExportOptions>(
     () => ({
       title: DEFAULT_PAGE_TITLE,
-      scopeFolderId:
-        resolvedScopeFolderId === ALL_BOOKMARKS_SCOPE_VALUE
-          ? undefined
-          : resolvedScopeFolderId,
+      scopeFolderId,
       includeTags,
       includeNotes
     }),
-    [includeNotes, includeTags, resolvedScopeFolderId]
+    [includeNotes, includeTags, scopeFolderId]
   )
 
   const exportModel = useMemo(
     () =>
-      expanded && bookmarkTree.length > 0
+      expanded && selectedScope && !missingScope && !loadError && hasLoadedOnceRef.current
         ? buildStartpageExportModel(bookmarkTree, tagIndex, baseExportOptions)
         : null,
-    [baseExportOptions, bookmarkTree, expanded, tagIndex]
+    [baseExportOptions, bookmarkTree, expanded, loadError, missingScope, selectedScope, tagIndex]
   )
 
   const effectivePageTitle = pageTitle.trim() || DEFAULT_PAGE_TITLE
 
-  const handleExportHtml = useCallback(async () => {
-    if (exporting) {
-      return
-    }
-    setExporting(true)
+  const handleOutput = async (kind: 'download' | 'preview') => {
+    if (outputPendingRef.current || !workspaceActiveRef.current || !selectedScope || !hasLoadedOnceRef.current || missingScope || loading || loadError) return
+    outputPendingRef.current = true
+    setGenerating(true)
+    setStatusMessage('')
     try {
-      const snapshot = await loadLibraryData({ silent: true })
-      const latestTree = snapshot ? snapshot.tree : bookmarkTree
-      const latestTagIndex = snapshot ? snapshot.tagIndex : tagIndex
-      const result = generateStartpageHtml(latestTree, latestTagIndex, {
-        ...baseExportOptions,
-        defaultTheme,
-        title: effectivePageTitle,
-        exportedAt: new Date()
-      })
-      const htmlBlob = new Blob([result.html], {
-        type: 'text/html;charset=utf-8'
-      })
-      const blobUrl = URL.createObjectURL(htmlBlob)
-      const downloadLink = document.createElement('a')
-      downloadLink.href = blobUrl
-      downloadLink.download = result.suggestedFilename
-
-      try {
-        downloadLink.click()
-      } catch (clickError) {
-        URL.revokeObjectURL(blobUrl)
-        throw clickError
+      const snapshot = await loadLibraryData('refresh')
+      if (!mountedRef.current || !workspaceActiveRef.current) return
+      if ('error' in snapshot) throw new Error(snapshot.error)
+      if (!snapshot.tagIndex && (baseExportOptions.includeTags || baseExportOptions.includeNotes)) {
+        throw new Error('无法读取标签或笔记。请重试，或取消包含标签和笔记。')
       }
-
-      const revokeTimerId = window.setTimeout(() => {
-        URL.revokeObjectURL(blobUrl)
-        downloadRevokeTimersRef.current.delete(blobUrl)
-      }, DOWNLOAD_REVOKE_DELAY_MS)
-      downloadRevokeTimersRef.current.set(blobUrl, revokeTimerId)
-
-      if (mountedRef.current) {
-        setStatusMessage(
-          `已导出 ${result.suggestedFilename}（${result.summary.bookmarkCount} 条书签，${result.summary.folderCount} 个文件夹）。`
-        )
-        setStatusTone('success')
+      const options = { ...baseExportOptions, defaultTheme, title: effectivePageTitle, exportedAt: new Date() }
+      if (kind === 'preview') {
+        const model = buildStartpageExportModel(snapshot.tree, snapshot.tagIndex, options)
+        retainedPreviewRef.current = model
+        setPreviewModel(model)
+        setPreviewSearch('')
+        setPreviewFolderId('')
+        setPreviewTag('')
+        setPreviewVisibleLimit(PREVIEW_PAGE_SIZE)
+        setShowAllPreviewFolders(false)
+        setShowAllPreviewTags(false)
+        setPreviewOpen(true)
+        setStatusMessage(`已打开交互预览（${model.summary.bookmarkCount} 条书签，${model.summary.folderCount} 个文件夹）。`)
+      } else {
+        const result = generateStartpageHtml(snapshot.tree, snapshot.tagIndex, options)
+        const blobUrl = URL.createObjectURL(new Blob([result.html], { type: 'text/html;charset=utf-8' }))
+        try {
+          const link = document.createElement('a')
+          link.href = blobUrl
+          link.download = result.suggestedFilename
+          link.click()
+        } catch (error) {
+          URL.revokeObjectURL(blobUrl)
+          throw error
+        }
+        const timer = window.setTimeout(() => {
+          URL.revokeObjectURL(blobUrl)
+          downloadRevokeTimersRef.current.delete(blobUrl)
+        }, DOWNLOAD_REVOKE_DELAY_MS)
+        downloadRevokeTimersRef.current.set(blobUrl, timer)
+        setStatusMessage(`已导出 ${result.suggestedFilename}（${result.summary.bookmarkCount} 条书签，${result.summary.folderCount} 个文件夹）。`)
       }
+      setStatusTone('success')
     } catch (error) {
-      if (mountedRef.current) {
-        const detail = error instanceof Error ? error.message : '生成 HTML 失败，请重试。'
-        setStatusMessage(`导出失败：${detail}`)
+      if (mountedRef.current && workspaceActiveRef.current) {
+        setPreviewOpen(false)
+        const detail = error instanceof Error && error.message ? error.message : '无法生成导航页，请重试。'
+        setStatusMessage(`${kind === 'preview' ? '预览' : '导出'}失败：${detail}`)
         setStatusTone('error')
       }
     } finally {
-      if (mountedRef.current) {
-        setExporting(false)
-      }
+      outputPendingRef.current = false
+      if (mountedRef.current) setGenerating(false)
     }
-  }, [
-    baseExportOptions,
-    bookmarkTree,
-    defaultTheme,
-    effectivePageTitle,
-    exporting,
-    loadLibraryData,
-    tagIndex
-  ])
-
-  const handleLocalPreview = useCallback(async () => {
-    try {
-      const snapshot = await loadLibraryData({ silent: true })
-      const latestTree = snapshot ? snapshot.tree : bookmarkTree
-      const latestTagIndex = snapshot ? snapshot.tagIndex : tagIndex
-      const freshModel = buildStartpageExportModel(latestTree, latestTagIndex, {
-        ...baseExportOptions,
-        defaultTheme,
-        title: effectivePageTitle,
-        exportedAt: new Date()
-      })
-      if (!mountedRef.current) {
-        return
-      }
-      retainedPreviewRef.current = freshModel
-      setPreviewModel(freshModel)
-      setPreviewSearch('')
-      setPreviewFolderId('')
-      setPreviewTag('')
-      setPreviewVisibleLimit(PREVIEW_PAGE_SIZE)
-      setShowAllPreviewFolders(false)
-      setShowAllPreviewTags(false)
-      setPreviewOpen(true)
-      setStatusMessage(
-        `已打开交互预览（${freshModel.summary.bookmarkCount} 条书签，${freshModel.summary.folderCount} 个文件夹）。`
-      )
-      setStatusTone('success')
-    } catch (error) {
-      if (mountedRef.current) {
-        const detail = error instanceof Error ? error.message : '生成预览失败，请重试。'
-        setStatusMessage(`预览失败：${detail}`)
-        setStatusTone('error')
-      }
-    }
-  }, [baseExportOptions, bookmarkTree, defaultTheme, effectivePageTitle, loadLibraryData, tagIndex])
+  }
 
   const activePreviewModel = previewModel || retainedPreviewRef.current
   const previewFolderDescendants = useMemo(
@@ -597,13 +528,14 @@ export function StartpageExportCard({ active = true }: StartpageExportCardProps 
     }
   }, [])
 
-  const summary = exportModel?.summary ?? EMPTY_SUMMARY
-  const actionsDisabled = loading || Boolean(loadError)
+  const summary = exportModel?.summary
+  const actionsDisabled = loading || Boolean(loadError) || generating
+  const outputDisabled = actionsDisabled || !selectedScope || !hasLoadedOnceRef.current || Boolean(missingScope)
   const effectiveStatusMessage =
-    loadError || statusMessage || DEFAULT_STATUS_COPY
+    loadError || (missingScope ? <>原目录已不可用：<span className="[overflow-wrap:anywhere]">{missingScope.path}</span></> : statusMessage || DEFAULT_STATUS_COPY)
   const effectiveStatusTone: ExportStatusTone = loadError
     ? 'error'
-    : statusMessage
+    : missingScope ? 'warning' : statusMessage
       ? statusTone
       : 'neutral'
 
@@ -613,14 +545,14 @@ export function StartpageExportCard({ active = true }: StartpageExportCardProps 
         as="section"
         id="settings-startpage-export"
         aria-labelledby="startpage-export-title"
-        aria-busy={loading || undefined}
+        aria-busy={loading || generating || undefined}
         className={`${AI_SETTINGS_CARD_CLASS} [&_[data-control-size=sm]]:px-3`}
         title={
           <div className="flex min-w-0 flex-wrap items-center gap-2">
             <h2 id="startpage-export-title" className={AI_SETTINGS_TITLE_CLASS}>
               导出离线可视化导航页 HTML
             </h2>
-            {expanded && !loading && !loadError && exportModel ? (
+            {expanded && !loading && summary ? (
               <Badge tone="neutral" className="py-0! tabular-nums">
                 {summary.bookmarkCount} 条
               </Badge>
@@ -659,10 +591,10 @@ export function StartpageExportCard({ active = true }: StartpageExportCardProps 
                   id="startpage-export-download"
                   size="sm"
                   type="button"
-                  variant="primary"
-                  disabled={actionsDisabled || exporting}
-                  className="shrink-0 whitespace-nowrap"
-                  onClick={() => void handleExportHtml()}
+                  variant={outputDisabled ? 'secondary' : 'primary'}
+                  disabled={outputDisabled}
+                  className={DOWNLOAD_BUTTON_CLASS}
+                  onClick={() => void handleOutput('download')}
                 >
                   <Icon name="Download" size={14} aria-hidden="true" />
                   <span>导出导航页 .html</span>
@@ -672,9 +604,9 @@ export function StartpageExportCard({ active = true }: StartpageExportCardProps 
                   size="sm"
                   type="button"
                   variant="secondary"
-                  disabled={actionsDisabled}
+                  disabled={outputDisabled}
                   className="shrink-0 whitespace-nowrap"
-                  onClick={() => void handleLocalPreview()}
+                  onClick={() => void handleOutput('preview')}
                 >
                   <Icon name="ExternalLink" size={14} aria-hidden="true" />
                   <span>本地预览</span>
@@ -721,13 +653,18 @@ export function StartpageExportCard({ active = true }: StartpageExportCardProps 
             id="startpage-export-scope"
             className="gap-2!"
             ariaLabel="导出范围"
-            value={resolvedScopeFolderId}
+            value={selectedScope?.id ?? null}
+            placeholder="请选择导出范围"
             disabled={actionsDisabled}
             options={scopeSelectOptions}
+            popupClassName="max-w-[calc(100vw_-_24px)]"
+            itemClassName="min-w-0 whitespace-normal [overflow-wrap:anywhere]"
             onValueChange={(nextValue) => {
-              if (nextValue) {
-                setScopeFolderId(nextValue)
-              }
+              const choice = nextValue === ALL_BOOKMARKS_SCOPE.id ? ALL_BOOKMARKS_SCOPE : scopeFolderOptions.find(option => option.id === nextValue)
+              if (outputPendingRef.current || !choice) return
+              documentExportScope = choice
+              setSelectedScope(choice)
+              setStatusMessage('')
             }}
           />
         </div>
@@ -805,6 +742,8 @@ export function StartpageExportCard({ active = true }: StartpageExportCardProps 
       <div className={SUMMARY_ROW_CLASS} aria-live="polite">
         {loading ? (
           <span>正在统计书签与文件夹…</span>
+        ) : !summary ? (
+          <span>{missingScope ? '范围不可用，请重新选择目录。' : selectedScope ? '暂无范围统计。' : '尚未选择导出范围。'}</span>
         ) : (
           <>
             <span className="font-medium text-ds-text-primary">
@@ -1099,6 +1038,7 @@ export function StartpageExportCard({ active = true }: StartpageExportCardProps 
                         .map((bookmark) => (
                           <article
                             key={bookmark.id}
+                            data-bookmark-id={bookmark.id}
                             className="flex min-w-0 flex-col gap-2 py-2"
                           >
                             <div className="flex min-w-0 items-start gap-2">
@@ -1180,9 +1120,10 @@ export function StartpageExportCard({ active = true }: StartpageExportCardProps 
                   <Button
                     type="button"
                     size="sm"
-                    variant="primary"
-                    disabled={exporting}
-                    onClick={() => void handleExportHtml()}
+                    variant={outputDisabled ? 'secondary' : 'primary'}
+                    disabled={outputDisabled}
+                    className={DOWNLOAD_BUTTON_CLASS}
+                    onClick={() => void handleOutput('download')}
                   >
                     <Icon name="Download" size={14} aria-hidden="true" />
                     <span>导出导航页 .html</span>
