@@ -1,3 +1,8 @@
+import { normalizeBookmarkTagUrl } from '../shared/bookmark-tags.js'
+import { buildDuplicateKey } from '../shared/text.js'
+import { cleanTrackingUrl } from '../shared/url-cleaner.js'
+import { normalizeUrlForBookmarkMatch } from './tab-bookmark-badge.js'
+
 export const CURATOR_CONTEXT_MENU_SAVE_PAGE = 'curator-context-save-page'
 export const CURATOR_CONTEXT_MENU_SAVE_LINK = 'curator-context-save-link'
 export const CURATOR_CONTEXT_MENU_READ_LATER_PAGE = 'curator-context-read-later-page'
@@ -23,7 +28,7 @@ export interface ContextMenuClickDeps {
 
 export type ContextMenuClickInfo = Pick<
   chrome.contextMenus.OnClickData,
-  'menuItemId' | 'linkUrl' | 'pageUrl' | 'selectionText'
+  'menuItemId' | 'linkUrl' | 'pageUrl' | 'frameUrl' | 'frameId' | 'selectionText'
 >
 
 export type ContextMenuClickTab = Pick<chrome.tabs.Tab, 'id' | 'url' | 'title' | 'windowId'>
@@ -108,21 +113,411 @@ function takeEncodedSuffix(codePoints: readonly string[], maxEncodedLength: numb
   return { text: accumulated.trimStart(), count }
 }
 
-export function buildTextFragmentUrl(rawPageUrl: string, rawSelection: string): string {
-  const parsedUrl = parseSafeHttpUrl(rawPageUrl)
+const FRAGMENT_DIRECTIVE_DELIMITER = ':~:'
+
+function stripFragmentDirective(rawHash: string): string {
+  const hash = String(rawHash ?? '')
+  if (!hash.startsWith('#')) {
+    return ''
+  }
+  const directiveIndex = hash.indexOf(FRAGMENT_DIRECTIVE_DELIMITER)
+  if (directiveIndex >= 0) {
+    return hash.slice(0, directiveIndex)
+  }
+  return hash
+}
+
+function splitUrlAtHash(rawUrl: string): { beforeHash: string; hash: string } {
+  const trimmed = String(rawUrl ?? '').trim()
+  const hashIndex = trimmed.indexOf('#')
+  if (hashIndex < 0) {
+    return { beforeHash: trimmed, hash: '' }
+  }
+  return {
+    beforeHash: trimmed.slice(0, hashIndex),
+    hash: trimmed.slice(hashIndex)
+  }
+}
+
+export function extractContentHashRoute(rawUrl: string): string {
+  const parsedUrl = parseSafeHttpUrl(rawUrl)
   if (!parsedUrl) {
     return ''
   }
-  const baseUrl = `${parsedUrl.origin}${parsedUrl.pathname}${parsedUrl.search}`
+  const cleanHash = stripFragmentDirective(parsedUrl.hash)
+  if (cleanHash.startsWith('#/') || cleanHash.startsWith('#!/')) {
+    return cleanHash
+  }
+  return ''
+}
+
+export function stripTextFragmentDirectiveFromUrl(rawUrl: string): string {
+  const trimmed = String(rawUrl ?? '').trim()
+  const parsedUrl = parseSafeHttpUrl(trimmed)
+  if (!parsedUrl) {
+    return trimmed
+  }
+  const { beforeHash, hash } = splitUrlAtHash(trimmed)
+  if (!hash || !hash.includes(FRAGMENT_DIRECTIVE_DELIMITER)) {
+    return trimmed
+  }
+  const cleanHash = stripFragmentDirective(hash)
+  return cleanHash && cleanHash !== '#' ? `${beforeHash}${cleanHash}` : beforeHash
+}
+
+const STRICT_UTM_PARAM_NAME_PATTERN = /^utm_[a-z0-9][a-z0-9_]*$/i
+
+function decodeQueryParamNameStrict(rawKey: string): string | null {
+  if (!rawKey) {
+    return null
+  }
+  try {
+    return decodeURIComponent(rawKey.replace(/\+/g, '%20'))
+  } catch {
+    return null
+  }
+}
+
+function isUtmAnalyticsParam(rawSegment: string): boolean {
+  if (!rawSegment) {
+    return false
+  }
+  const equalsIndex = rawSegment.indexOf('=')
+  const rawKey = equalsIndex >= 0 ? rawSegment.slice(0, equalsIndex) : rawSegment
+  const decodedKey = decodeQueryParamNameStrict(rawKey)
+  if (!decodedKey) {
+    return false
+  }
+  return STRICT_UTM_PARAM_NAME_PATTERN.test(decodedKey)
+}
+
+function stripUtmParamsFromQuerySegment(baseAndQuery: string): { result: string; changed: boolean } {
+  const queryIndex = baseAndQuery.indexOf('?')
+  if (queryIndex < 0) {
+    return { result: baseAndQuery, changed: false }
+  }
+  const basePart = baseAndQuery.slice(0, queryIndex)
+  const rawQuery = baseAndQuery.slice(queryIndex + 1)
+  if (!rawQuery) {
+    // Explicit empty '?' has no UTM params and stays distinct
+    return { result: baseAndQuery, changed: false }
+  }
+  const segments = rawQuery.split('&')
+  const kept: string[] = []
+  let removedAny = false
+  for (const segment of segments) {
+    if (isUtmAnalyticsParam(segment)) {
+      removedAny = true
+      continue
+    }
+    kept.push(segment)
+  }
+  if (!removedAny) {
+    return { result: baseAndQuery, changed: false }
+  }
+  const nextResult = kept.length > 0 ? `${basePart}?${kept.join('&')}` : basePart
+  return { result: nextResult, changed: nextResult !== baseAndQuery }
+}
+
+function stripUtmParamsFromContentHash(routeHash: string): { result: string; changed: boolean } {
+  // Split at the first literal '#' after the '#/' or '#!/' prefix; preserve opaque sub-fragment untouched
+  const prefixLength = routeHash.startsWith('#!/') ? 3 : 2
+  const subHashIndex = routeHash.indexOf('#', prefixLength)
+  const routePart = subHashIndex >= 0 ? routeHash.slice(0, subHashIndex) : routeHash
+  const subHash = subHashIndex >= 0 ? routeHash.slice(subHashIndex) : ''
+
+  const cleanedRoute = stripUtmParamsFromQuerySegment(routePart)
+  if (!cleanedRoute.changed) {
+    return { result: routeHash, changed: false }
+  }
+  return {
+    result: `${cleanedRoute.result}${subHash}`,
+    changed: true
+  }
+}
+
+export function cleanClipHashRouteUrl(rawUrl: string): string {
+  const stripped = stripTextFragmentDirectiveFromUrl(rawUrl)
+  const routeHash = extractContentHashRoute(stripped)
+  if (!routeHash) {
+    return stripped
+  }
+  const { beforeHash } = splitUrlAtHash(stripped)
+  const cleanedOuter = stripUtmParamsFromQuerySegment(beforeHash)
+  const cleanedHash = stripUtmParamsFromContentHash(routeHash)
+  if (!cleanedOuter.changed && !cleanedHash.changed) {
+    return stripped
+  }
+  return `${cleanedOuter.result}${cleanedHash.result}`
+}
+
+function hasUrlCredentials(rawUrl: string): boolean {
+  const parsedUrl = parseSafeHttpUrl(rawUrl)
+  return Boolean(parsedUrl && (parsedUrl.username || parsedUrl.password))
+}
+
+function buildUrlWithoutHashPreservingFormat(rawUrl: string): string {
+  const { beforeHash } = splitUrlAtHash(rawUrl)
+  return beforeHash
+}
+
+export function buildBookmarkSearchCandidatesForClip(rawUrl: string): string[] {
+  const candidates: string[] = []
+  const seenUrls = new Set<string>()
+  const pushCandidate = (candidateUrl: string) => {
+    const trimmed = candidateUrl.trim()
+    if (!trimmed || seenUrls.has(trimmed)) {
+      return
+    }
+    seenUrls.add(trimmed)
+    candidates.push(trimmed)
+  }
+
+  const trimmedRaw = String(rawUrl ?? '').trim()
+  const routeHash = extractContentHashRoute(trimmedRaw)
+
+  if (routeHash) {
+    const withoutDirective = stripTextFragmentDirectiveFromUrl(trimmedRaw)
+    pushCandidate(withoutDirective)
+    const exactKey = buildDuplicateKey(withoutDirective)
+    if (exactKey) {
+      pushCandidate(exactKey)
+    }
+    const cleanedRouteUrl = cleanClipHashRouteUrl(withoutDirective)
+    pushCandidate(cleanedRouteUrl)
+    const cleanedKey = buildDuplicateKey(cleanedRouteUrl)
+    if (cleanedKey) {
+      pushCandidate(cleanedKey)
+    }
+    return candidates
+  }
+
+  // Plain page / section anchor: exact baseline candidate sequence
+  pushCandidate(trimmedRaw)
+  try {
+    const parsedUrl = new URL(trimmedRaw)
+    parsedUrl.hash = ''
+    pushCandidate(parsedUrl.href)
+    const normalizedMatch = normalizeUrlForBookmarkMatch(trimmedRaw)
+    if (normalizedMatch) {
+      pushCandidate(normalizedMatch)
+    }
+    const cleanedUrlResult = cleanTrackingUrl(trimmedRaw)
+    if (cleanedUrlResult.changed && cleanedUrlResult.cleanedUrl) {
+      pushCandidate(cleanedUrlResult.cleanedUrl)
+      const normalizedCleaned = normalizeUrlForBookmarkMatch(cleanedUrlResult.cleanedUrl)
+      if (normalizedCleaned) {
+        pushCandidate(normalizedCleaned)
+      }
+    }
+  } catch {
+    return candidates
+  }
+  return candidates
+}
+
+export interface ClipBookmarkUrlMatchers {
+  isContentHashRoute: boolean
+  matchesExact: (candidateUrl: string | undefined) => boolean
+  matchesUtmEquivalent: (candidateUrl: string | undefined) => boolean
+}
+
+export function createClipBookmarkUrlMatchers(rawUrl: string): ClipBookmarkUrlMatchers {
+  const trimmedRaw = String(rawUrl ?? '').trim()
+  const routeHash = extractContentHashRoute(trimmedRaw)
+
+  if (routeHash) {
+    const withoutDirective = stripTextFragmentDirectiveFromUrl(trimmedRaw)
+    const exactKey = buildDuplicateKey(withoutDirective)
+    const utmCleanedTarget = cleanClipHashRouteUrl(withoutDirective)
+    const utmCleanedKey = buildDuplicateKey(utmCleanedTarget)
+
+    const matchesExact = (candidateUrl: string | undefined): boolean => {
+      if (typeof candidateUrl !== 'string') {
+        return false
+      }
+      if (!extractContentHashRoute(candidateUrl)) {
+        return false
+      }
+      const candidateStripped = stripTextFragmentDirectiveFromUrl(candidateUrl)
+      const candidateKey = buildDuplicateKey(candidateStripped)
+      return Boolean(exactKey && candidateKey === exactKey)
+    }
+
+    const matchesUtmEquivalent = (candidateUrl: string | undefined): boolean => {
+      if (typeof candidateUrl !== 'string') {
+        return false
+      }
+      if (!extractContentHashRoute(candidateUrl)) {
+        return false
+      }
+      const candidateCleaned = cleanClipHashRouteUrl(candidateUrl)
+      const candidateCleanedKey = buildDuplicateKey(candidateCleaned)
+      return Boolean(utmCleanedKey && candidateCleanedKey === utmCleanedKey)
+    }
+
+    return {
+      isContentHashRoute: true,
+      matchesExact,
+      matchesUtmEquivalent
+    }
+  }
+
+  const targetUrlKey = normalizeBookmarkTagUrl(trimmedRaw)
+  const acceptedKeys = new Set<string>(targetUrlKey ? [targetUrlKey] : [])
+  const cleanedUrlResult = cleanTrackingUrl(trimmedRaw)
+  if (cleanedUrlResult.changed && cleanedUrlResult.cleanedUrl) {
+    const cleanedKey = normalizeBookmarkTagUrl(cleanedUrlResult.cleanedUrl)
+    if (cleanedKey) {
+      acceptedKeys.add(cleanedKey)
+    }
+  }
+
+  const matchesPlain = (candidateUrl: string | undefined): boolean => {
+    if (typeof candidateUrl !== 'string') {
+      return false
+    }
+    if (extractContentHashRoute(candidateUrl)) {
+      return false
+    }
+    const directKey = normalizeBookmarkTagUrl(candidateUrl)
+    if (directKey && acceptedKeys.has(directKey)) {
+      return true
+    }
+    const cleanedCandidate = cleanTrackingUrl(candidateUrl)
+    if (cleanedCandidate.changed && cleanedCandidate.cleanedUrl) {
+      const cleanedCandidateKey = normalizeBookmarkTagUrl(cleanedCandidate.cleanedUrl)
+      if (cleanedCandidateKey && acceptedKeys.has(cleanedCandidateKey)) {
+        return true
+      }
+    }
+    return false
+  }
+
+  return {
+    isContentHashRoute: false,
+    matchesExact: matchesPlain,
+    matchesUtmEquivalent: matchesPlain
+  }
+}
+
+export function createClipBookmarkUrlMatcher(rawUrl: string): (candidateUrl: string | undefined) => boolean {
+  const matchers = createClipBookmarkUrlMatchers(rawUrl)
+  return (candidateUrl: string | undefined): boolean =>
+    matchers.matchesExact(candidateUrl) || matchers.matchesUtmEquivalent(candidateUrl)
+}
+
+export function selectBestClipBookmarkCandidate<T extends { id?: string; url?: string }>(
+  rawUrl: string,
+  candidates: readonly T[]
+): T | null {
+  const matchers = createClipBookmarkUrlMatchers(rawUrl)
+  const exactMatch = candidates.find((node) => matchers.matchesExact(node.url))
+  if (exactMatch) {
+    return exactMatch
+  }
+  if (!matchers.isContentHashRoute) {
+    return null
+  }
+  const uniqueUtmMatches: T[] = []
+  const seenIds = new Set<string>()
+  for (const candidate of candidates) {
+    if (!matchers.matchesUtmEquivalent(candidate.url)) {
+      continue
+    }
+    const candidateId = candidate.id !== undefined ? String(candidate.id) : ''
+    if (candidateId && seenIds.has(candidateId)) {
+      continue
+    }
+    if (candidateId) {
+      seenIds.add(candidateId)
+    }
+    uniqueUtmMatches.push(candidate)
+    if (uniqueUtmMatches.length > 1) {
+      // Multiple distinct bookmarks tie on UTM-cleaned identity: do not guess.
+      return null
+    }
+  }
+  return uniqueUtmMatches[0] ?? null
+}
+
+export interface PreservedClipBookmarkGuard {
+  beginPreservedCreate: () => void
+  completePreservedCreate: (createdId: string | undefined) => void
+  endPreservedCreate: () => void
+  consumeOnCreated: (bookmarkId: string, suppressedNow: boolean) => boolean
+  releaseRemovedIds: (removedIds: readonly string[]) => void
+  getPendingCount: () => number
+  getEarlySuppressedCount: () => number
+}
+
+export function createPreservedClipBookmarkGuard(): PreservedClipBookmarkGuard {
+  const pendingIds = new Set<string>()
+  const earlySuppressedIds = new Set<string>()
+  let activePreservedCreates = 0
+
+  return {
+    beginPreservedCreate() {
+      activePreservedCreates += 1
+    },
+    completePreservedCreate(createdId: string | undefined) {
+      if (!createdId) {
+        return
+      }
+      const id = String(createdId)
+      if (!earlySuppressedIds.delete(id)) {
+        pendingIds.add(id)
+      }
+    },
+    endPreservedCreate() {
+      activePreservedCreates = Math.max(0, activePreservedCreates - 1)
+      if (activePreservedCreates === 0) {
+        earlySuppressedIds.clear()
+      }
+    },
+    consumeOnCreated(bookmarkId: string, suppressedNow: boolean): boolean {
+      const id = String(bookmarkId)
+      const hadPending = pendingIds.delete(id)
+      if (suppressedNow && !hadPending && activePreservedCreates > 0) {
+        earlySuppressedIds.add(id)
+      }
+      return hadPending
+    },
+    releaseRemovedIds(removedIds: readonly string[]) {
+      for (const rawId of removedIds) {
+        const id = String(rawId)
+        pendingIds.delete(id)
+        earlySuppressedIds.delete(id)
+      }
+    },
+    getPendingCount() {
+      return pendingIds.size
+    },
+    getEarlySuppressedCount() {
+      return earlySuppressedIds.size
+    }
+  }
+}
+
+export function buildTextFragmentUrl(rawPageUrl: string, rawSelection: string): string {
+  const parsedUrl = parseSafeHttpUrl(rawPageUrl)
+  if (!parsedUrl || parsedUrl.username || parsedUrl.password) {
+    return ''
+  }
+  const baseUrl = buildUrlWithoutHashPreservingFormat(stripTextFragmentDirectiveFromUrl(rawPageUrl))
+  const contentHashRoute = extractContentHashRoute(rawPageUrl)
+  const fallbackPageUrl = contentHashRoute ? `${baseUrl}${contentHashRoute}` : baseUrl
+  const directivePrefix = contentHashRoute ? `${fallbackPageUrl}:~:text=` : `${baseUrl}#:~:text=`
+
   const cleaned = cleanSingleLineText(rawSelection)
   if (!cleaned) {
-    return baseUrl
+    return fallbackPageUrl
   }
 
   const codePoints = Array.from(cleaned)
   const encodedFull = encodeTextFragmentComponent(cleaned)
   if (codePoints.length <= 80 && encodedFull.length <= MAX_ENCODED_TEXT_FRAGMENT_LENGTH) {
-    return `${baseUrl}#:~:text=${encodedFull}`
+    return `${directivePrefix}${encodedFull}`
   }
 
   const words = cleaned.split(/\s+/).filter(Boolean)
@@ -138,7 +533,7 @@ export function buildTextFragmentUrl(rawPageUrl: string, rawSelection: string): 
         encodedStart.length <= MAX_ENCODED_TEXT_FRAGMENT_SIDE_LENGTH &&
         encodedEnd.length <= MAX_ENCODED_TEXT_FRAGMENT_SIDE_LENGTH
       ) {
-        return `${baseUrl}#:~:text=${encodedStart},${encodedEnd}`
+        return `${directivePrefix}${encodedStart},${encodedEnd}`
       }
     }
   }
@@ -151,7 +546,7 @@ export function buildTextFragmentUrl(rawPageUrl: string, rawSelection: string): 
     startToken.text !== endToken.text &&
     startToken.count + endToken.count < codePoints.length
   ) {
-    return `${baseUrl}#:~:text=${encodeTextFragmentComponent(startToken.text)},${encodeTextFragmentComponent(endToken.text)}`
+    return `${directivePrefix}${encodeTextFragmentComponent(startToken.text)},${encodeTextFragmentComponent(endToken.text)}`
   }
 
   const compactSingle = takeEncodedPrefix(
@@ -159,9 +554,9 @@ export function buildTextFragmentUrl(rawPageUrl: string, rawSelection: string): 
     MAX_ENCODED_TEXT_FRAGMENT_LENGTH
   )
   if (compactSingle.text) {
-    return `${baseUrl}#:~:text=${encodeTextFragmentComponent(compactSingle.text)}`
+    return `${directivePrefix}${encodeTextFragmentComponent(compactSingle.text)}`
   }
-  return baseUrl
+  return fallbackPageUrl
 }
 
 function fitQuoteLineWithinBudget(selection: string, budget: number): string | null {
@@ -222,6 +617,25 @@ export function tryAppendHighlightClipToNotes(
         appended: true,
         notes: `${trimmedExisting}${separator}${quoteLineWithUrl}\n${normalizedUrl}`,
         truncatedFragment: false
+      }
+    }
+
+    const strippedPageUrl = stripTextFragmentDirectiveFromUrl(normalizedUrl)
+    if (
+      strippedPageUrl &&
+      strippedPageUrl !== normalizedUrl &&
+      strippedPageUrl.length < normalizedUrl.length &&
+      parseSafeHttpUrl(strippedPageUrl) &&
+      !hasUrlCredentials(strippedPageUrl)
+    ) {
+      const quoteBudgetWithPageUrl = remainingBudget - strippedPageUrl.length - 1
+      const quoteLineWithPageUrl = fitQuoteLineWithinBudget(selection, quoteBudgetWithPageUrl)
+      if (quoteLineWithPageUrl) {
+        return {
+          appended: true,
+          notes: `${trimmedExisting}${separator}${quoteLineWithPageUrl}\n${strippedPageUrl}`,
+          truncatedFragment: true
+        }
       }
     }
   }
@@ -450,17 +864,27 @@ export async function handleCuratorContextMenuClick(
   }
 
   if (info.menuItemId === CURATOR_CONTEXT_MENU_CLIP_SELECTION) {
-    const rawUrl = String(info.pageUrl || tab?.url || '').trim()
+    const rawFrameUrl = String(info.frameUrl || '').trim()
+    const hasSubframeHttpUrl = Boolean(rawFrameUrl && parseSafeHttpUrl(rawFrameUrl))
+    const rawUrl = hasSubframeHttpUrl ? rawFrameUrl : String(info.pageUrl || tab?.url || '').trim()
     const parsedUrl = parseSafeHttpUrl(rawUrl)
     const selectionText = cleanSingleLineText(info.selectionText)
     if (!parsedUrl || !selectionText) {
       return { handled: false, action: 'clip-selection', reason: !parsedUrl ? 'invalid-url' : 'empty-selection' }
     }
-    const title = cleanSingleLineText(tab?.title) || deriveTitleFromUrl(parsedUrl)
+    if (hasUrlCredentials(rawUrl)) {
+      console.warn('[Curator] 划词摘录不支持包含账户凭据的网址')
+      return { handled: false, action: 'clip-selection', reason: 'credentialed-url' }
+    }
+    const useTabTitle = !hasSubframeHttpUrl || rawFrameUrl === String(info.pageUrl || tab?.url || '').trim()
+    const title = (useTabTitle ? cleanSingleLineText(tab?.title) : '') || deriveTitleFromUrl(parsedUrl)
     const fragmentUrl = buildTextFragmentUrl(rawUrl, selectionText)
+    const clipPageUrl = extractContentHashRoute(rawUrl)
+      ? stripTextFragmentDirectiveFromUrl(rawUrl)
+      : rawUrl
     if (typeof deps.clipSelectionToBookmark === 'function') {
       await deps.clipSelectionToBookmark({
-        url: rawUrl,
+        url: clipPageUrl,
         title,
         selectionText,
         fragmentUrl,

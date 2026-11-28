@@ -67,7 +67,13 @@ import {
   type PreparedOmniboxCandidate
 } from './omnibox.js'
 import {
+  buildBookmarkSearchCandidatesForClip,
+  createClipBookmarkUrlMatchers,
+  createPreservedClipBookmarkGuard,
+  extractContentHashRoute,
   handleCuratorContextMenuClick,
+  selectBestClipBookmarkCandidate,
+  stripTextFragmentDirectiveFromUrl,
   syncCuratorContextMenus,
   tryAppendHighlightClipToNotes
 } from './context-menus.js'
@@ -192,6 +198,7 @@ const deletedExternalSuppressionTokens = new Set<string>()
 const autoRoutedBookmarkExpiresAt = new Map<string, number>()
 const deletedAutoRoutedBookmarkIds = new Set<string>()
 const inFlightAutoRoutingByBookmarkId = new Map<string, Promise<void>>()
+const preservedClipBookmarkGuard = createPreservedClipBookmarkGuard()
 
 function getSessionStorageArea(): chrome.storage.StorageArea | null {
   const sessionArea = (chrome.storage as { session?: chrome.storage.StorageArea } | undefined)?.session
@@ -1373,7 +1380,8 @@ async function captureCurrentTabToInbox(sourceCommand: string): Promise<void> {
 async function captureUrlToInboxTarget(
   target: { url: string; title: string },
   sourceCommand: string,
-  options: { respectEnabledSetting?: boolean; bypassDedupe?: boolean; silent?: boolean } = {}
+  options: { respectEnabledSetting?: boolean; bypassDedupe?: boolean; silent?: boolean } = {},
+  preserveClipHashRouteIdentity = false
 ): Promise<CapturedInboxBookmark | null> {
   const settings = await loadInboxSettings()
   if (options.respectEnabledSetting && !settings.enabled) {
@@ -1384,16 +1392,20 @@ async function captureUrlToInboxTarget(
     return null
   }
 
+  const shouldPreserveHashRoute =
+    preserveClipHashRouteIdentity && Boolean(extractContentHashRoute(rawUrl))
   let url = rawUrl
-  try {
-    if (await loadAutoCleanOnCreateEnabled()) {
-      const cleanResult = cleanTrackingUrl(rawUrl)
-      if (cleanResult.changed && cleanResult.cleanedUrl) {
-        url = cleanResult.cleanedUrl
+  if (!shouldPreserveHashRoute) {
+    try {
+      if (await loadAutoCleanOnCreateEnabled()) {
+        const cleanResult = cleanTrackingUrl(rawUrl)
+        if (cleanResult.changed && cleanResult.cleanedUrl) {
+          url = cleanResult.cleanedUrl
+        }
       }
+    } catch {
+      url = rawUrl
     }
-  } catch {
-    url = rawUrl
   }
 
   const recentCapture = recentInboxCaptures.get(url)
@@ -1411,13 +1423,26 @@ async function captureUrlToInboxTarget(
 
   const inboxFolderId = await ensureInboxFolder(settings)
   const title = cleanText(target.title || '') || '未命名网页'
-  const createdNode = await withBookmarkMutationSuppressed(() =>
-    createBookmarkNode({
-      parentId: inboxFolderId,
-      title,
-      url
-    })
-  )
+  const createdNode = await withBookmarkMutationSuppressed(async () => {
+    if (shouldPreserveHashRoute) {
+      preservedClipBookmarkGuard.beginPreservedCreate()
+    }
+    try {
+      const node = await createBookmarkNode({
+        parentId: inboxFolderId,
+        title,
+        url
+      })
+      if (shouldPreserveHashRoute && node?.id) {
+        preservedClipBookmarkGuard.completePreservedCreate(String(node.id))
+      }
+      return node
+    } finally {
+      if (shouldPreserveHashRoute) {
+        preservedClipBookmarkGuard.endPreservedCreate()
+      }
+    }
+  })
   const now = Date.now()
   const bookmarkId = String(createdNode.id)
   const capturedBookmark: CapturedInboxBookmark = {
@@ -1638,41 +1663,6 @@ async function loadOmniboxBookmarkCandidates(): Promise<PreparedOmniboxCandidate
   }
 }
 
-function buildBookmarkSearchCandidatesForClip(rawUrl: string): string[] {
-  const candidates: string[] = []
-  const seenUrls = new Set<string>()
-  const pushCandidate = (candidateUrl: string) => {
-    const trimmed = candidateUrl.trim()
-    if (!trimmed || seenUrls.has(trimmed)) {
-      return
-    }
-    seenUrls.add(trimmed)
-    candidates.push(trimmed)
-  }
-
-  pushCandidate(rawUrl)
-  try {
-    const parsedUrl = new URL(rawUrl)
-    parsedUrl.hash = ''
-    pushCandidate(parsedUrl.href)
-    const normalizedMatch = normalizeUrlForBookmarkMatch(rawUrl)
-    if (normalizedMatch) {
-      pushCandidate(normalizedMatch)
-    }
-    const cleanedUrlResult = cleanTrackingUrl(rawUrl)
-    if (cleanedUrlResult.changed && cleanedUrlResult.cleanedUrl) {
-      pushCandidate(cleanedUrlResult.cleanedUrl)
-      const normalizedCleaned = normalizeUrlForBookmarkMatch(cleanedUrlResult.cleanedUrl)
-      if (normalizedCleaned) {
-        pushCandidate(normalizedCleaned)
-      }
-    }
-  } catch {
-    return candidates
-  }
-  return candidates
-}
-
 function searchBookmarksByQuery(
   query: { url?: string } | string
 ): Promise<chrome.bookmarks.BookmarkTreeNode[]> {
@@ -1691,38 +1681,62 @@ function searchBookmarksByQuery(
 }
 
 async function findBookmarkForClipByUrl(
-  rawUrl: string,
-  targetUrlKey: string
+  rawUrl: string
 ): Promise<{ id: string; title: string; url: string } | null> {
-  const acceptedKeys = new Set<string>([targetUrlKey])
-  const cleanedUrlResult = cleanTrackingUrl(rawUrl)
-  if (cleanedUrlResult.changed && cleanedUrlResult.cleanedUrl) {
-    const cleanedKey = normalizeBookmarkTagUrl(cleanedUrlResult.cleanedUrl)
-    if (cleanedKey) {
-      acceptedKeys.add(cleanedKey)
-    }
-  }
-  const matchesClipTarget = (candidateUrl: string | undefined): boolean => {
-    if (typeof candidateUrl !== 'string') {
-      return false
-    }
-    const directKey = normalizeBookmarkTagUrl(candidateUrl)
-    if (directKey && acceptedKeys.has(directKey)) {
-      return true
-    }
-    const cleanedCandidate = cleanTrackingUrl(candidateUrl)
-    if (cleanedCandidate.changed && cleanedCandidate.cleanedUrl) {
-      const cleanedCandidateKey = normalizeBookmarkTagUrl(cleanedCandidate.cleanedUrl)
-      if (cleanedCandidateKey && acceptedKeys.has(cleanedCandidateKey)) {
-        return true
+  const matchers = createClipBookmarkUrlMatchers(rawUrl)
+  const searchCandidates = buildBookmarkSearchCandidatesForClip(rawUrl)
+
+  if (matchers.isContentHashRoute) {
+    const exactCandidates = searchCandidates.slice(0, 2)
+    for (const candidateUrl of exactCandidates) {
+      const searchHits = await searchBookmarksByQuery({ url: candidateUrl })
+      const exactNode = searchHits.find((node) => node?.id && node.url && matchers.matchesExact(node.url))
+      if (exactNode?.id && exactNode.url) {
+        return {
+          id: String(exactNode.id),
+          title: String(exactNode.title || ''),
+          url: exactNode.url
+        }
       }
     }
-    return false
+
+    const tree = await getBookmarkTree()
+    if (tree[0]) {
+      const extracted = extractBookmarkData(tree[0])
+      const treeMatch = selectBestClipBookmarkCandidate(rawUrl, extracted.bookmarks)
+      if (!treeMatch) {
+        return null
+      }
+      return {
+        id: treeMatch.id,
+        title: treeMatch.title,
+        url: treeMatch.url
+      }
+    }
+
+    // Tree read unavailable: collect across all search candidates and arbitrate once on the complete set
+    const collected: Array<{ id: string; title: string; url: string }> = []
+    const seenIds = new Set<string>()
+    for (const candidateUrl of searchCandidates) {
+      const searchHits = await searchBookmarksByQuery({ url: candidateUrl })
+      for (const node of searchHits) {
+        if (!node?.id || !node.url) {
+          continue
+        }
+        const id = String(node.id)
+        if (seenIds.has(id)) {
+          continue
+        }
+        seenIds.add(id)
+        collected.push({ id, title: String(node.title || ''), url: node.url })
+      }
+    }
+    return selectBestClipBookmarkCandidate(rawUrl, collected)
   }
 
-  for (const candidateUrl of buildBookmarkSearchCandidatesForClip(rawUrl)) {
+  for (const candidateUrl of searchCandidates) {
     const searchHits = await searchBookmarksByQuery({ url: candidateUrl })
-    const matchedNode = searchHits.find((node) => matchesClipTarget(node.url))
+    const matchedNode = searchHits.find((node) => matchers.matchesExact(node.url))
     if (matchedNode?.id && matchedNode.url) {
       return {
         id: String(matchedNode.id),
@@ -1737,7 +1751,7 @@ async function findBookmarkForClipByUrl(
     return null
   }
   const extracted = extractBookmarkData(tree[0])
-  const fallbackBookmark = extracted.bookmarks.find((item) => matchesClipTarget(item.url))
+  const fallbackBookmark = extracted.bookmarks.find((item) => matchers.matchesExact(item.url))
   if (!fallbackBookmark) {
     return null
   }
@@ -1748,24 +1762,42 @@ async function findBookmarkForClipByUrl(
   }
 }
 
-async function clipSelectionToBookmarkNotes(payload: {
+async function clipSelectionToBookmarkNotes(rawPayload: {
   url: string
   title: string
   selectionText: string
   fragmentUrl: string
 }): Promise<void> {
+  const payload = {
+    ...rawPayload,
+    url: extractContentHashRoute(rawPayload.url)
+      ? stripTextFragmentDirectiveFromUrl(rawPayload.url)
+      : rawPayload.url
+  }
+  try {
+    const parsedClipUrl = new URL(payload.url)
+    if (parsedClipUrl.username || parsedClipUrl.password) {
+      console.warn('[Curator] 划词摘录不支持包含账户凭据的网址')
+      await showTransientCommandBadge('!', badgeToken('danger'))
+      return
+    }
+  } catch {
+    await showTransientCommandBadge('!', badgeToken('danger'))
+    return
+  }
   const targetUrlKey = normalizeBookmarkTagUrl(payload.url)
   if (!targetUrlKey) {
     await showTransientCommandBadge('!', badgeToken('danger'))
     return
   }
 
-  let targetBookmark = await findBookmarkForClipByUrl(payload.url, targetUrlKey)
+  let targetBookmark = await findBookmarkForClipByUrl(payload.url)
   if (!targetBookmark) {
     targetBookmark = await captureUrlToInboxTarget(
       { url: payload.url, title: payload.title },
       'context-clip',
-      { respectEnabledSetting: false, bypassDedupe: true, silent: true }
+      { respectEnabledSetting: false, bypassDedupe: true, silent: true },
+      true
     )
   }
 
@@ -2024,7 +2056,13 @@ chrome.bookmarks.onCreated.addListener((bookmarkId, node) => {
   invalidateAutoAnalyzeTreeContext()
   invalidateOmniboxCandidateCache()
   invalidateBookmarkedUrlIndex()
-  if (isBookmarkMutationSuppressed()) {
+  const createdBookmarkId = String(bookmarkId)
+  const suppressedNow = isBookmarkMutationSuppressed()
+  const skipAutoCleanOnce = preservedClipBookmarkGuard.consumeOnCreated(
+    createdBookmarkId,
+    suppressedNow
+  )
+  if (suppressedNow) {
     return
   }
   if (!node.url || !/^https?:\/\//i.test(node.url)) {
@@ -2041,7 +2079,6 @@ chrome.bookmarks.onCreated.addListener((bookmarkId, node) => {
     return
   }
 
-  const createdBookmarkId = String(bookmarkId)
   const createdBookmarkUrl = node.url
   let effectiveUrl = createdBookmarkUrl
   let suppressedDuringCreation = false
@@ -2051,20 +2088,22 @@ chrome.bookmarks.onCreated.addListener((bookmarkId, node) => {
       suppressedDuringCreation = true
       return
     }
-    try {
-      const cleanResult = await withBookmarkMutationSuppressed(() =>
-        runAutoCleanOnBookmarkCreated({
-          id: createdBookmarkId,
-          url: createdBookmarkUrl
-        })
-      )
-      if (cleanResult.cleaned) {
-        effectiveUrl = cleanResult.cleanedUrl
-        invalidateBookmarkedUrlIndex()
-        void refreshActiveTabBookmarkBadge().catch(() => {})
+    if (!skipAutoCleanOnce) {
+      try {
+        const cleanResult = await withBookmarkMutationSuppressed(() =>
+          runAutoCleanOnBookmarkCreated({
+            id: createdBookmarkId,
+            url: createdBookmarkUrl
+          })
+        )
+        if (cleanResult.cleaned) {
+          effectiveUrl = cleanResult.cleanedUrl
+          invalidateBookmarkedUrlIndex()
+          void refreshActiveTabBookmarkBadge().catch(() => {})
+        }
+      } catch (error) {
+        console.warn('[Curator] 新建书签自动净化追踪参数失败', error)
       }
-    } catch (error) {
-      console.warn('[Curator] 新建书签自动净化追踪参数失败', error)
     }
 
     try {
@@ -2165,6 +2204,7 @@ chrome.bookmarks.onRemoved.addListener((bookmarkId, removeInfo) => {
   autoRoutedBookmarkExpiresAt.delete(normalizedRemovedId)
   void persistAutoRoutedBookmarksToSession()
   const removedIds = collectRemovedBookmarkIds(bookmarkId, removeInfo?.node)
+  preservedClipBookmarkGuard.releaseRemovedIds(removedIds)
   const badgeSuppressedNow = isBookmarkMutationSuppressed()
   const cleanupSuppressedNow = isBookmarkRemovalCleanupSuppressed()
   if (badgeSuppressedNow && cleanupSuppressedNow) {

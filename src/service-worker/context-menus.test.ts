@@ -9,7 +9,15 @@ import {
   CURATOR_CONTEXT_MENU_SAVE_LINK,
   CURATOR_CONTEXT_MENU_SAVE_PAGE,
   appendSelectionHighlightToNotes,
+  buildBookmarkSearchCandidatesForClip,
   buildTextFragmentUrl,
+  cleanClipHashRouteUrl,
+  createClipBookmarkUrlMatcher,
+  createClipBookmarkUrlMatchers,
+  createPreservedClipBookmarkGuard,
+  extractContentHashRoute,
+  selectBestClipBookmarkCandidate,
+  stripTextFragmentDirectiveFromUrl,
   getCuratorContextMenuDefinitions,
   handleCuratorContextMenuClick,
   syncCuratorContextMenus,
@@ -124,14 +132,15 @@ test('tryAppendHighlightClipToNotes never wipes existing notes or slices percent
   assert.equal(/%(?:[0-9a-fA-F]?$|[0-9a-fA-F][^0-9a-fA-F]|[^0-9a-fA-F])/.test(appended.notes), false)
 
   const nearFullExisting = '记'.repeat(720)
-  const quoteOnlyFallback = tryAppendHighlightClipToNotes(nearFullExisting, chineseSelection, fragmentUrl, 1000)
-  assert.equal(quoteOnlyFallback.appended, true)
-  assert.equal(quoteOnlyFallback.truncatedFragment, true)
-  assert.ok(quoteOnlyFallback.notes.startsWith(nearFullExisting))
-  assert.ok(quoteOnlyFallback.notes.includes('> '))
-  assert.equal(quoteOnlyFallback.notes.includes('#:~:text='), false)
-  assert.equal(/%(?:[0-9a-fA-F]?$|[0-9a-fA-F][^0-9a-fA-F]|[^0-9a-fA-F])/.test(quoteOnlyFallback.notes), false)
-  assert.ok(quoteOnlyFallback.notes.length <= 1000)
+  const pageUrlFallback = tryAppendHighlightClipToNotes(nearFullExisting, chineseSelection, fragmentUrl, 1000)
+  assert.equal(pageUrlFallback.appended, true)
+  assert.equal(pageUrlFallback.truncatedFragment, true)
+  assert.ok(pageUrlFallback.notes.startsWith(nearFullExisting))
+  assert.ok(pageUrlFallback.notes.includes('> '))
+  assert.ok(pageUrlFallback.notes.includes(longUrl))
+  assert.equal(pageUrlFallback.notes.includes('#:~:text='), false)
+  assert.equal(/%(?:[0-9a-fA-F]?$|[0-9a-fA-F][^0-9a-fA-F]|[^0-9a-fA-F])/.test(pageUrlFallback.notes), false)
+  assert.ok(pageUrlFallback.notes.length <= 1000)
 
   const fullExisting = '满'.repeat(996)
   const fullResult = tryAppendHighlightClipToNotes(fullExisting, chineseSelection, fragmentUrl, 1000)
@@ -543,4 +552,430 @@ test('handleCuratorContextMenuClick routes archive-page for http/https tabs and 
     { reason: 'missing-tab-id', rawUrl: 'https://example.test/no-tab' }
   ])
   assert.ok(warnings.some((entry) => String(entry[0] || '').includes('[Curator] 当前页面不支持离线存档')))
+})
+
+test('R6-1: buildTextFragmentUrl preserves #/ and #!/ content hash routes and strips existing fragment directives', () => {
+  // #/ route
+  assert.equal(
+    buildTextFragmentUrl('https://docs.example.test/app#/docs/b', 'Target passage'),
+    'https://docs.example.test/app#/docs/b:~:text=Target%20passage'
+  )
+  // #!/ hashbang route
+  assert.equal(
+    buildTextFragmentUrl('https://docs.example.test/app#!/docs/b', 'Hashbang quote'),
+    'https://docs.example.test/app#!/docs/b:~:text=Hashbang%20quote'
+  )
+  // Existing :~:text= directive must not be duplicated
+  assert.equal(
+    buildTextFragmentUrl('https://docs.example.test/app#/docs/b:~:text=old%20quote', 'Fresh quote'),
+    'https://docs.example.test/app#/docs/b:~:text=Fresh%20quote'
+  )
+  assert.equal(
+    buildTextFragmentUrl('https://docs.example.test/app#!/docs/b:~:text=old', 'New quote'),
+    'https://docs.example.test/app#!/docs/b:~:text=New%20quote'
+  )
+  // Empty selection falls back to exact route page (without stale directive)
+  assert.equal(
+    buildTextFragmentUrl('https://docs.example.test/app#/docs/b:~:text=old', '   '),
+    'https://docs.example.test/app#/docs/b'
+  )
+  assert.equal(
+    buildTextFragmentUrl('https://docs.example.test/app#!/docs/b', ''),
+    'https://docs.example.test/app#!/docs/b'
+  )
+  // Plain section anchor keeps existing behavior (replaced by #:~:text=...)
+  assert.equal(
+    buildTextFragmentUrl('https://example.com/docs?v=1#section-2', 'Section highlight'),
+    'https://example.com/docs?v=1#:~:text=Section%20highlight'
+  )
+  assert.equal(extractContentHashRoute('https://example.com/docs#section-2'), '')
+  assert.equal(extractContentHashRoute('https://example.com/app#/docs/b:~:text=x'), '#/docs/b')
+  assert.equal(extractContentHashRoute('https://example.com/app#!/docs/b:~:text=x'), '#!/docs/b')
+  assert.equal(
+    stripTextFragmentDirectiveFromUrl('https://example.com/app#/docs/b:~:text=x'),
+    'https://example.com/app#/docs/b'
+  )
+})
+
+test('R6-1: createClipBookmarkUrlMatcher and search candidates isolate hash routes from sibling routes and root page', () => {
+  const urlA = 'https://docs.example.test/app#/docs/a'
+  const urlB = 'https://docs.example.test/app#/docs/b'
+  const urlRoot = 'https://docs.example.test/app'
+  const urlBTracked = 'https://docs.example.test/app?utm_source=newsletter#/docs/b'
+  const urlBWithDirective = 'https://docs.example.test/app#/docs/b:~:text=old'
+  const urlBangA = 'https://docs.example.test/app#!/docs/a'
+  const urlBangB = 'https://docs.example.test/app#!/docs/b'
+
+  // Clipping on #/docs/b must match only #/docs/b (with or without tracking params / directive), never #/docs/a or root
+  const matchB = createClipBookmarkUrlMatcher(urlBTracked)
+  assert.equal(matchB(urlB), true)
+  assert.equal(matchB(urlBTracked), true)
+  assert.equal(matchB(urlBWithDirective), true)
+  assert.equal(matchB(urlA), false)
+  assert.equal(matchB(urlRoot), false)
+  assert.equal(matchB(urlBangB), false)
+
+  // Hashbang route isolation
+  const matchBangB = createClipBookmarkUrlMatcher('https://docs.example.test/app?utm_medium=social#!/docs/b:~:text=prev')
+  assert.equal(matchBangB(urlBangB), true)
+  assert.equal(matchBangB(urlBangA), false)
+  assert.equal(matchBangB(urlB), false)
+  assert.equal(matchBangB(urlRoot), false)
+
+  // Plain root page (or plain section anchor) must NOT match a #/ or #!/ hash-routed bookmark
+  const matchRoot = createClipBookmarkUrlMatcher('https://docs.example.test/app#intro')
+  assert.equal(matchRoot(urlRoot), true)
+  assert.equal(matchRoot('https://docs.example.test/app#other-section'), true)
+  assert.equal(matchRoot(urlA), false)
+  assert.equal(matchRoot(urlBangA), false)
+
+  // Search candidates for hash routes preserve route and never fall back to bare root URL
+  const candidatesB = buildBookmarkSearchCandidatesForClip(urlBTracked)
+  assert.equal(candidatesB.includes(urlRoot), false)
+  assert.ok(candidatesB.includes(urlB))
+
+  const candidatesDirective = buildBookmarkSearchCandidatesForClip(urlBWithDirective)
+  assert.equal(candidatesDirective.includes(urlRoot), false)
+  assert.ok(candidatesDirective.includes(urlB))
+})
+
+test('R6-1: handleCuratorContextMenuClick passes stripped hash-route url and route-preserving fragmentUrl', async () => {
+  const clipped: Array<{ url: string; title: string; selectionText: string; fragmentUrl: string; tabId?: number }> = []
+  const deps: ContextMenuClickDeps = {
+    captureUrlToInbox: async () => {
+      throw new Error('should not fallback to inbox directly')
+    },
+    clipSelectionToBookmark: async (payload) => {
+      clipped.push(payload)
+    },
+    openSidePanel: async () => {}
+  }
+
+  const result = await handleCuratorContextMenuClick(
+    {
+      menuItemId: CURATOR_CONTEXT_MENU_CLIP_SELECTION,
+      pageUrl: 'https://docs.example.test/app?utm_source=x#/docs/b:~:text=old',
+      selectionText: 'Hash route highlight text'
+    },
+    { id: 91, title: 'Doc B', windowId: 1 },
+    deps
+  )
+  assert.deepEqual(result, { handled: true, action: 'clip-selection' })
+  assert.equal(clipped.length, 1)
+  assert.equal(clipped[0]?.url, 'https://docs.example.test/app?utm_source=x#/docs/b')
+  assert.equal(
+    clipped[0]?.fragmentUrl,
+    'https://docs.example.test/app?utm_source=x#/docs/b:~:text=Hash%20route%20highlight%20text'
+  )
+})
+
+test('R6-1: hash-route UTM-only equivalence, ref_url conflict rejection, sub-hash preservation, plain-anchor parity, and 3-tier notes budget', async () => {
+  // 1. Inner & outer UTM cleanup preserves functional query params and sub-fragments (#part-B)
+  assert.equal(
+    cleanClipHashRouteUrl('https://docs.example.test/app#/docs/b?doc=2&utm_source=mail'),
+    'https://docs.example.test/app#/docs/b?doc=2'
+  )
+  assert.equal(
+    cleanClipHashRouteUrl('https://docs.example.test/app#!/docs/b?doc=2&utm_campaign=weekly'),
+    'https://docs.example.test/app#!/docs/b?doc=2'
+  )
+  assert.equal(
+    cleanClipHashRouteUrl('https://docs.example.test/app#/reader?utm_source=mail#part-B'),
+    'https://docs.example.test/app#/reader#part-B'
+  )
+  assert.equal(
+    cleanClipHashRouteUrl('https://docs.example.test/app#!/reader?utm_source=mail#part-B?x=1&utm_source=keep'),
+    'https://docs.example.test/app#!/reader#part-B?x=1&utm_source=keep'
+  )
+  // buildTextFragmentUrl preserves original query + #part-B sub-fragment
+  assert.equal(
+    buildTextFragmentUrl('https://docs.example.test/app#/reader?utm_source=mail#part-B', 'Sub fragment quote'),
+    'https://docs.example.test/app#/reader?utm_source=mail#part-B:~:text=Sub%20fragment%20quote'
+  )
+  assert.equal(
+    buildTextFragmentUrl('https://docs.example.test/app#/reader#part-B', ''),
+    'https://docs.example.test/app#/reader#part-B'
+  )
+  // part-A vs part-B isolation
+  const matchPartB = createClipBookmarkUrlMatcher('https://docs.example.test/app#/reader?utm_source=mail#part-B')
+  assert.equal(matchPartB('https://docs.example.test/app#/reader#part-B'), true)
+  assert.equal(matchPartB('https://docs.example.test/app#/reader?utm_source=feed#part-A'), false)
+  assert.equal(matchPartB('https://docs.example.test/app#/reader'), false)
+
+  // 2. ref_url (and any non-UTM parameter, inner or outer, including values with second '?') is part of document identity
+  const innerRefBookmarksAB = [
+    { id: 'ref-a', url: 'https://docs.example.test/app#/reader?ref_url=A' },
+    { id: 'ref-b', url: 'https://docs.example.test/app#/reader?ref_url=B' }
+  ]
+  const innerRefBookmarksBA = [...innerRefBookmarksAB].reverse()
+  assert.equal(
+    selectBestClipBookmarkCandidate('https://docs.example.test/app#/reader?ref_url=B&utm_source=mail', innerRefBookmarksAB)?.id,
+    'ref-b'
+  )
+  assert.equal(
+    selectBestClipBookmarkCandidate('https://docs.example.test/app#/reader?ref_url=B&utm_source=mail', innerRefBookmarksBA)?.id,
+    'ref-b'
+  )
+  // Only conflicting ref_url=A exists -> MUST return null (trigger new capture for B), never write into A!
+  assert.equal(
+    selectBestClipBookmarkCandidate('https://docs.example.test/app#/reader?ref_url=B&utm_source=mail', [innerRefBookmarksAB[0]]),
+    null
+  )
+  // Outer ref_url conflict where A also has utm_source=mail -> still selects B regardless of tree order
+  const outerRefBookmarks = [
+    { id: 'outer-a', url: 'https://docs.example.test/app?ref_url=A&utm_source=mail#/reader' },
+    { id: 'outer-b', url: 'https://docs.example.test/app?ref_url=B#/reader' }
+  ]
+  assert.equal(
+    selectBestClipBookmarkCandidate('https://docs.example.test/app?ref_url=B&utm_source=mail#/reader', outerRefBookmarks)?.id,
+    'outer-b'
+  )
+  assert.equal(
+    selectBestClipBookmarkCandidate('https://docs.example.test/app?ref_url=B&utm_source=mail#/reader', [...outerRefBookmarks].reverse())?.id,
+    'outer-b'
+  )
+  // Value containing second '?' (dst?doc=A vs dst?doc=B)
+  const nestedQuestionBookmarks = [
+    { id: 'q-a', url: 'https://docs.example.test/app#/reader?ref_url=dst?doc=A' },
+    { id: 'q-b', url: 'https://docs.example.test/app#/reader?ref_url=dst?doc=B' }
+  ]
+  assert.equal(
+    selectBestClipBookmarkCandidate('https://docs.example.test/app#/reader?ref_url=dst?doc=B&utm_source=mail', nestedQuestionBookmarks)?.id,
+    'q-b'
+  )
+  // Two distinct bookmarks tied on UTM-cleaned identity (no exact match) -> ambiguous -> return null (do not guess)
+  const ambiguousUtm = [
+    { id: 'dup-1', url: 'https://docs.example.test/app#/docs/b?utm_source=one' },
+    { id: 'dup-2', url: 'https://docs.example.test/app#/docs/b?utm_source=two' }
+  ]
+  assert.equal(
+    selectBestClipBookmarkCandidate('https://docs.example.test/app#/docs/b?utm_source=three', ambiguousUtm),
+    null
+  )
+  // Single bookmark with utm_source=old matches input with utm_source=new
+  assert.equal(
+    selectBestClipBookmarkCandidate('https://docs.example.test/app#/docs/b?utm_source=new', [ambiguousUtm[0]])?.id,
+    'dup-1'
+  )
+
+  // 3. Empty query mark preservation: /app?#/reader vs /app#/reader
+  const emptyQueryBookmarks = [
+    { id: '1', url: 'https://docs.example.test/app#/reader' },
+    { id: '2', url: 'https://docs.example.test/app?#/reader' }
+  ]
+  assert.equal(
+    selectBestClipBookmarkCandidate('https://docs.example.test/app?#/reader', emptyQueryBookmarks)?.id,
+    '2'
+  )
+  assert.equal(
+    selectBestClipBookmarkCandidate('https://docs.example.test/app#/reader', emptyQueryBookmarks)?.id,
+    '1'
+  )
+
+  // 4. Plain section anchor parity with baseline: X=https://docs.test/chapter, Y=https://docs.test/chapter#chapter-2
+  //    Clipping from /chapter?utm_source=mail#chapter-2 searches cleaned /chapter#chapter-2 BEFORE normalized /chapter, selecting Y!
+  const plainBookmarks = [
+    { id: 'X', url: 'https://docs.test/chapter' },
+    { id: 'Y', url: 'https://docs.test/chapter#chapter-2' }
+  ]
+  const plainInput = 'https://docs.test/chapter?utm_source=mail#chapter-2'
+  const plainMatchers = createClipBookmarkUrlMatchers(plainInput)
+  let matchedPlainId = ''
+  for (const candidateUrl of buildBookmarkSearchCandidatesForClip(plainInput)) {
+    const hits = plainBookmarks.filter((b) => b.url === candidateUrl)
+    const found = hits.find((b) => plainMatchers.matchesExact(b.url))
+    if (found) {
+      matchedPlainId = found.id
+      break
+    }
+  }
+  assert.equal(matchedPlainId, 'Y')
+
+  // Baseline parity check 2: X=/chapter?utm_source=mail, Y=/chapter#chapter-2 -> hits hash-stripped X first
+  const plainBookmarks2 = [
+    { id: 'X', url: 'https://docs.test/chapter?utm_source=mail' },
+    { id: 'Y', url: 'https://docs.test/chapter#chapter-2' }
+  ]
+  let matchedPlainId2 = ''
+  for (const candidateUrl of buildBookmarkSearchCandidatesForClip(plainInput)) {
+    const hits = plainBookmarks2.filter((b) => b.url === candidateUrl)
+    const found = hits.find((b) => plainMatchers.matchesExact(b.url))
+    if (found) {
+      matchedPlainId2 = found.id
+      break
+    }
+  }
+  assert.equal(matchedPlainId2, 'X')
+
+  // 5. 3-tier notes budget degradation with #part-B route URL (exact fit vs 1 char short)
+  const routePageUrl = 'https://docs.example.test/app#/reader#part-B'
+  const fullFragUrl = buildTextFragmentUrl(routePageUrl, 'Highlight text')
+  const quoteText = 'Highlight text'
+  const quoteLineLen = `> ${quoteText}`.length // 16
+  // Needed for tier-2 (quote + newline + routePageUrl) = 16 + 1 + 45 = 62; plus double newline = 64
+  const exactTier2Existing = '记'.repeat(1000 - 2 - quoteLineLen - 1 - routePageUrl.length)
+  const exactTier2 = tryAppendHighlightClipToNotes(exactTier2Existing, quoteText, fullFragUrl, 1000)
+  assert.equal(exactTier2.appended, true)
+  assert.equal(exactTier2.truncatedFragment, true)
+  assert.ok(exactTier2.notes.includes(`> ${quoteText}\n${routePageUrl}`))
+  assert.equal(exactTier2.notes.includes(':~:text='), false)
+  assert.equal(exactTier2.notes.length, 1000)
+
+  // 1 char less than needed for full quote + pageUrl still fits truncated quote + pageUrl (>=4 chars),
+  // whereas when even min 4-char quote + ellipsis + newline + routePageUrl doesn't fit, falls back to quote-only
+  const tooTightForPageUrl = '记'.repeat(1000 - 2 - (2 + 4 + 1) - 1 - routePageUrl.length + 1)
+  const tier3QuoteOnly = tryAppendHighlightClipToNotes(tooTightForPageUrl, quoteText, fullFragUrl, 1000)
+  assert.equal(tier3QuoteOnly.appended, true)
+  assert.equal(tier3QuoteOnly.truncatedFragment, true)
+  assert.ok(tier3QuoteOnly.notes.includes(`> ${quoteText}`))
+  assert.equal(tier3QuoteOnly.notes.includes(routePageUrl), false)
+  assert.ok(tier3QuoteOnly.notes.length <= 1000)
+
+  // 6. Credentialed URLs rejected cleanly
+  assert.equal(
+    buildTextFragmentUrl('https://bob@docs.example.test/app#/inbox', 'Secret quote'),
+    ''
+  )
+  const warnings: unknown[][] = []
+  const originalWarn = console.warn
+  console.warn = (...args: unknown[]) => { warnings.push(args) }
+  let called = false
+  try {
+    const res = await handleCuratorContextMenuClick(
+      {
+        menuItemId: CURATOR_CONTEXT_MENU_CLIP_SELECTION,
+        pageUrl: 'https://bob@docs.example.test/app#/inbox',
+        selectionText: 'Secret quote'
+      },
+      { id: 88, url: 'https://bob@docs.example.test/app#/inbox', title: 'Bob Inbox', windowId: 1 },
+      {
+        captureUrlToInbox: async () => { called = true },
+        clipSelectionToBookmark: async () => { called = true },
+        openSidePanel: async () => {}
+      }
+    )
+    assert.deepEqual(res, { handled: false, action: 'clip-selection', reason: 'credentialed-url' })
+    assert.equal(called, false)
+    assert.ok(warnings.some((entry) => String(entry[0] || '').includes('[Curator]')))
+  } finally {
+    console.warn = originalWarn
+  }
+
+  // 7. Same-origin nested iframe selection uses frameUrl instead of top-level pageUrl
+  const iframeClipped: Array<{ url: string; fragmentUrl: string }> = []
+  const iframeRes = await handleCuratorContextMenuClick(
+    {
+      menuItemId: CURATOR_CONTEXT_MENU_CLIP_SELECTION,
+      pageUrl: 'https://docs.example.test/app#/docs/a',
+      frameId: 7,
+      frameUrl: 'https://docs.example.test/app#/docs/b',
+      selectionText: 'Embedded doc B quote'
+    },
+    { id: 92, url: 'https://docs.example.test/app#/docs/a', title: 'Doc A Wrapper', windowId: 1 },
+    {
+      captureUrlToInbox: async () => {},
+      clipSelectionToBookmark: async (payload) => {
+        iframeClipped.push({ url: payload.url, fragmentUrl: payload.fragmentUrl })
+      },
+      openSidePanel: async () => {}
+    }
+  )
+  assert.deepEqual(iframeRes, { handled: true, action: 'clip-selection' })
+  assert.deepEqual(iframeClipped, [
+    {
+      url: 'https://docs.example.test/app#/docs/b',
+      fragmentUrl: 'https://docs.example.test/app#/docs/b:~:text=Embedded%20doc%20B%20quote'
+    }
+  ])
+})
+
+test('R6-1: strict UTM parameter name matching rejects whitespace, malformed escapes, and encoded delimiters while accepting valid encoded UTM keys', () => {
+  // Leading / trailing whitespace, control chars, encoded delimiters, malformed escapes MUST stay part of identity
+  for (const prefix of ['#/', '#!/']) {
+    const cases: Array<[string, string]> = [
+      [`https://docs.example.test/app${prefix}reader?%20utm_source=A`, `https://docs.example.test/app${prefix}reader?%20utm_source=B`],
+      [`https://docs.example.test/app${prefix}reader?+utm_source=A`, `https://docs.example.test/app${prefix}reader?+utm_source=B`],
+      [`https://docs.example.test/app${prefix}reader?utm_source%20=A`, `https://docs.example.test/app${prefix}reader?utm_source%20=B`],
+      [`https://docs.example.test/app${prefix}reader?utm_source+=A`, `https://docs.example.test/app${prefix}reader?utm_source+=B`],
+      [`https://docs.example.test/app${prefix}reader?utm_so%09urce=A`, `https://docs.example.test/app${prefix}reader?utm_so%09urce=B`],
+      [`https://docs.example.test/app${prefix}reader?utm_source%26x=A`, `https://docs.example.test/app${prefix}reader?utm_source%26x=B`],
+      [`https://docs.example.test/app${prefix}reader?utm_%ZZ=A`, `https://docs.example.test/app${prefix}reader?utm_%ZZ=B`],
+      [`https://docs.example.test/app${prefix}reader?%2575tm_source=A`, `https://docs.example.test/app${prefix}reader?%2575tm_source=B`],
+      [`https://docs.example.test/app?+utm_source=A${prefix}reader`, `https://docs.example.test/app?+utm_source=B${prefix}reader`],
+      [`https://docs.example.test/app?utm_source%20=A${prefix}reader`, `https://docs.example.test/app?utm_source%20=B${prefix}reader`]
+    ]
+    for (const [urlA, urlB] of cases) {
+      assert.equal(cleanClipHashRouteUrl(urlA), urlA, `must preserve non-standard param in ${urlA}`)
+      assert.equal(cleanClipHashRouteUrl(urlB), urlB, `must preserve non-standard param in ${urlB}`)
+      assert.equal(selectBestClipBookmarkCandidate(urlB, [{ id: 'A', url: urlA }]), null, `must not cross-match ${urlB} to ${urlA}`)
+    }
+
+    // Valid single-encoded ASCII UTM key (e.g. %75TM%5Fsource) IS recognized and stripped
+    const encodedUtm = `https://docs.example.test/app${prefix}reader?doc=2&%75TM%5Fsource=a+b?c=1`
+    const canonical = `https://docs.example.test/app${prefix}reader?doc=2`
+    assert.equal(cleanClipHashRouteUrl(encodedUtm), canonical)
+    assert.equal(selectBestClipBookmarkCandidate(encodedUtm, [{ id: 'B', url: canonical }])?.id, 'B')
+  }
+})
+
+test('R6-1: createPreservedClipBookmarkGuard pairs exact IDs across early, late, concurrent, failed, and 65+ queued deliveries', () => {
+  const guard = createPreservedClipBookmarkGuard()
+
+  // 1. B late event arrives and synchronously consumes while paused, followed by 64 early-suppressed creates
+  guard.beginPreservedCreate()
+  guard.completePreservedCreate('B')
+  guard.endPreservedCreate()
+  assert.equal(guard.getPendingCount(), 1)
+  const bSkip = guard.consumeOnCreated('B', false)
+  assert.equal(bSkip, true)
+  assert.equal(guard.getPendingCount(), 0)
+
+  for (let i = 1; i <= 64; i += 1) {
+    const id = `early-${i}`
+    guard.beginPreservedCreate()
+    assert.equal(guard.consumeOnCreated(id, true), false)
+    guard.completePreservedCreate(id)
+    guard.endPreservedCreate()
+  }
+  assert.equal(guard.getPendingCount(), 0, 'early-suppressed creates must leave 0 pending ghost IDs')
+  assert.equal(guard.getEarlySuppressedCount(), 0)
+
+  // 2. 65 genuine late creates delivered in reverse order: no cap drops oldest B!
+  for (let i = 1; i <= 65; i += 1) {
+    guard.beginPreservedCreate()
+    guard.completePreservedCreate(`late-${i}`)
+    guard.endPreservedCreate()
+  }
+  assert.equal(guard.getPendingCount(), 65)
+  for (let i = 65; i >= 1; i -= 1) {
+    assert.equal(guard.consumeOnCreated(`late-${i}`, false), true)
+  }
+  assert.equal(guard.getPendingCount(), 0)
+
+  // Normal non-preserved bookmark ID is NOT skipped
+  assert.equal(guard.consumeOnCreated('normal-1', false), false)
+
+  // 3. Two overlapping preserved creates: first fails (no ID), second receives early onCreated and pairs cleanly
+  guard.beginPreservedCreate()
+  guard.beginPreservedCreate()
+  assert.equal(guard.consumeOnCreated('overlap-ok', true), false)
+  // First fails -> only endPreservedCreate(), earlySuppressedIds stays alive until outer finishes
+  guard.endPreservedCreate()
+  assert.equal(guard.getEarlySuppressedCount(), 1)
+  // Second succeeds -> matches earlySuppressedIds without leaking pending
+  guard.completePreservedCreate('overlap-ok')
+  guard.endPreservedCreate()
+  assert.equal(guard.getPendingCount(), 0)
+  assert.equal(guard.getEarlySuppressedCount(), 0)
+
+  // 4. Unrelated suppressed creation outside preserved create window is NOT recorded
+  assert.equal(guard.consumeOnCreated('import-99', true), false)
+  assert.equal(guard.getEarlySuppressedCount(), 0)
+
+  // 5. Sync / onRemoved cleanup releases unconsumed IDs cleanly
+  guard.beginPreservedCreate()
+  guard.completePreservedCreate('removed-1')
+  guard.endPreservedCreate()
+  guard.releaseRemovedIds(['removed-1'])
+  assert.equal(guard.getPendingCount(), 0)
 })

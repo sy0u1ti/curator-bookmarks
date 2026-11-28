@@ -380,7 +380,7 @@
 
 ### Round 6 任务清单
 
-- [ ] **R6-1 让划词摘录写回正确的哈希路由书签**
+- [x] **R6-1 让划词摘录写回正确的哈希路由书签**
   - **类别**：功能闭环
   - **目标**：在同一网站的不同文档间摘录，不串写笔记；点击“定位原文”能回到摘录所在文档。
   - **证据/问题点**：`src/service-worker/service-worker.ts:1705` 用标签索引归一化函数匹配候选；`src/shared/bookmark-tags.ts:382` 清空整个 hash；精确查找未命中时，`src/service-worker/service-worker.ts:1740` 取树中第一条宽松匹配。`src/service-worker/context-menus.ts:116` 构造定位链接时也去掉原 hash。内存实测：仅存 `#/A`、在 `#/B` 摘录，选中了 A 的 ID，定位链接也失去 `#/B`。
