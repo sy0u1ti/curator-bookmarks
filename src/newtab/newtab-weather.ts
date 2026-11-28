@@ -79,9 +79,9 @@ export interface NewtabWeatherSnapshot {
   locationKey: string
   fetchedAt: number
   temperatureC: number
-  apparentTemperatureC: number
-  humidity: number
-  windSpeedKmh: number
+  apparentTemperatureC: number | null
+  humidity: number | null
+  windSpeedKmh: number | null
   weatherCode: number
   isDay: boolean
   daily: NewtabWeatherDayForecast[]
@@ -488,15 +488,7 @@ export function normalizeNewtabWeatherSnapshot(raw: unknown): NewtabWeatherSnaps
   const windSpeedKmh = normalizeFiniteNumber(raw.windSpeedKmh)
   const weatherCode = normalizeWeatherCode(raw.weatherCode)
 
-  if (
-    !locationKey ||
-    fetchedAt === null ||
-    fetchedAt < 0 ||
-    temperatureC === null ||
-    apparentTemperatureC === null ||
-    humidity === null ||
-    windSpeedKmh === null
-  ) {
+  if (!locationKey || fetchedAt === null || fetchedAt < 0 || temperatureC === null) {
     return null
   }
 
@@ -518,8 +510,8 @@ export function normalizeNewtabWeatherSnapshot(raw: unknown): NewtabWeatherSnaps
     fetchedAt: Math.floor(fetchedAt),
     temperatureC,
     apparentTemperatureC,
-    humidity: Math.min(100, Math.max(0, Math.round(humidity))),
-    windSpeedKmh: Math.max(0, windSpeedKmh),
+    humidity: humidity === null ? null : Math.min(100, Math.max(0, Math.round(humidity))),
+    windSpeedKmh: windSpeedKmh === null ? null : Math.max(0, windSpeedKmh),
     weatherCode,
     isDay: typeof raw.isDay === 'boolean' ? raw.isDay : true,
     daily
@@ -551,7 +543,8 @@ export function formatTemperatureValue(tempC: number, unit: NewtabWeatherUnit): 
   return rounded === 0 ? 0 : rounded
 }
 
-export function formatTemperatureLabel(tempC: number, unit: NewtabWeatherUnit): string {
+export function formatTemperatureLabel(tempC: number | null, unit: NewtabWeatherUnit): string {
+  if (tempC === null) return '—'
   const numericValue = formatTemperatureValue(tempC, unit)
   return `${numericValue}°${unit === 'f' ? 'F' : 'C'}`
 }
@@ -935,10 +928,6 @@ export async function fetchWeatherForecast(
     throw new Error('天气服务缺少实时温度数据')
   }
 
-  const apparentTemperatureC =
-    normalizeFiniteNumber(current.apparent_temperature) ?? temperatureC
-  const humidity = normalizeFiniteNumber(current.relative_humidity_2m) ?? 0
-  const windSpeedKmh = normalizeFiniteNumber(current.wind_speed_10m) ?? 0
   const weatherCode = normalizeWeatherCode(current.weather_code)
   const isDay =
     typeof current.is_day === 'boolean'
@@ -980,9 +969,9 @@ export async function fetchWeatherForecast(
     locationKey: buildWeatherLocationKey(normalizedLocation),
     fetchedAt: Date.now(),
     temperatureC,
-    apparentTemperatureC,
-    humidity,
-    windSpeedKmh,
+    apparentTemperatureC: current.apparent_temperature,
+    humidity: current.relative_humidity_2m,
+    windSpeedKmh: current.wind_speed_10m,
     weatherCode,
     isDay,
     daily: dailyForecasts

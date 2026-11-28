@@ -219,6 +219,10 @@ describe('newtab weather pure helpers', () => {
     assert.equal(formatTemperatureValue(0, 'f'), 32)
     assert.equal(formatTemperatureLabel(22.6, 'c'), '23°C')
     assert.equal(formatTemperatureLabel(25, 'f'), '77°F')
+    assert.equal(formatTemperatureLabel(null, 'c'), '—')
+    assert.equal(formatTemperatureLabel(null, 'f'), '—')
+    assert.equal(formatTemperatureLabel(0, 'c'), '0°C')
+    assert.equal(formatTemperatureLabel(0, 'f'), '32°F')
   })
 
   test('maps WMO weather codes to Chinese labels and icons for day and night', () => {
@@ -434,6 +438,42 @@ describe('newtab weather storage and network helpers', () => {
       longitude: 120.1551,
       timezone: 'Asia/Shanghai'
     })
+  })
+
+  test('keeps missing readings distinct from zero through a single forecast request and cache round trip', async () => {
+    const store = installMockChromeStorage()
+    const readings = { apparent_temperature: 16.5, relative_humidity_2m: 65, wind_speed_10m: 4.2 }
+    const cases = [
+      { current: { temperature_2m: 19.5 }, expected: [19.5, null, null, null] },
+      { current: { temperature_2m: 19.5, ...readings, apparent_temperature: null }, expected: [19.5, null, 65, 4.2] },
+      { current: { temperature_2m: 19.5, ...readings, relative_humidity_2m: null }, expected: [19.5, 16.5, null, 4.2] },
+      { current: { temperature_2m: 19.5, ...readings, wind_speed_10m: null }, expected: [19.5, 16.5, 65, null] },
+      { current: { temperature_2m: 0 }, expected: [0, null, null, null] },
+      { current: { temperature_2m: 0, apparent_temperature: 0, relative_humidity_2m: 0, wind_speed_10m: 0 }, expected: [0, 0, 0, 0] },
+      { current: { temperature_2m: 2, apparent_temperature: false, relative_humidity_2m: '', wind_speed_10m: '0' }, expected: [2, null, null, null] }
+    ]
+    for (const { current, expected } of cases) {
+      let calls = 0
+      globalThis.fetch = async () => { calls++; return Response.json({ current }) }
+      const snapshot = await fetchWeatherForecast(WEATHER_PRESET_CITIES[0])
+      assert.deepEqual([snapshot.temperatureC, snapshot.apparentTemperatureC, snapshot.humidity, snapshot.windSpeedKmh], expected)
+      await saveNewtabWeatherCache(snapshot)
+      assert.deepEqual(store[NEWTAB_WEATHER_CACHE_STORAGE_KEY], snapshot)
+      assert.deepEqual(await loadNewtabWeatherCache(), snapshot)
+      assert.equal(calls, 1)
+    }
+  })
+
+  test('retains legacy numeric zeroes and rejects a missing primary temperature in responses and caches', async () => {
+    const old = { locationKey: '31.2304,121.4737', fetchedAt: 123, temperatureC: 8, apparentTemperatureC: 0,
+      humidity: 0, windSpeedKmh: 0, weatherCode: 2, isDay: false, daily: [] }
+    installMockChromeStorage({ [NEWTAB_WEATHER_CACHE_STORAGE_KEY]: old })
+    assert.deepEqual(await loadNewtabWeatherCache(), old)
+    for (const value of [undefined, null, '0']) {
+      globalThis.fetch = async () => Response.json({ current: { temperature_2m: value, relative_humidity_2m: 0 } })
+      await assert.rejects(fetchWeatherForecast(WEATHER_PRESET_CITIES[1]), /天气服务缺少实时温度数据/)
+      assert.equal(normalizeNewtabWeatherSnapshot({ ...old, temperatureC: value }), null)
+    }
   })
 
   test('fetches weather forecast and surfaces HTTP or malformed payload errors', async () => {

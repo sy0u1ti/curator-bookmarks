@@ -1079,9 +1079,9 @@ export function NewtabWeatherModule() {
 
               {activeSnapshot ? (
                 <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-xs tabular-nums leading-4 text-ds-text-secondary">
-                  <span>{`体感 ${formatTemperatureLabel(activeSnapshot.apparentTemperatureC, prefs.unit)}`}</span>
-                  <span>{`湿度 ${activeSnapshot.humidity}%`}</span>
-                  <span>{`风速 ${Math.round(activeSnapshot.windSpeedKmh)} km/h`}</span>
+                  <span>体感 {formatTemperatureLabel(activeSnapshot.apparentTemperatureC, prefs.unit)}</span>
+                  <span>湿度 {activeSnapshot.humidity === null ? '—' : `${activeSnapshot.humidity}%`}</span>
+                  <span>风速 {activeSnapshot.windSpeedKmh === null ? '—' : `${Math.round(activeSnapshot.windSpeedKmh)} km/h`}</span>
                 </div>
               ) : null}
             </div>
