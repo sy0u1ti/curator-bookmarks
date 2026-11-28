@@ -6,7 +6,7 @@ import { StatusMessage } from '../../ui/base/StatusMessage'
 import { Input } from '../../ui/base/Input'
 import { Popover } from '../../ui/base/Popover'
 import { Icon } from '../../ui/icons/Icon'
-import { handleBackupAction } from '../options-controller'
+import { handleBackupAction, requestOptionsConfirmation } from '../options-controller'
 import {
   readOptionsSectionKey,
   subscribeToOptionsSectionChanges
@@ -95,7 +95,7 @@ export function BackupControls({ active }: BackupControlsProps = {}) {
       <Suspense fallback={<DeferredBackupToolFallback title="标签页会话快照" />}>
         <LazyTabSessionsCard active={isActive} />
       </Suspense>
-      <StorageManagement />
+      <StorageManagement active={isActive} onRequestConfirmation={requestOptionsConfirmation} />
     </>
   )
 }

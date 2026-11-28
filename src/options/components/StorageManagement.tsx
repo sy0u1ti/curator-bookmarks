@@ -17,8 +17,31 @@ import {
   AI_SETTINGS_TITLE_CLASS
 } from './ai-settings-card-classes.js'
 import { BACKUP_CARD_COPY_CLASS, BACKUP_ROW_DETAIL_CLASS, BackupRow } from './BackupRow.js'
+import {
+  readOptionsSectionKey,
+  readOptionsSectionKeyFromHash,
+  subscribeToOptionsSectionChanges
+} from '../options-section-store.js'
+import { useOptionsFocusTargetRef } from './options-focus-target-store.js'
 
-export function StorageManagement() {
+const CLEAR_FULL_TEXT_FOCUS_TARGET_ID = 'storage-clear-full-text-button'
+
+export interface StorageManagementConfirmationRequest {
+  title: string
+  copy: string
+  confirmLabel: string
+  cancelLabel: string
+  tone: 'danger' | 'warning'
+  finalFocusId: string
+  signal?: AbortSignal
+}
+
+export interface StorageManagementProps {
+  active?: boolean
+  onRequestConfirmation: (options: StorageManagementConfirmationRequest) => Promise<boolean>
+}
+
+export function StorageManagement({ active = true, onRequestConfirmation }: StorageManagementProps) {
   const [usage, setUsage] = useState<StorageUsage | null>(null)
   const [busy, setBusy] = useState(true)
   const [status, setStatus] = useState('')
@@ -27,7 +50,15 @@ export function StorageManagement() {
   const [storageIssue, setStorageIssue] = useState('')
   const generation = useRef(0)
   const pending = useRef(false)
-  const run = useCallback(async (category?: StorageCleanupCategory) => {
+  const activeRef = useRef(active)
+  activeRef.current = active
+  const confirmingFullText = useRef(false)
+  const activeConfirmAbortRef = useRef<AbortController | null>(null)
+  const clearFullTextButtonRef = useOptionsFocusTargetRef<HTMLButtonElement>(CLEAR_FULL_TEXT_FOCUS_TARGET_ID)
+  const run = useCallback(async (
+    category?: StorageCleanupCategory,
+    options?: { authorizeBeforeClean?: () => boolean }
+  ) => {
     if (pending.current) return
     pending.current = true
     const request = ++generation.current
@@ -37,7 +68,14 @@ export function StorageManagement() {
     let message = ''
     try {
       await ensureBackgroundReady()
+      if (request !== generation.current) return
+      if (category === 'full-text' && options?.authorizeBeforeClean?.() !== true) {
+        return
+      }
       message = category ? await cleanStorageCategory(category) : ''
+      if (category === 'full-text' && request === generation.current) {
+        setUsage((current) => (current ? { ...current, fullText: { count: 0, bytes: 0 } } : current))
+      }
       const next = await requestStorageUsage()
       if (request !== generation.current) return
       setUsage(next)
@@ -55,14 +93,134 @@ export function StorageManagement() {
     }
   }, [])
   useEffect(() => {
+    if (!active && activeConfirmAbortRef.current) {
+      activeConfirmAbortRef.current.abort()
+      activeConfirmAbortRef.current = null
+    }
+  }, [active])
+  useEffect(() => {
     void run()
     void chrome.storage.local.get(STORAGE_KEYS.storageIssue).then((stored) => {
       const issue = stored?.[STORAGE_KEYS.storageIssue] as { message?: string } | undefined
       setStorageIssue(String(issue?.message || ''))
     }).catch(() => {})
-    return () => { generation.current++; pending.current = false }
+    return () => {
+      generation.current++
+      pending.current = false
+      if (activeConfirmAbortRef.current) {
+        activeConfirmAbortRef.current.abort()
+        activeConfirmAbortRef.current = null
+      }
+    }
   }, [run])
   const clean = (category: StorageCleanupCategory) => run(category)
+  const isBackupSectionActive = () => {
+    if (!activeRef.current) {
+      return false
+    }
+    if (typeof window === 'undefined') {
+      return true
+    }
+    return readOptionsSectionKey() === 'backup'
+  }
+  const handleClearFullText = async () => {
+    if (
+      pending.current ||
+      confirmingFullText.current ||
+      !usage?.fullText.count ||
+      !isBackupSectionActive()
+    ) {
+      return
+    }
+    if (typeof onRequestConfirmation !== 'function') {
+      console.warn('[Curator] 缺少本地正文清除确认回调，已阻止直接清除')
+      setFailed(true)
+      setStatus('无法打开清除确认对话框，已取消清除本地正文。')
+      return
+    }
+    confirmingFullText.current = true
+    const currentGeneration = generation.current
+    const controller = new AbortController()
+    activeConfirmAbortRef.current = controller
+    let leftBackupSection = false
+    const abortForRouteLeave = () => {
+      leftBackupSection = true
+      if (!controller.signal.aborted) {
+        controller.abort()
+      }
+    }
+    const handleSectionEvent = () => {
+      if (!isBackupSectionActive()) {
+        abortForRouteLeave()
+      }
+    }
+    const handleHashChange = (event: HashChangeEvent) => {
+      let nextHash = typeof window !== 'undefined' ? window.location.hash : ''
+      if (typeof event.newURL === 'string' && event.newURL) {
+        try {
+          nextHash = new URL(event.newURL, window.location.href).hash
+        } catch {
+          nextHash = window.location.hash
+        }
+      }
+      if (readOptionsSectionKeyFromHash(nextHash) !== 'backup' || !isBackupSectionActive()) {
+        abortForRouteLeave()
+      }
+    }
+    const unsubscribeSection = subscribeToOptionsSectionChanges(handleSectionEvent)
+    if (typeof window !== 'undefined') {
+      window.addEventListener('hashchange', handleHashChange)
+      window.addEventListener('popstate', handleSectionEvent)
+      window.addEventListener('pagehide', abortForRouteLeave)
+    }
+    let listenersDetached = false
+    const detachRouteListeners = () => {
+      if (listenersDetached) return
+      listenersDetached = true
+      unsubscribeSection()
+      if (typeof window !== 'undefined') {
+        window.removeEventListener('hashchange', handleHashChange)
+        window.removeEventListener('popstate', handleSectionEvent)
+        window.removeEventListener('pagehide', abortForRouteLeave)
+      }
+    }
+    try {
+      const confirmed = await onRequestConfirmation({
+        title: '清除全部本地正文？',
+        copy: '清除后将无法按正文内容进行全文搜索。原书签和已生成的摘要仍会保留；常规备份不包含完整正文，无法通过普通备份还原。',
+        confirmLabel: '清除正文',
+        cancelLabel: '取消',
+        tone: 'danger',
+        finalFocusId: CLEAR_FULL_TEXT_FOCUS_TARGET_ID,
+        signal: controller.signal
+      })
+      if (
+        !confirmed ||
+        leftBackupSection ||
+        controller.signal.aborted ||
+        currentGeneration !== generation.current ||
+        !isBackupSectionActive()
+      ) {
+        return
+      }
+      await run('full-text', {
+        authorizeBeforeClean: () => {
+          const authorized =
+            !leftBackupSection &&
+            !controller.signal.aborted &&
+            isBackupSectionActive()
+          detachRouteListeners()
+          return authorized
+        }
+      })
+    } finally {
+      detachRouteListeners()
+      if (activeConfirmAbortRef.current === controller) {
+        activeConfirmAbortRef.current = null
+      }
+      confirmingFullText.current = false
+    }
+  }
   const summary = usage
     ? `配置与搜索索引约 ${size(usage.localBytes)}${usage.originBytes !== null ? `，站点存储约 ${size(usage.originBytes)}` : ''}`
     : busy ? '正在读取用量…' : '用量暂不可用'
@@ -112,7 +270,7 @@ export function StorageManagement() {
           </BackupRow>
         ) : null}
         <BackupRow title="本地正文" detail={<p className={BACKUP_ROW_DETAIL_CLASS}>{usage.fullText.count} 份 · {size(usage.fullText.bytes)} · 清除后无法按正文检索</p>}>
-          <Button size="sm" variant="secondary" disabled={busy || !usage.fullText.count} aria-label="清除本地正文" onClick={() => void clean('full-text')}>清除</Button>
+          <Button ref={clearFullTextButtonRef} size="sm" variant="secondary" disabled={busy || !usage.fullText.count} aria-label="清除本地正文" onClick={() => void handleClearFullText()}>清除</Button>
         </BackupRow>
       </> : null}
     </AiProviderCard>

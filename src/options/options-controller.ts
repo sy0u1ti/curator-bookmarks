@@ -436,6 +436,7 @@ const AI_API_STYLE_OPTIONS = [
   { value: 'gemini_interactions', label: 'Gemini Interactions' }
 ]
 let confirmModalResolve: ((confirmed: boolean) => void) | null = null
+let confirmModalFinalFocusId = ''
 
 const LEGACY_AI_NAMING_CACHE_STORAGE_KEYS = [
   'curatorBookmarkAiMetadataCache',
@@ -980,6 +981,15 @@ export function handleOptionsModalAction(detail: OptionsModalActionDetail): void
   }
 
   if (detail.modal === 'confirm') {
+    if (!managerState.confirmModalOpen) {
+      return
+    }
+    if (
+      typeof detail.requestId !== 'number' ||
+      detail.requestId !== managerState.confirmModalRequestId
+    ) {
+      return
+    }
     resolveConfirmModal(detail.action === 'confirm')
     return
   }
@@ -10507,13 +10517,28 @@ function getBookmarkRecord(bookmarkId) {
   )
 }
 
+export function requestOptionsConfirmation(options: {
+  title?: string
+  copy?: string
+  confirmLabel?: string
+  cancelLabel?: string
+  tone?: string
+  holdToConfirm?: boolean
+  finalFocusId?: string
+  signal?: AbortSignal
+} = {}): Promise<boolean> {
+  return requestConfirmation(options)
+}
+
 function requestConfirmation({
   title = '确认操作？',
   copy = '请确认是否继续。',
   confirmLabel = '确认',
   cancelLabel = '取消',
   tone = 'danger',
-  holdToConfirm = false
+  holdToConfirm = false,
+  finalFocusId = '',
+  signal
 }: {
   title?: string
   copy?: string
@@ -10521,7 +10546,13 @@ function requestConfirmation({
   cancelLabel?: string
   tone?: string
   holdToConfirm?: boolean
+  finalFocusId?: string
+  signal?: AbortSignal
 } = {}): Promise<boolean> {
+  if (signal?.aborted) {
+    return Promise.resolve(false)
+  }
+
   if (confirmModalResolve) {
     confirmModalResolve(false)
     confirmModalResolve = null
@@ -10529,15 +10560,31 @@ function requestConfirmation({
 
   managerState.confirmModalOpen = true
   managerState.confirmModalRequestId += 1
+  const currentRequestId = managerState.confirmModalRequestId
   managerState.confirmModalHoldToConfirm = holdToConfirm
   managerState.confirmModalTone = tone === 'warning' ? 'warning' : 'danger'
   managerState.confirmModalTitle = title
   managerState.confirmModalCopy = copy
   managerState.confirmModalConfirmLabel = confirmLabel
   managerState.confirmModalCancelLabel = cancelLabel
+  confirmModalFinalFocusId = finalFocusId
 
   return new Promise<boolean>((resolve) => {
-    confirmModalResolve = resolve
+    const onAbort = () => {
+      if (managerState.confirmModalRequestId === currentRequestId) {
+        confirmModalFinalFocusId = ''
+        resolveConfirmModal(false)
+      }
+    }
+    if (signal) {
+      signal.addEventListener('abort', onAbort, { once: true })
+    }
+    confirmModalResolve = (confirmed: boolean) => {
+      if (signal) {
+        signal.removeEventListener('abort', onAbort)
+      }
+      resolve(confirmed)
+    }
     renderConfirmModal()
   })
 }
@@ -10566,6 +10613,7 @@ function renderConfirmModal() {
         cancelLabel: managerState.confirmModalCancelLabel,
         confirmLabel: managerState.confirmModalConfirmLabel,
         copy: managerState.confirmModalCopy,
+        finalFocusId: confirmModalFinalFocusId,
         open: false,
         tone: managerState.confirmModalTone === 'warning' ? 'warning' : 'danger',
         title: managerState.confirmModalTitle
@@ -10581,6 +10629,7 @@ function renderConfirmModal() {
       cancelLabel: managerState.confirmModalCancelLabel,
       confirmLabel: managerState.confirmModalConfirmLabel,
       copy: managerState.confirmModalCopy,
+      finalFocusId: confirmModalFinalFocusId,
       open: true,
       tone: managerState.confirmModalTone === 'warning' ? 'warning' : 'danger',
       title: managerState.confirmModalTitle

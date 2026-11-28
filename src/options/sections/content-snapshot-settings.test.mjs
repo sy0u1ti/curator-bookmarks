@@ -118,3 +118,66 @@ test('external settings merge with pending fields and are preserved by the write
   assert.equal(stored[key].localOnlyNoAiUpload, true)
   assert.equal(state.settings.enabled, false)
 })
+
+test('R6-2: confirm modal action handler rejects missing, non-numeric, and stale requestId while settling matching ID once', async t => {
+  const { outputFiles: bundleFiles } = await build({
+    stdin: {
+      contents: `
+        export { requestOptionsConfirmation, handleOptionsModalAction } from './src/options/options-controller'
+      `,
+      resolveDir: process.cwd(),
+      loader: 'ts'
+    },
+    bundle: true,
+    write: false,
+    platform: 'browser',
+    format: 'esm',
+    define: {
+      __CURATOR_BUILD_ID__: JSON.stringify('test-build-id')
+    }
+  })
+
+  const origWindow = globalThis.window
+  const origChrome = globalThis.chrome
+  globalThis.window = {
+    location: { hash: '#backup', href: 'chrome-extension://test/src/options/options.html#backup' },
+    history: { pushState() {}, replaceState() {} },
+    addEventListener() {},
+    removeEventListener() {},
+    setTimeout,
+    clearTimeout
+  }
+  globalThis.chrome = {
+    runtime: {},
+    storage: { local: { get: async () => ({}), set: async () => {} }, onChanged: { addListener() {}, removeListener() {} } },
+    bookmarks: { onCreated: { addListener() {}, removeListener() {} }, onRemoved: { addListener() {}, removeListener() {} }, onChanged: { addListener() {}, removeListener() {} }, onMoved: { addListener() {}, removeListener() {} } }
+  }
+  t.after(() => {
+    globalThis.window = origWindow
+    globalThis.chrome = origChrome
+  })
+
+  const mod = await import(`data:text/javascript;base64,${Buffer.from(bundleFiles[0].text).toString('base64')}`)
+
+  const pA = mod.requestOptionsConfirmation({ title: 'A' })
+  const pB = mod.requestOptionsConfirmation({ title: 'B' })
+  assert.equal(await pA, false, 'A must settle false when superseded by B')
+
+  let bSettled = false
+  let bResult = null
+  pB.then(v => { bSettled = true; bResult = v })
+
+  for (const action of ['confirm', 'cancel', 'dismiss']) {
+    for (const requestId of [undefined, '2', 1]) {
+      mod.handleOptionsModalAction({ modal: 'confirm', action, requestId })
+    }
+  }
+  await flush()
+  assert.equal(bSettled, false, 'confirm modal must ignore missing, non-numeric, and stale requestId')
+
+  mod.handleOptionsModalAction({ modal: 'confirm', action: 'confirm', requestId: 2 })
+  await flush()
+  assert.equal(bSettled, true)
+  assert.equal(bResult, true)
+  mod.handleOptionsModalAction({ modal: 'confirm', action: 'cancel', requestId: 2 })
+})

@@ -8,6 +8,7 @@ const defaultOptionsModalsState: OptionsModalsState = {
     cancelLabel: '取消',
     confirmLabel: '确认',
     copy: '请确认是否继续。',
+    finalFocusId: '',
     open: false,
     tone: 'danger',
     title: '确认操作？'

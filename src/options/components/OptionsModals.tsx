@@ -39,6 +39,7 @@ function ModalBackdrop({
   initialFocusRef,
   modal,
   open,
+  onDismiss,
   onClosed,
   children
 }: {
@@ -49,6 +50,7 @@ function ModalBackdrop({
   initialFocusRef?: RefObject<HTMLElement | null>
   modal: OptionsModalKey
   open: boolean
+  onDismiss: () => void
   onClosed?: () => void
   children: ReactNode
 }) {
@@ -58,7 +60,7 @@ function ModalBackdrop({
       open={open}
       onOpenChange={(nextOpen) => {
         if (!nextOpen && open) {
-          handleOptionsModalAction({ action: 'dismiss', modal })
+          onDismiss()
         }
       }}
       onOpenChangeComplete={(nextOpen) => {
@@ -71,7 +73,7 @@ function ModalBackdrop({
         className={OPTIONS_MODAL_BACKDROP_CLASS}
         onClick={() => {
           if (open) {
-          handleOptionsModalAction({ action: 'dismiss', modal })
+            onDismiss()
           }
         }}
       />
@@ -107,8 +109,10 @@ function ConfirmModal() {
       labelledBy="confirm-modal-title"
       describedBy="confirm-modal-copy"
       initialFocusRef={cancelConfirmRef}
+      finalFocusId={confirm.finalFocusId}
       modal="confirm"
       open={confirm.open}
+      onDismiss={() => handleOptionsModalAction({ action: 'dismiss', modal: 'confirm', requestId: confirm.requestId })}
     >
       <>
         <h2 id="confirm-modal-title" className={OPTIONS_MODAL_TITLE_CLASS}>{confirm.title}</h2>
@@ -127,7 +131,7 @@ function ConfirmModal() {
             ref={cancelConfirmRef}
             type="button"
             variant="secondary"
-            onClick={() => handleOptionsModalAction({ action: 'cancel', modal: 'confirm' })}
+            onClick={() => handleOptionsModalAction({ action: 'cancel', modal: 'confirm', requestId: confirm.requestId })}
           >
             {confirm.cancelLabel}
           </Button>
@@ -138,7 +142,7 @@ function ConfirmModal() {
               type="button"
               variant="danger"
               label={confirm.confirmLabel}
-              onConfirm={() => handleOptionsModalAction({ action: 'confirm', modal: 'confirm' })}
+              onConfirm={() => handleOptionsModalAction({ action: 'confirm', modal: 'confirm', requestId: confirm.requestId })}
             />
           ) : (
             <Button
@@ -154,7 +158,7 @@ function ConfirmModal() {
               className={confirmButtonClass(confirm.tone)}
               type="button"
               variant={confirm.tone === 'danger' ? 'danger' : 'primary'}
-              onClick={() => handleOptionsModalAction({ action: 'confirm', modal: 'confirm' })}
+              onClick={() => handleOptionsModalAction({ action: 'confirm', modal: 'confirm', requestId: confirm.requestId })}
             >
               {confirm.confirmLabel}
             </Button>
@@ -177,6 +181,7 @@ function MoveModal() {
       initialFocusRef={moveSearchRef}
       finalFocusId={move.finalFocusId}
       modal="move"
+      onDismiss={() => handleOptionsModalAction({ action: 'dismiss', modal: 'move' })}
       open={move.open}
     >
       <>
@@ -242,6 +247,7 @@ function ScopeModal() {
       initialFocusRef={scopeSearchRef}
       finalFocusId={scope.finalFocusId}
       modal="scope"
+      onDismiss={() => handleOptionsModalAction({ action: 'dismiss', modal: 'scope' })}
       open={scope.open}
     >
       <>

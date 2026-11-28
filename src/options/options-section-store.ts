@@ -22,14 +22,14 @@ export function normalizeOptionsSectionKey(key: string): OptionsSectionKey {
   return key in SECTION_META ? (key as OptionsSectionKey) : 'general'
 }
 
-function getOptionsSectionKeyFromHash(hash: string): OptionsSectionKey {
+export function readOptionsSectionKeyFromHash(hash: string): OptionsSectionKey {
   if (hash === '#general:ai-provider') return 'ai-settings'
   const rawKey = hash.replace(/^#/, '').split(':')[0] || 'general'
   return normalizeOptionsSectionKey(rawKey)
 }
 
 export function readOptionsSectionKey(): OptionsSectionKey {
-  return getOptionsSectionKeyFromHash(window.location.hash)
+  return readOptionsSectionKeyFromHash(window.location.hash)
 }
 
 export function readOptionsSectionAnchor(): string {
