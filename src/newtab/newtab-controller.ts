@@ -1221,10 +1221,7 @@ function handleNewTabStorageChanged(
     BOOKMARK_REMINDERS_STORAGE_KEY,
     READ_LATER_STORAGE_KEY
   ].some(key => changes[key])) {
-    invalidateNewTabSearchStatusSets()
-    searchSuggestionCache.clear()
-    naturalSearchSuggestionCache.clear()
-    refreshNewTabSearchSuggestionsAfterStatusSetsChange?.()
+    refreshNewTabStatusSearch()
   }
   if (areaName === 'local' && [STORAGE_KEYS.bookmarkTagIndex, STORAGE_KEYS.newTabActivity,
     STORAGE_KEYS.contentSnapshotSettings, STORAGE_KEYS.contentSnapshotIndex].some(key => changes[key])) {
@@ -5114,6 +5111,7 @@ function patchBookmarkInPlace(
     node.url = changeInfo.url
   }
   markSearchIndexDirty({ force: true })
+  if (changeInfo.url !== undefined) refreshNewTabStatusSearch()
 
   const updatedBookmarkContent = state.bookmarkMap.has(bookmarkId)
   if (updatedBookmarkContent) {
@@ -11379,6 +11377,13 @@ function invalidateNewTabSearchStatusSets(): void {
   newTabSearchStatusSetsVersion += 1
   newTabSearchStatusSets = null
   newTabSearchStatusSetsPromise = null
+}
+
+function refreshNewTabStatusSearch(): void {
+  invalidateNewTabSearchStatusSets()
+  searchSuggestionCache.clear()
+  naturalSearchSuggestionCache.clear()
+  refreshNewTabSearchSuggestionsAfterStatusSetsChange?.()
 }
 
 function ensureNewTabSearchStatusSets(): Promise<BookmarkSearchStatusSets> {

@@ -13,6 +13,11 @@ import {
   type BookmarkUrlSyncRollback
 } from './bookmark-url-sync.js'
 import { STORAGE_KEYS } from './constants.js'
+import { retirePendingRead } from './bookmark-availability-read.js'
+import {
+  asRow, brokenStatus, captureFailureReceipts, confirmedHistoryFailure, confirmedPendingIndex,
+  currentBrokenMatches, evidenceRows, type FailureReceipts
+} from './bookmark-broken-evidence.js'
 import { getLocalStorage, setLocalStorage, withLocalStorageTransaction } from './storage.js'
 import {
   assessWaybackEligibility,
@@ -25,7 +30,7 @@ import {
   type WaybackSnapshotMatch
 } from './wayback-recovery.js'
 
-export interface BookmarkBrokenDetail {
+export interface BookmarkBrokenDetail extends FailureReceipts {
   bookmarkId: string
   url: string
   status: 'failed' | 'broken'
@@ -77,14 +82,6 @@ export type ApplyWaybackReplacementResult =
       error: string
     }
 
-function normalizeBrokenStatus(status: unknown): 'failed' | 'broken' | null {
-  const normalized = String(status ?? '').trim().toLowerCase()
-  if (normalized === 'failed' || normalized === 'broken') {
-    return normalized
-  }
-  return null
-}
-
 function readBrokenReason(entry: Record<string, unknown>, streak: number): string {
   const direct = String(entry.reason || entry.error || entry.message || '').trim()
   if (direct) {
@@ -97,114 +94,23 @@ function readBrokenReason(entry: Record<string, unknown>, streak: number): strin
   return streak > 1 ? `连续 ${streak} 次检测不可达` : '最近检测不可访问'
 }
 
-function urlMatchesEntry(entryUrl: unknown, bookmarkUrl: string): boolean {
-  const normalizedEntry = String(entryUrl || '').trim()
-  const normalizedBookmark = bookmarkUrl.trim()
-  if (!normalizedEntry || !normalizedBookmark) {
-    return true
-  }
-  return normalizedEntry === normalizedBookmark
-}
-
-function extractHistoryRuns(rawDetectionHistory: unknown): Record<string, unknown>[] {
-  const rawList = Array.isArray(rawDetectionHistory)
-    ? rawDetectionHistory
-    : rawDetectionHistory &&
-        typeof rawDetectionHistory === 'object' &&
-        Array.isArray((rawDetectionHistory as { runs?: unknown }).runs)
-      ? (rawDetectionHistory as { runs: unknown[] }).runs
-      : []
-  return rawList.filter((item): item is Record<string, unknown> => Boolean(item && typeof item === 'object'))
-}
-
-function findLatestHistoryRun(runs: Record<string, unknown>[]): Record<string, unknown> | null {
-  let latest: Record<string, unknown> | null = null
-  let latestCompletedAt = Number.NEGATIVE_INFINITY
-  for (const run of runs) {
-    const completedAt = Number(run.completedAt) || 0
-    if (!latest || completedAt > latestCompletedAt) {
-      latest = run
-      latestCompletedAt = completedAt
-    }
-  }
-  return latest
-}
-
 export function extractBookmarkBrokenDetail(input: {
   bookmarkId: string
   url?: string
   detectionHistory?: unknown
   pendingAvailabilityResults?: unknown
 }): BookmarkBrokenDetail | null {
-  const bookmarkId = String(input.bookmarkId || '').trim()
-  const bookmarkUrl = String(input.url || '').trim()
-  if (!bookmarkId) {
-    return null
+  const bookmarkId = String(input.bookmarkId || '').trim(), url = String(input.url || '').trim()
+  if (!bookmarkId || !url) return null
+  const match = currentBrokenMatches([{ id: bookmarkId, url }], input.detectionHistory, input.pendingAvailabilityResults).get(bookmarkId)
+  if (!match) return null
+  const { entry, source, status } = match
+  const streak = Math.max(1, Math.floor(Number(entry.streak) || 1))
+  return {
+    bookmarkId, url, source, status, streak, reason: readBrokenReason(entry, streak),
+    detectedAt: Number(source === 'pending' ? entry.checkedAt || entry.updatedAt : match.history?.completedAt) || 0,
+    ...captureFailureReceipts(match, input.detectionHistory, input.pendingAvailabilityResults, bookmarkId, url)
   }
-
-  const pendingEntries = Array.isArray(input.pendingAvailabilityResults)
-    ? input.pendingAvailabilityResults
-    : input.pendingAvailabilityResults &&
-        typeof input.pendingAvailabilityResults === 'object' &&
-        Array.isArray((input.pendingAvailabilityResults as { results?: unknown }).results)
-      ? (input.pendingAvailabilityResults as { results: unknown[] }).results
-      : []
-
-  for (const rawEntry of pendingEntries) {
-    if (!rawEntry || typeof rawEntry !== 'object') continue
-    const entry = rawEntry as Record<string, unknown>
-    if (String(entry.id || '').trim() !== bookmarkId) continue
-    const status = normalizeBrokenStatus(entry.status)
-    if (!status || !urlMatchesEntry(entry.url, bookmarkUrl)) continue
-    const streak = Math.max(1, Math.floor(Number(entry.streak) || 1))
-    return {
-      bookmarkId,
-      url: String(entry.url || bookmarkUrl).trim(),
-      status,
-      reason: readBrokenReason(entry, streak),
-      streak,
-      detectedAt: Number(entry.checkedAt || entry.updatedAt) || 0,
-      source: 'pending'
-    }
-  }
-
-  const latestRun = findLatestHistoryRun(extractHistoryRuns(input.detectionHistory))
-  if (!latestRun) {
-    return null
-  }
-
-  const recoveredIds = new Set<string>()
-  if (Array.isArray(latestRun.recoveredResults)) {
-    for (const entry of latestRun.recoveredResults) {
-      const id = String((entry as { id?: unknown })?.id || '').trim()
-      if (id) recoveredIds.add(id)
-    }
-  }
-  if (recoveredIds.has(bookmarkId)) {
-    return null
-  }
-
-  if (Array.isArray(latestRun.results)) {
-    for (const rawEntry of latestRun.results) {
-      if (!rawEntry || typeof rawEntry !== 'object') continue
-      const entry = rawEntry as Record<string, unknown>
-      if (String(entry.id || '').trim() !== bookmarkId) continue
-      const status = normalizeBrokenStatus(entry.status)
-      if (!status || !urlMatchesEntry(entry.url, bookmarkUrl)) continue
-      const streak = Math.max(1, Math.floor(Number(entry.streak) || 1))
-      return {
-        bookmarkId,
-        url: String(entry.url || bookmarkUrl).trim(),
-        status,
-        reason: readBrokenReason(entry, streak),
-        streak,
-        detectedAt: Number(latestRun.completedAt) || 0,
-        source: 'history'
-      }
-    }
-  }
-
-  return null
 }
 
 export function requestWaybackApiPermission(): Promise<WaybackPermissionResult> {
@@ -302,107 +208,44 @@ export async function queryBookmarkWaybackArchive(
 }
 
 export async function markBookmarkRecoveredInAvailabilityStorage(input: {
-  bookmarkId: string
-  title: string
-  url: string
-  path?: string
+  bookmarkId: string; title: string; url: string; path?: string; brokenDetail?: BookmarkBrokenDetail | null
 }): Promise<void> {
-  const bookmarkId = String(input.bookmarkId || '').trim()
-  if (!bookmarkId) return
-
-  await withLocalStorageTransaction(async (transaction) => {
-    const stored = await getLocalStorage([
-      STORAGE_KEYS.detectionHistory,
-      STORAGE_KEYS.pendingAvailabilityResults
-    ])
+  const id = String(input.bookmarkId || '').trim(), url = typeof input.url === 'string' ? input.url.trim() : ''
+  const detail = input.brokenDetail
+  if (!id || !url || !detail || detail.bookmarkId !== id || detail.url !== url || (!detail.historyRun && !detail.pendingReceipt)) return
+  const historyKey = STORAGE_KEYS.detectionHistory, pendingKey = STORAGE_KEYS.pendingAvailabilityResults
+  await withLocalStorageTransaction(async transaction => {
+    const stored = await getLocalStorage([historyKey, pendingKey], { requireSnapshot: true })
     const patch: Record<string, unknown> = {}
-
-    const rawPending = stored[STORAGE_KEYS.pendingAvailabilityResults]
-    if (Array.isArray(rawPending)) {
-      const nextPending = rawPending.filter((entry) => String((entry as { id?: unknown })?.id || '').trim() !== bookmarkId)
-      if (nextPending.length !== rawPending.length) {
-        patch[STORAGE_KEYS.pendingAvailabilityResults] = nextPending
-      }
-    } else if (rawPending && typeof rawPending === 'object' && Array.isArray((rawPending as { results?: unknown }).results)) {
-      const pendingObj = rawPending as Record<string, unknown> & { results: unknown[] }
-      const nextResults = pendingObj.results.filter((entry) => String((entry as { id?: unknown })?.id || '').trim() !== bookmarkId)
-      if (nextResults.length !== pendingObj.results.length) {
-        patch[STORAGE_KEYS.pendingAvailabilityResults] = { ...pendingObj, results: nextResults }
-      }
+    const pending = stored[pendingKey], index = confirmedPendingIndex(pending, detail.pendingReceipt, id, url)
+    if (index >= 0) {
+      const remaining = evidenceRows(pending, 'results').filter((_, position) => position !== index)
+      patch[pendingKey] = Array.isArray(pending) ? remaining : { ...asRow(pending), results: remaining }
     }
-
-    const rawHistory = stored[STORAGE_KEYS.detectionHistory]
-    if (rawHistory && typeof rawHistory === 'object' && Array.isArray((rawHistory as { runs?: unknown }).runs)) {
-      const historyObj = rawHistory as Record<string, unknown> & { runs: unknown[] }
-      const runs = historyObj.runs.map((item) => (item && typeof item === 'object' ? { ...(item as Record<string, unknown>) } : item))
-      let latestIndex = -1
-      let latestCompletedAt = Number.NEGATIVE_INFINITY
-      for (let index = 0; index < runs.length; index += 1) {
-        const candidate = runs[index]
-        if (!candidate || typeof candidate !== 'object') continue
-        const completedAt = Number((candidate as Record<string, unknown>).completedAt) || 0
-        if (latestIndex === -1 || completedAt > latestCompletedAt) {
-          latestIndex = index
-          latestCompletedAt = completedAt
-        }
-      }
-      if (latestIndex >= 0) {
-        const latestRun = runs[latestIndex] as Record<string, unknown>
-        const currentResults = Array.isArray(latestRun.results) ? latestRun.results : []
-        const removedEntry = currentResults.find(
-          (entry) => String((entry as { id?: unknown })?.id || '').trim() === bookmarkId
-        ) as Record<string, unknown> | undefined
-        const nextResults = currentResults.filter(
-          (entry) => String((entry as { id?: unknown })?.id || '').trim() !== bookmarkId
-        )
-        const currentNewResults = Array.isArray(latestRun.newResults) ? latestRun.newResults : []
-        const nextNewResults = currentNewResults.filter(
-          (entry) => String((entry as { id?: unknown })?.id || '').trim() !== bookmarkId
-        )
-        const currentRecovered = Array.isArray(latestRun.recoveredResults) ? latestRun.recoveredResults : []
-        const alreadyRecovered = currentRecovered.some(
-          (entry) => String((entry as { id?: unknown })?.id || '').trim() === bookmarkId
-        )
-        if (removedEntry || !alreadyRecovered) {
-          const recoveredEntry = {
-            id: bookmarkId,
-            title: String(removedEntry?.title || input.title || '未命名书签'),
-            url: String(removedEntry?.url || input.url || ''),
-            path: String(removedEntry?.path || input.path || ''),
-            status: String(removedEntry?.status || 'failed'),
-            streak: Math.max(1, Math.floor(Number(removedEntry?.streak) || 1))
-          }
-          const nextRecovered = alreadyRecovered ? currentRecovered : [recoveredEntry, ...currentRecovered]
-          const reviewCount = nextResults.filter((entry) => (entry as { status?: unknown })?.status === 'review').length
-          const failedCount = nextResults.filter((entry) => normalizeBrokenStatus((entry as { status?: unknown })?.status) !== null).length
-          runs[latestIndex] = {
-            ...latestRun,
-            results: nextResults,
-            newResults: nextNewResults,
-            recoveredResults: nextRecovered,
-            summary: {
-              ...(latestRun.summary && typeof latestRun.summary === 'object' ? (latestRun.summary as Record<string, unknown>) : {}),
-              totalAbnormal: nextResults.length,
-              newCount: nextNewResults.length,
-              persistentCount: Math.max(0, nextResults.length - nextNewResults.length),
-              recoveredCount: nextRecovered.length,
-              reviewCount,
-              failedCount
-            }
-          }
-          patch[STORAGE_KEYS.detectionHistory] = { ...historyObj, runs }
-        }
-      }
+    const history = stored[historyKey], confirmed = confirmedHistoryFailure(history, detail.historyRun, id, url)
+    if (confirmed) {
+      const { run, entry, resultIndex, newIndex } = confirmed
+      const results = evidenceRows(run, 'results').filter((_, index) => index !== resultIndex)
+      const newResults = newIndex >= 0 ? (run.newResults as unknown[]).filter((_, index) => index !== newIndex) : undefined
+      const newCount = newResults?.length ?? (Array.isArray(run.newResults) ? run.newResults.length : 0)
+      const recoveredResults = [entry, ...(Array.isArray(run.recoveredResults) ? run.recoveredResults : [])]
+      const updated = { ...run, results, ...(newResults ? { newResults } : {}), recoveredResults, summary: { ...asRow(run.summary),
+        totalAbnormal: results.length, newCount, persistentCount: Math.max(0, results.length - newCount),
+        recoveredCount: recoveredResults.length, reviewCount: results.filter(row => asRow(row)?.status === 'review').length,
+        failedCount: results.filter(row => brokenStatus(asRow(row)?.status)).length
+      } }
+      const runs = evidenceRows(history, 'runs').map(item => item === run ? updated : item)
+      patch[historyKey] = Array.isArray(history) ? runs : { ...asRow(history), runs }
     }
-
-    if (Object.keys(patch).length > 0) {
-      await setLocalStorage(patch, { transaction })
-    }
+    if (!Object.keys(patch).length) return
+    await setLocalStorage(patch, { transaction })
+    if (index >= 0) retirePendingRead()
   })
 }
 
 export async function applyBookmarkWaybackReplacement(input: {
   bookmarkId: string
+  brokenDetail?: BookmarkBrokenDetail | null
   expectedCurrentUrl?: string
   snapshotUrl: string
   snapshotDate?: string
@@ -412,6 +255,7 @@ export async function applyBookmarkWaybackReplacement(input: {
 }): Promise<ApplyWaybackReplacementResult> {
   const bookmarkId = String(input.bookmarkId || '').trim()
   const safeSnapshotUrl = normalizeWaybackSnapshotUrl(input.snapshotUrl)
+  const { brokenDetail } = input
   if (!bookmarkId || !safeSnapshotUrl) {
     return { ok: false, error: '时光机存档链接无效，无法替换书签。' }
   }
@@ -516,13 +360,14 @@ export async function applyBookmarkWaybackReplacement(input: {
     try {
       await markBookmarkRecoveredInAvailabilityStorage({
         bookmarkId,
+        brokenDetail,
         title: bookmarkTitle,
         url: previousUrl,
         path: bookmarkPath
       })
     } catch (syncError) {
       console.warn('[Curator] 时光机替换后回写失效检测记录失败', syncError)
-      syncWarnings.push(syncError instanceof Error ? syncError.message : '回写失效检测记录失败。')
+      syncWarnings.push('网址已替换，检测记录未同步。' + (syncError instanceof Error ? syncError.message : ''))
     }
 
     const historySyncError = syncWarnings.length > 0 ? syncWarnings.join('；') : undefined

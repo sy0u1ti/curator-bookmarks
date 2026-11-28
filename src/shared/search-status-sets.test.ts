@@ -181,21 +181,21 @@ test('search-status-sets derives canonical duplicates, snapshots, active reminde
         runId: 'latest',
         completedAt: 200,
         results: [
-          { id: '5', status: 'failed' },
-          { id: '6', status: 'failed' },
-          { id: '4', status: 'review' }
+          { id: '5', url: bookmarks[4].url, status: 'failed' },
+          { id: '6', url: bookmarks[5].url, status: 'failed' },
+          { id: '4', url: bookmarks[3].url, status: 'review' }
         ],
-        recoveredResults: [{ id: '6', status: 'failed' }]
+        recoveredResults: [{ id: '6', url: bookmarks[5].url, status: 'failed' }]
       }
     ]
-  })
+  }, undefined, bookmarks)
   assert.deepEqual([...brokenIds], ['5'])
 
   const sets = buildBookmarkSearchStatusSetsFromRaw({
     bookmarks,
     snapshotIndex: { version: 1, updatedAt: 1, records: { '3': { snapshotId: 's3', bookmarkId: '3', url: 'https://snap.example.com/article' } } },
     remindersState: { version: 1, updatedAt: 1, items: [{ id: 'r1', bookmarkId: '4', title: 'R', url: 'https://rem.example.com/read', remindAt: 1795600000000, status: 'pending', createdAt: 1795500000000, updatedAt: 1795500000000 }] },
-    detectionHistory: { version: 2, runs: [{ runId: 'r', completedAt: 200, results: [{ id: '5', status: 'failed' }] }] }
+    detectionHistory: { version: 2, runs: [{ runId: 'r', completedAt: 200, results: [{ id: '5', url: bookmarks[4].url, status: 'failed' }] }] }
   })
 
   const indexed: PopupSearchBookmark[] = bookmarks.map((b) => {

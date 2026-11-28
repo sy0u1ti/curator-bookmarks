@@ -1,4 +1,5 @@
 import { parseBookmarkNotesBlocks } from './bookmark-highlights.js'
+import { currentBrokenMatches } from './bookmark-broken-evidence.js'
 import {
   BOOKMARK_REMINDERS_STORAGE_KEY,
   buildReminderUrlMatchKey,
@@ -186,68 +187,8 @@ export function collectReminderBookmarkIds(
   return matched
 }
 
-function isBrokenEntryStatus(status: unknown): boolean {
-  const normalized = String(status ?? '').trim().toLowerCase()
-  return normalized === 'failed' || normalized === 'broken'
-}
-
-export function collectBrokenBookmarkIds(
-  rawDetectionHistory: unknown,
-  rawPendingResults?: unknown
-): Set<string> {
-  const brokenIds = new Set<string>()
-  const runs = Array.isArray(rawDetectionHistory)
-    ? rawDetectionHistory
-    : rawDetectionHistory && typeof rawDetectionHistory === 'object' && Array.isArray((rawDetectionHistory as { runs?: unknown }).runs)
-      ? (rawDetectionHistory as { runs: unknown[] }).runs
-      : []
-
-  let latestRun: Record<string, unknown> | null = null
-  let latestCompletedAt = Number.NEGATIVE_INFINITY
-  for (const candidate of runs) {
-    if (!candidate || typeof candidate !== 'object') continue
-    const run = candidate as Record<string, unknown>
-    const completedAt = Number(run.completedAt) || 0
-    if (!latestRun || completedAt > latestCompletedAt) {
-      latestRun = run
-      latestCompletedAt = completedAt
-    }
-  }
-
-  if (latestRun) {
-    const recovered = new Set<string>()
-    if (Array.isArray(latestRun.recoveredResults)) {
-      for (const entry of latestRun.recoveredResults) {
-        const id = String((entry as { id?: unknown })?.id || '').trim()
-        if (id) recovered.add(id)
-      }
-    }
-    if (Array.isArray(latestRun.results)) {
-      for (const entry of latestRun.results) {
-        if (!entry || typeof entry !== 'object') continue
-        const item = entry as { id?: unknown; status?: unknown }
-        const id = String(item.id || '').trim()
-        if (id && isBrokenEntryStatus(item.status) && !recovered.has(id)) {
-          brokenIds.add(id)
-        }
-      }
-    }
-  }
-
-  const pendingEntries = Array.isArray(rawPendingResults)
-    ? rawPendingResults
-    : rawPendingResults && typeof rawPendingResults === 'object' && Array.isArray((rawPendingResults as { results?: unknown }).results)
-      ? (rawPendingResults as { results: unknown[] }).results
-      : []
-  for (const entry of pendingEntries) {
-    if (!entry || typeof entry !== 'object') continue
-    const item = entry as { id?: unknown; status?: unknown }
-    const id = String(item.id || '').trim()
-    if (id && isBrokenEntryStatus(item.status)) {
-      brokenIds.add(id)
-    }
-  }
-  return brokenIds
+export function collectBrokenBookmarkIds(history: unknown, pending: unknown, bookmarks: readonly BookmarkSearchStatusTarget[]): Set<string> {
+  return new Set(currentBrokenMatches(bookmarks, history, pending).keys())
 }
 
 export function collectReadLaterBookmarkIds(
@@ -300,7 +241,7 @@ export function buildBookmarkSearchStatusSetsFromRaw(input: {
     snapshotIds: collectSnapshotBookmarkIds(input.snapshotIndex, input.bookmarks),
     reminderIds: collectReminderBookmarkIds(input.remindersState, input.bookmarks),
     readLaterIds: collectReadLaterBookmarkIds(input.readLaterState, input.bookmarks),
-    brokenIds: collectBrokenBookmarkIds(input.detectionHistory, input.pendingAvailabilityResults),
+    brokenIds: collectBrokenBookmarkIds(input.detectionHistory, input.pendingAvailabilityResults, input.bookmarks),
     duplicateIds: collectCanonicalDuplicateBookmarkIds(input.bookmarks)
   }
 }

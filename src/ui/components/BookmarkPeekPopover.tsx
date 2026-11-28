@@ -312,6 +312,7 @@ function BookmarkPeekBody({
     setWaybackState({ ...waybackState, applying: true, error: undefined })
     const result = await applyBookmarkWaybackReplacement({
       bookmarkId: target.bookmarkId,
+      brokenDetail: snapshot.brokenDetail,
       expectedCurrentUrl: snapshot.url,
       snapshotUrl: waybackState.snapshot.url,
       snapshotDate: waybackState.snapshot.formattedDate,

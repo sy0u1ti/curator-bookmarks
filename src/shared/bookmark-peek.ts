@@ -22,6 +22,7 @@ import {
 } from './bookmark-broken-rescue.js'
 import { STORAGE_KEYS } from './constants.js'
 import { getLocalStorage, setLocalStorage } from './storage.js'
+import { readAvailabilityEvidence } from './bookmark-availability-read.js'
 import { extractDomain } from './text.js'
 import {
   pointInMenuBounds,
@@ -241,7 +242,7 @@ export async function loadBookmarkPeekSnapshot(
       loadContentSnapshotIndex(),
       loadBookmarkRemindersState(),
       typeof chrome !== 'undefined' && chrome.storage?.local
-        ? getLocalStorage([STORAGE_KEYS.detectionHistory, STORAGE_KEYS.pendingAvailabilityResults])
+        ? readAvailabilityEvidence()
         : Promise.resolve({} as Record<string, unknown>)
     ])
     return buildBookmarkPeekSnapshot({
