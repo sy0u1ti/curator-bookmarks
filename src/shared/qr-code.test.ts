@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
+import { writeClipboardText } from './clipboard.js'
 import {
   MAX_QR_UTF8_BYTES,
   buildQrSvgMarkup,
@@ -8,6 +9,38 @@ import {
   isShareableQrUrl,
   type QrEccLevel
 } from './qr-code.js'
+
+test('an expired QR copy cannot run the clipboard fallback or acknowledge a late native write', async context => {
+  const previousNavigator = Object.getOwnPropertyDescriptor(globalThis, 'navigator')
+  const previousDocument = Object.getOwnPropertyDescriptor(globalThis, 'document')
+  context.after(() => {
+    if (previousNavigator) Object.defineProperty(globalThis, 'navigator', previousNavigator)
+    else Reflect.deleteProperty(globalThis, 'navigator')
+    if (previousDocument) Object.defineProperty(globalThis, 'document', previousDocument)
+    else Reflect.deleteProperty(globalThis, 'document')
+  })
+  let finish: (success: boolean) => void
+  const nativeWrites: string[] = []
+  let fallbackReads = 0
+  Object.defineProperty(globalThis, 'document', { configurable: true, get() { fallbackReads++; return undefined } })
+  Object.defineProperty(globalThis, 'navigator', { configurable: true, value: { clipboard: {
+    writeText: (value: string) => new Promise<void>((resolve, reject) => {
+      nativeWrites.push(value)
+      finish = success => success ? resolve() : reject(new Error('denied'))
+    })
+  } } })
+  const address = 'https://example.test/完整路径?章节=二'
+  for (const success of [false, true]) {
+    const opening = new AbortController()
+    const pending = writeClipboardText(address, opening.signal)
+    opening.abort()
+    finish(success)
+    await assert.rejects(pending, { name: 'AbortError' })
+    await assert.rejects(writeClipboardText(address, opening.signal), { name: 'AbortError' })
+  }
+  assert.deepEqual(nativeWrites, [address, address])
+  assert.equal(fallbackReads, 0)
+})
 
 const EXPECTED_ALIGNMENT_CENTERS: Readonly<Record<number, readonly number[]>> = {
   1: [],

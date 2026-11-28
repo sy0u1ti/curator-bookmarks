@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { writeClipboardText } from '../../shared/clipboard'
 import {
   buildQrSvgMarkup,
   buildQrSvgPathData,
@@ -31,7 +32,7 @@ export interface BookmarkQrDialogProps {
 }
 
 interface FeedbackState {
-  tone: 'success' | 'error'
+  kind: 'copied' | 'copy-error' | 'manual-ready' | 'selected' | 'downloaded' | 'download-error'
   message: string
 }
 
@@ -40,6 +41,10 @@ const FEEDBACK_RESET_DELAY_MS = 1800
 const QR_DARK_FILL = '#111111'
 const QR_LIGHT_FILL = '#ffffff'
 const UNSUPPORTED_URL_MESSAGE = '仅支持 http:// 或 https:// 链接生成二维码。'
+
+function hasFullAddressSelection(field: HTMLInputElement): boolean {
+  return field.ownerDocument.activeElement === field && field.selectionStart === 0 && field.selectionEnd === field.value.length
+}
 
 function extractHostLabel(rawUrl: string): string {
   try {
@@ -87,33 +92,54 @@ export function BookmarkQrDialog({
   const resolvedTitle = displayTitle.trim() || extractHostLabel(normalizedUrl)
 
   const hasSurfaceMaterial = useHasSurfaceMaterial()
-  const [copied, setCopied] = useState(false)
   const [feedback, setFeedback] = useState<FeedbackState | null>(null)
+  const copied = feedback?.kind === 'copied'
+  const feedbackError = feedback?.kind === 'copy-error' || feedback?.kind === 'download-error'
+  const addressRef = useRef<HTMLInputElement>(null)
+  const actionRef = useRef<AbortController | null>(null)
   const feedbackTimerRef = useRef<number | null>(null)
 
-  const clearFeedbackTimer = useCallback(() => {
+  const invalidateAction = useCallback(() => {
+    actionRef.current?.abort()
+    actionRef.current = null
     if (feedbackTimerRef.current !== null) {
       window.clearTimeout(feedbackTimerRef.current)
       feedbackTimerRef.current = null
     }
   }, [])
 
-  const scheduleFeedbackReset = useCallback(() => {
-    clearFeedbackTimer()
-    feedbackTimerRef.current = window.setTimeout(() => {
-      feedbackTimerRef.current = null
-      setCopied(false)
-      setFeedback(null)
-    }, FEEDBACK_RESET_DELAY_MS)
-  }, [clearFeedbackTimer])
+  const beginAction = () => {
+    invalidateAction()
+    setFeedback(null)
+    const action = new AbortController()
+    actionRef.current = action
+    return action.signal
+  }
 
-  useEffect(() => {
-    if (!open) {
-      clearFeedbackTimer()
-      setCopied(false)
+  const report = (signal: AbortSignal, next: FeedbackState) => {
+    if (signal.aborted) return
+    setFeedback(next)
+    if (next.kind === 'copied' || next.kind === 'downloaded' || next.kind === 'download-error') {
+      feedbackTimerRef.current = window.setTimeout(() => {
+        if (signal.aborted) return
+        feedbackTimerRef.current = null
+        setFeedback(null)
+      }, FEEDBACK_RESET_DELAY_MS)
+    }
+  }
+
+  useLayoutEffect(() => {
+    setFeedback(null)
+    return invalidateAction
+  }, [open, normalizedUrl, invalidateAction])
+
+  const handleOpenChange = (nextOpen: boolean) => {
+    if (!nextOpen) {
+      invalidateAction()
       setFeedback(null)
     }
-  }, [open, clearFeedbackTimer])
+    onOpenChange(nextOpen)
+  }
 
   useEffect(() => {
     if (!open) {
@@ -124,13 +150,6 @@ export function BookmarkQrDialog({
       onMountedChange?.(false)
     }
   }, [open, onMountedChange])
-
-  useEffect(() => {
-    clearFeedbackTimer()
-    setCopied(false)
-    setFeedback(null)
-    return clearFeedbackTimer
-  }, [normalizedUrl, clearFeedbackTimer])
 
   const qrState = useMemo(() => {
     if (!normalizedUrl || !isShareableQrUrl(normalizedUrl)) {
@@ -149,34 +168,53 @@ export function BookmarkQrDialog({
     }
   }, [normalizedUrl])
 
-  const handleCopyUrl = useCallback(async () => {
-    if (!normalizedUrl) {
-      return
-    }
+  const handleCopyUrl = async () => {
+    if (!open || !normalizedUrl) return
+    const signal = beginAction()
     try {
-      await navigator.clipboard.writeText(normalizedUrl)
-      setCopied(true)
-      setFeedback({ tone: 'success', message: '已复制链接' })
-      scheduleFeedbackReset()
-    } catch {
-      setCopied(false)
-      setFeedback({ tone: 'error', message: '复制失败，请手动复制链接' })
-      scheduleFeedbackReset()
+      await writeClipboardText(normalizedUrl, signal)
+      report(signal, { kind: 'copied', message: '已复制链接' })
+    } catch (error) {
+      if (signal.aborted) return
+      console.warn('二维码链接自动复制失败。', error)
+      report(signal, { kind: 'copy-error', message: '未能自动复制' })
     }
-  }, [normalizedUrl, scheduleFeedbackReset])
+  }
 
-  const handleDownloadSvg = useCallback(() => {
-    if (!normalizedUrl || !isShareableQrUrl(normalizedUrl)) {
+  const handleManualCopy = () => {
+    const field = addressRef.current
+    if (!open || !field) return
+    const signal = beginAction()
+    field.focus({ preventScroll: true })
+    field.select()
+    if (!hasFullAddressSelection(field)) {
+      report(signal, { kind: 'copy-error', message: '未能全选链接' })
       return
     }
+    const offerManualCopy = () => {
+      if (signal.aborted) return
+      invalidateAction()
+      setFeedback({ kind: 'manual-ready', message: '' })
+    }
+    field.addEventListener('blur', offerManualCopy, { signal })
+    field.ownerDocument.addEventListener('selectionchange', () => {
+      if (!hasFullAddressSelection(field)) offerManualCopy()
+    }, { capture: true, signal })
+    report(signal, { kind: 'selected', message: '已全选，可按 Ctrl+C 或 ⌘C 复制' })
+  }
+
+  const handleDownloadSvg = () => {
+    if (!open || !normalizedUrl || !isShareableQrUrl(normalizedUrl)) {
+      return
+    }
+    const signal = beginAction()
     const markupResult = buildQrSvgMarkup(normalizedUrl, {
       quietZone: QR_QUIET_ZONE,
       darkColor: QR_DARK_FILL,
       lightColor: QR_LIGHT_FILL
     })
     if (markupResult.ok === false) {
-      setFeedback({ tone: 'error', message: markupResult.error })
-      scheduleFeedbackReset()
+      report(signal, { kind: 'download-error', message: markupResult.error })
       return
     }
     const blob = new Blob([markupResult.svg], { type: 'image/svg+xml;charset=utf-8' })
@@ -187,15 +225,13 @@ export function BookmarkQrDialog({
       downloadLink.download = buildQrDownloadFilename(displayTitle, normalizedUrl)
       downloadLink.rel = 'noopener'
       downloadLink.click()
-      setFeedback({ tone: 'success', message: '已下载 SVG' })
-      scheduleFeedbackReset()
+      report(signal, { kind: 'downloaded', message: '已下载 SVG' })
     } catch {
-      setFeedback({ tone: 'error', message: '下载 SVG 失败' })
-      scheduleFeedbackReset()
+      report(signal, { kind: 'download-error', message: '下载 SVG 失败' })
     } finally {
       URL.revokeObjectURL(objectUrl)
     }
-  }, [displayTitle, normalizedUrl, scheduleFeedbackReset])
+  }
 
   const resolvedPortalContainer =
     portalContainer ??
@@ -206,7 +242,7 @@ export function BookmarkQrDialog({
   return (
     <DialogOverlay
       open={open}
-      onOpenChange={(nextOpen) => onOpenChange(nextOpen)}
+      onOpenChange={handleOpenChange}
       modal
       keepMounted={false}
       portalContainer={resolvedPortalContainer}
@@ -235,7 +271,7 @@ export function BookmarkQrDialog({
             variant="ghost"
             size="icon-sm"
             iconSize={16}
-            onClick={() => onOpenChange(false)}
+            onClick={() => handleOpenChange(false)}
           />
         </DialogHeader>
 
@@ -285,12 +321,15 @@ export function BookmarkQrDialog({
                 </p>
               ) : null}
               {normalizedUrl ? (
-                <p
-                  className="m-0 truncate text-xs leading-4 text-ds-text-muted"
+                <input
+                  ref={addressRef}
+                  type="text"
+                  readOnly
+                  aria-label="完整链接"
+                  value={normalizedUrl}
                   title={normalizedUrl}
-                >
-                  {normalizedUrl}
-                </p>
+                  className="m-0 block h-4 w-full min-w-0 select-text truncate rounded-ds-xs border-0 bg-transparent px-1 py-0 text-center text-xs leading-4 text-ds-text-muted focus:text-ds-text-primary focus:outline-2 focus:-outline-offset-2 focus:outline-[var(--ds-accent)]"
+                />
               ) : null}
             </div>
           ) : null}
@@ -335,20 +374,27 @@ export function BookmarkQrDialog({
             </div>
           ) : null}
 
-          <p
-            role={feedback?.tone === 'error' ? 'alert' : 'status'}
+          <div
+            role={feedbackError ? 'alert' : 'status'}
             aria-live="polite"
             className={cx(
-              'm-0 min-h-[18px] truncate text-center text-xs leading-[18px]',
-              feedback?.tone === 'error'
+              'flex h-[18px] min-w-0 items-center justify-center gap-1 text-center text-xs leading-[18px]',
+              feedbackError
                 ? 'text-ds-danger-text'
-                : feedback?.tone === 'success'
+                : copied || feedback?.kind === 'downloaded'
                   ? 'text-ds-success-text'
                   : 'text-ds-text-muted'
             )}
           >
-            {feedback?.message ?? ''}
-          </p>
+            {feedback?.message ? <span className="min-w-0 truncate">{feedback.message}</span> : null}
+            {feedback?.kind === 'copy-error' || feedback?.kind === 'manual-ready' ? (
+              <button
+                type="button"
+                onClick={handleManualCopy}
+                className="relative h-full shrink-0 cursor-pointer rounded-ds-xs font-medium text-ds-text-primary underline underline-offset-2 after:absolute after:-inset-y-1 after:inset-x-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--ds-accent)]"
+              >手动复制</button>
+            ) : null}
+          </div>
         </DialogFooter>
       </DialogPanel>
     </DialogOverlay>

@@ -1,14 +1,18 @@
-export async function writeClipboardText(text: string): Promise<void> {
+export async function writeClipboardText(text: string, signal?: AbortSignal): Promise<void> {
+  signal?.throwIfAborted()
   const value = String(text ?? '')
 
-  if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
-    try {
-      await navigator.clipboard.writeText(value)
+  try {
+    const clipboard = typeof navigator === 'undefined' ? undefined : navigator.clipboard
+    if (clipboard?.writeText) {
+      await clipboard.writeText(value)
+      signal?.throwIfAborted()
       return
-    } catch {
-      if (typeof document === 'undefined') {
-        throw new Error('浏览器拒绝写入剪贴板。')
-      }
+    }
+  } catch {
+    signal?.throwIfAborted()
+    if (typeof document === 'undefined') {
+      throw new Error('浏览器拒绝写入剪贴板。')
     }
   }
 
@@ -24,18 +28,22 @@ export async function writeClipboardText(text: string): Promise<void> {
   textarea.style.position = 'fixed'
   textarea.style.top = '-9999px'
   textarea.style.left = '-9999px'
-  document.body.appendChild(textarea)
-  textarea.focus()
-  textarea.select()
+  const container = previousActive?.closest('[role="dialog"], [role="alertdialog"], dialog[open]') ?? document.body
+  container.appendChild(textarea)
 
   try {
-    if (!document.execCommand('copy')) {
+    textarea.focus({ preventScroll: true })
+    signal?.throwIfAborted()
+    textarea.select()
+    signal?.throwIfAborted()
+    if (document.activeElement !== textarea || !document.execCommand('copy')) {
       throw new Error('浏览器拒绝写入剪贴板。')
     }
   } finally {
+    const restoreFocus = document.activeElement === textarea
     textarea.remove()
-    if (previousActive && previousActive.isConnected) {
-      previousActive.focus()
+    if (restoreFocus && !signal?.aborted && previousActive?.isConnected) {
+      previousActive.focus({ preventScroll: true })
     }
   }
 }
