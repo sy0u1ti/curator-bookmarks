@@ -182,7 +182,8 @@ import {
 } from './search-index.js'
 import { requiresPinyinTokens } from '../shared/search/pinyin-query.js'
 import { state } from './state.js'
-import { sendInboxUndoLastMove } from '../shared/inbox-client.js'
+import { sendInboxUndoMove } from '../shared/inbox-client.js'
+import { InboxUndoUnavailableError } from '../shared/inbox.js'
 import { popupActivities } from './popup-activity-store.js'
 import type { PopupActivity } from './popup-activity.js'
 import {
@@ -6775,8 +6776,10 @@ async function undoInboxMoveFromActivity(activity: PopupActivity): Promise<void>
     action: '',
     actionLabel: ''
   })
+  let restored = false
   try {
-    await sendInboxUndoLastMove()
+    await sendInboxUndoMove(activity.id)
+    restored = true
     if (session !== popupSessionId) {
       return
     }
@@ -6801,8 +6804,9 @@ async function undoInboxMoveFromActivity(activity: PopupActivity): Promise<void>
       id: activity.id,
       source: 'operation',
       type: 'error',
-      message: '撤销失败',
-      detail
+      message: restored ? '已撤销移动，但刷新失败' : '撤销失败',
+      detail,
+      ...(!restored && !(error instanceof InboxUndoUnavailableError) ? { action: 'undo-inbox-move', actionLabel: '重试撤销' } : {})
     })
   } finally {
     if (session === popupSessionId) {
@@ -6852,7 +6856,7 @@ function handleActivityAction(detail: PopupActivityActionDetail) {
     void undoFolderSort(activity)
     return
   }
-  if (action === 'undo-inbox-move') {
+  if (action === 'undo-inbox-move' && activity.action === action) {
     void undoInboxMoveFromActivity(activity)
     return
   }

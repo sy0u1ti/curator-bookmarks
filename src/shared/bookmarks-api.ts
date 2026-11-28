@@ -70,11 +70,15 @@ export function getBookmarkById(
         return
       }
 
-      resolve(Array.isArray(nodes) ? nodes[0] || null : null)
+      if (!Array.isArray(nodes) || nodes.length !== 1 || nodes[0]?.id !== normalizedBookmarkId) {
+        reject(new Error('未收到对应书签的查询回执。'))
+        return
+      }
+      resolve(nodes[0])
     })
   }).catch(async (lookupError) => {
     try {
-      const tree = await getBookmarkTree()
+      const tree = await getFreshBookmarkTree()
       return findBookmarkNodeById(tree, normalizedBookmarkId)
     } catch (treeError) {
       const lookupMessage = lookupError instanceof Error

@@ -1,5 +1,6 @@
 import { BOOKMARK_CLASSIFICATION_SCHEMA as AUTO_CLASSIFY_SCHEMA, validateAiClassificationResult, meetsAiConfidenceThreshold } from '../shared/ai-task-contracts.js'
 import { formatBytes } from '../shared/format.js'
+import { getBookmarkById as getVerifiedBookmarkById } from '../shared/bookmarks-api.js'
 import { getNavigationHeaderOutcome, hasVerifiedLoginRequirement, isHttpRedirectStatus, parseAvailabilityRetryAfter, readAvailabilityResponseHeaders, shouldWaitForNavigationChallenge } from '../shared/availability-evidence.js'
 import type {
   AvailabilityEngineMessage,
@@ -9,6 +10,7 @@ import type {
   BookmarkSaveMessage,
   BookmarkSaveResult,
   InboxUndoLastMoveMessage,
+  InboxUndoMoveMessage,
   InboxReviewMessage,
   InboxUndoLastMoveResult,
   NavigationCancelMessage,
@@ -104,12 +106,14 @@ import {
 } from '../options/shared-options/constants.js'
 import {
   DEFAULT_INBOX_FOLDER_TITLE,
+  InboxUndoUnavailableError,
   clearInboxUndoMove,
   ensureInboxFolder,
   findInboxItemByBookmarkId,
   loadInboxSettings,
   loadInboxState,
   recordInboxUndoMove,
+  restoreInboxUndoMove,
   updateInboxItem,
   upsertInboxItem
 } from '../shared/inbox.js'
@@ -655,6 +659,7 @@ type RuntimeMessage =
   | BookmarkSaveMessage
   | InboxCaptureMessage
   | InboxUndoLastMoveMessage
+  | InboxUndoMoveMessage
   | InboxReviewMessage
   | NavigationCheckMessage
   | NavigationCancelMessage
@@ -729,7 +734,8 @@ chrome.notifications?.onButtonClicked.addListener((notificationId, buttonIndex) 
     return
   }
 
-  undoLastInboxAutoMove(notificationId.slice(INBOX_CLASSIFIED_NOTIFICATION_PREFIX.length)).catch((error) => {
+  const target = notificationId.slice(INBOX_CLASSIFIED_NOTIFICATION_PREFIX.length)
+  undoLastInboxAutoMove(target.startsWith('move:') ? { moveId: target.slice(5) } : target).catch((error) => {
     console.warn('[Curator] Inbox 自动移动撤销失败', error)
     showInboxNotification({
       notificationId: `${INBOX_CAPTURE_NOTIFICATION_PREFIX}undo-failed-${Date.now()}`,
@@ -958,19 +964,20 @@ chrome.runtime.onMessage.addListener((message: RuntimeMessage, sender, sendRespo
     return true
   }
 
-  if (message?.type === 'inbox:undo-last-move') {
+  if (message?.type === 'inbox:undo-last-move' || message?.type === 'inbox:undo-move') {
     if (!isTrustedExtensionPageSender(sender)) {
       sendResponse({ ok: false, error: '无权撤销自动移动。' })
       return undefined
     }
-    undoLastInboxAutoMove()
+    undoLastInboxAutoMove(message.type === 'inbox:undo-move' ? { moveId: message.moveId } : undefined)
       .then((result) => {
         sendResponse({ ok: true, result })
       })
       .catch((error) => {
         sendResponse({
           ok: false,
-          error: error instanceof Error ? error.message : '撤销自动移动失败。'
+          error: error instanceof Error ? error.message : '撤销自动移动失败。',
+          undoUnavailable: error instanceof InboxUndoUnavailableError
         })
       })
 
@@ -3334,15 +3341,13 @@ async function runAutoAnalysisForBookmark(
       console.warn('[Curator] Inbox 状态更新失败', error)
     })
 
+    let undoMoveId: string | undefined
     if (moved) {
-      await recordInboxUndoMove({
-        bookmarkId,
-        fromFolderId: originalParentId,
-        toFolderId: folderId,
-        movedAt: Date.now()
-      }).catch((error) => {
+      try {
+        undoMoveId = await recordInboxUndoMove({ bookmarkId, fromFolderId: originalParentId, toFolderId: folderId, movedAt: Date.now() })
+      } catch (error) {
         console.warn('[Curator] Inbox 撤销状态写入失败', error)
-      })
+      }
     }
 
     await maybeNotifyInboxClassified({
@@ -3352,6 +3357,7 @@ async function runAutoAnalysisForBookmark(
         ? finalFolderPath || '推荐文件夹'
         : DEFAULT_INBOX_FOLDER_TITLE,
       moved,
+      undoMoveId,
       message: [
         moved
           ? `已归类到 ${recommendation.path || recommendation.title}`
@@ -3360,7 +3366,8 @@ async function runAutoAnalysisForBookmark(
             : !inboxSettings?.autoMoveToRecommendedFolder
               ? '已生成整理建议，等待你决定是否移动。'
               : '置信度较低，已生成标签并保留在待整理。',
-        completionWarning
+        completionWarning,
+        moved && !undoMoveId ? '撤销记录未保存，不能撤销这次移动。' : ''
       ].filter(Boolean).join(' ')
     })
   }
@@ -3649,12 +3656,14 @@ async function maybeNotifyInboxClassified({
   title,
   folderPath,
   moved,
+  undoMoveId,
   message
 }: {
   bookmarkId: string
   title: string
   folderPath: string
   moved: boolean
+  undoMoveId?: string
   message: string
 }): Promise<void> {
   const settings = await loadInboxSettings()
@@ -3663,10 +3672,10 @@ async function maybeNotifyInboxClassified({
   }
 
   await showInboxNotification({
-    notificationId: `${INBOX_CLASSIFIED_NOTIFICATION_PREFIX}${bookmarkId}`,
+    notificationId: INBOX_CLASSIFIED_NOTIFICATION_PREFIX + (undoMoveId ? 'move:' + undoMoveId : bookmarkId),
     title: moved ? `已归类到 ${truncateText(folderPath, 44)}` : '待整理分析完成',
     message: truncateText(message || title, 120),
-    buttons: moved ? [{ title: '撤销移动' }] : undefined
+    buttons: undoMoveId ? [{ title: '撤销移动' }] : undefined
   })
 }
 
@@ -3733,16 +3742,18 @@ function showRuntimeNotification(message: RuntimeNotificationMessage): Promise<v
   })
 }
 
-async function undoLastInboxAutoMove(expectedBookmarkId?: string): Promise<InboxUndoLastMoveResult> {
+async function undoLastInboxAutoMove(expected?: string | { moveId: string }): Promise<InboxUndoLastMoveResult> {
   return withAvailabilityMutationLock(() => undoInboxAutoMove({
     loadState: loadInboxState,
     clearUndo: clearInboxUndoMove,
-    getBookmark: getBookmarkById,
+    restoreUndo: restoreInboxUndoMove,
+    getBookmark: getVerifiedBookmarkById,
     moveBookmark: moveBookmarkNode,
     afterMove: async (undoMove) => {
       await Promise.all([
         updateInboxItem(undoMove.bookmarkId, { status: 'undone', lastError: '' }).catch((error) => {
           console.warn('[Curator] Inbox 撤销状态更新失败', error)
+          throw error
         }),
         showInboxNotification({
           notificationId: `${INBOX_CAPTURE_NOTIFICATION_PREFIX}undo-${undoMove.bookmarkId}`,
@@ -3751,7 +3762,7 @@ async function undoLastInboxAutoMove(expectedBookmarkId?: string): Promise<Inbox
         })
       ])
     }
-  }, expectedBookmarkId), {
+  }, expected), {
     unavailableMessage: '当前浏览器无法锁定书签数据，已取消撤销。',
     busyMessage: '另一个 Curator 页面正在修改书签，请稍后重试撤销。'
   })

@@ -454,7 +454,7 @@
   - **最小规格**：区分「全库」「有效目录」「原选目录不可用」。保留用户选的 ID，不按标题找替身。点击预览／下载时独立读取当前树，用同一份树校验、生成；读失败不使用旧树。指定目录缺失不返回全库；渲染摘要时能显示不可用而不抛垮面板。保留现有范围选择器和状态位，原位提示重选；长名称可换行、操作文字可读。仅管范围，不动标签仓、导出格式或其他备份功能。
   - **DoD**：设置页选目录 D，确认预览和 HTML 的书签 ID 均只在 D 子树内。分别在点击前和操作读树前删除 D，另建同名不同 ID 目录：均不打开新预览、不触发下载、不显示全库成功。一次读树错误也不下载；恢复后重选有效目录只下载一份；明确选择「全部」仍可导出全库。390px 下可键盘重选，范围失效提示不遮按钮。
 
-- [ ] **R7-2 待整理提示里的「撤销」只撤销这一次移动**
+- [x] **R7-2 待整理提示里的「撤销」只撤销这一次移动**
   - **类别／目标**：跨表面操作一致性。A 的提示尚在时，另一页整理 B，点击 A 的「撤销」不能移动 B，也不能消耗 B 的撤销机会。
   - **依据／问题点**：Options 的 `src/options/components/InboxReview.tsx:48` 和 New Tab 的 `src/newtab/components/widgets/DigestInboxTab.tsx:338` 只在展示提示前检查目标，点击时不带目标；Popup 的 `src/popup/components/PopupInboxBar.tsx:537` 已知书签 ID，但 `src/popup/popup-controller.ts:6779` 丢掉它。`src/service-worker/service-worker.ts:966` 对页面消息总是撤销最新一笔；通知入口 `src/service-worker/service-worker.ts:732` 已有按书签校验的先例。生产函数内存实测：槽位为 B 时，不带参数实际移动 B；指定 A 时拒绝。
   - **涉及文件**：上述三个界面及 Popup controller；`src/shared/inbox-client.ts`、`src/shared/messages.ts`、`src/service-worker/inbox-review.ts`、`src/service-worker/inbox-undo.ts` 和 SW 消息分支；既有 inbox 客户端、撤销单测和跨表面浏览器用例。

@@ -34,10 +34,10 @@ export function dismissOptionsUndoToast(): void {
   undoToastStore.setState(null)
 }
 
-export async function dispatchOptionsUndo(): Promise<void> {
+export async function dispatchOptionsUndo(expectedId: string): Promise<void> {
   const handler = undoHandler
   const view = undoToastStore.getState()
-  if (!handler || !view || view.busy) return
+  if (!handler || !view || view.busy || view.id !== expectedId) return
   undoHandler = null
   undoToastStore.setState({ ...view, busy: true })
   try {

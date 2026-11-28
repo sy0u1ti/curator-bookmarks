@@ -1,30 +1,31 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
+import { clearInboxUndoMove, InboxUndoUnavailableError, loadInboxState, recordInboxUndoMove, restoreInboxUndoMove } from './inbox.js'
 import {
-  INBOX_MOVE_UNDOABLE_MESSAGE,
   canAcceptInboxItem,
-  confirmInboxMoveUndoable,
   createInboxSerialRunner,
   filterLivePendingInboxItems,
   getInboxRecommendedFolderLabel,
   getOptionsInboxUrl,
   resolveInboxRowShortcut,
   sendInboxReview,
-  sendInboxUndoLastMove
+  sendInboxUndoLastMove,
+  sendInboxUndoMove
 } from './inbox-client.js'
 
 test('sendInboxReview sends accept/move/keep/retry payloads and validates response.ok', async () => {
   const sent: unknown[] = []
+  const receipt = { message: '已移动，可撤销这次移动。', undo: { moveId: 'move-1', toFolderId: 'f9' } }
   const transport = async (message: unknown) => {
     sent.push(message)
-    return { ok: true, result: '已移动，可撤销最近一次移动。' }
+    return { ok: true, result: receipt }
   }
 
   const acceptMsg = await sendInboxReview(
     { bookmarkId: 'b1', captureId: 'c1', action: 'accept' },
     transport
   )
-  assert.equal(acceptMsg, '已移动，可撤销最近一次移动。')
+  assert.deepEqual(acceptMsg, receipt)
 
   await sendInboxReview(
     { bookmarkId: 'b2', captureId: 'c2', action: 'move', folderId: 'f9', folderPath: '书签栏 / 前端' },
@@ -100,22 +101,47 @@ test('helper predicates and options inbox URL match contract', () => {
   assert.equal(canAcceptInboxItem({ status: 'captured', recommendedFolderPath: '' }), false)
 })
 
-test('confirmInboxMoveUndoable requires matching message and lastUndoMove bookmarkId', async () => {
-  const withOtherUndo = async () => ({
-    version: 1 as const,
-    folderId: 'inbox-1',
-    items: [],
-    lastUndoMove: { bookmarkId: 'other-bm', fromFolderId: 'inbox-1', toFolderId: 'f1', movedAt: 1, expiresAt: 999999 }
+test('receipt-bound undo cannot become global undo or use a missing receipt', async () => {
+  const seen: unknown[] = []
+  const rejectUndo = async (message: unknown) => {
+    seen.push(message)
+    return { ok: false, undoUnavailable: true, error: '这次移动已失效' }
+  }
+  await assert.rejects(sendInboxUndoMove('move-1', rejectUndo), InboxUndoUnavailableError)
+  await assert.rejects(sendInboxUndoMove('', rejectUndo), InboxUndoUnavailableError)
+  assert.deepEqual(seen, [{ type: 'inbox:undo-move', moveId: 'move-1' }])
+  await assert.rejects(sendInboxUndoMove('move-1', async () => ({ ok: true, result: {} })), /撤销回执无效/)
+  const request = { bookmarkId: 'b1', captureId: 'c1', action: 'accept' as const }
+  for (const result of [undefined, 'old message', { message: 'moved', undo: {} }, { message: 'moved', undo: { moveId: '', toFolderId: 'f1' } }]) {
+    await assert.rejects(sendInboxReview(request, async () => ({ ok: true, result })), /回执无效/)
+  }
+})
+
+test('identical moves at the same time persist distinct receipts; stale cleanup keeps the newer one', async context => {
+  const previous = Object.getOwnPropertyDescriptor(globalThis, 'chrome')
+  context.after(() => {
+    if (previous) Object.defineProperty(globalThis, 'chrome', previous)
+    else Reflect.deleteProperty(globalThis, 'chrome')
   })
-  const withMatchingUndo = async () => ({
-    version: 1 as const,
-    folderId: 'inbox-1',
-    items: [],
-    lastUndoMove: { bookmarkId: 'b1', fromFolderId: 'inbox-1', toFolderId: 'f1', movedAt: 1, expiresAt: 999999 }
-  })
-  assert.equal(await confirmInboxMoveUndoable('b1', '已保留在当前目录。', withMatchingUndo), false)
-  assert.equal(await confirmInboxMoveUndoable('b1', INBOX_MOVE_UNDOABLE_MESSAGE, withOtherUndo), false)
-  assert.equal(await confirmInboxMoveUndoable('b1', INBOX_MOVE_UNDOABLE_MESSAGE, withMatchingUndo), true)
+  const store: Record<string, unknown> = {}
+  Object.defineProperty(globalThis, 'chrome', { configurable: true, value: { runtime: {}, storage: { local: {
+    get: (_keys: unknown, callback: (value: unknown) => void) => callback(structuredClone(store)),
+    set: (payload: Record<string, unknown>, callback: () => void) => { Object.assign(store, structuredClone(payload)); callback() }
+  } } } })
+  const move = { bookmarkId: 'b1', fromFolderId: 'inbox', toFolderId: 'f1', movedAt: Date.now() }
+  const first = await recordInboxUndoMove(move)
+  const old = (await loadInboxState()).lastUndoMove!
+  assert.equal(old.moveId, first)
+  const second = await recordInboxUndoMove(move)
+  assert.notEqual(first, second)
+  assert.equal(await clearInboxUndoMove(old), false)
+  assert.equal(await restoreInboxUndoMove(old), false)
+  const current = (await loadInboxState()).lastUndoMove!
+  assert.equal(current.moveId, second)
+  assert.equal(await clearInboxUndoMove(current), true)
+  assert.equal((await loadInboxState()).lastUndoMove, undefined)
+  assert.equal(await restoreInboxUndoMove(current), true)
+  assert.deepEqual((await loadInboxState()).lastUndoMove, current)
 })
 
 test('filterLivePendingInboxItems excludes orphans and supports ArrowDown/ArrowUp shortcuts', () => {

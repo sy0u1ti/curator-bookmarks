@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react'
 import { STORAGE_KEYS } from '../../../shared/constants'
 import {
+  InboxUndoUnavailableError,
   isInboxItemPending,
   loadInboxState,
   normalizeInboxState,
@@ -10,7 +11,6 @@ import {
 import {
   buildLiveBookmarkIdSetFromItems,
   canAcceptInboxItem,
-  confirmInboxMoveUndoable,
   createInboxSerialRunner,
   filterLivePendingInboxItems,
   formatInboxMoveSuccessToast,
@@ -21,6 +21,7 @@ import {
   resolveInboxRowShortcut,
   sendInboxReview,
   sendInboxUndoLastMove,
+  sendInboxUndoMove,
   type InboxSelectableFolder
 } from '../../../shared/inbox-client'
 import { extractDomain } from '../../../shared/text'
@@ -301,15 +302,17 @@ export function DigestInboxTab({
     )
   }, [])
 
-  const handleUndoLastMove = useCallback(() => {
+  const handleUndo = useCallback(function undo(target: 'latest' | { moveId: string }) {
     void runnerRef.current.run(async () => {
       setBusyKey('__undo__')
       try {
-        await sendInboxUndoLastMove()
-        onNotify('info', '已撤销最近一次移动')
+        if (target === 'latest') await sendInboxUndoLastMove()
+        else await sendInboxUndoMove(target.moveId)
+        onNotify('info', target === 'latest' ? '已撤销最近一次移动' : '已撤销这次移动')
       } catch (error) {
         const message = error instanceof Error && error.message.trim() ? error.message.trim() : '撤销移动失败，请重试。'
-        onNotify('error', message)
+        onNotify('error', message, target !== 'latest' && !(error instanceof InboxUndoUnavailableError)
+          ? { actionLabel: '重试撤销', onAction: () => undo(target), durationMs: INBOX_UNDO_TOAST_MS } : undefined)
       } finally {
         if (mountedRef.current) setBusyKey('')
       }
@@ -327,7 +330,7 @@ export function DigestInboxTab({
       setBusyKey(rowKey)
       setMovingKey(null)
       try {
-        const message = await sendInboxReview({
+        const { message, undo } = await sendInboxReview({
           bookmarkId: item.bookmarkId,
           captureId: item.captureId,
           action,
@@ -335,12 +338,11 @@ export function DigestInboxTab({
           folderPath: targetFolder?.path
         })
         if (action === 'accept' || action === 'move') {
-          const canUndo = await confirmInboxMoveUndoable(item.bookmarkId, message)
-          if (canUndo) {
+          if (undo) {
             const targetLabel = targetFolder?.title || getInboxRecommendedFolderLabel(item)
             onNotify('success', formatInboxMoveSuccessToast(targetLabel), {
               actionLabel: '撤销',
-              onAction: handleUndoLastMove,
+              onAction: () => handleUndo(undo),
               durationMs: INBOX_UNDO_TOAST_MS
             })
           } else {
@@ -360,7 +362,7 @@ export function DigestInboxTab({
         if (mountedRef.current) setBusyKey('')
       }
     })
-  }, [focusRemainingRowAt, handleUndoLastMove, onNotify])
+  }, [focusRemainingRowAt, handleUndo, onNotify])
 
   const filteredFolders = useMemo(() => {
     const needle = folderQuery.trim().toLowerCase()
@@ -474,7 +476,7 @@ export function DigestInboxTab({
           event.preventDefault()
           event.stopPropagation()
           if (shortcut === 'undo') {
-            handleUndoLastMove()
+            handleUndo('latest')
           } else if (shortcut === 'accept') {
             executeReview(item, rowIndex, 'accept')
           } else if (shortcut === 'move') {

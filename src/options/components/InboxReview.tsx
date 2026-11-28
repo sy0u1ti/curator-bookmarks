@@ -4,8 +4,9 @@ import { Button } from '../../ui/base/Button.js'
 import { ErrorState } from '../../ui/base/ErrorState.js'
 import { Select } from '../../ui/base/Select.js'
 import { Input } from '../../ui/base/Input.js'
-import { type InboxItem } from '../../shared/inbox.js'
-import type { InboxReviewMessage } from '../../shared/messages.js'
+import { InboxUndoUnavailableError, type InboxItem } from '../../shared/inbox.js'
+import { sendInboxReview, sendInboxUndoLastMove, sendInboxUndoMove } from '../../shared/inbox-client.js'
+import type { InboxReviewMessage, InboxReviewResult, InboxUndoLastMoveMessage, InboxUndoMoveMessage } from '../../shared/messages.js'
 import type { FolderRecord } from '../../shared/types.js'
 import { formatBookmarkPath } from '../../shared/bookmark-path.js'
 import { displayUrl } from '../../shared/text.js'
@@ -21,7 +22,7 @@ const NEW_FOLDER_VALUE = '__inbox-recommended-new__'
 const PATH_SEPARATOR = ' / '
 const EMPTY_PENDING: InboxItem[] = []
 
-type InboxRunMessage = InboxReviewMessage | { type: 'inbox:undo-last-move' }
+type InboxRunMessage = InboxReviewMessage | InboxUndoLastMoveMessage | InboxUndoMoveMessage
 /** Resolves to an error message, or an empty string on success. */
 type InboxReviewRunner = (message: InboxRunMessage) => Promise<string>
 type FolderOption = { value: string; label: ReactNode }
@@ -38,47 +39,48 @@ export function InboxReview() {
   const folderOptions = useMemo(() => (folders || []).map(folder => ({ value: folder.id, label: formatBookmarkPath(folder.path || folder.title, PATH_SEPARATOR) })), [folders])
   const folderMap = useMemo(() => new Map((folders || []).map(folder => [folder.id, folder])), [folders])
 
-  const runRef = useRef<InboxReviewRunner>(async () => '')
-
-  const undoLastMove = useCallback(async () => {
-    const failure = await runRef.current({ type: 'inbox:undo-last-move' })
-    if (failure) showOptionsUndoToast({ title: '撤销失败', detail: failure, tone: 'error' })
-  }, [])
-
-  const announceMove = useCallback((bookmarkId: string) => {
-    const latest = getInboxReviewData()
-    const move = latest?.inbox.lastUndoMove
-    if (move?.bookmarkId !== bookmarkId) return
-    const folder = latest?.folders.find(candidate => candidate.id === move.toFolderId)
-    showOptionsUndoToast({
-      title: folder ? `已移到「${folder.title || '未命名文件夹'}」` : '已移动',
-      onUndo: undoLastMove
-    })
-  }, [undoLastMove])
-
-  const run = useCallback<InboxReviewRunner>(async message => {
-    if (pendingOperation.current) return ''
+  const run = useCallback<InboxReviewRunner>(async function run(message) {
+    const undoFailure = (error: unknown) => {
+      const detail = error instanceof Error ? error.message : '撤销失败，请重试。'
+      const retry = message.type === 'inbox:undo-move' && !(error instanceof InboxUndoUnavailableError)
+      showOptionsUndoToast({ title: '撤销失败', detail, tone: 'error', onUndo: retry ? async () => { await run(message) } : undefined })
+    }
+    if (pendingOperation.current) {
+      const detail = '另一项待整理操作正在进行，请稍后重试。'
+      if (message.type !== 'inbox:review') undoFailure(new Error(detail))
+      return detail
+    }
     pendingOperation.current = true
     const request = generation.current
     setBusy(true)
+    let result: InboxReviewResult | undefined
     let failure = ''
     try {
-      const response = await chrome.runtime.sendMessage(message)
-      if (!response?.ok) throw new Error(response?.error || '操作失败，请重试。')
-    } catch (caught) {
-      failure = caught instanceof Error ? caught.message : '操作失败，请重试。'
+      if (message.type === 'inbox:review') result = await sendInboxReview(message)
+      else if (message.type === 'inbox:undo-move') await sendInboxUndoMove(message.moveId)
+      else await sendInboxUndoLastMove()
+    } catch (error) {
+      failure = error instanceof Error ? error.message : '操作失败，请重试。'
+      if (message.type !== 'inbox:review') undoFailure(error)
     } finally {
       if (request === generation.current) {
         await refreshInboxReview()
         if (request === generation.current) { pendingOperation.current = false; setBusy(false) }
       }
     }
-    if (!failure && request === generation.current && message.type === 'inbox:review' && (message.action === 'accept' || message.action === 'move')) {
-      announceMove(message.bookmarkId)
+    if (result && request === generation.current && message.type === 'inbox:review' && (message.action === 'accept' || message.action === 'move')) {
+      const receipt = result.undo
+      if (receipt) {
+        const folder = getInboxReviewData()?.folders.find(candidate => candidate.id === receipt.toFolderId)
+        showOptionsUndoToast({ title: folder ? `已移到「${folder.title || '未命名文件夹'}」` : '已移动',
+          onUndo: async () => { await run({ type: 'inbox:undo-move', moveId: receipt.moveId }) } })
+      } else {
+        showOptionsUndoToast({ title: result.message })
+      }
     }
     return failure
-  }, [announceMove])
-  runRef.current = run
+  }, [])
+  const undoLastMove = () => run({ type: 'inbox:undo-last-move' })
 
   const pending = data?.pending ?? EMPTY_PENDING
   const indexedPending = useMemo(

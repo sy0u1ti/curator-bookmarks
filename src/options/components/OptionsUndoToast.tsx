@@ -20,7 +20,7 @@ export function OptionsUndoToast() {
         actions: (
           <div className="flex shrink-0 items-center gap-2">
             {view.undoable ? (
-              <Button size="sm" type="button" variant="secondary" disabled={view.busy} onClick={() => void dispatchOptionsUndo()}>
+              <Button size="sm" type="button" variant="secondary" disabled={view.busy} onClick={() => void dispatchOptionsUndo(view.id)}>
                 {view.busy ? '恢复中…' : '撤销'}
               </Button>
             ) : null}

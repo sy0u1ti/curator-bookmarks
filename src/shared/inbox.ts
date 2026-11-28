@@ -49,12 +49,15 @@ export interface InboxItem {
 }
 
 export interface InboxUndoMove {
+  moveId?: string
   bookmarkId: string
   fromFolderId: string
   toFolderId: string
   movedAt: number
   expiresAt: number
 }
+
+export class InboxUndoUnavailableError extends Error {}
 
 export interface InboxState {
   version: 1
@@ -248,12 +251,14 @@ export async function findInboxItemByBookmarkId(bookmarkId: string): Promise<Inb
   return state.items.find((item) => item.bookmarkId === bookmarkId) || null
 }
 
-export async function recordInboxUndoMove(move: Omit<InboxUndoMove, 'expiresAt'>): Promise<InboxState> {
+export async function recordInboxUndoMove(move: Omit<InboxUndoMove, 'expiresAt' | 'moveId'>): Promise<string> {
+  const moveId = crypto.randomUUID()
   const movedAt = Number(move.movedAt) || Date.now()
   const recordUndoMove = (state: InboxState) => {
     return {
       ...state,
       lastUndoMove: {
+        moveId,
         bookmarkId: String(move.bookmarkId || '').trim(),
         fromFolderId: String(move.fromFolderId || '').trim(),
         toFolderId: String(move.toFolderId || '').trim(),
@@ -262,21 +267,36 @@ export async function recordInboxUndoMove(move: Omit<InboxUndoMove, 'expiresAt'>
       }
     }
   }
-  return updateInboxState(recordUndoMove)
+  const saved = await updateInboxState(recordUndoMove)
+  if (saved.lastUndoMove?.moveId !== moveId) throw new Error('移动回执未保存。')
+  return moveId
 }
 
-export async function clearInboxUndoMove(bookmarkId?: string): Promise<void> {
+export async function clearInboxUndoMove(expected: InboxUndoMove): Promise<boolean> {
+  let consumed = false
   const clearUndoMove = (state: InboxState) => {
-    if (!state.lastUndoMove) {
-      return null
-    }
-    if (bookmarkId && state.lastUndoMove.bookmarkId !== bookmarkId) {
+    const current = state.lastUndoMove
+    if (!current || current.bookmarkId !== expected.bookmarkId || current.moveId !== expected.moveId ||
+        current.movedAt !== expected.movedAt || current.expiresAt !== expected.expiresAt ||
+        current.fromFolderId !== expected.fromFolderId || current.toFolderId !== expected.toFolderId) {
       return null
     }
     const { lastUndoMove: _lastUndoMove, ...nextState } = state
+    consumed = true
     return nextState
   }
   await updateInboxState(clearUndoMove)
+  return consumed
+}
+
+export async function restoreInboxUndoMove(move: InboxUndoMove): Promise<boolean> {
+  let restored = false
+  const saved = await updateInboxState(state => {
+    if (state.lastUndoMove || move.expiresAt <= Date.now()) return null
+    restored = true
+    return { ...state, lastUndoMove: move }
+  })
+  return restored && Boolean(saved.lastUndoMove)
 }
 
 function updateInboxState(
@@ -383,6 +403,7 @@ function normalizeInboxUndoMove(rawMove: unknown): InboxUndoMove | undefined {
   }
 
   return {
+    ...(typeof source.moveId === 'string' && source.moveId.trim() ? { moveId: source.moveId } : {}),
     bookmarkId,
     fromFolderId,
     toFolderId,

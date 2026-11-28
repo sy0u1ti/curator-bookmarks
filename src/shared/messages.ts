@@ -73,6 +73,16 @@ export interface InboxUndoLastMoveMessage {
   type: 'inbox:undo-last-move'
 }
 
+export interface InboxUndoMoveMessage {
+  type: 'inbox:undo-move'
+  moveId: string
+}
+
+export interface InboxReviewResult {
+  message: string
+  undo?: { moveId: string; toFolderId: string }
+}
+
 export interface InboxReviewMessage {
   type: 'inbox:review'
   bookmarkId: string

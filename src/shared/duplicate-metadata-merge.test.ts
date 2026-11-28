@@ -401,12 +401,14 @@ test('duplicate cleanup with keep-newest merges tags, clips, IDB snapshot and cu
   assert.equal(mergedTagIndex.records['old-1'], undefined)
   assert.equal(mergedSnapshots.records['old-1'], undefined)
 
-  const toastSlice = createUiViewStoreSlice('options', 'undo-toast', null) as { getState(): { detail: string; undoable: boolean } | null }
+  const toastSlice = createUiViewStoreSlice('options', 'undo-toast', null) as { getState(): { id: string; detail: string; undoable: boolean } | null }
   const toastView = toastSlice.getState()
   assert.ok(toastView?.undoable)
   assert.match(toastView!.detail, /标签、笔记\/摘录、本地快照、自定义图标/)
 
-  await dispatchOptionsUndo()
+  await dispatchOptionsUndo('different-toast')
+  assert.equal(toastSlice.getState()?.id, toastView.id)
+  await dispatchOptionsUndo(toastView.id)
   assert.equal(availabilityState.lastError, '')
 
   const barChildren = bookmarkRoot.children![0].children || []
@@ -473,7 +475,9 @@ test('preserves existing keep metadata on merge and rolls back only merged diff 
   assert.equal(mergedSnapshots.records['new-2'].snapshotId, keepSnapshot!.snapshotId)
   assert.equal((store[STORAGE_KEYS.newTabCustomIcons] as Record<string, string>)['new-2'], keepIcon)
 
-  await dispatchOptionsUndo()
+  const activeToast = createUiViewStoreSlice<{ id: string } | null>('options', 'undo-toast', null).getState()
+  assert.ok(activeToast)
+  await dispatchOptionsUndo(activeToast.id)
   const revertedTags = await loadBookmarkTagIndex()
   assert.deepEqual(revertedTags.records['new-2'].manualTags, ['新标'])
   assert.deepEqual(revertedTags.records['new-2'].tags, ['AI新'])

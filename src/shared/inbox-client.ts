@@ -1,18 +1,19 @@
 import { formatBookmarkPath } from './bookmark-path.js'
 import { extractBookmarkData } from './bookmark-tree.js'
 import { getBookmarkTree } from './bookmarks-api.js'
-import { isInboxItemPending, loadInboxState, type InboxItem, type InboxState } from './inbox.js'
-import type { InboxReviewMessage, InboxUndoLastMoveMessage, InboxUndoLastMoveResult } from './messages.js'
+import { InboxUndoUnavailableError, isInboxItemPending, type InboxItem } from './inbox.js'
+import type { InboxReviewMessage, InboxReviewResult, InboxUndoMoveMessage, InboxUndoLastMoveMessage, InboxUndoLastMoveResult } from './messages.js'
 
 export type InboxReviewActionPayload = Omit<InboxReviewMessage, 'type'>
 export type InboxRuntimeTransport = (
-  message: InboxReviewMessage | InboxUndoLastMoveMessage
+  message: InboxReviewMessage | InboxUndoLastMoveMessage | InboxUndoMoveMessage
 ) => Promise<unknown>
 
 interface RuntimeEnvelope<TResult = unknown> {
   ok?: boolean
   result?: TResult
   error?: string
+  undoUnavailable?: boolean
 }
 
 export interface InboxSelectableFolder {
@@ -50,27 +51,46 @@ function extractEnvelopeError(response: unknown, fallback: string): string {
 export async function sendInboxReview(
   action: InboxReviewActionPayload,
   transport: InboxRuntimeTransport = getDefaultTransport()
-): Promise<string> {
+): Promise<InboxReviewResult> {
   const response = await transport({
     type: 'inbox:review',
     ...action
-  }) as RuntimeEnvelope<string> | undefined
+  }) as RuntimeEnvelope<InboxReviewResult> | undefined
   if (!response || response.ok !== true) {
     throw new Error(extractEnvelopeError(response, '待整理操作失败，请重试。'))
   }
-  return String(response.result || '')
+  const result = response.result
+  if (!result || typeof result.message !== 'string' || !result.message.trim() ||
+      (result.undo !== undefined && (!result.undo || typeof result.undo.moveId !== 'string' || !result.undo.moveId.trim() ||
+        typeof result.undo.toFolderId !== 'string' || !result.undo.toFolderId.trim()))) {
+    throw new Error('待整理操作回执无效，请刷新列表核对。')
+  }
+  return result
 }
 
 export async function sendInboxUndoLastMove(
   transport: InboxRuntimeTransport = getDefaultTransport()
 ): Promise<InboxUndoLastMoveResult> {
-  const response = await transport({
-    type: 'inbox:undo-last-move'
-  }) as RuntimeEnvelope<InboxUndoLastMoveResult> | undefined
+  return sendUndo({ type: 'inbox:undo-last-move' }, transport)
+}
+
+export async function sendInboxUndoMove(moveId: string, transport: InboxRuntimeTransport = getDefaultTransport()): Promise<InboxUndoLastMoveResult> {
+  if (typeof moveId !== 'string' || !moveId.trim()) throw new InboxUndoUnavailableError('这次移动已失效，未更改书签。')
+  return sendUndo({ type: 'inbox:undo-move', moveId }, transport)
+}
+
+async function sendUndo(message: InboxUndoMoveMessage | InboxUndoLastMoveMessage, transport: InboxRuntimeTransport): Promise<InboxUndoLastMoveResult> {
+  const response = await transport(message) as RuntimeEnvelope<InboxUndoLastMoveResult> | undefined
   if (!response || response.ok !== true || !response.result) {
-    throw new Error(extractEnvelopeError(response, '撤销移动失败，请重试。'))
+    const detail = extractEnvelopeError(response, '撤销移动失败，请重试。')
+    if (response?.undoUnavailable === true) throw new InboxUndoUnavailableError(detail)
+    throw new Error(detail)
   }
-  return response.result
+  const { bookmarkId, parentId, title } = response.result
+  if (![bookmarkId, parentId].every(value => typeof value === 'string' && value.trim())) {
+    throw new Error('撤销回执无效，请刷新列表核对。')
+  }
+  return { bookmarkId, parentId, title: typeof title === 'string' && title.trim() ? title.trim() : '未命名网页' }
 }
 
 export function createInboxSerialRunner(): InboxSerialRunner {
@@ -171,20 +191,6 @@ export async function loadInboxSelectableFolders(
   const tree = await getBookmarkTree()
   const { folders } = extractBookmarkData(tree[0])
   return buildInboxSelectableFoldersFromList(folders, excludeFolderId)
-}
-
-export const INBOX_MOVE_UNDOABLE_MESSAGE = '已移动，可撤销最近一次移动。'
-
-export async function confirmInboxMoveUndoable(
-  bookmarkId: string,
-  resultMessage: string,
-  loadState: () => Promise<InboxState> = loadInboxState
-): Promise<boolean> {
-  if (resultMessage !== INBOX_MOVE_UNDOABLE_MESSAGE) {
-    return false
-  }
-  const latest = await loadState()
-  return Boolean(latest.lastUndoMove && latest.lastUndoMove.bookmarkId === bookmarkId)
 }
 
 export async function loadLiveBookmarkIdSet(): Promise<Set<string>> {

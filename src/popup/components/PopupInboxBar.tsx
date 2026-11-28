@@ -9,7 +9,6 @@ import {
 } from '../../shared/inbox'
 import {
   canAcceptInboxItem,
-  confirmInboxMoveUndoable,
   createInboxSerialRunner,
   filterLivePendingInboxItems,
   formatInboxMoveSuccessToast,
@@ -522,7 +521,7 @@ export function PopupInboxTriagePanel({
       setBusyKey(rowKey)
       setMovingKey(null)
       try {
-        const resultMessage = await sendInboxReview({
+        const { message: resultMessage, undo } = await sendInboxReview({
           bookmarkId: item.bookmarkId,
           captureId: item.captureId,
           action,
@@ -530,12 +529,11 @@ export function PopupInboxTriagePanel({
           folderPath: targetFolder?.path
         })
         if (action === 'accept' || action === 'move') {
-          const canUndo = await confirmInboxMoveUndoable(item.bookmarkId, resultMessage)
           refreshPopupBookmarks()
-          if (canUndo) {
+          if (undo) {
             const targetLabel = targetFolder?.title || getInboxRecommendedFolderLabel(item)
             popupActivities.publish({
-              id: `inbox-move:${item.bookmarkId}`,
+              id: undo.moveId,
               source: 'operation',
               type: 'success',
               message: formatInboxMoveSuccessToast(targetLabel),
