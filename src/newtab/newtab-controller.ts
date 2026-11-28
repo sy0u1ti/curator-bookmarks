@@ -231,10 +231,16 @@ import { buildSpeedDialItems } from './speed-dial.js'
 import type { NewtabInstantSearchItem, NewtabSearchBang } from './search-instant.js'
 import {
   CUSTOM_BANGS_STORAGE_KEY,
-  loadCustomSearchBangs,
-  normalizeCustomSearchBangRecords,
-  toNewtabSearchBangs
+  bumpCustomBangSessionEpoch,
+  loadCustomSearchBangsDetailed,
+  observeCustomBangsStorageChange,
+  parseBangQueryInput,
+  subscribeCustomSearchBangCommits
 } from './custom-bangs.js'
+import {
+  CustomBangRuntimeStore,
+  resolveManagedBangSubmission
+} from './custom-bangs-runtime.js'
 import { getNewtabZenMode, setNewtabZenMode, toggleNewtabZenMode } from './newtab-zen-store.js'
 import {
   isPrivacySensitiveNewTabModule,
@@ -1057,8 +1063,38 @@ function getActiveCustomSearchBangs(): NewtabSearchBang[] {
   return getNewtabPrivacyMode() ? [] : state.customSearchBangs
 }
 
+const customBangRuntime = new CustomBangRuntimeStore()
+let customBangCommitUnsubscribe: (() => void) | null = null
+
+function syncCustomSearchBangsFromRuntime(): void {
+  state.customSearchBangs = customBangRuntime.getSnapshot().bangs
+}
+
+function loadCustomSearchBangsIntoRuntime(): Promise<void> {
+  const token = customBangRuntime.beginLoad()
+  return loadCustomSearchBangsDetailed()
+    .then((result) => {
+      if (!newTabControllerStarted) return
+      if (customBangRuntime.commitLoad(token, result)) {
+        syncCustomSearchBangsFromRuntime()
+        refreshNewTabSearchSuggestionsAfterCustomBangsChange?.()
+      }
+    })
+    .catch(() => {
+      if (!newTabControllerStarted) return
+      if (customBangRuntime.commitLoad(token, { ok: false, records: [], error: '读取自定义快捷搜索失败，请重试。' })) {
+        syncCustomSearchBangsFromRuntime()
+        refreshNewTabSearchSuggestionsAfterCustomBangsChange?.()
+      }
+    })
+}
+
 function resolveLoadedInstantSearch(query: string): NewtabInstantSearchItem[] {
   if (!cachedSearchInstantModule) {
+    return []
+  }
+  const snap = customBangRuntime.getSnapshot()
+  if (!getNewtabPrivacyMode() && (!snap.trusted || snap.needsRevalidation || snap.corrupted) && query.trim().startsWith('!')) {
     return []
   }
   return cachedSearchInstantModule.resolveNewtabInstantSearch(query, getActiveCustomSearchBangs())
@@ -1141,6 +1177,20 @@ export function startNewTabController(): void {
   newTabControllerStarted = true
   settingsPersistence.resume()
   newTabControllerGeneration += 1
+  customBangRuntime.startSession(bumpCustomBangSessionEpoch())
+  syncCustomSearchBangsFromRuntime()
+  customBangCommitUnsubscribe?.()
+  customBangCommitUnsubscribe = subscribeCustomSearchBangCommits((notice) => {
+    if (!newTabControllerStarted) return
+    const outcome = customBangRuntime.acceptLocalCommit(notice)
+    syncCustomSearchBangsFromRuntime()
+    if (outcome.changed) {
+      refreshNewTabSearchSuggestionsAfterCustomBangsChange?.()
+    }
+    if (outcome.needsRevalidation) {
+      void loadCustomSearchBangsIntoRuntime()
+    }
+  })
 
   recordNewTabDomContentLoaded()
   bindEvents()
@@ -1244,11 +1294,17 @@ function handleNewTabStorageChanged(
     state.workspaceSettings = normalizeNewTabWorkspaceSettings(changes[STORAGE_KEYS.newTabWorkspaceSettings].newValue)
     syncRenderedWidgetsDockProps()
   }
-  if (areaName === 'local' && changes[CUSTOM_BANGS_STORAGE_KEY]) {
-    state.customSearchBangs = toNewtabSearchBangs(
-      normalizeCustomSearchBangRecords(changes[CUSTOM_BANGS_STORAGE_KEY].newValue)
-    )
-    refreshNewTabSearchSuggestionsAfterCustomBangsChange?.()
+  if (areaName === 'local' && Object.prototype.hasOwnProperty.call(changes, CUSTOM_BANGS_STORAGE_KEY)) {
+    const rawValue = changes[CUSTOM_BANGS_STORAGE_KEY].newValue
+    const observation = observeCustomBangsStorageChange(rawValue)
+    const outcome = customBangRuntime.acceptStorageChange(rawValue, observation)
+    syncCustomSearchBangsFromRuntime()
+    if (outcome.changed) {
+      refreshNewTabSearchSuggestionsAfterCustomBangsChange?.()
+    }
+    if (outcome.needsRevalidation) {
+      void loadCustomSearchBangsIntoRuntime()
+    }
   }
   if (areaName === 'local' && changes[BOOKMARK_ROUTING_RULES_STORAGE_KEY]) {
     newtabMoveRoutingRules = normalizeBookmarkRoutingRules(changes[BOOKMARK_ROUTING_RULES_STORAGE_KEY].newValue)
@@ -6735,12 +6791,8 @@ async function refreshNewTab({ showLoading = true }: RefreshNewTabOptions = {}):
         }))
         .catch(error => { console.warn('新标签页图标读取失败，保留已有图标。', error); return null }),
       loadActiveFaviconStore().catch(error => { console.warn('新标签页网站图标缓存读取失败。', error) }),
-      loadCustomSearchBangs()
-        .then((records) => {
-          state.customSearchBangs = toNewtabSearchBangs(records)
-        })
-        .catch(() => {})
     ])
+    void loadCustomSearchBangsIntoRuntime()
     if (refreshVersion !== newTabRefreshVersion || !newTabControllerStarted) return
     settingsRecoveryError = startup.settingsRecoveryError || ''
     const tree = startup.tree
@@ -8080,11 +8132,114 @@ function initializeSearchWidget(): boolean {
     if (getNewtabPrivacyMode() && query.trim().startsWith('!')) {
       return []
     }
+    const snap = customBangRuntime.getSnapshot()
+    if (!getNewtabPrivacyMode() && (!snap.trusted || snap.needsRevalidation || snap.corrupted) && query.trim().startsWith('!')) {
+      return []
+    }
     return searchSuggestions.flatMap((suggestion) =>
       isCommandSuggestion(suggestion) && suggestion.instantItem
         ? [suggestion.instantItem]
         : []
     )
+  }
+
+  const showManagedBangBlockedHint = (message: string, retryLoad = false) => {
+    const snap = customBangRuntime.getSnapshot()
+    if (retryLoad && !getNewtabPrivacyMode() && (!snap.trusted || snap.needsRevalidation || snap.corrupted || snap.status === 'error')) {
+      void loadCustomSearchBangsIntoRuntime()
+    }
+    patchNewtabSearchWidgetView({
+      hint: {
+        type: 'text',
+        text: message
+      },
+      sectionLabel: '快捷搜索'
+    })
+    showSearchPanel()
+    openSearchCombobox()
+  }
+
+  const trySubmitManagedBang = (
+    rawQuery: string,
+    options: { forceNewTab?: boolean; onUnmatched?: () => void } = {}
+  ): boolean => {
+    if (!parseBangQueryInput(rawQuery)) {
+      return false
+    }
+    const forceNewTab = options.forceNewTab === true
+    const controllerGenerationAtStart = newTabControllerGeneration
+    const privacyAtStart = getNewtabPrivacyMode()
+    const revisionAtStart = customBangRuntime.getSnapshot().revision
+    const settle = (
+      resolveInstant?: (query: string, bangs: readonly NewtabSearchBang[]) => NewtabInstantSearchItem[],
+      moduleLoadFailed = false
+    ) => {
+      const decision = resolveManagedBangSubmission({
+        rawQuery,
+        privacyMode: getNewtabPrivacyMode(),
+        snapshot: customBangRuntime.getSnapshot(),
+        resolveInstant,
+        moduleLoadFailed,
+        forceNewTab
+      })
+      if (decision.kind === 'navigate') {
+        hideSuggestions()
+        openSearchTarget(decision.url, forceNewTab)
+        return true
+      }
+      if (decision.kind === 'blocked') {
+        showManagedBangBlockedHint(decision.message, decision.reason === 'error')
+        return true
+      }
+      if (decision.kind === 'unmatched') {
+        options.onUnmatched?.()
+        return true
+      }
+      return false
+    }
+    const initialSnapshot = customBangRuntime.getSnapshot()
+    if (!privacyAtStart && (!initialSnapshot.trusted || initialSnapshot.needsRevalidation)) {
+      return settle(undefined, false)
+    }
+    const activeBangs = privacyAtStart ? [] : initialSnapshot.bangs
+    const parsed = parseBangQueryInput(rawQuery)!
+    if (activeBangs.some((bang) => bang.key.toLowerCase() === parsed.key)) {
+      return settle(cachedSearchInstantModule?.resolveNewtabInstantSearch, false)
+    }
+    if (!privacyAtStart && (initialSnapshot.corrupted || initialSnapshot.status === 'error')) {
+      return settle(undefined, false)
+    }
+    if (cachedSearchInstantModule) {
+      return settle(cachedSearchInstantModule.resolveNewtabInstantSearch, false)
+    }
+    void loadSearchInstantModule()
+      .then((instantModule) => {
+        if (
+          !ownsWidget() ||
+          !newTabControllerStarted ||
+          controllerGenerationAtStart !== newTabControllerGeneration ||
+          getNewtabPrivacyMode() !== privacyAtStart ||
+          customBangRuntime.getSnapshot().revision !== revisionAtStart ||
+          getSearchInput()?.value !== rawQuery
+        ) {
+          return
+        }
+        settle(instantModule.resolveNewtabInstantSearch, false)
+      })
+      .catch(() => {
+        if (
+          !ownsWidget() ||
+          !newTabControllerStarted ||
+          controllerGenerationAtStart !== newTabControllerGeneration ||
+          getNewtabPrivacyMode() !== privacyAtStart ||
+          customBangRuntime.getSnapshot().revision !== revisionAtStart ||
+          getSearchInput()?.value !== rawQuery
+        ) {
+          return
+        }
+        settle(undefined, true)
+      })
+    return true
   }
 
   const getSearchNodes = (): NewtabSearchWidgetNodes => getNewtabSearchWidgetNodes()
@@ -8199,6 +8354,17 @@ function initializeSearchWidget(): boolean {
 
           if (event.key === 'Enter' && activeSuggestionIndex >= 0 && !event.metaKey && !event.ctrlKey) {
             const suggestion = searchSuggestions[activeSuggestionIndex]
+            if (parseBangQueryInput(input.value) && (!suggestion || !isCommandSuggestion(suggestion) || suggestion.instantItem?.kind !== 'bang')) {
+              if (trySubmitManagedBang(input.value, {
+                forceNewTab: false,
+                onUnmatched: () => {
+                  if (suggestion) activateSearchSuggestion(suggestion)
+                }
+              })) {
+                event.preventDefault()
+                return
+              }
+            }
             if (suggestion && activateSearchSuggestion(suggestion)) {
               event.preventDefault()
               return
@@ -8207,22 +8373,28 @@ function initializeSearchWidget(): boolean {
 
           if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) {
             event.preventDefault()
-            const activeSuggestion = activeSuggestionIndex >= 0 ? searchSuggestions[activeSuggestionIndex] : null
-            if (activeSuggestion && !isCommandSuggestion(activeSuggestion) && !isSyntaxAutocompleteSuggestion(activeSuggestion) && activeSuggestion.expandedUrl) {
-              const bookmark = state.allBookmarkMap.get(String(activeSuggestion.id)) || getBookmarkById(activeSuggestion.id)
-              if (bookmark) void recordBookmarkOpen(bookmark)
+            const openNonBangModifierResult = () => {
+              const activeSuggestion = activeSuggestionIndex >= 0 ? searchSuggestions[activeSuggestionIndex] : null
+              if (activeSuggestion && !isCommandSuggestion(activeSuggestion) && !isSyntaxAutocompleteSuggestion(activeSuggestion) && activeSuggestion.expandedUrl) {
+                const bookmark = state.allBookmarkMap.get(String(activeSuggestion.id)) || getBookmarkById(activeSuggestion.id)
+                if (bookmark) void recordBookmarkOpen(bookmark)
+                hideSuggestions()
+                openSearchTarget(activeSuggestion.expandedUrl, true)
+                return
+              }
+              if (tryOpenFastPathQuicklinkFromSearch(input.value, true)) {
+                return
+              }
               hideSuggestions()
-              openSearchTarget(activeSuggestion.expandedUrl, true)
+              if (state.searchSettings.webSearchEnabled === false) {
+                return
+              }
+              executeWebSearch(input.value, true)
+            }
+            if (trySubmitManagedBang(input.value, { forceNewTab: true, onUnmatched: openNonBangModifierResult })) {
               return
             }
-            if (tryOpenFastPathQuicklinkFromSearch(input.value, true)) {
-              return
-            }
-            hideSuggestions()
-            if (state.searchSettings.webSearchEnabled === false) {
-              return
-            }
-            executeWebSearch(input.value, true)
+            openNonBangModifierResult()
             return
           }
 
@@ -8285,67 +8457,80 @@ function initializeSearchWidget(): boolean {
           if (openTabsLens.activateCurrent()) {
             return
           }
-          if (activeSuggestionIndex >= 0 && visibleSuggestionQuery === submittedQuery) {
-            const activeSuggestion = searchSuggestions[activeSuggestionIndex]
-            if (activeSuggestion && activateSearchSuggestion(activeSuggestion, { expectedQuery: submittedQuery })) {
+          const submitNonBangQuery = () => {
+            if (activeSuggestionIndex >= 0 && visibleSuggestionQuery === submittedQuery) {
+              const activeSuggestion = searchSuggestions[activeSuggestionIndex]
+              if (activeSuggestion && activateSearchSuggestion(activeSuggestion, { expectedQuery: submittedQuery })) {
+                return
+              }
+            }
+            if (tryOpenFastPathQuicklinkFromSearch(submittedQuery, false)) {
               return
             }
-          }
-          if (tryOpenFastPathQuicklinkFromSearch(submittedQuery, false)) {
-            return
-          }
-          const trimmedSubmittedQuery = submittedQuery.trim()
-          if (/^[:：/>》]/.test(trimmedSubmittedQuery)) {
-            const candidateSuggestions = visibleSuggestionQuery === submittedQuery
-              ? searchSuggestions
-              : getNewTabCommandSuggestions(submittedQuery)
-            const topCommand = candidateSuggestions.find(isCommandSuggestion)
-            if (topCommand) {
-              runCommandSuggestion(topCommand, input)
-              return
+            const trimmedSubmittedQuery = submittedQuery.trim()
+            if (/^[:：/>》]/.test(trimmedSubmittedQuery)) {
+              const candidateSuggestions = visibleSuggestionQuery === submittedQuery
+                ? searchSuggestions
+                : getNewTabCommandSuggestions(submittedQuery)
+              const topCommand = candidateSuggestions.find(isCommandSuggestion)
+              if (topCommand) {
+                runCommandSuggestion(topCommand, input)
+                return
+              }
             }
-          }
-          const submitWithInstantItems = (instantItems: NewtabInstantSearchItem[]) => {
-            const topInstantItem = instantItems[0]
-            if (topInstantItem?.kind === 'bang') {
+            const submitWithInstantItems = (instantItems: NewtabInstantSearchItem[]) => {
+              const topInstantItem = instantItems[0]
+              if (topInstantItem?.kind === 'bang') {
+                trySubmitManagedBang(submittedQuery, {
+                  forceNewTab: false,
+                  onUnmatched: () => {
+                    hideSuggestions()
+                    if (state.searchSettings.webSearchEnabled !== false) {
+                      executeWebSearch(submittedQuery)
+                    }
+                  }
+                })
+                return
+              }
+              if (topInstantItem?.kind === 'copy' && topInstantItem.submitOnEnter !== false) {
+                void copyInstantSearchResult(topInstantItem.copyValue)
+                return
+              }
               hideSuggestions()
-              openSearchTarget(topInstantItem.url)
-              return
-            }
-            if (topInstantItem?.kind === 'copy' && topInstantItem.submitOnEnter !== false) {
-              void copyInstantSearchResult(topInstantItem.copyValue)
-              return
-            }
-            hideSuggestions()
-            if (state.searchSettings.webSearchEnabled === false) {
-              return
-            }
-            executeWebSearch(submittedQuery)
-          }
-          const displayedInstantItems = getDisplayedInstantItems(submittedQuery)
-          if (displayedInstantItems.length > 0) {
-            submitWithInstantItems(displayedInstantItems)
-            return
-          }
-          if (cachedSearchInstantModule || !submittedQuery.trim()) {
-            submitWithInstantItems(resolveLoadedInstantSearch(submittedQuery))
-            return
-          }
-          void loadSearchInstantModule()
-            .then((instantModule) => {
-              if (!ownsWidget() || getSearchInput()?.value !== submittedQuery) {
+              if (state.searchSettings.webSearchEnabled === false) {
                 return
               }
-              submitWithInstantItems(
-                instantModule.resolveNewtabInstantSearch(submittedQuery, getActiveCustomSearchBangs())
-              )
-            })
-            .catch(() => {
-              if (!ownsWidget() || getSearchInput()?.value !== submittedQuery) {
-                return
-              }
-              submitWithInstantItems([])
-            })
+              executeWebSearch(submittedQuery)
+            }
+            const displayedInstantItems = getDisplayedInstantItems(submittedQuery)
+            if (displayedInstantItems.length > 0) {
+              submitWithInstantItems(displayedInstantItems)
+              return
+            }
+            if (cachedSearchInstantModule || !submittedQuery.trim()) {
+              submitWithInstantItems(resolveLoadedInstantSearch(submittedQuery))
+              return
+            }
+            void loadSearchInstantModule()
+              .then((instantModule) => {
+                if (!ownsWidget() || getSearchInput()?.value !== submittedQuery) {
+                  return
+                }
+                submitWithInstantItems(
+                  instantModule.resolveNewtabInstantSearch(submittedQuery, getActiveCustomSearchBangs())
+                )
+              })
+              .catch(() => {
+                if (!ownsWidget() || getSearchInput()?.value !== submittedQuery) {
+                  return
+                }
+                submitWithInstantItems([])
+              })
+          }
+          if (trySubmitManagedBang(submittedQuery, { forceNewTab: false, onUnmatched: submitNonBangQuery })) {
+            return
+          }
+          submitNonBangQuery()
         },
         onToggleNatural: () => {
           const input = getSearchInput()
@@ -8502,6 +8687,18 @@ function initializeSearchWidget(): boolean {
       return true
     }
     if (commandSuggestion) {
+      if (commandSuggestion.instantItem?.kind === 'bang') {
+        trySubmitManagedBang(currentInput.value, {
+          forceNewTab: false,
+          onUnmatched: () => {
+            hideSuggestions()
+            if (state.searchSettings.webSearchEnabled !== false) {
+              executeWebSearch(currentInput.value)
+            }
+          }
+        })
+        return true
+      }
       runCommandSuggestion(commandSuggestion, currentInput)
       return true
     }
@@ -8549,6 +8746,25 @@ function initializeSearchWidget(): boolean {
       if (!trimmedQuery) {
         hideSuggestions()
         return
+      }
+
+      const pendingBang = parseBangQueryInput(query)
+      if (pendingBang) {
+        const bangDecision = resolveManagedBangSubmission({
+          rawQuery: query,
+          privacyMode: getNewtabPrivacyMode(),
+          snapshot: customBangRuntime.getSnapshot(),
+          resolveInstant: cachedSearchInstantModule?.resolveNewtabInstantSearch
+        })
+        if (bangDecision.kind === 'blocked') {
+          patchNewtabSearchWidgetView({
+            hint: { type: 'text', text: bangDecision.message },
+            sectionLabel: '快捷搜索'
+          })
+          showSearchPanel()
+          openSearchCombobox()
+          return
+        }
       }
 
       if (state.searchSettings.webSearchEnabled === false) {
@@ -8999,11 +9215,26 @@ function initializeSearchWidget(): boolean {
       label,
       title: `搜索「${query}」`,
       onSelect: () => {
+        const currentInput = getSearchInput()
+        if (!ownsWidget() || !currentInput || currentInput.value.trim() !== query) {
+          return
+        }
+        if (trySubmitManagedBang(currentInput.value, {
+          forceNewTab: false,
+          onUnmatched: () => {
+            hideSuggestions()
+            if (state.searchSettings.webSearchEnabled !== false) {
+              executeWebSearch(currentInput.value)
+            }
+          }
+        })) {
+          return
+        }
         hideSuggestions()
         if (state.searchSettings.webSearchEnabled === false) {
           return
         }
-        executeWebSearch(query)
+        executeWebSearch(currentInput.value)
       }
     }
   }
@@ -9429,6 +9660,7 @@ function createInstantSearchCommandSuggestion(
         subtitle: item.meta,
         keywords: [item.bangKey],
         mark: item.mark,
+        keepInputOpen: !item.url,
         run: () => openSearchTarget(item.url)
       }
     }
@@ -11109,6 +11341,11 @@ function cleanupNewTabController(): void {
   customIconLoadVersion += 1
   newTabNaturalSearchSettingsGeneration += 1
   newTabNaturalSearchToggleVersion += 1
+  bumpCustomBangSessionEpoch()
+  customBangRuntime.stopSession()
+  syncCustomSearchBangsFromRuntime()
+  customBangCommitUnsubscribe?.()
+  customBangCommitUnsubscribe = null
   newTabRefreshStorageChanges = null
   clearTimeout(newTabMetadataRefreshTimer)
   newTabMetadataRefreshTimer = undefined

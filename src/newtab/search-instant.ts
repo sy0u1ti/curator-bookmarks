@@ -1084,7 +1084,7 @@ export function convertColorLiteral(
   }
 }
 
-const BANG_QUERY_PATTERN = /^!([a-z0-9]+)\s+(.+)$/i
+const BANG_QUERY_PATTERN = /^!([a-z0-9]+)\s+([\s\S]+)$/i
 const BANG_PREFIX_PATTERN = /^!([a-z0-9]*)$/i
 const TIMESTAMP_NOW_PATTERN = /^(?:ts|now|时间戳)$/i
 const TIMESTAMP_PREFIX_EPOCH_PATTERN = /^ts\s+(\d{1,13})$/i
@@ -1786,14 +1786,15 @@ export function resolveNewtabInstantSearch(
           return []
         }
 
+        const url = bang.buildUrl(query)
         return [
           {
             kind: 'bang',
             id: `bang:${bang.key}:${query}`,
             mark: bang.key.toUpperCase().slice(0, 3),
-            title: `在 ${bang.label} 搜索 “${query}”`,
-            meta: `!${bang.key} · ${bang.domain}`,
-            url: bang.buildUrl(query),
+            title: url ? `在 ${bang.label} 搜索 “${query}”` : `请在设置中更新 !${bang.key} 的搜索模板`,
+            meta: url ? `!${bang.key} · ${bang.domain}` : '用 {q} 指定关键词位置。',
+            url,
             bangKey: bang.key,
             query
           }

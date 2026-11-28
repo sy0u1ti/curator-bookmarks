@@ -3,6 +3,7 @@ import {
   useCallback,
   useEffect,
   useMemo,
+  useRef,
   useState,
   type FormEvent
 } from 'react'
@@ -16,19 +17,28 @@ import { Icon } from '../../ui/icons/Icon'
 import {
   CUSTOM_BANGS_STORAGE_KEY,
   MAX_CUSTOM_BANGS,
+  areCustomSearchBangRecordsEqual,
+  commitCustomSearchBangDelete,
+  commitCustomSearchBangUpsert,
+  getCustomBangSessionEpoch,
+  isPossibleActiveCustomBangWriteEcho,
   loadCustomSearchBangsDetailed,
   normalizeCustomBangKey,
-  normalizeCustomSearchBangRecords,
-  removeCustomSearchBangRecord,
-  saveCustomSearchBangs,
+  parseStoredCustomSearchBangs,
+  subscribeCustomSearchBangCommits,
   upsertCustomSearchBangRecord,
   type CustomSearchBangRecord
 } from '../custom-bangs'
+import {
+  evaluateCustomBangIntentOutcome,
+  type PendingCustomBangIntent
+} from '../custom-bangs-runtime'
 import { NEWTAB_SEARCH_BANGS } from '../search-instant'
 
 interface CustomBangStatusState {
   tone: 'neutral' | 'error' | 'success'
   text: string
+  invalidUrl?: boolean
 }
 
 const BUILTIN_KEY_SET = new Set<string>(
@@ -70,47 +80,118 @@ export const CustomBangsSection = memo(function CustomBangsSection() {
   const [nameInput, setNameInput] = useState('')
   const [urlTemplateInput, setUrlTemplateInput] = useState('')
   const [status, setStatus] = useState<CustomBangStatusState>({ tone: 'neutral', text: '' })
+  const loadRequestIdRef = useRef(0)
+  const storageChangeRevisionRef = useRef(0)
+  const mountedRef = useRef(true)
+  const mountTokenRef = useRef(0)
+  const actionTokenRef = useRef(0)
+  const draftRevisionRef = useRef(0)
+  const recordsRef = useRef<CustomSearchBangRecord[]>([])
+  const loadedRef = useRef(false)
+  const loadErrorRef = useRef('')
+  const revalidatingRef = useRef(false)
+  const unverifiedRef = useRef(false)
+  const pendingIntentRef = useRef<PendingCustomBangIntent | null>(null)
+  const trustedVersionRef = useRef(0)
+  const [revalidating, setRevalidating] = useState(false)
 
-  const reloadCustomBangs = useCallback(async () => {
+  const settlePendingIntent = useCallback((options: {
+    intent?: PendingCustomBangIntent | null
+    intentSuperseded?: boolean
+    verificationError?: string
+    ignoreVerificationError?: boolean
+  } = {}) => {
+    const intent = options.intent !== undefined ? options.intent : pendingIntentRef.current
+    if (!intent) {
+      return
+    }
+    const validOwnership =
+      mountedRef.current &&
+      mountTokenRef.current === intent.mountToken &&
+      actionTokenRef.current === intent.actionToken &&
+      getCustomBangSessionEpoch() === intent.sessionEpoch &&
+      draftRevisionRef.current === intent.draftRevision
+    if (!validOwnership) {
+      if (pendingIntentRef.current === intent) {
+        pendingIntentRef.current = null
+      }
+      return
+    }
+    const outcome = evaluateCustomBangIntentOutcome({
+      intent,
+      records: recordsRef.current,
+      loaded: loadedRef.current,
+      revalidating: revalidatingRef.current,
+      loadError: loadErrorRef.current,
+      unverified: unverifiedRef.current,
+      intentSuperseded: options.intentSuperseded,
+      verificationError: options.ignoreVerificationError ? undefined : options.verificationError
+    })
+    if (outcome.terminal) {
+      if (pendingIntentRef.current === intent) {
+        pendingIntentRef.current = null
+      }
+      if (outcome.clearDraft && draftRevisionRef.current === intent.draftRevision) {
+        setTriggerInput('')
+        setNameInput('')
+        setUrlTemplateInput('')
+      }
+      setStatus({ tone: outcome.tone, text: outcome.text })
+      return
+    }
+    pendingIntentRef.current = intent
+    setStatus({ tone: outcome.tone, text: outcome.text })
+  }, [])
+
+  const loadCustomBangs = useCallback(async () => {
+    const requestId = ++loadRequestIdRef.current
+    const revisionAtStart = storageChangeRevisionRef.current
+    revalidatingRef.current = true
+    setRevalidating(true)
     setLoadError('')
+    loadErrorRef.current = ''
+    settlePendingIntent()
     const result = await loadCustomSearchBangsDetailed()
+    if (
+      !mountedRef.current ||
+      requestId !== loadRequestIdRef.current ||
+      revisionAtStart !== storageChangeRevisionRef.current
+    ) {
+      return
+    }
     if (result.ok) {
+      recordsRef.current = result.records
+      loadedRef.current = true
+      loadErrorRef.current = ''
+      revalidatingRef.current = false
+      unverifiedRef.current = false
+      trustedVersionRef.current += 1
       setRecords(result.records)
       setLoaded(true)
       setLoadError('')
+      setRevalidating(false)
+      settlePendingIntent({ ignoreVerificationError: true })
       return
     }
     console.warn('[Curator] 读取自定义快捷搜索失败', result.error)
-    setLoaded(false)
-    setLoadError(result.error || '读取自定义快捷搜索失败，请重试。')
-  }, [])
+    const nextError = result.error || '读取自定义快捷搜索失败，请重试。'
+    loadErrorRef.current = nextError
+    revalidatingRef.current = false
+    setLoadError(nextError)
+    setRevalidating(false)
+    settlePendingIntent()
+  }, [settlePendingIntent])
+
+  const reloadCustomBangs = useCallback(async () => {
+    await loadCustomBangs()
+  }, [loadCustomBangs])
 
   useEffect(() => {
+    mountedRef.current = true
+    const mountToken = ++mountTokenRef.current
     let cancelled = false
 
-    void loadCustomSearchBangsDetailed()
-      .then((result) => {
-        if (cancelled) {
-          return
-        }
-        if (result.ok) {
-          setRecords(result.records)
-          setLoaded(true)
-          setLoadError('')
-        } else {
-          console.warn('[Curator] 读取自定义快捷搜索失败', result.error)
-          setLoaded(false)
-          setLoadError(result.error || '读取自定义快捷搜索失败，请重试。')
-        }
-      })
-
     const storageOnChanged = typeof chrome !== 'undefined' ? chrome.storage?.onChanged : undefined
-    if (!storageOnChanged) {
-      return () => {
-        cancelled = true
-      }
-    }
-
     const handleStorageChanged = (
       changes: Record<string, chrome.storage.StorageChange>,
       areaName: string
@@ -118,19 +199,90 @@ export const CustomBangsSection = memo(function CustomBangsSection() {
       if (areaName !== 'local' || !(CUSTOM_BANGS_STORAGE_KEY in changes) || cancelled) {
         return
       }
-      setRecords(
-        normalizeCustomSearchBangRecords(changes[CUSTOM_BANGS_STORAGE_KEY]?.newValue)
-      )
-      setLoaded(true)
-      setLoadError('')
+      const rawValue = changes[CUSTOM_BANGS_STORAGE_KEY]?.newValue
+      if (isPossibleActiveCustomBangWriteEcho(rawValue)) {
+        return
+      }
+      storageChangeRevisionRef.current += 1
+      loadRequestIdRef.current += 1
+      const parsed = parseStoredCustomSearchBangs(rawValue)
+      if (!parsed.ok) {
+        const nextError = parsed.error || '自定义快捷搜索数据格式异常，请重试或检查备份。'
+        revalidatingRef.current = false
+        unverifiedRef.current = true
+        loadErrorRef.current = nextError
+        setRevalidating(false)
+        setLoadError(nextError)
+        settlePendingIntent()
+        return
+      }
+      if (
+        loadedRef.current &&
+        !revalidatingRef.current &&
+        !loadErrorRef.current &&
+        !unverifiedRef.current &&
+        areCustomSearchBangRecordsEqual(parsed.records, recordsRef.current)
+      ) {
+        return
+      }
+      revalidatingRef.current = true
+      unverifiedRef.current = true
+      setRevalidating(true)
+      settlePendingIntent()
+      void loadCustomBangs()
     }
 
-    storageOnChanged.addListener(handleStorageChanged)
+    const unsubscribeCommits = subscribeCustomSearchBangCommits((notice) => {
+      if (cancelled || !mountedRef.current) {
+        return
+      }
+      storageChangeRevisionRef.current += 1
+      loadRequestIdRef.current += 1
+      if (notice.kind === 'needs-revalidation' || (notice.originEpoch !== getCustomBangSessionEpoch())) {
+        revalidatingRef.current = true
+        unverifiedRef.current = true
+        setRevalidating(true)
+        settlePendingIntent()
+        void loadCustomBangs()
+        return
+      }
+      if (notice.kind === 'post-write-unverified') {
+        revalidatingRef.current = false
+        unverifiedRef.current = true
+        loadErrorRef.current = notice.error
+        setRevalidating(false)
+        setLoadError(notice.error)
+        settlePendingIntent()
+        return
+      }
+      recordsRef.current = notice.records
+      loadedRef.current = true
+      loadErrorRef.current = ''
+      revalidatingRef.current = false
+      unverifiedRef.current = false
+      trustedVersionRef.current += 1
+      setRecords(notice.records)
+      setLoaded(true)
+      setLoadError('')
+      setRevalidating(false)
+      settlePendingIntent({ ignoreVerificationError: true })
+    })
+
+    storageOnChanged?.addListener(handleStorageChanged)
+    void loadCustomBangs()
     return () => {
       cancelled = true
-      storageOnChanged.removeListener(handleStorageChanged)
+      mountedRef.current = false
+      if (mountTokenRef.current === mountToken) {
+        mountTokenRef.current += 1
+      }
+      actionTokenRef.current += 1
+      pendingIntentRef.current = null
+      loadRequestIdRef.current += 1
+      unsubscribeCommits()
+      storageOnChanged?.removeListener(handleStorageChanged)
     }
-  }, [])
+  }, [loadCustomBangs, settlePendingIntent])
 
   const normalizedTrigger = useMemo(() => normalizeCustomBangKey(triggerInput), [triggerInput])
   const existingRecord = useMemo(
@@ -163,7 +315,7 @@ export const CustomBangsSection = memo(function CustomBangsSection() {
   const handleSubmit = useCallback(
     async (event: FormEvent<HTMLFormElement>) => {
       event.preventDefault()
-      if (!loaded || Boolean(loadError) || saving) {
+      if (!loaded || Boolean(loadError) || revalidating || saving) {
         return
       }
 
@@ -174,61 +326,142 @@ export const CustomBangsSection = memo(function CustomBangsSection() {
       })
 
       if ('error' in result) {
-        setStatus({ tone: 'error', text: result.error })
+        setStatus({ tone: 'error', text: result.error, invalidUrl: result.field === 'url' })
         return
       }
 
       setSaving(true)
+      const mountTokenAtStart = mountTokenRef.current
+      const actionToken = ++actionTokenRef.current
+      pendingIntentRef.current = null
+      const draftRevisionAtStart = draftRevisionRef.current
+      const sessionEpochAtStart = getCustomBangSessionEpoch()
+      const trustedVersionAtStart = trustedVersionRef.current
+      const isCurrentAction = () =>
+        mountedRef.current &&
+        mountTokenRef.current === mountTokenAtStart &&
+        actionTokenRef.current === actionToken &&
+        getCustomBangSessionEpoch() === sessionEpochAtStart
       try {
-        const saved = await saveCustomSearchBangs(result.records)
-        setRecords(saved)
-        setTriggerInput('')
-        setNameInput('')
-        setUrlTemplateInput('')
-        setStatus({
-          tone: 'success',
-          text: result.overwritten
-            ? `已更新 !${result.record.key}（${result.record.label}）。`
-            : `已添加 !${result.record.key}（${result.record.label}）。`
+        const committed = await commitCustomSearchBangUpsert({
+          key: triggerInput,
+          label: nameInput,
+          urlTemplate: urlTemplateInput
+        })
+        if (!isCurrentAction()) {
+          return
+        }
+        if ('error' in committed) {
+          setStatus({ tone: 'error', text: committed.error, invalidUrl: committed.field === 'url' })
+          return
+        }
+        if (draftRevisionRef.current !== draftRevisionAtStart) {
+          return
+        }
+        const intent: PendingCustomBangIntent = {
+          kind: 'upsert',
+          key: committed.record.key,
+          label: committed.record.label,
+          urlTemplate: committed.record.urlTemplate,
+          overwritten: committed.overwritten,
+          mountToken: mountTokenAtStart,
+          actionToken,
+          sessionEpoch: sessionEpochAtStart,
+          draftRevision: draftRevisionAtStart
+        }
+        const fresherTrustedArrived =
+          trustedVersionRef.current > trustedVersionAtStart &&
+          !revalidatingRef.current &&
+          !loadErrorRef.current &&
+          !unverifiedRef.current
+        settlePendingIntent({
+          intent,
+          intentSuperseded: committed.intentSuperseded,
+          verificationError: committed.verificationError,
+          ignoreVerificationError: fresherTrustedArrived
         })
       } catch (error) {
         console.warn('[Curator] 保存自定义快捷搜索失败', error)
+        if (!isCurrentAction()) {
+          return
+        }
         setStatus({
           tone: 'error',
           text: formatActionError('保存自定义快捷搜索失败', error, '保存自定义快捷搜索失败，请重试。')
         })
       } finally {
-        setSaving(false)
+        if (mountedRef.current && mountTokenRef.current === mountTokenAtStart && actionTokenRef.current === actionToken) {
+          setSaving(false)
+        }
       }
     },
-    [loadError, loaded, nameInput, records, saving, triggerInput, urlTemplateInput]
+    [loadError, loaded, nameInput, records, revalidating, saving, settlePendingIntent, triggerInput, urlTemplateInput]
   )
 
   const handleDelete = useCallback(
     async (targetKey: string) => {
-      if (!loaded || Boolean(loadError) || saving) {
+      if (!loaded || Boolean(loadError) || revalidating || saving) {
         return
       }
-      const nextRecords = removeCustomSearchBangRecord(records, targetKey)
+      const normalizedTargetKey = normalizeCustomBangKey(targetKey)
+      const mountTokenAtStart = mountTokenRef.current
+      const actionToken = ++actionTokenRef.current
+      pendingIntentRef.current = null
+      const draftRevisionAtStart = draftRevisionRef.current
+      const sessionEpochAtStart = getCustomBangSessionEpoch()
+      const trustedVersionAtStart = trustedVersionRef.current
+      const isCurrentAction = () =>
+        mountedRef.current &&
+        mountTokenRef.current === mountTokenAtStart &&
+        actionTokenRef.current === actionToken &&
+        getCustomBangSessionEpoch() === sessionEpochAtStart
       setSaving(true)
       try {
-        const saved = await saveCustomSearchBangs(nextRecords)
-        setRecords(saved)
-        setStatus({ tone: 'success', text: `已删除 !${targetKey}。` })
+        const saved = await commitCustomSearchBangDelete(targetKey)
+        if (!isCurrentAction()) {
+          return
+        }
+        if (draftRevisionRef.current !== draftRevisionAtStart) {
+          return
+        }
+        const intent: PendingCustomBangIntent = {
+          kind: 'delete',
+          key: normalizedTargetKey || targetKey,
+          mountToken: mountTokenAtStart,
+          actionToken,
+          sessionEpoch: sessionEpochAtStart,
+          draftRevision: draftRevisionAtStart
+        }
+        const fresherTrustedArrived =
+          trustedVersionRef.current > trustedVersionAtStart &&
+          !revalidatingRef.current &&
+          !loadErrorRef.current &&
+          !unverifiedRef.current
+        settlePendingIntent({
+          intent,
+          intentSuperseded: saved.intentSuperseded,
+          verificationError: saved.verificationError,
+          ignoreVerificationError: fresherTrustedArrived
+        })
       } catch (error) {
         console.warn('[Curator] 删除自定义快捷搜索失败', error)
+        if (!isCurrentAction()) {
+          return
+        }
         setStatus({
           tone: 'error',
           text: formatActionError('删除自定义快捷搜索失败', error, '删除自定义快捷搜索失败，请重试。')
         })
       } finally {
-        setSaving(false)
+        if (mountedRef.current && mountTokenRef.current === mountTokenAtStart && actionTokenRef.current === actionToken) {
+          setSaving(false)
+        }
       }
     },
-    [loadError, loaded, records, saving]
+    [loadError, loaded, revalidating, saving, settlePendingIntent]
   )
 
-  const controlsDisabled = !loaded || Boolean(loadError) || saving
+  const controlsDisabled = !loaded || Boolean(loadError) || revalidating || saving
 
   return (
     <section className={SECTION_CLASS} aria-labelledby="settings-custom-bangs-title">
@@ -264,6 +497,8 @@ export const CustomBangsSection = memo(function CustomBangsSection() {
               value={triggerInput}
               disabled={controlsDisabled}
               onChange={(event) => {
+                draftRevisionRef.current += 1
+                pendingIntentRef.current = null
                 setTriggerInput(event.currentTarget.value.replace(/^!+/, ''))
                 if (status.text) {
                   setStatus({ tone: 'neutral', text: '' })
@@ -281,6 +516,8 @@ export const CustomBangsSection = memo(function CustomBangsSection() {
               value={nameInput}
               disabled={controlsDisabled}
               onChange={(event) => {
+                draftRevisionRef.current += 1
+                pendingIntentRef.current = null
                 setNameInput(event.currentTarget.value)
                 if (status.text) {
                   setStatus({ tone: 'neutral', text: '' })
@@ -296,10 +533,14 @@ export const CustomBangsSection = memo(function CustomBangsSection() {
               className={INPUT_CLASS}
               type="url"
               aria-label="搜索网址模板"
+              aria-invalid={status.invalidUrl || undefined}
+              aria-describedby={status.invalidUrl ? 'newtab-custom-bang-status' : undefined}
               placeholder="https://wiki.example.com/search?q={q}"
               value={urlTemplateInput}
               disabled={controlsDisabled}
               onChange={(event) => {
+                draftRevisionRef.current += 1
+                pendingIntentRef.current = null
                 setUrlTemplateInput(event.currentTarget.value)
                 if (status.text) {
                   setStatus({ tone: 'neutral', text: '' })
@@ -344,12 +585,18 @@ export const CustomBangsSection = memo(function CustomBangsSection() {
               重试
             </Button>
           </div>
-        ) : !loaded ? (
-          <p className="m-0 py-1.5 text-xs text-ds-text-secondary">正在读取自定义快捷搜索…</p>
+        ) : null}
+
+        {!loaded ? (
+          loadError ? null : (
+            <p className="m-0 py-1.5 text-xs text-ds-text-secondary">正在读取自定义快捷搜索…</p>
+          )
         ) : records.length === 0 ? (
-          <p className="m-0 py-1.5 text-xs text-ds-text-secondary">
-            暂无自定义规则。添加后可在搜索栏输入 !触发词 关键词 直达搜索。
-          </p>
+          loadError ? null : (
+            <p className="m-0 py-1.5 text-xs text-ds-text-secondary">
+              暂无自定义规则。添加后可在搜索栏输入 !触发词 关键词 直达搜索。
+            </p>
+          )
         ) : (
           <ul className={LIST_CLASS} aria-label="已保存的自定义快捷搜索">
             {records.map((item) => (

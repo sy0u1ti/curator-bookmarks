@@ -1,4 +1,5 @@
 import { STORAGE_KEYS } from './constants.js'
+import { parseCustomBangTemplate } from './custom-bang-template.js'
 import {
   BOOKMARK_REMINDERS_STORAGE_KEY,
   normalizeBookmarkRemindersState
@@ -794,24 +795,14 @@ function normalizeCustomBangUrlTemplate(rawTemplate: unknown): string {
     return ''
   }
   const trimmed = rawTemplate.trim()
-  if (!trimmed || trimmed.length > MAX_URL_LENGTH || !/^https?:\/\//i.test(trimmed)) {
+  if (!trimmed || trimmed.length > MAX_URL_LENGTH) {
     return ''
   }
   if (UNSAFE_URL_CONTROL_OR_SPACE_PATTERN.test(trimmed.replaceAll('{q}', 'test'))) {
     return ''
   }
-  try {
-    const parsed = new URL(trimmed.replaceAll('{q}', 'test'))
-    if ((parsed.protocol !== 'http:' && parsed.protocol !== 'https:') || !parsed.hostname) {
-      return ''
-    }
-    const withQuery = trimmed.includes('{q}')
-      ? trimmed
-      : `${trimmed}${trimmed.includes('?') ? '&' : '?'}q={q}`
-    return withQuery.length <= MAX_URL_LENGTH ? withQuery : ''
-  } catch {
-    return ''
-  }
+  const template = parseCustomBangTemplate(trimmed)?.template ?? ''
+  return template.length <= MAX_URL_LENGTH ? template : ''
 }
 
 function normalizeCustomBangsField(value: unknown): Array<Record<string, unknown>> | null {
