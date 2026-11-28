@@ -26,6 +26,7 @@ export const STORAGE_KEYS = {
   redirectCache: 'curatorBookmarkRedirectCache',
   availabilitySettings: 'curatorBookmarkAvailabilitySettings',
   recycleBin: 'curatorBookmarkRecycleBin',
+  dormantRecycleJournal: 'curatorDormantRecycleJournal',
   aiProviderSettings: 'curatorBookmarkAiNamingSettings',
   modelsDevCatalog: 'curatorModelsDevCatalog',
   modelsDevSync: 'curatorModelsDevSync',

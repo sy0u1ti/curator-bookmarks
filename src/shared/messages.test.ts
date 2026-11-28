@@ -167,11 +167,15 @@ assert.equal(
     type: 'backup:restore',
     operationId: 'restore-20260723-abc123',
     mode: 'safeFull',
+    expectedRecycleIds: [],
     backup: {}
   }).ok,
   true
 )
 for (const invalidRestoreMessage of [
+  ...[undefined, null, 'B', [''], [' B'], ['B', 'A'], ['B', 'B']].map(expectedRecycleIds => ({
+    type: 'backup:restore', operationId: 'restore-scope', mode: 'safeFull', backup: {}, expectedRecycleIds
+  })),
   {
     type: 'backup:restore',
     operationId: '../restore',

@@ -12,7 +12,7 @@ await mkdir(output, { recursive: true })
 await cp(path.resolve('dist'), extension, { recursive: true })
 await writeFile(path.join(extension, 'fixture.html'), '<!doctype html><title>Recovery fixture</title>')
 await build({
-  stdin: { contents: `export { createCuratorBackupFile, restoreCuratorBackup } from './src/shared/backup.ts';
+  stdin: { contents: `export { createCuratorBackupFile, describeBackupRestoreMode, restoreCuratorBackup } from './src/shared/backup.ts';
     export { saveManualBookmarkTags, loadBookmarkTagIndex } from './src/shared/bookmark-tags.ts';
     export { deleteBookmarkToRecycle, restoreBookmarkFromRecycleEntry } from './src/shared/recycle-bin.ts';
     export { loadCustomIcons, setBookmarkCustomIcon } from './src/shared/repositories/custom-icon-repository.ts';
@@ -177,7 +177,8 @@ try {
   session = await launch('destination')
   results.backup = await session.page.evaluate(async ({ backup, seed }) => {
     for (let i = 0; i < 10; i++) await chrome.bookmarks.create({ parentId: '1', title: `Unrelated ${i}`, url: `https://unrelated.example/${i}` })
-    await api.restoreCuratorBackup(backup, 'safeFull')
+    const { expectedRecycleIds } = await api.describeBackupRestoreMode(backup, 'safeFull')
+    await api.restoreCuratorBackup(backup, 'safeFull', expectedRecycleIds)
     const restored = (await chrome.bookmarks.search({ url: seed.bookmark.url }))[0]
     const stored = await chrome.storage.local.get(['curatorBookmarkNewTabFolderSettings', 'curatorBookmarkNewTabWorkspaceSettings', 'curatorBookmarkNewTabModuleSettings'])
     return { restoredId: restored.id, folderId: restored.parentId, selected: stored.curatorBookmarkNewTabFolderSettings.selectedFolderIds,

@@ -4,16 +4,19 @@ import { IDBFactory } from 'fake-indexeddb'
 import {
   BACKUP_RESTORE_ROLLED_BACK_CODE,
   buildBackupRestorePreview,
+  createAutoBackupBeforeDangerousOperation,
   createCuratorBackupFile,
-  executeJournaledCuratorBackupRestore,
+  describeBackupRestoreMode,
+  executeJournaledCuratorBackupRestore as runJournaledRestore,
   listAutoBackupPoints,
   parseCuratorBackupFile,
   readAutoBackupPoint,
   recoverInterruptedCuratorBackupRestore,
-  restoreCuratorBackup,
+  restoreCuratorBackup as runDirectRestore,
   stageAutoBackupBeforeDangerousOperation,
   type BackupRestoreMutationLock,
   type BackupRestoreMode,
+  type JournaledBackupRestoreOptions,
   type CuratorBackupFileV1
 } from './backup.js'
 import { NEWTAB_BACKUP_FIELDS, normalizeNewTabBackup } from './backup-newtab.js'
@@ -52,6 +55,8 @@ import {
   type BookmarkTagRecord
 } from './bookmark-tags.js'
 import { STORAGE_KEYS } from './constants.js'
+import { finishDormantRecycle, RECYCLE_RESTORE_SCOPE_CHANGED, recycleReplacementIds, stageDormantRecycle, syncDormantRecycle } from './dormant-recycle-journal.js'
+import { setLocalStorage, withLocalStorageTransaction } from './storage.js'
 import { BOOKMARK_ROUTING_RULES_STORAGE_KEY } from './domain-rules.js'
 import { resolveCustomIcons } from './repositories/custom-icon-repository.js'
 import {
@@ -114,6 +119,14 @@ class TestLockManager {
 
 const lockManager = new TestLockManager()
 let storageState: Record<string, unknown> = {}
+
+function executeJournaledCuratorBackupRestore(backup: CuratorBackupFileV1, mode: BackupRestoreMode, options: JournaledBackupRestoreOptions) {
+  return runJournaledRestore(backup, mode, { expectedRecycleIds: mode === 'safeFull' ? recycleReplacementIds(storageState) : undefined, ...options })
+}
+
+function restoreCuratorBackup(backup: CuratorBackupFileV1, mode: BackupRestoreMode) {
+  return runDirectRestore(backup, mode, mode === 'safeFull' ? recycleReplacementIds(storageState) : undefined)
+}
 let runtimeError = ''
 let storageSetCalls = 0
 let storageSetFailuresRemaining = 0
@@ -362,6 +375,33 @@ test('restore preview excludes unrelated bookmarks with colliding profile IDs', 
   assert.equal(preview.counts.tagUnmatched, 1)
 })
 
+test('backups include confirmed dormant deletions, never preparations; only replacement of the recycle bin retires the private queue', async () => {
+  const row = (id: string) => ({ recycleId: 'dormant-recycle-' + id, bookmarkId: id, parentId: '1', title: id,
+    url: 'https://qa.invalid/' + id, deletedAt: 1 })
+  const pending = [
+    { id: 'batch-one', phase: 'prepared', entries: [row('never-deleted')] },
+    { id: 'batch-two', phase: 'confirmed', entries: [row('deleted')] }
+  ]
+  storageState[STORAGE_KEYS.dormantRecycleJournal] = structuredClone(pending)
+  bookmarkNodes.set('never-deleted', { id: 'never-deleted', parentId: '1', title: 'still here', url: row('never-deleted').url, syncing: false })
+  const exportedIds = async () => (await createCuratorBackupFile('manual')).storage.recycleBin
+    .map(value => (value as { recycleId: string }).recycleId).sort()
+  assert.deepEqual(await exportedIds(), ['dormant-recycle-deleted', 'old-entry'])
+  const replacement = buildBackup({ includeMissingBookmark: false })
+  const claimed = { ...row('deleted'), restoringAt: 17, title: 'Published title' }
+  const earlier = { ...row('deleted'), recycleId: 'earlier-deletion' }
+  storageState[STORAGE_KEYS.recycleBin] = [claimed, earlier]
+  for (const mode of ['newTabOnly', 'tagsOnly', 'bookmarksOnly'] as const) {
+    await restoreCuratorBackup(replacement, mode)
+    storageState[STORAGE_KEYS.backupRestoredAt] = Date.now()
+    assert.deepEqual(storageState[STORAGE_KEYS.dormantRecycleJournal], pending)
+    assert.deepEqual((await createCuratorBackupFile('manual')).storage.recycleBin, [claimed, earlier])
+  }
+  await restoreCuratorBackup(replacement, 'safeFull')
+  assert.deepEqual(storageState[STORAGE_KEYS.dormantRecycleJournal], [])
+  assert.deepEqual(await exportedIds(), ['restored-entry'])
+})
+
 test('safeFull restores missing bookmarks with their tags and replays the receipt without duplicates', async () => {
   const backup = buildBackup()
   backup.storage.bookmarkTagIndex = buildTagIndex({
@@ -588,8 +628,8 @@ test('safeFull restore lock order is restore, mutation, then local storage', asy
       events.indexOf('before-apply')
   )
   assert.ok(
-    events.indexOf('before-apply') <
-      events.indexOf('curator:local-storage-transaction:start')
+    events.indexOf('curator:local-storage-transaction:start') <
+      events.indexOf('before-apply')
   )
   assert.ok(
     events.indexOf('curator:local-storage-transaction:end') <
@@ -599,6 +639,124 @@ test('safeFull restore lock order is restore, mutation, then local storage', asy
     events.indexOf('mutation:end') <
       events.indexOf('curator:backup-restore:end')
   )
+})
+
+test('a queued full restore cannot use an older confirmation, even when the count is unchanged', async () => {
+  const row = (id: string) => ({ recycleId: id, bookmarkId: id, url: 'https://qa.invalid/' + id })
+  const backup = buildBackup({ includeMissingBookmark: false })
+  backup.storage.recycleBin = []
+  storageState[STORAGE_KEYS.recycleBin] = [row('A')]
+  const expectedRecycleIds = recycleReplacementIds(storageState)
+  let enter!: () => void, release!: () => void
+  const entered = new Promise<void>(resolve => { enter = resolve })
+  const proceed = new Promise<void>(resolve => { release = resolve })
+  let checkpoints = 0
+  const attempt = runJournaledRestore(backup, 'safeFull', { operationId: 'stale-scope', expectedRecycleIds,
+    withMutationLock: async task => { enter(); await proceed; return task() },
+    beforeApply: async () => { checkpoints++ }
+  })
+  await entered
+  storageState[STORAGE_KEYS.recycleBin] = []
+  storageState[STORAGE_KEYS.dormantRecycleJournal] = [{ id: 'confirmed', phase: 'confirmed', entries: [row('B')] }]
+  const preserved = structuredClone(storageState)
+  release()
+  await assert.rejects(attempt, { code: RECYCLE_RESTORE_SCOPE_CHANGED })
+  assert.deepEqual(storageState, preserved)
+  assert.equal(checkpoints, 0)
+  assert.equal(storageSetCalls, 0)
+  assert.equal(await getAutoBackupRecord(ACTIVE_RESTORE_JOURNAL_KEY), null)
+  assert.equal(await getAutoBackupRecord(RESTORE_RECEIPT_PREFIX + 'stale-scope'), null)
+  await assert.rejects(runJournaledRestore(backup, 'safeFull', { operationId: 'missing-scope' }), /确认/)
+  await assert.rejects(runDirectRestore(backup, 'safeFull', ['A']), { code: RECYCLE_RESTORE_SCOPE_CHANGED })
+  assert.deepEqual(storageState, preserved)
+  const newScope = recycleReplacementIds(storageState)
+  storageState[STORAGE_KEYS.recycleBin] = [{ ...row('B'), restoringAt: 17 }]
+  const apply = () => runJournaledRestore(backup, 'safeFull', { operationId: 'new-scope', expectedRecycleIds: newScope,
+    beforeApply: async transaction => { assert.ok(transaction); checkpoints++ } })
+  const receipt = await apply()
+  assert.equal(checkpoints, 1)
+  storageState[STORAGE_KEYS.recycleBin] = [row('later')]
+  const writes = storageSetCalls
+  assert.deepEqual(await apply(), receipt)
+  assert.deepEqual(storageState[STORAGE_KEYS.recycleBin], [row('later')])
+  assert.equal(checkpoints, 1)
+  assert.equal(storageSetCalls, writes)
+})
+
+test('full restore publishes and prunes its checkpoint under the same lock; a later writer survives', async () => {
+  const options = { kind: 'restore' as const, source: 'service-worker' as const, reason: 'QA', retentionLimit: 1 }
+  const oldPoint = await createAutoBackupBeforeDangerousOperation(options)
+  let enter!: () => void, release!: () => void
+  const entered = new Promise<void>(resolve => { enter = resolve })
+  const resume = new Promise<void>(resolve => { release = resolve })
+  const backup = buildBackup({ includeMissingBookmark: false })
+  backup.storage.recycleBin = []
+  const restoring = runJournaledRestore(backup, 'safeFull', {
+    operationId: 'locked-checkpoint', expectedRecycleIds: ['old-entry'],
+    beforeApply: async transaction => {
+      assert.ok(transaction)
+      enter(); await resume
+      await createAutoBackupBeforeDangerousOperation(options, transaction)
+    }
+  })
+  await entered
+  const later = [{ recycleId: 'later', url: 'https://qa.invalid/later' }]
+  const writing = setLocalStorage({ [STORAGE_KEYS.recycleBin]: later })
+  assert.deepEqual(storageState[STORAGE_KEYS.recycleBin], initialStorage[STORAGE_KEYS.recycleBin])
+  release()
+  await Promise.all([restoring, writing])
+  assert.deepEqual(storageState[STORAGE_KEYS.recycleBin], later)
+  assert.equal(await getAutoBackupRecord(oldPoint.backupId), null)
+  assert.equal((await listAutoBackupPoints()).length, 1)
+})
+
+test('unidentified rows and failed scope reads reject before any full restore write', async () => {
+  const backup = buildBackup({ includeMissingBookmark: false })
+  let checkpoints = 0
+  const attempt = () => runJournaledRestore(backup, 'safeFull', { operationId: 'unreadable-scope', expectedRecycleIds: [],
+    beforeApply: async () => { checkpoints++ } })
+  storageState[STORAGE_KEYS.recycleBin] = [{ title: 'legacy row without ID' }]
+  await assert.rejects(attempt(), /缺少编号/)
+  const original = chrome.storage.local.get
+  chrome.storage.local.get = (() => { throw new Error('scope read refused') }) as typeof original
+  try { await assert.rejects(attempt(), /scope read refused/) } finally { chrome.storage.local.get = original }
+  assert.equal(checkpoints, 0)
+  assert.equal(storageSetCalls, 0)
+  assert.equal(await getAutoBackupRecord(ACTIVE_RESTORE_JOURNAL_KEY), null)
+})
+
+test('full restore never promotes or destroys another document’s unresolved prepared receipt', async () => {
+  const row = (id: string) => ({ recycleId: 'dormant-recycle-' + id, bookmarkId: id, url: 'https://qa.invalid/' + id })
+  const unresolved = row('absent'), published = row('public'), present = row('still-here')
+  const batch = { id: 'private-batch', phase: 'prepared', entries: [present, unresolved, published] }
+  bookmarkNodes.set(present.bookmarkId, { id: present.bookmarkId, parentId: '1', title: 'still here', url: present.url, syncing: false })
+  storageState[STORAGE_KEYS.dormantRecycleJournal] = [batch]
+  storageState[STORAGE_KEYS.recycleBin] = [published]
+  const backup = buildBackup({ includeMissingBookmark: false })
+  backup.storage.recycleBin = []
+  await assert.rejects(runJournaledRestore(backup, 'safeFull', { operationId: 'unproven', expectedRecycleIds: [unresolved.recycleId] }), { code: RECYCLE_RESTORE_SCOPE_CHANGED })
+  assert.equal(storageSetCalls, 0)
+  await runJournaledRestore(backup, 'safeFull', { operationId: 'preserve', expectedRecycleIds: [published.recycleId] })
+  assert.deepEqual(storageState[STORAGE_KEYS.dormantRecycleJournal], [{ ...batch, entries: [unresolved] }])
+  assert.deepEqual((await createCuratorBackupFile()).storage.recycleBin, [])
+})
+
+test('the origin cannot authorize a memory-only deletion until its exact receipt is durable', async () => {
+  const row = (id: string) => ({ recycleId: 'dormant-recycle-' + id, bookmarkId: id, parentId: '1', title: id, url: 'https://qa.invalid/' + id, deletedAt: 1 })
+  const skipped = row('A'), removed = row('B')
+  await withLocalStorageTransaction(async transaction => {
+    const batch = await stageDormantRecycle([skipped, removed], transaction)
+    beforeStorageSet = () => { throw new Error('confirmation and publication unavailable') }
+    try { assert.equal(await finishDormantRecycle(batch, [removed.recycleId], transaction), false) } finally { beforeStorageSet = null }
+  })
+  const backup = buildBackup({ includeMissingBookmark: false })
+  const stored = structuredClone(storageState), writes = storageSetCalls
+  await assert.rejects(describeBackupRestoreMode(backup, 'safeFull'), /尚未同步/)
+  await assert.rejects(runDirectRestore(backup, 'safeFull', ['old-entry']), /尚未同步/)
+  assert.deepEqual(storageState, stored)
+  assert.equal(storageSetCalls, writes)
+  await syncDormantRecycle()
+  assert.deepEqual((await describeBackupRestoreMode(backup, 'safeFull')).expectedRecycleIds, [removed.recycleId, 'old-entry'])
 })
 
 test('beforeApply failure leaves no journal, receipt, or restored state', async () => {

@@ -4,7 +4,8 @@ import type { RecycleBinState } from './recycle-bin-types.js'
 const defaultRecycleBinState: RecycleBinState = {
   disabled: false,
   entries: [],
-  selectedIds: new Set()
+  selectedIds: new Set(),
+  status: 'loading'
 }
 
 const recycleBinStore = createUiViewStoreSlice(

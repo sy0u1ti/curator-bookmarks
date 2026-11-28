@@ -7,10 +7,10 @@ import {
   getBookmarkTree
 } from '../../shared/bookmarks-api.js'
 import { buildBookmarkCatalogSnapshot } from '../../shared/bookmark-catalog.js'
+import { readConfirmedRecycleView, syncDormantRecycle } from '../../shared/dormant-recycle-journal.js'
 import { resolveRecoveryFolder } from '../../shared/recovery-references.js'
 import {
   deleteBookmarkToRecycle,
-  loadRecycleBinEntries,
   mergeRecycleEntries,
   RECYCLE_RESTORE_ROLLBACK_FAILED_CODE,
   RECYCLE_RESTORE_SOURCE_EXISTS_CODE,
@@ -22,6 +22,7 @@ import { createAutoBackupBeforeDangerousOperation, type DangerousOperationKind }
 import { availabilityState, managerState } from '../shared-options/state.js'
 import { isInteractionLocked, syncSelectionSet } from '../shared-options/utils.js'
 import { publishRecycleBin } from '../components/recycle-bin-store.js'
+import type { RecycleBinState } from '../components/recycle-bin-types.js'
 import { publishRecycleControls } from '../components/recycle-controls-store.js'
 import { dismissOptionsUndoToast, showOptionsUndoToast } from '../components/options-undo-toast-store.js'
 
@@ -62,7 +63,12 @@ function buildRecycleEntry(bookmark, source) {
   }
 }
 
-export function renderRecycleSection(callbacks) {
+let recycleStatus: RecycleBinState['status'] = 'loading'
+let readVersion = 0
+let activeRead: Promise<void> | null = null
+let activeSync: Promise<void> | null = null
+
+export function renderRecycleSection() {
   syncSelectionSet(
     managerState.selectedRecycleIds,
     new Set(managerState.recycleBin.map((entry) => String(entry.recycleId)))
@@ -77,7 +83,8 @@ export function renderRecycleSection(callbacks) {
 
   publishRecycleBin({
     entries: managerState.recycleBin,
-    selectedIds: managerState.selectedRecycleIds,
+    selectedIds: new Set(managerState.selectedRecycleIds),
+    status: recycleStatus,
     disabled: isInteractionLocked()
   })
 }
@@ -627,8 +634,43 @@ export async function deleteBookmarksToRecycle(
   return { aborted: Boolean(beforeDeleteError), removedIds, skippedIds }
 }
 
-export async function refreshRecycleBinState(): Promise<void> {
-  managerState.recycleBin = normalizeRecycleBin(await loadRecycleBinEntries())
+export function refreshRecycleBinState(): Promise<void> {
+  readVersion++
+  return activeRead ??= readLatestRecycleBin()
+}
+
+async function readLatestRecycleBin(): Promise<void> {
+  try {
+    while (true) {
+      const version = readVersion
+      try {
+        const view = await readConfirmedRecycleView()
+        if (version !== readVersion) continue
+        managerState.recycleBin = normalizeRecycleBin(view.entries)
+        recycleStatus = view.pendingSync ? 'pending-sync' : 'ready'
+      } catch (error) {
+        if (version !== readVersion) continue
+        recycleStatus = 'read-error'
+        renderRecycleSection()
+        throw error
+      }
+      renderRecycleSection()
+      return
+    }
+  } finally {
+    activeRead = null
+  }
+}
+
+export function syncRecycleBinState(): Promise<void> {
+  if (activeSync) return activeSync
+  const version = readVersion
+  activeSync = syncDormantRecycle().catch(error => {
+    console.warn('[Curator] 回收站暂时无法同步陈年书签记录。', error)
+  }).then(async () => {
+    if (version === readVersion) await refreshRecycleBinState()
+  }).finally(() => { activeSync = null })
+  return activeSync
 }
 
 function inferDeleteBackupKind(source: string): DangerousOperationKind {

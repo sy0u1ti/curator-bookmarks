@@ -1151,6 +1151,7 @@ async function performJournaledBackupRestore(
   }
 
   const backup = parseCuratorBackupFile(message.backup)
+  let applied = false
   scheduleBackupRestoreRecoveryAlarm()
   try {
     const result = await withBookmarkMutationSuppressed(() =>
@@ -1159,18 +1160,21 @@ async function performJournaledBackupRestore(
         message.mode,
         {
           operationId: message.operationId,
+          expectedRecycleIds: message.expectedRecycleIds,
           withMutationLock: withAvailabilityRestoreMutationLock,
-          beforeApply: async () => {
+          beforeApply: async transaction => {
             await createAutoBackupBeforeDangerousOperation({
               kind: 'restore',
               source: 'service-worker',
               reason: `恢复备份：${formatBackupRestoreMode(message.mode)}`
-            })
+            }, transaction)
+            applied = true
           }
         }
       ),
       { suppressRemovalCleanup: true }
     )
+    if (!applied) return result
     await invalidateNewtabLocalCachesAfterRestore().catch((error) => {
       console.warn('[Curator] 备份恢复后新标签页缓存失效标记写入失败', error)
     })

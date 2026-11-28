@@ -1,4 +1,5 @@
 import { STORAGE_KEYS } from './constants.js'
+import { DORMANT_RECYCLE_ID_PREFIX, finishDormantRecycle, readConfirmedRecycleView, stageDormantRecycle, syncDormantRecycle } from './dormant-recycle-journal.js'
 import {
   createBookmark,
   getBookmarkById,
@@ -84,11 +85,54 @@ export interface BatchRecycleBookmarkInput {
   path: string
 }
 
+interface BatchRecycleResult {
+  deletedIds: string[]
+  recycleIds: string[]
+  failedCount: number
+  skippedCount?: number
+  readFailedCount?: number
+  recycleSyncPending?: boolean
+}
+
+function observeRecycleSelection(ids: string[]) {
+  const versions = new Map(ids.map(id => [id, 0]))
+  const changed = (id: string) => { if (versions.has(id)) versions.set(id, versions.get(id)! + 1) }
+  const bookmarks = typeof chrome !== 'undefined' ? chrome.bookmarks : undefined
+  bookmarks?.onMoved?.addListener(changed)
+  bookmarks?.onChanged?.addListener(changed)
+  bookmarks?.onRemoved?.addListener(changed)
+  return { versions, close() {
+    bookmarks?.onMoved?.removeListener(changed)
+    bookmarks?.onChanged?.removeListener(changed)
+    bookmarks?.onRemoved?.removeListener(changed)
+  } }
+}
+
+async function checkRecycleCandidate(item: { bookmarkId: string; expectedUrl: string; entry: { parentId: string } },
+  remove: boolean, guard?: ReturnType<typeof observeRecycleSelection>): Promise<'match' | 'changed' | 'unreadable' | 'remove-failed'> {
+  if (guard && !item.entry.parentId) return 'unreadable'
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const version = guard?.versions.get(item.bookmarkId)
+    let node: chrome.bookmarks.BookmarkTreeNode | null
+    try { node = await getBookmarkById(item.bookmarkId) } catch { return 'unreadable' }
+    if (guard && guard.versions.get(item.bookmarkId) !== version) continue
+    if (!node) return 'changed'
+    if (guard && (node.id !== item.bookmarkId || typeof node.parentId !== 'string' || !node.parentId)) return 'unreadable'
+    if (guard ? node.url !== item.expectedUrl || node.parentId !== item.entry.parentId : String(node.url || '').trim() !== item.expectedUrl) return 'changed'
+    if (remove) {
+      try { await removeBookmark(item.bookmarkId) } catch { return 'remove-failed' }
+    }
+    return 'match'
+  }
+  return 'unreadable'
+}
+
 const RECYCLE_RESTORE_CLAIM_MS = 2 * 60 * 1000
 
 export const RECYCLE_DELETE_ROLLBACK_FAILED_CODE = 'recycle-delete-rollback-failed'
 export const RECYCLE_RESTORE_ROLLBACK_FAILED_CODE = 'recycle-restore-rollback-failed'
 export const RECYCLE_RESTORE_SOURCE_EXISTS_CODE = 'recycle-restore-source-exists'
+const RECYCLE_ENTRY_MISSING_CODE = 'recycle-entry-missing'
 
 class RecycleLifecycleError extends Error {
   constructor(
@@ -115,12 +159,17 @@ export async function removeRecycleEntry(recycleId: string): Promise<void> {
 }
 
 export async function removeRecycleEntries(recycleIds: string[]): Promise<void> {
-  return withLocalStorageTransaction((transaction) =>
-    removeRecycleEntriesWithoutLock(recycleIds, transaction)
-  )
+  return withLocalStorageTransaction(async transaction => {
+    await syncDormantRecycle(recycleIds, transaction)
+    await removeRecycleEntriesWithoutLock(recycleIds, transaction)
+  })
 }
 
 export async function loadRecycleBinEntries(): Promise<RecycleEntry[]> {
+  return normalizeRecycleEntries((await readConfirmedRecycleView()).entries)
+}
+
+async function readStoredRecycleBinEntries(): Promise<RecycleEntry[]> {
   const stored = await getLocalStorage<Record<string, unknown>>([STORAGE_KEYS.recycleBin])
   return normalizeRecycleEntries(stored[STORAGE_KEYS.recycleBin])
 }
@@ -142,7 +191,7 @@ export async function deleteBookmarkToRecycle(
 
   return withLocalStorageTransaction(async (transaction) => {
     const [previousEntries, tags, stored, auxiliarySnapshots] = await Promise.all([
-      loadRecycleBinEntries(),
+      readStoredRecycleBinEntries(),
       loadBookmarkTagIndex({ transaction }),
       getLocalStorage(STORAGE_KEYS.newTabCustomIcons),
       collectRecycleAuxiliarySnapshots([normalizedBookmarkId])
@@ -189,8 +238,9 @@ export async function deleteBookmarkToRecycle(
 
 export async function deleteBookmarksBatchToRecycle(
   items: readonly BatchRecycleBookmarkInput[],
-  source = '弹窗批量删除'
-): Promise<{ deletedIds: string[]; failedCount: number; recycleIds: string[] }> {
+  source = '弹窗批量删除',
+  { requireSelectedParent = false }: { requireSelectedParent?: boolean } = {}
+): Promise<BatchRecycleResult> {
   const normalizedItems = items.filter((item) => String(item?.bookmarkId || '').trim() && String(item?.url || '').trim())
   if (!normalizedItems.length) {
     return { deletedIds: [], failedCount: 0, recycleIds: [] }
@@ -199,7 +249,8 @@ export async function deleteBookmarksBatchToRecycle(
   const deletedAt = Date.now()
   const prepared = normalizedItems.map((item, position) => {
     const bookmarkId = String(item.bookmarkId).trim()
-    const recycleId = `recycle-${bookmarkId}-${deletedAt}-${position}-${Math.random().toString(16).slice(2, 8)}`
+    const prefix = requireSelectedParent ? DORMANT_RECYCLE_ID_PREFIX : 'recycle-'
+    const recycleId = `${prefix}${bookmarkId}-${deletedAt}-${position}-${Math.random().toString(16).slice(2, 8)}`
     return {
       bookmarkId,
       expectedUrl: String(item.url || '').trim(),
@@ -217,21 +268,42 @@ export async function deleteBookmarksBatchToRecycle(
     }
   })
 
-  return withLocalStorageTransaction(async (transaction) => {
+  const execute = async (transaction: LocalStorageTransaction, guard?: ReturnType<typeof observeRecycleSelection>) => {
+    const deletedIds: string[] = []
+    const succeededRecycleIds: string[] = []
+    let failedCount = 0
+    let skippedCount = 0
+    let readFailedCount = 0
+    const receipt = (): BatchRecycleResult => ({ deletedIds, recycleIds: succeededRecycleIds, failedCount,
+      ...(guard && { skippedCount, readFailedCount }) })
+    const notDeleted = (reason: 'changed' | 'unreadable' | 'remove-failed') => {
+      if (guard && reason === 'changed') skippedCount++
+      else { failedCount++; if (reason === 'unreadable') readFailedCount++ }
+    }
+    let candidates = prepared
+    if (guard) {
+      candidates = []
+      for (const item of prepared) {
+        const state = await checkRecycleCandidate(item, false, guard)
+        if (state === 'match') candidates.push(item)
+        else notDeleted(state)
+      }
+      if (!candidates.length) return receipt()
+    }
     const [previousEntries, tags, stored, auxiliarySnapshots] = await Promise.all([
-      loadRecycleBinEntries(),
+      readStoredRecycleBinEntries(),
       loadBookmarkTagIndex({ transaction }),
       getLocalStorage(STORAGE_KEYS.newTabCustomIcons),
-      collectRecycleAuxiliarySnapshots(prepared.map((item) => item.bookmarkId))
+      collectRecycleAuxiliarySnapshots(candidates.map((item) => item.bookmarkId))
     ])
     const customIcons = normalizeCustomIconEntries(stored[STORAGE_KEYS.newTabCustomIcons])
     const iconMap: Record<string, string> = {}
-    for (const item of prepared) {
+    for (const item of candidates) {
       const icon = customIcons[item.bookmarkId]
       if (icon) iconMap[item.bookmarkId] = icon
     }
     const preparedIcons = Object.keys(iconMap).length ? await prepareCustomIconReferences(iconMap) : {}
-    const enrichedEntries = prepared.map((item) => {
+    const enrichedEntries = candidates.map((item) => {
       const auxiliarySnapshot = auxiliarySnapshots.get(item.bookmarkId)
       return {
         ...item.entry,
@@ -241,30 +313,34 @@ export async function deleteBookmarksBatchToRecycle(
       }
     })
 
-    let entriesAppended = false
-    try {
-      await appendRecycleEntriesWithoutLock(enrichedEntries, transaction)
-      entriesAppended = true
-
-      const deletedIds: string[] = []
-      const succeededRecycleIds: string[] = []
+    const removeCandidates = async () => {
       const failedRecycleIds: string[] = []
-
-      for (const item of prepared) {
-        try {
-          const latestBookmark = await getBookmarkById(item.bookmarkId)
-          if (!latestBookmark || String(latestBookmark.url || '').trim() !== item.expectedUrl) {
-            failedRecycleIds.push(item.entry.recycleId)
-            continue
-          }
-          await removeBookmark(item.bookmarkId)
+      for (const item of candidates) {
+        const state = await checkRecycleCandidate(item, true, guard)
+        if (state === 'match') {
           deletedIds.push(item.bookmarkId)
           succeededRecycleIds.push(item.entry.recycleId)
-        } catch {
+        } else {
+          notDeleted(state)
           failedRecycleIds.push(item.entry.recycleId)
         }
       }
 
+      return failedRecycleIds
+    }
+
+    if (guard) {
+      const batchId = await stageDormantRecycle(enrichedEntries, transaction)
+      await removeCandidates()
+      const synced = await finishDormantRecycle(batchId, succeededRecycleIds, transaction)
+      return { ...receipt(), ...(!synced && { recycleSyncPending: true }) }
+    }
+
+    let entriesAppended = false
+    try {
+      await appendRecycleEntriesWithoutLock(enrichedEntries, transaction)
+      entriesAppended = true
+      const failedRecycleIds = await removeCandidates()
       if (!deletedIds.length) {
         await replaceRecycleEntriesWithoutLock(previousEntries, transaction)
         entriesAppended = false
@@ -275,11 +351,7 @@ export async function deleteBookmarksBatchToRecycle(
         await removeRecycleEntriesWithoutLock(failedRecycleIds, transaction)
       }
 
-      return {
-        deletedIds,
-        failedCount: failedRecycleIds.length,
-        recycleIds: succeededRecycleIds
-      }
+      return receipt()
     } catch (error) {
       if (entriesAppended) {
         try {
@@ -294,6 +366,10 @@ export async function deleteBookmarksBatchToRecycle(
       }
       throw error
     }
+  }
+  return withLocalStorageTransaction(async transaction => {
+    const guard = requireSelectedParent ? observeRecycleSelection(prepared.map(item => item.bookmarkId)) : undefined
+    try { return await execute(transaction, guard) } finally { guard?.close() }
   })
 }
 
@@ -309,6 +385,7 @@ export async function restoreBookmarksBatchFromRecycle(
   recycleIds: readonly string[]
 ): Promise<{
   failedCount: number
+  skippedCount?: number
   remainingRecycleIds: string[]
   restoredCount: number
   restoredEntries: RestoredRecycleBookmarkEntry[]
@@ -329,6 +406,7 @@ export async function restoreBookmarksBatchFromRecycle(
   })
 
   let restoredCount = 0
+  let skippedCount = 0
   const remainingRecycleIds: string[] = []
   const restoredEntries: RestoredRecycleBookmarkEntry[] = []
   for (const recycleId of orderedIds) {
@@ -345,13 +423,16 @@ export async function restoreBookmarksBatchFromRecycle(
           url: String(restoredBookmark.url || sourceEntry.url || '')
         })
       }
-    } catch {
-      remainingRecycleIds.push(recycleId)
+    } catch (error) {
+      if (recycleId.startsWith(DORMANT_RECYCLE_ID_PREFIX) && error instanceof RecycleLifecycleError &&
+          (error.code === RECYCLE_ENTRY_MISSING_CODE || error.code === RECYCLE_RESTORE_SOURCE_EXISTS_CODE)) skippedCount++
+      else remainingRecycleIds.push(recycleId)
     }
   }
 
   return {
     failedCount: remainingRecycleIds.length,
+    ...(skippedCount && { skippedCount }),
     remainingRecycleIds,
     restoredCount,
     restoredEntries
@@ -446,7 +527,7 @@ export async function deleteFolderTreeToRecycle(
 
   await withLocalStorageTransaction(async (transaction) => {
     const [previousEntries, tags, stored, auxiliarySnapshots] = await Promise.all([
-      loadRecycleBinEntries(),
+      readStoredRecycleBinEntries(),
       loadBookmarkTagIndex({ transaction }),
       getLocalStorage(STORAGE_KEYS.newTabCustomIcons),
       collectRecycleAuxiliarySnapshots(collectedEntries.map((item) => item.bookmarkId))
@@ -824,12 +905,13 @@ export async function restoreBookmarkFromRecycleEntry(
   // a copy, then release it: the bookmark APIs below are the slow part of a
   // restore and must not hold up every other storage write.
   const claimedEntry = await withLocalStorageTransaction(async (transaction) => {
-    const currentEntries = await loadRecycleBinEntries()
+    await syncDormantRecycle([normalizedRecycleId], transaction)
+    const currentEntries = await readStoredRecycleBinEntries()
     const currentEntry = currentEntries.find((entry) => {
       return String(entry.recycleId) === normalizedRecycleId
     })
     if (!currentEntry) {
-      throw new Error('回收站记录已不存在，已取消重复恢复。')
+      throw new RecycleLifecycleError('回收站记录已不存在，已取消重复恢复。', RECYCLE_ENTRY_MISSING_CODE)
     }
     const restoringAt = Number(currentEntry.restoringAt) || 0
     if (restoringAt && Date.now() - restoringAt < RECYCLE_RESTORE_CLAIM_MS) {
@@ -950,7 +1032,7 @@ export async function restoreBookmarkFromRecycleEntry(
  * restored again. A claim left behind by a killed worker expires on its own. */
 async function releaseRecycleRestoreClaim(recycleId: string): Promise<void> {
   await withLocalStorageTransaction(async (transaction) => {
-    const entries = await loadRecycleBinEntries()
+    const entries = await readStoredRecycleBinEntries()
     const entry = entries.find((item) => String(item.recycleId) === recycleId)
     if (!entry || !Number(entry.restoringAt)) {
       return
@@ -1021,7 +1103,7 @@ function updateRecycleBinEntries(
   updater: (entries: RecycleEntry[]) => RecycleEntry[],
   transaction: LocalStorageTransaction
 ): Promise<void> {
-  return loadRecycleBinEntries().then((currentEntries) => {
+  return readStoredRecycleBinEntries().then((currentEntries) => {
     const nextEntries = mergeRecycleEntries(updater(currentEntries))
     return setLocalStorage({
       [STORAGE_KEYS.recycleBin]: nextEntries

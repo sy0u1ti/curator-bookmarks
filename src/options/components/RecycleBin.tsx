@@ -1,5 +1,5 @@
 import { displayUrl } from '../../shared/text.js'
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { Input } from '../../ui/base/Input'
 import { Button } from '../../ui/base/Button'
 import { StatusMessage } from '../../ui/base/StatusMessage'
@@ -44,6 +44,11 @@ const RECYCLE_CARD_PATH_CLASS =
 
 export function RecycleBin() {
   const state = useRecycleBinState()
+  useEffect(() => { handleRecycleAction('sync') }, [])
+  const readFailed = state.status === 'read-error'
+  const pending = state.status === 'pending-sync'
+  const retry = () => handleRecycleAction(readFailed ? 'retry-read' : 'sync')
+  const retryLabel = readFailed ? '重试读取' : '重试同步'
   const [query, setQuery] = useState('')
   const [page, setPage] = useState(0)
   const normalizedQuery = query.trim().toLocaleLowerCase()
@@ -61,8 +66,8 @@ export function RecycleBin() {
       <div className={RECYCLE_RESULTS_SECTION_CLASS}>
         <div className={RECYCLE_FILTER_BAR_CLASS}>
           <Input aria-label="搜索回收站记录" placeholder="搜索标题、网址或原文件夹" value={query} onChange={event => { setQuery(event.target.value); setPage(0) }} />
-          <StatusMessage className="m-0 text-xs leading-relaxed text-ds-text-secondary" reserve={RECYCLE_STATUS_RESERVE}>
-            {state.selectedIds.size > 0
+          <StatusMessage className="m-0 min-h-8! text-xs leading-relaxed text-ds-text-secondary" tone={pending || readFailed ? 'warning' : 'neutral'} reserve={RECYCLE_STATUS_RESERVE}>
+            {pending || readFailed ? <>{readFailed ? '读取失败，仍显示上次的记录。' : '删除已确认，回收记录尚未同步。'}<Button size="sm" variant="ghost" onClick={retry}>{retryLabel}</Button></> : state.selectedIds.size > 0
               ? `当前页已选 ${visibleSelectedCount} 条，其他页或筛选外已选 ${hiddenSelectedCount} 条。`
               : `共 ${filtered.length} 条`}
           </StatusMessage>
@@ -82,8 +87,9 @@ export function RecycleBin() {
     ) : (
       <div className="mt-6 max-[760px]:mt-4">
         <OptionEmptyState
-          title="回收站为空"
-          description="各清理功能删除的书签会先进入这里，恢复时尽量放回原文件夹。"
+          title={readFailed ? '无法读取回收站' : state.status === 'loading' ? '正在读取回收站…' : '回收站为空'}
+          description={readFailed ? '未能核对当前回收记录，请重试。' : '各清理功能删除的书签会先进入这里，恢复时尽量放回原文件夹。'}
+          actions={readFailed ? [{ label: retryLabel, onClick: retry }] : undefined}
         />
       </div>
     )

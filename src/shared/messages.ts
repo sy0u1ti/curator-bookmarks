@@ -1,4 +1,5 @@
 import type { NavigationNetworkEvidence, NavigationStatus } from './types.js'
+import { isRecycleReplacementScope } from './dormant-recycle-journal.js'
 import type { BookmarkTagAnalysisInput } from './bookmark-tags.js'
 import type {
   BackupRestoreMode,
@@ -42,6 +43,7 @@ export interface AvailabilityProbeMessage {
 }
 
 export interface BackupRestoreMessage {
+  expectedRecycleIds?: string[]
   type: 'backup:restore'
   operationId: string
   mode: BackupRestoreMode
@@ -302,11 +304,15 @@ export function parseBackupRestoreMessage(
   if (!isRecord(value.backup)) {
     return { ok: false, error: '备份恢复数据无效。' }
   }
+  if (value.mode === 'safeFull' && !isRecycleReplacementScope(value.expectedRecycleIds)) {
+    return { ok: false, error: '完整恢复必须重新确认回收站范围。' }
+  }
 
   return {
     ok: true,
     value: {
       type: 'backup:restore',
+      ...(value.mode === 'safeFull' ? { expectedRecycleIds: value.expectedRecycleIds as string[] } : {}),
       operationId,
       mode: value.mode,
       backup: value.backup as unknown as CuratorBackupFileV1
@@ -401,11 +407,14 @@ export function requestAvailabilityProbe(
 export async function requestBackupRestore(
   operationId: string,
   backup: CuratorBackupFileV1,
-  mode: BackupRestoreMode
+  mode: BackupRestoreMode,
+  expectedRecycleIds?: string[]
 ): Promise<BackupRestoreResult> {
+  const confirmedIds = expectedRecycleIds?.slice()
   await ensureBackgroundReady()
   const message: BackupRestoreMessage = {
     type: 'backup:restore',
+    ...(mode === 'safeFull' ? { expectedRecycleIds: confirmedIds } : {}),
     operationId,
     backup,
     mode

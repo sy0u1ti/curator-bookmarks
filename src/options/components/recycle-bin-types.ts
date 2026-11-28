@@ -17,6 +17,8 @@ export type RecycleAction =
   | 'clear-selection'
   | 'restore-entry'
   | 'restore-selected'
+  | 'retry-read'
+  | 'sync'
   | 'select-all'
   | 'toggle-entry'
 
@@ -30,4 +32,5 @@ export interface RecycleBinState {
   disabled: boolean
   entries: RecycleEntryViewModel[]
   selectedIds: Set<unknown>
+  status: 'loading' | 'ready' | 'pending-sync' | 'read-error'
 }

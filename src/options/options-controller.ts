@@ -72,6 +72,7 @@ import {
 import {
   normalizeInboxSettings
 } from '../shared/inbox.js'
+import { RECYCLE_RESTORE_SCOPE_CHANGED } from '../shared/dormant-recycle-journal.js'
 import {
   BACKUP_RESTORE_ROLLED_BACK_CODE,
   buildBackupRestorePreview,
@@ -227,7 +228,8 @@ import {
   clearIgnoreRules
 } from './sections/ignore.js'
 import {
-  normalizeRecycleBin,
+  refreshRecycleBinState,
+  syncRecycleBinState,
   renderRecycleSection,
   clearRecycleEntry,
   restoreRecycleEntry,
@@ -629,19 +631,18 @@ async function hydratePersistentState() {
   scheduleAvailabilityRender()
 
   try {
-    const snapshot = await getLocalStorage([
+    const [snapshot] = await Promise.all([getLocalStorage([
       STORAGE_KEYS.ignoreRules,
       STORAGE_KEYS.detectionHistory,
       STORAGE_KEYS.bookmarkAddHistory,
       STORAGE_KEYS.redirectCache,
       STORAGE_KEYS.availabilitySettings,
-      STORAGE_KEYS.recycleBin,
       STORAGE_KEYS.aiProviderSettings,
       STORAGE_KEYS.aiAnalysisCheckpoint,
       STORAGE_KEYS.inboxSettings,
       STORAGE_KEYS.contentSnapshotSettings,
       STORAGE_KEYS.aiRejectedSuggestions
-    ])
+    ]), refreshRecycleBinState().catch(() => {})])
     const stored = { ...snapshot, ...optionsHydrationStorageChanges }
     managerState.ignoreRules = normalizeIgnoreRules(stored[STORAGE_KEYS.ignoreRules])
     hydrateDetectionHistory(stored[STORAGE_KEYS.detectionHistory], historyCallbacks)
@@ -649,7 +650,6 @@ async function hydratePersistentState() {
     managerState.redirectCache = normalizeRedirectCache(stored[STORAGE_KEYS.redirectCache])
     void clearPersistedAvailabilitySnapshot()
     availabilityState.settings = normalizeAvailabilityRunnerUserSettings(stored[STORAGE_KEYS.availabilitySettings])
-    managerState.recycleBin = normalizeRecycleBin(stored[STORAGE_KEYS.recycleBin])
     aiNamingManagerState.settings = normalizeAiNamingSettings(stored[STORAGE_KEYS.aiProviderSettings])
     pendingAiAnalysisCheckpoint = normalizeAiAnalysisCheckpoint(
       stored[STORAGE_KEYS.aiAnalysisCheckpoint]
@@ -766,9 +766,8 @@ export function subscribeToOptionsStorageEvents(): () => void {
       managerState.ignoreRules = normalizeIgnoreRules(changes[STORAGE_KEYS.ignoreRules].newValue)
       renderNeeded = true
     }
-    if (changes[STORAGE_KEYS.recycleBin]) {
-      managerState.recycleBin = normalizeRecycleBin(changes[STORAGE_KEYS.recycleBin].newValue)
-      renderNeeded = true
+    if (changes[STORAGE_KEYS.recycleBin] || changes[STORAGE_KEYS.dormantRecycleJournal]) {
+      void refreshRecycleBinState().catch(() => {})
     }
     if (changes[STORAGE_KEYS.bookmarkAddHistory]) {
       hydrateBookmarkAddHistory(changes[STORAGE_KEYS.bookmarkAddHistory].newValue)
@@ -2266,20 +2265,18 @@ async function claimAvailabilityMutationLock(): Promise<(() => void) | null> {
 }
 
 async function refreshAvailabilityPersistentStateUnderLock(): Promise<void> {
-  const stored = await getLocalStorage([
+  const [stored] = await Promise.all([getLocalStorage([
     STORAGE_KEYS.ignoreRules,
     STORAGE_KEYS.detectionHistory,
     STORAGE_KEYS.redirectCache,
-    STORAGE_KEYS.availabilitySettings,
-    STORAGE_KEYS.recycleBin
-  ])
+    STORAGE_KEYS.availabilitySettings
+  ]), refreshRecycleBinState()])
   managerState.ignoreRules = normalizeIgnoreRules(stored[STORAGE_KEYS.ignoreRules])
   hydrateDetectionHistory(stored[STORAGE_KEYS.detectionHistory], historyCallbacks)
   managerState.redirectCache = normalizeRedirectCache(stored[STORAGE_KEYS.redirectCache])
   availabilityState.settings = normalizeAvailabilityRunnerUserSettings(
     stored[STORAGE_KEYS.availabilitySettings]
   )
-  managerState.recycleBin = normalizeRecycleBin(stored[STORAGE_KEYS.recycleBin])
 }
 
 async function handleAvailabilityAction() {
@@ -3228,7 +3225,7 @@ function renderActiveOptionsSection() {
   }
 
   if (activeSection === 'recycle') {
-    renderRecycleSection(recycleCallbacks)
+    renderRecycleSection()
   }
 }
 
@@ -4945,6 +4942,10 @@ export function handleShortcutAction(action: ShortcutAction): void {
 
 export function handleRecycleAction(action: RecycleAction | RecycleActionDetail): void {
   const detail = typeof action === 'string' ? { action } : action
+  if (detail.action === 'sync' || detail.action === 'retry-read') {
+    void (detail.action === 'sync' ? syncRecycleBinState() : refreshRecycleBinState()).catch(() => {})
+    return
+  }
   if (detail?.action === 'clear-selection') {
     clearRecycleSelection(recycleCallbacks)
     return
@@ -5320,12 +5321,13 @@ async function handleAutoBackupPreview(backupId: string) {
 
 let backupRestoreConfirming = false
 
-async function handleFullBackupRestore(mode: BackupRestoreMode) {
+async function handleFullBackupRestore(mode: BackupRestoreMode, scopeChanged = false) {
   if (!backupRestoreState.backup || backupRestoreConfirming || backupRestoreState.restoring || backupRestoreState.reading || backupRestoreState.exporting || tagDataOperationPending) {
     return
   }
   const backup = backupRestoreState.backup
   let confirmed = false
+  let expectedRecycleIds: string[] | undefined
   backupRestoreConfirming = true
   try {
     const modeSummary = await describeBackupRestoreMode(backup, mode)
@@ -5333,9 +5335,10 @@ async function handleFullBackupRestore(mode: BackupRestoreMode) {
       return
     }
     const modeLabel = modeSummary.label
+    expectedRecycleIds = modeSummary.expectedRecycleIds
     confirmed = await requestConfirmation({
       title: `${modeLabel}？`,
-      copy: modeSummary.description,
+      copy: scopeChanged ? '上次确认未执行：回收站里的记录变了，即使条数相同也请重新核对。\n' + modeSummary.description : modeSummary.description,
       confirmLabel: modeLabel,
       cancelLabel: '取消',
       tone: mode === 'safeFull' || mode === 'bookmarksOnly' ? 'warning' : 'danger',
@@ -5359,9 +5362,10 @@ async function handleFullBackupRestore(mode: BackupRestoreMode) {
   renderBackupRestoreSection()
 
   let operationId = ''
+  let needsNewConfirmation = false
   try {
     operationId = getOrCreateBackupRestoreOperationId(backup, mode)
-    const result = await requestBackupRestore(operationId, backup, mode)
+    const result = await requestBackupRestore(operationId, backup, mode, expectedRecycleIds)
     clearBackupRestoreOperationIdentity(operationId)
     clearNewtabLocalMirrorCaches()
     // Keep the completed preview readable without offering the same restore
@@ -5404,11 +5408,13 @@ async function handleFullBackupRestore(mode: BackupRestoreMode) {
       clearBackupRestoreOperationIdentity(operationId)
     }
     backupRestoreState.status = error instanceof Error ? error.message : '备份恢复失败。'
+    needsNewConfirmation = mode === 'safeFull' && error?.code === RECYCLE_RESTORE_SCOPE_CHANGED
     backupRestoreState.statusTone = 'error'
   } finally {
     backupRestoreState.restoring = false
     renderBackupRestoreSection()
   }
+  if (needsNewConfirmation && backupRestoreState.backup === backup) await handleFullBackupRestore(mode, true)
 }
 
 function getOrCreateBackupRestoreOperationId(

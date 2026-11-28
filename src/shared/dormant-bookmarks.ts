@@ -1,4 +1,5 @@
 import { withSuppressedAutoBookmarkMutations } from './auto-mutation-suppression.js'
+import { syncDormantRecycle } from './dormant-recycle-journal.js'
 import {
   addManualTagsToBookmarksDetailed,
   getEffectiveBookmarkTags,
@@ -202,6 +203,7 @@ export type DormantOperationUndoSnapshot =
   | {
       kind: 'trash'
       recycleIds: string[]
+      recycleSyncPending?: boolean
       summary: string
     }
   | {
@@ -233,16 +235,16 @@ export interface ArchiveDormantBookmarksResult {
 
 export interface TrashDormantBookmarksDeps {
   source?: string
-  deleteBookmarksBatchToRecycle?: (
-    items: readonly BatchRecycleBookmarkInput[],
-    source?: string
-  ) => Promise<{ deletedIds: string[]; failedCount: number; recycleIds: string[] }>
+  deleteBookmarksBatchToRecycle?: typeof deleteBookmarksBatchToRecycle
 }
 
 export interface TrashDormantBookmarksResult {
   deletedIds: string[]
   deletedCount: number
   failedCount: number
+  skippedCount: number
+  readFailedCount: number
+  recycleSyncPending?: boolean
   recycleIds: string[]
   undoSnapshot: DormantOperationUndoSnapshot | null
 }
@@ -276,7 +278,7 @@ export interface UndoDormantOperationDeps {
   removeBookmark?: (bookmarkId: string) => Promise<void>
   restoreBookmarksBatchFromRecycle?: (
     recycleIds: readonly string[]
-  ) => Promise<{ failedCount: number; remainingRecycleIds: string[]; restoredCount: number }>
+  ) => Promise<{ failedCount: number; skippedCount?: number; remainingRecycleIds: string[]; restoredCount: number }>
   restoreManualTagsSnapshot?: (
     entries: readonly BookmarkTagMutationUndoEntry[],
     now?: number
@@ -290,6 +292,7 @@ export interface UndoDormantOperationResult {
   skippedCount: number
   failedCount: number
   removedCreatedFolder: boolean
+  remainingRecycleIds?: string[]
 }
 
 function normalizePositiveTimestamp(value: unknown): number {
@@ -1706,6 +1709,8 @@ export async function trashDormantBookmarks(
       deletedIds: [],
       deletedCount: 0,
       failedCount: 0,
+      skippedCount: 0,
+      readFailedCount: 0,
       recycleIds: [],
       undoSnapshot: null
     }
@@ -1735,6 +1740,8 @@ export async function trashDormantBookmarks(
       deletedIds: [],
       deletedCount: 0,
       failedCount: 0,
+      skippedCount: 0,
+      readFailedCount: 0,
       recycleIds: [],
       undoSnapshot: null
     }
@@ -1745,7 +1752,7 @@ export async function trashDormantBookmarks(
 
   return withSuppressedAutoBookmarkMutations(
     async () => {
-      const result = await deleteBatchFn(batchInputs, sourceLabel)
+      const result = await deleteBatchFn(batchInputs, sourceLabel, { requireSelectedParent: true })
       const deletedIds = Array.isArray(result.deletedIds) ? result.deletedIds : []
       const recycleIds = Array.isArray(result.recycleIds) ? result.recycleIds : []
       const failedCount = normalizeNonNegativeInt(result.failedCount)
@@ -1755,6 +1762,7 @@ export async function trashDormantBookmarks(
           ? {
               kind: 'trash',
               recycleIds,
+              ...(result.recycleSyncPending && { recycleSyncPending: true }),
               summary: `${deletedIds.length} 条沉睡书签移入回收站`
             }
           : null
@@ -1763,6 +1771,9 @@ export async function trashDormantBookmarks(
         deletedIds,
         deletedCount: deletedIds.length,
         failedCount,
+        skippedCount: normalizeNonNegativeInt(result.skippedCount),
+        readFailedCount: normalizeNonNegativeInt(result.readFailedCount),
+        ...(result.recycleSyncPending && { recycleSyncPending: true }),
         recycleIds,
         undoSnapshot
       }
@@ -1950,14 +1961,20 @@ export async function undoDormantOperation(
       }
 
       if (snapshot.kind === 'trash') {
+        if (snapshot.recycleSyncPending) {
+          try { await syncDormantRecycle(snapshot.recycleIds) } catch {
+            throw new Error('回收站记录尚未同步，未恢复任何书签。存储恢复后可再次撤销。')
+          }
+        }
         const restoreBatchFn =
           deps.restoreBookmarksBatchFromRecycle ?? restoreBookmarksBatchFromRecycle
         const restoreResult = await restoreBatchFn(snapshot.recycleIds)
         return {
           kind: 'trash',
           restoredCount: normalizeNonNegativeInt(restoreResult.restoredCount),
-          skippedCount: 0,
+          skippedCount: normalizeNonNegativeInt(restoreResult.skippedCount),
           failedCount: normalizeNonNegativeInt(restoreResult.failedCount),
+          remainingRecycleIds: restoreResult.remainingRecycleIds,
           removedCreatedFolder: false
         }
       }

@@ -1,4 +1,5 @@
 import { BOOKMARKS_BAR_ID, STORAGE_KEYS } from './constants.js'
+import { confirmedRecycleView, recycleReplacementIds } from './dormant-recycle-journal.js'
 import { getBookmarkTree } from './bookmarks-api.js'
 import { extractBookmarkData } from './bookmark-tree.js'
 import {
@@ -23,10 +24,12 @@ import { normalizeRssCacheState, normalizeRssFeedsState, RSS_CACHE_STORAGE_KEY }
 import type { BackupRestoreMode, CuratorBackupFileV1 } from './backup.js'
 
 export interface BackupRestoreModeSummary {
+  expectedRecycleIds?: string[]
   mode: BackupRestoreMode; label: string; description: string; willReplace: string; willPreserve: string
 }
 
 export interface LocalRestoreBaseline {
+  expectedRecycleIds?: string[]
   recycleEntries: number; ignoreRules: number; redirectEntries: number; aiRejectedEntries: number
   hasPopupPreferences: boolean; routingRules: number; recentTargetFolderCount: number
   generalOpenBookmarksInNewTab: boolean; hasCustomGeneralVisual: boolean; hasCustomFolderVisual: boolean; hasCustomClockVisual: boolean
@@ -269,10 +272,11 @@ function simulateAutoTagRestoreImpact(
 }
 
 export async function readLocalRestoreBaseline(
-  options: { includeTagIndex?: boolean } = {}
+  options: { includeTagIndex?: boolean; recycleScope?: 'confirm' | 'preserve' } = {}
 ): Promise<LocalRestoreBaseline> {
   const keys = [
-    STORAGE_KEYS.recycleBin, STORAGE_KEYS.ignoreRules, STORAGE_KEYS.redirectCache,
+    ...(options.recycleScope === 'preserve' ? [] : [STORAGE_KEYS.recycleBin, STORAGE_KEYS.dormantRecycleJournal]),
+    STORAGE_KEYS.ignoreRules, STORAGE_KEYS.redirectCache,
     STORAGE_KEYS.aiRejectedSuggestions, STORAGE_KEYS.popupPreferences,
     BACKUP_PREFERENCE_FIELDS.routingRules, BACKUP_PREFERENCE_FIELDS.recentTargetFolderIds,
     NEWTAB_BACKUP_FIELDS.generalSettings,
@@ -289,7 +293,7 @@ export async function readLocalRestoreBaseline(
     NEWTAB_BACKUP_FIELDS.countdown, NEWTAB_BACKUP_FIELDS.habits,
     NEWTAB_BACKUP_FIELDS.activity
   ]
-  const stored = await getLocalStorage(keys)
+  const stored = await getLocalStorage(keys, { requireSnapshot: true })
   let tagIndex: BookmarkTagIndex | null = null
   let tagIndexErrorReason: string | null = null
   if (options.includeTagIndex) {
@@ -319,8 +323,10 @@ export async function readLocalRestoreBaseline(
   const localFocus = asObject(stored[NEWTAB_BACKUP_FIELDS.focus])
   const localCountdown = asObject(stored[NEWTAB_BACKUP_FIELDS.countdown])
   const localRssCache = normalizeRssCacheState(stored[RSS_CACHE_STORAGE_KEY])
+  const expectedRecycleIds = options.recycleScope === 'confirm' ? recycleReplacementIds(stored) : undefined
   return {
-    recycleEntries: asArray(stored[STORAGE_KEYS.recycleBin]).length,
+    recycleEntries: expectedRecycleIds?.length ?? confirmedRecycleView(stored).entries.length,
+    ...(expectedRecycleIds ? { expectedRecycleIds } : {}),
     ignoreRules: countIgnoreRules(stored[STORAGE_KEYS.ignoreRules]),
     redirectEntries: countRedirectEntries(stored[STORAGE_KEYS.redirectCache]),
     aiRejectedEntries: asArray(stored[STORAGE_KEYS.aiRejectedSuggestions]).length,
@@ -983,8 +989,9 @@ export async function describeBackupRestoreMode(
 ): Promise<BackupRestoreModeSummary> {
   const [currentTree, local] = await Promise.all([
     getBookmarkTree(),
-    readLocalRestoreBaseline({ includeTagIndex: backup.source === 'auto' && mode !== 'newTabOnly' })
+    readLocalRestoreBaseline({ includeTagIndex: backup.source === 'auto' && mode !== 'newTabOnly', recycleScope: mode === 'safeFull' ? 'confirm' : 'preserve' })
   ])
   const { modes } = buildBackupRestoreModeSummaries(backup, { currentTree, local })
-  return modes.find((entry) => entry.mode === mode) || modes[modes.length - 1]
+  const summary = modes.find((entry) => entry.mode === mode) || modes[modes.length - 1]
+  return mode === 'safeFull' ? { ...summary, expectedRecycleIds: local.expectedRecycleIds } : summary
 }

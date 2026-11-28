@@ -180,6 +180,38 @@ beforeEach(() => {
   resetFixture()
 })
 
+test('preview and final restore warning count confirmed recycle IDs without publishing them', async () => {
+  const backup = makeBaseBackup()
+  const row = (bookmarkId: string, recycleId = 'dormant-recycle-' + bookmarkId) => ({
+    bookmarkId, recycleId, url: 'https://qa.invalid/' + bookmarkId, parentId: '1', deletedAt: 1
+  })
+  const prepared = { id: 'prepared', phase: 'prepared', entries: [row('A')] }
+  const confirmed = { id: 'confirmed', phase: 'confirmed', entries: [row('B')] }
+  const preview = async () => (await buildBackupRestorePreview(backup)).modes.find(item => item.mode === 'safeFull')!.willReplace
+  const final = async () => (await describeBackupRestoreMode(backup, 'safeFull')).willReplace
+  storageState[STORAGE_KEYS.recycleBin] = []
+  storageState[STORAGE_KEYS.dormantRecycleJournal] = [prepared]
+  assert.doesNotMatch(await preview(), /回收站（备份为空，将清空当前/)
+  storageState[STORAGE_KEYS.dormantRecycleJournal] = [prepared, confirmed]
+  const saved = structuredClone(storageState)
+  assert.match(await final(), /回收站（备份为空，将清空当前 1 条）/)
+  assert.match(await preview(), /回收站（备份为空，将清空当前 1 条）/)
+  for (const mode of ['newTabOnly', 'tagsOnly', 'bookmarksOnly'] as const) {
+    assert.doesNotMatch((await describeBackupRestoreMode(backup, mode)).willReplace, /回收站/)
+  }
+  assert.deepEqual(storageState, saved)
+  storageState[STORAGE_KEYS.recycleBin] = [{ ...row('B'), restoringAt: 27 }, row('B', 'another-deletion')]
+  assert.match(await final(), /回收站（备份为空，将清空当前 2 条）/)
+  storageState[STORAGE_KEYS.dormantRecycleJournal] = 'unreadable'
+  await assert.rejects(final, /回收/)
+  for (const mode of ['newTabOnly', 'tagsOnly', 'bookmarksOnly'] as const) {
+    assert.equal((await describeBackupRestoreMode(backup, mode)).expectedRecycleIds, undefined)
+  }
+  customGetStorage = async () => undefined
+  await assert.rejects(final, /读取/)
+  assert.equal(storageSetCalls, 0)
+})
+
 test('preview and mode summaries accurately distinguish local empty-collection wipes, bookmarksOnly preservation, and newTabOnly with vs without notes', async () => {
   storageState[STORAGE_KEYS.recycleBin] = [
     { recycleId: 'r-1', title: 'Local Deleted 1', url: 'https://deleted.example/1', deletedAt: 100 },
@@ -362,7 +394,7 @@ test('workspace pinned items and ignore rules judge emptiness after reference re
     (storageState[NEWTAB_BACKUP_FIELDS.workspaceSettings] as { workspaces: Array<{ pinnedIds: string[] }> }).workspaces[0].pinnedIds,
     []
   )
-  await restoreCuratorBackup(unmappableBackup, 'safeFull')
+  await restoreCuratorBackup(unmappableBackup, 'safeFull', (await describeBackupRestoreMode(unmappableBackup, 'safeFull')).expectedRecycleIds)
   assert.deepEqual(storageState[STORAGE_KEYS.ignoreRules], { bookmarks: [], domains: [], folders: [] })
 })
 

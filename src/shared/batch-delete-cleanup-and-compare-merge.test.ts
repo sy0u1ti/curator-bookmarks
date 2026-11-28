@@ -30,7 +30,7 @@ import {
   removeContentSnapshotsForBookmarks,
   writeContentSnapshotFullTexts
 } from './content-snapshots.js'
-import { trashDormantBookmarks } from './dormant-bookmarks.js'
+import { trashDormantBookmarks, undoDormantOperation } from './dormant-bookmarks.js'
 import {
   BOOKMARK_ROOT_CONTAINER_ID,
   compareBookmarkFolders,
@@ -40,10 +40,12 @@ import {
 import { READ_LATER_STORAGE_KEY, loadReadLaterStateDetailed } from './read-later.js'
 import { cleanupAuxiliaryStoresOnBookmarkRemoved } from './backup-restore-sync.js'
 import {
+  deleteBookmarksBatchToRecycle,
   deleteFolderTreeToRecycle,
   loadRecycleBinEntries,
   restoreBookmarkFromRecycleEntry,
-  restoreFolderTreeFromUndo
+  restoreFolderTreeFromUndo,
+  type RecycleEntry
 } from './recycle-bin.js'
 
 interface TreeNode {
@@ -81,6 +83,9 @@ function installFullMockEnv(initialFolders: TreeNode[]) {
   const suppressionTokens = new Map<string, ExternalBookmarkSuppressionRecord>()
   const sentSuppressionMessages: SuppressAutoBookmarkMutationsMessage[] = []
   const pendingCleanups: Promise<void>[] = []
+  const trashProbe = { removeCalls: [] as string[], unreadable: '', failTree: false, failRemove: '',
+    onGet: (_id: string) => {}, onBinWrite: (_entries: readonly RecycleEntry[]) => {},
+    onStageWrite: (_stages: readonly { phase: string; entries: RecycleEntry[] }[]) => {} }
   let internalCleanupSuppressionDepth = 0
 
   function findNode(id: string, current: TreeNode = root): TreeNode | null {
@@ -181,6 +186,8 @@ function installFullMockEnv(initialFolders: TreeNode[]) {
           cb(out)
         },
         set: (patch: Record<string, unknown>, cb?: () => void) => {
+          if (Array.isArray(patch[STORAGE_KEYS.recycleBin])) trashProbe.onBinWrite(patch[STORAGE_KEYS.recycleBin] as RecycleEntry[])
+          if (Array.isArray(patch.curatorDormantRecycleJournal)) trashProbe.onStageWrite(patch.curatorDormantRecycleJournal)
           for (const [k, v] of Object.entries(patch)) store[k] = structuredClone(v)
           cb?.()
         },
@@ -191,8 +198,13 @@ function installFullMockEnv(initialFolders: TreeNode[]) {
       }
     },
     bookmarks: {
-      getTree: (cb: (tree: chrome.bookmarks.BookmarkTreeNode[]) => void) => cb([cloneTree(root)]),
+      getTree: (cb: (tree: chrome.bookmarks.BookmarkTreeNode[]) => void) => {
+        if (trashProbe.failTree) throw new Error('QA: tree unreadable')
+        cb([cloneTree(root)])
+      },
       get: (id: string, cb: (nodes: chrome.bookmarks.BookmarkTreeNode[]) => void) => {
+        trashProbe.onGet(id)
+        if (trashProbe.unreadable === id) throw new Error('QA: bookmark unreadable')
         const hit = findNode(id)
         cb(hit ? [cloneTree(hit)] : [])
       },
@@ -217,6 +229,8 @@ function installFullMockEnv(initialFolders: TreeNode[]) {
         cb(cloneTree(created))
       },
       remove: (id: string, cb?: () => void) => {
+        trashProbe.removeCalls.push(id)
+        if (trashProbe.failRemove === id) throw new Error('QA: remove rejected')
         const node = findNode(id)
         if (!node || !node.parentId) { cb?.(); return }
         const parent = findNode(node.parentId)
@@ -247,6 +261,7 @@ function installFullMockEnv(initialFolders: TreeNode[]) {
     store,
     alarms,
     sentSuppressionMessages,
+    trashProbe,
     findNode,
     getTree: () => [cloneTree(root)],
     setInternalCleanupSuppressionDepth: (depth: number) => { internalCleanupSuppressionDepth = depth },
@@ -429,6 +444,188 @@ test('suppression token granularity preserves removal cleanup by default and sup
   const swSrc = readFileSync('src/service-worker/service-worker.ts', 'utf8')
   assert.ok(swSrc.includes('executeJournaledCuratorBackupRestore(') && swSrc.includes('{ suppressRemovalCleanup: true }'))
   assert.ok(swSrc.includes('isBookmarkRemovalCleanupSuppressed()') && swSrc.includes('enqueueBookmarkRemoval(removedIds)'))
+})
+
+const dormantSelection = (id: string, parentId = 'old', url = 'https://qa.invalid/' + id) =>
+  ({ id, parentId, url, title: id, index: 0, folderPath: '书签栏 / 同名目录' })
+
+test('dormant trash compares the parent ID, and undo restores only the bookmark this batch removed', async () => {
+  const env = installFullMockEnv([
+    { id: 'old', title: '同名目录', children: [dormantSelection('B')] },
+    { id: 'manual', title: '同名目录', children: [dormantSelection('A', 'manual')] }
+  ])
+  try {
+    env.store[STORAGE_KEYS.recycleBin] = [{ recycleId: 'previous', deletedAt: 1 }]
+    const result = await trashDormantBookmarks([dormantSelection('A'), dormantSelection('B')])
+    assert.deepEqual(env.trashProbe.removeCalls, ['B'])
+    assert.deepEqual(result.deletedIds, ['B'])
+    assert.equal(result.skippedCount, 1)
+    assert.equal(result.failedCount, 0)
+    const entries = await loadRecycleBinEntries()
+    assert.deepEqual(entries.filter(entry => entry.recycleId !== 'previous').map(entry => [entry.bookmarkId, entry.parentId]), [['B', 'old']])
+    assert.deepEqual(result.recycleIds, entries.filter(entry => entry.recycleId !== 'previous').map(entry => entry.recycleId))
+    const undone = await undoDormantOperation(result.undoSnapshot)
+    assert.equal(undone.restoredCount, 1)
+    assert.deepEqual(env.findNode('old')?.children?.map(node => node.url), [dormantSelection('B').url])
+    assert.deepEqual(env.findNode('manual')?.children?.map(node => node.id), ['A'])
+    assert.deepEqual((await loadRecycleBinEntries()).map(entry => entry.recycleId), ['previous'])
+  } finally { try { await env.flushCleanups() } finally { env.restore() } }
+})
+
+test('dormant trash reports stale identities separately from lookup and deletion failures, then allows a fresh selection', async () => {
+  const env = installFullMockEnv([
+    { id: 'old', title: '旧目录', children: [dormantSelection('changed', 'old', 'https://qa.invalid/new'), dormantSelection('read'), dormantSelection('remove')] },
+    { id: 'manual', title: '新目录', children: [dormantSelection('moved', 'manual')] }
+  ])
+  try {
+    env.trashProbe.unreadable = 'read'; env.trashProbe.failTree = true; env.trashProbe.failRemove = 'remove'
+    const result = await trashDormantBookmarks(['changed', 'moved', 'read', 'remove'].map(id => dormantSelection(id)))
+    assert.equal(result.deletedCount, 0)
+    assert.equal(result.skippedCount, 2)
+    assert.equal(result.readFailedCount, 1)
+    assert.equal(result.failedCount, 2)
+    assert.deepEqual(result.recycleIds, [])
+    assert.equal(result.undoSnapshot, null)
+    assert.deepEqual(env.trashProbe.removeCalls, ['remove'])
+    assert.deepEqual(await loadRecycleBinEntries(), [])
+    env.trashProbe.unreadable = ''; env.trashProbe.failTree = false; env.trashProbe.failRemove = ''
+    const missing = await trashDormantBookmarks([dormantSelection('missing')])
+    assert.equal(missing.skippedCount, 1)
+    assert.equal(missing.failedCount, 0)
+    const retry = await trashDormantBookmarks([dormantSelection('read')])
+    assert.deepEqual(retry.deletedIds, ['read'])
+    assert.deepEqual(env.trashProbe.removeCalls, ['remove', 'read'])
+  } finally { try { await env.flushCleanups() } finally { env.restore() } }
+})
+
+test('reconciling a staged row preserves confirmed deletions if the first recycle cleanup write fails', async () => {
+  const env = installFullMockEnv([{ id: 'old', title: '旧目录', children: [dormantSelection('A'), dormantSelection('B')] },
+    { id: 'manual', title: '新目录', children: [] }])
+  try {
+    env.store[STORAGE_KEYS.recycleBin] = [{ recycleId: 'untouched', deletedAt: 1 }]
+    let moved = false
+    let rejected = false
+    env.trashProbe.onStageWrite = stages => {
+      if (!moved && stages.some(stage => stage.entries.some(entry => entry.bookmarkId === 'A'))) {
+        const folder = env.findNode('old')!
+        const bookmark = folder.children!.shift()!
+        bookmark.parentId = 'manual'; bookmark.index = 0
+        env.findNode('manual')!.children!.push(bookmark)
+        moved = true
+      }
+    }
+    env.trashProbe.onBinWrite = entries => {
+      if (moved && !rejected && entries.some(entry => entry.bookmarkId === 'B') && !entries.some(entry => entry.bookmarkId === 'A')) {
+        rejected = true
+        throw new Error('QA: first cleanup write failed')
+      }
+    }
+    const result = await trashDormantBookmarks([dormantSelection('A'), dormantSelection('B')])
+    assert.equal(rejected, true)
+    assert.equal(result.skippedCount, 1)
+    assert.deepEqual(result.deletedIds, ['B'])
+    assert.deepEqual(env.trashProbe.removeCalls, ['B'])
+    assert.deepEqual((await loadRecycleBinEntries()).map(entry => entry.recycleId), [...result.recycleIds, 'untouched'])
+    assert.equal((await undoDormantOperation(result.undoSnapshot)).restoredCount, 1)
+    assert.deepEqual(env.findNode('manual')?.children?.map(node => node.id), ['A'])
+  } finally { try { await env.flushCleanups() } finally { env.restore() } }
+})
+
+test('two refused public writes cannot expose skipped A or consume the successful deletion receipt for B', async () => {
+  const env = installFullMockEnv([{ id: 'old', title: '同名', children: [dormantSelection('A'), dormantSelection('B')] },
+    { id: 'manual', title: '同名', children: [] }])
+  try {
+    env.store[STORAGE_KEYS.recycleBin] = [{ recycleId: 'untouched', deletedAt: 1 }]
+    let capturedA = ''
+    let reads = 0
+    let refused = 0
+    env.trashProbe.onGet = id => {
+      if (id !== 'A' || ++reads !== 2) return
+      const moved = env.findNode('old')!.children!.shift()!
+      moved.parentId = 'manual'; moved.index = 0
+      env.findNode('manual')!.children!.push(moved)
+    }
+    env.trashProbe.onStageWrite = stages => {
+      const entry = stages.flatMap(stage => stage.entries).find(row => row.bookmarkId === 'A')
+      if (entry) capturedA = entry.recycleId
+    }
+    env.trashProbe.onBinWrite = entries => {
+      if (entries.some(row => row.bookmarkId === 'B') && !entries.some(row => row.bookmarkId === 'A') && refused < 2) {
+        refused++; throw new Error('QA: recycle list unavailable')
+      }
+    }
+    const result = await trashDormantBookmarks([dormantSelection('A'), dormantSelection('B')])
+    assert.equal(refused, 2)
+    assert.deepEqual(env.trashProbe.removeCalls, ['B'])
+    assert.deepEqual(result.deletedIds, ['B'])
+    assert.equal(result.skippedCount, 1)
+    assert.equal(result.recycleSyncPending, true)
+    assert.deepEqual(result.undoSnapshot?.kind === 'trash' && result.undoSnapshot.recycleIds, result.recycleIds)
+    assert.equal(result.recycleIds.length, 1)
+    assert.ok(capturedA && !result.recycleIds.includes(capturedA))
+    assert.deepEqual((env.store[STORAGE_KEYS.recycleBin] as RecycleEntry[]).map(row => row.recycleId), ['untouched'])
+    env.findNode('A')!.url = 'https://qa.invalid/manual-edit'
+    await assert.rejects(restoreBookmarkFromRecycleEntry(capturedA))
+    assert.deepEqual(env.findNode('old')!.children, [])
+    const undo = await undoDormantOperation(result.undoSnapshot)
+    assert.equal(undo.restoredCount, 1)
+    assert.equal(env.findNode('old')!.children![0].url, dormantSelection('B').url)
+    assert.equal(env.findNode('manual')!.children![0].url, 'https://qa.invalid/manual-edit')
+    await assert.rejects(restoreBookmarkFromRecycleEntry(result.recycleIds[0]))
+    const replay = await undoDormantOperation(result.undoSnapshot)
+    assert.equal(replay.restoredCount, 0)
+    assert.equal(replay.skippedCount, 1)
+    assert.deepEqual(replay.remainingRecycleIds, [])
+    assert.equal(env.findNode('old')!.children!.length, 1)
+    assert.deepEqual((await loadRecycleBinEntries()).map(row => row.recycleId), ['untouched'])
+    assert.deepEqual(env.trashProbe.removeCalls, ['B'])
+  } finally { try { await env.flushCleanups() } finally { env.restore() } }
+})
+
+test('private preparation must persist before removal, and a missing source cannot promote an unconfirmed row', async () => {
+  const env = installFullMockEnv([{ id: 'old', title: '旧目录', children: [dormantSelection('A')] }])
+  try {
+    env.trashProbe.onStageWrite = () => { throw new Error('QA: no durable preparation') }
+    await assert.rejects(trashDormantBookmarks([dormantSelection('A')]), /no durable preparation/)
+    assert.deepEqual(env.trashProbe.removeCalls, [])
+    assert.deepEqual(env.findNode('old')!.children!.map(node => node.id), ['A'])
+    env.trashProbe.onStageWrite = () => {}
+    const recycleId = 'dormant-recycle-unconfirmed'
+    env.store[STORAGE_KEYS.dormantRecycleJournal] = [{ id: 'abandoned', phase: 'prepared', entries: [{
+      recycleId, bookmarkId: 'A', parentId: 'old', title: 'A', url: dormantSelection('A').url, deletedAt: 1
+    }] }]
+    env.findNode('old')!.children = []
+    assert.deepEqual(await loadRecycleBinEntries(), [])
+    await assert.rejects(restoreBookmarkFromRecycleEntry(recycleId), /记录已不存在/)
+    assert.deepEqual(env.findNode('old')!.children, [])
+    assert.deepEqual(env.trashProbe.removeCalls, [])
+  } finally { try { await env.flushCleanups() } finally { env.restore() } }
+})
+
+test('a missing selected parent is never a wildcard; a separate fresh lookup can establish a valid match', async () => {
+  const env = installFullMockEnv([{ id: 'old', title: '旧目录', children: [dormantSelection('A')] }])
+  try {
+    const invalid = await trashDormantBookmarks([dormantSelection('A', '')])
+    assert.equal(invalid.readFailedCount, 1)
+    assert.equal(invalid.undoSnapshot, null)
+    assert.deepEqual(env.trashProbe.removeCalls, [])
+    assert.deepEqual(await loadRecycleBinEntries(), [])
+    env.trashProbe.unreadable = 'A'
+    const valid = await trashDormantBookmarks([dormantSelection('A')])
+    assert.equal(valid.readFailedCount, 0)
+    assert.deepEqual(valid.deletedIds, ['A'])
+    assert.deepEqual(env.trashProbe.removeCalls, ['A'])
+  } finally { try { await env.flushCleanups() } finally { env.restore() } }
+})
+
+test('other batch recycle callers do not implicitly turn recovery metadata into a parent precondition', async () => {
+  const env = installFullMockEnv([{ id: 'manual', title: '新目录', children: [dormantSelection('A', 'manual')] }])
+  try {
+    const { id, folderPath, ...item } = dormantSelection('A', 'old')
+    const result = await deleteBookmarksBatchToRecycle([{ ...item, bookmarkId: id, path: folderPath }], '普通批删')
+    assert.deepEqual(result.deletedIds, ['A'])
+    assert.deepEqual(env.trashProbe.removeCalls, ['A'])
+  } finally { try { await env.flushCleanups() } finally { env.restore() } }
 })
 
 test('dormant trash clears alarms, workspace pins, read-later bindings, and orphan snapshots while preserving recycle bin snapshot', async () => {

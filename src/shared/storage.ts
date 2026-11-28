@@ -11,7 +11,8 @@ interface LocalStorageWriteOptions {
 let fallbackTransactionQueue = Promise.resolve()
 
 export function getLocalStorage<T extends Record<string, unknown> = Record<string, unknown>>(
-  keys: string | string[] | Record<string, unknown> | null
+  keys: string | string[] | Record<string, unknown> | null,
+  { requireSnapshot = false } = {}
 ): Promise<T> {
   return new Promise((resolve, reject) => {
     chrome.storage.local.get(keys as never, (items) => {
@@ -21,6 +22,10 @@ export function getLocalStorage<T extends Record<string, unknown> = Record<strin
         return
       }
 
+      if (requireSnapshot && (!items || typeof items !== 'object' || Array.isArray(items))) {
+        reject(new Error('未能读取本地存储，请重试。'))
+        return
+      }
       resolve((items || {}) as T)
     })
   })

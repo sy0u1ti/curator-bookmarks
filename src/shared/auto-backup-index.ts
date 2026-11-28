@@ -1,5 +1,5 @@
 import { AUTO_BACKUP_RETENTION_LIMIT, STORAGE_KEYS } from './constants.js'
-import { getLocalStorage, setLocalStorage, withLocalStorageTransaction } from './storage.js'
+import { getLocalStorage, setLocalStorage, withLocalStorageTransaction, type LocalStorageTransaction } from './storage.js'
 
 export const AUTO_BACKUP_STAGED_CAPACITY = 16
 const STAGE_LEASE_LOCK_PREFIX = 'curator:auto-backup-stage:'
@@ -564,43 +564,41 @@ async function markAutoBackupIndexEntryDiscarding(backupId: string): Promise<'ma
   })
 }
 
-async function removeAutoBackupIndexEntryById(backupId: string): Promise<boolean> {
-  return withLocalStorageTransaction(async (transaction) => {
-    const stored = await getLocalStorage([STORAGE_KEYS.autoBackupIndex])
-    const entries = Array.isArray(stored[STORAGE_KEYS.autoBackupIndex]) ? stored[STORAGE_KEYS.autoBackupIndex] as AutoBackupIndexEntry[] : []
-    const nextEntries = entries.filter((item) => !(item && typeof item === 'object' && item.backupId === backupId))
-    if (nextEntries.length === entries.length) return false
-    await setLocalStorage({ [STORAGE_KEYS.autoBackupIndex]: nextEntries }, { transaction })
-    return true
-  })
+async function removeAutoBackupIndexEntryById(backupId: string, transaction?: LocalStorageTransaction): Promise<boolean> {
+  if (!transaction) return withLocalStorageTransaction(active => removeAutoBackupIndexEntryById(backupId, active))
+  const stored = await getLocalStorage([STORAGE_KEYS.autoBackupIndex])
+  const entries = Array.isArray(stored[STORAGE_KEYS.autoBackupIndex]) ? stored[STORAGE_KEYS.autoBackupIndex] as AutoBackupIndexEntry[] : []
+  const nextEntries = entries.filter((item) => !(item && typeof item === 'object' && item.backupId === backupId))
+  if (nextEntries.length === entries.length) return false
+  await setLocalStorage({ [STORAGE_KEYS.autoBackupIndex]: nextEntries }, { transaction })
+  return true
 }
 
-async function appendCommittedAutoBackupIndexEntry(entry: AutoBackupIndexEntry, retentionLimit: number): Promise<string[]> {
-  return withLocalStorageTransaction(async (transaction) => {
-    const stored = await getLocalStorage([STORAGE_KEYS.autoBackupIndex])
-    const { committed, activeStaged, discarding } = partitionAutoBackupIndex(stored[STORAGE_KEYS.autoBackupIndex])
-    const filteredCommitted = committed.filter((item) => item.backupId !== entry.backupId)
-    const filteredActiveStaged = activeStaged.filter((item) => item.backupId !== entry.backupId)
-    const filteredDiscarding = discarding.filter((item) => item.backupId !== entry.backupId)
-    const maxSeq = filteredCommitted.reduce((max, item) => Math.max(max, getCommittedSeq(item)), 0)
-    const allCommitted = [toCommittedEntry(entry, maxSeq + 1), ...filteredCommitted].sort(compareCommittedAutoBackupEntries)
-    const { keptCommitted, nextDiscarding, prunedIds } = splitCommittedRetention(allCommitted, retentionLimit, filteredDiscarding)
-    await setLocalStorage({ [STORAGE_KEYS.autoBackupIndex]: [...keptCommitted, ...filteredActiveStaged, ...nextDiscarding] }, { transaction })
-    return prunedIds
-  })
+async function appendCommittedAutoBackupIndexEntry(entry: AutoBackupIndexEntry, retentionLimit: number, transaction?: LocalStorageTransaction): Promise<string[]> {
+  if (!transaction) return withLocalStorageTransaction(active => appendCommittedAutoBackupIndexEntry(entry, retentionLimit, active))
+  const stored = await getLocalStorage([STORAGE_KEYS.autoBackupIndex])
+  const { committed, activeStaged, discarding } = partitionAutoBackupIndex(stored[STORAGE_KEYS.autoBackupIndex])
+  const filteredCommitted = committed.filter((item) => item.backupId !== entry.backupId)
+  const filteredActiveStaged = activeStaged.filter((item) => item.backupId !== entry.backupId)
+  const filteredDiscarding = discarding.filter((item) => item.backupId !== entry.backupId)
+  const maxSeq = filteredCommitted.reduce((max, item) => Math.max(max, getCommittedSeq(item)), 0)
+  const allCommitted = [toCommittedEntry(entry, maxSeq + 1), ...filteredCommitted].sort(compareCommittedAutoBackupEntries)
+  const { keptCommitted, nextDiscarding, prunedIds } = splitCommittedRetention(allCommitted, retentionLimit, filteredDiscarding)
+  await setLocalStorage({ [STORAGE_KEYS.autoBackupIndex]: [...keptCommitted, ...filteredActiveStaged, ...nextDiscarding] }, { transaction })
+  return prunedIds
 }
 
 async function finalizeDiscardingBackupIds(
   backupIds: Iterable<string>,
   adapter: AutoBackupStoreAdapter,
-  options: { clearLedgerIds?: ReadonlySet<string>; throwOnLedgerError?: boolean } = {}
+  options: { clearLedgerIds?: ReadonlySet<string>; throwOnLedgerError?: boolean; transaction?: LocalStorageTransaction } = {}
 ): Promise<unknown> {
   let firstError: unknown = null
   for (const backupId of backupIds) {
     if (!backupId) continue
     try {
       await adapter.deletePayload(backupId)
-      await removeAutoBackupIndexEntryById(backupId)
+      await removeAutoBackupIndexEntryById(backupId, options.transaction)
       if (options.clearLedgerIds?.has(backupId) || fallbackSettlementLedger.has(backupId)) {
         await clearSettlementIntent(adapter, backupId, { throwOnError: Boolean(options.throwOnLedgerError) })
       }
@@ -966,23 +964,24 @@ export async function stageAutoBackupWithStore(
 
 export async function createAutoBackupWithStore(
   options: AutoBackupBeforeDangerousOperationOptions,
-  adapter: AutoBackupStoreAdapter
+  adapter: AutoBackupStoreAdapter,
+  transaction?: LocalStorageTransaction
 ): Promise<AutoBackupHookResult> {
   const createdAt = options.now ?? Date.now()
   const retentionLimit = normalizeRetentionLimit(options.retentionLimit)
 
   try {
-    await reconcileAutoBackupSettlementsWithStore(adapter, { strict: false })
+    if (!transaction) await reconcileAutoBackupSettlementsWithStore(adapter, { strict: false })
     const { result, entry } = await buildAndPutAutoBackupPayload(options, createdAt, retentionLimit, adapter)
     let prunedIds: string[]
     try {
-      prunedIds = await appendCommittedAutoBackupIndexEntry(entry, retentionLimit)
+      prunedIds = await appendCommittedAutoBackupIndexEntry(entry, retentionLimit, transaction)
     } catch (indexError) {
       await cleanupOrphanPayload(adapter, result.backupId, retentionLimit)
       throw indexError
     }
     if (prunedIds.length) {
-      const pruneError = await finalizeDiscardingBackupIds(prunedIds, adapter)
+      const pruneError = await finalizeDiscardingBackupIds(prunedIds, adapter, { transaction })
       if (pruneError) throw pruneError
     }
     return result

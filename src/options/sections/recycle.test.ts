@@ -178,6 +178,7 @@ Object.defineProperty(globalThis, 'chrome', {
 const { availabilityState, managerState } = await import('../shared-options/state.js')
 const {
   clearRecycleBin,
+  refreshRecycleBinState,
   restoreSelectedRecycleEntries
 } = await import('./recycle.js')
 const {
@@ -224,6 +225,67 @@ function recycleEntry(id: string) {
     deletedAt: 1
   }
 }
+
+test('one read of both keys publishes only the latest rows, selection and count; errors keep the last trustworthy view', async () => {
+  const { createUiViewStoreSlice } = await import('../../shared/ui-view-store.js')
+  const { STORAGE_KEYS } = await import('../../shared/constants.js')
+  const bin = createUiViewStoreSlice('options', 'recycle-bin', { entries: [], selectedIds: new Set(), status: '' })
+  const controls = createUiViewStoreSlice('options', 'recycle-controls', { entryCount: 0, selectedCount: 0 })
+  const initial = recycleEntry('previous'), deleted = recycleEntry('deleted'), candidate = recycleEntry('candidate')
+  const pending = { id: 'confirmed', phase: 'confirmed', entries: [deleted] }
+  const prepared = { id: 'prepared', phase: 'prepared', entries: [candidate] }
+  let stored = { [STORAGE_KEYS.recycleBin]: [initial], [STORAGE_KEYS.dormantRecycleJournal]: [prepared] }
+  let hold = false, fail = false, reads = 0
+  let release: () => void
+  const previous = chrome.storage.local.get
+  const commits: unknown[] = []
+  const unsubscribe = bin.subscribe(() => {
+    const state = bin.getState()
+    commits.push([state.status, state.entries.map(row => row.recycleId)])
+  })
+  chrome.storage.local.get = ((keys: string[], callback: (value: unknown) => void) => {
+    assert.deepEqual([...keys].sort(), [STORAGE_KEYS.recycleBin, STORAGE_KEYS.dormantRecycleJournal].sort())
+    const value = structuredClone(stored), error = fail
+    reads++
+    const deliver = () => { storageError = error ? 'read refused' : ''; try { callback(value) } finally { storageError = '' } }
+    if (hold) { hold = false; release = deliver } else deliver()
+  }) as typeof chrome.storage.local.get
+  try {
+    await refreshRecycleBinState()
+    managerState.selectedRecycleIds.add(initial.recycleId)
+    stored[STORAGE_KEYS.recycleBin] = []
+    hold = true
+    const oldEmpty = refreshRecycleBinState()
+    const before = reads
+    stored[STORAGE_KEYS.dormantRecycleJournal] = [prepared, pending]
+    const readers = [refreshRecycleBinState(), refreshRecycleBinState()]
+    assert.equal(reads, before)
+    release!()
+    await Promise.all([oldEmpty, ...readers])
+    assert.equal(reads, before + 1)
+    assert.deepEqual(commits, [['ready', ['previous']], ['pending-sync', ['deleted']]])
+    assert.deepEqual([bin.getState().selectedIds.size, controls.getState().entryCount, controls.getState().selectedCount], [0, 1, 0])
+    managerState.selectedRecycleIds.add(deleted.recycleId)
+    fail = true
+    await assert.rejects(refreshRecycleBinState(), /read refused/)
+    assert.deepEqual(commits.at(-1), ['read-error', ['deleted']])
+    assert.deepEqual([controls.getState().entryCount, controls.getState().selectedCount], [1, 1])
+    for (const staleError of [false, true]) {
+      fail = staleError; hold = true
+      stored = { [STORAGE_KEYS.recycleBin]: [deleted], [STORAGE_KEYS.dormantRecycleJournal]: [pending] }
+      const oldDeleted = refreshRecycleBinState()
+      stored = { [STORAGE_KEYS.recycleBin]: [], [STORAGE_KEYS.dormantRecycleJournal]: [prepared] }
+      fail = false
+      const latest = refreshRecycleBinState()
+      const count = commits.length
+      release!()
+      await Promise.all([oldDeleted, latest])
+      assert.deepEqual(commits.slice(count), [['ready', []]])
+      assert.deepEqual([controls.getState().entryCount, controls.getState().selectedCount], [0, 0])
+    }
+    assert.equal(storageWriteCount, 0)
+  } finally { unsubscribe(); chrome.storage.local.get = previous }
+})
 
 test('keeps recycle state and unlocks the UI when persistence fails', async () => {
   const entry = recycleEntry('entry-1')

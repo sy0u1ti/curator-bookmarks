@@ -4,6 +4,7 @@ import {
 } from './constants.js'
 import {
   createBookmark,
+  getFreshBookmarkTree,
   getBookmarkTree,
   removeBookmarkTree
 } from './bookmarks-api.js'
@@ -43,6 +44,7 @@ import { remapRecentTargetFolderIds } from './backup-restore-sync.js'
 import { normalizeBookmarkRemindersState } from './bookmark-reminders.js'
 import { normalizeReadLaterState } from './read-later.js'
 import { remapRecoveryCollections } from './recovery-references.js'
+import { assertRecycleReplacementScope, confirmedRecycleView, keepUnresolvedRecyclePreparations } from './dormant-recycle-journal.js'
 import {
   buildBackupRestoreModeSummaries,
   describeBackupRestoreMode,
@@ -180,9 +182,10 @@ export interface BackupRestoreResult {
 
 export interface JournaledBackupRestoreOptions {
   operationId: string
+  expectedRecycleIds?: string[]
   now?: number
   withMutationLock?: BackupRestoreMutationLock
-  beforeApply?: () => Promise<void>
+  beforeApply?: (transaction?: LocalStorageTransaction) => Promise<void>
 }
 
 export interface BackupRestoreRecoveryOptions {
@@ -275,7 +278,7 @@ export async function createCuratorBackupFile(
     return result.icons
   }
   const [recycleBin, customIcons] = await Promise.all([
-    Promise.all(normalizeUnknownArray(stored[STORAGE_KEYS.recycleBin]).map(async value => {
+    Promise.all(confirmedRecycleView(stored).entries.map(async value => {
     const entry = normalizeObject(value)
     if (!entry.customIcon) return value
     const { customIcon: _icon, ...rest } = entry
@@ -464,9 +467,11 @@ export async function buildBackupRestorePreview(
 
 export function restoreCuratorBackup(
   backup: CuratorBackupFileV1,
-  mode: BackupRestoreMode
+  mode: BackupRestoreMode,
+  expectedRecycleIds?: string[]
 ): Promise<BackupRestoreResult> {
   return withLocalStorageTransaction(async (transaction) => {
+    if (mode === 'safeFull') await assertRecycleReplacementScope(expectedRecycleIds)
     const snapshot = await captureBackupRestoreSnapshot(backup, mode, transaction)
     let tagStateMayHaveChanged = false
     let storageStateMayHaveChanged = false
@@ -501,6 +506,7 @@ export async function executeJournaledCuratorBackupRestore(
   mode: BackupRestoreMode,
   {
     operationId: rawOperationId,
+    expectedRecycleIds,
     now = Date.now(),
     withMutationLock,
     beforeApply
@@ -538,8 +544,12 @@ export async function executeJournaledCuratorBackupRestore(
       mode,
       withMutationLock,
       async () => {
-        await beforeApply?.()
+        if (mode !== 'safeFull') await beforeApply?.()
         return withLocalStorageTransaction(async (transaction) => {
+        if (mode === 'safeFull') {
+          await assertRecycleReplacementScope(expectedRecycleIds)
+          await beforeApply?.(transaction)
+        }
         const snapshot = await captureBackupRestoreSnapshot(backup, mode, transaction)
         const restoreFolderTitle = buildJournaledRestoreFolderTitle(operationId, now)
         let journal: BackupRestoreJournal = {
@@ -686,12 +696,12 @@ async function captureBackupRestoreSnapshot(
 ): Promise<BackupRestoreSnapshot> {
   const restoreStorageKeys = getBackupRestoreStorageKeys(backup, mode)
   const [currentTree, previousTagIndex, previousStorage] = await Promise.all([
-    getBookmarkTree(),
+    mode === 'safeFull' ? getFreshBookmarkTree() : getBookmarkTree(),
     mode === 'tagsOnly' || mode === 'safeFull' || mode === 'bookmarksOnly'
       ? loadBookmarkTagIndex({ transaction })
       : Promise.resolve(null),
     restoreStorageKeys.length
-      ? getLocalStorage(restoreStorageKeys)
+      ? getLocalStorage(restoreStorageKeys, { requireSnapshot: mode === 'safeFull' })
       : Promise.resolve({})
   ])
   const currentData = extractBookmarkData(currentTree[0])
@@ -857,9 +867,13 @@ async function applyCuratorBackupRestore(
       snapshot.previousStorage[STORAGE_KEYS.aiProviderSettings],
       backup.storage.aiProviderSettings
     )
+    const storageSections = Object.keys(localPayload).length
+    if (Object.hasOwn(snapshot.previousStorage, STORAGE_KEYS.dormantRecycleJournal)) {
+      localPayload[STORAGE_KEYS.dormantRecycleJournal] = keepUnresolvedRecyclePreparations(snapshot.previousStorage, snapshot.currentBookmarks)
+    }
     await hooks.beforeStorageChange?.(localPayload)
     await setLocalStorage(localPayload, { transaction })
-    result.restored.storageSections = Object.keys(localPayload).length
+    result.restored.storageSections = storageSections
   }
 
   return result
@@ -972,9 +986,10 @@ export function stageAutoBackupBeforeDangerousOperation(
 }
 
 export function createAutoBackupBeforeDangerousOperation(
-  options: AutoBackupBeforeDangerousOperationOptions
+  options: AutoBackupBeforeDangerousOperationOptions,
+  transaction?: LocalStorageTransaction
 ): Promise<AutoBackupHookResult> {
-  return createAutoBackupWithStore(options, createAutoBackupStoreAdapter())
+  return createAutoBackupWithStore(options, createAutoBackupStoreAdapter(), transaction)
 }
 
 function normalizeNewTabActivityForBackup(rawActivity: unknown): NewTabActivityRepositoryState {
@@ -1012,6 +1027,7 @@ function normalizeNewTabActivityForBackup(rawActivity: unknown): NewTabActivityR
 async function getBackupStorageSnapshot(): Promise<Record<string, unknown>> {
   return getLocalStorage([
     STORAGE_KEYS.recycleBin,
+    STORAGE_KEYS.dormantRecycleJournal,
     STORAGE_KEYS.ignoreRules,
     STORAGE_KEYS.redirectCache,
     ...Object.values(NEWTAB_BACKUP_FIELDS),
@@ -1019,7 +1035,7 @@ async function getBackupStorageSnapshot(): Promise<Record<string, unknown>> {
     STORAGE_KEYS.popupPreferences,
     STORAGE_KEYS.aiRejectedSuggestions,
     STORAGE_KEYS.aiProviderSettings
-  ])
+  ], { requireSnapshot: true })
 }
 
 function getExtensionVersion(): string {
@@ -1065,6 +1081,7 @@ function getBackupRestoreStorageKeys(
     keys.push(
       ...Object.keys(buildBackupPreferencesPayload(backup.storage.preferences)),
       STORAGE_KEYS.recycleBin,
+      STORAGE_KEYS.dormantRecycleJournal,
       STORAGE_KEYS.ignoreRules,
       STORAGE_KEYS.redirectCache,
       STORAGE_KEYS.popupPreferences,

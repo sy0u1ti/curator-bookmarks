@@ -280,7 +280,7 @@ export function DormantBookmarksPanel({ active = true }: DormantBookmarksPanelPr
   const [excludeTaggedOrNoted, setExcludeTaggedOrNoted] = useState<boolean>(false)
   const [neverVisitedOnly, setNeverVisitedOnly] = useState<boolean>(false)
 
-  const [selectedBookmarkIds, setSelectedBookmarkIds] = useState<Set<string>>(() => new Set())
+  const [selection, setSelection] = useState(() => new Map<string, Pick<DormantBookmarkItem, 'url' | 'parentId'>>())
   const [currentPage, setCurrentPage] = useState<number>(1)
   const [lastUndo, setLastUndo] = useState<DormantOperationUndoSnapshot | null>(null)
   const [trashConfirmOpen, setTrashConfirmOpen] = useState<boolean>(false)
@@ -650,14 +650,14 @@ export function DormantBookmarksPanel({ active = true }: DormantBookmarksPanelPr
 
   const selectedItems = useMemo(() => {
     const matched: DormantBookmarkItem[] = []
-    for (const bookmarkId of selectedBookmarkIds) {
+    for (const bookmarkId of selection.keys()) {
       const item = reportItemById.get(bookmarkId)
       if (item) {
         matched.push(item)
       }
     }
     return matched
-  }, [selectedBookmarkIds, reportItemById])
+  }, [selection, reportItemById])
 
   const selectedIdSet = useMemo(
     () => new Set(selectedItems.map((item) => item.id)),
@@ -671,39 +671,18 @@ export function DormantBookmarksPanel({ active = true }: DormantBookmarksPanelPr
   const hasSelection = selectedItems.length > 0
   const isBusy = busyAction !== 'idle' || loading
 
-  const handleToggleItemSelection = (bookmarkId: string, checked: boolean) => {
-    setSelectedBookmarkIds((previousSelection) => {
-      const nextSelection = new Set(previousSelection)
-      if (checked) {
-        nextSelection.add(bookmarkId)
-      } else {
-        nextSelection.delete(bookmarkId)
+  const updateSelection = (items: readonly DormantBookmarkItem[], checked: boolean, replace = false) => {
+    setSelection(previous => {
+      const next = replace ? new Map<string, { url: string; parentId: string }>() : new Map(previous)
+      for (const item of items) {
+        if (checked) next.set(item.id, previous.get(item.id) ?? { url: item.url, parentId: item.parentId })
+        else next.delete(item.id)
       }
-      return nextSelection
+      return next
     })
   }
 
-  const handleToggleSelectPage = (checked: boolean) => {
-    setSelectedBookmarkIds((previousSelection) => {
-      const nextSelection = new Set(previousSelection)
-      for (const item of pageItems) {
-        if (checked) {
-          nextSelection.add(item.id)
-        } else {
-          nextSelection.delete(item.id)
-        }
-      }
-      return nextSelection
-    })
-  }
-
-  const handleSelectAllFiltered = () => {
-    setSelectedBookmarkIds(new Set(report.items.map((item) => item.id)))
-  }
-
-  const handleClearSelection = () => {
-    setSelectedBookmarkIds(new Set())
-  }
+  const handleClearSelection = () => setSelection(new Map())
 
   const handleRescan = async () => {
     if (mutatingRef.current || isBusy) {
@@ -824,7 +803,7 @@ export function DormantBookmarksPanel({ active = true }: DormantBookmarksPanelPr
         setStatusTone('neutral')
       }
 
-      setSelectedBookmarkIds(new Set())
+      handleClearSelection()
     } catch (error) {
       if (!mountedRef.current) {
         return
@@ -895,7 +874,7 @@ export function DormantBookmarksPanel({ active = true }: DormantBookmarksPanelPr
         setStatusTone(tagResult.truncatedCount > 0 ? 'warning' : 'success')
       }
 
-      setSelectedBookmarkIds(new Set())
+      handleClearSelection()
     } catch (error) {
       if (!mountedRef.current) {
         return
@@ -916,10 +895,16 @@ export function DormantBookmarksPanel({ active = true }: DormantBookmarksPanelPr
       return
     }
 
+    const trashSelection = selectedItems.flatMap(({ id, title, index, folderPath }) => {
+      const checked = selection.get(id)
+      return checked ? [{ id, title, index, folderPath, ...checked }] : []
+    })
+    if (!trashSelection.length) return
+
     mutatingRef.current = true
     setBusyAction('trashing')
     setStatusMessage(
-      `正在创建自动备份并将 ${selectedItems.length} 条沉睡书签移入回收站…`
+      `正在创建自动备份并将 ${trashSelection.length} 条沉睡书签移入回收站…`
     )
     setStatusTone('neutral')
 
@@ -927,40 +912,34 @@ export function DormantBookmarksPanel({ active = true }: DormantBookmarksPanelPr
       await createAutoBackupBeforeDangerousOperation({
         kind: 'batch-delete',
         source: 'options',
-        reason: `陈年书签移入回收站（${selectedItems.length} 条）`,
-        targetBookmarkIds: selectedItems.map((item) => item.id),
-        estimatedChangeCount: selectedItems.length
+        reason: `陈年书签移入回收站（${trashSelection.length} 条）`,
+        targetBookmarkIds: trashSelection.map(item => item.id),
+        estimatedChangeCount: trashSelection.length
       })
 
       const trashResult = await withSuppressedAutoBookmarkMutations(
-        () => trashDormantBookmarks(selectedItems),
+        () => trashDormantBookmarks(trashSelection),
         { reason: 'dormant-bookmarks-trash' }
       )
       if (!mountedRef.current) {
         return
       }
 
-      if (trashResult.undoSnapshot) {
-        setLastUndo(trashResult.undoSnapshot)
-      }
-
+      setLastUndo(trashResult.undoSnapshot)
       const details: string[] = []
-      if (trashResult.deletedCount > 0) {
-        details.push(`已将 ${trashResult.deletedCount} 条书签移入回收站`)
-      }
-      if (trashResult.failedCount > 0) {
-        details.push(`${trashResult.failedCount} 条未能移入`)
-      }
-      if (trashResult.deletedCount > 0 && trashResult.failedCount === 0) {
-        details.push('已自动备份并支持一键撤销')
-        setStatusMessage(`${details.join('，')}。`)
-        setStatusTone('success')
-      } else {
-        setStatusMessage(details.length > 0 ? `${details.join('，')}。` : '没有可移入回收站的书签。')
-        setStatusTone(trashResult.failedCount > 0 ? 'warning' : 'neutral')
-      }
-
-      setSelectedBookmarkIds(new Set())
+      if (trashResult.deletedCount) details.push(trashResult.recycleSyncPending
+        ? `已删除 ${trashResult.deletedCount} 条书签` : `已将 ${trashResult.deletedCount} 条书签移入回收站`)
+      if (trashResult.skippedCount) details.push(`${trashResult.skippedCount} 条已不在所选位置或网址已变，已跳过`)
+      if (trashResult.readFailedCount) details.push(`${trashResult.readFailedCount} 条读取失败，请重新扫描后再选`)
+      const removeFailed = trashResult.failedCount - trashResult.readFailedCount
+      if (removeFailed) details.push(`${removeFailed} 条未能移入回收站`)
+      if (trashResult.recycleSyncPending) details.push(trashResult.deletedCount
+        ? '回收站记录尚未同步，存储恢复后可撤销已删除的条目' : '暂存记录待清理，没有删除书签')
+      else if (trashResult.deletedCount) details.push('已自动备份并支持一键撤销')
+      setStatusMessage(details.length ? details.join('；') + '。' : '没有可移入回收站的书签。')
+      setStatusTone(trashResult.recycleSyncPending ? 'warning' : trashResult.failedCount ? (trashResult.deletedCount || trashResult.skippedCount ? 'warning' : 'error')
+        : trashResult.skippedCount ? 'neutral' : trashResult.deletedCount ? 'success' : 'neutral')
+      handleClearSelection()
     } catch (error) {
       if (!mountedRef.current) {
         return
@@ -995,7 +974,9 @@ export function DormantBookmarksPanel({ active = true }: DormantBookmarksPanelPr
       if (!mountedRef.current) {
         return
       }
-      setLastUndo(null)
+      const remaining = undoResult.remainingRecycleIds
+      setLastUndo(snapshotToUndo.kind === 'trash' && remaining?.length
+        ? { ...snapshotToUndo, recycleIds: remaining, summary: `剩余 ${remaining.length} 条回收站书签` } : null)
 
       const details: string[] = []
       if (undoResult.restoredCount > 0) {
@@ -1008,7 +989,7 @@ export function DormantBookmarksPanel({ active = true }: DormantBookmarksPanelPr
         details.push(`跳过外部已改动的 ${undoResult.skippedCount} 条`)
       }
       if (undoResult.failedCount > 0) {
-        details.push(`${undoResult.failedCount} 条恢复失败`)
+        details.push(remaining?.length ? `${remaining.length} 条未恢复，可再次撤销重试` : `${undoResult.failedCount} 条恢复失败`)
       }
 
       if (undoResult.failedCount > 0) {
@@ -1292,7 +1273,7 @@ export function DormantBookmarksPanel({ active = true }: DormantBookmarksPanelPr
               type="button"
               variant="ghost"
               disabled={isBusy || pageItems.length === 0}
-              onClick={() => handleToggleSelectPage(!allPageSelected)}
+              onClick={() => updateSelection(pageItems, !allPageSelected)}
             >
               {allPageSelected ? '取消当前页全选' : '全选当前页'}
             </Button>
@@ -1435,7 +1416,7 @@ export function DormantBookmarksPanel({ active = true }: DormantBookmarksPanelPr
                     当前页全选（{pageItems.length} 条）
                   </span>
                 }
-                onCheckedChange={(checked) => handleToggleSelectPage(Boolean(checked))}
+                onCheckedChange={(checked) => updateSelection(pageItems, Boolean(checked))}
               />
               <span className="text-xs text-ds-text-muted tabular-nums">
                 {loading && !hasLoadedOnce
@@ -1450,7 +1431,7 @@ export function DormantBookmarksPanel({ active = true }: DormantBookmarksPanelPr
                 type="button"
                 variant="ghost"
                 disabled={isBusy || allFilteredSelected}
-                onClick={handleSelectAllFiltered}
+                onClick={() => updateSelection(report.items, true, true)}
               >
                 {allFilteredSelected
                   ? `已选中全部筛选结果 (${report.items.length})`
@@ -1476,7 +1457,7 @@ export function DormantBookmarksPanel({ active = true }: DormantBookmarksPanelPr
                       aria-label={`选择书签 ${item.title}`}
                       className={`${OPTION_RESULT_CHECKBOX_CLASS} mt-0.5`}
                       onCheckedChange={(checked) =>
-                        handleToggleItemSelection(item.id, Boolean(checked))
+                        updateSelection([item], Boolean(checked))
                       }
                     />
 

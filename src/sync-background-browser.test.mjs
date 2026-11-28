@@ -66,7 +66,7 @@ for (const kind of ['legacy', 'current']) {
   await build({
     stdin: {
       contents: `export { requestBackupRestore } from './src/shared/messages.ts';
-        export { createCuratorBackupFile, listAutoBackupPoints, createAutoBackupBeforeDangerousOperation } from './src/shared/backup.ts';
+        export { createCuratorBackupFile, describeBackupRestoreMode, listAutoBackupPoints, createAutoBackupBeforeDangerousOperation } from './src/shared/backup.ts';
         export { saveManualBookmarkTags, setBookmarkNotes, loadBookmarkTagIndex } from './src/shared/bookmark-tags.ts';`,
       resolveDir: process.cwd()
     },

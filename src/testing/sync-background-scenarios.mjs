@@ -126,15 +126,20 @@ export async function runBackgroundChecks(task, config) {
     })
     await page.waitForFunction(() => window.__qaLockHeld)
     try {
-      await assert.rejects(() => page.evaluate(backup =>
-        window.__qaApi.requestBackupRestore('qa-locked-restore', backup, 'safeFull'), backup), /同步正在进行/)
+      await assert.rejects(() => page.evaluate(async backup => {
+        const { expectedRecycleIds } = await window.__qaApi.describeBackupRestoreMode(backup, 'safeFull')
+        return window.__qaApi.requestBackupRestore('qa-locked-restore', backup, 'safeFull', expectedRecycleIds)
+      }, backup), /同步正在进行/)
     } finally {
       await page.evaluate(() => window.__qaReleaseLock())
     }
     note('A real Web Lock held by sync prevents restore without altering the tree')
     await page.evaluate(id => chrome.bookmarks.remove(id), seed.bookmark)
     await add(seed.folder, 'Keep a later bookmark', 'https://curator-qa.invalid/later')
-    const restored = await page.evaluate(backup => window.__qaApi.requestBackupRestore('qa-actual-restore', backup, 'safeFull'), backup)
+    const restored = await page.evaluate(async backup => {
+      const { expectedRecycleIds } = await window.__qaApi.describeBackupRestoreMode(backup, 'safeFull')
+      return window.__qaApi.requestBackupRestore('qa-actual-restore', backup, 'safeFull', expectedRecycleIds)
+    }, backup)
     assert.equal(restored.restored.copiedBookmarks, 1)
     assert.deepEqual(await urls('0'), ['https://curator-qa.invalid/backup', 'https://curator-qa.invalid/later'])
     // Safe restore copies missing instances to its own recovery folder. The
