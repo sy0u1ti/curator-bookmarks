@@ -320,3 +320,102 @@
   - **涉及文件**：`src/newtab/components/WallpaperGalleryModal.tsx`、`src/newtab/newtab.css`、`src/newtab/wallpaper-gallery.test.ts`。
   - **设计规格（最小改动范围）**：1）纯色语义底栏替代渐变：移除 `WallpaperGalleryModal.tsx:525` 的 `bg-gradient-to-t` 类，改为底部紧凑纯色语义信息条（使用 `--ds-page` 透明度语义色与 `border-t border-ds-border-subtle`，严禁引入 `backdrop-blur`、`group-hover:scale-*` 或任何渐变，保持 `src/newtab/wallpaper-gallery.test.ts:2139` 性能与无障碍契约）；将第 476–495、525–555 行的非 4px 间距统一校准为 `0 / 4 / 8 / 12px`；2）异步缩略图柔焦显影（转化 `detail.design`《Blurred Image Appearing》与 `vibedesign.tips`《善用界面连续性，让切换更流畅》）：统一跟踪 `isObjectUrl` 与直连缩略图的就绪态（已在缓存命中 `isDirectImageLoaded` 或已完成解码的卡片直接呈终态，切分类不重播）；仅首次异步加载中的缩略图从 `opacity: 0` + 轻微模糊经 `180ms` `--ease-out-quart` 过渡至清晰不透明，过渡完成后稳态样式保持 `filter: none` 避免常驻离屏滤镜层，`prefers-reduced-motion: reduce` 下禁用模糊仅保留无位移瞬时切换，外框维持 `aspect-video` 确保 `0px` 重排。
   - **验收标准（DoD）**：在隔离 Ego（1440 / 768 / 390px，亮暗双模式）打开新标签页壁纸画廊：任一壁纸卡片底栏计算样式 `backgroundImage` 为 `none`、`backdropFilter` 为 `none`，标题与分辨率标签清晰可读，间距符合 4px 栅格；首次加载远程缩略图平滑显影且稳态 `filter` 为 `none`，切换分类回到已加载壁纸不重复闪烁，网格全程 `0px` 布局跳动；开启 `prefers-reduced-motion: reduce` 时无模糊动画；通过 `npm run typecheck`、`npm test`（含 `test:newtab-ui` 与 `wallpaper-gallery.test.ts`）及隔离 Ego 渲染核查。
+
+## Round 6
+
+### 查阅情况
+
+- 基线 `60c40b47`，工作树干净。重读了 `AGENTS.md`、`DESIGN.md`、`TASKS.md` 全部五轮记录，核对近期提交、各表面入口和下列调用链。跳过全部 `[x]`、`[!]` 及 U-1。本轮不改标签治理、目录迁移、会话恢复、壁纸显影或书签行状态。
+- 在一个自有隔离 Ego 空间查阅两站。`detail.design` 的 **Top Scroll Thumb of Table** 与 **Smart Corner Morph Animation** 均能播放，采样分别从第 17 帧到第 30 帧、第 26 帧到第 52 帧；页面均无编辑说明。本轮只借鉴“让操作靠近正在看的内容”，用于二维码弹窗的就地选取，不移植滚动条或圆角动画。`vibedesign.tips` 的《空状态的三种画法》正文与演示可读、可播放，采用其紧凑失败态：说明原因，原位给下一步。《AI 生图的点阵等待与出图动效》读到正文、观察到短暂播放后暂停；不据此推断完整转场，也不引入装饰动效。已在 `finally` 中执行 `task.finish({ keep: [] })`，核实本次空间已关闭。
+- 摘录目标、待办容量、天气缺测和二维码复制回执均用工作树实际函数及内存替身核对。正文清理依据生产调用链与已提交浏览器测试。以下 DoD 是实施后的验收条件，不是本轮已通过的测试。
+
+### 关键矩阵与判断
+
+列为功能需求（FR），行为可独立调整的设计参数（DP）；单元格为**当前 → 建议后**。× 表示直接影响，— 表示无直接影响。不估算无数据支撑的成功率。
+
+**R6-1 · 摘录目标与返回链接**
+
+| DP ↓ / FR → | 笔记写入正确书签 | 定位链接保留原内容路由 |
+|---|---|---|
+| 接受候选书签的 URL 比较规则 | × → × | — → — |
+| 构造摘录链接时保留的 fragment | — → — | × → × |
+
+当前与建议后均为对角阵。两处分别丢失路由，只改一处仍走不完“摘录后回到原文”。沿用既有 URL 身份规则，不改全库标签索引。
+
+**R6-2 · 本地正文清理**
+
+| DP ↓ / FR → | 用户确认前零删除 | 清理仅影响正文而非书签、摘要 |
+|---|---|---|
+| 清除按钮直接执行还是先确认 | × → × | — → — |
+| 实际清理函数的字段范围 | — → — | × → × |
+
+对角阵。问题在按钮，不在数据格式；复用现有确认框比增设一套备份或撤销流程更小。
+
+**R6-3 · 待办容量**
+
+| DP ↓ / FR → | 草稿只在新增成功后清空 | 已有待办不因新增而丢失 |
+|---|---|---|
+| 两个输入入口清草稿的时机 | × → × | — → — |
+| 新增事务的容量判定及结果 | — → × | × → × |
+
+建议后为下三角。先让事务返回真实的接纳结果，再让两个入口消费；只在界面按显示条数禁用，挡不住另一页抢先占用最后一格。
+
+**R6-4 · 天气读数**
+
+| DP ↓ / FR → | 有效实时温度仍可显示 | 辅助指标缺测不报实数 |
+|---|---|---|
+| 快照接纳条件 | × → × | — → — |
+| 缺测字段的表示方式 | × → — | × → × |
+
+当前下三角，建议后对角。现有校验要求辅助字段全为数值，使去掉假零值会丢掉整张快照。保留有效主温、逐项表示缺测，一次响应就足够，无须补发请求。
+
+**R6-5 · 二维码链接交接**
+
+| DP ↓ / FR → | 键盘可取到完整地址 | 反馈只属于当前链接 |
+|---|---|---|
+| 地址行的选取方式 | × → × | — → — |
+| 复制回执与本次打开、目标的绑定 | — → — | — → × |
+
+建议后为对角阵。手动取址不依赖剪贴板许可；旧请求即使完成，也不能为新链接报成功。
+
+### Round 6 任务清单
+
+- [ ] **R6-1 让划词摘录写回正确的哈希路由书签**
+  - **类别**：功能闭环
+  - **目标**：在同一网站的不同文档间摘录，不串写笔记；点击“定位原文”能回到摘录所在文档。
+  - **证据/问题点**：`src/service-worker/service-worker.ts:1705` 用标签索引归一化函数匹配候选；`src/shared/bookmark-tags.ts:382` 清空整个 hash；精确查找未命中时，`src/service-worker/service-worker.ts:1740` 取树中第一条宽松匹配。`src/service-worker/context-menus.ts:116` 构造定位链接时也去掉原 hash。内存实测：仅存 `#/A`、在 `#/B` 摘录，选中了 A 的 ID，定位链接也失去 `#/B`。
+  - **涉及文件**：`src/service-worker/context-menus.ts`、`src/service-worker/service-worker.ts`、`src/service-worker/context-menus.test.ts`；复用 `src/shared/text.ts:38` 的 URL 身份判定。
+  - **设计规格（最小改动范围）**：只调整划词摘录。对 `#/`、`#!/` 内容路由，先匹配完整页面身份；去追踪参数后也须保留同一路由。没有正确书签时沿用现有待整理捕获，不写入相邻路由或无路由的首页。生成文本定位地址时保留内容路由，不重复追加已有文本定位指令；无法定位选中文字时，至少返回正确页面。不改普通章节锚点的既有策略，不改历史笔记、导入去重或归档。
+  - **验收标准（DoD）**：同源 A/B 均已收藏，仅 B 的笔记增加；仅 A 已收藏，则新增 B 一条，A 原笔记不变。覆盖 hashbang、带跟踪参数和已有文本定位指令；普通章节锚点既有测试仍通过。在隔离 Ego 的测试路由页从划词菜单走到“定位原文”，核对实际打开 B，而不只断言字符串。
+
+- [ ] **R6-2 清空全部本地正文前取得明确确认**
+  - **类别**：功能闭环
+  - **目标**：在设置页查看存储用量时，单击“清除”不会直接抹掉全文检索数据。
+  - **证据/问题点**：`src/options/components/StorageManagement.tsx:115` 一次点击即调用清理；`src/shared/storage-maintenance.ts:52` 接入 `src/shared/content-snapshots.ts:493`，移除正文引用并清正文库。常规备份明确不含完整正文（`src/shared/backup.ts:305`）。`src/reliability-regressions.test.mjs:175` 现有浏览器断言也是一击即清。
+  - **涉及文件**：`src/options/components/StorageManagement.tsx`、`src/options/components/BackupControls.tsx`、`src/options/options-controller.ts`、`src/reliability-regressions.test.mjs`。
+  - **设计规格（最小改动范围）**：只在“本地正文”这一行接入已有确认交互（`src/options/options-controller.ts:10510`）。标题写“清除全部本地正文？”，正文说明全文搜索影响、保留书签和摘要、普通备份不能还原正文。默认焦点给取消。确认后才执行一次原清理；不改存储格式，不给其他维护操作统一加弹窗，不承诺自动恢复。
+  - **验收标准（DoD）**：隔离库放入内联与 IndexedDB 正文各一份。首次点击、取消、Esc 均零次清理，正文搜索仍命中、焦点回到发起按钮；确认连按只清理一次，两份正文消失，原书签和摘要仍在。清理失败不得报成功；清理已完成但刷新用量失败时保留现有分段提示。零正文按钮仍禁用。
+
+- [ ] **R6-3 待办满额时保留旧项和未提交草稿**
+  - **类别**：功能闭环
+  - **目标**：从“今日专注”或“今日焦点”添加第 61 项时，不让最早的待办悄悄消失。
+  - **证据/问题点**：`src/newtab/newtab-widgets-data.ts:887` 将新项前插后截取 60 条，不区分是否完成。内存实测：60 条均未完成时新增，条数仍 60，但最早一条消失。`src/newtab/components/NewtabFocusModule.tsx:759` 发起写入即清草稿；`src/newtab/components/NewtabTodayFocusPill.tsx:257` 则按调用成功与否收起输入。`src/newtab/newtab-widgets-data.test.ts:605` 已将自动淘汰写成断言；这里是有意改变新增策略。
+  - **涉及文件**：`src/newtab/newtab-widgets-data.ts`、`src/newtab/components/NewtabFocusModule.tsx`、`src/newtab/components/NewtabTodayFocusPill.tsx`、`src/newtab/newtab-widgets-data.test.ts`、`src/newtab/newtab-today-focus-browser.test.mjs`。
+  - **设计规格（最小改动范围）**：保留 60 条上限。用现有存储事务（`src/newtab/newtab-widgets-data.ts:1008`）按最新列表决定是否接纳；满额不写，不自动丢弃已完成项。两个入口都保留原草稿，提示“待办已满 60 条，请先删除一项或清理已完成项”。仅确认新增成功才消耗本次草稿，不能清掉等待期间新输入的文字。沿用原删除、清理入口；不改计时器、不重做分段栏。
+  - **验收标准（DoD）**：59 条时两页同时提交不同文字，最终恰好 60 条，原 59 个 ID 和顺序不变；未获接纳的一页保留草稿。60 条时两个入口均零新增、零淘汰；用户主动腾出一格后可提交一次。注入存储拒绝，不出现假成功或已清空的草稿。
+
+- [ ] **R6-4 让天气卡区分真实零值与缺测指标**
+  - **类别**：功能闭环
+  - **目标**：天气服务未提供湿度、风速或体感温度时，仍显示有效气温，但不把缺测显示成实测值。
+  - **证据/问题点**：`src/newtab/newtab-weather.ts:938` 用主温代替缺失的体感、用 0 代替缺失的湿度和风速；`src/newtab/newtab-weather.ts:491` 又将三项作为快照有效条件。`src/newtab/components/NewtabWeatherModule.tsx:1080` 一律附单位显示。内存响应只有主温 19.5，结果却同时得到体感 19.5、湿度 0、风速 0。
+  - **涉及文件**：`src/newtab/newtab-weather.ts`、`src/newtab/components/NewtabWeatherModule.tsx`、`src/newtab/newtab-weather.test.ts`。
+  - **设计规格（最小改动范围）**：只对这三个指标保留“缺测”状态，贯穿响应、缓存、温标切换和显示。缺项原位显示“—”，不带数值单位；真实 0 正常显示。实时气温仍为必填；不更换服务、增加请求或修改备份字段。旧缓存里的合法 0 无法溯源，不能猜成缺测，待下次正常刷新更新。
+  - **验收标准（DoD）**：用离线响应分别测三项全缺、单项缺、真实 0、主温为 0、主温缺失；有主温时卡片正常，缺主温仍走原错误分支。写缓存后重开、切换温标，缺测不得变成 0 或 32°F；完整数据现有测试保持通过。
+
+- [ ] **R6-5 二维码链接复制失败时允许原位全选**
+  - **类别**：UI 与动效
+  - **目标**：在 Popup、Side Panel 和 New Tab 分享书签时，系统拒绝剪贴板也能用键盘取走完整网址，并明确知道结果属于哪条链接。
+  - **证据/问题点**：`src/ui/components/BookmarkQrDialog.tsx:157` 等待剪贴板回执后直接更新状态；`src/ui/components/BookmarkQrDialog.tsx:288` 只显示截断段落，失败提示却要求手动复制。内存时序：复制 A 尚未返回，改看 B，再放行 A；B 出现“已复制链接”，实际写入的是 A。Popup 与侧栏共用入口（`src/popup/components/PopupContent.tsx:1869`、`src/sidepanel/main.tsx:12`），New Tab 同用该弹窗（`src/newtab/components/BookmarkMenusHost.tsx:119`）。
+  - **涉及文件**：`src/ui/components/BookmarkQrDialog.tsx`、`src/shared/clipboard.ts`（复用）、`src/shared/qr-code.test.ts`；补一个针对共享弹窗的隔离浏览器场景。
+  - **设计规格（最小改动范围）**：地址行提供完整只读值。先走已有复制能力，均被拒绝时在原状态槽给出“手动复制”，由用户触发后就地聚焦并全选完整网址，不重开弹窗、不扩展卡片。唯一视觉重点是地址行获得原生选区与可见焦点；不新增动画，不翻修 Copy/Check 图标。复制回执与本次打开、当前 URL 和最后一次操作绑定；迟到回执和计时器不改新链接状态、不抢焦点。不改二维码编码、对比度或四模块留白。
+  - **验收标准（DoD）**：三表面覆盖长中文 URL、超出二维码容量、自动复制成功与剪贴板拒绝。拒绝后仅用键盘可全选完整原值；对 A 发起复制后切 B 或关闭重开 A，旧回执不得报成功、清掉新提示或转移焦点。320px 紧凑容器及 390/768/1440px 页面无横向溢出，二维码、按钮与状态槽无反馈引起的位移。
