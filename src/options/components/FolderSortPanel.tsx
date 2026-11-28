@@ -8,6 +8,8 @@ import {
   applyFolderSortPlan,
   listSortableFolders,
   planFolderSort,
+  reconcileFolderSortUndoSnapshot,
+  releaseFolderSortUndoSnapshot,
   undoFolderSort,
   type FolderSortMode,
   type FolderSortOptions,
@@ -100,6 +102,14 @@ export function FolderSortPanel({ active }: FolderSortPanelProps) {
   const [statusMessage, setStatusMessage] = useState<string>('')
   const [statusTone, setStatusTone] = useState<StatusTone>('neutral')
   const [undoSnapshot, setUndoSnapshot] = useState<FolderSortUndoSnapshot | null>(null)
+  const heldSnapshot = useRef<FolderSortUndoSnapshot | null>(null)
+  const operation = useRef<AbortController | null>(null)
+  const replaceSnapshot = (next: FolderSortUndoSnapshot | null) => {
+    if (heldSnapshot.current === next) return
+    releaseFolderSortUndoSnapshot(heldSnapshot.current, next)
+    heldSnapshot.current = next
+    setUndoSnapshot(next)
+  }
 
   const mountedRef = useRef(true)
   const mutatingRef = useRef(false)
@@ -161,6 +171,11 @@ export function FolderSortPanel({ active }: FolderSortPanelProps) {
     return () => {
       mountedRef.current = false
       loadVersionRef.current += 1
+      operation.current?.abort()
+      operation.current = null
+      mutatingRef.current = false
+      releaseFolderSortUndoSnapshot(heldSnapshot.current)
+      heldSnapshot.current = null
       unsubscribe()
     }
   }, [loadBookmarkTree])
@@ -239,6 +254,10 @@ export function FolderSortPanel({ active }: FolderSortPanelProps) {
     }
 
     const planToApply = sortPlan
+    const entered = new Set<string>()
+    let issued: FolderSortUndoSnapshot | null = null
+    const controller = new AbortController()
+    operation.current = controller
     mutatingRef.current = true
     setBusyAction('sorting')
     setStatusMessage(
@@ -255,19 +274,32 @@ export function FolderSortPanel({ active }: FolderSortPanelProps) {
         estimatedChangeCount: planToApply.movedItemCount
       })
 
-      const applyResult = await withSuppressedAutoBookmarkMutations(
-        () => applyFolderSortPlan(planToApply, { suppressAutoMutations: false }),
-        { reason: 'folder-sort-apply' }
-      )
-      if (!mountedRef.current) {
+      if (controller.signal.aborted) return
+      const applyResult = await applyFolderSortPlan(planToApply, {
+        signal: controller.signal,
+        onApplyFolderStart: folderId => { entered.add(folderId) },
+        runWithSuppression: (run, reason) => withSuppressedAutoBookmarkMutations(run, { reason })
+      })
+      issued = applyResult.undoSnapshot
+      if (!mountedRef.current || controller.signal.aborted || operation.current !== controller) {
         return
       }
 
-      if (applyResult.undoSnapshot.folders.length > 0) {
-        setUndoSnapshot(applyResult.undoSnapshot)
-      }
-
-      if (applyResult.failedCount > 0) {
+      const unconfirmed = applyResult.undoSnapshot.folders.filter(record => record.unconfirmedOrderIds).length
+      if (applyResult.preservedFolderCount || applyResult.unattributedFolderCount) {
+        const summary = [`已确认移动 ${applyResult.movedCount} 项`]
+        if (applyResult.failedCount > unconfirmed) summary.push(`${applyResult.failedCount - unconfirmed} 项调整失败`)
+        if (applyResult.preservedFolderCount) summary.push(`已保留后来调整的目录：${applyResult.preservedFolderCount} 个`)
+        if (applyResult.unattributedFolderCount) summary.push(`有 ${applyResult.unattributedFolderCount} 个目录无法确认是谁移动的，已保留当前顺序`)
+        if (unconfirmed) summary.push(`${unconfirmed} 个目录的移动结果待核实，可点击撤销重新核对`)
+        setStatusMessage(summary.join('；') + '。')
+        setStatusTone('warning')
+      } else if (unconfirmed) {
+        const otherFailures = applyResult.failedCount - unconfirmed
+        const detail = otherFailures > 0 ? `；另有 ${otherFailures} 项调整失败` : ''
+        setStatusMessage(`已确认移动 ${applyResult.movedCount} 项；${unconfirmed} 个目录的移动结果未能核实，可点击撤销重新核对${detail}。`)
+        setStatusTone('warning')
+      } else if (applyResult.failedCount > 0) {
         setStatusMessage(
           `已调整 ${applyResult.changedFolderCount} 个文件夹（移动 ${applyResult.movedCount} 项），另有 ${applyResult.failedCount} 项调整失败。`
         )
@@ -282,70 +314,75 @@ export function FolderSortPanel({ active }: FolderSortPanelProps) {
         setStatusTone('success')
       }
     } catch (error) {
-      if (!mountedRef.current) {
+      if (!mountedRef.current || controller.signal.aborted || operation.current !== controller) {
         return
       }
       setStatusMessage(error instanceof Error ? error.message : '文件夹排序失败，请稍后重试。')
       setStatusTone('error')
     } finally {
-      mutatingRef.current = false
-      if (mountedRef.current) {
-        setBusyAction('idle')
-        await loadBookmarkTree({ preserveStatus: true })
+      let next: FolderSortUndoSnapshot | null = null
+      if (operation.current === controller && mountedRef.current && !controller.signal.aborted) {
+        next = reconcileFolderSortUndoSnapshot(heldSnapshot.current, entered, issued)
+        replaceSnapshot(next)
+      }
+      releaseFolderSortUndoSnapshot(issued, next)
+      if (operation.current === controller) {
+        operation.current = null
+        mutatingRef.current = false
+        if (mountedRef.current && !controller.signal.aborted) {
+          setBusyAction('idle')
+          await loadBookmarkTree({ preserveStatus: true })
+        }
       }
     }
   }
 
   const handleUndoSort = async () => {
-    if (mutatingRef.current || isBusy || !undoSnapshot || undoSnapshot.folders.length === 0) {
+    const snapshotToUndo = heldSnapshot.current
+    if (!mountedRef.current || mutatingRef.current || isBusy || !snapshotToUndo?.folders.length || snapshotToUndo !== undoSnapshot) {
       return
     }
-
-    const snapshotToUndo = undoSnapshot
+    const controller = new AbortController()
+    operation.current = controller
     mutatingRef.current = true
     setBusyAction('undoing')
     setStatusMessage(`正在撤销上次排序（${snapshotToUndo.folders.length} 个文件夹）…`)
     setStatusTone('neutral')
 
     try {
-      const undoResult = await withSuppressedAutoBookmarkMutations(
-        () => undoFolderSort(snapshotToUndo, { suppressAutoMutations: false }),
-        { reason: 'folder-sort-undo' }
-      )
-      if (!mountedRef.current) {
+      const undoResult = await undoFolderSort(snapshotToUndo, {
+        signal: controller.signal,
+        runWithSuppression: (run, reason) => withSuppressedAutoBookmarkMutations(run, { reason })
+      })
+      if (!mountedRef.current || controller.signal.aborted || operation.current !== controller) {
+        releaseFolderSortUndoSnapshot({ folders: undoResult.failedFolders })
         return
       }
 
-      if (undoResult.failedCount > 0) {
-        setUndoSnapshot(
-          undoResult.failedFolders && undoResult.failedFolders.length > 0
-            ? { folders: undoResult.failedFolders }
-            : snapshotToUndo
-        )
-        setStatusMessage(
-          `已恢复 ${undoResult.restoredCount} 项排序位置，另有 ${undoResult.failedCount} 项恢复失败，可点击撤销重试。`
-        )
-        setStatusTone(undoResult.restoredCount > 0 ? 'warning' : 'error')
-      } else if (undoResult.restoredCount === 0) {
-        setUndoSnapshot(null)
-        setStatusMessage('目录顺序已与排序前一致，无需恢复。')
-        setStatusTone('neutral')
-      } else {
-        setUndoSnapshot(null)
-        setStatusMessage(`已撤销本次排序，恢复 ${undoResult.restoredCount} 项原始顺序。`)
-        setStatusTone('success')
-      }
+      const { restoredFolderCount, preservedFolderCount, unattributedFolderCount, failedFolders } = undoResult
+      replaceSnapshot(failedFolders.length ? { folders: failedFolders } : null)
+      const summary: string[] = []
+      if (restoredFolderCount) summary.push(`已恢复 ${restoredFolderCount} 个目录的原始顺序`)
+      if (preservedFolderCount) summary.push(`已保留后来调整的目录：${preservedFolderCount} 个`)
+      if (unattributedFolderCount) summary.push(`有 ${unattributedFolderCount} 个目录无法确认是谁移动的，已保留当前顺序`)
+      if (failedFolders.length) summary.push(`${failedFolders.length} 个目录未能恢复完成，可点击撤销重试`)
+      setStatusMessage(summary.length ? summary.join('；') + '。' : '目录顺序已与排序前一致，无需恢复。')
+      setStatusTone(failedFolders.length ? (restoredFolderCount || preservedFolderCount ? 'warning' : 'error')
+        : unattributedFolderCount ? 'warning' : restoredFolderCount ? 'success' : 'neutral')
     } catch (error) {
-      if (!mountedRef.current) {
+      if (!mountedRef.current || controller.signal.aborted || operation.current !== controller) {
         return
       }
       setStatusMessage(error instanceof Error ? error.message : '撤销本次排序失败，请稍后重试。')
       setStatusTone('error')
     } finally {
-      mutatingRef.current = false
-      if (mountedRef.current) {
-        setBusyAction('idle')
-        await loadBookmarkTree({ preserveStatus: true })
+      if (operation.current === controller) {
+        operation.current = null
+        mutatingRef.current = false
+        if (mountedRef.current && !controller.signal.aborted) {
+          setBusyAction('idle')
+          await loadBookmarkTree({ preserveStatus: true })
+        }
       }
     }
   }

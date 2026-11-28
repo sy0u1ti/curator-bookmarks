@@ -1,5 +1,6 @@
 import { withSuppressedAutoBookmarkMutations } from './auto-mutation-suppression.js'
-import { getBookmarkTree, moveBookmark } from './bookmarks-api.js'
+import { getBookmarkById, getFreshBookmarkTree, moveBookmark, type BookmarkMoveDelivery } from './bookmarks-api.js'
+import { startFolderSortStep, type FolderSortStepEvidence } from './folder-sort-evidence.js'
 
 export type FolderSortMode =
   | 'title-asc'
@@ -50,6 +51,11 @@ export interface FolderSortUndoSnapshot {
     folderId: string
     folderTitle: string
     originalOrderIds: string[]
+    expectedOrderIds: string[]
+    retryTargetOrderIds?: string[]
+    unconfirmedOrderIds?: string[]
+    evidence?: FolderSortStepEvidence
+    protectedReason?: 'preserved' | 'unattributed'
   }>
 }
 
@@ -62,11 +68,14 @@ export interface SortableFolderOption {
 }
 
 export interface FolderSortExecutionDeps {
+  signal?: AbortSignal
+  onApplyFolderStart?: (folderId: string) => void
   getChildren?: (folderId: string) => Promise<chrome.bookmarks.BookmarkTreeNode[]>
   moveBookmark?: (
     bookmarkId: string,
     parentId: string,
-    index?: number
+    index?: number,
+    onDelivery?: (delivery: BookmarkMoveDelivery) => void
   ) => Promise<chrome.bookmarks.BookmarkTreeNode | void>
   suppressAutoMutations?: boolean
   runWithSuppression?: <Result>(
@@ -79,13 +88,18 @@ export interface FolderSortApplyResult {
   movedCount: number
   failedCount: number
   changedFolderCount: number
+  preservedFolderCount: number
+  unattributedFolderCount: number
   undoSnapshot: FolderSortUndoSnapshot
 }
 
 export interface FolderSortUndoResult {
   restoredCount: number
+  restoredFolderCount: number
+  preservedFolderCount: number
+  unattributedFolderCount: number
   failedCount: number
-  failedFolders?: FolderSortUndoSnapshot['folders']
+  failedFolders: FolderSortUndoSnapshot['folders']
 }
 
 export const BOOKMARK_ROOT_CONTAINER_ID = '0'
@@ -581,12 +595,13 @@ async function getDefaultFolderChildren(
           reject(new Error(runtimeError.message))
           return
         }
-        resolve(Array.isArray(children) ? children : [])
+        if (!Array.isArray(children)) { reject(new Error('未能读取目录子项。')); return }
+        resolve(children)
       })
     })
   }
 
-  const tree = await getBookmarkTree()
+  const tree = await getFreshBookmarkTree()
   const stack: chrome.bookmarks.BookmarkTreeNode[] = [...tree]
   const visitedIds = new Set<string>()
   while (stack.length > 0) {
@@ -646,79 +661,261 @@ function areOrdersEqual(leftIds: readonly string[], rightIds: readonly string[])
   return true
 }
 
+export function releaseFolderSortUndoSnapshot(snapshot?: FolderSortUndoSnapshot | null, keep?: FolderSortUndoSnapshot | null) {
+  const retained = new Set(keep?.folders.map(record => record.evidence))
+  for (const record of snapshot?.folders ?? []) {
+    if (record.evidence && !retained.has(record.evidence)) record.evidence.release()
+  }
+}
+
+export function reconcileFolderSortUndoSnapshot(previous: FolderSortUndoSnapshot | null, entered: ReadonlySet<string>,
+  issued: FolderSortUndoSnapshot | null): FolderSortUndoSnapshot | null {
+  if (!entered.size) return previous
+  const byId = new Map<string, FolderSortUndoSnapshot['folders'][number]>()
+  for (const record of previous?.folders ?? []) {
+    if (!entered.has(record.folderId) && !record.protectedReason) byId.set(record.folderId, record)
+  }
+  for (const record of issued?.folders ?? []) {
+    if (entered.has(record.folderId) && !record.protectedReason) byId.set(record.folderId, record)
+  }
+  return byId.size ? { folders: [...byId.values()] } : null
+}
+
+function observeFolderOrders(folders: readonly { folderId: string }[], deps: FolderSortExecutionDeps, provisional: Set<FolderSortStepEvidence>) {
+  const versions = new Map(folders.map(folder => [folder.folderId, 0]))
+  const versionsAtRead = new WeakMap<string[], number>()
+  const getChildren = deps.getChildren ?? getDefaultFolderChildren
+  const api = !deps.getChildren && typeof chrome !== 'undefined' ? chrome.bookmarks : undefined
+  let active: FolderSortStepEvidence | undefined
+  function touch(folderId?: string) {
+    if (folderId && versions.has(folderId)) versions.set(folderId, versions.get(folderId)! + 1)
+  }
+  const created = (id: string, node: chrome.bookmarks.BookmarkTreeNode) => { touch(node.parentId); active?.created(id, node) }
+  const removed = (id: string, info: { parentId: string }) => { touch(id); touch(info.parentId); active?.removed(id, info) }
+  const moved = (id: string, info: Parameters<FolderSortStepEvidence['moved']>[1]) => {
+    touch(info.oldParentId); touch(info.parentId); active?.moved(id, info)
+  }
+  const reordered = (id: string, info: { childIds: string[] }) => { touch(id); active?.reordered(id, info) }
+  api?.onCreated?.addListener(created)
+  api?.onRemoved?.addListener(removed)
+  api?.onMoved?.addListener(moved)
+  api?.onChildrenReordered?.addListener(reordered)
+  function close() {
+    api?.onCreated?.removeListener(created)
+    api?.onRemoved?.removeListener(removed)
+    api?.onMoved?.removeListener(moved)
+    api?.onChildrenReordered?.removeListener(reordered)
+    deps.signal?.removeEventListener('abort', close)
+    active?.release()
+    active = undefined
+  }
+  deps.signal?.addEventListener('abort', close, { once: true })
+  return {
+    observesReorders: typeof api?.onMoved?.addListener === 'function' && typeof api?.onChildrenReordered?.addListener === 'function',
+    async read(folderId: string) {
+      for (let attempt = 0; attempt < 3; attempt++) {
+        if (deps.signal?.aborted) throw new Error('排序面板已关闭。')
+        const version = versions.get(folderId)!
+        const children = await getChildren(folderId)
+        if (deps.signal?.aborted) throw new Error('排序面板已关闭。')
+        if (versions.get(folderId) !== version) continue
+        if (!Array.isArray(children) || children.some(child => !child?.id || (child.parentId !== undefined && child.parentId !== folderId))) {
+          throw new Error('未能核实目录子项。')
+        }
+        const ids = children.map(child => child.id)
+        if (new Set(ids).size !== ids.length) throw new Error('目录包含重复的子项编号。')
+        versionsAtRead.set(ids, version)
+        return ids
+      }
+      throw new Error('目录仍在变化，请重试。')
+    },
+    isCurrent: (folderId: string, ids: string[]) => !deps.signal?.aborted && versionsAtRead.get(ids) === versions.get(folderId),
+    async stillInSlot(id: string, folderId: string, index: number) {
+      if (typeof api?.get !== 'function') return true
+      const node = await getBookmarkById(id)
+      return node?.parentId === folderId && node.index === index
+    },
+    start(...args: Parameters<typeof startFolderSortStep>) { active = startFolderSortStep(...args); return active },
+    keep(step: FolderSortStepEvidence) {
+      if (active !== step || deps.signal?.aborted) { step.release(); return step }
+      active = undefined
+      step.retain(api)
+      provisional.add(step)
+      return step
+    },
+    end() { active?.release(); active = undefined },
+    close
+  }
+}
+
 async function executeWithOptionalSuppression<Result>(
-  operation: () => Promise<Result>,
+  operation: (reader: ReturnType<typeof observeFolderOrders>) => Promise<Result>,
   reason: string,
-  deps?: FolderSortExecutionDeps
+  deps: FolderSortExecutionDeps,
+  folders: readonly { folderId: string }[]
 ): Promise<Result> {
-  if (deps?.suppressAutoMutations === false) {
-    return await operation()
+  const provisional = new Set<FolderSortStepEvidence>()
+  const discard = () => { for (const step of provisional) step.release(); provisional.clear() }
+  const run = async () => {
+    if (deps.signal?.aborted) throw new Error('排序面板已关闭。')
+    const reader = observeFolderOrders(folders, deps, provisional)
+    try { return await operation(reader) } finally { reader.close() }
   }
-  if (deps?.runWithSuppression) {
-    return await deps.runWithSuppression(operation, reason)
+  deps.signal?.addEventListener('abort', discard, { once: true })
+  try {
+    if (deps.suppressAutoMutations === false) return await run()
+    if (deps.runWithSuppression) return await deps.runWithSuppression(run, reason)
+    return await withSuppressedAutoBookmarkMutations(run, { reason })
+  } catch (error) { discard(); throw error } finally {
+    deps.signal?.removeEventListener('abort', discard)
+    provisional.clear()
   }
-  return await withSuppressedAutoBookmarkMutations(operation, { reason })
 }
 
 async function reorderFolderChildrenSequentially(
   folderId: string,
   liveOrderIds: readonly string[],
   desiredOrderIds: readonly string[],
-  moveBookmarkFn: NonNullable<FolderSortExecutionDeps['moveBookmark']>
-): Promise<{ movedCount: number; failedCount: number }> {
-  const workingOrder = liveOrderIds.slice()
+  moveBookmarkFn: NonNullable<FolderSortExecutionDeps['moveBookmark']>,
+  reader: ReturnType<typeof observeFolderOrders>,
+  originalIds?: ReadonlySet<string>,
+  inherited?: FolderSortStepEvidence
+) {
+  let workingOrder = liveOrderIds.slice()
   let movedCount = 0
   let failedCount = 0
-  let placedCount = 0
+  let previousId: string | null = null
+  let observedOrder: string[] | undefined
+  let unconfirmedOrderIds: string[] | undefined
+  let evidence: FolderSortStepEvidence | undefined
+  let stopped: 'preserved' | 'unattributed' | undefined
+  let issued = false
+  const owners = originalIds ?? new Set(liveOrderIds)
+  const inheritedRevision = inherited?.revision
 
-  for (let targetIndex = 0; targetIndex < desiredOrderIds.length; targetIndex += 1) {
-    const targetItemId = desiredOrderIds[targetIndex]
-    const currentIndex = workingOrder.indexOf(targetItemId)
-    if (currentIndex < 0) {
-      continue
-    }
-    if (currentIndex === placedCount) {
-      placedCount += 1
-      continue
-    }
+  for (const id of desiredOrderIds) {
+    if (originalIds && !originalIds.has(id)) { previousId = id; continue }
+    const from = workingOrder.indexOf(id)
+    if (from < 0) continue
+    const before = previousId === null ? 0 : workingOrder.indexOf(previousId) + 1
+    const index = before > from ? before - 1 : before
+    if (from === index) { previousId = id; continue }
     try {
-      await moveBookmarkFn(targetItemId, folderId, placedCount)
-      const [movedItemId] = workingOrder.splice(currentIndex, 1)
-      workingOrder.splice(placedCount, 0, movedItemId)
-      movedCount += 1
-      placedCount += 1
-    } catch {
-      failedCount += 1
-    }
-  }
+      let ready = false
+      for (let check = 0; check < 3; check++) {
+        const live = await reader.read(folderId)
+        if (!areOrdersEqual(live, workingOrder)) { observedOrder = live; break }
+        const located = await reader.stillInSlot(id, folderId, from)
+        if (!reader.isCurrent(folderId, live)) continue
+        if (located) ready = true
+        else {
+          const latest = await reader.read(folderId)
+          if (!areOrdersEqual(latest, workingOrder)) observedOrder = latest
+        }
+        break
+      }
+      if (!ready) { if (!observedOrder) failedCount++; break }
+      const predicted = workingOrder.slice()
+      predicted.splice(from, 1)
+      predicted.splice(index, 0, id)
+      if (inherited && inherited.revision !== inheritedRevision) { observedOrder = await reader.read(folderId); break }
+      const step = reader.start(folderId, id, from, index, owners, workingOrder, predicted)
+      inherited?.release()
+      inherited = undefined
+      issued = true
+      try {
+        const node = await moveBookmarkFn(id, folderId, before, step.deliver)
+        step.deliver({ kind: 'returned', node })
+      } catch { step.deliver({ kind: 'unknown' }) }
+      let actual: string[] | undefined
+      let readFailed = false
+      try { actual = await reader.read(folderId) } catch {
+        readFailed = true
+        try { actual = await reader.read(folderId) } catch { actual = undefined }
+      }
+      if (actual && !reader.isCurrent(folderId, actual)) actual = undefined
+      const proof = step.seal(actual && areOrdersEqual(actual, predicted) ? 'after'
+        : actual && areOrdersEqual(actual, workingOrder) ? 'before' : 'unknown', reader.observesReorders)
+      const acknowledged = step.delivery === 'acknowledged'
+      const rejected = step.delivery === 'rejected'
+      if (acknowledged) { workingOrder = predicted; movedCount++; previousId = id }
 
-  return { movedCount, failedCount }
+      if (acknowledged || rejected) {
+        if (rejected || readFailed || !actual) failedCount++
+        if (actual) {
+          const present = new Set(actual)
+          const expected = workingOrder.filter(key => owners.has(key) && present.has(key))
+          if (step.originalTouched(actual) || !areOrdersEqual(actual.filter(key => owners.has(key)), expected)) stopped = 'preserved'
+          else if (step.outcome === 'unknown') stopped = 'unattributed'
+        }
+        if (stopped || rejected || readFailed || !actual) {
+          if (!stopped && (originalIds || movedCount > 0)) evidence = reader.keep(step)
+          break
+        }
+        if (!areOrdersEqual(actual, workingOrder)) { observedOrder = actual; break }
+        continue
+      }
+
+      if (actual && proof === 'unknown') {
+        stopped = 'unattributed'
+        break
+      }
+      if (!actual || readFailed) {
+        unconfirmedOrderIds = predicted
+        evidence = reader.keep(step)
+        failedCount++
+        break
+      }
+      if (proof === 'after') {
+        workingOrder = predicted
+        movedCount++
+        previousId = id
+      } else {
+        failedCount++
+        if (originalIds) { evidence = reader.keep(step); break }
+      }
+    } catch { failedCount++; break } finally { reader.end() }
+  }
+  if (!failedCount && !observedOrder && !stopped) {
+    try {
+      let final = await reader.read(folderId)
+      if (!reader.isCurrent(folderId, final)) final = await reader.read(folderId)
+      if (!reader.isCurrent(folderId, final) || !areOrdersEqual(workingOrder, final)) observedOrder = final
+      else if (!areOrdersEqual(workingOrder, desiredOrderIds)) failedCount++
+    } catch { failedCount++ }
+  }
+  return { issued, movedCount, failedCount, order: workingOrder, observedOrder, unconfirmedOrderIds, evidence, stopped }
 }
 
 export async function applyFolderSortPlan(
   plan: FolderSortPlan,
   deps: FolderSortExecutionDeps = {}
 ): Promise<FolderSortApplyResult> {
-  const getChildrenFn = deps.getChildren ?? getDefaultFolderChildren
-  const moveBookmarkFn = deps.moveBookmark ?? moveBookmark
+  const moveBookmarkFn: NonNullable<FolderSortExecutionDeps['moveBookmark']> = deps.moveBookmark ??
+    ((id, _folderId, index, deliver) => moveBookmark(id, undefined, index, deliver))
 
   if (!plan || plan.folders.length === 0) {
     return {
       movedCount: 0,
       failedCount: 0,
       changedFolderCount: 0,
+      preservedFolderCount: 0,
+      unattributedFolderCount: 0,
       undoSnapshot: { folders: [] }
     }
   }
 
   return await executeWithOptionalSuppression(
-    async () => {
+    async reader => {
       let totalMovedCount = 0
       let totalFailedCount = 0
       let changedFolderCount = 0
+      let preservedFolderCount = 0
+      let unattributedFolderCount = 0
       const undoFolders: FolderSortUndoSnapshot['folders'] = []
 
       for (const folderPlan of plan.folders) {
+        if (deps.signal?.aborted) break
         if (
           !folderPlan.folderId ||
           folderPlan.folderId === BOOKMARK_ROOT_CONTAINER_ID ||
@@ -727,15 +924,15 @@ export async function applyFolderSortPlan(
           continue
         }
 
-        let liveChildren: chrome.bookmarks.BookmarkTreeNode[]
+        deps.onApplyFolderStart?.(folderPlan.folderId)
+        let liveOrderIds: string[]
         try {
-          liveChildren = await getChildrenFn(folderPlan.folderId)
+          liveOrderIds = await reader.read(folderPlan.folderId)
         } catch {
           totalFailedCount += 1
           continue
         }
 
-        const liveOrderIds = liveChildren.map((childNode) => String(childNode.id))
         if (liveOrderIds.length <= 1) {
           continue
         }
@@ -752,17 +949,24 @@ export async function applyFolderSortPlan(
           folderPlan.folderId,
           liveOrderIds,
           desiredOrderIds,
-          moveBookmarkFn
+          moveBookmarkFn,
+          reader
         )
 
         totalMovedCount += folderResult.movedCount
-        totalFailedCount += folderResult.failedCount
-        if (folderResult.movedCount > 0) {
-          changedFolderCount += 1
+        totalFailedCount += folderResult.failedCount || Number(Boolean(folderResult.observedOrder))
+        if (folderResult.stopped === 'preserved') preservedFolderCount++
+        if (folderResult.stopped === 'unattributed') unattributedFolderCount++
+        if (folderResult.movedCount > 0) changedFolderCount += 1
+        if (folderResult.movedCount > 0 || folderResult.unconfirmedOrderIds) {
           undoFolders.push({
             folderId: folderPlan.folderId,
             folderTitle: folderPlan.folderTitle,
-            originalOrderIds: liveOrderIds
+            originalOrderIds: liveOrderIds,
+            expectedOrderIds: folderResult.order,
+            ...(folderResult.stopped && { protectedReason: folderResult.stopped }),
+            ...(folderResult.evidence && { evidence: folderResult.evidence }),
+            ...(folderResult.unconfirmedOrderIds && { unconfirmedOrderIds: folderResult.unconfirmedOrderIds })
           })
         }
       }
@@ -771,37 +975,79 @@ export async function applyFolderSortPlan(
         movedCount: totalMovedCount,
         failedCount: totalFailedCount,
         changedFolderCount,
+        preservedFolderCount,
+        unattributedFolderCount,
         undoSnapshot: {
           folders: undoFolders
         }
       }
     },
     'folder-sort-apply',
-    deps
+    deps,
+    plan.folders
   )
+}
+
+function orderWithinSavedSlots(live: readonly string[], preferred: readonly string[]): string[] {
+  const liveIds = new Set(live)
+  const surviving = preferred.filter(id => liveIds.has(id))
+  const owned = new Set(surviving)
+  let next = 0
+  return live.map(id => owned.has(id) ? surviving[next++] : id)
+}
+
+function getUndoTarget(live: string[], record: FolderSortUndoSnapshot['folders'][number], originals: Set<string>) {
+  const target = orderWithinSavedSlots(live, record.originalOrderIds)
+  const priorTarget = record.retryTargetOrderIds
+  if (!priorTarget) return target
+  const present = new Set(live)
+  const known = new Set(record.expectedOrderIds)
+  const previous = record.expectedOrderIds.filter(id => present.has(id))
+  const common = live.filter(id => known.has(id))
+  if (!areOrdersEqual(previous.filter(id => originals.has(id)), common.filter(id => originals.has(id)))) return target
+  const ranks = (order: string[]) => {
+    const positions = new Map<string, number>()
+    let count = 0
+    for (const id of order) {
+      if (!present.has(id) || !known.has(id)) continue
+      if (originals.has(id)) count++
+      else positions.set(id, count)
+    }
+    return positions
+  }
+  const before = ranks(previous)
+  const current = ranks(common)
+  const promised = ranks(priorTarget)
+  const fixed = new Set(record.evidence?.changedAnchors)
+  for (const [id, rank] of current) if (rank !== before.get(id)) fixed.add(id)
+  if (areOrdersEqual(previous.filter(id => !fixed.has(id)), common.filter(id => !fixed.has(id)))) {
+    const remaining = orderWithinSavedSlots(live, priorTarget.filter(id => !fixed.has(id)))
+    if (areOrdersEqual(remaining.filter(id => !originals.has(id)), live.filter(id => !originals.has(id))) &&
+      areOrdersEqual(remaining.filter(id => originals.has(id)), target.filter(id => originals.has(id)))) return remaining
+  }
+  for (const [id, rank] of before) if (!fixed.has(id) && promised.get(id) !== rank) return null
+  return target
 }
 
 export async function undoFolderSort(
   undoSnapshot: FolderSortUndoSnapshot,
   deps: FolderSortExecutionDeps = {}
 ): Promise<FolderSortUndoResult> {
-  const getChildrenFn = deps.getChildren ?? getDefaultFolderChildren
-  const moveBookmarkFn = deps.moveBookmark ?? moveBookmark
-
-  if (!undoSnapshot || !Array.isArray(undoSnapshot.folders) || undoSnapshot.folders.length === 0) {
-    return {
-      restoredCount: 0,
-      failedCount: 0
-    }
+  const moveBookmarkFn: NonNullable<FolderSortExecutionDeps['moveBookmark']> = deps.moveBookmark ??
+    ((id, _folderId, index, deliver) => moveBookmark(id, undefined, index, deliver))
+  const result: FolderSortUndoResult = {
+    restoredCount: 0, restoredFolderCount: 0, preservedFolderCount: 0, unattributedFolderCount: 0, failedCount: 0, failedFolders: []
   }
+  if (!undoSnapshot?.folders?.length) return result
 
-  return await executeWithOptionalSuppression(
-    async () => {
-      let restoredCount = 0
-      let failedCount = 0
-      const failedFolders: FolderSortUndoSnapshot['folders'] = []
-
+  await executeWithOptionalSuppression(
+    async reader => {
       for (const folderRecord of undoSnapshot.folders) {
+        if (folderRecord.protectedReason) {
+          if (folderRecord.protectedReason === 'preserved') result.preservedFolderCount++
+          else result.unattributedFolderCount++
+          continue
+        }
         if (
           !folderRecord.folderId ||
           folderRecord.folderId === BOOKMARK_ROOT_CONTAINER_ID ||
@@ -810,48 +1056,71 @@ export async function undoFolderSort(
           continue
         }
 
-        let liveChildren: chrome.bookmarks.BookmarkTreeNode[]
+        const readOrder = () => reader.read(folderRecord.folderId)
+        let liveOrderIds: string[]
         try {
-          liveChildren = await getChildrenFn(folderRecord.folderId)
+          liveOrderIds = await readOrder()
         } catch {
-          failedCount += 1
-          failedFolders.push(folderRecord)
+          result.failedCount += 1
+          result.failedFolders.push(folderRecord)
           continue
         }
-
-        const liveOrderIds = liveChildren.map((childNode) => String(childNode.id))
-        if (liveOrderIds.length <= 1) {
-          continue
-        }
-
-        const desiredOrderIds = buildEffectiveDesiredOrder(
-          liveOrderIds,
-          folderRecord.originalOrderIds
-        )
-        if (areOrdersEqual(liveOrderIds, desiredOrderIds)) {
-          continue
-        }
-
-        const folderResult = await reorderFolderChildrenSequentially(
-          folderRecord.folderId,
-          liveOrderIds,
-          desiredOrderIds,
-          moveBookmarkFn
-        )
-        restoredCount += folderResult.movedCount
-        failedCount += folderResult.failedCount
-        if (folderResult.failedCount > 0) {
-          failedFolders.push(folderRecord)
+        const originalIds = new Set(folderRecord.originalOrderIds)
+        let receipt = folderRecord
+        let moves = 0
+        for (let rechecks = 0; ; rechecks++) {
+          if (rechecks > originalIds.size) { result.failedFolders.push(receipt); break }
+          const witness = receipt.evidence
+          const revision = witness?.revision
+          const unknown = (receipt.unconfirmedOrderIds || witness) && (!witness || witness.outcome === 'unknown')
+          const manual = witness?.originalTouched(liveOrderIds)
+          const confirmed = receipt.unconfirmedOrderIds && witness?.outcome === 'after'
+            ? { ...receipt, expectedOrderIds: receipt.unconfirmedOrderIds } : receipt
+          const desired = unknown ? null : getUndoTarget(liveOrderIds, confirmed, originalIds)
+          const alreadyRestored = desired !== null && areOrdersEqual(liveOrderIds, desired)
+          const liveIds = new Set(liveOrderIds)
+          const expected = confirmed.expectedOrderIds.filter(id => originalIds.has(id) && liveIds.has(id))
+          if (!desired || manual || alreadyRestored || !areOrdersEqual(liveOrderIds.filter(id => originalIds.has(id)), expected)) {
+            try {
+              const latest = await readOrder()
+              if (revision !== witness?.revision || !reader.isCurrent(folderRecord.folderId, latest) || !areOrdersEqual(liveOrderIds, latest)) {
+                liveOrderIds = latest
+                continue
+              }
+            } catch { result.failedCount++; result.failedFolders.push(receipt); break }
+            if (!desired) result.unattributedFolderCount++
+            else if (manual || !alreadyRestored) result.preservedFolderCount++
+            else if (moves) result.restoredFolderCount++
+            break
+          }
+          const pass = await reorderFolderChildrenSequentially(folderRecord.folderId, liveOrderIds, desired, moveBookmarkFn, reader, originalIds, witness)
+          moves += pass.movedCount
+          result.restoredCount += pass.movedCount
+          if (pass.stopped) {
+            result.failedCount += pass.failedCount
+            if (pass.stopped === 'preserved') result.preservedFolderCount++
+            else result.unattributedFolderCount++
+            break
+          }
+          if (pass.failedCount || pass.observedOrder) {
+            if (pass.issued) receipt = { ...folderRecord, expectedOrderIds: pass.order, retryTargetOrderIds: desired,
+              unconfirmedOrderIds: pass.unconfirmedOrderIds, evidence: pass.evidence }
+            if (!pass.failedCount && pass.observedOrder) { liveOrderIds = pass.observedOrder; continue }
+            result.failedCount += pass.failedCount
+            result.failedFolders.push(receipt)
+            break
+          }
+          result.restoredFolderCount += 1
+          break
         }
       }
 
-      return {
-        restoredCount,
-        failedCount,
-        ...(failedFolders.length > 0 ? { failedFolders } : {})
-      }
+      return result
     },
     'folder-sort-undo',
-    deps
+    deps,
+    undoSnapshot.folders
   )
+  releaseFolderSortUndoSnapshot(undoSnapshot, { folders: result.failedFolders })
+  return result
 }

@@ -112,27 +112,45 @@ function findBookmarkNodeById(
   return null
 }
 
+export type BookmarkMoveDelivery = { kind: 'returned'; node?: chrome.bookmarks.BookmarkTreeNode | void } |
+  { kind: 'rejected' | 'unknown' }
+
 export function moveBookmark(
   bookmarkId: string,
-  parentId: string,
-  index?: number
+  parentId: string | undefined,
+  index?: number,
+  onDelivery?: (delivery: BookmarkMoveDelivery) => void
 ): Promise<chrome.bookmarks.BookmarkTreeNode> {
   invalidateInFlightBookmarkTree()
   return new Promise((resolve, reject) => {
-    const destination: chrome.bookmarks.MoveDestination = { parentId }
+    const destination: chrome.bookmarks.MoveDestination = parentId === undefined ? {} : { parentId }
     if (Number.isFinite(index)) {
       destination.index = index
     }
 
-    chrome.bookmarks.move(bookmarkId, destination, (node) => {
-      const error = chrome.runtime.lastError
-      if (error) {
-        reject(new Error(error.message))
-        return
-      }
-
-      resolve(node)
-    })
+    if (typeof chrome === 'undefined' || typeof chrome.bookmarks?.move !== 'function') {
+      onDelivery?.({ kind: 'rejected' })
+      reject(new Error('浏览器未提供书签移动接口。'))
+      return
+    }
+    let settled = false
+    try {
+      chrome.bookmarks.move(bookmarkId, destination, node => {
+        if (settled) return
+        settled = true
+        const error = chrome.runtime.lastError
+        if (error) {
+          onDelivery?.({ kind: 'rejected' })
+          reject(new Error(error.message))
+        } else {
+          onDelivery?.({ kind: 'returned', node })
+          resolve(node)
+        }
+      })
+    } catch (error) {
+      if (!settled) { settled = true; onDelivery?.({ kind: 'unknown' }) }
+      reject(error)
+    }
   })
 }
 

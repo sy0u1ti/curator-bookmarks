@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
+import { moveBookmark as moveThroughNativeBridge } from './bookmarks-api.js'
 import {
   ALL_FOLDERS_TARGET_ID,
   BOOKMARK_ROOT_CONTAINER_ID,
@@ -7,6 +8,8 @@ import {
   extractNormalizedDomain,
   listSortableFolders,
   planFolderSort,
+  reconcileFolderSortUndoSnapshot,
+  releaseFolderSortUndoSnapshot,
   undoFolderSort
 } from './folder-sorter.js'
 
@@ -108,10 +111,835 @@ function createSimulatedBookmarkStore(tree: chrome.bookmarks.BookmarkTreeNode[])
     getChildren,
     moveBookmark,
     deleteChild,
+    insertChild(folderId: string, index: number, child: chrome.bookmarks.BookmarkTreeNode) {
+      childrenByFolderId.get(folderId)!.splice(index, 0, { ...child })
+    },
     getOrderIds,
     moveCalls
   }
 }
+
+async function sortedFixture(names: string[], order = ['C', 'A', 'B']) {
+  const tree = [makeFolder('0', '', names.map(name => makeFolder(name, name, order.map(title =>
+    makeBookmark(name + title, title, 'https://qa.invalid/' + name + title)))))]
+  const store = createSimulatedBookmarkStore(tree)
+  const deps = { getChildren: store.getChildren, moveBookmark: store.moveBookmark, suppressAutoMutations: false }
+  const plan = planFolderSort(tree, 'all', { mode: 'title-asc', foldersFirst: true, recursive: true })
+  const { undoSnapshot } = await applyFolderSortPlan(plan, deps)
+  store.moveCalls.length = 0
+  return { store, deps, undoSnapshot, plan }
+}
+
+test('undo preserves a later manual order without preventing restoration of the other folder', async () => {
+  const { store, deps, undoSnapshot } = await sortedFixture(['left', 'right'])
+  await store.moveBookmark('leftB', 'left', 0)
+  store.moveCalls.length = 0
+  const result = await undoFolderSort(undoSnapshot, deps)
+  assert.deepEqual(store.getOrderIds('left'), ['leftB', 'leftA', 'leftC'])
+  assert.deepEqual(store.getOrderIds('right'), ['rightC', 'rightA', 'rightB'])
+  assert.ok(store.moveCalls.every(call => call.parentId === 'right'))
+  assert.equal(result.preservedFolderCount, 1)
+  assert.equal(result.restoredFolderCount, 1)
+  assert.equal(result.failedCount, 0)
+})
+
+test('undo reuses the original sibling slots without moving newcomers or fetching back transferred items', async () => {
+  const { store, deps, undoSnapshot } = await sortedFixture(['source', 'other'], ['D', 'C', 'A', 'B'])
+  store.deleteChild('source', 'sourceC')
+  store.insertChild('other', 1, makeBookmark('sourceC', 'C', 'https://qa.invalid/C'))
+  store.insertChild('source', 1, makeBookmark('new', 'new', 'https://qa.invalid/new'))
+  await undoFolderSort({ folders: undoSnapshot.folders.filter(record => record.folderId === 'source') }, deps)
+  assert.deepEqual(store.getOrderIds('source'), ['sourceD', 'new', 'sourceA', 'sourceB'])
+  assert.deepEqual(store.getOrderIds('other'), ['otherA', 'sourceC', 'otherB', 'otherC', 'otherD'])
+  assert.ok(store.moveCalls.every(({ bookmarkId }) => bookmarkId !== 'new' && bookmarkId !== 'sourceC'))
+})
+
+test('partial sort records the order actually written, not the planned or subsequently observed order', async () => {
+  const { store, deps, plan, undoSnapshot } = await sortedFixture(['one'], ['D', 'C', 'B', 'A'])
+  await undoFolderSort(undoSnapshot, deps)
+  const partial = await applyFolderSortPlan(plan, { ...deps, moveBookmark: async (id, parent, index) => {
+    if (id === 'oneB') throw new Error('move denied')
+    return store.moveBookmark(id, parent, index)
+  } })
+  assert.deepEqual(store.getOrderIds('one'), ['oneA', 'oneC', 'oneD', 'oneB'])
+  assert.deepEqual(partial.undoSnapshot.folders[0].expectedOrderIds, store.getOrderIds('one'))
+  assert.equal(partial.failedCount, 1)
+  await undoFolderSort(partial.undoSnapshot, deps)
+  assert.deepEqual(store.getOrderIds('one'), ['oneD', 'oneC', 'oneB', 'oneA'])
+})
+
+test('a retry finishes the interrupted sibling slots, even when original IDs are already in order', async () => {
+  const { store, deps, undoSnapshot } = await sortedFixture(['partial', 'unread', 'done', 'manual'])
+  store.insertChild('partial', 1, makeBookmark('new', 'New', 'https://qa.invalid/new'))
+  await store.moveBookmark('manualB', 'manual', 0)
+  const first = await undoFolderSort(undoSnapshot, { ...deps, getChildren: async id => {
+    if (id === 'unread') throw new Error('read denied')
+    return store.getChildren(id)
+  }, moveBookmark: async (id, parent, index) => {
+    if (id === 'partialA') throw new Error('move denied')
+    return store.moveBookmark(id, parent, index)
+  } })
+  assert.equal(first.failedCount, 2)
+  assert.equal(first.preservedFolderCount, 1)
+  assert.equal(first.restoredFolderCount, 1)
+  assert.deepEqual(first.failedFolders.map(item => item.folderId).sort(), ['partial', 'unread'])
+  assert.deepEqual(store.getOrderIds('partial'), ['partialC', 'partialA', 'new', 'partialB'])
+  const reads: string[] = []
+  store.moveCalls.length = 0
+  const retry = await undoFolderSort({ folders: first.failedFolders }, { ...deps, getChildren: id => {
+    reads.push(id); return store.getChildren(id)
+  } })
+  assert.deepEqual([...new Set(reads)].sort(), ['partial', 'unread'])
+  assert.ok(store.moveCalls.every(({ bookmarkId }) => bookmarkId !== 'new'))
+  assert.deepEqual(store.getOrderIds('partial'), ['partialC', 'new', 'partialA', 'partialB'])
+  assert.deepEqual(store.getOrderIds('unread'), ['unreadC', 'unreadA', 'unreadB'])
+  assert.equal(retry.restoredFolderCount, 2)
+  assert.deepEqual(retry.failedFolders, [])
+})
+
+test('undo stops before another sibling move if the user transfers a remaining item during undo', async () => {
+  const { store, deps, undoSnapshot } = await sortedFixture(['one', 'other'], ['C', 'B', 'A'])
+  const result = await undoFolderSort({ folders: undoSnapshot.folders.filter(record => record.folderId === 'one') }, {
+    ...deps, moveBookmark: async (id, parent, index) => {
+      const receipt = await store.moveBookmark(id, parent, index)
+      if (id === 'oneC') {
+        store.deleteChild('one', 'oneB')
+        store.insertChild('other', 1, makeBookmark('oneB', 'B', 'https://qa.invalid/B'))
+      }
+      return receipt
+    }
+  })
+  assert.deepEqual(store.moveCalls.map(call => call.bookmarkId), ['oneC'])
+  assert.deepEqual(store.getOrderIds('other'), ['otherA', 'oneB', 'otherB', 'otherC'])
+  assert.equal(result.preservedFolderCount, 0)
+  assert.equal(result.restoredFolderCount, 1)
+  assert.deepEqual(result.failedFolders, [])
+})
+
+test('an insertion between acknowledged undo moves stays in its new slot while remaining originals are restored', async () => {
+  const { store, deps, undoSnapshot } = await sortedFixture(['one'], ['D', 'C', 'B', 'A'])
+  const result = await undoFolderSort(undoSnapshot, { ...deps, moveBookmark: async (id, parent, index) => {
+    const moved = await store.moveBookmark(id, parent, index)
+    if (id === 'oneD') store.insertChild('one', 2, makeBookmark('new', 'new', 'https://qa.invalid/new'))
+    return moved
+  } })
+  assert.equal(result.restoredFolderCount, 1)
+  assert.equal(result.preservedFolderCount, 0)
+  assert.deepEqual(store.getOrderIds('one'), ['oneD', 'oneC', 'new', 'oneB', 'oneA'])
+  assert.ok(store.moveCalls.every(call => call.bookmarkId !== 'new'))
+})
+
+test('a user adjustment after a partial undo cancels the retry rather than authorizing another move', async () => {
+  const { store, deps, undoSnapshot } = await sortedFixture(['one'], ['D', 'C', 'B', 'A'])
+  const partial = await undoFolderSort(undoSnapshot, { ...deps, moveBookmark: async (id, parent, index) => {
+    if (id === 'oneC') throw new Error('move rejected')
+    return store.moveBookmark(id, parent, index)
+  } })
+  assert.deepEqual(partial.failedFolders[0].expectedOrderIds, ['oneD', 'oneA', 'oneB', 'oneC'])
+  await store.moveBookmark('oneB', 'one', 1)
+  store.moveCalls.length = 0
+  const retried = await undoFolderSort({ folders: partial.failedFolders }, deps)
+  assert.equal(retried.preservedFolderCount, 1)
+  assert.deepEqual(store.getOrderIds('one'), ['oneD', 'oneB', 'oneA', 'oneC'])
+  assert.deepEqual(store.moveCalls, [])
+  assert.deepEqual(retried.failedFolders, [])
+})
+
+test('four original siblings can be restored around two new ones after any individual read or move rejection', async () => {
+  function permutations(ids: string[]): string[][] {
+    return ids.length ? ids.flatMap(id => permutations(ids.filter(other => other !== id)).map(rest => [id, ...rest])) : [[]]
+  }
+  const sorted = ['A', 'B', 'C', 'D']
+  for (const original of permutations(sorted)) {
+    for (let first = 0; first < 5; first++) for (let second = first + 1; second < 6; second++) {
+      const withAdditions = (ids: string[]) => {
+        const order = [...ids]
+        order.splice(first, 0, 'new-one')
+        order.splice(second, 0, 'new-two')
+        return order
+      }
+      for (const failure of ['none', 'read', 'move']) for (let at = 1; at <= (failure === 'none' ? 1 : 4); at++) {
+        const live = withAdditions(sorted)
+        let reads = 0
+        let moves = 0
+        const deps = { suppressAutoMutations: false, getChildren: async () => {
+          if (++reads === at && failure === 'read') throw new Error('read rejected')
+          return live.map(id => makeBookmark(id, id, 'https://qa.invalid/' + id))
+        }, moveBookmark: async (id: string, parentId: string, before = live.length) => {
+          assert.ok(sorted.includes(id), 'new siblings must never receive a move')
+          if (++moves === at && failure === 'move') throw new Error('move rejected')
+          const previous = live.indexOf(id)
+          live.splice(previous, 1)
+          const index = before > previous ? before - 1 : before
+          live.splice(index, 0, id)
+          return { ...makeBookmark(id, id, 'https://qa.invalid/' + id), parentId, index }
+        } }
+        const attempt = await undoFolderSort({ folders: [{ folderId: 'dir', folderTitle: '目录', originalOrderIds: original, expectedOrderIds: sorted }] }, deps)
+        if (attempt.failedFolders.length) {
+          const retry = await undoFolderSort({ folders: attempt.failedFolders }, deps)
+          assert.equal(retry.failedCount, 0)
+        }
+        assert.deepEqual(live, withAdditions(original))
+      }
+    }
+  }
+})
+
+function nativeSortFixture(initial: string[]) {
+  const previousChrome = Object.getOwnPropertyDescriptor(globalThis, 'chrome')
+  const folders: Record<string, string[]> = { dir: [...initial], other: ['P', 'Q'] }
+  const attempted: string[] = []
+  const applied: string[] = []
+  type ReorderListener = (folder: string, info?: { childIds: string[] }) => void
+  const reorderListeners = new Set<ReorderListener>()
+  type MoveListener = (id: string, info: { parentId: string; oldParentId: string; index: number; oldIndex: number }) => void
+  const moveListeners = new Set<MoveListener>()
+  const notifyMove = (id: string, oldIndex: number, index: number, oldParentId = 'dir', parentId = 'dir') => {
+    for (const listener of moveListeners) listener(id, { parentId, oldParentId, oldIndex, index })
+  }
+  type Node = chrome.bookmarks.BookmarkTreeNode
+  const runtime: { lastError?: { message: string } } = {}
+  const probe = { apply: true, skipId: '', rejectId: '', read: (_folder: string, deliver: () => void) => deliver(),
+    beforeCallback: (_id: string, deliver: () => void) => deliver(),
+    reply: (node: Node): Node | undefined => node, afterCallback: (_id: string) => {} }
+  const lookup = (id: string) => {
+    const parentId = Object.keys(folders).find(parent => folders[parent].includes(id))!
+    return { id, title: id, parentId, index: folders[parentId].indexOf(id) } as Node
+  }
+  Object.defineProperty(globalThis, 'chrome', { configurable: true, value: { runtime, bookmarks: {
+    onMoved: { addListener: (fn: MoveListener) => moveListeners.add(fn), removeListener: (fn: MoveListener) => moveListeners.delete(fn) },
+    onChildrenReordered: { addListener: (fn: ReorderListener) => reorderListeners.add(fn),
+      removeListener: (fn: ReorderListener) => reorderListeners.delete(fn) },
+    getChildren(id: string, cb: (nodes: Node[]) => void) {
+      const captured = folders[id].map(lookup)
+      probe.read(id, () => cb(captured))
+    },
+    get(id: string, cb: (nodes: Node[]) => void) { cb([lookup(id)]) },
+    move(id: string, to: chrome.bookmarks.MoveDestination, cb: (node?: Node) => void) {
+      attempted.push(id)
+      const rejected = probe.rejectId === id
+      if (probe.apply && !rejected && probe.skipId !== id) {
+        const from = lookup(id)
+        const parent = to.parentId ?? from.parentId!
+        const before = to.index ?? folders[parent].length
+        folders[from.parentId!].splice(from.index!, 1)
+        folders[parent].splice(before - Number(from.parentId === parent && from.index! < before), 0, id)
+        applied.push(id)
+      }
+      const reply = probe.reply(lookup(id))
+      probe.beforeCallback(id, () => {
+        if (rejected) runtime.lastError = { message: 'QA: Chrome rejected this move' }
+        try { cb(rejected ? undefined : reply) } finally { delete runtime.lastError }
+        probe.afterCallback(id)
+      })
+    }
+  } } })
+  return { folders, probe, attempted, applied, reorderListeners, moveListeners, notifyMove, dispose() {
+    if (previousChrome) Object.defineProperty(globalThis, 'chrome', previousChrome)
+    else Reflect.deleteProperty(globalThis, 'chrome')
+  } }
+}
+
+const sortReceipt = (original = ['C', 'A', 'B']) => ({ folders: [{ folderId: 'dir', folderTitle: '目录',
+  originalOrderIds: original, expectedOrderIds: [...original].sort() }] })
+const withoutSuppression = { suppressAutoMutations: false }
+
+test('late first children reply cannot undo a manual order, move in a different folder, or displace an insertion', async () => {
+  for (const change of ['reorder', 'transfer', 'insert']) {
+    const fixture = nativeSortFixture(['A', 'B', 'C'])
+    try {
+      let release!: () => void
+      let entered!: () => void
+      const captured = new Promise<void>(resolve => { entered = resolve })
+      fixture.probe.read = (_folder, deliver) => {
+        fixture.probe.read = (_id, next) => next()
+        release = deliver; entered()
+      }
+      const pending = undoFolderSort(sortReceipt(), withoutSuppression)
+      await captured
+      if (change === 'reorder') fixture.folders.dir = ['B', 'A', 'C']
+      if (change === 'transfer') { fixture.folders.dir.pop(); fixture.folders.other.splice(1, 0, 'C') }
+      if (change === 'insert') fixture.folders.dir.splice(1, 0, 'X')
+      release()
+      const result = await pending
+      assert.deepEqual(fixture.folders.dir, change === 'reorder' ? ['B', 'A', 'C'] : change === 'transfer' ? ['A', 'B'] : ['C', 'X', 'A', 'B'])
+      assert.deepEqual(fixture.folders.other, change === 'transfer' ? ['P', 'C', 'Q'] : ['P', 'Q'])
+      if (change !== 'insert') assert.deepEqual(fixture.attempted, [])
+      assert.equal(result.restoredFolderCount, Number(change === 'insert'))
+      assert.equal(result.preservedFolderCount, Number(change === 'reorder'))
+    } finally { fixture.dispose() }
+  }
+})
+
+test('missing and wrong-ID native move receipts require observed before/after evidence for apply and undo', async () => {
+  const original = ['C', 'A', 'B']
+  const plan = planFolderSort([makeFolder('0', '', [makeFolder('dir', '目录', original.map(id => makeBookmark(id, id, 'https://qa.invalid/' + id)))])],
+    'dir', { mode: 'title-asc', foldersFirst: true, recursive: false })
+  for (const kind of ['absent', 'wrong']) for (const performed of [false, true]) for (const phase of ['apply', 'undo']) {
+    const fixture = nativeSortFixture(phase === 'apply' ? original : ['A', 'B', 'C'])
+    try {
+      fixture.probe.apply = performed
+      fixture.probe.reply = node => kind === 'absent' ? undefined : { ...node, id: 'unrelated' }
+      if (phase === 'apply') {
+        const result = await applyFolderSortPlan(plan, withoutSuppression)
+        assert.equal(result.changedFolderCount, Number(performed))
+        assert.equal(result.movedCount, fixture.applied.length)
+        assert.equal(result.undoSnapshot.folders.length, Number(performed))
+        if (performed) assert.deepEqual(result.undoSnapshot.folders[0].expectedOrderIds, ['A', 'B', 'C'])
+        assert.equal(result.failedCount > 0, !performed)
+        assert.deepEqual(fixture.folders.dir, performed ? ['A', 'B', 'C'] : original)
+      } else {
+        const result = await undoFolderSort(sortReceipt(), withoutSuppression)
+        assert.equal(result.restoredFolderCount, Number(performed))
+        assert.equal(result.restoredCount, fixture.applied.length)
+        assert.equal(result.failedFolders.length, Number(!performed))
+        assert.deepEqual(fixture.folders.dir, performed ? original : ['A', 'B', 'C'])
+        if (!performed) {
+          fixture.probe.apply = true
+          await undoFolderSort({ folders: result.failedFolders }, withoutSuppression)
+          assert.deepEqual(fixture.folders.dir, original)
+        }
+      }
+      assert.equal(new Set(fixture.applied).size, fixture.applied.length)
+    } finally { fixture.dispose() }
+  }
+})
+
+test('a folder reorder during the final preflight invalidates even a captured reply with the same target index', async () => {
+  const fixture = nativeSortFixture(['A', 'B', 'C'])
+  try {
+    let reads = 0
+    let release!: () => void
+    let entered!: () => void
+    const captured = new Promise<void>(resolve => { entered = resolve })
+    fixture.probe.read = (_folder, deliver) => {
+      if (++reads === 2) { release = deliver; entered() } else deliver()
+    }
+    const pending = undoFolderSort(sortReceipt(), withoutSuppression)
+    await captured
+    assert.equal(fixture.reorderListeners.size, 1)
+    fixture.folders.dir = ['B', 'A', 'C']
+    for (const listener of fixture.reorderListeners) listener('dir')
+    release()
+    const result = await pending
+    assert.equal(result.preservedFolderCount, 1)
+    assert.deepEqual(fixture.folders.dir, ['B', 'A', 'C'])
+    assert.deepEqual(fixture.attempted, [])
+    assert.equal(fixture.reorderListeners.size, 0)
+  } finally { fixture.dispose() }
+})
+
+test('a verified last move followed by a further manual order is not reported as a restored directory', async () => {
+  const fixture = nativeSortFixture(['A', 'B', 'C'])
+  try {
+    fixture.probe.reply = node => {
+      fixture.probe.read = (_id, deliver) => {
+        fixture.probe.read = (_folder, next) => next()
+        fixture.folders.dir = ['B', 'A', 'C']
+        deliver()
+      }
+      return node
+    }
+    const result = await undoFolderSort(sortReceipt(), withoutSuppression)
+    assert.deepEqual(fixture.applied, ['C'])
+    assert.deepEqual(fixture.folders.dir, ['B', 'A', 'C'])
+    assert.equal(result.restoredFolderCount, 0)
+    assert.equal(result.preservedFolderCount, 1)
+  } finally { fixture.dispose() }
+})
+
+test('when a malformed reply and its readback both fail, retries verify the uncertain step before moving', async () => {
+  const original = ['D', 'C', 'B', 'A']
+  const sorted = ['A', 'B', 'C', 'D']
+  const plan = planFolderSort([makeFolder('0', '', [makeFolder('dir', '目录', original.map(id => makeBookmark(id, id, 'https://qa.invalid/' + id)))])],
+    'dir', { mode: 'title-asc', foldersFirst: true, recursive: false })
+  for (const phase of ['apply', 'undo']) for (const performed of [false, true]) {
+    const fixture = nativeSortFixture(phase === 'apply' ? original : sorted)
+    try {
+      fixture.probe.apply = performed
+      fixture.probe.reply = () => {
+        fixture.probe.reply = node => node
+        fixture.probe.read = () => {
+          fixture.probe.read = (_folder, deliver) => deliver()
+          throw new Error('verification temporarily unavailable')
+        }
+        return undefined
+      }
+      if (phase === 'undo') {
+        const first = await undoFolderSort(sortReceipt(original), withoutSuppression)
+        assert.equal(first.restoredCount, 0)
+        assert.equal(first.restoredFolderCount, 0)
+        assert.equal(first.failedCount, 1)
+        assert.deepEqual(first.failedFolders[0].expectedOrderIds, sorted)
+        assert.deepEqual(first.failedFolders[0].unconfirmedOrderIds, ['D', 'A', 'B', 'C'])
+        fixture.probe.apply = true
+        const retry = await undoFolderSort({ folders: first.failedFolders }, withoutSuppression)
+        assert.equal(retry.failedCount, 0)
+        assert.deepEqual(fixture.applied, ['D', 'C', 'B'])
+        assert.equal(fixture.attempted.filter(id => id === 'D').length, performed ? 1 : 2)
+      } else {
+        const first = await applyFolderSortPlan(plan, withoutSuppression)
+        assert.equal(first.movedCount, 0)
+        assert.equal(first.changedFolderCount, 0)
+        assert.equal(first.failedCount, 1)
+        assert.deepEqual(first.undoSnapshot.folders[0].expectedOrderIds, original)
+        assert.deepEqual(first.undoSnapshot.folders[0].unconfirmedOrderIds, ['A', 'D', 'C', 'B'])
+        fixture.probe.apply = true
+        const undo = await undoFolderSort(first.undoSnapshot, withoutSuppression)
+        assert.equal(undo.restoredFolderCount, Number(performed))
+        if (!performed) assert.deepEqual(fixture.attempted, ['A'])
+      }
+      assert.deepEqual(fixture.folders.dir, original)
+    } finally { fixture.dispose() }
+  }
+})
+
+function interruptMove(fixture: ReturnType<typeof nativeSortFixture>, failedReads = 1) {
+  fixture.probe.reply = () => {
+    fixture.probe.reply = node => node
+    fixture.probe.read = (_folder, deliver) => {
+      if (failedReads-- > 0) throw new Error('unavailable verification')
+      deliver()
+    }
+    return undefined
+  }
+}
+
+function planNativeSort(ids: string[]) {
+  return planFolderSort([makeFolder('0', '', [makeFolder('dir', '目录', ids.map(id => makeBookmark(id, id, 'https://qa.invalid/' + id)))])],
+    'dir', { mode: 'title-asc', foldersFirst: true, recursive: false })
+}
+
+test('a manual move after a missed sort cannot become proof that the extension performed it', async () => {
+  const fixture = nativeSortFixture(['C', 'A', 'B'])
+  try {
+    fixture.probe.apply = false
+    interruptMove(fixture)
+    const first = await applyFolderSortPlan(planNativeSort(['C', 'A', 'B']), withoutSuppression)
+    assert.equal(first.movedCount, 0)
+    assert.deepEqual(fixture.folders.dir, ['C', 'A', 'B'])
+    fixture.folders.dir = ['A', 'C', 'B']
+    fixture.notifyMove('A', 1, 0)
+    fixture.probe.apply = true
+    const retry = await undoFolderSort(first.undoSnapshot, withoutSuppression)
+    assert.deepEqual(fixture.attempted, ['A'])
+    assert.deepEqual(fixture.folders.dir, ['A', 'C', 'B'])
+    assert.equal(retry.preservedFolderCount, 1)
+    assert.equal(fixture.moveListeners.size, 0)
+  } finally { fixture.dispose() }
+})
+
+test('an explicitly moved newcomer keeps its chosen slot without consuming the remaining undo', async () => {
+  for (const sendEvent of [false, true]) {
+    const fixture = nativeSortFixture(['A', 'B', 'C', 'D', 'X'])
+    try {
+      interruptMove(fixture)
+      const first = await undoFolderSort(sortReceipt(['D', 'C', 'B', 'A']), withoutSuppression)
+      assert.deepEqual(fixture.folders.dir, ['D', 'A', 'B', 'C', 'X'])
+      fixture.folders.dir = ['X', 'D', 'A', 'B', 'C']
+      if (sendEvent) fixture.notifyMove('X', 4, 0)
+      const retry = await undoFolderSort({ folders: first.failedFolders }, withoutSuppression)
+      assert.deepEqual(fixture.folders.dir, ['X', 'D', 'C', 'B', 'A'])
+      assert.deepEqual(fixture.applied, ['D', 'C', 'B'])
+      assert.equal(retry.restoredFolderCount, 1)
+      assert.equal(fixture.moveListeners.size, 0)
+    } finally { fixture.dispose() }
+  }
+})
+
+test('identical histories with no in-operation evidence remain untouched for both real and manual moves', async () => {
+  for (const performed of [true, false]) for (const sendEvent of [true, false]) {
+    const fixture = nativeSortFixture(['C', 'A', 'B'])
+    try {
+      fixture.probe.apply = performed
+      interruptMove(fixture, 2)
+      const first = await applyFolderSortPlan(planNativeSort(['C', 'A', 'B']), withoutSuppression)
+      fixture.probe.read = (_id, deliver) => deliver()
+      fixture.probe.apply = true
+      fixture.folders.dir = ['A', 'C', 'B']
+      if (sendEvent) fixture.notifyMove('A', 1, 0)
+      const retry = await undoFolderSort(first.undoSnapshot, withoutSuppression)
+      assert.deepEqual(fixture.attempted, ['A'])
+      assert.deepEqual(fixture.folders.dir, ['A', 'C', 'B'])
+      assert.equal(retry.unattributedFolderCount, 1)
+      assert.deepEqual(retry.failedFolders, [])
+      assert.equal(fixture.moveListeners.size, 0)
+    } finally { fixture.dispose() }
+  }
+})
+
+test('only one late matching event can corroborate an independently evidenced move; later edits remain the user’s', async () => {
+  for (const kind of ['once', 'twice', 'original-edited-back', 'transferred']) {
+    const fixture = nativeSortFixture(['A', 'B', 'C', 'D', 'X'])
+    try {
+      interruptMove(fixture)
+      const first = await undoFolderSort(sortReceipt(['D', 'C', 'B', 'A']), withoutSuppression)
+      assert.equal(fixture.moveListeners.size, 1)
+      fixture.notifyMove('D', 3, 0)
+      if (kind === 'twice') fixture.notifyMove('D', 3, 0)
+      if (kind === 'original-edited-back') { fixture.notifyMove('B', 2, 1); fixture.notifyMove('B', 1, 2) }
+      if (kind === 'transferred') {
+        fixture.folders.dir.splice(1, 1); fixture.folders.other.splice(1, 0, 'A')
+        fixture.notifyMove('A', 1, 1, 'dir', 'other')
+      }
+      const result = await undoFolderSort({ folders: first.failedFolders }, withoutSuppression)
+      if (kind === 'twice' || kind === 'original-edited-back') {
+        assert.deepEqual(fixture.applied, ['D'])
+        assert.deepEqual(fixture.folders.dir, ['D', 'A', 'B', 'C', 'X'])
+        assert.equal(kind === 'twice' ? result.unattributedFolderCount : result.preservedFolderCount, 1)
+      } else {
+        assert.deepEqual(fixture.applied, kind === 'once' ? ['D', 'C', 'B'] : ['D', 'C'])
+        assert.deepEqual(fixture.folders.dir, kind === 'once' ? ['D', 'C', 'B', 'A', 'X'] : ['D', 'C', 'B', 'X'])
+        assert.equal(result.restoredFolderCount, 1)
+      }
+      assert.equal(fixture.moveListeners.size, 0)
+      assert.equal(fixture.reorderListeners.size, 0)
+    } finally { fixture.dispose() }
+  }
+})
+
+test('only unfinished folders keep evidence; replacement, aborted delivery and stale event callbacks release it', async () => {
+  const fixture = nativeSortFixture(['C', 'A', 'B'])
+  try {
+    const plan = planNativeSort(['C', 'A', 'B'])
+    fixture.probe.apply = false
+    interruptMove(fixture)
+    const first = await applyFolderSortPlan(plan, withoutSuppression)
+    const stale = [...fixture.moveListeners]
+    assert.equal(stale.length, 1)
+    interruptMove(fixture)
+    const second = await applyFolderSortPlan(plan, withoutSuppression)
+    assert.equal(fixture.moveListeners.size, 2)
+    releaseFolderSortUndoSnapshot(first.undoSnapshot, second.undoSnapshot)
+    assert.equal(fixture.moveListeners.size, 1)
+    for (const notify of stale) notify('A', { oldParentId: 'dir', parentId: 'dir', oldIndex: 1, index: 0 })
+    const pair = { folders: [...second.undoSnapshot.folders, { folderId: 'other', folderTitle: '其他', originalOrderIds: ['Q', 'P'], expectedOrderIds: ['P', 'Q'] }] }
+    fixture.probe.read = (id, deliver) => { if (id === 'dir') throw new Error('temporarily unreadable'); deliver() }
+    fixture.probe.apply = true
+    const partial = await undoFolderSort(pair, withoutSuppression)
+    assert.equal(partial.restoredFolderCount, 1)
+    assert.deepEqual(partial.failedFolders.map(record => record.folderId), ['dir'])
+    assert.equal(fixture.moveListeners.size, 1)
+    fixture.probe.read = (_id, deliver) => deliver()
+    const retry = await undoFolderSort({ folders: partial.failedFolders }, withoutSuppression)
+    assert.equal(retry.unattributedFolderCount + retry.preservedFolderCount + retry.restoredFolderCount, 0)
+    assert.equal(fixture.moveListeners.size, 0)
+    releaseFolderSortUndoSnapshot(first.undoSnapshot)
+    releaseFolderSortUndoSnapshot(second.undoSnapshot)
+    let release!: () => void
+    let entered!: () => void
+    const waiting = new Promise<void>(resolve => { entered = resolve })
+    const controller = new AbortController()
+    fixture.probe.reply = () => {
+      fixture.probe.read = (_id, deliver) => { release = deliver; entered() }
+      return undefined
+    }
+    const pending = applyFolderSortPlan(plan, { ...withoutSuppression, signal: controller.signal })
+    await waiting
+    controller.abort()
+    assert.equal(fixture.moveListeners.size, 0)
+    release()
+    const late = await pending
+    releaseFolderSortUndoSnapshot(late.undoSnapshot)
+    assert.equal(fixture.moveListeners.size, 0)
+    assert.equal(fixture.reorderListeners.size, 0)
+  } finally { fixture.dispose() }
+})
+
+test('a bulk sibling notice does not turn the indirect shift of a second newcomer into a new chosen slot', async () => {
+  for (const compatible of [true, false]) {
+    const fixture = nativeSortFixture(['A', 'X', 'Y', 'B', 'C'])
+    try {
+      interruptMove(fixture)
+      const first = await undoFolderSort(sortReceipt(), withoutSuppression)
+      assert.deepEqual(fixture.folders.dir, ['C', 'A', 'X', 'Y', 'B'])
+      fixture.folders.dir = compatible ? ['C', 'A', 'Y', 'B', 'X'] : ['C', 'A', 'Y', 'X', 'B']
+      if (compatible) fixture.notifyMove('X', 2, 4)
+      else fixture.notifyMove('Y', 3, 2)
+      for (const listener of fixture.reorderListeners) listener('dir', { childIds: [...fixture.folders.dir] })
+      const retry = await undoFolderSort({ folders: first.failedFolders }, withoutSuppression)
+      assert.deepEqual(fixture.folders.dir, compatible ? ['C', 'Y', 'A', 'B', 'X'] : ['C', 'A', 'Y', 'X', 'B'])
+      assert.deepEqual(fixture.applied, compatible ? ['C', 'A'] : ['C'])
+      assert.equal(retry.unattributedFolderCount, Number(!compatible))
+      assert.equal(fixture.moveListeners.size, 0)
+    } finally { fixture.dispose() }
+  }
+})
+
+function holdPostMoveRead(fixture: ReturnType<typeof nativeSortFixture>, subject: string, window: 'first' | 'fallback' | 'third', valid = false) {
+  let resume!: () => void
+  let entered!: () => void
+  const captured = new Promise<void>(resolve => { entered = resolve })
+  fixture.probe.reply = node => {
+    if (node.id !== subject) return node
+    let reads = 0
+    fixture.probe.read = (folder, deliver) => {
+      reads++
+      if (window === 'fallback' && reads === 1) throw new Error('temporary post-move read failure')
+      if (window === 'third' && reads < 3) {
+        for (const notify of fixture.reorderListeners) notify(folder, { childIds: [...fixture.folders[folder]] })
+        deliver(); return
+      }
+      fixture.probe.read = (_folder, next) => next()
+      resume = deliver; entered()
+    }
+    return valid ? node : undefined
+  }
+  return { captured, release: () => resume() }
+}
+
+test('a drag after native rejection or missing receipt cannot be credited by a later read of the predicted order', async () => {
+  for (const kind of ['rejected', 'missing', 'real-but-late']) {
+    for (const window of ['first', 'fallback', 'third'] as const) {
+      const fixture = nativeSortFixture(['B', 'A'])
+      try {
+        if (kind === 'rejected') fixture.probe.rejectId = 'A'
+        if (kind === 'missing') fixture.probe.skipId = 'A'
+        const gate = holdPostMoveRead(fixture, 'A', window)
+        const pending = applyFolderSortPlan(planNativeSort(['B', 'A']), withoutSuppression)
+        await gate.captured
+        if (kind !== 'real-but-late') fixture.folders.dir = ['A', 'B']
+        fixture.notifyMove('A', 1, 0)
+        gate.release()
+        const result = await pending
+        assert.equal(result.movedCount, 0, kind + '/' + window)
+        assert.equal(result.changedFolderCount, 0)
+        assert.equal(result.undoSnapshot.folders.length, 0)
+        assert.ok(result.failedCount || result.unattributedFolderCount)
+        await undoFolderSort(result.undoSnapshot, withoutSuppression)
+        assert.deepEqual(fixture.attempted, ['A'])
+        assert.deepEqual(fixture.folders.dir, ['A', 'B'])
+        assert.equal(fixture.moveListeners.size, 0)
+      } finally { fixture.dispose() }
+    }
+  }
+})
+
+test('the native callback closes the in-flight window before the Promise continuation runs', async () => {
+  for (const kind of ['missing', 'negative-no-event']) {
+    const fixture = nativeSortFixture(['B', 'A'])
+    try {
+      fixture.probe.apply = false
+      if (kind === 'negative-no-event') fixture.probe.rejectId = 'A'
+      fixture.probe.reply = () => undefined
+      fixture.probe.afterCallback = id => {
+        fixture.folders.dir = ['A', 'B']
+        if (kind === 'missing') fixture.notifyMove(id, 1, 0)
+      }
+      const result = await applyFolderSortPlan(planNativeSort(['B', 'A']), withoutSuppression)
+      assert.equal(result.movedCount, 0)
+      assert.deepEqual(result.undoSnapshot.folders, [])
+      assert.deepEqual(fixture.applied, [])
+    } finally { fixture.dispose() }
+  }
+})
+
+test('a rejected or unattributable later step never erases or extends the confirmed prefix', async () => {
+  for (const phase of ['apply', 'undo']) for (const kind of ['rejected', 'missing']) {
+    const fixture = nativeSortFixture(phase === 'apply' ? ['C', 'B', 'A'] : ['A', 'B', 'C', 'D'])
+    try {
+      const subject = phase === 'apply' ? 'B' : 'C'
+      if (kind === 'rejected') fixture.probe.rejectId = subject; else fixture.probe.skipId = subject
+      const gate = holdPostMoveRead(fixture, subject, 'first')
+      if (phase === 'apply') {
+        const pending = applyFolderSortPlan(planNativeSort(['C', 'B', 'A']), withoutSuppression)
+        await gate.captured
+        assert.deepEqual(fixture.folders.dir, ['A', 'C', 'B'])
+        fixture.folders.dir = ['A', 'B', 'C']; fixture.notifyMove('B', 2, 1); gate.release()
+        const partial = await pending
+        assert.equal(partial.movedCount, 1)
+        assert.deepEqual(partial.undoSnapshot.folders[0].expectedOrderIds, ['A', 'C', 'B'])
+        await undoFolderSort(partial.undoSnapshot, withoutSuppression)
+        assert.deepEqual(fixture.attempted, ['A', 'B'])
+        assert.deepEqual(fixture.folders.dir, ['A', 'B', 'C'])
+      } else {
+        const pending = undoFolderSort(sortReceipt(['D', 'C', 'B', 'A']), withoutSuppression)
+        await gate.captured
+        assert.deepEqual(fixture.folders.dir, ['D', 'A', 'B', 'C'])
+        fixture.folders.dir = ['D', 'C', 'A', 'B']; fixture.notifyMove('C', 3, 1); gate.release()
+        const partial = await pending
+        assert.equal(partial.restoredCount, 1)
+        assert.equal(partial.restoredFolderCount, 0)
+        assert.deepEqual(partial.failedFolders, [])
+        assert.deepEqual(fixture.attempted, ['D', 'C'])
+        assert.deepEqual(fixture.folders.dir, ['D', 'C', 'A', 'B'])
+      }
+      assert.equal(fixture.moveListeners.size, 0)
+    } finally { fixture.dispose() }
+  }
+})
+
+test('an unavailable change channel cannot certify a missing move receipt; a transport exception is not a native denial', async () => {
+  for (const kind of ['coverage-gap', 'opaque-error', 'wrapped-boundary', 'valid-late']) {
+    const fixture = nativeSortFixture(['B', 'A'])
+    try {
+      if (kind === 'coverage-gap') Reflect.deleteProperty(chrome.bookmarks, 'onMoved')
+      if (kind === 'opaque-error') fixture.probe.reply = () => { throw new Error('reply transport unavailable after dispatch') }
+      else if (kind !== 'valid-late') fixture.probe.reply = () => undefined
+      if (kind === 'wrapped-boundary' || kind === 'valid-late') fixture.probe.afterCallback = id => fixture.notifyMove(id, 1, 0)
+      const result = await applyFolderSortPlan(planNativeSort(['B', 'A']), kind === 'wrapped-boundary' ? {
+        ...withoutSuppression, moveBookmark: (id, _parent, index) => new Promise(resolve => chrome.bookmarks.move(id, { index }, resolve))
+      } : withoutSuppression)
+      const evidenced = kind === 'opaque-error' || kind === 'valid-late'
+      assert.equal(result.movedCount, Number(evidenced), kind)
+      assert.equal(result.unattributedFolderCount, Number(!evidenced))
+      assert.equal(result.undoSnapshot.folders.length, Number(evidenced))
+      assert.deepEqual(fixture.applied, ['A'])
+      releaseFolderSortUndoSnapshot(result.undoSnapshot)
+    } finally { fixture.dispose() }
+  }
+})
+
+test('the bridge distinguishes a known unsent call from a transport exception', async () => {
+  const fixture = nativeSortFixture(['B', 'A'])
+  try {
+    const outcomes: string[] = []
+    fixture.probe.reply = () => { throw new Error('transport failed after applying') }
+    await assert.rejects(moveThroughNativeBridge('A', undefined, 0, receipt => outcomes.push(receipt.kind)))
+    Reflect.deleteProperty(chrome.bookmarks, 'move')
+    await assert.rejects(moveThroughNativeBridge('B', undefined, 0, receipt => outcomes.push(receipt.kind)))
+    assert.deepEqual(outcomes, ['unknown', 'rejected'])
+    assert.deepEqual(fixture.attempted, ['A'])
+  } finally { fixture.dispose() }
+})
+
+function holdNativeReply(fixture: ReturnType<typeof nativeSortFixture>, id: string) {
+  let resume!: () => void
+  let entered!: () => void
+  const captured = new Promise<void>(resolve => { entered = resolve })
+  fixture.probe.beforeCallback = (subject, deliver) => {
+    if (subject !== id) { deliver(); return }
+    fixture.probe.beforeCallback = (_id, next) => next()
+    resume = deliver; entered()
+  }
+  return { captured, release: () => resume() }
+}
+
+test('the same in-flight move notice followed by the same bad receipt cannot authorize either history', async () => {
+  for (const performed of [false, true]) for (const kind of ['absent', 'wrong', 'valid']) {
+    if (!performed && kind === 'valid') continue
+    const fixture = nativeSortFixture(['B', 'A'])
+    try {
+      fixture.probe.apply = performed
+      fixture.probe.reply = node => kind === 'valid' ? node : kind === 'absent' ? undefined : { id: 'wrong', title: 'A', parentId: 'dir', index: 0, syncing: false }
+      const gate = holdNativeReply(fixture, 'A')
+      const pending = applyFolderSortPlan(planNativeSort(['B', 'A']), withoutSuppression)
+      await gate.captured
+      assert.deepEqual(fixture.folders.dir, performed ? ['A', 'B'] : ['B', 'A'])
+      if (!performed) fixture.folders.dir = ['A', 'B']
+      fixture.notifyMove('A', 1, 0)
+      gate.release()
+      const result = await pending
+      assert.equal(result.movedCount, Number(kind === 'valid'), kind)
+      assert.equal(result.changedFolderCount, Number(kind === 'valid'))
+      assert.equal(result.unattributedFolderCount, Number(kind !== 'valid'))
+      assert.equal(result.undoSnapshot.folders.length, Number(kind === 'valid'))
+      fixture.probe.reply = node => node
+      fixture.probe.apply = true
+      await undoFolderSort(result.undoSnapshot, withoutSuppression)
+      assert.deepEqual(fixture.attempted, kind === 'valid' ? ['A', 'B'] : ['A'])
+      assert.deepEqual(fixture.folders.dir, kind === 'valid' ? ['B', 'A'] : ['A', 'B'])
+    } finally { fixture.dispose() }
+  }
+})
+
+test('in-flight ambiguity affects only the current step, not a confirmed prefix or another folder', async () => {
+  for (const phase of ['apply', 'undo']) for (const performed of [true, false]) {
+    const fixture = nativeSortFixture(phase === 'apply' ? ['C', 'B', 'A'] : ['A', 'B', 'C', 'D'])
+    try {
+      const target = phase === 'apply' ? 'B' : 'C'
+      fixture.probe.reply = node => node.id === target ? undefined : node
+      if (!performed) fixture.probe.skipId = target
+      const gate = holdNativeReply(fixture, target)
+      if (phase === 'apply') {
+        const pending = applyFolderSortPlan(planNativeSort(['C', 'B', 'A']), withoutSuppression)
+        await gate.captured
+        fixture.folders.dir = ['A', 'B', 'C']; fixture.notifyMove('B', 2, 1); gate.release()
+        const result = await pending
+        assert.equal(result.movedCount, 1)
+        assert.equal(result.unattributedFolderCount, 1)
+        assert.deepEqual(result.undoSnapshot.folders[0].expectedOrderIds, ['A', 'C', 'B'])
+        await undoFolderSort(result.undoSnapshot, withoutSuppression)
+        assert.deepEqual(fixture.attempted, ['A', 'B'])
+        assert.deepEqual(fixture.folders.dir, ['A', 'B', 'C'])
+      } else {
+        const folders = [...sortReceipt(['D', 'C', 'B', 'A']).folders, { folderId: 'other', folderTitle: '另一目录',
+          originalOrderIds: ['Q', 'P'], expectedOrderIds: ['P', 'Q'] }]
+        const pending = undoFolderSort({ folders }, withoutSuppression)
+        await gate.captured
+        fixture.folders.dir = ['D', 'C', 'A', 'B']; fixture.notifyMove('C', 3, 1); gate.release()
+        const result = await pending
+        assert.equal(result.restoredCount, 2)
+        assert.equal(result.restoredFolderCount, 1)
+        assert.equal(result.unattributedFolderCount, 1)
+        assert.deepEqual(result.failedFolders, [])
+        assert.deepEqual(fixture.attempted, ['D', 'C', 'Q'])
+        assert.deepEqual(fixture.folders.dir, ['D', 'C', 'A', 'B'])
+        assert.deepEqual(fixture.folders.other, ['Q', 'P'])
+      }
+      assert.equal(fixture.moveListeners.size, 0)
+    } finally { fixture.dispose() }
+  }
+})
+
+test('directory takeover revokes the old receipt before a failed read without spending unrelated receipts', async () => {
+  const fixture = nativeSortFixture(['B', 'A'])
+  try {
+    fixture.folders.other = ['Q', 'P']
+    const plan = planFolderSort([makeFolder('0', '', Object.entries(fixture.folders).map(([folder, ids]) =>
+      makeFolder(folder, folder, ids.map(id => makeBookmark(id, id, 'https://qa.invalid/' + id)))))], 'all',
+    { mode: 'title-asc', foldersFirst: true, recursive: true })
+    const one = (id: string) => ({ ...plan, folders: plan.folders.filter(folder => folder.folderId === id) })
+    fixture.probe.apply = false
+    interruptMove(fixture)
+    const first = await applyFolderSortPlan(one('dir'), withoutSuppression)
+    interruptMove(fixture)
+    const second = await applyFolderSortPlan(one('other'), withoutSuppression)
+    const old = reconcileFolderSortUndoSnapshot(first.undoSnapshot, new Set(['other']), second.undoSnapshot)!
+    assert.equal(fixture.moveListeners.size, 2)
+    const entered = new Set<string>()
+    const options = { onApplyFolderStart: (id: string) => { entered.add(id) } }
+    await assert.rejects(applyFolderSortPlan(plan, { ...options, runWithSuppression: async () => { throw new Error('not started') } }))
+    assert.equal(reconcileFolderSortUndoSnapshot(old, entered, null), old)
+    assert.equal(entered.size, 0)
+
+    fixture.probe.read = folder => {
+      assert.ok(entered.has(folder), 'admission must precede the very first read')
+      throw new Error('directory read failed')
+    }
+    const failed = await applyFolderSortPlan(one('dir'), { ...options, ...withoutSuppression })
+    assert.deepEqual([...entered], ['dir'])
+    assert.equal(failed.failedCount, 1)
+    const next = reconcileFolderSortUndoSnapshot(old, entered, failed.undoSnapshot)!
+    releaseFolderSortUndoSnapshot(old, next)
+    assert.deepEqual(next.folders, second.undoSnapshot.folders)
+    assert.equal(next.folders[0], second.undoSnapshot.folders[0])
+    assert.equal(fixture.moveListeners.size, 1)
+    releaseFolderSortUndoSnapshot(next)
+    assert.equal(fixture.moveListeners.size, 0)
+
+    entered.clear()
+    const controller = new AbortController()
+    fixture.probe.read = (_folder, deliver) => { controller.abort(); deliver() }
+    await applyFolderSortPlan(plan, { ...withoutSuppression, ...options, signal: controller.signal })
+    assert.deepEqual([...entered], [plan.folders[0].folderId])
+    assert.equal(fixture.reorderListeners.size, 0)
+  } finally { fixture.dispose() }
+})
+
+test('reconciliation has one record per admitted directory and never re-enables a protected prefix', () => {
+  const first = sortReceipt().folders[0]
+  const untouched = { ...first, folderId: 'other' }
+  const old = { folders: [first, untouched] }
+  const fresh = { ...first, expectedOrderIds: ['A', 'C', 'B'] }
+  const entered = new Set(['dir'])
+  assert.deepEqual(reconcileFolderSortUndoSnapshot(old, entered, null)?.folders, [untouched])
+  assert.deepEqual(reconcileFolderSortUndoSnapshot(old, entered, { folders: [fresh, fresh] })?.folders, [untouched, fresh])
+  for (const protectedReason of ['preserved', 'unattributed'] as const) {
+    assert.deepEqual(reconcileFolderSortUndoSnapshot(old, entered, { folders: [{ ...fresh, protectedReason }] })?.folders, [untouched])
+  }
+  assert.equal(reconcileFolderSortUndoSnapshot({ folders: [first] }, entered, null), null)
+})
 
 test('extractNormalizedDomain strips www, lowercases host, and returns empty for non-http', () => {
   assert.equal(extractNormalizedDomain('https://WWW.GitHub.com/openai'), 'github.com')
@@ -249,7 +1077,8 @@ test('skips unmodifiable managed folders, sorts untitled bookmarks by URL, and r
 
   const failedUndo = await undoFolderSort(
     {
-      folders: [{ folderId: '1', folderTitle: '书签栏', originalOrderIds: ['bm-z', 'bm-m', 'bm-a'] }]
+      folders: [{ folderId: '1', folderTitle: '书签栏', originalOrderIds: ['bm-z', 'bm-m', 'bm-a'],
+        expectedOrderIds: ['bm-a', 'bm-z', 'bm-m'] }]
     },
     {
       getChildren: async () => {
