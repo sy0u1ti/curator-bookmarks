@@ -4,6 +4,7 @@ import {
   useMemo,
   useRef,
   useState,
+  useSyncExternalStore,
   type ChangeEvent
 } from 'react'
 import { Button } from '../../ui/base/Button'
@@ -12,13 +13,10 @@ import { Textarea } from '../../ui/base/Textarea'
 import { cx } from '../../ui/base/utils'
 import { Icon } from '../../ui/icons/Icon'
 import {
-  DEFAULT_NEWTAB_NOTES_STATE,
   MAX_NEWTAB_NOTES_LENGTH,
-  NEWTAB_NOTES_STORAGE_KEY,
-  getNewtabNotesStats,
-  loadNewtabNotesDetailed,
-  saveNewtabNotesState
+  getNewtabNotesStats
 } from '../newtab-widgets-data'
+import { getNewtabNotesSession } from '../newtab-notes-session'
 import {
   readPersistedModuleSubTab,
   writePersistedModuleSubTab
@@ -47,7 +45,6 @@ export interface NewtabNotesModuleProps {
   onConsumeInitialTabHint?: () => void
 }
 
-const AUTOSAVE_DELAY_MS = 300
 const COPY_FEEDBACK_MS = 1800
 const UNDO_CLEAR_WINDOW_MS = 6000
 
@@ -84,93 +81,36 @@ export function NewtabNotesModule({
     }
     return readPersistedNotesTab() ?? 'notes'
   })
-  const [content, setContent] = useState(DEFAULT_NEWTAB_NOTES_STATE.content)
-  const [hydrated, setHydrated] = useState(false)
-  const [loadError, setLoadError] = useState('')
-  const [saveError, setSaveError] = useState('')
+  const [session] = useState(() => getNewtabNotesSession())
   const [copied, setCopied] = useState(false)
-  const [undoSnapshot, setUndoSnapshot] = useState<string | null>(null)
-  const [externalDraftContent, setExternalDraftContent] = useState<string | null>(null)
-  const [announcement, setAnnouncement] = useState('')
-
+  const [undoSnapshot, setUndoSnapshot] = useState<{ content: string; revision: number } | null>(null)
   const activeTabRef = useRef<NotesTabKey>(activeTab)
   const onConsumeInitialTabHintRef = useRef(onConsumeInitialTabHint)
   onConsumeInitialTabHintRef.current = onConsumeInitialTabHint
-  const contentRef = useRef(DEFAULT_NEWTAB_NOTES_STATE.content)
-  const lastSavedContentRef = useRef(DEFAULT_NEWTAB_NOTES_STATE.content)
-  const hydratedRef = useRef(false)
-  const loadErrorRef = useRef('')
-  const mountedRef = useRef(true)
-  const loadRequestIdRef = useRef(0)
-  const dirtyRef = useRef(false)
-  const editVersionRef = useRef(0)
-  const saveRequestIdRef = useRef(0)
-  const inFlightSavesRef = useRef<Array<{ id: number; content: string }>>([])
-  const externalDraftRef = useRef<string | null>(null)
-  const saveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const editorRef = useRef<HTMLTextAreaElement>(null)
+  const conflictControlsRef = useRef<HTMLDivElement>(null)
   const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const undoTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const feedbackScopeRef = useRef(0)
+  const subscribe = useCallback((listener: () => void) => session.subscribe(() => {
+    if (!session.getSnapshot().conflict && conflictControlsRef.current?.contains(document.activeElement)) {
+      editorRef.current?.focus({ preventScroll: true })
+    }
+    listener()
+  }), [session])
+  const { content, revision, hydrated, loadError, saveError, conflict, resolving, announcement } =
+    useSyncExternalStore(subscribe, session.getSnapshot, session.getSnapshot)
+  const { flush: flushPendingSave, save: saveDraft, refresh: reloadNotes, loadLatest: handleLoadExternalContent, announce: setAnnouncement } = session
 
   const snippets = useNotesSnippetsState()
 
-  const persistContent = useCallback((nextContent: string) => {
-    if (!hydratedRef.current || Boolean(loadErrorRef.current)) {
-      return
-    }
-    if (saveTimerRef.current) {
-      clearTimeout(saveTimerRef.current)
-      saveTimerRef.current = null
-    }
-    const targetEditVersion = editVersionRef.current
-    const saveRequestId = saveRequestIdRef.current + 1
-    saveRequestIdRef.current = saveRequestId
-    inFlightSavesRef.current = [...inFlightSavesRef.current, { id: saveRequestId, content: nextContent }]
-    externalDraftRef.current = null
-    setExternalDraftContent(null)
-    if (mountedRef.current) {
-      setSaveError('')
-    }
-    void saveNewtabNotesState(nextContent)
-      .then(() => {
-        lastSavedContentRef.current = nextContent
-        if (editVersionRef.current === targetEditVersion) {
-          dirtyRef.current = false
-        }
-        if (mountedRef.current && saveRequestIdRef.current === saveRequestId) {
-          setSaveError('')
-        }
-      })
-      .catch((error) => {
-        dirtyRef.current = true
-        if (mountedRef.current && saveRequestIdRef.current === saveRequestId) {
-          const message =
-            error instanceof Error && error.message.trim()
-              ? error.message.trim()
-              : '保存便签失败，请重试'
-          setSaveError(message)
-          setAnnouncement('便签保存失败，草稿已保留')
-        }
-      })
-      .finally(() => {
-        inFlightSavesRef.current = inFlightSavesRef.current.filter((entry) => entry.id !== saveRequestId)
-      })
+
+  const clearUndoState = useCallback(() => {
+    if (undoTimerRef.current !== null) clearTimeout(undoTimerRef.current)
+    undoTimerRef.current = null
+    setUndoSnapshot(null)
   }, [])
 
-  const flushPendingSave = useCallback(() => {
-    if (saveTimerRef.current) {
-      clearTimeout(saveTimerRef.current)
-      saveTimerRef.current = null
-    }
-    if (
-      !hydratedRef.current ||
-      Boolean(loadErrorRef.current) ||
-      !dirtyRef.current ||
-      externalDraftRef.current !== null
-    ) {
-      return
-    }
-    persistContent(contentRef.current)
-  }, [persistContent])
 
   const handleSelectTab = useCallback(
     (nextTab: NotesTabKey) => {
@@ -210,135 +150,7 @@ export function NewtabNotesModule({
     }
   }, [handleSelectTab])
 
-  const clearUndoState = useCallback(() => {
-    if (undoTimerRef.current) {
-      clearTimeout(undoTimerRef.current)
-      undoTimerRef.current = null
-    }
-    setUndoSnapshot(null)
-  }, [])
-
-  const reloadNotes = useCallback(async () => {
-    const requestId = loadRequestIdRef.current + 1
-    loadRequestIdRef.current = requestId
-    loadErrorRef.current = ''
-    setLoadError('')
-
-    const result = await loadNewtabNotesDetailed()
-    if (!mountedRef.current || loadRequestIdRef.current !== requestId) {
-      return
-    }
-
-    if (result.ok) {
-      hydratedRef.current = true
-      loadErrorRef.current = ''
-      setHydrated(true)
-      setLoadError('')
-      if (!dirtyRef.current) {
-        const loadedContent = result.state.content ?? ''
-        contentRef.current = loadedContent
-        lastSavedContentRef.current = loadedContent
-        setContent(loadedContent)
-      }
-      return
-    }
-
-    const message = result.error || '读取便签失败'
-    hydratedRef.current = false
-    loadErrorRef.current = message
-    setHydrated(false)
-    setLoadError(message)
-    setAnnouncement('便签读取失败，请重试')
-  }, [])
-
-  useEffect(() => {
-    mountedRef.current = true
-    void reloadNotes()
-
-    const storageOnChanged = typeof chrome !== 'undefined' ? chrome.storage?.onChanged : undefined
-    if (!storageOnChanged) {
-      return () => {
-        mountedRef.current = false
-      }
-    }
-
-    const handleStorageChanged = (
-      changes: Record<string, chrome.storage.StorageChange>,
-      areaName: string
-    ) => {
-      if (areaName !== 'local' || !(NEWTAB_NOTES_STORAGE_KEY in changes) || !mountedRef.current) {
-        return
-      }
-      const rawValue = changes[NEWTAB_NOTES_STORAGE_KEY]?.newValue as { content?: unknown } | string | undefined
-      const incomingContent = typeof rawValue === 'string'
-        ? rawValue
-        : typeof rawValue?.content === 'string'
-          ? rawValue.content
-          : ''
-
-      if (!hydratedRef.current || Boolean(loadErrorRef.current)) {
-        if (saveTimerRef.current) {
-          clearTimeout(saveTimerRef.current)
-          saveTimerRef.current = null
-        }
-        dirtyRef.current = false
-        editVersionRef.current += 1
-        externalDraftRef.current = null
-        hydratedRef.current = true
-        loadErrorRef.current = ''
-        contentRef.current = incomingContent
-        lastSavedContentRef.current = incomingContent
-        setExternalDraftContent(null)
-        setHydrated(true)
-        setLoadError('')
-        setSaveError('')
-        setContent(incomingContent)
-        return
-      }
-
-      if (
-        incomingContent === contentRef.current ||
-        inFlightSavesRef.current.some((entry) => entry.content === incomingContent) ||
-        (incomingContent === lastSavedContentRef.current && externalDraftRef.current === null)
-      ) {
-        if (incomingContent === contentRef.current && externalDraftRef.current !== null) {
-          externalDraftRef.current = null
-          setExternalDraftContent(null)
-        }
-        return
-      }
-
-      if (dirtyRef.current) {
-        if (saveTimerRef.current) {
-          clearTimeout(saveTimerRef.current)
-          saveTimerRef.current = null
-        }
-        externalDraftRef.current = incomingContent
-        setExternalDraftContent(incomingContent)
-        setAnnouncement('其他标签页已更新便签，可载入最新或覆盖保存')
-        return
-      }
-
-      if (saveTimerRef.current) {
-        clearTimeout(saveTimerRef.current)
-        saveTimerRef.current = null
-      }
-      dirtyRef.current = false
-      editVersionRef.current += 1
-      externalDraftRef.current = null
-      setExternalDraftContent(null)
-      contentRef.current = incomingContent
-      lastSavedContentRef.current = incomingContent
-      setSaveError('')
-      setContent(incomingContent)
-    }
-
-    storageOnChanged.addListener(handleStorageChanged)
-    return () => {
-      mountedRef.current = false
-      storageOnChanged.removeListener(handleStorageChanged)
-    }
-  }, [reloadNotes])
+  useEffect(session.attach, [session])
 
   useEffect(() => {
     const handleVisibilityChange = () => {
@@ -356,18 +168,7 @@ export function NewtabNotesModule({
 
   useEffect(() => {
     return () => {
-      if (saveTimerRef.current) {
-        clearTimeout(saveTimerRef.current)
-        saveTimerRef.current = null
-      }
-      if (
-        hydratedRef.current &&
-        !loadErrorRef.current &&
-        dirtyRef.current &&
-        externalDraftRef.current === null
-      ) {
-        persistContent(contentRef.current)
-      }
+      feedbackScopeRef.current++
       if (copyTimerRef.current) {
         clearTimeout(copyTimerRef.current)
         copyTimerRef.current = null
@@ -377,79 +178,28 @@ export function NewtabNotesModule({
         undoTimerRef.current = null
       }
     }
-  }, [persistContent])
+  }, [])
 
   const stats = useMemo(() => getNewtabNotesStats(content), [content])
   const hasContent = content.length > 0
   const isEditable = hydrated && !loadError
-  const hasConflict = externalDraftContent !== null
+  const hasConflict = conflict !== null
 
   const handleChange = useCallback((event: ChangeEvent<HTMLTextAreaElement>) => {
-    if (!hydratedRef.current || Boolean(loadErrorRef.current)) {
-      return
-    }
-    const nextValue = event.target.value.slice(0, MAX_NEWTAB_NOTES_LENGTH)
-    contentRef.current = nextValue
-    editVersionRef.current += 1
-    dirtyRef.current = true
-    setSaveError('')
-    setContent(nextValue)
+    if (!isEditable) return
     clearUndoState()
-
-    if (externalDraftRef.current !== null) {
-      if (saveTimerRef.current) {
-        clearTimeout(saveTimerRef.current)
-        saveTimerRef.current = null
-      }
-      return
-    }
-
-    if (saveTimerRef.current) {
-      clearTimeout(saveTimerRef.current)
-    }
-    saveTimerRef.current = setTimeout(() => {
-      flushPendingSave()
-    }, AUTOSAVE_DELAY_MS)
-  }, [clearUndoState, flushPendingSave])
-
-  const handleLoadExternalContent = useCallback(() => {
-    if (!hydratedRef.current || Boolean(loadErrorRef.current) || externalDraftRef.current === null) {
-      return
-    }
-    const latestContent = externalDraftRef.current
-    if (saveTimerRef.current) {
-      clearTimeout(saveTimerRef.current)
-      saveTimerRef.current = null
-    }
-    dirtyRef.current = false
-    editVersionRef.current += 1
-    externalDraftRef.current = null
-    setExternalDraftContent(null)
-    clearUndoState()
-    setSaveError('')
-    contentRef.current = latestContent
-    lastSavedContentRef.current = latestContent
-    setContent(latestContent)
-    setAnnouncement('已载入其他标签页的最新便签')
-  }, [clearUndoState])
-
-  const handleOverwriteWithLocal = useCallback(() => {
-    if (!hydratedRef.current || Boolean(loadErrorRef.current) || externalDraftRef.current === null) {
-      return
-    }
-    clearUndoState()
-    editVersionRef.current += 1
-    dirtyRef.current = true
-    persistContent(contentRef.current)
-    setAnnouncement('已用当前内容覆盖保存')
-  }, [clearUndoState, persistContent])
+    session.edit(event.target.value)
+  }, [clearUndoState, isEditable, session])
 
   const handleCopy = useCallback(async () => {
-    if (!contentRef.current) {
+    const text = session.getSnapshot().content
+    if (!text) {
       return
     }
+    const scope = feedbackScopeRef.current
     try {
-      await navigator.clipboard.writeText(contentRef.current)
+      await navigator.clipboard.writeText(text)
+      if (scope !== feedbackScopeRef.current) return
       setCopied(true)
       setAnnouncement('便签已复制')
       if (copyTimerRef.current) {
@@ -460,15 +210,16 @@ export function NewtabNotesModule({
         copyTimerRef.current = null
       }, COPY_FEEDBACK_MS)
     } catch {
-      setAnnouncement('复制失败')
+      if (scope === feedbackScopeRef.current) setAnnouncement('复制失败')
     }
-  }, [])
+  }, [session, setAnnouncement])
 
   const handleExportMarkdown = useCallback(() => {
-    if (!contentRef.current) {
+    const text = session.getSnapshot().content
+    if (!text) {
       return
     }
-    const blob = new Blob([contentRef.current], { type: 'text/markdown;charset=utf-8' })
+    const blob = new Blob([text], { type: 'text/markdown;charset=utf-8' })
     const objectUrl = URL.createObjectURL(blob)
     const link = document.createElement('a')
     link.href = objectUrl
@@ -478,55 +229,30 @@ export function NewtabNotesModule({
     link.remove()
     URL.revokeObjectURL(objectUrl)
     setAnnouncement('已导出 Markdown 便签')
-  }, [])
+  }, [session, setAnnouncement])
 
   const handleClear = useCallback(() => {
-    if (
-      !hydratedRef.current ||
-      Boolean(loadErrorRef.current) ||
-      externalDraftRef.current !== null ||
-      !contentRef.current
-    ) {
-      return
-    }
-    const previous = contentRef.current
-    contentRef.current = ''
-    editVersionRef.current += 1
-    dirtyRef.current = true
-    setSaveError('')
-    setContent('')
-    persistContent('')
-    setUndoSnapshot(previous)
+    const current = session.getSnapshot()
+    if (!current.hydrated || current.loadError || current.conflict || !current.content) return
+    session.edit('')
+    setUndoSnapshot({ content: current.content, revision: session.getSnapshot().revision })
+    void saveDraft()
     setAnnouncement('便签已清空，可在 6 秒内撤销')
-
-    if (undoTimerRef.current) {
-      clearTimeout(undoTimerRef.current)
-    }
+    if (undoTimerRef.current) clearTimeout(undoTimerRef.current)
     undoTimerRef.current = setTimeout(() => {
       setUndoSnapshot(null)
       undoTimerRef.current = null
     }, UNDO_CLEAR_WINDOW_MS)
-  }, [persistContent])
+  }, [saveDraft, session, setAnnouncement])
 
   const handleUndoClear = useCallback(() => {
-    if (
-      !hydratedRef.current ||
-      Boolean(loadErrorRef.current) ||
-      externalDraftRef.current !== null ||
-      undoSnapshot === null
-    ) {
-      return
-    }
-    const restored = undoSnapshot
+    const current = session.getSnapshot()
+    if (!current.hydrated || current.loadError || current.conflict || undoSnapshot?.revision !== current.revision) return
     clearUndoState()
-    contentRef.current = restored
-    editVersionRef.current += 1
-    dirtyRef.current = true
-    setSaveError('')
-    setContent(restored)
-    persistContent(restored)
+    session.edit(undoSnapshot.content)
+    void saveDraft()
     setAnnouncement('已恢复便签内容')
-  }, [clearUndoState, persistContent, undoSnapshot])
+  }, [clearUndoState, saveDraft, session, setAnnouncement, undoSnapshot])
 
   let notesToast: {
     message: string
@@ -547,15 +273,15 @@ export function NewtabNotesModule({
       message: '正在读取便签…',
       tone: 'info'
     }
-  } else if (externalDraftContent === null) {
+  } else if (!conflict) {
     if (saveError) {
       notesToast = {
-        message: '保存失败，草稿已保留',
+        message: saveError,
         tone: 'error',
         actionLabel: '重试保存',
-        onAction: () => persistContent(contentRef.current)
+        onAction: () => void saveDraft()
       }
-    } else if (undoSnapshot !== null && isEditable) {
+    } else if (undoSnapshot?.revision === revision && isEditable) {
       notesToast = {
         message: '已清空便签',
         tone: 'info',
@@ -691,6 +417,7 @@ export function NewtabNotesModule({
       >
         {activeTab === 'notes' ? (
           <Textarea
+            ref={editorRef}
             value={content}
             onChange={handleChange}
             onBlur={flushPendingSave}
@@ -713,19 +440,24 @@ export function NewtabNotesModule({
       </div>
 
       {activeTab === 'notes' ? (
-        !loadError && hydrated && externalDraftContent !== null ? (
+        !loadError && hydrated && conflict ? (
         <div className="pointer-events-none absolute inset-x-3.5 bottom-3 z-20 flex justify-center">
           <div
-            role="status"
+            ref={conflictControlsRef}
+            role={saveError ? 'alert' : 'status'}
+            aria-busy={resolving || undefined}
             aria-live="polite"
             className="pointer-events-auto inline-flex max-w-full items-center gap-1.5 rounded-full border border-ds-warning/45 bg-[var(--newtab-panel-bg-raised)] px-3 py-1 text-[11px] font-medium leading-[1.35] text-ds-warning-text shadow-[var(--ds-shadow-popover)]"
           >
-            <span className="min-w-0 truncate">其他标签页已更新</span>
+            <span className="min-w-0 truncate" title={conflict.content || '（空便签）'}>
+              {saveError || (conflict.again ? '再次更新：' : '外部便签：') + (conflict.content || '（空便签）')}
+            </span>
             <Button
               type="button"
               unstyled
               onMouseDown={(event) => event.preventDefault()}
-              onClick={handleLoadExternalContent}
+              aria-disabled={resolving || undefined}
+              onClick={() => void handleLoadExternalContent(conflict)}
               className="inline-flex shrink-0 cursor-pointer items-center rounded-full border border-ds-accent-line bg-ds-accent-soft px-2 py-0.5 text-[11px] font-medium leading-none text-ds-accent-text outline-none transition-colors duration-ds-fast ease-ds-standard hover:border-ds-accent hover:bg-ds-accent hover:text-ds-accent-contrast focus-visible:outline focus-visible:outline-2 focus-visible:outline-ds-focus"
             >
               载入最新
@@ -734,7 +466,8 @@ export function NewtabNotesModule({
               type="button"
               unstyled
               onMouseDown={(event) => event.preventDefault()}
-              onClick={handleOverwriteWithLocal}
+              aria-disabled={resolving || undefined}
+              onClick={() => { if (!resolving) { clearUndoState(); void saveDraft(conflict) } }}
               className="inline-flex shrink-0 cursor-pointer items-center rounded-full border border-ds-warning/40 bg-ds-warning-soft px-2 py-0.5 text-[11px] font-medium leading-none text-ds-warning-text outline-none transition-colors duration-ds-fast ease-ds-standard hover:bg-ds-active focus-visible:outline focus-visible:outline-2 focus-visible:outline-ds-focus"
             >
               覆盖保存

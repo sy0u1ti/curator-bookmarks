@@ -684,19 +684,8 @@ export function getNewtabNotesStats(content: string): { chars: number; lines: nu
 }
 
 export async function loadNewtabNotesDetailed(): Promise<LoadNewtabNotesResult> {
-  if (!hasChromeLocalStorage()) {
-    return {
-      ok: true,
-      state: { ...DEFAULT_NEWTAB_NOTES_STATE }
-    }
-  }
-
   try {
-    const stored = await getLocalStorage<Record<string, unknown>>(NEWTAB_NOTES_STORAGE_KEY)
-    return {
-      ok: true,
-      state: normalizeNewtabNotesState(stored[NEWTAB_NOTES_STORAGE_KEY])
-    }
+    return { ok: true, state: await loadNewtabNotesState() }
   } catch (error) {
     return {
       ok: false,
@@ -710,23 +699,30 @@ export async function loadNewtabNotesDetailed(): Promise<LoadNewtabNotesResult> 
 }
 
 export async function loadNewtabNotesState(): Promise<NewtabNotesState> {
-  const result = await loadNewtabNotesDetailed()
-  return result.state
+  if (!hasChromeLocalStorage()) throw new Error('本地存储不可用。')
+  const stored = await getLocalStorage({ [NEWTAB_NOTES_STORAGE_KEY]: DEFAULT_NEWTAB_NOTES_STATE })
+  const raw: unknown = stored[NEWTAB_NOTES_STORAGE_KEY]
+  const value = typeof raw === 'string' ? { content: raw } : raw
+  if (!isPlainRecord(value) || typeof value.content !== 'string' || value.content.length > MAX_NEWTAB_NOTES_LENGTH) {
+    throw new Error('便签正文无法读取，未覆盖原数据。')
+  }
+  return normalizeNewtabNotesState(value)
 }
 
-export async function saveNewtabNotesState(content: string): Promise<NewtabNotesState> {
-  const safeContent = typeof content === 'string' ? content.slice(0, MAX_NEWTAB_NOTES_LENGTH) : ''
-  const nextState: NewtabNotesState = {
-    content: safeContent,
-    updatedAt: Date.now()
+export async function saveNewtabNotesState(content: string, expectedContent: string): Promise<{
+  status: 'saved' | 'unchanged' | 'conflict'; state: NewtabNotesState
+}> {
+  if (typeof expectedContent !== 'string' || typeof content !== 'string' || content.length > MAX_NEWTAB_NOTES_LENGTH) {
+    throw new Error('便签正文或保存基线无效。')
   }
-
-  if (!hasChromeLocalStorage()) {
-    return nextState
-  }
-
-  await setLocalStorage({ [NEWTAB_NOTES_STORAGE_KEY]: nextState })
-  return nextState
+  return withLocalStorageTransaction(async transaction => {
+    const current = await loadNewtabNotesState()
+    if (current.content === content) return { status: 'unchanged', state: current }
+    if (current.content !== expectedContent) return { status: 'conflict', state: current }
+    const next = { content, updatedAt: Date.now() }
+    await setLocalStorage({ [NEWTAB_NOTES_STORAGE_KEY]: next }, { transaction })
+    return { status: 'saved', state: next }
+  })
 }
 
 function createNewtabTodoId(timestamp: number): string {

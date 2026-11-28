@@ -461,7 +461,7 @@
   - **最小规格**：分别保留「撤销这次」与明确写着「撤销最近一次移动」的语义。前者随成功移动回执绑定该笔身份，点击时在现有移动锁内对照当前槽位；不存在、失配或过期则停止，绝不降级为全局撤销。同一书签先后两次移动也须可区分；优先复用已有回执字段，若不能唯一识别才在该槽位加单次标识。不在提示点击时临时读取并绑定最新移动。后者保留既有无参行为；不新建撤销栈，不改待整理入口或 toast 样式。
   - **DoD**：A 整理成功后在另一自有页整理 B；分别从 Options 提示、Popup／Side Panel 活动条、New Tab 提示点击 A，断言移动调用为 0、B 槽仍在、提示说明该次已失效；点击 B 可恰好撤销一次。覆盖同一书签两次移动、过期、用户后来手动移走、实际移动失败后重试。另测明确标注的全局「最近一次」仍能撤销 B，现有系统通知用例继续通过。
 
-- [ ] **R7-3 两个新标签页同时编辑便签时保留双方文本**
+- [x] **R7-3 两个新标签页同时编辑便签时保留双方文本**
   - **类别／目标**：本地草稿保护。第二份不同草稿不应在用户不知情时覆盖已保存文本；不把尚未成功的「覆盖保存」播报成成功。
   - **依据／问题点**：`src/newtab/components/NewtabNotesModule.tsx:133` 自动保存；`src/newtab/newtab-widgets-data.ts:717` 直接写入，不比较上次读取的正文。冲突保护依赖 `src/newtab/components/NewtabNotesModule.tsx:311` 的存储通知先到。`src/newtab/components/NewtabNotesModule.tsx:443` 发起写入就播报覆盖成功。两次读取同一基线后并发写 A/B，内存实测两笔都返回成功，最终只剩 B。
   - **涉及文件**：`src/newtab/components/NewtabNotesModule.tsx`、`src/newtab/newtab-widgets-data.ts`、`src/newtab/newtab-widgets-data.test.ts`；复用 `src/shared/storage.ts:29` 与现有双按钮冲突提示。

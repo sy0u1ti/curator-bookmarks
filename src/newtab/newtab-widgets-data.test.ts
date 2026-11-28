@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { afterEach, describe, test } from 'node:test'
+import { getNewtabNotesSession } from './newtab-notes-session.js'
 import {
   DEFAULT_NEWTAB_CLOCK_PREFS,
   DEFAULT_NEWTAB_FOCUS_STATE,
@@ -73,6 +74,10 @@ function installMockChromeStorage(
           ) => {
             if (typeof keys === 'string') {
               callback(Object.hasOwn(store, keys) ? { [keys]: structuredClone(store[keys]) } : {})
+              return
+            }
+            if (keys && !Array.isArray(keys)) {
+              callback(structuredClone(Object.fromEntries(Object.entries(keys).map(([key, fallback]) => [key, Object.hasOwn(store, key) ? store[key] : fallback]))))
               return
             }
             callback(structuredClone(store))
@@ -511,24 +516,111 @@ describe('newtab notes widget data', () => {
     assert.deepEqual(getNewtabNotesStats('alpha\r\nbeta'), { chars: 11, lines: 2 })
   })
 
-  test('loads and saves notes with or without chrome.storage', async () => {
+  test('requires actual storage for notes and persists only against the expected content', async () => {
     Reflect.deleteProperty(globalThis, 'chrome')
-    assert.deepEqual(await loadNewtabNotesState(), DEFAULT_NEWTAB_NOTES_STATE)
-    const fallbackSaved = await saveNewtabNotesState('quick note')
-    assert.equal(fallbackSaved.content, 'quick note')
-    assert.ok(fallbackSaved.updatedAt > 0)
+    await assert.rejects(loadNewtabNotesState(), /本地存储不可用/)
+    await assert.rejects(saveNewtabNotesState('quick note', ''), /本地存储不可用/)
 
     const store = installMockChromeStorage()
-    const saved = await saveNewtabNotesState('persisted note')
-    assert.deepEqual(store[NEWTAB_NOTES_STORAGE_KEY], saved)
-    assert.deepEqual(await loadNewtabNotesState(), saved)
+    const saved = await saveNewtabNotesState('persisted note', '')
+    assert.equal(saved.status, 'saved')
+    assert.deepEqual(store[NEWTAB_NOTES_STORAGE_KEY], saved.state)
+    assert.deepEqual(await loadNewtabNotesState(), saved.state)
+  })
+
+  test('concurrent notes compare under one transaction; conflicts and equal drafts never write', async () => {
+    let writes = 0
+    const store = installMockChromeStorage({ [NEWTAB_NOTES_STORAGE_KEY]: { content: 'base', updatedAt: 12 } }, { onSet: () => { writes++ } })
+    const drafts = ['窗口一\n尾', '窗口二\n尾']
+    const results = await Promise.all(drafts.map(draft => saveNewtabNotesState(draft, 'base')))
+    assert.deepEqual(results.map(result => result.status).sort(), ['conflict', 'saved'])
+    assert.equal(writes, 1)
+    const winning = results.find(result => result.status === 'saved')!.state
+    assert.deepEqual(results.find(result => result.status === 'conflict')!.state, winning)
+    assert.deepEqual(store[NEWTAB_NOTES_STORAGE_KEY], winning)
+    assert.deepEqual(await saveNewtabNotesState(winning.content, 'old'), { status: 'unchanged', state: winning })
+    assert.equal(writes, 1)
+    await saveNewtabNotesState('第三版', winning.content)
+    assert.equal((await saveNewtabNotesState('保留草稿', winning.content)).status, 'conflict')
+    assert.equal(writes, 2)
+    assert.equal((await saveNewtabNotesState('保留草稿', '第三版')).status, 'saved')
+    assert.equal(writes, 3)
+  })
+
+  test('an unresolved draft belongs to its document, survives widget removal, and rechecks the shown version', async () => {
+    let sets = 0
+    const options = { failSet: false, onSet: () => { sets++ } }
+    const store = installMockChromeStorage({ [NEWTAB_NOTES_STORAGE_KEY]: 'base' }, options)
+    const owner = {} as Document
+    const session = getNewtabNotesSession(owner)
+    const detach = session.attach()
+    await session.refresh()
+    session.edit('my draft')
+    store[NEWTAB_NOTES_STORAGE_KEY] = 'winner'
+    await session.save()
+    const originalTarget = session.getSnapshot().conflict!
+    assert.equal(originalTarget.content, 'winner')
+    assert.equal(sets, 0)
+    options.failSet = true
+    await session.save(originalTarget)
+    options.failSet = false
+    detach()
+    assert.equal(sets, 1)
+
+    const other = getNewtabNotesSession({} as Document)
+    const closeOther = other.attach()
+    await other.refresh()
+    assert.equal(other.getSnapshot().content, 'winner')
+    assert.equal(other.getSnapshot().conflict, null)
+    closeOther()
+    assert.equal(getNewtabNotesSession(owner), session)
+    const hideAgain = session.attach()
+    await session.refresh()
+    assert.equal(session.getSnapshot().content, 'my draft')
+    assert.equal(session.getSnapshot().saveError, '覆盖保存失败，草稿已保留')
+    hideAgain()
+
+    store[NEWTAB_NOTES_STORAGE_KEY] = 'third version while hidden'
+    const close = session.attach()
+    await session.refresh()
+    assert.equal(session.getSnapshot().content, 'my draft')
+    assert.deepEqual(session.getSnapshot().conflict, { content: 'third version while hidden', again: true })
+    await session.save(originalTarget)
+    await session.loadLatest(session.getSnapshot().conflict!)
+    assert.equal(session.getSnapshot().content, 'third version while hidden')
+    assert.equal(session.getSnapshot().conflict, null)
+    assert.equal(sets, 1, 'no further writes, including reusing the old approval or loading the current text')
+    close()
+    assert.equal(session.getSnapshot().hydrated, false)
+    assert.equal(session.getSnapshot().content, '')
+  })
+
+  test('a rejected read, rejected write or unreadable stored note cannot be mistaken for an empty base', async () => {
+    let sets = 0
+    const original = { content: '原文', updatedAt: 1 }
+    installMockChromeStorage({ [NEWTAB_NOTES_STORAGE_KEY]: original }, { failGet: true, onSet: () => { sets++ } })
+    await assert.rejects(saveNewtabNotesState('草稿', '原文'), /storage read error/)
+    assert.equal(sets, 0)
+    const store = installMockChromeStorage({ [NEWTAB_NOTES_STORAGE_KEY]: original }, { failSet: true, onSet: () => { sets++ } })
+    await assert.rejects(saveNewtabNotesState('草稿', '原文'), /storage write error/)
+    assert.deepEqual(store[NEWTAB_NOTES_STORAGE_KEY], original)
+    assert.equal(sets, 1)
+    for (const raw of [null, { updatedAt: 1 }, { content: 0 }, { content: 'x'.repeat(MAX_NEWTAB_NOTES_LENGTH + 1) }]) {
+      installMockChromeStorage({ [NEWTAB_NOTES_STORAGE_KEY]: raw }, { onSet: () => { sets++ } })
+      await assert.rejects(saveNewtabNotesState('草稿', ''), /便签正文/)
+    }
+    assert.equal(sets, 1)
+    installMockChromeStorage({ [NEWTAB_NOTES_STORAGE_KEY]: '旧格式正文' })
+    assert.equal((await loadNewtabNotesState()).content, '旧格式正文')
+    assert.equal((await saveNewtabNotesState('新格式正文', '旧格式正文')).status, 'saved')
   })
 
   test('loadNewtabNotesDetailed reports success and storage read failures', async () => {
     Reflect.deleteProperty(globalThis, 'chrome')
     assert.deepEqual(await loadNewtabNotesDetailed(), {
-      ok: true,
-      state: DEFAULT_NEWTAB_NOTES_STATE
+      ok: false,
+      state: DEFAULT_NEWTAB_NOTES_STATE,
+      error: '本地存储不可用。'
     })
 
     installMockChromeStorage({
