@@ -38,8 +38,9 @@ import {
 } from '../module-settings'
 import {
   DEFAULT_NEWTAB_FOCUS_STATE,
+  MAX_NEWTAB_TODO_ITEMS,
   NEWTAB_FOCUS_STORAGE_KEY,
-  addNewtabTodoItem,
+  NEWTAB_TODO_FULL_MESSAGE,
   clearCompletedNewtabTodos,
   formatPomodoroSeconds,
   loadNewtabFocusDetailed,
@@ -47,6 +48,7 @@ import {
   normalizeNewtabFocusState,
   removeNewtabTodoItem,
   resolvePomodoroRemainingSeconds,
+  submitNewtabTodo,
   toggleNewtabTodoItem,
   type NewtabFocusState,
   type NewtabPomodoroPhase,
@@ -128,6 +130,8 @@ export function NewtabFocusModule({
   const [loadError, setLoadError] = useState('')
   const [saveError, setSaveError] = useState('')
   const [draft, setDraft] = useState('')
+  const [submittingTodo, setSubmittingTodo] = useState(false)
+  const todoDraftRef = useRef({ revision: 0, pending: false })
   const [phase, setPhase] = useState<PomodoroPhase>('focus')
   const [remainingSeconds, setRemainingSeconds] = useState<number>(() =>
     getPhaseDurationSeconds(DEFAULT_NEWTAB_FOCUS_STATE, 'focus')
@@ -331,6 +335,9 @@ export function NewtabFocusModule({
   const applyLoadedFocusState = useCallback((loaded: NewtabFocusState) => {
     focusStateRef.current = loaded
     setFocusState(loaded)
+    if (loaded.items.length < MAX_NEWTAB_TODO_ITEMS) {
+      setSaveError(message => message === NEWTAB_TODO_FULL_MESSAGE ? '' : message)
+    }
     if (loaded.timer) {
       const syncedRemaining = resolvePomodoroRemainingSeconds(loaded.timer)
       if (loaded.timer.running && syncedRemaining <= 0) {
@@ -747,18 +754,27 @@ export function NewtabFocusModule({
     }))
   }, [clearCompletionNotice, commitFocusState, focusState, phase, running])
 
-  const handleAddTodo = useCallback((event: FormEvent<HTMLFormElement>) => {
+  const handleAddTodo = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
-    if (!hydratedRef.current || Boolean(loadErrorRef.current)) {
-      return
+    const submission = todoDraftRef.current
+    if (!hydratedRef.current || loadErrorRef.current || submission.pending || !draft.trim()) return
+    const revision = submission.revision
+    submission.pending = true
+    setSubmittingTodo(true)
+    setSaveError('')
+    try {
+      const result = await submitNewtabTodo(draft)
+      if (!mountedRef.current) return
+      if (result === 'full') setSaveError(NEWTAB_TODO_FULL_MESSAGE)
+      else if (submission.revision === revision) setDraft('')
+    } catch (error) {
+      console.warn('保存专注待办失败。', error)
+      if (mountedRef.current) setSaveError('保存待办失败，请重试')
+    } finally {
+      submission.pending = false
+      if (mountedRef.current) setSubmittingTodo(false)
     }
-    const trimmed = draft.trim()
-    if (!trimmed) {
-      return
-    }
-    commitFocusState((current) => addNewtabTodoItem(current, trimmed))
-    setDraft('')
-  }, [commitFocusState, draft])
+  }
 
   const handleToggleTodo = useCallback((todoId: string) => {
     if (!hydratedRef.current || Boolean(loadErrorRef.current)) {
@@ -1187,7 +1203,11 @@ export function NewtabFocusModule({
                 disabled={!isInteractive}
                 value={draft}
                 data-widget-no-drag="true"
-                onChange={(event) => setDraft(event.target.value)}
+                onCompositionStart={() => { todoDraftRef.current.revision += 1 }}
+                onChange={(event) => {
+                  todoDraftRef.current.revision += 1
+                  setDraft(event.target.value)
+                }}
                 placeholder="添加待办，按回车保存"
                 aria-label="添加待办"
                 className="h-8 min-w-0 flex-1 rounded-ds-sm border-ds-border bg-ds-surface-1 text-xs text-ds-text-primary placeholder:text-ds-text-muted focus:border-ds-accent-line focus-visible:outline-2 focus-visible:outline-offset-0 focus-visible:outline-[var(--ds-accent)]"
@@ -1195,7 +1215,7 @@ export function NewtabFocusModule({
               <Button
                 type="submit"
                 unstyled
-                disabled={!isInteractive || !draft.trim()}
+                disabled={!isInteractive || submittingTodo || !draft.trim()}
                 aria-label="添加待办"
                 title="添加待办"
                 className="inline-flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-ds-sm border border-ds-border bg-ds-surface-2 text-ds-text-primary transition-colors duration-ds-fast ease-ds-standard hover:border-ds-border-hover hover:bg-ds-active focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--ds-accent)] disabled:pointer-events-none disabled:opacity-40"
@@ -1274,6 +1294,7 @@ export function NewtabFocusModule({
         <NewtabWidgetToastOverlay
           message={todosToastMessage}
           tone={todosToastTone}
+          className="[&_[role=alert]>span]:whitespace-normal"
           actionLabel={loadError ? '重试' : undefined}
           onAction={loadError ? () => void reloadFocus() : undefined}
           onDismiss={

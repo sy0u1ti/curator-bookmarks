@@ -36,6 +36,7 @@ import {
   saveNewtabClockPrefs,
   saveNewtabFocusState,
   saveNewtabNotesState,
+  submitNewtabTodo,
   toggleNewtabTodoItem
 } from './newtab-widgets-data.js'
 
@@ -51,14 +52,16 @@ function restoreChromeGlobal(): void {
 
 function installMockChromeStorage(
   initialStore: Record<string, unknown> = {},
-  options: { failGet?: boolean } = {}
+  options: { failGet?: boolean; failSet?: boolean; onSet?: () => void } = {}
 ): Record<string, unknown> {
   const store: Record<string, unknown> = { ...initialStore }
+  let writeFailed = false
   Object.defineProperty(globalThis, 'chrome', {
     configurable: true,
     value: {
       runtime: {
         get lastError() {
+          if (writeFailed) return { message: 'storage write error' }
           return options.failGet ? { message: 'storage read error' } : undefined
         }
       },
@@ -75,6 +78,12 @@ function installMockChromeStorage(
             callback(structuredClone(store))
           },
           set: (payload: Record<string, unknown>, callback: () => void) => {
+            options.onSet?.()
+            if (options.failSet) {
+              writeFailed = true
+              try { callback() } finally { writeFailed = false }
+              return
+            }
             for (const [entryKey, entryValue] of Object.entries(payload)) {
               store[entryKey] = structuredClone(entryValue)
             }
@@ -603,11 +612,51 @@ describe('newtab focus widget data', () => {
     assert.equal(removeNewtabTodoItem(removed, 'nonexistent'), removed)
 
     let cappedState = DEFAULT_NEWTAB_FOCUS_STATE
-    for (let count = 0; count < MAX_NEWTAB_TODO_ITEMS + 5; count += 1) {
+    for (let count = 0; count < MAX_NEWTAB_TODO_ITEMS; count += 1) {
       cappedState = addNewtabTodoItem(cappedState, `Item ${count}`, 1000 + count)
     }
     assert.equal(cappedState.items.length, MAX_NEWTAB_TODO_ITEMS)
-    assert.equal(cappedState.items[0].text, `Item ${MAX_NEWTAB_TODO_ITEMS + 4}`)
+    assert.equal(addNewtabTodoItem(cappedState, 'One too many'), cappedState)
+    assert.equal(cappedState.items.at(-1)?.text, 'Item 0')
+  })
+
+  test('two adds share the final slot; full lists do not write or evict completed items', async () => {
+    const originals = Array.from({ length: MAX_NEWTAB_TODO_ITEMS - 1 }, (_, index) => ({
+      id: `original-${index}`, text: `Task ${index}`, done: index === 0, createdAt: index
+    }))
+    let writes = 0
+    const store = installMockChromeStorage({
+      [NEWTAB_FOCUS_STORAGE_KEY]: { ...DEFAULT_NEWTAB_FOCUS_STATE, items: originals }
+    }, { onSet: () => { writes += 1 } })
+    const drafts = ['From page A', 'From page B']
+    const results = await Promise.all(drafts.map(submitNewtabTodo))
+    assert.deepEqual([...results].sort(), ['added', 'full'])
+    const full = await loadNewtabFocusState()
+    assert.equal(full.items[0].text, drafts[results.indexOf('added')])
+    assert.deepEqual(full.items.slice(1), originals)
+    assert.equal(await submitNewtabTodo('Retry while full'), 'full')
+    assert.equal(writes, 1)
+    assert.deepEqual(store[NEWTAB_FOCUS_STORAGE_KEY], full)
+    await mutateNewtabFocusState(clearCompletedNewtabTodos)
+    assert.equal(await submitNewtabTodo(drafts[results.indexOf('full')]), 'added')
+    assert.equal(writes, 3)
+    const final = await loadNewtabFocusState()
+    assert.equal(final.items.length, MAX_NEWTAB_TODO_ITEMS)
+    assert.deepEqual(final.items.slice(2), originals.slice(1))
+  })
+
+  test('an add never reports success for a missing, unreadable or unwritable store', async () => {
+    Reflect.deleteProperty(globalThis, 'chrome')
+    await assert.rejects(submitNewtabTodo('Draft'), /本地存储不可用/)
+    let writes = 0
+    installMockChromeStorage({}, { failGet: true, onSet: () => { writes += 1 } })
+    await assert.rejects(submitNewtabTodo('Draft'), /storage read error/)
+    assert.equal(writes, 0)
+    const store = installMockChromeStorage({}, { failSet: true, onSet: () => { writes += 1 } })
+    await assert.rejects(submitNewtabTodo('  '), /待办内容不能为空/)
+    await assert.rejects(submitNewtabTodo('Draft'), /storage write error/)
+    assert.equal(writes, 1)
+    assert.deepEqual(store, {})
   })
 
   test('formats pomodoro countdown seconds safely', () => {

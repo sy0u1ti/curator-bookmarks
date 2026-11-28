@@ -23,10 +23,12 @@ import { useNewtabPrivacyMode } from '../newtab-privacy-store'
 import { useNewtabZenMode } from '../newtab-zen-store'
 import {
   DEFAULT_NEWTAB_FOCUS_STATE,
+  MAX_NEWTAB_TODO_ITEMS,
   NEWTAB_FOCUS_STORAGE_KEY,
-  addNewtabTodoItem,
+  NEWTAB_TODO_FULL_MESSAGE,
   mutateNewtabFocusState,
   normalizeNewtabFocusState,
+  submitNewtabTodo,
   toggleNewtabTodoItem,
   type NewtabFocusState
 } from '../newtab-widgets-data'
@@ -36,6 +38,7 @@ import {
   toggleTodayFocusPomodoroState
 } from '../today-focus-pill'
 import { NewtabGlassSurface } from './NewtabGlassSurface'
+import { NewtabWidgetToastOverlay } from './NewtabWidgetToastOverlay'
 import { openHttpLinkFromWidget, stopModuleContextMenu } from './widgets/types'
 
 const RING_RADIUS = 5.5
@@ -90,6 +93,8 @@ export function NewtabTodayFocusPill({ enabled }: { enabled: boolean }) {
   const [errorMessage, setErrorMessage] = useState('')
   const [adding, setAdding] = useState(false)
   const [draft, setDraft] = useState('')
+  const [draftError, setDraftError] = useState('')
+  const todoDraftRef = useRef({ revision: 0, pending: false, dismissed: false })
   const [mutating, setMutating] = useState(false)
   const [nowMs, setNowMs] = useState(() => Date.now())
   const [remindersOpen, setRemindersOpen] = useState(false)
@@ -112,6 +117,9 @@ export function NewtabTodayFocusPill({ enabled }: { enabled: boolean }) {
       const normalizedFocus = normalizeNewtabFocusState(stored[NEWTAB_FOCUS_STORAGE_KEY])
       const normalizedReminders = normalizeBookmarkRemindersState(stored[BOOKMARK_REMINDERS_STORAGE_KEY])
       setFocusState(normalizedFocus)
+      if (normalizedFocus.items.length < MAX_NEWTAB_TODO_ITEMS) {
+        setDraftError(message => message === NEWTAB_TODO_FULL_MESSAGE ? '' : message)
+      }
       setReminders(normalizedReminders.items)
       setErrorMessage('')
       setHydrated(true)
@@ -126,9 +134,11 @@ export function NewtabTodayFocusPill({ enabled }: { enabled: boolean }) {
 
   useEffect(() => {
     mountedRef.current = true
-    if (!enabled) {
-      return () => { mountedRef.current = false }
-    }
+    return () => { mountedRef.current = false }
+  }, [])
+
+  useEffect(() => {
+    if (!enabled) return
     void loadState()
 
     const storageOnChanged = typeof chrome !== 'undefined' ? chrome.storage?.onChanged : undefined
@@ -138,7 +148,11 @@ export function NewtabTodayFocusPill({ enabled }: { enabled: boolean }) {
     ) => {
       if (areaName !== 'local' || !mountedRef.current) return
       if (NEWTAB_FOCUS_STORAGE_KEY in changes) {
-        setFocusState(normalizeNewtabFocusState(changes[NEWTAB_FOCUS_STORAGE_KEY]?.newValue))
+        const next = normalizeNewtabFocusState(changes[NEWTAB_FOCUS_STORAGE_KEY]?.newValue)
+        setFocusState(next)
+        if (next.items.length < MAX_NEWTAB_TODO_ITEMS) {
+          setDraftError(message => message === NEWTAB_TODO_FULL_MESSAGE ? '' : message)
+        }
         setNowMs(Date.now())
         setErrorMessage('')
       }
@@ -149,7 +163,7 @@ export function NewtabTodayFocusPill({ enabled }: { enabled: boolean }) {
     }
     storageOnChanged?.addListener(handleStorageChanged)
     return () => {
-      mountedRef.current = false
+      loadRequestIdRef.current += 1
       storageOnChanged?.removeListener(handleStorageChanged)
     }
   }, [enabled, loadState])
@@ -166,10 +180,10 @@ export function NewtabTodayFocusPill({ enabled }: { enabled: boolean }) {
 
   useEffect(() => {
     if (zenMode || privacyMode) {
-      setAdding(false)
+      if (!draft) setAdding(false)
       setRemindersOpen(false)
     }
-  }, [privacyMode, zenMode])
+  }, [draft, privacyMode, zenMode])
 
   const view = useMemo(
     () => deriveTodayFocusPillView(focusState, reminders, nowMs),
@@ -223,21 +237,19 @@ export function NewtabTodayFocusPill({ enabled }: { enabled: boolean }) {
 
   const commitFocusMutation = useCallback(
     async (mutator: (current: NewtabFocusState) => NewtabFocusState) => {
-      if (mutating) return false
+      if (mutating) return
       setMutating(true)
       setErrorMessage('')
       try {
         const next = await mutateNewtabFocusState(mutator, focusState)
-        if (!mountedRef.current) return false
+        if (!mountedRef.current) return
         setFocusState(next)
         setNowMs(Date.now())
-        return true
       } catch (error) {
         console.warn('保存今日焦点失败。', error)
         if (mountedRef.current) {
           setErrorMessage(error instanceof Error && error.message.trim() ? error.message.trim() : '保存失败')
         }
-        return false
       } finally {
         if (mountedRef.current) {
           setMutating(false)
@@ -247,26 +259,43 @@ export function NewtabTodayFocusPill({ enabled }: { enabled: boolean }) {
     [focusState, mutating]
   )
 
-  const handleSubmitDraft = useCallback(async () => {
-    const trimmed = draft.trim()
-    if (!trimmed) {
-      setAdding(false)
-      setDraft('')
-      return
+  const handleSubmitDraft = async () => {
+    const submission = todoDraftRef.current
+    if (submission.pending || mutating || !draft.trim()) return
+    setDraftError('')
+    const revision = submission.revision
+    submission.dismissed = false
+    submission.pending = true
+    setMutating(true)
+    try {
+      const result = await submitNewtabTodo(draft)
+      if (!mountedRef.current || submission.dismissed) return
+      if (result === 'full') setDraftError(NEWTAB_TODO_FULL_MESSAGE)
+      else if (submission.revision === revision) {
+        setDraft('')
+        setAdding(false)
+      }
+    } catch (error) {
+      console.warn('保存今日焦点待办失败。', error)
+      if (mountedRef.current && !submission.dismissed) setDraftError('保存待办失败，请重试')
+    } finally {
+      submission.pending = false
+      if (mountedRef.current) setMutating(false)
     }
-    const ok = await commitFocusMutation((current) => addNewtabTodoItem(current, trimmed))
-    if (ok && mountedRef.current) {
-      setDraft('')
-      setAdding(false)
-    }
-  }, [commitFocusMutation, draft])
+  }
+
+  const dismissDraft = () => {
+    todoDraftRef.current.dismissed = true
+    setAdding(false)
+    setDraftError('')
+  }
 
   const handleInputKeyDown = (event: ReactKeyboardEvent<HTMLInputElement>) => {
     if (event.key === 'Escape') {
       event.preventDefault()
       event.stopPropagation()
       event.nativeEvent.stopPropagation()
-      setAdding(false)
+      dismissDraft()
       setDraft('')
       window.requestAnimationFrame(() => triggerRef.current?.focus({ preventScroll: true }))
       return
@@ -309,7 +338,7 @@ export function NewtabTodayFocusPill({ enabled }: { enabled: boolean }) {
     <div
       id="newtab-today-focus-slot"
       onContextMenu={stopModuleContextMenu}
-      className="mt-2 flex h-8 w-full max-w-full min-w-0 items-center justify-center gap-1.5"
+      className="relative mt-2 flex h-8 w-full max-w-full min-w-0 items-center justify-center gap-1.5"
     >
       {errorMessage ? (
         <NewtabGlassSurface
@@ -336,22 +365,28 @@ export function NewtabTodayFocusPill({ enabled }: { enabled: boolean }) {
             id="newtab-today-focus-input"
             type="text"
             maxLength={140}
-            disabled={mutating}
             value={draft}
             placeholder="输入今日首要任务，回车保存"
             aria-label="今日首要焦点任务"
-            onChange={(event) => setDraft(event.target.value)}
-            onCompositionStart={() => { composingRef.current = true }}
+            onChange={(event) => {
+              todoDraftRef.current.revision += 1
+              setDraft(event.target.value)
+              setDraftError('')
+            }}
+            onCompositionStart={() => {
+              composingRef.current = true
+              todoDraftRef.current.revision += 1
+            }}
             onCompositionEnd={() => { composingRef.current = false }}
             onKeyDown={handleInputKeyDown}
             onBlur={() => {
-              if (!draft.trim()) setAdding(false)
+              if (!draft.trim()) dismissDraft()
             }}
             className="min-w-0 flex-1 select-text bg-transparent text-xs font-medium text-ds-text-primary outline-none placeholder:text-ds-text-muted"
           />
           <button
             type="button"
-            disabled={mutating}
+            disabled={mutating || !draft.trim()}
             aria-label="确认添加今日焦点"
             onMouseDown={(event) => event.preventDefault()}
             onClick={() => void handleSubmitDraft()}
@@ -458,6 +493,15 @@ export function NewtabTodayFocusPill({ enabled }: { enabled: boolean }) {
             <Icon name="Plus" size={12} aria-hidden="true" />
           </button>
         </NewtabGlassSurface>
+      ) : null}
+
+      {adding && draftError ? (
+        <NewtabWidgetToastOverlay
+          message={draftError}
+          tone="error"
+          onDismiss={() => setDraftError('')}
+          className="inset-x-0! bottom-full! mb-1 [&_[role=alert]>span]:whitespace-normal"
+        />
       ) : null}
 
       {view.dueReminderCount > 0 ? (

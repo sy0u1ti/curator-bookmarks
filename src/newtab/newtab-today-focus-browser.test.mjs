@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { mkdir, mkdtemp, rm } from 'node:fs/promises'
 import path from 'node:path'
 import { chromium } from 'playwright'
+import { verifyTodoCapacity } from './newtab-todo-capacity-browser.test.mjs'
 
 const extensionPath = path.resolve('dist')
 const tmpRoot = path.resolve('.tmp-test')
@@ -265,8 +266,13 @@ try {
     assert.ok(audit.timerWidth >= 56, `Timer button squished at ${width}px: ${audit.timerWidth}px`)
   }
 
-  // 7. Clock control bar '焦点' toggle hides the slot cleanly
   await page.setViewportSize({ width: 1440, height: 900 })
+  const otherPage = await context.newPage()
+  await otherPage.goto('chrome://newtab/', { waitUntil: 'domcontentloaded' })
+  await verifyTodoCapacity(page, otherPage)
+  await otherPage.close()
+
+  // 7. Clock control bar '焦点' toggle hides the slot cleanly
   await page.locator('#newtab-clock-module').hover()
   await page.getByRole('button', { name: '隐藏今日焦点胶囊' }).click()
   await page.locator('#newtab-today-focus-slot').waitFor({ state: 'hidden', timeout: 3_000 })

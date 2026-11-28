@@ -127,6 +127,7 @@ export const DEFAULT_NEWTAB_FOCUS_STATE: NewtabFocusState = {
 }
 
 export const MAX_NEWTAB_TODO_ITEMS = 60
+export const NEWTAB_TODO_FULL_MESSAGE = `待办已满 ${MAX_NEWTAB_TODO_ITEMS} 条，请先删除一项或清理已完成项`
 export const DEFAULT_REDISCOVER_MIN_AGE_DAYS = 30
 export const DEFAULT_REDISCOVER_LIMIT = 3
 export const DEFAULT_RECENTLY_ADDED_LIMIT = 5
@@ -861,7 +862,7 @@ export function addNewtabTodoItem(
   text: string,
   now?: number
 ): NewtabFocusState {
-  if (typeof text !== 'string') {
+  if (typeof text !== 'string' || state.items.length >= MAX_NEWTAB_TODO_ITEMS) {
     return state
   }
 
@@ -884,8 +885,20 @@ export function addNewtabTodoItem(
 
   return {
     ...state,
-    items: [newItem, ...state.items].slice(0, MAX_NEWTAB_TODO_ITEMS)
+    items: [newItem, ...state.items]
   }
+}
+
+export async function submitNewtabTodo(text: string): Promise<'added' | 'full'> {
+  if (!text.trim()) throw new Error('待办内容不能为空')
+  if (!hasChromeLocalStorage()) throw new Error('本地存储不可用')
+  let added = false
+  await mutateNewtabFocusState((current) => {
+    const next = addNewtabTodoItem(current, text)
+    added = next !== current
+    return next
+  })
+  return added ? 'added' : 'full'
 }
 
 export function toggleNewtabTodoItem(state: NewtabFocusState, itemId: string): NewtabFocusState {
