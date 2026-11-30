@@ -3,6 +3,7 @@ import test from 'node:test'
 import {
   MAX_BULK_EXTRACTED_LINKS,
   MAX_BULK_EXTRACT_INPUT_CHARS,
+  cleanExistingBulkImportUrls,
   collectNormalizedExistingUrls,
   extractBulkLinksFromText,
   normalizeBulkImportUrl
@@ -229,6 +230,26 @@ test('collectNormalizedExistingUrls and extractBulkLinksFromText detect existing
   assert.equal(result.items[0]?.existsInBookmarks, true)
   assert.equal(result.items[1]?.existsInBookmarks, true)
   assert.equal(result.items[2]?.existsInBookmarks, false)
+})
+
+test('tracking cleanup compares the same keys on both sides without changing the stored URL', () => {
+  const stored = 'https://docs.example.com/start?id=7&utm_source=feed'
+  const otherSource = stored.replace('feed', 'mail')
+  const input = [stored, otherSource, stored.replace('id=7', 'id=8'), stored + '#chapter'].join('\n')
+  const originalUrls = collectNormalizedExistingUrls([{ url: stored }])
+  const cleaned = extractBulkLinksFromText(input, { existingUrls: cleanExistingBulkImportUrls(originalUrls) })
+  assert.deepEqual([cleaned.duplicateInInputCount, cleaned.existingInLibraryCount, cleaned.newCount], [1, 1, 2])
+  assert.deepEqual(cleaned.items.map(item => [item.url, item.existsInBookmarks]), [
+    ['https://docs.example.com/start?id=7', true],
+    ['https://docs.example.com/start?id=8', false],
+    ['https://docs.example.com/start?id=7#chapter', false]
+  ])
+  const raw = extractBulkLinksFromText(input, { cleanTrackingParams: false, existingUrls: originalUrls })
+  assert.deepEqual([raw.duplicateInInputCount, raw.existingInLibraryCount, raw.newCount], [0, 1, 3])
+  assert.deepEqual(raw.items.slice(0, 2).map(item => [item.url, item.existsInBookmarks]), [
+    [stored, true], [otherSource, false]
+  ])
+  assert.deepEqual([...originalUrls], [stored])
 })
 
 test('extractBulkLinksFromText handles empty input and enforces MAX_BULK_EXTRACTED_LINKS cap', () => {

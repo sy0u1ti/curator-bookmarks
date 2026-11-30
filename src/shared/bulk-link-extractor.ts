@@ -196,6 +196,14 @@ export function collectNormalizedExistingUrls(
   return existingUrls
 }
 
+export function cleanExistingBulkImportUrls(normalizedUrls: ReadonlySet<string>): Set<string> {
+  const cleanedUrls = new Set<string>()
+  for (const url of normalizedUrls) {
+    cleanedUrls.add(cleanTrackingUrl(url).cleanedUrl)
+  }
+  return cleanedUrls
+}
+
 export function extractBulkLinksFromText(
   rawText: string,
   options: ExtractBulkLinksOptions = {}

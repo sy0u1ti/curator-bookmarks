@@ -557,7 +557,7 @@
 
 ### 本轮任务
 
-- [ ] **R9-1 粘贴已收藏的原链接时，让「跳过已有书签」真正跳过**
+- [x] **R9-1 粘贴已收藏的原链接时，让「跳过已有书签」真正跳过**
   - **依据／问题点**：清洗跟踪参数和跳过已有书签默认同时开启（`src/options/components/BulkLinkImportCard.tsx:226`）。库里若有 `https://docs.example.com/start?id=7&utm_source=feed`，再粘贴**完全相同的字符串**，库侧按带参原地址建键（`src/shared/bulk-link-extractor.ts:185`），输入侧却先清掉 UTM，再按清洗结果查集合（同文件第 280、289、318 行）。预览因此误报「新链接」，默认选中并送入创建路径（`src/options/components/BulkLinkImportCard.tsx:347`、同文件第 471 行）。现有测试 `src/shared/bulk-link-extractor.test.ts:187` 只验证了相反方向：库内干净、粘贴带参。
   - **涉及文件／最小规格**：`src/shared/bulk-link-extractor.ts`、`src/options/components/BulkLinkImportCard.tsx`、`src/shared/bulk-link-extractor.test.ts`；两项共用一个隔离设置页用例，可放在 `src/options/bulk-link-import-browser.test.mjs`。复用现有 `cleanTrackingUrl`，让库内与输入使用同一比较规则，只改变比较键，不回写旧书签。关清洗时仍按未清洗地址比较；关「跳过已有」时仍可主动导入已有项。
   - **DoD**：隔离库预置上述 A。一起粘贴原样 A、仅 UTM 值不同的 A、业务参数变为 `id=8` 的 B、保留 `id=7` 但增加 `#chapter` 的 C。默认预览应为文本去重 1、已存在 1、新链接 2；实际提交只新增 B/C 两个原生 ID，原 A 的 ID、URL 不变。独立夹具中关闭清洗：原样 A 仍存在，仅 UTM 值不同的地址可区分；关闭跳过后可明确导入已有项。切换开关不用再粘贴。保留原有反向用例，通过 `npm run test:product-regressions` 及隔离 Ego 实际提交验收。

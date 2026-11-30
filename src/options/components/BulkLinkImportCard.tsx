@@ -16,6 +16,7 @@ import { removeEmptyBookmarkFolderIfUnused } from '../../shared/domain-organizer
 import {
   MAX_BULK_EXTRACTED_LINKS,
   MAX_BULK_EXTRACT_INPUT_CHARS,
+  cleanExistingBulkImportUrls,
   collectNormalizedExistingUrls,
   extractBulkLinksFromText,
   type ExtractedBulkLink
@@ -322,14 +323,18 @@ export function BulkLinkImportCard({ active = true }: BulkLinkImportCardProps = 
     setVisiblePreviewLimit(PREVIEW_PAGE_SIZE)
   }, [deferredRawText, cleanTrackingParams])
 
+  const comparisonUrls = useMemo(
+    () => cleanTrackingParams ? cleanExistingBulkImportUrls(existingUrls) : existingUrls,
+    [cleanTrackingParams, existingUrls]
+  )
   const extraction = useMemo(
     () =>
       extractBulkLinksFromText(deferredRawText, {
         cleanTrackingParams,
-        existingUrls,
+        existingUrls: comparisonUrls,
         maxLinks: MAX_BULK_EXTRACTED_LINKS
       }),
-    [deferredRawText, cleanTrackingParams, existingUrls]
+    [deferredRawText, cleanTrackingParams, comparisonUrls]
   )
 
   useEffect(() => {
