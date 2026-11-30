@@ -6,6 +6,7 @@ const read = (path) => readFileSync(path, 'utf8')
 const globals = read('src/styles/globals.css')
 const newtabCss = read('src/newtab/newtab.css')
 const tokens = read('src/styles/tokens.css')
+const fontsCss = read('src/styles/fonts.css')
 const tailwind = read('src/styles/tailwind.css')
 const motionPanel = read('src/ui/motion/MotionPanel.tsx')
 const motionEntrance = read('src/ui/motion/useMotionEntrance.ts')
@@ -109,7 +110,20 @@ assert.ok(
     tailwind.includes('system-ui') &&
     globals.includes('font-synthesis: none') &&
     /@layer base\s*\{[\s\S]*?button,[\s\S]*?font: inherit;[\s\S]*?\}/.test(globals),
-  'The critical and utility font stacks must keep stable platform metrics when Geist is unavailable.'
+  'The critical and utility font stacks must keep stable platform metrics when bundled fonts are unavailable.'
+)
+
+const bundledFontUrls = [...fontsCss.matchAll(/url[(]"([^"]+[.]woff2)"[)]/g)].map((match) => match[1])
+assert.ok(
+  tokens.includes('"Curator Rounded"') &&
+    tokens.includes('"Curator Mono"') &&
+    tailwind.includes('"Curator Rounded"') &&
+    tailwind.includes('"Curator Mono"') &&
+    fontsCss.includes('font-family: "Curator Rounded"') &&
+    fontsCss.includes('font-family: "Curator Mono"') &&
+    bundledFontUrls.length >= 8 &&
+    bundledFontUrls.every((rel) => existsSync(rel.startsWith('../') ? 'src/' + rel.slice(3) : rel)),
+  'Bundled CJK + Latin rounded sans and mono variable fonts must be present locally with matching tokens.'
 )
 
 assert.ok(

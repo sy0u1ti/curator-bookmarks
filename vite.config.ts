@@ -60,6 +60,16 @@ function syncEnginePlugin(minify: boolean, buildId: string, oauth: ReturnType<ty
         fileName: 'licenses/OAUTH.md',
         source: await readFile(new URL('./src/vendor/floccus/OAUTH.md', import.meta.url), 'utf8')
       })
+      this.emitFile({
+        type: 'asset',
+        fileName: 'licenses/wenyuan-rounded-OFL-1.1.txt',
+        source: await readFile(new URL('./src/assets/fonts/licenses/wenyuan-rounded-OFL-1.1.txt', import.meta.url), 'utf8')
+      })
+      this.emitFile({
+        type: 'asset',
+        fileName: 'licenses/maple-mono-OFL-1.1.txt',
+        source: await readFile(new URL('./src/assets/fonts/licenses/maple-mono-OFL-1.1.txt', import.meta.url), 'utf8')
+      })
     }
   }
 }

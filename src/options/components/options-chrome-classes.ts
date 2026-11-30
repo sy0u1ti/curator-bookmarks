@@ -36,7 +36,7 @@ export const navLinkClass = [
   'options-nav-link relative z-[1] flex min-h-[36px] w-full items-center justify-start gap-2.5 overflow-hidden rounded-ds-sm border border-transparent bg-transparent px-2.5 py-0',
   '[font-family:var(--font-sans)] text-[13px] font-medium text-left text-ds-text-secondary',
   'outline-none focus-visible:shadow-ds-focus focus-visible:text-ds-text-primary',
-  '[&[aria-current=page]]:bg-transparent [&[aria-current=page]]:font-semibold [&[aria-current=page]]:text-ds-text-primary [&[aria-current=page]]:shadow-none [&[aria-current=page]]:transform-none [&[aria-current=page]]:hover:bg-transparent',
+  '[&[aria-current=page]]:bg-transparent [&[aria-current=page]]:font-[550] [&[aria-current=page]]:text-ds-text-primary [&[aria-current=page]]:shadow-none [&[aria-current=page]]:transform-none [&[aria-current=page]]:hover:bg-transparent',
   'max-[920px]:min-h-10 max-[920px]:[overflow-wrap:anywhere] max-[920px]:transform-none',
   'max-[920px]:hover:transform-none max-[920px]:focus-visible:transform-none max-[920px]:active:transform-none max-[920px]:[&[aria-current=page]]:transform-none',
   'max-[760px]:bg-transparent'
@@ -59,7 +59,7 @@ export const navGroupTriggerClass =
 export const navSubitemClass = [
   'flex min-h-8 w-full items-center justify-start gap-2 pl-3 text-left font-medium text-ds-text-secondary',
   'focus-visible:text-ds-text-primary',
-  '[&[aria-current=page]]:font-semibold [&[aria-current=page]]:text-ds-text-primary',
+  '[&[aria-current=page]]:font-[550] [&[aria-current=page]]:text-ds-text-primary',
   'max-[920px]:w-full max-[920px]:pl-3 max-[920px]:[overflow-wrap:anywhere] max-[920px]:[writing-mode:horizontal-tb]'
 ].join(' ')
 

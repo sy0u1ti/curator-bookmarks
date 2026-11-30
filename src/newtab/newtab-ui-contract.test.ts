@@ -104,7 +104,7 @@ assert.equal(
   'An explicit v2 settings payload must not be overridden by legacy keys.'
 )
 
-const stableNewtabFontStack = '"Geist", "Geist Sans", "SF Pro Text", -apple-system, BlinkMacSystemFont, "Segoe UI Variable Text", "Segoe UI", system-ui, "PingFang SC", "Microsoft YaHei UI", "Microsoft YaHei", "Hiragino Sans GB", "Helvetica Neue", Arial, sans-serif'
+const stableNewtabFontStack = '"Curator Rounded", "SF Pro Rounded", "SF Pro Text", -apple-system, BlinkMacSystemFont, "Segoe UI Variable Text", "Segoe UI", system-ui, "PingFang SC", "Microsoft YaHei UI", "Microsoft YaHei", "Hiragino Sans GB", "Helvetica Neue", Arial, sans-serif'
 const reducedTransparencyMaskRule = newtabCss.match(
   /@media \(prefers-reduced-transparency: reduce\)[\s\S]*?#newtab-wallpaper-dim\s*\{([^}]*)\}/
 )?.[1] || ''

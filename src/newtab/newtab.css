@@ -1,6 +1,6 @@
 :root {
   color-scheme: dark;
-  --newtab-font-sans: "Geist", "Geist Sans", "SF Pro Text", -apple-system, BlinkMacSystemFont, "Segoe UI Variable Text", "Segoe UI", system-ui, "PingFang SC", "Microsoft YaHei UI", "Microsoft YaHei", "Hiragino Sans GB", "Helvetica Neue", Arial, sans-serif;
+  --newtab-font-sans: "Curator Rounded", "SF Pro Rounded", "SF Pro Text", -apple-system, BlinkMacSystemFont, "Segoe UI Variable Text", "Segoe UI", system-ui, "PingFang SC", "Microsoft YaHei UI", "Microsoft YaHei", "Hiragino Sans GB", "Helvetica Neue", Arial, sans-serif;
   /* A light neutral tint lets the wallpaper show through the frosted surface.
      Tint and blur are shared by every module and restored before first paint. */
   --newtab-glass-bg-fill: rgba(0, 0, 0, 0.13);
