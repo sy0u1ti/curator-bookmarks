@@ -58,7 +58,7 @@ const COUNT_CLASS = 'text-xs font-medium tabular-nums text-ds-text-muted'
 const CARD_CLASS =
   'grid gap-2.5 rounded-ds-lg border border-ds-border-subtle bg-ds-surface-2 p-3'
 const INPUT_CLASS =
-  'h-9 w-full min-w-0 rounded-ds-sm border border-ds-border bg-ds-surface-3 px-2.5 text-xs font-medium text-ds-text-primary outline-none transition-[border-color,box-shadow] duration-ds-fast ease-ds-standard placeholder:text-ds-text-muted focus-visible:border-ds-accent-line focus-visible:shadow-ds-focus disabled:opacity-50'
+  'h-9 w-full min-w-0 rounded-ds-sm border border-ds-border bg-ds-app px-2.5 shadow-[var(--ds-shadow-trough)] text-xs font-medium text-ds-text-primary outline-none transition-[border-color,box-shadow] duration-ds-fast ease-ds-standard placeholder:text-ds-text-muted focus-visible:border-ds-accent-line focus-visible:shadow-ds-focus disabled:opacity-50'
 const STATUS_CLASS =
   'text-xs leading-5 text-ds-text-secondary data-[tone=error]:text-ds-danger-text data-[tone=success]:text-ds-success-text'
 const LIST_CLASS = 'm-0 grid max-h-[210px] list-none gap-1.5 overflow-y-auto p-0 pr-0.5'
@@ -69,7 +69,7 @@ const TRIGGER_BADGE_CLASS =
 const DELETE_BUTTON_CLASS =
   'inline-flex h-7 w-7 shrink-0 cursor-pointer items-center justify-center rounded-ds-sm border border-transparent bg-transparent text-ds-text-secondary transition-colors duration-ds-fast ease-ds-standard hover:border-ds-danger hover:bg-ds-danger-soft hover:text-ds-danger-text focus-visible:border-ds-danger focus-visible:bg-ds-danger-soft focus-visible:text-ds-danger-text focus-visible:shadow-ds-focus disabled:pointer-events-none disabled:opacity-40'
 const BUILTIN_REF_CLASS =
-  'm-0 truncate border-t border-ds-border-subtle pt-2 font-mono text-xs leading-4 text-ds-text-muted'
+  'm-0 flex flex-wrap items-center gap-1 border-t border-ds-border-subtle pt-2.5 text-xs leading-4 text-ds-text-muted'
 
 export const CustomBangsSection = memo(function CustomBangsSection() {
   const [records, setRecords] = useState<CustomSearchBangRecord[]>([])
@@ -483,6 +483,7 @@ export const CustomBangsSection = memo(function CustomBangsSection() {
       <Surface className={CARD_CLASS} variant="plain">
         <form
           className="grid min-w-0 gap-2"
+          onKeyDown={(event) => { if (event.key === 'Escape' && !event.nativeEvent.isComposing && event.target instanceof HTMLInputElement) { if (event.target.value) { event.preventDefault(); event.stopPropagation(); if (event.target.id === 'newtab-custom-bang-trigger') setTriggerInput(''); else if (event.target.id === 'newtab-custom-bang-name') setNameInput(''); else if (event.target.id === 'newtab-custom-bang-url') setUrlTemplateInput(''); } else { event.stopPropagation(); event.target.blur(); } } }}
           onSubmit={(event) => void handleSubmit(event)}
           noValidate
         >
@@ -630,7 +631,7 @@ export const CustomBangsSection = memo(function CustomBangsSection() {
         )}
 
         <p className={BUILTIN_REF_CLASS} title={BUILTIN_REFERENCE_TITLE}>
-          {BUILTIN_REFERENCE_LINE}
+          <span className="mr-0.5 text-xs font-medium text-ds-text-muted">内置快捷：</span>{NEWTAB_SEARCH_BANGS.map((item) => (<button key={item.key} type="button" title={`点击覆写 !${item.key}`} disabled={controlsDisabled} className="cursor-pointer rounded-ds-xs border border-ds-border-subtle bg-ds-surface-1 px-1.5 py-0.5 font-mono text-xs text-ds-text-secondary transition-colors duration-ds-fast hover:border-ds-border-hover hover:bg-ds-hover hover:text-ds-text-primary focus-visible:shadow-ds-focus disabled:cursor-default disabled:opacity-50" onClick={() => { draftRevisionRef.current += 1; pendingIntentRef.current = null; setTriggerInput(item.key); document.getElementById('newtab-custom-bang-url')?.focus(); }}>!{item.key}</button>))}
         </p>
       </Surface>
     </section>

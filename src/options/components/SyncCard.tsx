@@ -424,7 +424,7 @@ export function SyncCard() {
         )}
         copyClassName={BACKUP_CARD_COPY_CLASS}
         iconName={false}
-        bodyClassName={AI_SETTINGS_BODY_CLASS}
+        bodyClassName={hasProfiles ? AI_SETTINGS_BODY_CLASS : 'hidden'}
       >
         <MotionDisclosure open={hasProfiles} className="sync-profiles-disclosure">
           <ul className="m-0 grid list-none divide-y divide-ds-border-subtle p-0" aria-label="同步项">

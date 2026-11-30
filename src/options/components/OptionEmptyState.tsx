@@ -23,6 +23,7 @@ function inferEmptyStateIcon(title: string): IconName {
   if (/历史|记录|提醒/.test(title)) return 'Clock'
   if (/摘录|笔记/.test(title)) return 'StickyNote'
   if (/标签/.test(title)) return 'Tag'
+  if (/回收站/.test(title)) return 'Trash2'
   if (/目录|文件夹/.test(title)) return 'FolderOpen'
   return 'Inbox'
 }

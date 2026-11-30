@@ -380,7 +380,7 @@ function SliderRow({
     <label id={rowId} className={settingRowClassName(SETTINGS_ROW_SLIDER_CLASS, disabled ? SETTINGS_ROW_DISABLED_CLASS : undefined)} hidden={hidden}>
       <span className={description ? SETTINGS_LABEL_STACK_CLASS : SETTINGS_LABEL_CLASS}>
         <span className={description ? SETTINGS_LABEL_CLASS : undefined}>
-          {label} <output id={valueId} className={SETTINGS_VALUE_CLASS}>{value}</output>
+          {label} <output id={valueId} title="双击恢复默认值" className={cx(SETTINGS_VALUE_CLASS, !disabled && 'cursor-pointer transition-colors hover:text-ds-text-primary')} onDoubleClick={(event) => { if (disabled) return; const def = Number(defaultValue); if (!Number.isFinite(def)) return; event.preventDefault(); event.stopPropagation(); onValueChange?.(def); onValueCommitted?.(def); }}>{value}</output>
         </span>
         {description ? <small className={SETTINGS_DESCRIPTION_CLASS}>{description}</small> : null}
       </span>
@@ -1022,7 +1022,7 @@ const SourceSettingsSection = memo(function SourceSettingsSection({
           </CollapsibleRoot>
         </div>
       </Surface>
-      <Surface className={cx(SETTINGS_LIST_CLASS, 'mt-1.5')} variant="plain">
+      <Surface className={cx(SETTINGS_MODULE_GROUP_CLASS, 'mt-1.5')} variant="plain">
         <div className={settingRowClassName(ICON_CONTROL_ROW_CLASS)}>
           <SettingLabelStack
             title="浏览方式"
@@ -1509,7 +1509,8 @@ const GlassSettingsSection = memo(function GlassSettingsSection({
             <strong className="block text-sm font-semibold">实时预览</strong>
           </NewtabGlassSurface>
         </div>
-        {GLASS_CONTROLS.map(control => {
+        <Surface className={SETTINGS_MODULE_GROUP_CLASS} variant="plain">
+          {GLASS_CONTROLS.map(control => {
           const [min, max, step] = GLASS_SETTING_LIMITS[control.key]
           return <SliderRow key={control.key} id={'glass-' + control.key} label={control.label}
             description={control.description} valueId={'glass-' + control.key + '-value'}
@@ -1518,6 +1519,7 @@ const GlassSettingsSection = memo(function GlassSettingsSection({
             ariaLabel={control.label} sliderValue={settings[control.key]} disabled={!view.ready}
             onValueChange={value => changeNewtabGlassSetting(control.key, value)} />
         })}
+        </Surface>
       </div>
     </section>
   )
@@ -1756,7 +1758,7 @@ const SearchSettingsSection = memo(function SearchSettingsSection({
       <SettingsSectionHeader id="settings-search-title" title="搜索栏">
         {searchSettings.enabled ? <Button id="search-reset-layout" variant="ghost" size="sm" onClick={dispatchNewtabSearchLayoutReset}>恢复默认布局</Button> : null}
       </SettingsSectionHeader>
-      <Surface className={SETTINGS_LIST_CLASS} variant="plain">
+      <Surface className={SETTINGS_MODULE_GROUP_CLASS} variant="plain">
         <SwitchRow
           id="search-enabled"
           title="显示搜索栏"
@@ -1771,7 +1773,7 @@ const SearchSettingsSection = memo(function SearchSettingsSection({
             checked={searchSettings.webSearchEnabled}
             onCheckedChange={(checked) => dispatchNewtabSearchSettingToggle('webSearchEnabled', checked)}
           />
-          <div id="search-details-panel" className={SETTINGS_LIST_CLASS}>
+          <div id="search-details-panel" className="grid divide-y divide-ds-border-subtle">
             {searchSettings.webSearchEnabled ? <>
               <SwitchRow
                 id="search-open-new-tab"

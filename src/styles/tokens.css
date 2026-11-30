@@ -253,7 +253,7 @@
   --modal-open-ease: var(--ds-ease-spring);
 
   --icon-swap-dur: var(--ds-motion-standard);
-  --icon-swap-blur: 0px;
+  --icon-swap-blur: 2px;
   --icon-swap-start-scale: 0.9;
   --icon-swap-ease: var(--ds-ease-standard);
 
@@ -411,6 +411,7 @@
     --modal-scale: 1;
     --modal-scale-close: 1;
     --icon-swap-dur: 1ms;
+    --icon-swap-blur: 0px;
     --reveal-dur: 1ms;
     --text-swap-dur: 80ms;
     --panel-open-dur: 80ms;

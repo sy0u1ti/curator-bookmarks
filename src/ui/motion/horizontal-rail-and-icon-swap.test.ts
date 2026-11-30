@@ -54,12 +54,16 @@ test('horizontal filter rails enforce 4px grid margin, 16px alpha mask-image fad
   assert.match(globals, /\.curator-scroll-rail-fade\[data-overflow-left="true"\]\[data-overflow-right="true"\][\s\S]*?mask-image: linear-gradient\(to right, transparent 0, black 16px, black calc\(100% - 16px\), transparent 100%\)/)
 })
 
-test('four high-frequency action buttons adopt compositor-only .t-icon-swap with data-visible and zero filter animation', () => {
+test('four high-frequency action buttons adopt .t-icon-swap with tokenized blur and reduced-motion filter reset', () => {
   const globals = readFileSync('src/styles/globals.css', 'utf8')
+  const tokens = readFileSync('src/styles/tokens.css', 'utf8')
   const swapBlock = globals.match(/\.t-icon-swap \{[\s\S]*?@media \(prefers-reduced-motion: reduce\) \{[\s\S]*?\}/)?.[0] ?? ''
   assert.ok(swapBlock.includes('.t-icon-swap > .t-icon[data-visible="true"]'))
   assert.ok(swapBlock.includes('.t-icon-swap > .t-icon[data-visible="false"]'))
-  assert.ok(!/transition:[^;]*filter/i.test(swapBlock), '.t-icon-swap must never transition filter')
+  assert.ok(swapBlock.includes('filter: blur(var(--icon-swap-blur));'), '.t-icon-swap must use tokenized --icon-swap-blur')
+  assert.ok(swapBlock.includes('filter: none !important;'), '.t-icon-swap must disable filter under prefers-reduced-motion')
+  assert.match(tokens, /--icon-swap-blur:\s*2px;/)
+  assert.match(tokens, /@media\s*\(prefers-reduced-motion:\s*reduce\)[\s\S]*?--icon-swap-blur:\s*0px;/)
 
   const smart = readFileSync('src/popup/components/PopupSmartClassifier.tsx', 'utf8')
   const rl = readFileSync('src/newtab/components/widgets/ReadLaterRow.tsx', 'utf8')

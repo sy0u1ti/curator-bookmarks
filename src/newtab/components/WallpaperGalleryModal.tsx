@@ -765,7 +765,7 @@ const WallpaperGalleryCard = memo(function WallpaperGalleryCard({
           ) : (
             <div className="size-full bg-ds-surface-2" aria-hidden="true" />
           )}
-          <div className="wallpaper-gallery-caption pointer-events-none absolute inset-x-0 bottom-0 flex items-center justify-between gap-2 border-t border-ds-border-subtle px-3 py-1">
+          <div className="wallpaper-gallery-caption pointer-events-none absolute inset-x-0 bottom-0 flex items-center justify-between gap-2 border-t border-white/10 px-3 py-1.5">
             <div className="min-w-0 flex-1">
               <div className="truncate text-xs font-medium leading-4 text-ds-text-primary">
                 {item.title}
@@ -1828,7 +1828,7 @@ export function WallpaperGalleryModal({
                   className={cx(
                     'inline-flex h-8 shrink-0 cursor-pointer select-none items-center rounded-ds-full border px-3 text-xs font-medium leading-4 whitespace-nowrap outline-none transition-[background-color,border-color,color,transform] duration-ds-fast ease-ds-standard focus-visible:outline-2 focus-visible:outline-ds-focus focus-visible:-outline-offset-2 active:scale-[var(--ds-press-scale)] motion-reduce:transition-none motion-reduce:active:scale-100',
                     isActive
-                      ? 'border-white/14 bg-ds-surface-3 text-ds-text-primary shadow-[inset_0_1px_0_rgba(255,255,255,0.08)]'
+                      ? 'border-ds-border-hover bg-ds-surface-3 text-ds-text-primary shadow-[var(--ds-shadow-segment-pill)]'
                       : 'border-transparent bg-ds-surface-2/70 text-ds-text-secondary hover:border-ds-border-subtle hover:bg-ds-hover hover:text-ds-text-primary'
                   )}
                 >

@@ -1051,19 +1051,22 @@ body {
   justify-content: center;
   transition:
     opacity   var(--icon-swap-dur) var(--icon-swap-ease),
-    transform var(--icon-swap-dur) var(--icon-swap-ease);
+    transform var(--icon-swap-dur) var(--icon-swap-ease),
+    filter    var(--icon-swap-dur) var(--icon-swap-ease);
 }
 .t-icon-swap[data-state="a"] .t-icon[data-icon="a"],
 .t-icon-swap[data-state="b"] .t-icon[data-icon="b"],
 .t-icon-swap > .t-icon[data-visible="true"] {
   opacity: 1;
-  transform: scale(1);
+  filter: blur(0px);
+  transform: scale(1) rotate(0deg);
 }
 .t-icon-swap[data-state="a"] .t-icon[data-icon="b"],
 .t-icon-swap[data-state="b"] .t-icon[data-icon="a"],
 .t-icon-swap > .t-icon[data-visible="false"] {
   opacity: 0;
-  transform: scale(var(--icon-swap-start-scale));
+  filter: blur(var(--icon-swap-blur));
+  transform: scale(var(--icon-swap-start-scale)) rotate(-14deg);
   pointer-events: none;
 }
 

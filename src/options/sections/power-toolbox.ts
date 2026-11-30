@@ -85,7 +85,7 @@ export interface RoutingRulePreset {
 export const ROUTING_RULE_PRESETS: readonly RoutingRulePreset[] = [
   {
     id: 'preset-github',
-    label: 'GitHub -> 开发/GitHub',
+    label: 'GitHub → 开发/GitHub',
     name: 'GitHub 项目归类',
     field: 'domain',
     operator: 'equals',
@@ -95,7 +95,7 @@ export const ROUTING_RULE_PRESETS: readonly RoutingRulePreset[] = [
   },
   {
     id: 'preset-bilibili',
-    label: 'Bilibili -> 视频收藏',
+    label: 'Bilibili → 视频收藏',
     name: 'Bilibili 视频归类',
     field: 'domain',
     operator: 'contains',
@@ -105,7 +105,7 @@ export const ROUTING_RULE_PRESETS: readonly RoutingRulePreset[] = [
   },
   {
     id: 'preset-youtube',
-    label: 'YouTube -> 视频收藏',
+    label: 'YouTube → 视频收藏',
     name: 'YouTube 视频归类',
     field: 'domain',
     operator: 'contains',
@@ -115,7 +115,7 @@ export const ROUTING_RULE_PRESETS: readonly RoutingRulePreset[] = [
   },
   {
     id: 'preset-mdn',
-    label: 'MDN -> 文档参考',
+    label: 'MDN → 文档参考',
     name: 'MDN 文档归类',
     field: 'domain',
     operator: 'contains',

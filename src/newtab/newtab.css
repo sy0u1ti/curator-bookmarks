@@ -149,7 +149,7 @@ body {
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.05);
 }
 
-#newtab-settings-drawer .settings-module-group > .settings-control-row {
+#newtab-settings-drawer .settings-module-group .settings-control-row {
   border-radius: 0;
   background: transparent;
   padding-inline: 12px;
@@ -157,7 +157,7 @@ body {
 }
 
 @media (hover: hover) and (pointer: fine) {
-  #newtab-settings-drawer .settings-module-group > .settings-control-row:hover {
+  #newtab-settings-drawer .settings-module-group .settings-control-row:hover {
     background: rgba(255, 255, 255, 0.032);
   }
 }
@@ -2272,7 +2272,7 @@ body.newtab-widget-dragging *,
 }
 
 @media (hover: hover) and (pointer: fine) {
-  :root[data-theme="light"] #newtab-settings-drawer .settings-module-group > .settings-control-row:hover {
+  :root[data-theme="light"] #newtab-settings-drawer .settings-module-group .settings-control-row:hover {
     background: rgba(39, 36, 29, 0.045);
   }
 }
@@ -2328,3 +2328,75 @@ body.newtab-widget-dragging *,
 :root[data-theme="light"]:not(.has-wallpaper) .bookmark-tile.newtab-glass:hover { background-color: #FBF6ED; border-color: #A5A199; }
 
 :root[data-theme=light]:not(.has-wallpaper) .newtab-search-suggestion.active .newtab-search-suggestion-meta { color: var(--ds-text-primary); }
+
+/* Cycle A UI Round: Dense frosted backdrop when search dropdown is open (eliminates background icon bleed) */
+.newtab-search-shell:has(.newtab-search.is-panel-open) .newtab-search-surface.newtab-glass {
+  --glass-fill: rgba(24, 24, 24, 0.92);
+  background-color: rgba(24, 24, 24, 0.92);
+  -webkit-backdrop-filter: blur(24px) saturate(1.25);
+  backdrop-filter: blur(24px) saturate(1.25);
+  box-shadow: 0 20px 44px -12px rgba(0, 0, 0, 0.56), 0 2px 8px rgba(0, 0, 0, 0.28);
+}
+
+:root[data-theme="light"]:not(.has-wallpaper) .newtab-search-shell:has(.newtab-search.is-panel-open) .newtab-search-surface.newtab-glass {
+  --glass-fill: rgba(251, 246, 237, 0.96);
+  background-color: rgba(251, 246, 237, 0.96);
+  border-color: #C1BDB5;
+  box-shadow: 0 18px 40px -12px rgba(39, 36, 29, 0.18), 0 2px 8px rgba(39, 36, 29, 0.08);
+}
+
+/* Scrollbar-safe bottom fade mask for New Tab search suggestions (detail.design #47) */
+.newtab-search-suggestions-panel-body {
+  -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 20px), transparent 100%),
+    linear-gradient(to left, #000 10px, transparent 10px);
+  mask-image: linear-gradient(to bottom, #000 calc(100% - 20px), transparent 100%),
+    linear-gradient(to left, #000 10px, transparent 10px);
+  -webkit-mask-composite: source-over;
+  mask-composite: add;
+}
+
+/* Warm Stone Light Mode primary New Tab action buttons & alabaster widget cards */
+:root[data-theme="light"]:not(.has-wallpaper) .newtab-button:not(.secondary) {
+  border-color: var(--stone-900);
+  background-color: var(--stone-900);
+  color: var(--stone-50);
+}
+
+:root[data-theme="light"]:not(.has-wallpaper) .newtab-button:not(.secondary):hover {
+  border-color: var(--stone-800);
+  background-color: var(--stone-800);
+  color: var(--stone-50);
+}
+
+:root[data-theme="light"]:not(.has-wallpaper) .newtab-widget-card.newtab-glass {
+  background-color: rgba(251, 246, 237, 0.88);
+  border-color: #C1BDB5;
+}
+
+:root[data-theme="light"]:not(.has-wallpaper) .newtab-widget-card :is(input, textarea) {
+  background-color: #EFEBE2;
+  border-color: #C1BDB5;
+}
+
+/* Cycle B Motion Round: Blurred image appearing (detail.design #20) on wallpaper cards */
+.wallpaper-gallery-card img {
+  transition:
+    transform 420ms var(--ease-smooth-out),
+    opacity 260ms var(--ds-ease-standard),
+    filter 280ms var(--ease-smooth-out);
+}
+
+@starting-style {
+  .wallpaper-gallery-card img {
+    opacity: 0;
+    filter: blur(4px);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .wallpaper-gallery-card img {
+    transition: opacity 120ms linear;
+    filter: none;
+    transform: none;
+  }
+}

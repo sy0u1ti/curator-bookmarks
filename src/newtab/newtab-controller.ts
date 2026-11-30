@@ -9833,7 +9833,7 @@ const NEWTAB_COMMAND_SUGGESTIONS: NewTabCommandSuggestion[] = [
     title: '随机重温一条书签',
     subtitle: '从书签库随机打开一条久未访问的收藏，重新发现好内容',
     keywords: ['random', 'serendipity', '随机', '重温', '漫游', '逛书签', '惊喜'],
-    mark: '🎲',
+    mark: '↻',
     privacySensitive: true,
     run: () => openRandomNewtabBookmark()
   },

@@ -1512,7 +1512,7 @@ export function DomainRulesSection({ active = true }: DomainRulesSectionProps = 
                   setOperator(nextValue)
                 }
               }}
-              triggerClassName="w-full"
+              triggerClassName="h-9 w-full"
               className="!gap-2"
             />
           </div>
