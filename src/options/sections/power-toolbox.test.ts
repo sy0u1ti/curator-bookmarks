@@ -586,7 +586,6 @@ test('options power-toolbox panels enforce P1/P2 performance, batch control, und
   for (const [label, source] of [
     ['BulkLinkImportCard', bulkImportSource],
     ['UrlCleanerSection', urlCleanerSource],
-    ['TitleCleanerPanel', titleCleanerSource],
     ['DomainRulesSection', domainRulesSource]
   ] as const) {
     assert.doesNotMatch(
@@ -594,6 +593,19 @@ test('options power-toolbox panels enforce P1/P2 performance, batch control, und
       /\bgetBookmarkById\b/,
       `${label} must validate nodes against a pre-indexed liveTree rather than calling getBookmarkById per item`
     )
+  }
+
+  for (const [item, collection, expectedTitle] of [
+    ['target', 'chunk', 'originalTitle'], ['entry', 'batchToUndo', 'cleanedTitle']
+  ]) {
+    const loop = titleCleanerSource.indexOf(`for (const ${item} of ${collection})`)
+    const write = titleCleanerSource.indexOf(`await updateBookmark(${item}.bookmarkId`, loop)
+    assert.ok(loop >= 0 && write > loop, `Missing title mutation loop for ${collection}`)
+    const beforeWrite = titleCleanerSource.slice(loop, write)
+    const read = beforeWrite.indexOf(`await getBookmarkById(${item}.bookmarkId)`)
+    assert.ok(read >= 0 && beforeWrite.indexOf(`.title !== ${item}.${expectedTitle}`) > read,
+      `TitleCleanerPanel must check the current title before writing each ${item}`)
+    assert.doesNotMatch(beforeWrite, /\bgetBookmarkTree\s*\(/)
   }
 
   const readChunkSize = (source: string, constantName: string) => {

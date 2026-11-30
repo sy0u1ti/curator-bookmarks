@@ -1,7 +1,7 @@
 import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react'
 import { withSuppressedAutoBookmarkMutations } from '../../shared/auto-mutation-suppression.js'
 import { createAutoBackupBeforeDangerousOperation } from '../../shared/backup.js'
-import { getBookmarkTree, updateBookmark } from '../../shared/bookmarks-api.js'
+import { getBookmarkById, getBookmarkTree, updateBookmark } from '../../shared/bookmarks-api.js'
 import {
   parseCustomSuffixLines,
   scanBookmarksForNoisyTitles,
@@ -75,28 +75,6 @@ const RULE_TAG_META: Record<TitleCleanRuleTag, { label: string; tone: BadgeTone 
   'site-suffix': { label: '网站后缀', tone: 'neutral' },
   'custom-suffix': { label: '自定义后缀', tone: 'neutral' },
   whitespace: { label: '空白字符', tone: 'neutral' }
-}
-
-function indexLiveBookmarksById(
-  nodes: readonly chrome.bookmarks.BookmarkTreeNode[]
-): Map<string, chrome.bookmarks.BookmarkTreeNode> {
-  const bookmarkMap = new Map<string, chrome.bookmarks.BookmarkTreeNode>()
-  const stack: chrome.bookmarks.BookmarkTreeNode[] = [...nodes]
-  while (stack.length > 0) {
-    const currentNode = stack.pop()
-    if (!currentNode) {
-      continue
-    }
-    if (currentNode.url) {
-      bookmarkMap.set(currentNode.id, currentNode)
-    }
-    if (currentNode.children && currentNode.children.length > 0) {
-      for (const childNode of currentNode.children) {
-        stack.push(childNode)
-      }
-    }
-  }
-  return bookmarkMap
 }
 
 export function TitleCleanerPanel({ active = true }: TitleCleanerPanelProps = {}) {
@@ -365,11 +343,7 @@ export function TitleCleanerPanel({ active = true }: TitleCleanerPanelProps = {}
       if (stopRequestedRef.current || !mountedRef.current) {
         stoppedEarly = true
       } else {
-        const liveTree = await getBookmarkTree()
-        const liveBookmarkById = indexLiveBookmarksById(liveTree)
-        if (mountedRef.current) {
-          setStatusMessage(`正在净化 0 / ${totalCount.toLocaleString()}…`)
-        }
+        setStatusMessage(`正在净化 0 / ${totalCount.toLocaleString()}…`)
 
         await withSuppressedAutoBookmarkMutations(
           async () => {
@@ -388,26 +362,31 @@ export function TitleCleanerPanel({ active = true }: TitleCleanerPanelProps = {}
                   stoppedEarly = true
                   break
                 }
-                processedCount += 1
-                const liveBookmark = liveBookmarkById.get(target.bookmarkId)
-                if (!liveBookmark || !liveBookmark.url || liveBookmark.title !== target.originalTitle) {
-                  staleCount += 1
-                  continue
-                }
+                let stage = 'title-cleaner:read-before-clean'
                 try {
-                  await updateBookmark(target.bookmarkId, { title: target.cleanedTitle })
-                  liveBookmarkById.set(target.bookmarkId, {
-                    ...liveBookmark,
-                    title: target.cleanedTitle
-                  })
-                  updatedEntries.push({
-                    bookmarkId: target.bookmarkId,
-                    originalTitle: target.originalTitle,
-                    cleanedTitle: target.cleanedTitle
-                  })
-                } catch {
+                  const liveBookmark = await getBookmarkById(target.bookmarkId)
+                  if (stopRequestedRef.current || !mountedRef.current) {
+                    stoppedEarly = true
+                    break
+                  }
+                  if (!liveBookmark?.url || liveBookmark.title !== target.originalTitle) {
+                    staleCount += 1
+                  } else {
+                    stage = 'title-cleaner:write-clean'
+                    await updateBookmark(target.bookmarkId, { title: target.cleanedTitle })
+                    updatedEntries.push({
+                      bookmarkId: target.bookmarkId,
+                      originalTitle: target.originalTitle,
+                      cleanedTitle: target.cleanedTitle
+                    })
+                  }
+                } catch (error) {
                   failedCount += 1
+                  console.warn('[Curator] 标题净化失败', {
+                    stage, bookmarkId: target.bookmarkId, reason: error instanceof Error ? error.name : 'unknown'
+                  })
                 }
+                processedCount += 1
               }
               if (mountedRef.current && !stoppedEarly) {
                 setStatusMessage(
@@ -501,22 +480,25 @@ export function TitleCleanerPanel({ active = true }: TitleCleanerPanelProps = {}
       let restoredCount = 0
       let staleCount = 0
       const failedEntries: CleanedTitleUndoEntry[] = []
-      const liveTree = await getBookmarkTree()
-      const liveBookmarkById = indexLiveBookmarksById(liveTree)
 
       await withSuppressedAutoBookmarkMutations(
         async () => {
           for (const entry of batchToUndo) {
-            const liveBookmark = liveBookmarkById.get(entry.bookmarkId)
-            if (!liveBookmark || !liveBookmark.url || liveBookmark.title !== entry.cleanedTitle) {
-              staleCount += 1
-              continue
-            }
+            let stage = 'title-cleaner:read-before-undo'
             try {
+              const liveBookmark = await getBookmarkById(entry.bookmarkId)
+              if (!liveBookmark?.url || liveBookmark.title !== entry.cleanedTitle) {
+                staleCount += 1
+                continue
+              }
+              stage = 'title-cleaner:write-undo'
               await updateBookmark(entry.bookmarkId, { title: entry.originalTitle })
               restoredCount += 1
-            } catch {
+            } catch (error) {
               failedEntries.push(entry)
+              console.warn('[Curator] 标题净化撤销失败', {
+                stage, bookmarkId: entry.bookmarkId, reason: error instanceof Error ? error.name : 'unknown'
+              })
             }
           }
         },

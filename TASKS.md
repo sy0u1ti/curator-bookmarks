@@ -591,7 +591,7 @@
 
 ### 本轮任务
 
-- [ ] **R10-1 净化或撤销书签标题时，保留批次中用户刚改的名字**
+- [x] **R10-1 净化或撤销书签标题时，保留批次中用户刚改的名字**
   - **入口／依据**：设置 → 整理与净化工具 → 标题噪音净化。`src/options/components/TitleCleanerPanel.tsx:368` 在执行前取一次整树，第 392 行起按旧表判断；撤销在第 504、510 行使用相同做法。处理 A 后、轮到 B 前把 B 改成「用户新标题」：现行净化仍写「B」，计成功 2、跳过 0；独立的撤销夹具仍写「(1) B」，计恢复 2、跳过 0。两次都覆盖了用户改名。
   - **最小范围／契约裁定**：改 `src/options/components/TitleCleanerPanel.tsx`、`src/options/sections/power-toolbox.test.ts`，新增 `src/options/title-cleaner-live-title-browser.test.mjs`。复用 `src/shared/bookmarks-api.ts:57` 的 `getBookmarkById`，不改共享 API。正向写前核对预览原标题，撤销写前核对本次确实写入的净化后标题。对有效 ID，单项回执可信时直接用；单项报错或回执无效时沿用新树复查：找到就按真实标题判断，证实不存在才计跳过，两条渠道均失败则不写、计失败，撤销时保留该项供重试。不把读取和更新说成原子操作。
   - **性能契约**：`src/options/sections/power-toolbox.test.ts:586` 当前禁止四个面板使用单项读取，且确实编入并运行于 `test:product-regressions`。**仅将标题面板从此禁令拆出**，替换为正向／撤销写前读当前项的契约及行为测试；保留 BulkLinkImportCard、UrlCleanerSection、DomainRulesSection 的原保护，以及标题面板的分块、让步和停止。不得用别名、重拼名称或整段删除测试来通过检查。
