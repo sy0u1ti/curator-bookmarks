@@ -257,7 +257,7 @@ export function computeCountdownEntry(
   let effectiveMonth = parsedTarget.month
   let effectiveDay = parsedTarget.day
 
-  if (item.repeatYearly) {
+  if (item.repeatYearly && parsedTarget.year <= todayYear) {
     effectiveYear = todayYear
     effectiveDay = Math.min(parsedTarget.day, getDaysInMonth(effectiveYear, effectiveMonth))
     const thisYearUtcMs = toUtcMidnightMs(effectiveYear, effectiveMonth - 1, effectiveDay)

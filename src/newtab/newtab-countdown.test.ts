@@ -164,6 +164,28 @@ describe('newtab-countdown', () => {
     }
   })
 
+  test('yearly countdowns never precede their full first target date', () => {
+    const reference = new Date(2026, 10, 30, 23, 59)
+    const cases = [
+      ['2028-11-30', reference, '2028-11-30', 731],
+      ['2028-02-29', reference, '2028-02-29', 456],
+      ['2028-11-30', new Date(2028, 10, 29, 23, 59), '2028-11-30', 1],
+      ['2028-11-30', new Date(2028, 10, 30, 23, 59), '2028-11-30', 0],
+      ['2028-11-30', new Date(2028, 11, 1, 0, 1), '2029-11-30', 364],
+      ['2028-02-29', new Date(2028, 1, 28, 23, 59), '2028-02-29', 1],
+      ['2028-02-29', new Date(2028, 1, 29, 23, 59), '2028-02-29', 0],
+      ['2028-02-29', new Date(2028, 2, 1, 0, 1), '2029-02-28', 364]
+    ] as const
+    for (const [targetDate, now, effectiveDate, days] of cases) {
+      const item = createItem({ id: 'first', title: '未来周年', targetDate, repeatYearly: true })
+      const entry = computeCountdownEntry(item, now)
+      assert.deepEqual([entry.effectiveDate, entry.diffDays, entry.status, entry.badgeText], [
+        effectiveDate, days, days === 0 ? 'today' : 'upcoming', days === 0 ? '今天' : '还有 ' + days + ' 天'
+      ], targetDate + ' at ' + now.toString())
+      assert.equal(item.targetDate, targetDate)
+    }
+  })
+
   test('rolls repeatYearly dates cleanly including Feb 29 to Feb 28 on non-leap years', () => {
     const anniversary = createItem({
       id: 'anniversary',

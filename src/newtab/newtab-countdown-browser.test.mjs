@@ -14,6 +14,18 @@ const feedback = '#newtab-countdown-save-status'
 
 function installProbe(name, key) {
   if (chrome.runtime.getManifest().name !== name) throw new Error('Countdown probe outside its QA extension')
+  const localDay = new URL(location.href).searchParams.get('qa-annual-day')
+  if (localDay) {
+    const NativeDate = Date
+    const noon = new NativeDate(localDay + 'T12:00:00').getTime()
+    if (!Number.isFinite(noon)) throw new Error('Invalid QA calendar day')
+    const fixedNow = () => noon
+    window.Date = new Proxy(NativeDate, {
+      construct: (target, args, receiver) => Reflect.construct(target, args.length ? args : [noon], receiver),
+      apply: () => new NativeDate(noon).toString(),
+      get: (target, property, receiver) => property === 'now' ? fixedNow : Reflect.get(target, property, receiver)
+    })
+  }
   const local = chrome.storage.local, get = local.get.bind(local), set = local.set.bind(local)
   const qa = window.qaCountdown = {
     reads: 0, attempts: [], commits: 0, echoes: 0, gate: false, failRead: location.search.includes('read-denied'),
@@ -308,6 +320,65 @@ async function unavailable(page,seed,url){
   return 'empty preview retained the draft and made zero writes'
 }
 
+async function annualDates(page, seed, url, config) {
+  const reference = '2026-11-30', ordinary = '未来普通周年', leap = '未来闰日周年'
+  const visit = localDay => page.goto(url + '?qa-annual-day=' + localDay)
+  const readRows = async () => {
+    await page.waitForFunction(selector => document.querySelectorAll(selector + ' li').length === 2, card)
+    return page.evaluate(selector => {
+      const now = new Date()
+      const localDay = [now.getFullYear(), String(now.getMonth() + 1).padStart(2, '0'), String(now.getDate()).padStart(2, '0')].join('-')
+      const rows = [...document.querySelectorAll(selector + ' li')].map(row => ({
+        label: row.querySelector('.truncate')?.innerText,
+        date: row.querySelector('span.truncate')?.innerText,
+        remaining: row.innerText.match(/今天|还有 \d+ 天|已过 \d+ 天/)?.[0],
+        yearly: row.innerText.includes('年循环')
+      }))
+      return { localDay, rows }
+    }, card)
+  }
+  await seed.evaluate(key => chrome.storage.local.remove(key), key)
+  await page.cdp('Emulation.setDeviceMetricsOverride', { width: 768, height: 900, deviceScaleFactor: 1, mobile: false })
+  await visit(reference)
+  for (const [label, targetDate] of [[ordinary, '2028-11-30'], [leap, '2028-02-29']]) {
+    await openForm(page, label, targetDate)
+    await page.click(submit, { label: 'save future yearly countdown' })
+    await page.waitForFunction(({ card, form, label }) => !document.querySelector(form) &&
+      [...document.querySelectorAll(card + ' li')].some(row => row.innerText.includes(label)), { card, form, label })
+  }
+  const disk = await stored(seed), before = await readRows()
+  assert.equal((await notes(page)).calls, 2)
+  assert.deepEqual(disk.items.map(item => [item.title, item.targetDate, item.repeatYearly]), [
+    [ordinary, '2028-11-30', true], [leap, '2028-02-29', true]
+  ])
+  assert.equal(new Set(disk.items.map(item => item.id)).size, 2)
+  await checkFrame(page, config, 768, 'annual-saved', null, false)
+  await page.reload()
+  const refreshed = await readRows()
+  const expected = { localDay: reference, rows: [
+    { label: leap, date: '2028-02-29', remaining: '还有 456 天', yearly: true },
+    { label: ordinary, date: '2028-11-30', remaining: '还有 731 天', yearly: true }
+  ] }
+  assert.deepEqual(before, expected, 'Future annual rows before/after reload: ' + JSON.stringify({ before, refreshed }))
+  assert.deepEqual(refreshed, expected)
+  assert.deepEqual(await stored(seed), disk)
+  await checkFrame(page, config, 768, 'annual-refreshed', null, false)
+  const transitions = []
+  for (const [localDay, label, expectedDate, remaining] of [
+    ['2028-02-29', leap, '2028-02-29', '今天'], ['2028-03-01', leap, '2029-02-28', '还有 364 天'],
+    ['2028-11-30', ordinary, '2028-11-30', '今天'], ['2028-12-01', ordinary, '2029-11-30', '还有 364 天']
+  ]) {
+    await visit(localDay)
+    const state = await readRows(), row = state.rows.find(entry => entry.label === label)
+    assert.equal(state.localDay, localDay)
+    assert.deepEqual(row, { label, date: expectedDate, remaining, yearly: true })
+    assert.equal((await notes(page)).calls, 0)
+    assert.deepEqual(await stored(seed), disk)
+    transitions.push([localDay, row.date, row.remaining])
+  }
+  return { fixedDay: reference, addedIds: disk.items.map(item => item.id), rows: refreshed.rows, transitions }
+}
+
 export async function checkCountdown(task,config){
   const management=task.page('p1');await management.goto('chrome://extensions/')
   const {id}=await extensionCommand(task,management,'Extensions.loadUnpacked',{path:config.extension})
@@ -331,6 +402,11 @@ export async function checkCountdown(task,config){
       const result = await check(page, seed, url)
       console.log('R10-2', result); results.push(result)
     }
+    if (!config.only || config.only === 'annual') {
+      scenario = 'annual'
+      const result = await annualDates(page, seed, url, config)
+      console.log('R10-3 annual', JSON.stringify(result)); results.push(result)
+    }
     assert.deepEqual(await page.evaluate(()=>window.__curatorQa.errors),[])
     if(config.screenshots)console.log('Rendered screenshots:',config.screenshots)
     return results
@@ -349,12 +425,12 @@ export async function checkCountdown(task,config){
 
 if(process.argv[1]&&pathToFileURL(path.resolve(process.argv[1])).href===import.meta.url){
   const index=process.argv.indexOf('--case'),only=index<0?null:process.argv[index+1]
-  if(index>=0&&!['save','controls','read','read-race','unavailable'].includes(only))throw new Error('Unknown countdown case')
+  if(index>=0&&!['save','controls','read','read-race','unavailable','annual'].includes(only))throw new Error('Unknown countdown case')
   const parent=path.resolve('.tmp-test');await mkdir(parent,{recursive:true});const root=await mkdtemp(path.join(parent,'countdown-saves-'))
   const extension=await prepareIsolatedQaExtension({name,root,entries:['newtab']})
   await appendFile(path.join(extension,'qa-page.js'),'\n;('+installProbe.toString()+')('+JSON.stringify(name)+','+JSON.stringify(key)+');\n')
   await writeFile(path.join(extension,'qa-countdown-seed.html'),'<!doctype html><title>Curator QA countdown seed</title>')
   let screenshots=null
-  if(process.argv.includes('--screenshots')){await mkdir('output',{recursive:true});screenshots=await mkdtemp(path.resolve('output','r10-2-qa-'))}
+  if(process.argv.includes('--screenshots')){await mkdir('output',{recursive:true});screenshots=await mkdtemp(path.resolve('output','countdown-qa-'))}
   await runEgoScenario({root,space:parseEgoSpaceArg(),title:name,scenarioFile:process.argv[1],exportName:'checkCountdown',config:{extension,screenshots,only}})
 }
