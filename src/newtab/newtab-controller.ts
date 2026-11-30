@@ -535,7 +535,7 @@ const INSTANT_WALLPAPER_STARTUP_CACHE_ATTEMPTS = [
 const DEFAULT_BACKGROUND_SETTINGS = {
   ...DEFAULT_TEXTURE_SETTINGS,
   type: 'color',
-  color: '#101013',
+  color: '#131313',
   imageName: '',
   videoName: '',
   url: '',

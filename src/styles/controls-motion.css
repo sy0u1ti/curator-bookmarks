@@ -12,9 +12,114 @@
     background-color var(--ds-motion-fast) var(--ds-ease-standard),
     border-color var(--ds-motion-fast) var(--ds-ease-standard),
     color var(--ds-motion-fast) var(--ds-ease-standard),
+    box-shadow var(--ds-motion-fast) var(--ds-ease-standard),
     opacity var(--ds-motion-fast) var(--ds-ease-standard),
     transform var(--ds-motion-control) var(--ds-ease-standard),
     scale var(--ds-motion-control) var(--ds-ease-standard);
+}
+
+/* Monochrome tactile keycap relief: matched 4-layer shadow stacks across
+   rest, hover, and active keep interpolation silky without popping. */
+.curator-button[data-variant="primary"]:not(:disabled):not([aria-disabled="true"]):not([data-disabled]) {
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.96),
+    inset 0 -1px 0 rgba(0, 0, 0, 0.18),
+    0 1px 2px rgba(0, 0, 0, 0.42),
+    0 4px 10px -4px rgba(0, 0, 0, 0.48);
+}
+
+.curator-button[data-variant="secondary"]:not(:disabled):not([aria-disabled="true"]):not([data-disabled]) {
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.095),
+    inset 0 -1px 0 rgba(0, 0, 0, 0.38),
+    0 1px 2px rgba(0, 0, 0, 0.34),
+    0 4px 10px -5px rgba(0, 0, 0, 0.42);
+}
+
+.curator-button[data-variant="ghost"]:not(:disabled):not([aria-disabled="true"]):not([data-disabled]) {
+  box-shadow:
+    inset 0 1px 0 transparent,
+    inset 0 -1px 0 transparent,
+    0 1px 2px transparent,
+    0 4px 10px -5px transparent;
+}
+
+.curator-button[data-variant="danger"]:not(:disabled):not([aria-disabled="true"]):not([data-disabled]) {
+  box-shadow:
+    inset 0 1px 0 rgba(255, 196, 196, 0.12),
+    inset 0 -1px 0 rgba(0, 0, 0, 0.26),
+    0 1px 2px rgba(0, 0, 0, 0.28),
+    0 4px 10px -5px rgba(0, 0, 0, 0.34);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .curator-button[data-variant="primary"]:not(:disabled):not([aria-disabled="true"]):not([data-disabled]):hover {
+    box-shadow:
+      inset 0 1px 0 rgba(255, 255, 255, 1),
+      inset 0 -1px 0 rgba(0, 0, 0, 0.14),
+      0 2px 4px rgba(0, 0, 0, 0.44),
+      0 8px 16px -6px rgba(0, 0, 0, 0.56);
+  }
+
+  .curator-button[data-variant="secondary"]:not(:disabled):not([aria-disabled="true"]):not([data-disabled]):hover {
+    box-shadow:
+      inset 0 1px 0 rgba(255, 255, 255, 0.145),
+      inset 0 -1px 0 rgba(0, 0, 0, 0.34),
+      0 2px 4px rgba(0, 0, 0, 0.38),
+      0 6px 14px -6px rgba(0, 0, 0, 0.48);
+  }
+
+  .curator-button[data-variant="ghost"]:not(:disabled):not([aria-disabled="true"]):not([data-disabled]):hover {
+    box-shadow:
+      inset 0 1px 0 rgba(255, 255, 255, 0.06),
+      inset 0 -1px 0 transparent,
+      0 1px 2px rgba(0, 0, 0, 0.18),
+      0 4px 10px -5px transparent;
+  }
+
+  .curator-button[data-variant="danger"]:not(:disabled):not([aria-disabled="true"]):not([data-disabled]):hover {
+    box-shadow:
+      inset 0 1px 0 rgba(255, 212, 212, 0.16),
+      inset 0 -1px 0 rgba(0, 0, 0, 0.24),
+      0 2px 4px rgba(0, 0, 0, 0.32),
+      0 6px 14px -6px rgba(0, 0, 0, 0.38);
+  }
+}
+
+.curator-button[data-variant="primary"]:not(:disabled):not([aria-disabled="true"]):not([data-disabled]):active {
+  box-shadow:
+    inset 0 1.5px 2.5px rgba(0, 0, 0, 0.26),
+    inset 0 0 0 transparent,
+    0 1px 1px rgba(0, 0, 0, 0.25),
+    0 0 0 transparent;
+}
+
+.curator-button[data-variant="secondary"]:not(:disabled):not([aria-disabled="true"]):not([data-disabled]):active {
+  box-shadow:
+    inset 0 1.5px 3px rgba(0, 0, 0, 0.54),
+    inset 0 0 0 transparent,
+    0 1px 1px rgba(0, 0, 0, 0.2),
+    0 0 0 transparent;
+}
+
+.curator-button[data-variant="ghost"]:not(:disabled):not([aria-disabled="true"]):not([data-disabled]):active {
+  box-shadow:
+    inset 0 1px 2px rgba(0, 0, 0, 0.38),
+    inset 0 0 0 transparent,
+    0 0 0 transparent,
+    0 0 0 transparent;
+}
+
+.curator-button[data-variant="danger"]:not(:disabled):not([aria-disabled="true"]):not([data-disabled]):active {
+  box-shadow:
+    inset 0 1.5px 3px rgba(0, 0, 0, 0.44),
+    inset 0 0 0 transparent,
+    0 1px 1px rgba(0, 0, 0, 0.18),
+    0 0 0 transparent;
+}
+
+.curator-button:focus-visible {
+  box-shadow: var(--ds-shadow-focus) !important;
 }
 
 :is(.curator-button, .curator-control, .base-select-trigger, .base-toggle-group-item, .curator-checkbox, .t-check, .t-toggle, .options-switch-control):where(:not(:disabled):not([aria-disabled="true"]):not([data-disabled]):not(.dragging):not([data-dragging="true"])):active {
@@ -60,9 +165,53 @@
 }
 
 .options-switch-thumb {
+  transform-origin: left center;
   transition:
     translate var(--toggle-dur) var(--toggle-ease),
-    background-color var(--ds-motion-fast) var(--ds-ease-standard);
+    scale var(--ds-motion-feedback) var(--ds-ease-standard),
+    background-color var(--ds-motion-fast) var(--ds-ease-standard),
+    box-shadow var(--ds-motion-fast) var(--ds-ease-standard);
+}
+
+.options-switch-control[data-checked] .options-switch-thumb {
+  transform-origin: right center;
+}
+
+.options-switch-control:not([data-disabled]):active .options-switch-thumb {
+  scale: 1.18 0.94;
+}
+
+@keyframes curator-disabled-shake {
+  0% { transform: translateX(0); }
+  22% { transform: translateX(-3px); }
+  48% { transform: translateX(3px); }
+  74% { transform: translateX(-1.5px); }
+  100% { transform: translateX(0); }
+}
+
+.curator-button[data-refusal-shake="true"] {
+  animation: curator-disabled-shake 220ms var(--ds-ease-standard) 1;
+}
+
+.curator-close-button {
+  position: relative;
+}
+
+.curator-close-button::after {
+  content: "";
+  position: absolute;
+  inset: -4px;
+}
+
+/* Optical leading compensation when a text button opens with an icon. */
+.curator-button:not(.curator-icon-button):has(> :first-child:is(svg, .t-icon-swap)) {
+  padding-inline-start: 10px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .curator-button[data-refusal-shake="true"] {
+    animation: none !important;
+  }
 }
 
 .base-select-option,
@@ -71,9 +220,9 @@
 .newtab-search-engine-item,
 .newtab-search-web-hint {
   transition:
-    background-color var(--ds-motion-fast) var(--ds-ease-standard),
-    color var(--ds-motion-fast) var(--ds-ease-standard),
-    opacity var(--ds-motion-fast) var(--ds-ease-standard);
+    background-color 105ms var(--ds-ease-standard),
+    color 105ms var(--ds-ease-standard),
+    opacity 105ms var(--ds-ease-standard);
 }
 
 .base-select-indicator,
@@ -82,7 +231,7 @@
   transform: scale(1);
   opacity: 1;
   transition:
-    transform var(--ds-motion-control) var(--ds-ease-standard),
+    transform var(--ds-motion-fast) var(--ease-bounce),
     opacity var(--duration-quick) var(--ds-ease-standard);
 }
 
@@ -92,7 +241,7 @@
 .curator-checkbox-indicator[data-ending-style],
 .model-selector-selection-indicator:not([data-selected]) {
   opacity: 0;
-  transform: scale(0.9);
+  transform: scale(0.72);
 }
 
 .base-select-indicator[data-ending-style],
@@ -284,6 +433,7 @@
 
   .options-switch-thumb,
   .base-slider-thumb {
+    scale: 1 !important;
     transition: none !important;
   }
 
@@ -315,4 +465,115 @@
   min-height: var(--control-icon-size, var(--ds-control-icon));
   flex: none;
   padding: 0;
+}
+
+/* Cycle 5 Motion: Animated State-Based Icons (detail.design) */
+@media (prefers-reduced-motion: no-preference) {
+  button .lucide-refresh-cw,
+  button .lucide-rotate-ccw,
+  button .lucide-heart,
+  button .lucide-external-link,
+  button .lucide-arrow-up-right,
+  a .lucide-external-link,
+  a .lucide-arrow-up-right {
+    transition: transform 200ms var(--ds-ease-settle);
+  }
+
+  button:not(:disabled):hover .lucide-refresh-cw {
+    transform: rotate(36deg);
+  }
+
+  button:not(:disabled):hover .lucide-rotate-ccw {
+    transform: rotate(-32deg);
+  }
+
+  button:not(:disabled):hover .lucide-heart {
+    transform: scale(1.12);
+  }
+
+  button:not(:disabled):active .lucide-heart {
+    transform: scale(0.88);
+  }
+
+  button:not(:disabled):hover .lucide-external-link,
+  button:not(:disabled):hover .lucide-arrow-up-right,
+  a:hover .lucide-external-link,
+  a:hover .lucide-arrow-up-right {
+    transform: translate(1.5px, -1.5px);
+  }
+}
+
+/* Fade Edge Doesn't Override Scrollbar (detail.design): keep right 12px scrollbar unmasked */
+.model-selector-list,
+.popup-kbd-help-body {
+  -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 22px), transparent 100%),
+    linear-gradient(to left, #000 12px, transparent 12px);
+  mask-image: linear-gradient(to bottom, #000 calc(100% - 22px), transparent 100%),
+    linear-gradient(to left, #000 12px, transparent 12px);
+  -webkit-mask-composite: source-over;
+  mask-composite: add;
+}
+
+/* Avoid Browser Default Back Behavior on horizontal rails (detail.design) */
+[role="tablist"],
+.options-segmented-tabs,
+.ds-scrollbar {
+  overscroll-behavior-x: contain;
+}
+
+/* Cycle 7 Motion: tactile thumb stretch while pressing switch */
+@media (prefers-reduced-motion: no-preference) {
+  .t-toggle:not([data-disabled]):active .t-toggle-thumb {
+    transform: scaleX(1.12) scaleY(0.95);
+  }
+}
+
+/* Warm Stone Light Mode tactile button bevels */
+:root[data-theme="light"] .curator-button[data-variant="primary"] {
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.18),
+    inset 0 -1px 0 rgba(0, 0, 0, 0.30),
+    0 1px 2px rgba(39, 36, 29, 0.22),
+    0 4px 10px -4px rgba(39, 36, 29, 0.26);
+}
+
+:root[data-theme="light"] .curator-button[data-variant="secondary"] {
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.85),
+    inset 0 -1px 0 rgba(39, 36, 29, 0.08),
+    0 1px 2px rgba(39, 36, 29, 0.06);
+}
+
+:root[data-theme="light"] .curator-button[data-variant="danger"] {
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.50),
+    inset 0 -1px 0 rgba(180, 23, 36, 0.12),
+    0 1px 2px rgba(180, 23, 36, 0.10);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  :root[data-theme="light"] .curator-button[data-variant="primary"]:not(:disabled):not([aria-disabled="true"]):hover {
+    box-shadow:
+      inset 0 1px 0 rgba(255, 255, 255, 0.22),
+      inset 0 -1px 0 rgba(0, 0, 0, 0.34),
+      0 2px 4px rgba(39, 36, 29, 0.24),
+      0 6px 14px -5px rgba(39, 36, 29, 0.30);
+  }
+
+  :root[data-theme="light"] .curator-button[data-variant="secondary"]:not(:disabled):not([aria-disabled="true"]):hover {
+    box-shadow:
+      inset 0 1px 0 rgba(255, 255, 255, 0.94),
+      inset 0 -1px 0 rgba(39, 36, 29, 0.10),
+      0 1px 3px rgba(39, 36, 29, 0.09);
+  }
+
+  :root[data-theme="light"] .curator-button[data-variant="ghost"]:not(:disabled):not([aria-disabled="true"]):hover {
+    box-shadow:
+      inset 0 1px 0 rgba(255, 255, 255, 0.45),
+      0 1px 2px rgba(39, 36, 29, 0.06);
+  }
+}
+
+:root[data-theme="light"] .curator-button[data-variant="secondary"]:not(:disabled):not([aria-disabled="true"]):active {
+  box-shadow: inset 0 1.5px 2.5px rgba(39, 36, 29, 0.14);
 }

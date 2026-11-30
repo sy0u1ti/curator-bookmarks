@@ -51,7 +51,7 @@ export function EmptyState({
     <div
       className={cx(
         'curator-empty-state flex min-w-0 flex-col',
-        isPage ? 'gap-3 px-6 py-8' : 'gap-2 px-4 py-5',
+        isPage ? 'gap-4 px-8 py-12' : 'gap-2.5 px-4 py-6',
         resolvedAlign === 'center' ? 'items-center text-center' : 'items-start text-left',
         className
       )}
@@ -61,19 +61,19 @@ export function EmptyState({
       {icon ? (
         <span
           className={cx(
-            'inline-flex shrink-0 items-center justify-center rounded-ds-sm bg-ds-hover text-ds-text-muted',
-            isPage ? 'size-10' : 'size-8'
+            'inline-flex shrink-0 items-center justify-center border border-ds-border-subtle bg-ds-surface-2 text-ds-text-primary/80 shadow-[inset_0_1px_0_rgba(255,255,255,0.08),0_4px_12px_-4px_rgba(0,0,0,0.45)]',
+            isPage ? 'size-12 rounded-ds-md' : 'size-9 rounded-ds-sm'
           )}
           aria-hidden="true"
         >
           <Icon name={icon} size={18} />
         </span>
       ) : null}
-      <div className={cx('grid min-w-0 gap-1', resolvedAlign === 'center' ? 'justify-items-center' : 'justify-items-start')}>
+      <div className={cx('grid min-w-0 gap-1.5', resolvedAlign === 'center' ? 'justify-items-center' : 'justify-items-start')}>
         <strong
           className={cx(
-            'm-0 font-semibold text-ds-text-primary [text-wrap:balance]',
-            isPage ? 'text-sm leading-5' : 'text-[13px] leading-5'
+            'm-0 font-semibold tracking-[-0.015em] text-ds-text-primary [text-wrap:balance]',
+            isPage ? 'text-[15px] leading-6' : 'text-[13px] leading-5'
           )}
         >
           {title}
@@ -82,7 +82,7 @@ export function EmptyState({
           <p
             className={cx(
               'm-0 text-ds-text-secondary [text-wrap:pretty]',
-              isPage ? 'max-w-[520px] text-[13px] leading-6' : 'max-w-[320px] text-xs leading-5'
+              isPage ? 'max-w-[440px] text-[13px] leading-6' : 'max-w-[320px] text-xs leading-5'
             )}
           >
             {description}
@@ -92,7 +92,7 @@ export function EmptyState({
       {actions ? (
         <div
           className={cx(
-            'mt-1 flex flex-wrap items-center gap-2',
+            'mt-1 flex flex-wrap items-center gap-2.5',
             resolvedAlign === 'center' ? 'justify-center' : 'justify-start'
           )}
         >

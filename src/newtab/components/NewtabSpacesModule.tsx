@@ -1374,7 +1374,7 @@ export function NewtabSpacesModule({
                     unstyled
                     disabled={!isInteractive || busyAction !== 'none'}
                     onClick={() => void handleCaptureCurrentWindowTabs()}
-                    className="inline-flex h-7 cursor-pointer items-center gap-1 rounded-full border border-ds-border bg-ds-surface-1 px-2.5 text-xs font-medium leading-none text-ds-text-primary transition-colors duration-ds-fast hover:border-ds-border-hover hover:bg-ds-hover focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--ds-accent)] disabled:pointer-events-none disabled:opacity-45"
+                    className="inline-flex h-7 cursor-pointer items-center gap-1 rounded-ds-sm border border-ds-border bg-ds-surface-2 px-2.5 text-xs font-medium leading-none text-ds-text-primary transition-colors duration-ds-fast hover:border-ds-border-hover hover:bg-ds-hover focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--ds-accent)] disabled:pointer-events-none disabled:opacity-45"
                   >
                     <Icon name="FolderPlus" size={12} aria-hidden="true" />
                     <span>收入当前标签</span>
@@ -1384,7 +1384,7 @@ export function NewtabSpacesModule({
                     unstyled
                     disabled={!isInteractive}
                     onClick={() => setInlineMode('add-item')}
-                    className="inline-flex h-7 cursor-pointer items-center gap-1 rounded-full border border-ds-border-subtle bg-ds-surface-1 px-2.5 text-xs font-medium leading-none text-ds-text-secondary transition-colors duration-ds-fast hover:border-ds-border-hover hover:bg-ds-hover hover:text-ds-text-primary focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--ds-accent)] disabled:pointer-events-none disabled:opacity-45"
+                    className="inline-flex h-7 cursor-pointer items-center gap-1 rounded-ds-sm border border-ds-border-subtle bg-ds-surface-1 px-2.5 text-xs font-medium leading-none text-ds-text-secondary transition-colors duration-ds-fast hover:border-ds-border-hover hover:bg-ds-hover hover:text-ds-text-primary focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--ds-accent)] disabled:pointer-events-none disabled:opacity-45"
                   >
                     <Icon name="Plus" size={12} aria-hidden="true" />
                     <span>添加网址</span>

@@ -4,7 +4,7 @@
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <meta name="color-scheme" content="dark">
-    <meta name="theme-color" content="#000000">
+    <meta name="theme-color" content="#131313">
     <title>Curator 设置</title>
     <style id="options-critical-startup-style">
       *,
@@ -15,7 +15,7 @@
 
       :root {
         color-scheme: dark;
-        background: #000000;
+        background: #131313;
         font-family:
           "Helix Mono",
           "Maple Mono CJK",
@@ -41,6 +41,8 @@
 
       html,
       body,
+      :root[data-theme="light"] { color-scheme: light; background: #DAD6CD; }
+      :root[data-theme="light"], :root[data-theme="light"] body, :root[data-theme="light"] #options-root { background: #DAD6CD; color: #27241D; }
       #options-root {
         width: 100%;
         min-width: 0;
@@ -48,8 +50,8 @@
         min-height: 100%;
         margin: 0;
         overflow: hidden;
-        background: #000000;
-        color: #ededed;
+        background: #131313;
+        color: #EFEFEF;
       }
 
       #options-root {

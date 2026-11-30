@@ -11,7 +11,7 @@ const SHORTCUT_DETAIL_CLASS =
 const SHORTCUT_KEY_GROUP_CLASS =
   'inline-flex flex-wrap items-center justify-end gap-1 max-[760px]:justify-start'
 const SHORTCUT_KEYCAP_CLASS =
-  'inline-flex h-6 min-w-6 items-center justify-center whitespace-nowrap rounded-ds-xs border border-ds-border bg-ds-page px-1.5 font-mono text-xs font-medium leading-none text-ds-text-primary shadow-[inset_0_-1px_0_rgba(255,255,255,0.06)]'
+  'inline-flex h-6 min-w-6 items-center justify-center whitespace-nowrap rounded-ds-xs border border-ds-border bg-ds-surface-2 px-1.5 font-mono text-xs font-medium leading-none text-ds-text-primary shadow-[inset_0_1px_0_rgba(255,255,255,0.07),inset_0_-1px_0_rgba(0,0,0,0.42),0_1px_1px_rgba(0,0,0,0.28)]'
 const SHORTCUT_KEY_PLUS_CLASS =
   'text-xs font-medium text-ds-text-muted select-none'
 const SHORTCUT_KEY_UNASSIGNED_CLASS =
@@ -19,11 +19,11 @@ const SHORTCUT_KEY_UNASSIGNED_CLASS =
 const SHORTCUT_EMPTY_CLASS = 'px-5 py-4 text-[13px] leading-[1.6] text-ds-text-secondary max-[760px]:px-4'
 const SHORTCUT_LOADING_COPY_CLASS = 'grid min-h-11 content-center gap-2'
 const SHORTCUT_LOADING_TITLE_CLASS =
-  'block h-2.5 w-[min(62%,260px)] rounded-full bg-ds-text-primary/[0.075]'
+  'curator-skeleton-shimmer block h-2.5 w-[min(62%,260px)] rounded-full bg-ds-surface-3/80'
 const SHORTCUT_LOADING_DETAIL_CLASS =
-  'block h-2 w-[min(82%,420px)] rounded-full bg-ds-text-primary/[0.045]'
+  'curator-skeleton-shimmer block h-2 w-[min(82%,420px)] rounded-full bg-ds-surface-2'
 const SHORTCUT_LOADING_KEY_CLASS =
-  'inline-flex h-6 w-[76px] rounded-ds-xs border border-ds-border-subtle bg-ds-page'
+  'curator-skeleton-shimmer inline-flex h-6 w-[76px] rounded-ds-xs border border-ds-border-subtle bg-ds-surface-2'
 const SHORTCUT_LOADING_ROWS = Array.from({ length: 4 }, (_, index) => index)
 
 export function ShortcutList({ state }: { state: ShortcutListState }) {

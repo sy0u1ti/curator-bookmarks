@@ -457,7 +457,7 @@ export function PopupOpenTabsPanel({ className }: { className?: string }) {
           spellCheck={false}
           placeholder="检索标题或域名，回车直切"
           aria-label="检索当前窗口标签页"
-          className="h-7 min-w-0 flex-1 rounded-ds-sm border border-ds-border bg-ds-page px-2 text-xs text-ds-text-primary placeholder:text-ds-text-muted outline-none focus:border-ds-accent focus:shadow-[inset_0_0_0_2px_var(--ds-accent-soft)]"
+          className="h-7 min-w-0 flex-1 rounded-ds-sm border border-ds-border bg-ds-app px-2.5 text-xs text-ds-text-primary shadow-[inset_0_1.5px_3px_rgba(0,0,0,0.42)] placeholder:text-ds-text-muted outline-none transition-[border-color,background-color] duration-ds-fast ease-ds-standard hover:border-ds-border-hover focus:border-ds-focus focus:bg-ds-surface-1"
           onChange={(event) => {
             setQuery(event.target.value)
             setActiveIndex(0)

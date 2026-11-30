@@ -33,9 +33,10 @@ const shortcutTitle = <h2 className={AI_SETTINGS_TITLE_CLASS}>快捷键</h2>
 export function ShortcutControls() {
   const state = useShortcutControlsState()
   const bodyError = state.list.kind === 'error'
+  const resolvedTone = state.loading ? 'muted' : state.statusTone
   const statusClassName = [
     SHORTCUT_STATUS_BASE_CLASS,
-    SHORTCUT_STATUS_TONE_CLASSES[state.statusTone] || SHORTCUT_STATUS_TONE_CLASSES.muted,
+    SHORTCUT_STATUS_TONE_CLASSES[resolvedTone] || SHORTCUT_STATUS_TONE_CLASSES.muted,
     bodyError ? 'invisible' : ''
   ].join(' ')
 
@@ -71,7 +72,7 @@ export function ShortcutControls() {
           focusableWhenDisabled={state.loading}
           onClick={() => handleShortcutAction('refresh')}
         >
-          <Icon name="RefreshCw" size={14} aria-hidden="true" />
+          <Icon name="RefreshCw" size={14} className={state.loading ? 'animate-spin motion-reduce:animate-none' : undefined} aria-hidden="true" />
           刷新状态
         </Button>
         <Button

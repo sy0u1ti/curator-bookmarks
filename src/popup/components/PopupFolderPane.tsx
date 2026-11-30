@@ -45,7 +45,7 @@ import type { PopupContentActionHandlers } from './PopupContent'
 const paneClass =
   'popup-surface flex min-h-0 min-w-0 flex-col overflow-hidden border-0 bg-ds-surface-1'
 const paneHeaderClass =
-  'flex h-[42px] min-h-[42px] flex-none items-center justify-between gap-2 border-b border-ds-border px-[11px] text-xs font-semibold text-ds-text-primary'
+  'flex h-[42px] min-h-[42px] flex-none items-center justify-between gap-2 border-b border-ds-border-subtle px-[11px] text-xs font-semibold text-ds-text-primary'
 const folderPaneHeaderClass = cx(paneHeaderClass, 'gap-1.5 px-[10px]')
 const paneHeaderIconActionClass = [
   'inline-flex h-7 w-7 flex-none items-center justify-center rounded-ds-sm border border-transparent bg-transparent p-0 text-ds-text-secondary outline-none',
@@ -76,7 +76,7 @@ const folderCardDimmedClass = 'opacity-55 hover:opacity-100 focus-visible:opacit
 const folderCardDropOverClass =
   'border-ds-accent-line bg-ds-accent-soft text-ds-text-primary opacity-100'
 const rootFolderBranchClass =
-  'relative inline-grid h-2 w-2 flex-none place-items-center justify-self-center rounded-full border border-white/35 bg-transparent'
+  'relative inline-grid h-2 w-2 flex-none place-items-center justify-self-center rounded-full border border-ds-text-muted/60 bg-transparent'
 
 function handleFolderNavigationKeyDown(
   event: KeyboardEvent<HTMLElement>,

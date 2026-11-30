@@ -50,7 +50,7 @@ const imageDataUrlKey = 'curatorNewTabInstantWallpaperImageDataUrl'
 const targetKey = 'curatorNewTabInstantWallpaperTarget'
 const adjustmentsSnapshotKey = 'curatorNewTabWallpaperAdjustments'
 const legacyMaskSnapshotKey = 'curatorNewTabBackgroundMaskSnapshot'
-const fallbackColor = '#101013'
+const fallbackColor = document.documentElement.dataset.theme === 'light' ? '#DAD6CD' : '#131313'
 const bootGlobal = globalThis as Record<string, unknown>
 const startupView = createStartupView()
 

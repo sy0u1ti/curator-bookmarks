@@ -268,7 +268,7 @@ function SearchWidgetSubmitButton({ view }: { view: NewtabSearchWidgetView }) {
       disabled={!canSubmit}
       unstyled
     >
-      <Icon name="Search" className={SEARCH_SUBMIT_ICON_CLASS} size={14} aria-hidden="true" />
+      <Icon name="ArrowRight" className={SEARCH_SUBMIT_ICON_CLASS} size={14} aria-hidden="true" />
     </Button>
   )
 }

@@ -16,12 +16,12 @@ const metrics: Array<{
 ]
 
 const AI_ANALYSIS_DECISION_CLASS =
-  'mt-3 grid grid-cols-[minmax(150px,0.7fr)_minmax(0,2fr)] gap-4 max-[760px]:grid-cols-1'
-const AI_ANALYSIS_PRIMARY_CLASS = 'grid content-center gap-1 border-r border-ds-border-subtle pr-4 max-[760px]:border-r-0 max-[760px]:border-b max-[760px]:pb-3 max-[760px]:pr-0'
+  'mt-4 grid grid-cols-[minmax(140px,0.68fr)_minmax(0,2fr)] border-t border-ds-border-subtle pt-4 max-[760px]:grid-cols-1'
+const AI_ANALYSIS_PRIMARY_CLASS = 'grid content-center gap-1.5 border-r border-ds-border-subtle pr-5 max-[760px]:border-r-0 max-[760px]:border-b max-[760px]:pb-4 max-[760px]:pr-0'
 const AI_ANALYSIS_PRIMARY_VALUE_CLASS = 'text-2xl font-[650] leading-none tracking-[-0.03em] text-ds-text-primary tabular-nums'
-const AI_ANALYSIS_SECONDARY_CLASS = 'grid grid-cols-4 gap-x-5 gap-y-2 max-[980px]:grid-cols-2 max-[520px]:grid-cols-1'
-const AI_ANALYSIS_SECONDARY_ITEM_CLASS = 'flex min-w-0 items-baseline justify-between gap-3 border-b border-ds-border-subtle py-1.5'
-const AI_ANALYSIS_SECONDARY_VALUE_CLASS = 'text-sm font-semibold text-ds-text-primary tabular-nums'
+const AI_ANALYSIS_SECONDARY_CLASS = 'm-0 grid grid-cols-4 divide-x divide-ds-border-subtle max-[980px]:grid-cols-2 max-[980px]:divide-x-0 max-[980px]:gap-y-4 max-[760px]:pt-4'
+const AI_ANALYSIS_SECONDARY_ITEM_CLASS = 'grid min-w-0 gap-1.5 px-4 last:pr-0 max-[980px]:px-0'
+const AI_ANALYSIS_SECONDARY_VALUE_CLASS = 'm-0 text-xl font-semibold leading-none tracking-[-0.025em] text-ds-text-primary tabular-nums'
 
 export function AiAnalysisDecisionMetrics() {
   const state = useAiAnalysisDecisionMetrics()

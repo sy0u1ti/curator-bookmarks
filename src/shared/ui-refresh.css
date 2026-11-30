@@ -1,6 +1,4 @@
 :root {
-  color-scheme: dark;
-
   /* Temporary compatibility aliases for out-of-scope newtab main styles. */
   --ui-bg-page: var(--ds-bg-page);
   --ui-bg-main: var(--ds-bg-app);

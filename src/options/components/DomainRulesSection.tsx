@@ -167,15 +167,15 @@ const PREVIEW_PAGE_SIZE = 100
 const ROUTING_APPLY_CHUNK_SIZE = 50
 
 const RULES_TOOL_PANEL_CLASS =
-  'options-interactive-surface curator-motion-surface mt-4 rounded-ds-md border border-ds-border-subtle bg-ds-surface-1 p-4 shadow-none'
+  'options-interactive-surface curator-motion-surface mt-6 rounded-ds-lg border border-ds-border-subtle bg-ds-surface-1 p-6 shadow-none max-[760px]:p-4'
 const RULES_LIST_SECTION_CLASS =
-  'options-interactive-surface curator-motion-surface mt-4 overflow-hidden rounded-ds-md border border-ds-border-subtle bg-ds-surface-1 shadow-none'
+  'options-interactive-surface curator-motion-surface mt-6 overflow-hidden rounded-ds-lg border border-ds-border-subtle bg-ds-surface-1 shadow-none'
 const RULES_LIST_HEADER_CLASS =
-  'flex min-w-0 flex-wrap items-center justify-between gap-3 border-b border-ds-border-subtle bg-ds-page/45 px-4 py-3 max-[760px]:flex-col max-[760px]:items-start'
+  'flex min-w-0 flex-wrap items-center justify-between gap-3 border-b border-ds-border-subtle px-6 py-4 max-[760px]:flex-col max-[760px]:items-start max-[760px]:px-4'
 const RULES_LIST_ROW_CLASS =
-  'min-w-0 bg-transparent px-4 py-3 transition-colors duration-ds-fast ease-ds-standard hover:bg-ds-hover/40'
+  'min-w-0 bg-transparent px-6 py-4 transition-colors duration-ds-fast ease-ds-standard hover:bg-ds-hover/65 max-[760px]:px-4'
 const SUMMARY_GRID_CLASS =
-  'options-interactive-surface m-0 mt-4 grid grid-cols-3 gap-px overflow-hidden rounded-ds-md border border-ds-border-subtle bg-ds-border-subtle max-[600px]:grid-cols-1'
+  'options-interactive-surface m-0 mt-6 grid grid-cols-3 gap-px overflow-hidden rounded-ds-lg border border-ds-border-subtle bg-ds-border-subtle max-[600px]:grid-cols-1'
 const SUMMARY_CELL_CLASS = 'grid content-center gap-2 bg-ds-surface-1 px-4 py-4'
 const SUMMARY_LABEL_CLASS = 'block text-xs font-medium leading-4 text-ds-text-muted'
 const SUMMARY_VALUE_CLASS =
@@ -185,8 +185,8 @@ const FORM_GRID_CLASS =
 const FIELD_LABEL_CLASS =
   'mb-2 block text-xs font-medium leading-4 text-ds-text-secondary'
 const PRESET_CHIP_CLASS = [
-  'inline-flex items-center gap-2 rounded-ds-sm border border-ds-border-subtle bg-ds-page/60 px-3 py-2 text-xs text-ds-text-secondary',
-  'transition-colors duration-ds-fast ease-ds-standard hover:border-ds-border-hover hover:bg-ds-hover hover:text-ds-text-primary',
+  'inline-flex items-center gap-2 rounded-full border border-ds-border-subtle bg-ds-surface-2/80 px-3 py-1 text-xs text-ds-text-secondary shadow-[inset_0_1px_0_rgba(255,255,255,0.05)]',
+  'transition-colors duration-ds-fast ease-ds-standard hover:border-ds-border-hover hover:bg-ds-surface-3 hover:text-ds-text-primary',
   'focus-visible:outline-none focus-visible:border-ds-focus focus-visible:shadow-ds-focus disabled:pointer-events-none disabled:opacity-50'
 ].join(' ')
 const STATUS_CLASS =
@@ -1464,7 +1464,16 @@ export function DomainRulesSection({ active = true }: DomainRulesSectionProps = 
           ))}
         </div>
 
-        <form className={FORM_GRID_CLASS} onSubmit={(event) => void handleCreateRule(event)}>
+        <form
+          className={FORM_GRID_CLASS}
+          onKeyDown={(event) => {
+            if ((event.metaKey || event.ctrlKey) && event.key === 'Enter' && !event.nativeEvent.isComposing && !isBusy) {
+              event.preventDefault()
+              event.currentTarget.requestSubmit()
+            }
+          }}
+          onSubmit={(event) => void handleCreateRule(event)}
+        >
           <div className="grid min-w-0 gap-2">
             <span className="text-xs text-ds-text-secondary">匹配字段</span>
             <ToggleGroup

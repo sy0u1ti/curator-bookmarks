@@ -777,7 +777,7 @@ const WallpaperGalleryCard = memo(function WallpaperGalleryCard({
               ) : null}
             </div>
             {item.resolutionLabel ? (
-              <span title={item.resolutionLabel} className="max-w-[45%] shrink-0 truncate rounded-ds-xs bg-ds-surface-3 px-2 py-1 text-xs font-medium leading-none text-ds-text-primary">
+              <span title={item.resolutionLabel} className="max-w-[45%] shrink-0 truncate rounded-ds-xs bg-white/[0.08] px-1.5 py-1 text-[11px] font-medium leading-none text-ds-text-secondary">
                 {item.resolutionLabel}
               </span>
             ) : null}
@@ -1828,8 +1828,8 @@ export function WallpaperGalleryModal({
                   className={cx(
                     'inline-flex h-8 shrink-0 cursor-pointer select-none items-center rounded-ds-full border px-3 text-xs font-medium leading-4 whitespace-nowrap outline-none transition-[background-color,border-color,color,transform] duration-ds-fast ease-ds-standard focus-visible:outline-2 focus-visible:outline-ds-focus focus-visible:-outline-offset-2 active:scale-[var(--ds-press-scale)] motion-reduce:transition-none motion-reduce:active:scale-100',
                     isActive
-                      ? 'border-ds-accent bg-ds-accent text-ds-accent-contrast'
-                      : 'border-transparent bg-ds-surface-2 text-ds-text-secondary hover:border-ds-border-subtle hover:bg-ds-hover hover:text-ds-text-primary'
+                      ? 'border-white/14 bg-ds-surface-3 text-ds-text-primary shadow-[inset_0_1px_0_rgba(255,255,255,0.08)]'
+                      : 'border-transparent bg-ds-surface-2/70 text-ds-text-secondary hover:border-ds-border-subtle hover:bg-ds-hover hover:text-ds-text-primary'
                   )}
                 >
                   {tabLabel}

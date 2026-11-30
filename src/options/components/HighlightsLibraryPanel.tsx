@@ -77,9 +77,9 @@ const SORT_OPTIONS: SelectOption[] = [
 ]
 
 const HIGHLIGHTS_TOOL_PANEL_CLASS =
-  'options-interactive-surface curator-motion-surface mt-4 rounded-ds-md border border-ds-border-subtle bg-ds-surface-1 p-4 shadow-none'
+  'options-interactive-surface curator-motion-surface mt-4 rounded-ds-lg border border-ds-border-subtle bg-ds-surface-1 p-6 shadow-none max-[760px]:p-4'
 const HIGHLIGHTS_LIST_SECTION_CLASS =
-  'options-interactive-surface curator-motion-surface mt-4 overflow-hidden rounded-ds-md border border-ds-border-subtle bg-ds-surface-1 shadow-none'
+  'options-interactive-surface curator-motion-surface mt-4 overflow-hidden rounded-ds-lg border border-ds-border-subtle bg-ds-surface-1 shadow-none'
 const HIGHLIGHTS_LIST_HEADER_CLASS =
   'flex min-w-0 flex-wrap items-center justify-between gap-3 border-b border-ds-border-subtle bg-ds-page/45 px-4 py-3 max-[760px]:flex-col max-[760px]:items-start'
 const HIGHLIGHTS_PAGINATION_CLASS =
@@ -930,6 +930,15 @@ export function HighlightsLibraryPanel({ active = true }: HighlightsLibraryPanel
               aria-label="搜索摘录与笔记"
               className={searchQuery ? '!pl-3 !pr-8' : '!px-3'}
               onChange={(event) => setSearchQuery(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.key !== 'Escape' || event.nativeEvent.isComposing) return
+                if (searchQuery) {
+                  event.preventDefault()
+                  setSearchQuery('')
+                } else {
+                  event.currentTarget.blur()
+                }
+              }}
             />
             {searchQuery ? (
               <Button
@@ -1066,7 +1075,11 @@ export function HighlightsLibraryPanel({ active = true }: HighlightsLibraryPanel
 
         <div className="mt-3 flex min-h-8 items-center justify-between gap-3 border-t border-ds-border-subtle pt-3">
           <StatusMessage
-            className="min-w-0 flex-1 text-xs leading-5"
+            className={
+              statusMessage
+                ? 'min-w-0 flex-1 text-xs leading-5'
+                : 'min-w-0 flex-1 text-xs leading-5 text-ds-text-muted'
+            }
             reserve={RESTING_STATUS_RESERVE}
             tone={statusTone}
           >
@@ -1123,6 +1136,8 @@ export function HighlightsLibraryPanel({ active = true }: HighlightsLibraryPanel
           <div className="p-4">
             <OptionEmptyState
               embedded
+              align="center"
+              className="py-8"
               title="暂无书签摘录或笔记"
               description="在网页中选中文字后右键选择「摘录选中文字到 Curator」，或在书签管理中填写备注，都会自动沉淀在这里。"
             />
@@ -1131,7 +1146,8 @@ export function HighlightsLibraryPanel({ active = true }: HighlightsLibraryPanel
           <div className="p-4">
             <OptionEmptyState
               embedded
-              className="[&>div]:gap-2 [&_button]:!px-3"
+              align="center"
+              className="py-8 [&>div]:gap-2 [&_button]:!px-3"
               title="没有符合条件的摘录或笔记"
               description="试试清空搜索词、切换筛选模式或取消当前标签过滤。"
               actions={[
@@ -1268,6 +1284,13 @@ export function HighlightsLibraryPanel({ active = true }: HighlightsLibraryPanel
                           placeholder="输入笔记内容，支持 > 引用摘录与原文定位链接…"
                           className="text-[13px] leading-[1.6]"
                           onChange={(event) => setDraftNotes(event.target.value)}
+                          onKeyDown={(event) => {
+                            if (event.nativeEvent.isComposing) return
+                            if ((event.metaKey || event.ctrlKey) && event.key === 'Enter' && !mutating && !overLimit) {
+                              event.preventDefault()
+                              void handleSaveNotes(entry, { forceOverwrite: hasExternalConflict })
+                            }
+                          }}
                         />
 
                         {hasExternalConflict ? (

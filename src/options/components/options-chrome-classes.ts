@@ -1,30 +1,30 @@
 import { OPTIONS_REDUCED_MOTION_SURFACE_CLASS } from './options-motion-classes.js'
 
 export const optionsHeaderClass =
-  'options-header sticky top-0 z-20 col-[1] row-[1] grid h-[130px] w-[244px] min-w-0 content-start gap-3 m-0 bg-ds-page p-[14px_16px_0] shadow-none pointer-events-auto max-[1180px]:w-[220px] max-[920px]:z-40 max-[920px]:mx-auto max-[920px]:h-auto max-[920px]:w-full max-[920px]:grid-cols-[minmax(0,1fr)_auto] max-[920px]:items-center max-[920px]:border-b max-[920px]:border-ds-border-subtle max-[920px]:px-0 max-[920px]:py-3'
+  'options-header sticky top-0 z-20 col-[1] row-[1] grid h-32 w-[244px] min-w-0 content-start gap-3 m-0 bg-ds-app px-4 pt-4 pb-0 shadow-none pointer-events-auto max-[1180px]:w-[220px] max-[920px]:z-40 max-[920px]:mx-auto max-[920px]:h-auto max-[920px]:w-full max-[920px]:grid-cols-[minmax(0,1fr)_auto] max-[920px]:items-center max-[920px]:border-b max-[920px]:border-ds-border-subtle max-[920px]:bg-ds-page max-[920px]:px-0 max-[920px]:py-3'
 
 export const optionsSidebarClass =
-  'options-sidebar sticky top-0 z-[9] isolate self-stretch h-auto w-full max-w-[244px] max-[1180px]:max-w-[220px] min-h-screen max-h-screen mt-0 pt-[144px] pr-[6px] pb-[18px] pl-[16px] overflow-auto bg-ds-page border-0 pointer-events-auto rounded-none shadow-none max-[920px]:hidden'
+  'options-sidebar sticky top-0 z-[9] isolate self-stretch h-auto w-full max-w-[244px] max-[1180px]:max-w-[220px] min-h-screen max-h-screen mt-0 pt-36 pr-2 pb-5 pl-4 overflow-auto bg-ds-app border-0 pointer-events-auto rounded-none shadow-none max-[920px]:hidden'
 
 export const optionsMobileSidebarClass =
-  'options-sidebar options-mobile-sidebar relative isolate h-full w-full min-w-0 overflow-y-auto overscroll-contain bg-ds-page px-3 pb-8 pt-3 [scrollbar-gutter:stable]'
+  'options-sidebar options-mobile-sidebar relative isolate h-full w-full min-w-0 overflow-y-auto overscroll-contain bg-ds-app px-3 pb-8 pt-3 [scrollbar-gutter:stable]'
 
 export const optionsBrandClassBase =
-  'options-brand curator-motion-chip inline-flex min-h-[58px] min-w-0 items-center gap-2 p-[6px_0] outline-none max-[920px]:min-h-0 max-[920px]:py-0'
+  'options-brand curator-motion-chip inline-flex min-h-12 min-w-0 items-center gap-3 py-1 outline-none max-[920px]:min-h-0 max-[920px]:py-0'
 
 export const optionsBrandMarkClass =
-  'options-brand-mark h-[42px] w-[42px] flex-none overflow-hidden rounded-ds-sm border border-ds-border bg-ds-surface-1 shadow-none transition-[border-color] duration-ds-standard ease-ds-standard max-[920px]:h-10 max-[920px]:w-10'
+  'options-brand-mark size-9 flex-none overflow-hidden rounded-ds-sm border border-ds-border-subtle bg-ds-surface-2 shadow-[inset_0_1px_0_rgba(255,255,255,0.08)] transition-[border-color,transform] duration-ds-standard ease-ds-standard max-[920px]:size-9'
 
 export const optionsBrandMarkImageClass =
-  'block h-full w-full object-cover [filter:grayscale(1)_contrast(1.08)_brightness(0.9)] transition-[filter,opacity] duration-ds-standard ease-ds-standard'
+  'block h-full w-full object-cover [filter:grayscale(1)_contrast(1.1)_brightness(0.94)] transition-[filter,opacity] duration-ds-standard ease-ds-standard'
 
 export const optionsBrandCopyClass =
-  'min-w-0 flex flex-col gap-[5px] [font-family:var(--font-sans)]'
+  'min-w-0 flex flex-col gap-1 [font-family:var(--font-sans)]'
 
 export const optionsSidebarLabelClass =
-  'm-0 px-2.5 [font-family:var(--font-sans)] text-xs font-semibold leading-4 tracking-normal text-ds-text-muted max-[920px]:px-0 max-[920px]:[overflow-wrap:anywhere]'
+  'm-0 px-2.5 [font-family:var(--font-sans)] text-[11px] font-medium leading-4 tracking-[0.06em] text-ds-text-muted/85 max-[920px]:px-0 max-[920px]:[overflow-wrap:anywhere]'
 
-export const navGroupClass = 'relative z-[1] grid min-w-0 gap-2'
+export const navGroupClass = 'relative z-[1] grid min-w-0 gap-1.5'
 
 export const navClass =
   'grid grid-cols-[minmax(0,1fr)] justify-stretch gap-1 max-[920px]:grid-cols-[repeat(auto-fit,minmax(148px,1fr))] max-[760px]:grid-cols-[minmax(0,1fr)]'
@@ -49,8 +49,8 @@ export const navSubIndicatorClass =
   'options-nav-sub-indicator options-nav-selection pointer-events-none absolute left-0 top-0 z-[0] rounded-ds-sm'
 
 export const navSublistClass = [
-  'options-nav-sublist relative isolate grid gap-1 ml-[17px] mt-[3px] pl-2.5 border-l border-ds-border-subtle',
-  'max-[920px]:ml-0 max-[920px]:mt-[9px] max-[920px]:border-l-0'
+  'options-nav-sublist relative isolate grid gap-1 ml-4 mt-1 pl-2.5 border-l border-ds-border-subtle',
+  'max-[920px]:ml-0 max-[920px]:mt-2 max-[920px]:border-l-0'
 ].join(' ')
 
 export const navGroupTriggerClass =
@@ -82,7 +82,7 @@ export const optionsMobileNavBackdropClass =
   'options-mobile-nav-backdrop fixed inset-0 bg-ds-overlay'
 
 export const optionsMobileNavPanelClass =
-  'options-mobile-nav-panel origin-left fixed inset-y-0 left-0 flex w-[min(86vw,340px)] max-w-full flex-col overflow-hidden border-r border-ds-border bg-ds-page text-ds-text-primary shadow-ds-dialog'
+  'options-mobile-nav-panel origin-left fixed inset-y-0 left-0 flex w-[min(86vw,340px)] max-w-full flex-col overflow-hidden border-r border-ds-border bg-ds-app text-ds-text-primary shadow-ds-dialog'
 
 export const optionsMobileNavHeaderClass =
   'flex h-[70px] min-h-[70px] items-center justify-between border-b border-ds-border-subtle px-4'
@@ -100,10 +100,10 @@ export const optionsLayoutClass =
   'grid h-screen min-h-0 w-full min-w-0 grid-cols-[244px_minmax(0,1fr)] grid-rows-[minmax(0,1fr)] items-stretch relative z-[1] gap-0 m-0 bg-ds-page pointer-events-none [grid-column:1/-1] [grid-row:1] max-[1180px]:grid-cols-[220px_minmax(0,1fr)] max-[920px]:h-auto max-[920px]:w-full max-[920px]:grid-cols-[minmax(0,1fr)] max-[920px]:mx-auto max-[920px]:pointer-events-auto max-[760px]:max-w-full'
 
 export const optionsMainClass =
-  'options-main-scroll relative z-[1] h-screen min-h-screen w-full max-w-none min-w-0 overflow-auto p-[24px_clamp(24px,3vw,56px)_56px] pt-[clamp(24px,3vw,44px)] pointer-events-auto [grid-column:2] [grid-row:1] [scrollbar-gutter:stable] bg-ds-app max-[920px]:[grid-column:1] max-[920px]:[grid-row:1] max-[920px]:h-auto max-[920px]:min-h-0 max-[920px]:overflow-visible max-[920px]:p-[24px_0_0] max-[760px]:max-w-full'
+  'options-main-scroll relative z-[1] h-screen min-h-screen w-full max-w-none min-w-0 overflow-auto p-[32px_clamp(32px,4.5vw,72px)_72px] pt-[clamp(36px,4vw,56px)] pointer-events-auto [grid-column:2] [grid-row:1] [scrollbar-gutter:stable] bg-ds-page max-[920px]:[grid-column:1] max-[920px]:[grid-row:1] max-[920px]:h-auto max-[920px]:min-h-0 max-[920px]:overflow-visible max-[920px]:p-[24px_0_0] max-[760px]:max-w-full'
 
 export const optionsShellClassBase = [
-  'options-shell relative isolate grid h-screen min-h-screen grid-cols-[244px_minmax(0,1fr)] grid-rows-[minmax(0,1fr)] overflow-hidden bg-ds-page [background-image:none] p-0 [font-family:var(--font-sans)] text-ds-text-primary [line-break:strict] [hanging-punctuation:allow-end] [text-spacing-trim:trim-start] [text-autospace:normal] [&_:where(input,textarea,select,button,code,kbd,pre,samp)]:[line-break:auto] [&_:where(input,textarea,select,button,code,kbd,pre,samp)]:[hanging-punctuation:none] [&_:where(input,textarea,select,button,code,kbd,pre,samp)]:[text-spacing-trim:space-all] [&_:where(input,textarea,select,button,code,kbd,pre,samp)]:[text-autospace:no-autospace] max-[1180px]:grid-cols-[220px_minmax(0,1fr)] max-[920px]:block max-[920px]:h-dvh max-[920px]:min-h-dvh max-[920px]:max-h-dvh max-[920px]:overflow-x-hidden max-[920px]:overflow-y-auto max-[920px]:overscroll-contain max-[920px]:[scrollbar-gutter:stable] max-[920px]:p-[0_24px_36px] max-[760px]:w-full max-[760px]:max-w-full max-[760px]:px-[14px] gap-x-0 justify-stretch',
+  'options-shell relative isolate grid h-screen min-h-screen grid-cols-[244px_minmax(0,1fr)] grid-rows-[minmax(0,1fr)] overflow-hidden bg-ds-page [background-image:none] p-0 [font-family:var(--font-sans)] text-ds-text-primary [line-break:strict] [hanging-punctuation:allow-end] [text-spacing-trim:trim-start] [text-autospace:normal] [&_:where(input,textarea,select,button,code,kbd,pre,samp)]:[line-break:auto] [&_:where(input,textarea,select,button,code,kbd,pre,samp)]:[hanging-punctuation:none] [&_:where(input,textarea,select,button,code,kbd,pre,samp)]:[text-spacing-trim:space-all] [&_:where(input,textarea,select,button,code,kbd,pre,samp)]:[text-autospace:no-autospace] max-[1180px]:grid-cols-[220px_minmax(0,1fr)] max-[920px]:block max-[920px]:h-dvh max-[920px]:min-h-dvh max-[920px]:max-h-dvh max-[920px]:overflow-x-hidden max-[920px]:overflow-y-auto max-[920px]:overscroll-contain max-[920px]:[scrollbar-gutter:stable] max-[920px]:p-[0_24px_36px] max-[760px]:w-full max-[760px]:max-w-full max-[760px]:px-4 gap-x-0 justify-stretch',
   '[-webkit-font-smoothing:antialiased] [text-rendering:optimizeLegibility]',
   OPTIONS_REDUCED_MOTION_SURFACE_CLASS
 ].join(' ')

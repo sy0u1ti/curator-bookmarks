@@ -4,43 +4,90 @@
   --font-sans: "Helix Mono", "Maple Mono CJK", "SFMono-Regular", "SF Pro Text", -apple-system, BlinkMacSystemFont, "Segoe UI Variable Text", "Segoe UI", system-ui, "PingFang SC", "Microsoft YaHei UI", "Microsoft YaHei", "Hiragino Sans GB", "Helvetica Neue", Arial, sans-serif;
   --font-mono: "Helix Mono", "Maple Mono CJK", "SFMono-Regular", Consolas, "Liberation Mono", Menlo, monospace;
 
-  --ds-bg-page: #000000;
-  --ds-bg-app: #000000;
-  --ds-surface-1: #1a1a1a;
-  --ds-surface-2: #1f1f1f;
-  --ds-surface-3: #292929;
-  --ds-hover: #ffffff17;
-  --ds-active: #ffffff21;
-  --ds-selected: rgba(245, 245, 247, 0.12);
-  --ds-border-subtle: #333333;
-  --ds-border: #484848;
-  --ds-border-hover: #666666;
-  --ds-overlay: rgba(0, 0, 0, 0.68);
+  /* Geist matte neutral charcoal scale (strictly achromatic R === G === B, zero purple cast) */
+  --charcoal-950: #050505;
+  --charcoal-900: #131313;
+  --charcoal-850: #181818;
+  --charcoal-800: #1F1F1F;
+  --charcoal-750: #282828;
+  --charcoal-700: #333333;
+  --charcoal-650: #393939;
+  --charcoal-600: #535353;
+  --charcoal-500: #6D6D6D;
+  --charcoal-400: #878787;
+  --charcoal-300: #A1A1A1;
+  --charcoal-200: #BBBBBB;
+  --charcoal-100: #D5D5D5;
+  --charcoal-50: #EFEFEF;
 
-  --ds-text-primary: #ededed;
-  --ds-text-secondary: #b0b0b0;
-  --ds-text-muted: #a0a0a0;
-  --ds-text-disabled: #8f8f8f;
-  --ds-text-inverse: #000000;
+  /* Stone warm mineral scale for Light Mode */
+  --stone-50: #FBF6ED;
+  --stone-100: #EFEBE2;
+  --stone-200: #DAD6CD;
+  --stone-300: #C1BDB5;
+  --stone-400: #A5A199;
+  --stone-500: #89867E;
+  --stone-600: #6F6B63;
+  --stone-700: #56524B;
+  --stone-800: #3D3A33;
+  --stone-900: #27241D;
 
-  /* The product accent is near-white on every surface; New Tab tunes it for glass. */
-  --ds-accent: #ededed;
-  --ds-accent-hover: #ffffff;
-  --ds-accent-text: #ededed;
-  --ds-accent-soft: rgba(245, 245, 247, 0.16);
-  --ds-accent-line: rgba(245, 245, 247, 0.42);
-  --ds-accent-contrast: #000000;
-  --ds-focus: rgba(245, 245, 247, 0.78);
+  --ds-bg-page: #131313;
+  --ds-bg-app: #181818;
+  --ds-surface-1: #1F1F1F;
+  --ds-surface-2: #282828;
+  --ds-surface-3: #333333;
+  --ds-hover: rgba(255, 255, 255, 0.055);
+  --ds-active: rgba(255, 255, 255, 0.095);
+  --ds-selected: rgba(255, 255, 255, 0.10);
+  --ds-border-subtle: rgba(255, 255, 255, 0.08);
+  --ds-border: rgba(255, 255, 255, 0.14);
+  --ds-border-hover: rgba(255, 255, 255, 0.24);
+  --ds-overlay: rgba(5, 5, 5, 0.72);
+
+  --ds-text-primary: #EFEFEF;
+  --ds-text-secondary: #BBBBBB;
+  --ds-text-muted: #A1A1A1;
+  --ds-text-disabled: #8B8B8B;
+  --ds-text-inverse: #131313;
+
+  --ds-accent: #FEFEFE;
+  --ds-accent-hover: #FFFFFF;
+  --ds-accent-text: #EFEFEF;
+  --ds-accent-soft: rgba(254, 254, 254, 0.13);
+  --ds-accent-line: rgba(254, 254, 254, 0.36);
+  --ds-accent-contrast: #131313;
+  --ds-focus: rgba(239, 239, 239, 0.56);
 
   --ds-danger: #e2162a;
-  --ds-danger-text: #ff565f;
+  --ds-danger-text: #ff737c;
   --ds-danger-soft: rgba(226, 22, 42, 0.16);
   --ds-warning: #ffae00;
-  --ds-warning-text: #ff9300;
+  --ds-warning-text: #ff9f1a;
   --ds-warning-soft: rgba(255, 174, 0, 0.14);
   --ds-success: #00ac3a;
-  --ds-success-text: #00ca50;
+  --ds-success-text: #16c95a;
   --ds-success-soft: rgba(0, 172, 58, 0.14);
+
+  --ds-shadow-trough: inset 0 1.5px 3px rgba(0, 0, 0, 0.44);
+  --ds-shadow-segment-pill: inset 0 1px 0 rgba(255, 255, 255, 0.10), 0 1px 3px rgba(0, 0, 0, 0.36);
+  --ds-shadow-surface-card: inset 0 1px 0 rgba(255, 255, 255, 0.065), 0 1px 2px rgba(0, 0, 0, 0.38), 0 12px 28px -18px rgba(0, 0, 0, 0.52);
+  --ds-shadow-surface-card-focus: inset 0 1px 0 rgba(255, 255, 255, 0.10), 0 1px 2px rgba(0, 0, 0, 0.42), 0 14px 32px -18px rgba(0, 0, 0, 0.58);
+  --ds-shadow-floating: inset 0 1px 0 rgba(255, 255, 255, 0.09), 0 14px 36px rgba(0, 0, 0, 0.58);
+  --ds-rim-specular: rgba(255, 255, 255, 0.06);
+  --ds-rim-specular-strong: rgba(255, 255, 255, 0.12);
+  --ds-scrollbar-thumb: rgba(255, 255, 255, 0.16);
+  --ds-scrollbar-thumb-hover: rgba(255, 255, 255, 0.30);
+  --ds-switch-track-off: #282828;
+  --ds-switch-track-on: rgba(239, 239, 239, 0.34);
+  --ds-switch-track-on-hover: rgba(239, 239, 239, 0.44);
+  --ds-switch-thumb-off: rgba(187, 187, 187, 0.88);
+  --ds-switch-thumb-on: #FEFEFE;
+  --ds-switch-track-shadow: inset 0 1.5px 3px rgba(0, 0, 0, 0.48), inset 0 -0.5px 0 rgba(255, 255, 255, 0.06);
+  --ds-switch-track-on-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.24), inset 0 -1px 0 rgba(0, 0, 0, 0.22), 0 1px 3px rgba(0, 0, 0, 0.30);
+  --ds-switch-thumb-shadow: 0 1.5px 3px rgba(0, 0, 0, 0.48), inset 0 1px 0 rgba(255, 255, 255, 0.28);
+  --ds-switch-thumb-on-shadow: 0 1.5px 4px rgba(0, 0, 0, 0.44), 0 0 0 0.5px rgba(255, 255, 255, 0.36), inset 0 1px 0 rgba(255, 255, 255, 0.96);
+  --ds-checkbox-border: rgba(255, 255, 255, 0.24);
 
   /* Border-box insets and radii share a 4px grid. Nested contours use
      inner radius = outer radius - inset (including the native border). */
@@ -71,7 +118,7 @@
   --ds-shadow-card: 0 1px 2px rgba(0, 0, 0, 0.28);
   --ds-shadow-popover: 0 1px 2px rgba(0, 0, 0, 0.36), 0 8px 20px -4px rgba(0, 0, 0, 0.52), 0 20px 36px -8px rgba(0, 0, 0, 0.44);
   --ds-shadow-dialog: 0 2px 6px rgba(0, 0, 0, 0.4), 0 14px 28px -6px rgba(0, 0, 0, 0.56), 0 28px 48px -10px rgba(0, 0, 0, 0.48);
-  --ds-shadow-focus: 0 0 0 2px var(--ds-bg-page), 0 0 0 4px rgba(245, 245, 247, 0.38);
+  --ds-shadow-focus: 0 0 0 2px var(--ds-bg-page), 0 0 0 4px rgba(239, 239, 239, 0.38);
 
   /* Floating surfaces keep shared elevation without adding a second stroke. */
   --ds-filter-card: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.28));
@@ -387,4 +434,90 @@
     --ds-text-disabled: #a0a0a0;
     --ds-focus: #eaf6ff;
   }
+}
+
+/* Warm Stone Light Mode (exact 10-step Stone scale: #FBF6ED -> #27241D) */
+:root[data-theme="light"] {
+  color-scheme: light;
+
+  --ds-bg-page: var(--stone-200);
+  --ds-bg-app: var(--stone-100);
+  --ds-surface-1: var(--stone-50);
+  --ds-surface-2: #F5F0E7;
+  --ds-surface-3: #E6E2D9;
+  --ds-hover: rgba(39, 36, 29, 0.055);
+  --ds-active: rgba(39, 36, 29, 0.105);
+  --ds-selected: rgba(39, 36, 29, 0.095);
+  --ds-border-subtle: rgba(39, 36, 29, 0.10);
+  --ds-border: var(--stone-300);
+  --ds-border-hover: var(--stone-400);
+  --ds-overlay: rgba(39, 36, 29, 0.36);
+
+  --ds-text-primary: var(--stone-900);
+  --ds-text-secondary: var(--stone-700);
+  --ds-text-muted: #5E5A52;
+  --ds-text-disabled: #646058;
+  --ds-text-inverse: var(--stone-50);
+
+  --ds-accent: var(--stone-900);
+  --ds-accent-hover: var(--stone-800);
+  --ds-accent-text: var(--stone-900);
+  --ds-accent-soft: rgba(39, 36, 29, 0.10);
+  --ds-accent-line: rgba(39, 36, 29, 0.32);
+  --ds-accent-contrast: var(--stone-50);
+  --ds-focus: rgba(39, 36, 29, 0.56);
+
+  --ds-danger: #C81E2B;
+  --ds-danger-text: #B41724;
+  --ds-danger-soft: rgba(200, 30, 43, 0.10);
+  --ds-warning: #B45309;
+  --ds-warning-text: #92400E;
+  --ds-warning-soft: rgba(180, 83, 9, 0.12);
+  --ds-success: #15803D;
+  --ds-success-text: #166534;
+  --ds-success-soft: rgba(21, 128, 61, 0.11);
+
+  --ds-shadow-card: 0 1px 2px rgba(39, 36, 29, 0.045);
+  --ds-shadow-popover: 0 1px 2px rgba(39, 36, 29, 0.08), 0 10px 24px -6px rgba(39, 36, 29, 0.16), 0 20px 40px -12px rgba(39, 36, 29, 0.12);
+  --ds-shadow-dialog: 0 2px 6px rgba(39, 36, 29, 0.10), 0 16px 32px -8px rgba(39, 36, 29, 0.18), 0 28px 52px -12px rgba(39, 36, 29, 0.14);
+  --ds-shadow-focus: 0 0 0 2px var(--ds-surface-1), 0 0 0 4px rgba(39, 36, 29, 0.42);
+
+  --ds-filter-card: drop-shadow(0 1px 1.5px rgba(39, 36, 29, 0.055));
+  --ds-filter-popover: drop-shadow(0 2px 6px rgba(39, 36, 29, 0.12)) drop-shadow(0 12px 24px rgba(39, 36, 29, 0.14));
+  --ds-filter-dialog: drop-shadow(0 4px 10px rgba(39, 36, 29, 0.14)) drop-shadow(0 20px 36px rgba(39, 36, 29, 0.18));
+
+  --ds-shadow-trough: inset 0 1px 2.5px rgba(39, 36, 29, 0.08);
+  --ds-shadow-segment-pill: inset 0 1px 0 rgba(255, 255, 255, 0.85), 0 1px 2px rgba(39, 36, 29, 0.10);
+  --ds-shadow-surface-card: inset 0 1px 0 rgba(255, 255, 255, 0.75), 0 1px 2px rgba(39, 36, 29, 0.045);
+  --ds-shadow-surface-card-focus: inset 0 1px 0 rgba(255, 255, 255, 0.88), 0 1px 3px rgba(39, 36, 29, 0.08), 0 12px 28px -16px rgba(39, 36, 29, 0.16);
+  --ds-shadow-floating: inset 0 1px 0 rgba(255, 255, 255, 0.82), 0 12px 30px -6px rgba(39, 36, 29, 0.16), 0 2px 6px rgba(39, 36, 29, 0.08);
+  --ds-rim-specular: rgba(255, 255, 255, 0.70);
+  --ds-rim-specular-strong: rgba(255, 255, 255, 0.90);
+  --ds-scrollbar-thumb: rgba(39, 36, 29, 0.22);
+  --ds-scrollbar-thumb-hover: rgba(39, 36, 29, 0.38);
+  --ds-switch-track-off: var(--stone-200);
+  --ds-switch-track-on: var(--stone-800);
+  --ds-switch-track-on-hover: var(--stone-900);
+  --ds-switch-thumb-off: var(--stone-50);
+  --ds-switch-thumb-on: var(--stone-50);
+  --ds-switch-track-shadow: inset 0 1px 2.5px rgba(39, 36, 29, 0.16);
+  --ds-switch-track-on-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14), inset 0 -1px 0 rgba(0, 0, 0, 0.22), 0 1px 2px rgba(39, 36, 29, 0.18);
+  --ds-switch-thumb-shadow: 0 1px 3px rgba(39, 36, 29, 0.24), 0 0 0 0.5px rgba(39, 36, 29, 0.10);
+  --ds-switch-thumb-on-shadow: 0 1.5px 4px rgba(39, 36, 29, 0.32), 0 0 0 0.5px rgba(255, 255, 255, 0.40);
+  --ds-checkbox-border: var(--stone-400);
+}
+
+/* View Transitions radial theme reveal (kubai-design-tips continuity) */
+html[data-theme-transitioning="true"]::view-transition-old(root),
+html[data-theme-transitioning="true"]::view-transition-new(root) {
+  animation: none;
+  mix-blend-mode: normal;
+}
+
+html[data-theme-transitioning="true"]::view-transition-old(root) {
+  z-index: 1;
+}
+
+html[data-theme-transitioning="true"]::view-transition-new(root) {
+  z-index: 9999;
 }

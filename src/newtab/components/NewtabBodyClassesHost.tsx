@@ -1,3 +1,4 @@
+import { useThemePreference } from '../../shared/theme'
 import { useEffect, type CSSProperties } from 'react'
 import { useNewtabBackgroundSettingsView } from '../newtab-background-settings-store'
 import { useNewtabDragUiView } from '../newtab-drag-ui-store'
@@ -12,6 +13,9 @@ export function useNewtabAppChromeAttributes() {
   const dragUi = useNewtabDragUiView()
   const folderSource = useNewtabFolderSourceView()
   const instantWallpaper = useNewtabInstantWallpaperView()
+  const { resolved } = useThemePreference()
+  const hasWallpaperImg = Boolean((instantWallpaper.image && instantWallpaper.image !== 'none') || (instantWallpaper.previewImage && instantWallpaper.previewImage !== 'none'))
+  const resolveBg = (c: string) => { const n = String(c || '').trim().toLowerCase(); return (!hasWallpaperImg && (!n || n === '#101013' || n === '#131313')) ? (resolved === 'light' ? '#DAD6CD' : '#131313') : c }
   const settingsDrawerOpen = useNewtabSettingsDrawerOpen()
   const dragActive = dragUi.bookmarkDragging || dragUi.folderOrderDragging
 
@@ -41,8 +45,8 @@ export function useNewtabAppChromeAttributes() {
     dragActive ? DRAG_ACTIVE_CLASS : ''
   ].filter(Boolean).join(' ')
   const style = {
-    '--bg': instantWallpaper.backgroundColor,
-    '--wallpaper-placeholder-bg': instantWallpaper.placeholderColor,
+    '--bg': resolveBg(instantWallpaper.backgroundColor),
+    '--wallpaper-placeholder-bg': resolveBg(instantWallpaper.placeholderColor),
     '--instant-wallpaper-image': instantWallpaper.image || undefined,
     '--instant-wallpaper-preview-image': instantWallpaper.previewImage || undefined,
     '--instant-wallpaper-size': instantWallpaper.size,

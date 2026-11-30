@@ -21,6 +21,7 @@ import { cx } from '../../ui/base/utils'
 import { getFolderSourceSecondaryPath } from '../folder-source-presentation'
 import { DrawerOverlay, DrawerPanel } from '../../ui/base/Drawer'
 import { Icon } from '../../ui/icons/Icon'
+import { ThemeModeSegmented } from '../../ui/theme/ThemeModeSegmented'
 import { Input } from '../../ui/base/Input'
 import { Select } from '../../ui/base/Select'
 import { SliderControl } from '../../ui/base/Slider'
@@ -155,23 +156,24 @@ const SETTINGS_CHROME_CLASS = 'settings-drawer-chrome grid gap-3 border-b border
 const SETTINGS_HEADER_CLASS = 'grid min-h-10 grid-cols-[minmax(0,1fr)_96px_auto] items-center gap-x-3'
 const SETTINGS_TITLE_CLASS = 'm-0 text-xl font-semibold leading-tight text-ds-text-primary'
 const SETTINGS_SAVE_STATUS_CLASS = 'm-0 text-right text-xs font-medium leading-8 text-ds-text-secondary [align-content:safe_center]'
-const SETTINGS_TABS_LIST_CLASS = 't-tabs grid grid-cols-[repeat(5,minmax(0,1fr))_minmax(0,1.45fr)] gap-1 rounded-ds-md border-0 bg-[rgba(245,245,247,0.06)] p-1'
+const SETTINGS_TABS_LIST_CLASS = 't-tabs grid grid-cols-[repeat(5,minmax(0,1fr))_minmax(0,1.45fr)] gap-1 rounded-ds-md border-0 bg-[var(--tabs-bar-bg)] p-1'
 const SETTINGS_TAB_CLASS = 't-tab min-h-8 min-w-0 whitespace-nowrap rounded-ds-sm bg-transparent px-2 text-xs font-semibold outline-none hover:text-ds-text-primary data-[active]:text-ds-text-primary data-[selected]:text-ds-text-primary data-[state=active]:text-ds-text-primary focus-visible:shadow-ds-focus @max-[380px]/settings:px-0'
-const SETTINGS_TABS_INDICATOR_CLASS = 't-tabs-pill'
+const SETTINGS_TABS_INDICATOR_CLASS = 't-tabs-pill !rounded-ds-sm shadow-[inset_0_1px_0_rgba(255,255,255,0.08),0_1px_2px_rgba(0,0,0,0.3)]'
 const SETTINGS_TAB_PANELS_CLASS = 'settings-tab-panels grid min-w-0 items-start'
 const SETTINGS_TAB_PANEL_CLASS = 'grid min-w-0 gap-4 outline-none [grid-area:1/1]'
-const SETTINGS_NESTED_SURFACE_CLASS = 'border-0 rounded-ds-lg bg-[rgba(245,245,247,0.045)] shadow-none'
-const SETTINGS_SEGMENTED_BUTTON_CLASS = 'min-h-7 min-w-20 rounded-ds-sm border border-transparent bg-transparent px-2 text-xs font-semibold text-ds-text-secondary shadow-none data-[pressed]:border-ds-border-hover data-[pressed]:bg-ds-selected data-[pressed]:text-ds-text-primary data-[pressed]:shadow-none'
+const SETTINGS_NESTED_SURFACE_CLASS = 'border-0 rounded-ds-lg bg-ds-surface-2 shadow-none'
+const SETTINGS_SEGMENTED_BUTTON_CLASS = 'min-h-7 min-w-20 rounded-ds-sm border border-transparent bg-transparent px-2 text-xs font-semibold text-ds-text-secondary shadow-none data-[pressed]:text-ds-text-primary data-[pressed]:shadow-none'
 const SETTINGS_PSEUDO_SHADOW_RESET_CLASS = '[&::before]:shadow-none [&::after]:shadow-none'
 const SETTINGS_SECTION_CLASS = 'grid min-w-0 gap-2.5'
 const SETTINGS_SECTION_TITLE_CLASS = 'm-0 text-sm font-semibold leading-snug text-ds-text-primary'
 const SETTINGS_LIST_CLASS = 'grid gap-2'
-const SETTINGS_INPUT_SURFACE_CLASS = 'border-ds-border rounded-ds-sm bg-[rgba(245,245,247,0.055)] text-ds-text-primary shadow-none'
+const SETTINGS_MODULE_GROUP_CLASS = 'settings-module-group grid divide-y divide-ds-border-subtle overflow-hidden rounded-ds-lg bg-ds-surface-2'
+const SETTINGS_INPUT_SURFACE_CLASS = 'border-ds-border rounded-ds-sm bg-ds-surface-2 text-ds-text-primary shadow-none'
 const SETTINGS_INPUT_INTERACTION_CLASS = 'outline-none transition-colors duration-ds-fast ease-ds-standard hover:border-ds-border-hover hover:bg-ds-hover hover:text-ds-text-primary hover:shadow-none hover:outline-none focus-visible:border-ds-border-hover focus-visible:bg-ds-hover focus-visible:text-ds-text-primary focus-visible:shadow-none focus-visible:outline-none disabled:cursor-not-allowed disabled:opacity-50'
 const SETTINGS_CONTROL_CLASS = cx(SETTINGS_INPUT_SURFACE_CLASS, SETTINGS_INPUT_INTERACTION_CLASS)
 const SETTINGS_TEXT_INPUT_INTERACTION_CLASS = 'hover:border-ds-border-hover hover:bg-ds-hover hover:text-ds-text-primary focus:bg-ds-hover focus:text-ds-text-primary disabled:cursor-not-allowed disabled:opacity-50'
 const SETTINGS_TEXT_INPUT_CLASS = cx('h-9 min-h-9 w-full min-w-0 px-3 text-xs font-semibold', SETTINGS_INPUT_SURFACE_CLASS, SETTINGS_TEXT_INPUT_INTERACTION_CLASS)
-const SETTINGS_ROW_BASE_CLASS = 'settings-control-row grid min-h-12 min-w-0 items-center gap-3 rounded-ds-lg border-0 bg-[rgba(245,245,247,0.045)] p-2 @max-[440px]/settings:grid-cols-1 @max-[440px]/settings:justify-items-stretch'
+const SETTINGS_ROW_BASE_CLASS = 'settings-control-row grid min-h-12 min-w-0 items-center gap-3 rounded-ds-lg border-0 bg-ds-surface-2 p-2 @max-[440px]/settings:grid-cols-1 @max-[440px]/settings:justify-items-stretch'
 const SETTINGS_ROW_CLASS = cx(SETTINGS_ROW_BASE_CLASS, 'grid-cols-[minmax(0,1fr)_auto]')
 const SETTINGS_ROW_TEXT_INPUT_CLASS = cx(SETTINGS_ROW_BASE_CLASS, 'grid-cols-[auto_minmax(0,1fr)]', SETTINGS_PSEUDO_SHADOW_RESET_CLASS)
 const SETTINGS_ROW_DISABLED_CLASS = 'opacity-60'
@@ -203,8 +205,8 @@ const FOLDER_REMOVE_BUTTON_CLASS = 'curator-compact-hit-target group/folder-remo
 const MODULE_ROW_CONTROLS_CLASS = 'inline-flex shrink-0 items-center gap-2'
 const MODULE_LAYOUT_ROW_CLASS = 'col-span-full flex flex-wrap items-center justify-between gap-2 border-t border-ds-border-subtle/70 pt-2'
 const MODULE_ZONE_GROUP_CLASS = 'inline-flex shrink-0 items-center gap-0.5 rounded-ds-sm border border-ds-border-subtle bg-ds-surface-2 p-0.5'
-const MODULE_ZONE_BUTTON_CLASS = 'curator-compact-hit-target inline-flex h-6 min-h-6 min-w-6 cursor-pointer items-center justify-center rounded-ds-xs border border-transparent bg-transparent px-1.5 text-[11px] font-medium leading-none text-ds-text-secondary outline-none transition-[background-color,border-color,color] duration-ds-fast ease-ds-standard hover:bg-ds-hover hover:text-ds-text-primary focus-visible:shadow-ds-focus aria-pressed:border-ds-accent-line aria-pressed:bg-ds-selected aria-pressed:text-ds-text-primary motion-reduce:transition-none'
-const MODULE_SIZE_BUTTON_CLASS = 'curator-compact-hit-target inline-flex h-6 min-h-6 w-8 cursor-pointer items-center justify-center rounded-ds-xs border border-transparent bg-transparent px-1.5 outline-none transition-[background-color,border-color] duration-ds-fast ease-ds-standard hover:bg-ds-hover focus-visible:shadow-ds-focus aria-pressed:border-ds-accent-line aria-pressed:bg-ds-selected motion-reduce:transition-none'
+const MODULE_ZONE_BUTTON_CLASS = 'curator-compact-hit-target inline-flex h-6 min-h-6 min-w-6 cursor-pointer items-center justify-center rounded-ds-xs border border-transparent bg-transparent px-1.5 text-[11px] font-medium leading-none text-ds-text-secondary outline-none transition-[background-color,border-color,color] duration-ds-fast ease-ds-standard hover:bg-ds-hover hover:text-ds-text-primary focus-visible:shadow-ds-focus aria-pressed:border-transparent aria-pressed:bg-ds-surface-3 aria-pressed:text-ds-text-primary aria-pressed:shadow-[inset_0_1px_0_rgba(255,255,255,0.08)] motion-reduce:transition-none'
+const MODULE_SIZE_BUTTON_CLASS = 'curator-compact-hit-target inline-flex h-6 min-h-6 w-8 cursor-pointer items-center justify-center rounded-ds-xs border border-transparent bg-transparent px-1.5 outline-none transition-[background-color,border-color] duration-ds-fast ease-ds-standard hover:bg-ds-hover focus-visible:shadow-ds-focus aria-pressed:border-transparent aria-pressed:bg-ds-surface-3 aria-pressed:shadow-[inset_0_1px_0_rgba(255,255,255,0.08)] motion-reduce:transition-none'
 const FOLDER_EMPTY_CLASS = SETTINGS_NOTE_CLASS
 const FOLDER_CANDIDATES_PANEL_CLASS = cx('grid gap-2 p-2', SETTINGS_NESTED_SURFACE_CLASS)
 const FOLDER_CANDIDATE_LIST_CLASS = 'ds-scrollbar grid max-h-56 gap-1 overflow-y-auto'
@@ -521,7 +523,7 @@ function SettingsDrawerHeader({ closeButtonRef }: { closeButtonRef: Ref<HTMLButt
           </Popover>
         ) : saveState === 'idle' ? '' : view.saveMessage}
       </StatusMessage>
-      <SettingsDrawerClose buttonRef={closeButtonRef} className={SETTINGS_CONTROL_CLASS} />
+      <SettingsDrawerClose buttonRef={closeButtonRef} className="border-transparent bg-transparent text-ds-text-secondary hover:bg-ds-hover hover:text-ds-text-primary" />
     </header>
   )
 }
@@ -535,6 +537,14 @@ function SettingsDrawerTabs() {
           value={group}
           id={`settings-tab-${group}`}
           key={group}
+          onClick={(event) => {
+            if (event.currentTarget.getAttribute('aria-selected') === 'true') {
+              const scroller = event.currentTarget.closest('.settings-drawer-panel')?.querySelector<HTMLElement>('.settings-drawer-scroll')
+              if (scroller && scroller.scrollTop > 0) {
+                scroller.scrollTo({ top: 0, behavior: getMotionAwareScrollBehavior('smooth') })
+              }
+            }
+          }}
         >
           {label}
         </TabsTab>
@@ -795,11 +805,11 @@ const AdvancedSettingsSection = memo(function AdvancedSettingsSection({
   return (
     <section ref={sectionRef} className={SETTINGS_SECTION_CLASS} data-settings-group="advanced" aria-labelledby="settings-general-title">
       <h2 id="settings-general-title" className="sr-only">高级</h2>
-      <Surface className={SETTINGS_LIST_CLASS} variant="plain">
+      <Surface className={SETTINGS_MODULE_GROUP_CLASS} variant="plain">
         <SwitchRow
           id="general-hide-settings-trigger"
           title="隐藏设置图标"
-          description="开启后默认隐藏入口，鼠标悬停于右上角时渐显；触屏设备始终可见。"
+          description="开启后默认隐藏入口，悬停右上角渐显；触屏设备始终可见。"
           controlRef={firstControlRef}
           checked={folderSource.general.hideSettingsTrigger}
           onCheckedChange={(checked) => {
@@ -809,7 +819,7 @@ const AdvancedSettingsSection = memo(function AdvancedSettingsSection({
         <SwitchRow
           id="general-privacy-mode"
           title="演示隐私护盾"
-          description="共享屏幕或外出办公时一键遮蔽个人书签、私人小组件与本地书签建议（快捷键 Alt+P）。"
+          description="共享屏幕时一键遮蔽书签、私人组件与本地建议（Alt+P）。"
           checked={privacyMode}
           onCheckedChange={(checked) => {
             void setNewtabPrivacyMode(checked)
@@ -904,7 +914,7 @@ const ModulesSettingsSection = memo(function ModulesSettingsSection({
         {groups.map((group) => (
           <div key={group.id} className="grid gap-2">
             <h3 className={SETTINGS_SECTION_TITLE_CLASS}>{group.title}</h3>
-            <Surface className={SETTINGS_LIST_CLASS} variant="plain">
+            <Surface className={SETTINGS_MODULE_GROUP_CLASS} variant="plain">
               {group.rows.map((row) => {
                 const controlRef = !assignedFirstControl ? firstControlRef : undefined
                 assignedFirstControl = true
@@ -1321,7 +1331,11 @@ const BackgroundSettingsSection = memo(function BackgroundSettingsSection({
           {backgroundSettings.backgroundStatus}
         </StatusMessage>
       </div>
-      <Surface className={SETTINGS_LIST_CLASS} variant="plain">
+      <Surface className={SETTINGS_MODULE_GROUP_CLASS} variant="plain">
+        <div className={settingRowClassName()}>
+          <span className={SETTINGS_LABEL_CLASS}>界面主题</span>
+          <ThemeModeSegmented compact />
+        </div>
         <SettingsSelect
           id="background-type"
           label="背景类型"

@@ -290,7 +290,15 @@ function OptionsNavLink({
 
 function InboxPendingCount() {
   const { data } = useInboxReviewData()
-  return data ? <span className="ml-auto text-xs tabular-nums text-ds-text-secondary" aria-label={`${data.pending.length} 条待整理`}>{data.pending.length}</span> : null
+  if (!data || data.pending.length === 0) return null
+  return (
+    <span
+      className="options-nav-count ml-auto inline-flex h-5 min-w-5 items-center justify-center rounded-full border border-ds-border-subtle bg-ds-surface-2 px-1.5 text-[11px] font-semibold leading-none tabular-nums text-ds-text-primary"
+      aria-label={`${data.pending.length} 条待整理`}
+    >
+      {data.pending.length}
+    </span>
+  )
 }
 
 function OptionsHeader({
@@ -600,6 +608,22 @@ export function OptionsApp() {
   }, [])
 
   useEffect(() => {
+    const main = optionsMainRef.current
+    if (!main) return
+    let lastScrolled = main.scrollTop > 12
+    main.dataset.scrolled = lastScrolled ? 'true' : 'false'
+    const onScroll = () => {
+      const next = main.scrollTop > 12
+      if (next !== lastScrolled) {
+        lastScrolled = next
+        main.dataset.scrolled = next ? 'true' : 'false'
+      }
+    }
+    main.addEventListener('scroll', onScroll, { passive: true })
+    return () => main.removeEventListener('scroll', onScroll)
+  }, [sectionKey])
+
+  useEffect(() => {
     const desktopQuery = window.matchMedia('(min-width: 921px)')
     const closeMobileNavigation = () => {
       if (desktopQuery.matches) {
@@ -695,6 +719,17 @@ export function OptionsApp() {
     }
 
     event.preventDefault()
+    if (navigation.key === sectionKey) {
+      const behavior = getMotionAwareScrollBehavior('smooth')
+      const main = optionsMainRef.current
+      const shell = optionsShellRef.current
+      if (main && main.scrollTop > 0) {
+        main.scrollTo({ top: 0, behavior })
+      } else if (shell && shell.scrollTop > 0) {
+        shell.scrollTo({ top: 0, behavior })
+      }
+      return
+    }
     navigateToSectionHash(navigation.hash)
   }
 

@@ -23,6 +23,7 @@ export const STORAGE_KEYS = {
   storageIssue: 'curatorBookmarkStorageIssue',
   popupCommandIntent: 'curatorBookmarkPopupCommandIntent',
   popupPreferences: 'curatorBookmarkPopupPreferences',
+  themeMode: 'curatorThemeMode',
   redirectCache: 'curatorBookmarkRedirectCache',
   availabilitySettings: 'curatorBookmarkAvailabilitySettings',
   recycleBin: 'curatorBookmarkRecycleBin',

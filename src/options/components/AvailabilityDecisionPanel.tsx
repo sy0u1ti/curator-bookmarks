@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react'
+import { useEffect, useMemo, useRef, type ReactNode } from 'react'
 import { StatusBusyLoadingLabel } from './LoadingLabel.js'
 import {
   SHEEN_PROGRESS_BAR_CLASS,
@@ -12,9 +12,9 @@ import { OPTION_SURFACE_CLASS, OPTION_VALUE_CLASS } from './option-layout-classe
 import { StatusMessage } from '../../ui/base/StatusMessage'
 
 const AVAILABILITY_DECISION_PANEL_CLASS =
-  `mt-4 ${OPTION_SURFACE_CLASS} px-5 py-4 max-[760px]:p-4`
+  `options-interactive-surface mt-5 ${OPTION_SURFACE_CLASS} px-6 py-5 max-[760px]:p-4`
 const AVAILABILITY_DECISION_HEADER_CLASS =
-  'flex min-w-0 items-start justify-between gap-3.5 max-[760px]:flex-col'
+  'flex min-w-0 items-start justify-between gap-4 max-[760px]:flex-col'
 const AVAILABILITY_DECISION_HEADER_COPY_CLASS = 'min-w-0'
 const AVAILABILITY_DECISION_TITLE_CLASS =
   'block [overflow-wrap:anywhere] text-[15px] font-[650] leading-normal tracking-[0] text-ds-text-primary'
@@ -23,14 +23,32 @@ const AVAILABILITY_LABEL_CLASS =
 const AVAILABILITY_PROGRESS_TRACK_CLASS = `mt-1 ${SHEEN_PROGRESS_TRACK_CLASS}`
 const AVAILABILITY_PROGRESS_BAR_CLASS = SHEEN_PROGRESS_BAR_CLASS
 const AVAILABILITY_PROGRESS_ROW_CLASS =
-  'mt-2.5 grid grid-cols-[minmax(128px,0.32fr)_minmax(0,1fr)] items-center gap-[14px] border-t border-t-ds-border-subtle pt-2.5 max-[760px]:grid-cols-1 max-[760px]:gap-2'
+  'mt-3 grid grid-cols-[minmax(128px,0.32fr)_minmax(0,1fr)] items-center gap-4 border-t border-t-ds-border-subtle pt-3 max-[760px]:grid-cols-1 max-[760px]:gap-2'
 const AVAILABILITY_PROGRESS_META_TITLE_CLASS =
-  'mt-[5px] block text-[15px] font-[650] leading-[1.3] text-ds-text-primary'
+  'mt-1 block text-[15px] font-[650] leading-[1.3] text-ds-text-primary tabular-nums'
 const AVAILABILITY_PROGRESS_COPY_CLASS =
-  'mt-[7px] mb-0 text-[13px] leading-[1.5] text-ds-text-secondary'
+  'mt-2 mb-0 text-[13px] leading-[1.5] text-ds-text-secondary'
 
 export function AvailabilityDecisionPanel({ children }: { children: ReactNode }) {
   const state = useAvailabilityProgress()
+  const runStartRef = useRef<number | null>(null)
+  useEffect(() => {
+    if (state.busy && runStartRef.current === null) {
+      runStartRef.current = Date.now()
+    } else if (!state.busy) {
+      runStartRef.current = null
+    }
+  }, [state.busy])
+  const etaSuffix = useMemo(() => {
+    const pct = normalizeSheenProgressPercent(state.progressValue)
+    if (!state.busy || pct <= 2 || pct >= 99 || !runStartRef.current) return ''
+    const elapsedMs = Date.now() - runStartRef.current
+    if (elapsedMs < 1500) return ''
+    const remainingSec = Math.max(1, Math.round((elapsedMs / pct) * (100 - pct) / 1000))
+    return remainingSec >= 60
+      ? ` · 预计剩余 ${Math.ceil(remainingSec / 60)} 分钟`
+      : ` · 预计剩余约 ${remainingSec} 秒`
+  }, [state.busy, state.progressValue, state.durationLabel])
   if (!state.visible) return null
 
   return (
@@ -43,7 +61,7 @@ export function AvailabilityDecisionPanel({ children }: { children: ReactNode })
         <div className={AVAILABILITY_DECISION_HEADER_COPY_CLASS}>
           <strong className={AVAILABILITY_DECISION_TITLE_CLASS}>检测概览</strong>
         </div>
-        <span className={OPTION_VALUE_CLASS}>{state.durationLabel}</span>
+        <span className={OPTION_VALUE_CLASS}>{state.durationLabel}{etaSuffix}</span>
       </div>
       <div className={AVAILABILITY_PROGRESS_ROW_CLASS}>
         <div>

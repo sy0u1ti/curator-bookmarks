@@ -1273,6 +1273,15 @@ export function FolderComparePanel({ active = true }: FolderComparePanelProps) {
                 placeholder="搜索标题、网址、域名或子目录路径…"
                 className="w-full pl-8"
                 onChange={(event) => setSearchQuery(event.target.value)}
+                onKeyDown={(event) => {
+                  if (event.key !== 'Escape' || event.nativeEvent.isComposing) return
+                  if (searchQuery) {
+                    event.preventDefault()
+                    setSearchQuery('')
+                  } else {
+                    event.currentTarget.blur()
+                  }
+                }}
               />
             </div>
 
@@ -1357,6 +1366,8 @@ export function FolderComparePanel({ active = true }: FolderComparePanelProps) {
           <div className="p-5">
             <OptionEmptyState
               embedded
+              align="center"
+              className="py-6"
               title="文件夹 A 与文件夹 B 相同"
               description="请选择两个不同的目录进行对比；你可以修改上方下拉选择或先整理目录结构。"
             />
@@ -1365,6 +1376,8 @@ export function FolderComparePanel({ active = true }: FolderComparePanelProps) {
           <div className="p-5">
             <OptionEmptyState
               embedded
+              align="center"
+              className="py-6"
               title={
                 normalizedSearchQuery
                   ? '没有匹配当前关键词的对比项'

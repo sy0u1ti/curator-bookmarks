@@ -42,7 +42,7 @@ export function ButtonBusyLoadingLabel({
             variant={variant}
             className={[
               LOADING_LABEL_BUTTON_LOADER_CLASS,
-              busy ? 'opacity-100' : 'opacity-0'
+              busy ? 'opacity-100 delay-[280ms]' : 'opacity-0 delay-0'
             ].join(' ')}
           />
         ) : (

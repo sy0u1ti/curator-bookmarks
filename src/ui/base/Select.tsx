@@ -214,14 +214,14 @@ export function Select({
       onValueChange={(nextValue) => handleValueChange(nextValue)}
     >
       <div className={cx('base-select grid gap-1.5', className)}>
-        {label ? <BaseSelect.Label className="text-xs text-ds-text-secondary">{label}</BaseSelect.Label> : null}
+        {label ? <BaseSelect.Label className="text-xs font-medium text-ds-text-muted">{label}</BaseSelect.Label> : null}
         <BaseSelect.Trigger
           disabled={disabled}
           id={triggerId}
           aria-label={ariaLabel}
           ref={triggerRef}
           className={unstyled ? cx('base-select-trigger inline-flex items-center', triggerClassName) : cx(
-            'base-select-trigger inline-flex h-9 min-w-36 items-center justify-start rounded-ds-sm border border-ds-border bg-ds-surface-2 px-3 text-left text-sm text-ds-text-primary outline-none transition-[background-color,border-color,color] duration-ds-fast ease-ds-standard hover:border-ds-border-hover hover:bg-ds-hover data-[popup-open]:border-ds-border-hover focus-visible:shadow-ds-focus disabled:opacity-50 motion-reduce:transition-none',
+            'base-select-trigger inline-flex h-9 min-w-36 items-center justify-start rounded-ds-sm border border-ds-border bg-ds-surface-2 px-3 text-left text-sm text-ds-text-primary shadow-[inset_0_1px_0_rgba(255,255,255,0.06),0_1px_2px_rgba(0,0,0,0.28)] outline-none transition-[background-color,border-color,color,box-shadow] duration-ds-fast ease-ds-standard hover:border-ds-border-hover hover:bg-ds-surface-3 data-[popup-open]:border-ds-border-hover data-[popup-open]:bg-ds-surface-3 focus-visible:shadow-ds-focus disabled:opacity-50 motion-reduce:transition-none',
             triggerClassName
           )}
         >

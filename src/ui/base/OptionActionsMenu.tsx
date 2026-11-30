@@ -28,6 +28,7 @@ export function OptionActionsMenu({
   triggerClassName,
   triggerId,
   triggerTitle,
+  triggerVariant,
   side = 'bottom'
 }: {
   actions: OptionMenuAction[]
@@ -41,10 +42,12 @@ export function OptionActionsMenu({
   triggerClassName?: string
   triggerId?: string
   triggerTitle?: string
+  triggerVariant?: 'secondary' | 'ghost'
   /** A trigger at the bottom of a fixed-height surface opens upward. */
   side?: 'top' | 'bottom'
 }) {
   if (!actions.length) return null
+  const resolvedVariant = triggerVariant ?? (iconOnly ? 'ghost' : 'secondary')
   return (
     <Menu.Root modal={false}>
       <Menu.Trigger
@@ -54,7 +57,7 @@ export function OptionActionsMenu({
         disabled={disabled || actions.every(action => action.disabled)}
         render={triggerClassName
           ? <Button className={triggerClassName} unstyled />
-          : <Button size={iconOnly ? 'icon-sm' : 'sm'} variant={iconOnly ? 'ghost' : 'secondary'} />}
+          : <Button size={iconOnly ? 'icon-sm' : 'sm'} variant={resolvedVariant} />}
       >
         {iconOnly ? <Icon name={icon} size={iconSize} aria-hidden="true" /> : triggerLabel}
       </Menu.Trigger>
@@ -63,7 +66,7 @@ export function OptionActionsMenu({
           <Menu.Popup
             aria-label={label}
             render={<MotionPanel variant="menu" />}
-            className={`max-h-[min(var(--available-height,calc(100dvh-32px)),calc(100dvh-32px))] ${popupWidthClass} overflow-y-auto overscroll-contain rounded-ds-menu border border-ds-border bg-ds-surface-2 ds-inset-menu [filter:var(--ds-filter-popover)] outline-none`}
+            className={`max-h-[min(var(--available-height,calc(100dvh-32px)),calc(100dvh-32px))] ${popupWidthClass} overflow-y-auto overscroll-contain rounded-ds-menu border border-ds-border bg-ds-surface-2 ds-inset-menu shadow-[inset_0_1px_0_rgba(255,255,255,0.06)] [filter:var(--ds-filter-popover)] outline-none`}
           >
             {actions.map(action => (
               <Fragment key={action.id}>

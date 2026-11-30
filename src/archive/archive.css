@@ -41,7 +41,12 @@ html::-webkit-scrollbar-track {
 html::-webkit-scrollbar-thumb {
   border: 3px solid transparent;
   border-radius: var(--ds-radius-full);
-  background: var(--ds-border-hover);
+  background: var(--ds-scrollbar-thumb);
+  background-clip: padding-box;
+}
+
+html::-webkit-scrollbar-thumb:hover {
+  background: var(--ds-scrollbar-thumb-hover);
   background-clip: padding-box;
 }
 

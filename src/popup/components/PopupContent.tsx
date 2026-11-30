@@ -242,7 +242,7 @@ const paneClass =
 const mainPaneClass = cx(paneClass, 'popup-main-pane relative bg-ds-surface-1')
 const skeletonMainPaneClass = cx(paneClass, 'popup-main-pane-skeleton relative bg-ds-surface-1')
 const paneHeaderClass =
-  'flex h-[42px] min-h-[42px] flex-none items-center justify-between gap-2 border-b border-ds-border px-[11px] text-xs font-semibold text-ds-text-primary'
+  'flex h-[42px] min-h-[42px] flex-none items-center justify-between gap-2 border-b border-ds-border-subtle px-[11px] text-xs font-semibold text-ds-text-primary'
 const paneHeaderTitleClass = 'min-w-0 truncate'
 const paneTitleMetaClass = 'font-medium text-ds-text-muted'
 const paneCaptionClass = 'ml-auto min-w-0 truncate text-right font-medium text-ds-text-secondary'
@@ -286,7 +286,7 @@ const POPUP_FOLDER_ROW_HEIGHT = 34
 const POPUP_VIRTUALIZATION_THRESHOLD = 24
 const activeResultIndicatorClass = 'popup-active-result-indicator'
 const rootFolderBranchClass =
-  'relative inline-grid h-2 w-2 flex-none place-items-center justify-self-center rounded-full border border-white/35 bg-transparent'
+  'relative inline-grid h-2 w-2 flex-none place-items-center justify-self-center rounded-full border border-ds-text-muted/60 bg-transparent'
 const listButtonClass = [
   'popup-list-button flex min-h-12 w-full min-w-0 items-center gap-2.5 rounded-ds-sm border border-transparent bg-transparent text-left text-ds-text-primary outline-none',
   'transition-[border-color,background-color,color,scale] duration-ds-fast ease-ds-standard',
@@ -316,7 +316,13 @@ const rowActionButtonClass = [
   'hover:bg-ds-active hover:text-ds-accent-hover focus-visible:bg-ds-active focus-visible:text-ds-accent-hover focus-visible:outline focus-visible:outline-2 focus-visible:outline-ds-focus focus-visible:outline-offset-1',
   'active:scale-[var(--ds-press-scale)] motion-reduce:active:scale-100 disabled:cursor-default disabled:opacity-45'
 ].join(' ')
-const rowActionTriggerClass = cx(rowActionButtonClass, 'popup-row-actions-trigger')
+const rowActionTriggerClass = cx(
+  'inline-flex h-7 w-7 flex-none items-center justify-center rounded-ds-sm border-0 bg-transparent text-ds-text-muted opacity-45 outline-none',
+  'transition-[background-color,color,scale,opacity] duration-ds-fast ease-ds-standard',
+  'hover:bg-ds-surface-3 hover:text-ds-text-primary hover:opacity-100 focus-visible:bg-ds-surface-3 focus-visible:text-ds-text-primary focus-visible:opacity-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-ds-focus focus-visible:outline-offset-1',
+  'active:scale-[var(--ds-press-scale)] motion-reduce:active:scale-100 disabled:cursor-default disabled:opacity-40',
+  'popup-row-actions-trigger'
+)
 const rowActionDangerClass =
   'hover:bg-ds-danger-soft hover:text-ds-danger-text focus-visible:bg-ds-danger-soft focus-visible:text-ds-danger-text'
 const parameterizedRowBadgeClass =

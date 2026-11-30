@@ -23,7 +23,7 @@ const historyMetrics = [
 }>
 
 const BOOKMARK_ADD_HISTORY_SUMMARY_CLASS =
-  'options-interactive-surface m-0 mt-3 grid grid-cols-4 gap-px overflow-hidden rounded-ds-md border border-ds-border-subtle bg-ds-border-subtle max-[760px]:grid-cols-2'
+  'options-interactive-surface m-0 mt-4 grid grid-cols-4 gap-px overflow-hidden rounded-ds-lg border border-ds-border-subtle bg-ds-border-subtle max-[760px]:grid-cols-2'
 const BOOKMARK_ADD_HISTORY_CELL_CLASS = 'grid content-center gap-2 bg-ds-surface-1 px-5 py-4 max-[760px]:px-4'
 const BOOKMARK_ADD_HISTORY_SUMMARY_LABEL_CLASS =
   'block text-xs font-medium leading-4 text-ds-text-muted'

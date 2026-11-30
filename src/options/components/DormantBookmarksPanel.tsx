@@ -122,7 +122,7 @@ const TOGGLE_GROUP_CLASS = 'flex flex-wrap items-center gap-x-5 gap-y-2.5'
 const TOGGLE_ITEM_CLASS = 'inline-flex items-center gap-2 text-xs font-medium text-ds-text-primary'
 const HISTORY_SLOT_CLASS = 'flex h-8 shrink-0 items-center justify-end gap-2'
 const SUMMARY_GRID_CLASS =
-  'options-interactive-surface m-0 mt-5 grid grid-cols-4 gap-px overflow-hidden rounded-ds-md border border-ds-border-subtle bg-ds-border-subtle max-[960px]:grid-cols-2 max-[760px]:mt-4 max-[540px]:grid-cols-1'
+  'options-interactive-surface m-0 mt-5 grid grid-cols-4 gap-px overflow-hidden rounded-ds-lg border border-ds-border-subtle bg-ds-border-subtle max-[960px]:grid-cols-2 max-[760px]:mt-4 max-[540px]:grid-cols-1'
 const SUMMARY_CELL_CLASS = 'grid content-center gap-1.5 bg-ds-surface-1 px-5 py-4 max-[760px]:px-4'
 const SUMMARY_LABEL_CLASS = 'block text-xs font-medium leading-4 text-ds-text-muted'
 const SUMMARY_VALUE_CLASS =
@@ -1128,6 +1128,15 @@ export function DormantBookmarksPanel({ active = true }: DormantBookmarksPanelPr
                 placeholder="例如文档、github.com、待复查…"
                 className="w-full pl-8"
                 onChange={(event) => setSearchQuery(event.target.value)}
+                onKeyDown={(event) => {
+                  if (event.key !== 'Escape' || event.nativeEvent.isComposing) return
+                  if (searchQuery) {
+                    event.preventDefault()
+                    setSearchQuery('')
+                  } else {
+                    event.currentTarget.blur()
+                  }
+                }}
               />
             </div>
           </div>

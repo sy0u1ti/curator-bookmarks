@@ -33,18 +33,18 @@ const DUPLICATE_DATE_FORMATTER = new Intl.DateTimeFormat('zh-CN', {
 
 const RESULTS_CLASS = `${OPTION_LIST_SECTION_CLASS} mt-4 divide-y divide-ds-border-subtle`
 const EMPTY_CLASS =
-  'mt-5 rounded-ds-md border border-ds-border-subtle bg-ds-surface-1 px-5 py-4 text-[13px] leading-[1.55] text-ds-text-secondary shadow-none'
+  'mt-5 rounded-ds-lg border border-ds-border-subtle bg-ds-surface-1 px-6 py-4 text-[13px] leading-[1.55] text-ds-text-secondary shadow-none'
 const DOCKED_SELECTION_CLASS =
   'grid grid-cols-[minmax(0,1fr)_auto] items-center gap-3.5 rounded-ds-card border border-ds-border bg-ds-surface-2 ds-inset-card [filter:var(--ds-filter-card)] max-[760px]:grid-cols-1'
 const DOCKED_COPY_CLASS = 'min-w-0'
 const DOCKED_TITLE_CLASS = 'block text-[15px] font-bold text-ds-text-primary'
-const DOCKED_TEXT_CLASS = 'mt-[5px] text-xs leading-[1.55] text-ds-text-secondary'
+const DOCKED_TEXT_CLASS = 'mt-1 text-xs leading-[1.55] text-ds-text-secondary'
 const DOCKED_WARNING_CLASS = `${DOCKED_TEXT_CLASS} font-semibold text-ds-danger-text`
 const DOCKED_ACTIONS_CLASS =
   'flex flex-wrap items-center justify-end gap-2 max-[760px]:justify-start'
 const DOCKED_ACTION_BUTTON_CLASS = 'max-[760px]:flex-1 max-[760px]:basis-[132px]'
 const GROUP_CARD_CLASS =
-  'duplicate-group px-5 py-4 shadow-none max-[760px]:px-4'
+  'duplicate-group px-6 py-5 shadow-none max-[760px]:px-4'
 const GROUP_HEADER_CLASS =
   'flex min-w-0 flex-wrap items-start justify-between gap-2.5 max-[760px]:flex-col max-[760px]:items-stretch'
 const GROUP_COPY_CLASS = 'min-w-0'
@@ -85,7 +85,16 @@ export function DuplicateGroups() {
   }
 
   if (!state.groups.length) {
-    return <div className={EMPTY_CLASS}>正在分析重复书签。</div>
+    return (
+      <div className={EMPTY_CLASS} role="status" aria-live="polite">
+        <div className="grid gap-3" aria-hidden="true">
+          <div className="curator-skeleton-shimmer h-4 w-48 rounded-ds-xs bg-ds-surface-2" />
+          <div className="curator-skeleton-shimmer h-12 rounded-ds-sm bg-ds-surface-2/80" />
+          <div className="curator-skeleton-shimmer h-12 rounded-ds-sm bg-ds-surface-2/60" />
+        </div>
+        <span className="sr-only">正在分析重复书签。</span>
+      </div>
+    )
   }
 
   return (
@@ -301,7 +310,7 @@ function DuplicateItemRow({
       <div className={ITEM_COPY_CLASS}>
         <div className={ITEM_META_CLASS}>
           <strong className={ITEM_TITLE_CLASS} title={`${item.title || '未命名书签'}\n${item.url}`}>{item.title || '未命名书签'}</strong>
-          <span className={`${ITEM_STATE_CLASS} ${selected || recommended ? 'text-ds-text-primary' : ''}`}>
+          <span className={`inline-flex h-5 items-center rounded-full border px-2 text-[11px] font-medium leading-none ${selected ? 'border-ds-danger/35 bg-ds-danger-soft text-ds-danger-text' : recommended ? 'border-ds-success/30 bg-ds-success-soft text-ds-success-text' : 'border-ds-border-subtle bg-ds-surface-2 text-ds-text-muted'}`}>
             {selected ? '待删除' : recommended ? '推荐保留' : '保留'}
           </span>
           <a

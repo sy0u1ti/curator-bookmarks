@@ -16,11 +16,13 @@ const metrics: Array<{
 ]
 
 const AVAILABILITY_DECISION_CLASS =
-  'mt-3 grid grid-cols-4 gap-x-5 gap-y-2 max-[760px]:grid-cols-2'
-const AVAILABILITY_DECISION_ITEM_CLASS = 'flex min-w-0 items-baseline justify-between gap-3 border-b border-ds-border-subtle py-1.5'
+  'mt-4 grid grid-cols-4 divide-x divide-ds-border-subtle border-t border-ds-border-subtle pt-4 max-[760px]:grid-cols-2 max-[760px]:divide-x-0 max-[760px]:gap-y-4'
+const AVAILABILITY_DECISION_ITEM_CLASS =
+  'grid min-w-0 gap-1.5 px-4 first:pl-0 last:pr-0 max-[760px]:px-0'
 const AVAILABILITY_DECISION_LABEL_CLASS =
-  'block text-xs font-medium leading-4 text-ds-text-secondary'
-const AVAILABILITY_DECISION_VALUE_CLASS = 'text-sm font-semibold text-ds-text-primary tabular-nums [overflow-wrap:anywhere]'
+  'block text-xs font-medium leading-4 text-ds-text-muted'
+const AVAILABILITY_DECISION_VALUE_CLASS =
+  'm-0 text-xl font-semibold leading-none tracking-[-0.025em] text-ds-text-primary tabular-nums [overflow-wrap:anywhere]'
 
 export function AvailabilityDecisionMetrics() {
   const state = useAvailabilityDecisionMetrics()

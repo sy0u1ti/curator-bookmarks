@@ -190,13 +190,13 @@ const STATE_DEFAULT_WIDTH_CLASS = 'w-[min(520px,100%)]'
 const STATE_MISSING_CLASS = 'folder-missing w-[min(560px,100%)]'
 const STATE_ACTIONS_CLASS = 'newtab-state-actions flex flex-wrap justify-center gap-2.5'
 const STATE_TITLE_CLASS = 'm-0 text-xl font-bold leading-[1.25] text-[var(--ui-text-primary)]'
-const STATE_COPY_CLASS = 'm-0 max-w-[440px] text-sm leading-[1.7] text-[rgba(245,245,247,0.86)]'
-const ONBOARDING_STRIP_CLASS = 'newtab-onboarding-strip grid w-[min(100%,980px)] grid-cols-[minmax(0,1fr)_auto] items-center gap-3 rounded-ds-lg border border-[var(--newtab-glass-stroke)] [border-width:var(--newtab-glass-stroke-width)] bg-[var(--newtab-glass-bg-fill)] ds-inset-panel text-[rgba(245,245,247,0.9)] shadow-none [filter:var(--newtab-glass-drop)] [-webkit-backdrop-filter:var(--newtab-glass-backdrop-filter)] [backdrop-filter:var(--newtab-glass-backdrop-filter)] max-[640px]:grid-cols-[minmax(0,1fr)]'
+const STATE_COPY_CLASS = 'm-0 max-w-[440px] text-sm leading-[1.7] text-[rgba(245,245,247,0.82)] [text-wrap:pretty]'
+const ONBOARDING_STRIP_CLASS = 'newtab-onboarding-strip grid w-[min(100%,680px)] grid-cols-[minmax(0,1fr)_auto] items-center gap-3 rounded-ds-lg border border-[var(--newtab-glass-stroke)] [border-width:var(--newtab-glass-stroke-width)] bg-[var(--newtab-glass-bg-fill)] px-4 py-2 text-ds-text-primary shadow-none [filter:var(--newtab-glass-drop)] [-webkit-backdrop-filter:var(--newtab-glass-backdrop-filter)] [backdrop-filter:var(--newtab-glass-backdrop-filter)] max-[640px]:grid-cols-[minmax(0,1fr)]'
 const ONBOARDING_COPY_CLASS = 'newtab-onboarding-copy grid min-w-0 gap-1'
-const ONBOARDING_TITLE_CLASS = 'overflow-hidden text-ellipsis whitespace-nowrap text-[13px] font-[760] leading-[1.2] max-[640px]:whitespace-normal'
+const ONBOARDING_TITLE_CLASS = 'overflow-hidden text-ellipsis whitespace-nowrap text-[13px] font-medium leading-[1.3] text-ds-text-primary max-[640px]:whitespace-normal'
 const ONBOARDING_ACTIONS_CLASS = 'newtab-onboarding-actions flex flex-wrap justify-end gap-2 max-[640px]:justify-start'
-const ONBOARDING_BUTTON_CLASS = 'min-h-[30px] rounded-ds-sm border border-[rgba(245,245,247,0.12)] bg-[rgba(245,245,247,0.08)] px-2.5 text-xs font-[680] text-[rgba(245,245,247,0.9)] hover:border-[rgba(245,245,247,0.22)] hover:bg-[rgba(245,245,247,0.12)] focus-visible:border-[rgba(245,245,247,0.22)] focus-visible:bg-[rgba(245,245,247,0.12)]'
-const ONBOARDING_SECONDARY_BUTTON_CLASS = 'text-[rgba(245,245,247,0.9)]'
+const ONBOARDING_BUTTON_CLASS = 'min-h-[30px] rounded-ds-sm border border-ds-border bg-ds-hover px-2.5 text-xs font-[680] text-ds-text-primary hover:border-ds-border-hover hover:bg-ds-active focus-visible:border-ds-border-hover focus-visible:bg-ds-active'
+const ONBOARDING_SECONDARY_BUTTON_CLASS = 'text-ds-text-secondary hover:text-ds-text-primary'
 
 export function NewtabContentHost({
   shellRef

@@ -1,5 +1,5 @@
 import { Toast as BaseToast } from '@base-ui/react/toast'
-import { useEffect, useMemo } from 'react'
+import { useEffect, useMemo, type CSSProperties } from 'react'
 import { createPortal } from 'react-dom'
 import { UNDO_WINDOW_MS } from '../../shared/constants.js'
 import { Button } from '../../ui/base/Button'
@@ -10,10 +10,12 @@ import {
   useOptionsChannelToasts,
   useOptionsUndoToastView
 } from './options-undo-toast-store.js'
+import { useSelectionDockMetrics } from './selection-dock-store'
 
 export function OptionsUndoToast() {
   const view = useOptionsUndoToastView()
   const channelToasts = useOptionsChannelToasts()
+  const dock = useSelectionDockMetrics()
 
   useEffect(registerOptionsToastHost, [])
 
@@ -44,9 +46,15 @@ export function OptionsUndoToast() {
     return combined
   }, [channelToasts, view])
 
+  const dockLiftPx = dock ? Math.max(0, Math.round(dock.bottom + dock.height + 12 - 16)) : 0
+  const viewportStyle: CSSProperties | undefined = dockLiftPx > 0
+    ? { transform: `translate3d(0, -${dockLiftPx}px, 0)` }
+    : undefined
+
   return createPortal(
     <ToastList
-      className="pointer-events-none fixed bottom-4 right-4 z-50 grid w-[min(400px,calc(100vw-32px))] gap-2"
+      className="options-toast-viewport pointer-events-none fixed bottom-4 right-4 z-50 grid w-[min(400px,calc(100vw-32px))] gap-2"
+      style={viewportStyle}
       rootClassName="pointer-events-auto data-[type=error]:border-ds-danger/35"
       contentClassName="min-w-0 flex-1"
       titleClassName={view?.tone === 'error' ? 'm-0 text-[13px] font-semibold text-ds-danger-text' : 'm-0 text-[13px] font-semibold'}

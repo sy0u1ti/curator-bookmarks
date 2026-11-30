@@ -1,5 +1,5 @@
 import { Toast as BaseToast } from '@base-ui/react/toast'
-import { useEffect, useLayoutEffect, useMemo, useRef, type ReactNode } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, type CSSProperties, type ReactNode } from 'react'
 import { Button } from './Button'
 import { SurfaceMaterial } from './SurfaceMaterial'
 import { cx } from './utils'
@@ -27,6 +27,7 @@ export interface ToastListProps {
   items: ToastItem[]
   limit?: number
   rootClassName?: string
+  style?: CSSProperties
   titleClassName?: string
   timeout?: number
   unstyled?: boolean
@@ -42,6 +43,7 @@ export function ToastList({
   items,
   limit,
   rootClassName,
+  style,
   titleClassName,
   timeout = 0,
   unstyled = false
@@ -57,6 +59,7 @@ export function ToastList({
         descriptionClassName={descriptionClassName}
         items={items}
         rootClassName={rootClassName}
+        style={style}
         titleClassName={titleClassName}
         timeout={timeout}
         unstyled={unstyled}
@@ -111,6 +114,7 @@ function ToastListViewport({
   descriptionClassName,
   items,
   rootClassName,
+  style,
   titleClassName,
   timeout,
   unstyled
@@ -169,9 +173,10 @@ function ToastListViewport({
   }, [items, manager, syncedSignatures, timeout])
 
   return (
-    <BaseToast.Viewport className={className} aria-label="通知">
+    <BaseToast.Viewport className={className} style={style} aria-label="通知">
       {manager.toasts.map((toast) => {
         const item = itemById.get(toast.id) ?? toast.data
+        const tone = toast.type || item?.type
 
         return (
           <BaseToast.Root
@@ -179,13 +184,22 @@ function ToastListViewport({
             key={toast.id}
             toast={toast}
             className={unstyled ? rootClassName : cx(
-              't-toast relative flex items-center gap-3 overflow-hidden rounded-ds-lg border border-ds-border bg-ds-surface-2 ds-inset-panel text-ds-text-primary [filter:var(--ds-filter-popover)] data-[type=error]:border-ds-danger/40',
+              't-toast relative flex items-center gap-3 overflow-hidden rounded-ds-lg border border-ds-border bg-ds-surface-2/92 px-4 py-3 text-ds-text-primary backdrop-blur-md [filter:var(--ds-filter-popover)] data-[type=error]:border-ds-danger/40 data-[type=success]:border-ds-border-hover',
               rootClassName
             )}
             data-toast-id={toast.id}
             inert={!itemById.has(toast.id) || undefined}
             swipeDirection={[]}
           >
+            {!unstyled && (tone === 'success' || tone === 'error' || tone === 'warning') ? (
+              <span
+                aria-hidden="true"
+                className={cx(
+                  'size-2 shrink-0 rounded-full',
+                  tone === 'success' ? 'bg-ds-success' : tone === 'error' ? 'bg-ds-danger' : 'bg-ds-warning'
+                )}
+              />
+            ) : null}
             <BaseToast.Content className={contentClassName}>
               <BaseToast.Title className={titleClassName} />
               <BaseToast.Description className={descriptionClassName} />

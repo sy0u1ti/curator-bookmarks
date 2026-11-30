@@ -16,17 +16,17 @@ const duplicateStrategies = [
 ]
 
 const SUMMARY_GRID_CLASS =
-  'options-interactive-surface m-0 mt-6 grid grid-cols-4 gap-px overflow-hidden rounded-ds-md border border-ds-border-subtle bg-ds-border-subtle max-[760px]:mt-4 max-[760px]:grid-cols-2'
+  'options-interactive-surface m-0 mt-6 grid grid-cols-4 gap-px overflow-hidden rounded-ds-lg border border-ds-border-subtle bg-ds-border-subtle max-[760px]:mt-4 max-[760px]:grid-cols-2'
 const SUMMARY_PRIMARY_CLASS = 'grid content-center gap-2 bg-ds-surface-1 px-5 py-4 max-[760px]:px-4'
 const SUMMARY_LABEL_ROW_CLASS =
   'min-w-0 text-xs font-medium leading-4 text-ds-text-muted'
 const SUMMARY_PRIMARY_VALUE_CLASS = 'm-0 text-2xl font-semibold leading-none tracking-[-0.03em] text-ds-text-primary tabular-nums'
-const TOOLBAR_CLASS = 'mt-5 flex flex-wrap items-end justify-between gap-3 max-[760px]:mt-4'
+const TOOLBAR_CLASS = 'mt-6 flex flex-wrap items-center justify-between gap-4 max-[760px]:mt-4'
 const STRATEGY_CONTROLS_CLASS =
-  'flex min-w-0 flex-wrap items-end justify-start gap-2'
-const PRIMARY_ACTION_CLASS = 'min-h-9 shrink-0'
+  'flex min-w-0 flex-wrap items-center justify-start gap-3'
+const PRIMARY_ACTION_CLASS = 'h-9 shrink-0'
 const STRATEGY_STATUS_CLASS =
-  'm-0 text-xs leading-[1.5] text-ds-text-secondary [overflow-wrap:anywhere]'
+  'm-0 text-xs leading-5 text-ds-text-muted [overflow-wrap:anywhere]'
 
 export function DuplicateControls() {
   const state = useDuplicateControlsState()
@@ -39,7 +39,7 @@ export function DuplicateControls() {
       </div>
       <div className={SUMMARY_PRIMARY_CLASS}>
         <dt className={SUMMARY_LABEL_ROW_CLASS}>可清理副本</dt>
-        <dd className={SUMMARY_PRIMARY_VALUE_CLASS}>{state.summary.deleteCandidates}</dd>
+        <dd className={`${SUMMARY_PRIMARY_VALUE_CLASS} ${state.summary.deleteCandidates > 0 ? 'text-ds-warning-text' : ''}`}>{state.summary.deleteCandidates}</dd>
       </div>
       <div className={SUMMARY_PRIMARY_CLASS}>
         <dt className={SUMMARY_LABEL_ROW_CLASS}>跨文件夹</dt>
@@ -66,9 +66,11 @@ export function DuplicateResultsControls() {
             className={STRATEGY_CONTROLS_CLASS}
             aria-label="重复书签选择策略"
           >
+            <label htmlFor="duplicate-keep-rule" className="shrink-0 text-xs font-medium text-ds-text-secondary">
+              保留规则
+            </label>
             <Select
               id="duplicate-keep-rule"
-              label="保留规则"
               ariaLabel="重复书签保留规则"
               value={strategy}
               options={duplicateStrategies}

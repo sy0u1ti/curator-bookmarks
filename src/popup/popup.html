@@ -15,6 +15,8 @@
       html,
       body,
       #popup-preboot-shell,
+      :root[data-theme="light"], :root[data-theme="light"] body { color-scheme: light; }
+      :root[data-theme="light"] #popup-root, :root[data-theme="light"] #popup-preboot-shell { background: #DAD6CD; border-color: #C1BDB5; }
       #popup-root {
         width: 800px;
         height: 600px;
@@ -52,7 +54,7 @@
         position: relative;
         z-index: 1;
         display: block;
-        background: #000;
+        background: #131313;
         contain: size layout paint;
         visibility: hidden;
       }
@@ -80,7 +82,7 @@
         border: 1px solid #484848;
         padding: 45px 14px 0;
         padding-bottom: 14px;
-        background: #000;
+        background: #131313;
         font-family:
           "Helix Mono",
           "Maple Mono CJK",
@@ -231,7 +233,7 @@
 
       @media (prefers-reduced-transparency: reduce) {
         #popup-preboot-shell {
-          background: #000;
+          background: #131313;
         }
 
         .popup-preboot-search {

@@ -19,7 +19,7 @@ export const DEFAULT_TEXTURE_SETTINGS: TextureSettings = {
   textureIntensity: 50,
   textureMotion: true
 }
-export const TEXTURE_BACKGROUND_COLOR = '#101013'
+export const TEXTURE_BACKGROUND_COLOR = '#131313'
 
 export function normalizeTextureSettings(value: unknown): TextureSettings {
   const source = value && typeof value === 'object' && !Array.isArray(value)

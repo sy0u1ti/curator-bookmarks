@@ -57,8 +57,8 @@ const PANEL_CLASS = cx(
 )
 
 const TRIGGER_CLASS = cx(
-  'reasoning-effort-trigger group relative inline-flex min-h-[42px] w-full min-w-0 touch-manipulation select-none items-center rounded-ds-sm border border-ds-border bg-ds-surface-2 px-3.5 text-sm text-ds-text-primary outline-none',
-  'transition-[background-color,border-color,transform,scale] duration-ds-fast ease-ds-standard',
+  'reasoning-effort-trigger group relative inline-flex min-h-[40px] w-full min-w-0 touch-manipulation select-none items-center rounded-ds-sm border border-ds-border bg-ds-surface-2 px-3.5 text-sm text-ds-text-primary shadow-[inset_0_1px_0_rgba(255,255,255,0.06),0_1px_2px_rgba(0,0,0,0.28)] outline-none',
+  'transition-[background-color,border-color,box-shadow,transform,scale] duration-ds-fast ease-ds-standard',
   'hover:not-disabled:border-ds-border-hover hover:not-disabled:bg-ds-surface-3 active:not-disabled:scale-[var(--ds-press-scale)]',
   'focus-visible:border-ds-focus focus-visible:bg-ds-surface-3 focus-visible:shadow-ds-focus',
   'disabled:cursor-not-allowed disabled:opacity-60 motion-reduce:transition-colors motion-reduce:duration-[80ms] motion-reduce:active:not-disabled:scale-100'

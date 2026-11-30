@@ -42,7 +42,7 @@ const DESCRIPTION_ID = 'bookmark-badge-enabled-description'
 const DEFAULT_COPY = '访问已收藏网页时，在扩展图标上显示星标提醒。'
 const STATUS_RESERVE = [DEFAULT_COPY, '角标设置读取失败。', '角标设置保存失败。']
 
-export function BookmarkBadgeSettings() {
+export function BookmarkBadgeSettings({ embedded = false }: { embedded?: boolean } = {}) {
   const [state, setState] = useState<BookmarkBadgeSettingsState>(INITIAL_STATE)
 
   useEffect(() => {
@@ -112,16 +112,8 @@ export function BookmarkBadgeSettings() {
     }
   }
 
-  return (
-    <AiProviderCard
-      className={AI_SETTINGS_NARROW_CARD_CLASS}
-      title={CARD_TITLE}
-      headerClassName={AI_SETTINGS_HEADER_CLASS}
-      iconName={false}
-      bodyClassName={`${AI_SETTINGS_BODY_CLASS} ${state.loading ? '' : AI_SETTINGS_READY_BODY_CLASS}`}
-      aria-busy={state.loading ? 'true' : undefined}
-    >
-      <div id="settings-bookmark-badge" className={AI_SETTINGS_ROW_CLASS}>
+  const row = (
+      <div id="settings-bookmark-badge" className={AI_SETTINGS_ROW_CLASS} aria-busy={embedded && state.loading ? 'true' : undefined}>
         <span className={AI_SETTINGS_COPY_CLASS}>
           <strong className={AI_SETTINGS_ROW_TITLE_CLASS}>已收藏网页角标</strong>
           <StatusMessage
@@ -150,6 +142,20 @@ export function BookmarkBadgeSettings() {
           )}
         </span>
       </div>
+  )
+
+  if (embedded) return row
+
+  return (
+    <AiProviderCard
+      className={AI_SETTINGS_NARROW_CARD_CLASS}
+      title={CARD_TITLE}
+      headerClassName={AI_SETTINGS_HEADER_CLASS}
+      iconName={false}
+      bodyClassName={`${AI_SETTINGS_BODY_CLASS} ${state.loading ? '' : AI_SETTINGS_READY_BODY_CLASS}`}
+      aria-busy={state.loading ? 'true' : undefined}
+    >
+      {row}
     </AiProviderCard>
   )
 }

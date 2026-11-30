@@ -74,7 +74,7 @@ interface TagUndoSnapshot {
 }
 
 const SUMMARY_GRID_CLASS =
-  'options-interactive-surface m-0 mt-4 grid grid-cols-4 gap-px overflow-hidden rounded-ds-md border border-ds-border-subtle bg-ds-border-subtle max-[760px]:grid-cols-2'
+  'options-interactive-surface m-0 mt-4 grid grid-cols-4 gap-px overflow-hidden rounded-ds-lg border border-ds-border-subtle bg-ds-border-subtle max-[760px]:grid-cols-2'
 const SUMMARY_CELL_CLASS = 'grid content-center gap-2 bg-ds-surface-1 px-4 py-4'
 const SUMMARY_LABEL_CLASS = 'block text-xs font-medium leading-4 text-ds-text-muted'
 const SUMMARY_VALUE_CLASS =
@@ -86,7 +86,7 @@ const ACTION_GROUP_CLASS = 'flex min-w-0 flex-wrap items-center gap-2'
 const STATUS_CLASS =
   'm-0 mt-3 text-xs leading-[1.5] text-ds-text-secondary [overflow-wrap:anywhere]'
 const TAG_LIST_SECTION_CLASS =
-  'options-interactive-surface curator-motion-surface mt-4 overflow-hidden rounded-ds-md border border-ds-border-subtle bg-ds-surface-1 shadow-none'
+  'options-interactive-surface curator-motion-surface mt-4 overflow-hidden rounded-ds-lg border border-ds-border-subtle bg-ds-surface-1 shadow-none'
 const TAG_LIST_HEADER_CLASS =
   'flex min-w-0 flex-wrap items-center justify-between gap-3 border-b border-ds-border-subtle bg-ds-page/45 px-4 py-3 max-[760px]:flex-col max-[760px]:items-start'
 const TAG_LIST_ROW_CLASS =
@@ -651,6 +651,15 @@ export function TagManagerPanel({ active = true, onOpenTagFilter }: TagManagerPa
             aria-label="筛选标签"
             className={searchQuery ? '!pl-3 !pr-8' : CONTROL_SM_PX_CLASS}
             onChange={(event) => setSearchQuery(event.target.value)}
+            onKeyDown={(event) => {
+              if (event.key !== 'Escape' || event.nativeEvent.isComposing) return
+              if (searchQuery) {
+                event.preventDefault()
+                setSearchQuery('')
+              } else {
+                event.currentTarget.blur()
+              }
+            }}
           />
           {searchQuery ? (
             <Button

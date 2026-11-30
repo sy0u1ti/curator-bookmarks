@@ -147,7 +147,7 @@ function resolveUrlCleanerTabFromAnchor(anchor: string): UrlCleanerTab {
 const CLEAN_BATCH_CHUNK_SIZE = 50
 
 const SUMMARY_GRID_CLASS =
-  'options-interactive-surface m-0 mt-5 grid grid-cols-4 gap-px overflow-hidden rounded-ds-md border border-ds-border-subtle bg-ds-border-subtle max-[760px]:mt-4 max-[760px]:grid-cols-2'
+  'options-interactive-surface m-0 mt-5 grid grid-cols-4 gap-px overflow-hidden rounded-ds-lg border border-ds-border-subtle bg-ds-border-subtle max-[760px]:mt-4 max-[760px]:grid-cols-2'
 const SUMMARY_CELL_CLASS = 'grid content-center gap-1.5 bg-ds-surface-1 px-5 py-4 max-[760px]:px-4'
 const SUMMARY_LABEL_CLASS = 'block text-xs font-medium leading-4 text-ds-text-muted'
 const SUMMARY_VALUE_CLASS =
@@ -158,9 +158,9 @@ const ACTION_GROUP_CLASS = 'flex min-w-0 flex-wrap items-center gap-2'
 const STATUS_CLASS =
   'm-0 mt-3 text-xs leading-[1.5] text-ds-text-secondary tabular-nums [overflow-wrap:anywhere]'
 const DIFF_BOX_CLASS =
-  'mt-2.5 grid gap-1.5 rounded-ds-sm border border-ds-border-subtle bg-ds-page/60 px-3 py-2 text-xs'
+  'mt-3 grid gap-1.5 rounded-ds-sm bg-ds-app/85 px-3.5 py-2.5 text-xs'
 const AUTO_CLEAN_PANEL_CLASS =
-  'options-interactive-surface curator-motion-surface mt-5 rounded-ds-md border border-ds-border-subtle bg-ds-surface-1 max-[760px]:mt-4'
+  'options-interactive-surface curator-motion-surface mt-5 rounded-ds-lg border border-ds-border-subtle bg-ds-surface-1 max-[760px]:mt-4'
 
 const RESTING_STATUS_RESERVE = ['净化前会自动创建恢复点，支持一键撤销本次更改。'] as const
 

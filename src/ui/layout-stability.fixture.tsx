@@ -91,7 +91,7 @@ function phase(name: string) {
     store('shortcut-controls').setState({
       loading: name === 'loading', detail: message,
       statusLabel: busy ? '读取中…' : error ? '读取失败' : '已同步',
-      statusTone: error ? 'danger' : 'success',
+      statusTone: error ? 'danger' : busy ? 'muted' : 'success',
       list: name === 'loading' ? { kind: 'loading' } : { kind: 'commands', commands: shortcuts }
     })
   }

@@ -45,6 +45,7 @@ import {
 import { AiProviderCard } from '../../ui/ai/AiProviderCard'
 import { Badge } from '../../ui/base/Badge'
 import { Button } from '../../ui/base/Button'
+import { EmptyState } from '../../ui/base/EmptyState'
 import { Input } from '../../ui/base/Input'
 import { StableLabel, StatusMessage } from '../../ui/base/StatusMessage'
 import { Icon } from '../../ui/icons/Icon'
@@ -1053,7 +1054,7 @@ export function TabSessionsCard({ active = true }: TabSessionsCardProps = {}) {
           <Button
             id="tab-sessions-save-current"
             size="sm"
-            variant="primary"
+            variant="secondary"
             disabled={isActionBusy}
             onClick={handleSaveCurrentWindow}
           >
@@ -1071,7 +1072,7 @@ export function TabSessionsCard({ active = true }: TabSessionsCardProps = {}) {
             aria-label={loadError ? '重试读取标签页会话快照' : '刷新标签页会话快照'}
             onClick={handleManualRefresh}
           >
-            <Icon name="RefreshCw" size={14} aria-hidden="true" />
+            <Icon name="RefreshCw" size={14} className={refreshing ? 'animate-spin motion-reduce:animate-none' : undefined} aria-hidden="true" />
             <StableLabel reserve={['刷新', '重试']} text={loadError ? '重试' : '刷新'} />
           </Button>
         </div>
@@ -1079,20 +1080,27 @@ export function TabSessionsCard({ active = true }: TabSessionsCardProps = {}) {
       headerClassName={AI_SETTINGS_HEADER_CLASS}
       copyClassName={BACKUP_CARD_COPY_CLASS}
       iconName={false}
-      bodyClassName={sessions.length > 0 ? AI_SETTINGS_BODY_CLASS : 'px-5 py-4 max-[760px]:px-4'}
+      bodyClassName={sessions.length > 0 ? AI_SETTINGS_BODY_CLASS : 'px-6 py-4 max-[760px]:px-4'}
     >
       {loading && sessions.length === 0 ? (
-        <p className="m-0 py-2 text-[13px] leading-[1.6] text-ds-text-secondary">
-          正在读取已保存的标签页快照…
-        </p>
+        <div className="grid gap-3 py-1" aria-hidden="true">
+          <div className="curator-skeleton-shimmer h-10 rounded-ds-sm bg-ds-surface-2" />
+          <div className="curator-skeleton-shimmer h-10 rounded-ds-sm bg-ds-surface-2/70" />
+        </div>
       ) : !loading && loadError && sessions.length === 0 ? (
-        <p className="m-0 py-2 text-[13px] leading-[1.6] text-ds-text-secondary">
-          {LOAD_ERROR_BODY_COPY}
-        </p>
+        <EmptyState
+          size="inline"
+          icon="AlertTriangle"
+          title={LOAD_ERROR_BODY_COPY}
+          className="px-0 py-1"
+        />
       ) : !loading && !loadError && sessions.length === 0 ? (
-        <p className="m-0 py-2 text-[13px] leading-[1.6] text-ds-text-secondary">
-          {EMPTY_SESSIONS_COPY}
-        </p>
+        <EmptyState
+          size="inline"
+          icon="Layers"
+          title={EMPTY_SESSIONS_COPY}
+          className="px-0 py-1"
+        />
       ) : sessions.length > 0 ? (
         <ul className={SESSION_LIST_CLASS} aria-label="已保存的标签页会话快照">
             {sessions.map((session) => {

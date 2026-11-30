@@ -47,7 +47,7 @@ const descriptionId = 'animated-input-caret-description'
 const INPUT_CARET_DEFAULT_COPY = '所有输入框；关闭后使用系统光标。'
 const INPUT_CARET_STATUS_RESERVE = [INPUT_CARET_DEFAULT_COPY, '光标设置保存失败。']
 
-export function InputCaretSettings() {
+export function InputCaretSettings({ embedded = false }: { embedded?: boolean } = {}) {
   const [state, setState] = useState<InputCaretSettingsState>(INITIAL_STATE)
 
   useEffect(() => {
@@ -122,16 +122,8 @@ export function InputCaretSettings() {
     }
   }
 
-  return (
-    <AiProviderCard
-      className={AI_SETTINGS_NARROW_CARD_CLASS}
-      title={title}
-      headerClassName={AI_SETTINGS_HEADER_CLASS}
-      iconName={false}
-      bodyClassName={`${AI_SETTINGS_BODY_CLASS} ${state.loading ? '' : AI_SETTINGS_READY_BODY_CLASS}`}
-      aria-busy={state.loading ? 'true' : undefined}
-    >
-      <div id="settings-input-caret" className={AI_SETTINGS_ROW_CLASS}>
+  const row = (
+      <div id="settings-input-caret" className={AI_SETTINGS_ROW_CLASS} aria-busy={embedded && state.loading ? 'true' : undefined}>
         <span className={AI_SETTINGS_COPY_CLASS}>
           <strong className={AI_SETTINGS_ROW_TITLE_CLASS}>动态输入光标</strong>
           <StatusMessage
@@ -160,6 +152,20 @@ export function InputCaretSettings() {
           )}
         </span>
       </div>
+  )
+
+  if (embedded) return row
+
+  return (
+    <AiProviderCard
+      className={AI_SETTINGS_NARROW_CARD_CLASS}
+      title={title}
+      headerClassName={AI_SETTINGS_HEADER_CLASS}
+      iconName={false}
+      bodyClassName={`${AI_SETTINGS_BODY_CLASS} ${state.loading ? '' : AI_SETTINGS_READY_BODY_CLASS}`}
+      aria-busy={state.loading ? 'true' : undefined}
+    >
+      {row}
     </AiProviderCard>
   )
 }

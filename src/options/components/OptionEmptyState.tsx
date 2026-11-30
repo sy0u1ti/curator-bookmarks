@@ -14,9 +14,14 @@ interface OptionEmptyStateAction {
 const EMPTY_OPTION_EMPTY_STATE_ACTIONS: OptionEmptyStateAction[] = []
 
 function inferEmptyStateIcon(title: string): IconName {
+  if (/AI|智能|模型/i.test(title)) return 'Sparkles'
+  if (/重定向|网址更新/.test(title)) return 'RefreshCw'
+  if (/忽略|白名单/.test(title)) return 'EyeOff'
+  if (/配置|设置/.test(title)) return 'Settings'
   if (/未找到|没有找到|匹配|搜索|筛选/.test(title)) return 'Search'
   if (/全部|没有重复|无需|已清空|干净|完成/.test(title)) return 'CheckCircle2'
   if (/历史|记录|提醒/.test(title)) return 'Clock'
+  if (/摘录|笔记/.test(title)) return 'StickyNote'
   if (/标签/.test(title)) return 'Tag'
   if (/目录|文件夹/.test(title)) return 'FolderOpen'
   return 'Inbox'
@@ -24,6 +29,7 @@ function inferEmptyStateIcon(title: string): IconName {
 
 export function OptionEmptyState({
   actions = EMPTY_OPTION_EMPTY_STATE_ACTIONS,
+  align,
   className = '',
   description,
   embedded = false,
@@ -32,6 +38,7 @@ export function OptionEmptyState({
   title
 }: {
   actions?: OptionEmptyStateAction[]
+  align?: 'center' | 'start'
   className?: string
   description?: string
   embedded?: boolean
@@ -67,7 +74,7 @@ export function OptionEmptyState({
   return (
     <EmptyState
       size={embedded ? 'card' : 'page'}
-      align="start"
+      align={align ?? (embedded ? 'start' : 'center')}
       icon={resolvedIcon}
       title={title}
       description={description}

@@ -20,7 +20,7 @@ const HISTORY_SUMMARY_CLASS = 'm-0 text-[13px] leading-[1.55] text-ds-text-secon
 const HISTORY_ACTIONS_CLASS =
   'flex min-w-0 flex-wrap items-center justify-end gap-2 max-[760px]:justify-start'
 const HISTORY_METRIC_BAR_CLASS =
-  'options-interactive-surface mt-3 grid grid-cols-3 gap-px overflow-hidden rounded-ds-md border border-ds-border-subtle bg-ds-border-subtle'
+  'options-interactive-surface mt-4 grid grid-cols-3 gap-px overflow-hidden rounded-ds-lg border border-ds-border-subtle bg-ds-border-subtle'
 const HISTORY_METRIC_CELL_CLASS = 'bg-ds-surface-1 px-5 py-4 max-[760px]:px-4 max-[640px]:px-3 max-[640px]:py-3'
 const HISTORY_METRIC_LABEL_ROW_CLASS = 'flex items-center gap-2 text-xs font-medium leading-4 text-ds-text-muted'
 const HISTORY_METRIC_VALUE_CLASS =

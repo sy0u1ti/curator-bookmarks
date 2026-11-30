@@ -1,20 +1,34 @@
 import { useLayoutEffect } from 'react'
+import { useThemePreference, type ResolvedTheme } from '../../shared/theme'
 import { useNewtabInstantWallpaperView } from '../newtab-instant-wallpaper-store'
 
 const STARTUP_PREVIEW_CLASS = 'instant-wallpaper-startup-preview'
 
+function isDefaultSolidColor(color: string): boolean {
+  const normalized = String(color || '').trim().toLowerCase()
+  return !normalized || normalized === '#101013' || normalized === '#131313'
+}
+
+function resolveThemedSolidColor(color: string, hasImage: boolean, theme: ResolvedTheme): string {
+  if (!hasImage && isDefaultSolidColor(color)) {
+    return theme === 'light' ? '#DAD6CD' : '#131313'
+  }
+  return color
+}
+
 export function NewtabInstantWallpaperHost() {
   const view = useNewtabInstantWallpaperView()
+  const { resolved } = useThemePreference()
 
   useLayoutEffect(() => {
     const root = document.documentElement
-    syncPersistentWallpaperProperties(root, view)
+    syncPersistentWallpaperProperties(root, view, resolved)
     syncWallpaperState(root, view)
     root.classList.toggle(
       STARTUP_PREVIEW_CLASS,
       hasUsableStartupPreview(view.previewImage) && !view.remoteReady
     )
-  }, [view])
+  }, [view, resolved])
 
   return null
 }
@@ -26,10 +40,19 @@ function hasUsableStartupPreview(previewImage: string): boolean {
 
 function syncPersistentWallpaperProperties(
   root: HTMLElement,
-  view: ReturnType<typeof useNewtabInstantWallpaperView>
+  view: ReturnType<typeof useNewtabInstantWallpaperView>,
+  theme: ResolvedTheme
 ): void {
-  setOrRemoveProperty(root, '--bg', view.backgroundColor)
-  setOrRemoveProperty(root, '--wallpaper-placeholder-bg', view.placeholderColor)
+  const hasImage = Boolean(
+    (view.image && view.image !== 'none') ||
+    hasUsableStartupPreview(view.previewImage)
+  )
+  setOrRemoveProperty(root, '--bg', resolveThemedSolidColor(view.backgroundColor, hasImage, theme))
+  setOrRemoveProperty(
+    root,
+    '--wallpaper-placeholder-bg',
+    resolveThemedSolidColor(view.placeholderColor, hasImage, theme)
+  )
   setOrRemoveProperty(root, '--instant-wallpaper-image', view.image)
   setOrRemoveProperty(root, '--instant-wallpaper-preview-image', view.previewImage)
   setOrRemoveProperty(root, '--instant-wallpaper-size', view.size)

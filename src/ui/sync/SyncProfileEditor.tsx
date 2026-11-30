@@ -44,8 +44,8 @@ const OPTIONS_MODAL_TITLE_CLASS = 'm-0 text-base font-semibold leading-[1.35] te
 
 const LABEL_CLASS = 'text-xs font-semibold leading-[1.2] text-ds-text-muted'
 const FIELD_CLASS = 'flex min-w-0 flex-col gap-2'
-const INPUT_CLASS = 'bg-ds-surface-3 placeholder:text-ds-text-disabled'
-const SELECT_TRIGGER_CLASS = 'w-full bg-ds-surface-3 text-left'
+const INPUT_CLASS = 'bg-ds-app shadow-[inset_0_1.5px_3px_rgba(0,0,0,0.45)] placeholder:text-ds-text-muted'
+const SELECT_TRIGGER_CLASS = 'w-full bg-ds-surface-2 text-left'
 // The list is portalled to the body; it has to sit above the dialog that opened it.
 const SELECT_POSITIONER_CLASS = 'z-[10000]'
 const BODY_CLASS = 'ds-scrollbar grid gap-5 pr-1'
@@ -324,7 +324,7 @@ export function SyncProfileEditor({ profile, onClose, onSaved, embedded = false,
     if (field.secret) {
       return (
         <Field key={field.key} label={field.label} wide={wide}>
-          {id => <RevealInput id={id} revealLabel={field.label} revealed={revealPassword} onRevealChange={setRevealPassword}
+          {id => <RevealInput id={id} allowPaste revealLabel={field.label} revealed={revealPassword} onRevealChange={setRevealPassword}
             autoComplete="new-password" className={INPUT_CLASS} value={password}
             placeholder={profile?.secrets.password ? SAVED_SECRET_PLACEHOLDER : undefined}
             onValueChange={setPassword} />}
@@ -344,7 +344,15 @@ export function SyncProfileEditor({ profile, onClose, onSaved, embedded = false,
   const profileSubtitle = profile ? getSyncProfileTitle(profile) : ''
 
   return (
-    <div className="sync-profile-editor">
+    <div
+      className="sync-profile-editor"
+      onKeyDown={(event) => {
+        if ((event.metaKey || event.ctrlKey) && event.key === 'Enter' && !event.nativeEvent.isComposing && pending === null) {
+          event.preventDefault()
+          save()
+        }
+      }}
+    >
       <DialogHeader className={embedded ? 'popup-sync-editor-header' : 'flex items-start justify-between gap-3 pb-4'}>
         {embedded ? <Button data-sync-back size="icon-xs" variant="ghost" aria-label="返回同步列表" onClick={onClose}><Icon name="ArrowLeft" size={15} aria-hidden="true" /></Button> : null}
         <div className={embedded ? 'popup-sync-editor-heading' : 'min-w-0'}>

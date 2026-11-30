@@ -4,6 +4,7 @@ import { displayUrl } from '../../shared/text.js'
 import { AiClassificationResult } from '../../ui/ai/AiClassificationResult'
 import { Button } from '../../ui/base/Button'
 import { CheckboxControl } from '../../ui/base/Checkbox'
+import { useListExit } from '../../ui/motion/useListExit'
 import { OptionDetails } from './OptionDetails.js'
 import {
   AI_ANALYSIS_CHECKBOX_CLASS,
@@ -100,8 +101,9 @@ function scheduleTagPreviewMeasurement(callback: () => void): () => void {
 
 export function AiAnalysisResults() {
   const state = useAiAnalysisResults()
+  const rows = useListExit(state.results, (result) => String(result.id), 'ai-results')
 
-  if (!state.results.length) {
+  if (!rows.length) {
     return (
       <div className={AI_RESULTS_LIST_CLASS}>
         <div className={AI_RESULTS_EMPTY_CLASS}>{state.emptyMessage}</div>
@@ -111,8 +113,18 @@ export function AiAnalysisResults() {
 
   return (
     <div className={AI_RESULTS_LIST_CLASS}>
-      {state.results.map((result) => (
-        <AiNamingResultCard key={result.id} result={result} />
+      {rows.map((row) => (
+        <div
+          key={row.key}
+          ref={row.ref}
+          className="t-list-exit"
+          data-exiting={row.exiting ? 'true' : 'false'}
+          inert={row.exiting || undefined}
+        >
+          <div className="t-list-exit-inner">
+            <AiNamingResultCard result={row.item} />
+          </div>
+        </div>
       ))}
     </div>
   )
@@ -158,7 +170,7 @@ function AiNamingResultCard({ result }: { result: AiNamingResultCardViewModel })
   ), [result.confidenceLabel, result.confidenceScorePercent])
   const actions = useMemo(() => (
     <div className={AI_RESULT_ACTIONS_CLASS}>
-      <Button size="sm" variant="secondary" aria-label={result.openLabel}
+      <Button size="sm" variant="ghost" aria-label={result.openLabel}
         render={<a aria-label={result.openLabel} href={result.url} target="_blank" rel="noreferrer noopener" />}>
         打开页面
       </Button>
@@ -173,7 +185,7 @@ function AiNamingResultCard({ result }: { result: AiNamingResultCardViewModel })
           >
             应用建议
           </Button>
-          <Button variant="secondary" size="sm"
+          <Button variant="ghost" size="sm"
             className={AI_RESULT_ACTION_CLASS}
             type="button"
             aria-label={result.rejectLabel}

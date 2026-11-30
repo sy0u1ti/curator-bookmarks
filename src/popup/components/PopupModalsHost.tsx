@@ -133,14 +133,20 @@ const modalListClass = [
 const modalCompactListClass = cx(modalListClass, 'max-h-[170px]')
 const editFolderPickerClass = 'edit-folder-picker flex min-h-0 flex-col gap-1.5'
 const modalEditCardClass = cx(modalStandardCardClass, 'popup-edit-modal gap-2.5')
-const modalEditFormClass = 'popup-edit-form ds-scrollbar flex min-h-0 flex-col gap-2 overflow-y-auto overscroll-contain'
+const modalEditFormClass = 'popup-edit-form ds-scrollbar flex min-h-0 flex-col gap-2.5 overflow-y-auto overscroll-contain pb-1'
 const modalEditInlineFieldClass = 'grid grid-cols-[36px_minmax(0,1fr)] items-center gap-2'
 const modalEditTopFieldClass = 'grid grid-cols-[36px_minmax(0,1fr)] items-start gap-2'
-const modalEditCompactInputClass = cx(modalInputClass, 'h-[34px] min-h-[34px] px-2.5')
-const modalTagFieldBoxClass = [
-  'ds-scrollbar flex min-h-[34px] max-h-[58px] w-full flex-wrap items-center gap-1 overflow-y-auto rounded-ds-sm border border-ds-border bg-ds-surface-2 px-2 py-1 text-ds-text-primary',
+const modalEditCompactInputClass = [
+  'h-9 min-h-9 w-full rounded-ds-sm border border-ds-border bg-ds-app px-2.5 text-[13px] leading-normal text-ds-text-primary shadow-[inset_0_1.5px_3px_rgba(0,0,0,0.42)] outline-none',
   'transition-[border-color,background-color] duration-ds-fast ease-ds-standard',
-  'hover:border-ds-border-hover focus-within:border-ds-focus focus-within:bg-ds-hover'
+  'placeholder:text-ds-text-muted',
+  'hover:border-ds-border-hover focus:border-ds-focus focus:bg-ds-surface-1',
+  'disabled:opacity-50 data-[disabled]:opacity-50'
+].join(' ')
+const modalTagFieldBoxClass = [
+  'ds-scrollbar flex min-h-9 max-h-[58px] w-full flex-wrap items-center gap-1 overflow-y-auto rounded-ds-sm border border-ds-border bg-ds-app px-2 py-1 text-ds-text-primary shadow-[inset_0_1.5px_3px_rgba(0,0,0,0.42)]',
+  'transition-[border-color,background-color] duration-ds-fast ease-ds-standard',
+  'hover:border-ds-border-hover focus-within:border-ds-focus focus-within:bg-ds-surface-1'
 ].join(' ')
 const modalTagInlineInputClass =
   'min-w-[88px] flex-1 border-0 bg-transparent px-0.5 py-0.5 text-[13px] leading-[1.35] text-ds-text-primary outline-none placeholder:text-ds-text-muted disabled:opacity-50'
@@ -163,10 +169,10 @@ const modalTagSuggestionClass = [
 const modalTagSuggestionSelectedClass =
   'border-ds-accent/55 bg-ds-accent-soft text-ds-text-primary hover:border-ds-accent hover:bg-ds-accent-soft hover:text-ds-text-primary'
 const modalEditNotesTextareaClass = [
-  'ds-scrollbar min-h-[48px] max-h-[60px] w-full resize-none rounded-ds-sm border border-ds-border bg-ds-surface-2 px-2.5 py-1.5 text-[13px] leading-[1.45] text-ds-text-primary outline-none',
+  'ds-scrollbar min-h-[54px] max-h-[72px] w-full resize-none rounded-ds-sm border border-ds-border bg-ds-app px-2.5 py-1.5 text-[13px] leading-[1.45] text-ds-text-primary shadow-[inset_0_1.5px_3px_rgba(0,0,0,0.42)] outline-none',
   'transition-[border-color,background-color] duration-ds-fast ease-ds-standard',
   'placeholder:text-ds-text-muted',
-  'hover:border-ds-border-hover focus:border-ds-focus focus:bg-ds-hover',
+  'hover:border-ds-border-hover focus:border-ds-focus focus:bg-ds-surface-1',
   'disabled:opacity-50'
 ].join(' ')
 const modalEditFolderBarClass =
@@ -1032,33 +1038,31 @@ function EditBookmarkModal({
                 unstyled
               />
             </div>
-            <div
-              className="flex h-6 min-h-6 items-center gap-1 overflow-x-auto overflow-y-hidden whitespace-nowrap [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
-              aria-label="可选已有标签"
-            >
-              {view.suggestedTags.length ? (
-                view.suggestedTags.map((tag) => (
-                  <button
-                    key={tag}
-                    type="button"
-                    className={cx(modalTagSuggestionClass, 'shrink-0')}
-                    disabled={view.tagsDisabled}
-                    onClick={() => dispatchPopupModalAction('edit-tag-add', tag)}
-                  >
-                    <Icon name="Plus" size={10} className="shrink-0" aria-hidden="true" />
-                    <span className="min-w-0 truncate">{tag}</span>
-                  </button>
-                ))
-              ) : (
-                <span className="text-xs text-ds-text-muted">
-                  {metadataLoadFailed
-                    ? '已有标签加载失败'
-                    : !view.metadataLoaded
-                      ? '正在加载常用标签…'
-                      : '回车或逗号可添加标签'}
-                </span>
-              )}
-            </div>
+            {view.suggestedTags.length > 0 || metadataLoadFailed || !view.metadataLoaded ? (
+              <div
+                className="flex h-6 min-h-6 items-center gap-1 overflow-x-auto overflow-y-hidden whitespace-nowrap [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+                aria-label="可选已有标签"
+              >
+                {view.suggestedTags.length ? (
+                  view.suggestedTags.map((tag) => (
+                    <button
+                      key={tag}
+                      type="button"
+                      className={cx(modalTagSuggestionClass, 'shrink-0')}
+                      disabled={view.tagsDisabled}
+                      onClick={() => dispatchPopupModalAction('edit-tag-add', tag)}
+                    >
+                      <Icon name="Plus" size={10} className="shrink-0" aria-hidden="true" />
+                      <span className="min-w-0 truncate">{tag}</span>
+                    </button>
+                  ))
+                ) : (
+                  <span className="text-xs text-ds-text-muted">
+                    {metadataLoadFailed ? '已有标签加载失败' : '正在加载常用标签…'}
+                  </span>
+                )}
+              </div>
+            ) : null}
           </div>
         </div>
         <label className={modalEditTopFieldClass} htmlFor="edit-notes-input">

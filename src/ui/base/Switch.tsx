@@ -31,11 +31,11 @@ const VISUALLY_HIDDEN_INPUT_STYLE: InputStyle = {
   width: 1
 }
 
-const SWITCH_ROOT_CLASS = 't-toggle relative inline-block h-6 w-11 rounded-full border border-ds-border bg-ds-hover outline-none transition-[background-color,border-color,transform] duration-ds-fast ease-ds-standard data-[checked]:border-ds-border-hover data-[checked]:bg-ds-accent focus-visible:border-ds-focus focus-visible:shadow-ds-focus active:scale-[var(--ds-press-scale)] data-[disabled]:opacity-50 motion-reduce:transition-none motion-reduce:active:scale-100'
+const SWITCH_ROOT_CLASS =
+  't-toggle relative inline-flex h-6 w-11 shrink-0 cursor-pointer items-center rounded-full border border-ds-border bg-[var(--ds-switch-track-off)] p-[2px] shadow-[var(--ds-switch-track-shadow)] outline-none transition-[background-color,border-color,box-shadow,opacity] duration-ds-standard ease-ds-standard hover:border-ds-border-hover data-[checked]:border-ds-border-hover data-[checked]:bg-[var(--ds-switch-track-on)] data-[checked]:shadow-[var(--ds-switch-track-on-shadow)] focus-visible:border-ds-focus focus-visible:shadow-ds-focus disabled:opacity-40 motion-reduce:duration-[80ms]'
 
-/* CSS owns thumb travel through `translate`, so the thumb centers with auto
-   margins instead. A 2px inset on every side keeps travel equal to --toggle-travel. */
-const SWITCH_THUMB_CLASS = 't-toggle-thumb absolute inset-y-0 left-0.5 my-auto size-[18px] rounded-full bg-ds-text-secondary data-[checked]:bg-ds-accent-contrast motion-reduce:transition-none'
+const SWITCH_THUMB_CLASS =
+  't-toggle-thumb pointer-events-none block size-[18px] rounded-full bg-[var(--ds-switch-thumb-off)] shadow-[var(--ds-switch-thumb-shadow)] data-[checked]:translate-x-[var(--toggle-travel)] data-[checked]:bg-[var(--ds-switch-thumb-on)] data-[checked]:shadow-[var(--ds-switch-thumb-on-shadow)] motion-reduce:transition-none'
 
 export type SwitchControlProps = Omit<BaseSwitchRootProps, 'className' | 'children' | 'inputRef'> & {
   className?: string

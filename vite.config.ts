@@ -16,6 +16,8 @@ const NEWTAB_BOOKMARK_PREBOOT_ROUTE = '/newtab-bookmark-preboot.js'
 const NEWTAB_BOOKMARK_PREBOOT_ENTRY = 'src/newtab/newtab-bookmark-preboot-entry.ts'
 const POPUP_PREBOOT_ROUTE = '/popup-preboot.js'
 const POPUP_PREBOOT_ENTRY = 'src/popup/popup-preboot.ts'
+const THEME_PREBOOT_ROUTE = '/theme-preboot.js'
+const THEME_PREBOOT_ENTRY = 'src/shared/theme-preboot.ts'
 const SYNC_ENGINE_MODULE = 'virtual:curator-sync-engine'
 const RESOLVED_SYNC_ENGINE_MODULE = `\0${SYNC_ENGINE_MODULE}`
 const NEWTAB_MODULE_PRELOAD_TAG_PATTERN = /^[ \t]*<link\b(?=[^>]*\brel=(["'])modulepreload\1)[^>]*>[^\S\r\n]*(?:\r?\n)?/gim
@@ -184,6 +186,59 @@ function popupPrebootPlugin(minify: boolean): Plugin {
   }
 }
 
+
+function themePrebootPlugin(minify: boolean): Plugin {
+  const TARGET_HTML_SUFFIXES = [
+    '/src/options/options.html',
+    '/src/popup/popup.html',
+    '/src/sidepanel/sidepanel.html',
+    '/src/archive/archive.html',
+    '/src/newtab/newtab.html'
+  ]
+  return {
+    name: 'curator-theme-preboot',
+    transformIndexHtml: {
+      order: 'post',
+      handler(html, context) {
+        if (!TARGET_HTML_SUFFIXES.some((suffix) => context.path.endsWith(suffix)) || html.includes(THEME_PREBOOT_ROUTE)) {
+          return html
+        }
+        const scriptTag = `    <script src="${THEME_PREBOOT_ROUTE}"></script>`
+        const firstStyleOrLink = html.search(/<(?:style|link\s+rel="stylesheet")/i)
+        if (firstStyleOrLink >= 0) {
+          const lineStart = html.lastIndexOf('\n', firstStyleOrLink) + 1
+          return `${html.slice(0, lineStart)}${scriptTag}\n${html.slice(lineStart)}`
+        }
+        return html.replace('</head>', `${scriptTag}\n  </head>`)
+      }
+    },
+    configureServer(server) {
+      server.middlewares.use(THEME_PREBOOT_ROUTE, async (_request, response, next) => {
+        try {
+          const source = await buildThemePrebootScript(minify)
+          response.statusCode = 200
+          response.setHeader('content-type', 'text/javascript; charset=utf-8')
+          response.end(source)
+        } catch (error) {
+          next(error)
+        }
+      })
+    },
+    async generateBundle() {
+      const source = await buildThemePrebootScript(minify)
+      this.emitFile({
+        type: 'asset',
+        fileName: THEME_PREBOOT_ROUTE.slice(1),
+        source
+      })
+    }
+  }
+}
+
+async function buildThemePrebootScript(minify: boolean): Promise<string> {
+  return buildBrowserIifeScript(THEME_PREBOOT_ENTRY, minify)
+}
+
 async function buildInstantWallpaperBootScript(minify: boolean): Promise<string> {
   return buildBrowserIifeScript(INSTANT_WALLPAPER_BOOT_ENTRY, minify)
 }
@@ -289,7 +344,7 @@ export default defineConfig(({ mode }) => {
 
   return {
     define: { __CURATOR_BUILD_ID__: JSON.stringify(buildId) },
-    plugins: [react(), tailwindcss(), syncEnginePlugin(!debugSourcemap, buildId, oauth), instantWallpaperBootPlugin(!debugSourcemap), popupPrebootPlugin(!debugSourcemap), crx({ manifest: buildManifest })],
+    plugins: [react(), tailwindcss(), syncEnginePlugin(!debugSourcemap, buildId, oauth), instantWallpaperBootPlugin(!debugSourcemap), themePrebootPlugin(!debugSourcemap), popupPrebootPlugin(!debugSourcemap), crx({ manifest: buildManifest })],
     build: {
       outDir: mode === 'release' ? 'release/dist' : 'dist',
       emptyOutDir: true,

@@ -26,19 +26,11 @@ const DESCRIPTION_ID = 'bookmark-peek-enabled-description'
 const DEFAULT_COPY = '悬停书签或按 Alt+I 时显示信息预览卡片；在新标签页、弹窗与侧边栏同步生效。'
 const STATUS_RESERVE = [DEFAULT_COPY, '书签速览设置读取失败。', '书签速览设置保存失败。']
 
-export function BookmarkPeekSettings() {
+export function BookmarkPeekSettings({ embedded = false }: { embedded?: boolean } = {}) {
   const state = useBookmarkPeekEnabledState()
 
-  return (
-    <AiProviderCard
-      className={AI_SETTINGS_NARROW_CARD_CLASS}
-      title={CARD_TITLE}
-      headerClassName={AI_SETTINGS_HEADER_CLASS}
-      iconName={false}
-      bodyClassName={`${AI_SETTINGS_BODY_CLASS} ${state.loading ? '' : AI_SETTINGS_READY_BODY_CLASS}`}
-      aria-busy={state.loading ? 'true' : undefined}
-    >
-      <div id="settings-bookmark-peek" className={AI_SETTINGS_ROW_CLASS}>
+  const row = (
+      <div id="settings-bookmark-peek" className={AI_SETTINGS_ROW_CLASS} aria-busy={embedded && state.loading ? 'true' : undefined}>
         <span className={AI_SETTINGS_COPY_CLASS}>
           <strong className={AI_SETTINGS_ROW_TITLE_CLASS}>书签速览卡</strong>
           <StatusMessage
@@ -69,6 +61,20 @@ export function BookmarkPeekSettings() {
           )}
         </span>
       </div>
+  )
+
+  if (embedded) return row
+
+  return (
+    <AiProviderCard
+      className={AI_SETTINGS_NARROW_CARD_CLASS}
+      title={CARD_TITLE}
+      headerClassName={AI_SETTINGS_HEADER_CLASS}
+      iconName={false}
+      bodyClassName={`${AI_SETTINGS_BODY_CLASS} ${state.loading ? '' : AI_SETTINGS_READY_BODY_CLASS}`}
+      aria-busy={state.loading ? 'true' : undefined}
+    >
+      {row}
     </AiProviderCard>
   )
 }

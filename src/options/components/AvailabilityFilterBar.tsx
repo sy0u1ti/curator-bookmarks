@@ -2,9 +2,10 @@ import { Button } from '../../ui/base/Button'
 import { handleAvailabilityPanelAction } from '../options-controller'
 import { useAvailabilityFilters } from './availability-overview-store.js'
 
-const AVAILABILITY_FILTER_BAR_CLASS = 'mt-3 flex flex-wrap items-center gap-2'
+const AVAILABILITY_FILTER_BAR_CLASS =
+  'mt-4 inline-flex max-w-full flex-wrap items-center gap-1 rounded-ds-md bg-black/30 p-1'
 const AVAILABILITY_FILTER_BUTTON_CLASS =
-  'rounded-ds-sm whitespace-nowrap aria-pressed:border-ds-border-hover aria-pressed:bg-ds-selected aria-pressed:text-ds-text-primary'
+  'h-7 rounded-ds-sm whitespace-nowrap px-2.5 text-xs aria-pressed:border-ds-border-hover aria-pressed:bg-ds-surface-3 aria-pressed:text-ds-text-primary aria-pressed:shadow-[inset_0_1px_0_rgba(255,255,255,0.09),0_1px_2px_rgba(0,0,0,0.34)]'
 
 export function AvailabilityFilterBar() {
   const state = useAvailabilityFilters()
@@ -16,7 +17,7 @@ export function AvailabilityFilterBar() {
           className={AVAILABILITY_FILTER_BUTTON_CLASS}
           size="sm"
           type="button"
-          variant="secondary"
+          variant="ghost"
           aria-pressed={item.active}
           key={item.filter}
           onClick={() => handleAvailabilityPanelAction({
@@ -24,7 +25,8 @@ export function AvailabilityFilterBar() {
             filter: item.filter
           })}
         >
-          {item.label} {item.count}
+          <span>{item.label}</span>
+          <span className="tabular-nums opacity-70">{item.count}</span>
         </Button>
       ))}
     </div>

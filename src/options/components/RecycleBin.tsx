@@ -18,9 +18,9 @@ import type { RecycleEntryViewModel } from './recycle-bin-types.js'
 
 const RECYCLE_RESULTS_SECTION_CLASS = `${OPTION_LIST_SECTION_CLASS} mt-3`
 const RECYCLE_FILTER_BAR_CLASS =
-  'grid gap-2.5 border-b border-ds-border-subtle bg-ds-page/45 px-5 py-3.5 max-[760px]:px-4'
+  'flex flex-wrap items-center justify-between gap-4 border-b border-ds-border-subtle bg-ds-app/45 px-6 py-4 max-[760px]:flex-col max-[760px]:items-stretch max-[760px]:px-4'
 // Row spacing lives on .t-list-exit-inner so a removed card collapses its gap too.
-const RECYCLE_ENTRY_LIST_CLASS = 'flex flex-col divide-y divide-ds-border-subtle [--list-exit-gap:0px]'
+const RECYCLE_ENTRY_LIST_CLASS = 'options-inset-rows flex flex-col [--list-exit-gap:0px]'
 const RECYCLE_PAGE_SIZE = 30
 const RECYCLE_STATUS_RESERVE = ['当前页已选 30 条，其他页或筛选外已选 999 条。']
 const RECYCLE_CARD_CLASS =
@@ -65,8 +65,22 @@ export function RecycleBin() {
     hasRows ? (
       <div className={RECYCLE_RESULTS_SECTION_CLASS}>
         <div className={RECYCLE_FILTER_BAR_CLASS}>
-          <Input aria-label="搜索回收站记录" placeholder="搜索标题、网址或原文件夹" value={query} onChange={event => { setQuery(event.target.value); setPage(0) }} />
-          <StatusMessage className="m-0 min-h-8! text-xs leading-relaxed text-ds-text-secondary" tone={pending || readFailed ? 'warning' : 'neutral'} reserve={RECYCLE_STATUS_RESERVE}>
+          <Input
+            className="min-w-[220px] flex-1"
+            aria-label="搜索回收站记录"
+            placeholder="搜索标题、网址或原文件夹"
+            value={query}
+            onChange={event => { setQuery(event.target.value); setPage(0) }}
+            onKeyDown={event => {
+              if (event.key === 'Escape' && !event.nativeEvent.isComposing && query) {
+                event.preventDefault()
+                event.stopPropagation()
+                setQuery('')
+                setPage(0)
+              }
+            }}
+          />
+          <StatusMessage className="m-0 shrink-0 text-xs leading-5 tabular-nums text-ds-text-muted" tone={pending || readFailed ? 'warning' : 'neutral'} reserve={RECYCLE_STATUS_RESERVE}>
             {pending || readFailed ? <>{readFailed ? '读取失败，仍显示上次的记录。' : '删除已确认，回收记录尚未同步。'}<Button size="sm" variant="ghost" onClick={retry}>{retryLabel}</Button></> : state.selectedIds.size > 0
               ? `当前页已选 ${visibleSelectedCount} 条，其他页或筛选外已选 ${hiddenSelectedCount} 条。`
               : `共 ${filtered.length} 条`}

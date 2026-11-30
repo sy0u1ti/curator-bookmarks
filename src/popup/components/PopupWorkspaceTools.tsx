@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { Button } from '../../ui/base/Button'
+import { CloseButton } from '../../ui/base/CloseButton'
 import { Tooltip } from '../../ui/base/Tooltip'
 import { DialogBackdrop, DialogOverlay, DialogPanel, DialogTitle } from '../../ui/base/Dialog'
 import { Icon } from '../../ui/icons/Icon'
@@ -68,20 +69,34 @@ export function PopupKeyboardHelpDialog() {
   return (
     <DialogOverlay open={open} onOpenChange={setPopupKeyboardHelpOpen} keepMounted={false} className="fixed inset-0 z-[200] grid place-items-center p-3">
       <DialogBackdrop className="absolute inset-0 bg-black/70" />
-      <DialogPanel id="popup-keyboard-help-dialog" className="relative max-h-[calc(100dvh-24px)] w-full max-w-lg overflow-y-auto rounded-ds-card border border-ds-border bg-ds-surface-2 ds-inset-card text-ds-text-primary" initialFocus={() => document.getElementById('popup-keyboard-help-title')}>
-        <DialogTitle id="popup-keyboard-help-title" tabIndex={-1} className="text-base font-semibold outline-none">键盘操作</DialogTitle>
-        <div className="my-4 grid gap-4">
-          {shortcutGroups.map((group) => (
-            <section className="grid gap-2" key={group.title} aria-label={group.title}>
-              <h3 className="m-0 text-sm font-semibold text-ds-text-secondary">{group.title}</h3>
-              <dl className="m-0 grid gap-2 text-sm">
-                {group.rows.map(([key, label]) => <div key={key} className="grid grid-cols-[minmax(110px,0.7fr)_minmax(0,1fr)] gap-3 border-b border-ds-border-subtle py-2"><dt><kbd className="font-mono text-xs">{key}</kbd></dt><dd className="text-ds-text-secondary">{label}</dd></div>)}
-              </dl>
-            </section>
-          ))}
+      <DialogPanel id="popup-keyboard-help-dialog" className="relative flex max-h-[calc(100dvh-24px)] w-full max-w-lg flex-col overflow-hidden rounded-ds-card border border-ds-border bg-ds-surface-2 p-0 text-ds-text-primary shadow-[inset_0_1px_0_rgba(255,255,255,0.08)]" initialFocus={() => document.getElementById('popup-keyboard-help-title')}>
+        <header className="flex shrink-0 items-center justify-between gap-3 border-b border-ds-border-subtle px-5 py-3.5">
+          <DialogTitle id="popup-keyboard-help-title" tabIndex={-1} className="m-0 text-base font-semibold outline-none">键盘操作</DialogTitle>
+          <CloseButton label="关闭键盘帮助" size="icon-sm" variant="ghost" iconSize={16} onClick={() => setPopupKeyboardHelpOpen(false)} />
+        </header>
+        <div className="popup-kbd-help-body ds-scrollbar min-h-0 flex-1 overflow-y-auto overscroll-contain px-5 pt-4 pb-6">
+          <div className="grid gap-5">
+            {shortcutGroups.map((group) => (
+              <section className="grid gap-2" key={group.title} aria-label={group.title}>
+                <h3 className="m-0 text-xs font-semibold tracking-[0.02em] text-ds-text-muted">{group.title}</h3>
+                <dl className="m-0 divide-y divide-ds-border-subtle/70 text-[13px]">
+                  {group.rows.map(([key, label]) => (
+                    <div key={key} className="grid grid-cols-[minmax(128px,0.72fr)_minmax(0,1fr)] items-center gap-3 py-2">
+                      <dt className="min-w-0">
+                        <kbd className="inline-flex max-w-full items-center rounded-ds-xs border border-white/[0.12] bg-ds-surface-3/85 px-1.5 py-0.5 font-mono text-[11px] font-medium leading-4 text-ds-text-primary shadow-[inset_0_1px_0_rgba(255,255,255,0.08),0_1px_0_rgba(0,0,0,0.45)]">{key}</kbd>
+                      </dt>
+                      <dd className="m-0 text-ds-text-secondary">{label}</dd>
+                    </div>
+                  ))}
+                </dl>
+              </section>
+            ))}
+          </div>
         </div>
-        <p className="mb-4 text-xs text-ds-text-secondary">浏览器全局快捷键可在设置页的“快捷键”中查看和调整。</p>
-        <Button variant="secondary" onClick={() => setPopupKeyboardHelpOpen(false)}>关闭帮助</Button>
+        <footer className="flex shrink-0 items-center justify-between gap-3 border-t border-ds-border-subtle bg-ds-surface-1/60 px-5 py-3">
+          <p className="m-0 text-xs text-ds-text-muted">全局快捷键可在设置页“快捷键”中调整。</p>
+          <Button size="sm" variant="secondary" onClick={() => setPopupKeyboardHelpOpen(false)}>关闭帮助</Button>
+        </footer>
       </DialogPanel>
     </DialogOverlay>
   )

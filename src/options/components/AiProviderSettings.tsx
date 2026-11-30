@@ -111,6 +111,18 @@ export function AiProviderSettings({
     <>
       <AiProviderCard
         id="ai-provider-settings"
+        onKeyDown={(event) => {
+          if (
+            (event.metaKey || event.ctrlKey) &&
+            event.key === 'Enter' &&
+            !event.nativeEvent.isComposing &&
+            state.showSaveSettingsButton &&
+            !state.saveDisabled
+          ) {
+            event.preventDefault()
+            handleAiProviderSettingsAction({ action: 'save' })
+          }
+        }}
         className={[
           AI_PROVIDER_CARD_CLASS,
           attention ? AI_PROVIDER_CARD_ATTENTION_CLASS : ''
@@ -147,6 +159,7 @@ export function AiProviderSettings({
             <label className={AI_PROVIDER_FIELD_LABEL_CLASS} htmlFor="ai-api-key">API Key</label>
             <RevealInput
               id="ai-api-key"
+              allowPaste
               className={AI_PROVIDER_INPUT_CLASS}
               revealed={state.revealApiKey}
               onRevealChange={(value) => handleAiProviderSettingsAction({ action: 'toggle-api-key', value })}

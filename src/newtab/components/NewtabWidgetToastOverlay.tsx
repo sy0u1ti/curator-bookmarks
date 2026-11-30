@@ -39,13 +39,15 @@ export function NewtabWidgetToastOverlay({
         role={isError ? 'alert' : 'status'}
         aria-live={isError ? 'assertive' : 'polite'}
         className={cx(
-          'pointer-events-auto inline-flex max-w-full items-center gap-2 rounded-full border px-3 py-1 text-[11px] font-medium leading-[1.35] shadow-[var(--ds-shadow-popover)] transition-opacity duration-ds-fast ease-ds-standard motion-reduce:transition-none',
+          'newtab-widget-toast-pill pointer-events-auto inline-flex max-w-full items-center gap-2 rounded-full border px-3 py-1 text-[11px] font-medium leading-[1.35] shadow-[var(--ds-shadow-popover)] transition-opacity duration-ds-fast ease-ds-standard motion-reduce:transition-none',
           'bg-[var(--newtab-panel-bg-raised)]',
           isError
             ? 'border-ds-danger/45 text-ds-danger-text'
             : isSuccess
               ? 'border-ds-success/45 text-ds-success-text'
-              : 'border-ds-border text-ds-text-primary'
+              : actionLabel
+                ? 'border-ds-border text-ds-text-primary'
+                : 'border-ds-border-subtle/70 text-ds-text-secondary shadow-none'
         )}
       >
         <span className="min-w-0 truncate">{trimmed}</span>

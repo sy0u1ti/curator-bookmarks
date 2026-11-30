@@ -1,5 +1,4 @@
 :root {
-  color-scheme: dark;
 
   --popup-row-label-inset: 12px;
   --popup-radius-surface: var(--ds-radius-md);
@@ -22,6 +21,10 @@ html:not([data-curator-surface="options"]) {
    not nested radius levels. Their loading placeholders use this same role. */
 .popup-surface {
   border-radius: var(--popup-radius-surface);
+}
+
+.popup-surface:not(.popup-main-pane-skeleton):not(.popup-page-skeleton) {
+  box-shadow: inset 0 1px 0 var(--ds-rim-specular);
 }
 
 .popup-main-pane > header,
@@ -339,9 +342,14 @@ html:not([data-curator-surface="options"]) {
   background: transparent;
 }
 
+.popup-surface {
+  box-shadow: inset 0 1px 0 var(--ds-rim-specular);
+}
+
 .popup-t-skel .t-skel-skeleton.popup-surface,
 .popup-t-skel .t-skel-skeleton .popup-surface {
   background: transparent;
+  box-shadow: none;
 }
 
 .popup-t-skel .t-skel-skeleton .popup-surface > header {
@@ -498,10 +506,10 @@ html:not([data-curator-surface="options"]) body::after {
 .popup-active-result-indicator,
 .popup-folder-picker-card::after {
   border-radius: var(--ds-radius-sm);
-  background: rgba(245, 245, 247, 0.08);
+  background: var(--ds-selected);
   box-shadow:
-    0 0 0 1px rgba(245, 245, 247, 0.045),
-    0 0 18px rgba(245, 245, 247, 0.10);
+    0 0 0 1px var(--ds-border-subtle),
+    0 0 16px color-mix(in srgb, var(--ds-text-primary) 7%, transparent);
 }
 
 .popup-active-result-indicator {
@@ -660,8 +668,9 @@ html:not([data-curator-surface="options"]) body::after {
 .popup-main-row:focus-within .popup-row-actions:not([data-collapsed="true"]) .popup-row-actions-trigger,
 .popup-row-actions[data-active="true"]:not([data-collapsed="true"]) .popup-row-actions-trigger,
 .popup-row-actions[data-open="true"]:not([data-collapsed="true"]) .popup-row-actions-trigger {
-  background: var(--ds-surface-2);
-  color: var(--ds-text-secondary);
+  opacity: 1;
+  background: var(--ds-surface-3);
+  color: var(--ds-text-primary);
 }
 
 @container popup (max-width: 440px) {
@@ -947,9 +956,7 @@ html:not([data-curator-surface="options"]) body::after {
   border: 1px solid var(--ds-border-hover);
   border-radius: var(--ds-radius-sm);
   background: var(--ds-surface-3);
-  box-shadow:
-    0 1px 2px rgba(0, 0, 0, 0.2),
-    0 12px 24px -12px rgba(0, 0, 0, 0.72);
+  box-shadow: var(--ds-shadow-popover);
   color: var(--ds-text-primary);
   opacity: 0.98;
   transform-origin: 0 0;
@@ -1042,10 +1049,9 @@ html:not([data-curator-surface="options"]) body::after {
   padding: 6px 8px 6px 12px;
   border-radius: var(--ds-radius-md);
   border: 1px solid var(--ds-border-hover);
-  background: var(--ds-surface-2);
-  box-shadow:
-    0 1px 2px rgba(0, 0, 0, 0.28),
-    0 12px 26px -10px rgba(0, 0, 0, 0.78);
+  background: color-mix(in srgb, var(--ds-surface-2) 92%, transparent);
+  backdrop-filter: blur(14px);
+  box-shadow: var(--ds-shadow-floating);
   animation: popup-selection-dock-enter var(--ds-motion-standard) var(--ds-ease-settle);
 }
 

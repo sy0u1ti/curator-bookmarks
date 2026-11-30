@@ -15,6 +15,7 @@ import { Popover } from '../../ui/base/Popover'
 import { Icon } from '../../ui/icons/Icon'
 import type { IconName } from '../../ui/icons/icon-map'
 import { cx } from '../../ui/base/utils'
+import { useListExit } from '../../ui/motion/useListExit'
 import {
   handleAvailabilityResultAction,
   replaceAvailabilityBookmarkWithWaybackSnapshot
@@ -102,17 +103,28 @@ export function AvailabilityResults({ kind }: { kind: AvailabilityResultPanelKin
     }
   }, [])
 
-  if (!state.results.length) return <OptionEmptyState embedded className="px-5 py-6 max-[760px]:px-4" title={state.emptyMessage} />
+  const rows = useListExit(state.results, result => String(result.bookmarkId), kind)
+
+  if (!rows.length) return <OptionEmptyState embedded className="px-6 py-6 max-[760px]:px-4" title={state.emptyMessage} />
   return (
     <>
-      {state.results.map(result => (
-        <AvailabilityResultCard
-          key={result.bookmarkId}
-          kind={kind}
-          result={result}
-          hasSnapshot={Boolean(result.bookmarkId && snapshotIds.has(result.bookmarkId))}
-          onOpenSnapshot={setSnapshotTarget}
-        />
+      {rows.map(row => (
+        <div
+          key={row.key}
+          ref={row.ref}
+          className="t-list-exit"
+          data-exiting={row.exiting ? 'true' : 'false'}
+          inert={row.exiting || undefined}
+        >
+          <div className="t-list-exit-inner">
+            <AvailabilityResultCard
+              kind={kind}
+              result={row.item}
+              hasSnapshot={Boolean(row.item.bookmarkId && snapshotIds.has(row.item.bookmarkId))}
+              onOpenSnapshot={setSnapshotTarget}
+            />
+          </div>
+        </div>
       ))}
       {snapshotDialogMounted ? (
         <Suspense fallback={null}>
@@ -317,22 +329,23 @@ function AvailabilityResultCard({ kind, result, hasSnapshot, onOpenSnapshot }: {
       </div>
       <p className="mb-0 mt-1.5 text-[13px] leading-[1.55] text-ds-text-secondary">{result.summary}</p>
       <OptionDetails
-        className="mt-2.5"
+        className="mt-3"
         label="检测详情"
         ariaLabel={'检测详情：' + result.title}
+        triggerVariant="ghost"
         actions={<>
-          {result.url ? <Button size="sm" variant="secondary" aria-label={result.openLabel} render={<a aria-label={result.openLabel} href={result.url} target="_blank" rel="noreferrer noopener" />}>
-            <Icon name="ExternalLink" size={14} aria-hidden="true" />打开
-          </Button> : null}
           {result.selectable ? <Button size="sm" variant="secondary" disabled={result.retestDisabled} aria-label={(result.retestLabel || '重新检测') + '：' + result.title}
             onClick={() => handleAvailabilityResultAction({ action: 'retest', bookmarkId: result.bookmarkId, panel: kind })}>
             <Icon name="RefreshCw" size={14} aria-hidden="true" />{result.retestLabel || '重新检测'}
+          </Button> : null}
+          {result.url ? <Button size="sm" variant="ghost" aria-label={result.openLabel} render={<a aria-label={result.openLabel} href={result.url} target="_blank" rel="noreferrer noopener" />}>
+            <Icon name="ExternalLink" size={14} aria-hidden="true" />打开
           </Button> : null}
           {hasSnapshot && result.bookmarkId ? (
           <Button
             type="button"
             size="sm"
-            variant="secondary"
+            variant="ghost"
             data-availability-action="read-snapshot"
             onClick={(event) => onOpenSnapshot({ bookmarkId: result.bookmarkId, title: result.title, url: result.url, triggerElement: event.currentTarget })}
           >
@@ -359,7 +372,7 @@ function AvailabilityResultCard({ kind, result, hasSnapshot, onOpenSnapshot }: {
               trigger={
                 <Button
                   size="sm"
-                  variant="secondary"
+                  variant="ghost"
                   disabled={waybackBusy}
                   aria-label={'查找时光机存档：' + result.title}
                 >
@@ -468,12 +481,12 @@ function AvailabilityResultCard({ kind, result, hasSnapshot, onOpenSnapshot }: {
               </div>
             </Popover>
           ) : null}
-          {result.selectable ? <Button size="sm" variant="secondary" disabled={result.deleteDisabled}
+          {result.selectable ? <Button size="sm" variant="ghost" className="hover:bg-ds-danger-soft hover:text-ds-danger-text" disabled={result.deleteDisabled}
             aria-label={'删除书签：' + result.title}
             onClick={() => handleAvailabilityResultAction({ action: 'delete', bookmarkId: result.bookmarkId, panel: kind })}>
             <Icon name="Trash2" size={14} aria-hidden="true" />删除
           </Button> : null}
-          <OptionActionsMenu actions={actions} label={'更多操作：' + result.title} />
+          <OptionActionsMenu actions={actions} label={'更多操作：' + result.title} triggerVariant="ghost" />
         </>}
       >
         <div className="grid min-w-0 gap-3">

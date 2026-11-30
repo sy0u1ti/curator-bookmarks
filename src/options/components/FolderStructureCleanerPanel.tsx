@@ -891,6 +891,15 @@ export function FolderStructureCleanerPanel({
                 placeholder="搜索文件夹名称或目录路径…"
                 className="w-full pl-8"
                 onChange={(event) => setSearchQuery(event.target.value)}
+                onKeyDown={(event) => {
+                  if (event.key !== 'Escape' || event.nativeEvent.isComposing) return
+                  if (searchQuery) {
+                    event.preventDefault()
+                    setSearchQuery('')
+                  } else {
+                    event.currentTarget.blur()
+                  }
+                }}
               />
             </div>
 
@@ -947,6 +956,8 @@ export function FolderStructureCleanerPanel({
           <div className="p-5">
             <OptionEmptyState
               embedded
+              align="center"
+              className="py-6"
               title="书签目录结构已很整洁"
               description={`共扫描 ${scanPlan.summary.scannedFolderCount} 个用户文件夹，未发现空文件夹、单层套娃链或同名重复夹。`}
             />
@@ -955,6 +966,8 @@ export function FolderStructureCleanerPanel({
           <div className="p-5">
             <OptionEmptyState
               embedded
+              align="center"
+              className="py-6"
               title="当前筛选条件下无匹配项"
               description="可以切换上方分类标签或清空搜索关键词查看全部结构问题。"
               actions={[

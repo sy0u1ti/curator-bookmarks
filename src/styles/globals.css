@@ -214,7 +214,7 @@ body {
 
 /* 内容自己再往退出方向让一点，纯高度塌陷读起来像被裁掉而不是离开。 */
 .t-list-exit[data-exiting="true"] > .t-list-exit-inner > * {
-  transform: translate3d(0, calc(0px - var(--list-exit-shift)), 0);
+  transform: translate3d(0, calc(0px - var(--list-exit-shift)), 0) scale(0.985);
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -413,20 +413,42 @@ body {
 .curator-dialog-body::-webkit-scrollbar-thumb,
 .base-select-popup::-webkit-scrollbar-thumb,
 .curator-overlay-panel--popover::-webkit-scrollbar-thumb,
-.curator-overlay-panel--menu::-webkit-scrollbar-thumb {
+.curator-overlay-panel--menu::-webkit-scrollbar-thumb,
+.options-modal-panel::-webkit-scrollbar-thumb {
   border: 2px solid transparent;
   border-radius: var(--ds-radius-full);
-  background: var(--ds-border-hover);
+  background: rgba(255, 255, 255, 0.14);
   background-clip: padding-box;
+}
+
+.options-modal-panel::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+.options-modal-panel::-webkit-scrollbar-button {
+  display: none;
+  width: 0;
+  height: 0;
+}
+
+.options-modal-panel::-webkit-scrollbar-track {
+  background: transparent;
 }
 
 .ds-scrollbar::-webkit-scrollbar-thumb:hover,
 .curator-dialog-body::-webkit-scrollbar-thumb:hover,
 .base-select-popup::-webkit-scrollbar-thumb:hover,
 .curator-overlay-panel--popover::-webkit-scrollbar-thumb:hover,
-.curator-overlay-panel--menu::-webkit-scrollbar-thumb:hover {
-  background: color-mix(in srgb, var(--ds-text-muted) 65%, transparent);
+.curator-overlay-panel--menu::-webkit-scrollbar-thumb:hover,
+.options-modal-panel::-webkit-scrollbar-thumb:hover {
+  background: rgba(255, 255, 255, 0.28);
   background-clip: padding-box;
+}
+
+::selection {
+  background: rgba(244, 244, 246, 0.22);
+  color: #ffffff;
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -537,14 +559,17 @@ body {
   left: calc(var(--segment-inset) - var(--segment-border, var(--ds-stroke-width)));
   width: calc((100% - (var(--segment-inset) - var(--segment-border, var(--ds-stroke-width))) * 2) / var(--segment-count));
   box-sizing: border-box;
-  border: 1px solid var(--ds-border-hover);
+  border: 1px solid rgba(255, 255, 255, 0.08);
   border-radius: var(--ds-radius-sm);
-  background-color: var(--ds-selected);
+  background-color: var(--ds-surface-3);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.10),
+    0 1px 3px rgba(0, 0, 0, 0.42);
   opacity: var(--segment-visible, 1);
-  transform: translateX(calc(var(--segment-index) * 100%));
+  transform: translate3d(calc(var(--segment-index) * 100%), 0, 0);
   pointer-events: none;
   transition:
-    transform var(--tabs-dur) var(--tabs-ease),
+    transform var(--tabs-dur) var(--ds-ease-settle),
     opacity var(--ds-motion-fast) var(--ds-ease-standard);
 }
 
@@ -744,16 +769,53 @@ body {
 
 .base-select-popup {
   max-height: min(16rem, var(--available-height, 16rem), calc(100dvh - 32px));
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.065),
+    var(--ds-shadow-popover);
+}
+
+.curator-skeleton-shimmer {
+  position: relative;
+  overflow: hidden;
+}
+
+.curator-skeleton-shimmer::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  transform: translate3d(-100%, 0, 0);
+  background-image: linear-gradient(
+    90deg,
+    transparent 0%,
+    rgba(255, 255, 255, 0.055) 45%,
+    rgba(255, 255, 255, 0.09) 50%,
+    rgba(255, 255, 255, 0.055) 55%,
+    transparent 100%
+  );
+  pointer-events: none;
+  animation: curator-skeleton-sweep 1350ms cubic-bezier(0.4, 0, 0.2, 1) infinite;
+}
+
+@keyframes curator-skeleton-sweep {
+  from { transform: translate3d(-100%, 0, 0); }
+  to { transform: translate3d(100%, 0, 0); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .curator-skeleton-shimmer::after {
+    display: none;
+    animation: none !important;
+  }
 }
 
 .curator-empty-state {
-  animation: curator-empty-arrive var(--ds-motion-state) var(--ds-ease-settle) both;
+  animation: curator-empty-arrive 160ms var(--ds-ease-settle) both;
 }
 
 @keyframes curator-empty-arrive {
   from {
     opacity: 0;
-    transform: translate3d(0, 6px, 0);
+    transform: translate3d(0, 4px, 0);
   }
   to {
     opacity: 1;
@@ -830,6 +892,9 @@ body {
 .t-toast {
   position: relative;
   overflow: hidden;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.085),
+    var(--ds-shadow-popover);
   transform-origin: bottom right;
   opacity: 1;
   filter: blur(0px);
@@ -862,6 +927,26 @@ body {
     filter    var(--toast-close-dur) var(--toast-ease);
 }
 
+.t-toast[data-type="success"]::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  transform: translate3d(-120%, 0, 0);
+  background-image: linear-gradient(
+    105deg,
+    transparent 25%,
+    rgba(255, 255, 255, 0.09) 50%,
+    transparent 75%
+  );
+  animation: curator-toast-sheen 620ms var(--ease-smooth-out) 80ms 1 both;
+}
+
+@keyframes curator-toast-sheen {
+  from { transform: translate3d(-120%, 0, 0); }
+  to { transform: translate3d(120%, 0, 0); }
+}
+
 .t-toast-countdown {
   position: absolute;
   inset-inline: 0;
@@ -872,11 +957,24 @@ body {
   transform-origin: left center;
 }
 
+.t-toast[data-type="success"] .t-toast-countdown {
+  background-color: color-mix(in srgb, var(--ds-success) 75%, transparent);
+}
+
+.t-toast[data-type="error"] .t-toast-countdown {
+  background-color: color-mix(in srgb, var(--ds-danger) 75%, transparent);
+}
+
 @media (prefers-reduced-motion: reduce) {
   .t-toast {
     transform: none !important;
     filter: none !important;
     transition: opacity 80ms linear !important;
+  }
+
+  .t-toast[data-type="success"]::after {
+    display: none;
+    animation: none !important;
   }
 
   .t-toast-countdown {

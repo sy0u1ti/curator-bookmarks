@@ -21,7 +21,7 @@ import {
 } from './ai-model-selector-types.js'
 import { OPTIONS_REDUCED_MOTION_SURFACE_CLASS } from './options-motion-classes.js'
 
-const MODEL_SELECTOR_CHECK_CLASS = 'size-3.5 text-ds-text-secondary'
+const MODEL_SELECTOR_CHECK_CLASS = 'size-3.5 text-ds-text-primary'
 const MODEL_SELECTOR_LOGO_SLOT_CLASS = 'size-3 flex-none'
 const MODEL_SELECTOR_REDUCED_MOTION_CLASS = OPTIONS_REDUCED_MOTION_SURFACE_CLASS
 
@@ -48,7 +48,11 @@ export function AiModelSelector({
       return catalogModels
     }
 
-    return catalogModels.filter((model) => normalizeModelSearchText(model).includes(normalizedQuery))
+    return catalogModels.filter((model) => {
+      if (normalizeModelSearchText(model).includes(normalizedQuery)) return true
+      const labName = state.labs[model]?.name ?? ''
+      return Boolean(labName) && normalizeModelSearchText(labName).includes(normalizedQuery)
+    })
   }, [catalogModels, query])
   const groupedModels = useMemo(() => groupModels(filteredModels, state), [filteredModels, state])
 
@@ -104,7 +108,7 @@ export function AiModelSelector({
             autoFocus
             aria-label="搜索模型"
             onClear={() => setQuery('')}
-            placeholder="Search models…"
+            placeholder="搜索模型名称或提供商…"
           />
           <ModelSelectorList aria-label="AI 模型候选列表">
             <ModelSelectorEmpty>

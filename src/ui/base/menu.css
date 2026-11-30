@@ -22,7 +22,9 @@
   border-radius: var(--ds-radius-menu);
   background: var(--ds-surface-2);
   color: var(--ds-text-primary);
-  box-shadow: var(--ds-shadow-popover);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.065),
+    var(--ds-shadow-popover);
   outline: none;
 }
 

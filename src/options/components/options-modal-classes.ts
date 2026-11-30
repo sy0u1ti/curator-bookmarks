@@ -1,10 +1,10 @@
 import { OPTIONS_REDUCED_MOTION_SURFACE_CLASS } from './options-motion-classes.js'
 
 export const OPTIONS_MODAL_BACKDROP_CLASS =
-  `options-modal-backdrop absolute inset-0 bg-black/70 backdrop-blur-[14px] ${OPTIONS_REDUCED_MOTION_SURFACE_CLASS}`
+  `options-modal-backdrop absolute inset-0 bg-ds-overlay backdrop-blur-[14px] ${OPTIONS_REDUCED_MOTION_SURFACE_CLASS}`
 
 const OPTIONS_MODAL_PANEL_BASE_CLASS =
-  `options-modal-panel pointer-events-auto relative z-10 w-full max-h-[calc(100dvh-32px)] overscroll-contain min-w-0 overflow-auto rounded-ds-dialog border border-ds-border ds-inset-dialog text-ds-text-primary shadow-none outline-none max-[640px]:rounded-ds-card max-[640px]:ds-inset-card ${OPTIONS_REDUCED_MOTION_SURFACE_CLASS}`
+  `options-modal-panel pointer-events-auto relative z-10 w-full max-h-[calc(100dvh-32px)] overscroll-contain min-w-0 overflow-auto rounded-ds-dialog border border-ds-border ds-inset-dialog text-ds-text-primary shadow-[inset_0_1px_0_rgba(255,255,255,0.075),var(--ds-shadow-dialog)] outline-none max-[640px]:rounded-ds-card max-[640px]:ds-inset-card ${OPTIONS_REDUCED_MOTION_SURFACE_CLASS}`
 
 export const OPTIONS_MODAL_PANEL_CLASS =
   `${OPTIONS_MODAL_PANEL_BASE_CLASS} max-w-[420px] bg-ds-app`
@@ -22,7 +22,7 @@ export const OPTIONS_MODAL_COPY_GROUP_CLASS =
   'm-0 mt-3 grid gap-2 text-sm leading-6 text-ds-text-secondary [overflow-wrap:anywhere]'
 
 export const OPTIONS_MODAL_ACTIONS_CLASS =
-  'mt-[22px] flex flex-wrap items-center justify-end gap-3 max-[640px]:flex-col-reverse max-[640px]:items-stretch'
+  'mt-6 flex flex-wrap items-center justify-end gap-3 max-[640px]:flex-col-reverse max-[640px]:items-stretch'
 
 export const OPTIONS_MODAL_BUTTON_CLASS = 'min-h-9 px-3'
 
@@ -33,7 +33,7 @@ export const OPTIONS_MODAL_DANGER_BUTTON_CLASS =
   ''
 
 export const OPTIONS_MODAL_SEARCH_CLASS =
-  'mt-[18px] grid gap-2'
+  'mt-5 grid gap-2'
 
 export const OPTIONS_MODAL_SEARCH_LABEL_CLASS =
   'px-px text-xs font-semibold leading-normal text-ds-text-secondary'

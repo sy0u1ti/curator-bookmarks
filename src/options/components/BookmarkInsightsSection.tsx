@@ -153,19 +153,19 @@ function resolveInsightsTabFromAnchor(anchor: string): InsightsTab {
 const STATUS_TEXT_CLASS =
   'm-0 min-w-0 flex-1 text-xs leading-[1.5] text-ds-text-secondary [overflow-wrap:anywhere]'
 const KPI_GRID_CLASS =
-  'options-interactive-surface m-0 mt-5 grid grid-cols-5 gap-px overflow-hidden rounded-ds-md border border-ds-border-subtle bg-ds-border-subtle max-[960px]:grid-cols-3 max-[600px]:grid-cols-2'
+  'options-interactive-surface m-0 mt-5 grid grid-cols-5 gap-px overflow-hidden rounded-ds-lg border border-ds-border-subtle bg-ds-border-subtle max-[960px]:grid-cols-3 max-[600px]:grid-cols-2'
 const KPI_CELL_CLASS =
-  'grid content-start gap-1.5 bg-ds-surface-1 px-4 py-4 max-[760px]:px-3.5'
+  'grid content-start gap-1.5 bg-ds-surface-1 px-5 py-4 transition-colors duration-ds-fast ease-ds-standard hover:bg-ds-surface-2/60 max-[760px]:px-4'
 const KPI_LABEL_CLASS = 'block text-xs font-medium leading-4 text-ds-text-muted'
 const KPI_VALUE_CLASS =
   'm-0 text-2xl font-semibold leading-none tracking-[-0.03em] text-ds-text-primary tabular-nums'
 const KPI_META_CLASS = 'm-0 text-xs leading-4 text-ds-text-secondary tabular-nums'
 const HEALTH_CARD_CLASS = `${OPTION_TOOL_PANEL_CLASS} mt-5`
 const SHORTCUT_GRID_CLASS =
-  'mt-4 grid grid-cols-2 gap-2.5 max-[760px]:grid-cols-1'
+  'mt-4 grid grid-cols-[repeat(auto-fit,minmax(220px,1fr))] gap-3 max-[760px]:grid-cols-1'
 const SHORTCUT_BUTTON_CLASS = [
-  'group flex min-w-0 items-center justify-between gap-3 rounded-ds-sm border border-ds-border-subtle bg-ds-page/60 px-3.5 py-3 text-left',
-  'transition-colors duration-ds-fast ease-ds-standard hover:border-ds-border-hover hover:bg-ds-hover/60',
+  'group flex min-w-0 items-center justify-between gap-3 rounded-ds-md border border-transparent bg-ds-surface-2/65 px-4 py-3 text-left shadow-[inset_0_1px_0_rgba(255,255,255,0.045)]',
+  'transition-[background-color,border-color,box-shadow] duration-ds-fast ease-ds-standard hover:border-ds-border-subtle hover:bg-ds-surface-2 hover:shadow-[inset_0_1px_0_rgba(255,255,255,0.08)]',
   'focus-visible:outline-none focus-visible:border-ds-focus focus-visible:shadow-ds-focus'
 ].join(' ')
 const TWO_COL_GRID_CLASS =
@@ -233,10 +233,10 @@ function InsightsOverviewSkeleton() {
       <section className={`${HEALTH_CARD_CLASS} min-h-[168px]`}>
         <div className="flex flex-wrap items-center justify-between gap-4">
           <div className="flex min-w-0 items-center gap-3.5">
-            <div className="size-11 shrink-0 rounded-ds-sm bg-ds-surface-2" />
+            <div className="curator-skeleton-shimmer size-11 shrink-0 rounded-ds-sm bg-ds-surface-2" />
             <div className="grid gap-2">
-              <div className="h-4 w-32 rounded-ds-xs bg-ds-surface-2" />
-              <div className="h-3 w-56 rounded-ds-xs bg-ds-surface-2" />
+              <div className="curator-skeleton-shimmer h-4 w-32 rounded-ds-xs bg-ds-surface-2" />
+              <div className="curator-skeleton-shimmer h-3 w-56 rounded-ds-xs bg-ds-surface-2" />
             </div>
           </div>
           <div className="h-8 w-20 rounded-ds-xs bg-ds-surface-2" />
@@ -254,9 +254,9 @@ function InsightsOverviewSkeleton() {
       <div className={KPI_GRID_CLASS}>
         {SKELETON_KPI_ITEMS.map((itemIndex) => (
           <div key={itemIndex} className={`${KPI_CELL_CLASS} min-h-[96px]`}>
-            <div className="h-3 w-16 rounded-ds-xs bg-ds-surface-2" />
-            <div className="h-7 w-14 rounded-ds-xs bg-ds-surface-2" />
-            <div className="h-3 w-20 rounded-ds-xs bg-ds-surface-2" />
+            <div className="curator-skeleton-shimmer h-3 w-16 rounded-ds-xs bg-ds-surface-2" />
+            <div className="curator-skeleton-shimmer h-7 w-14 rounded-ds-xs bg-ds-surface-2" />
+            <div className="curator-skeleton-shimmer h-3 w-20 rounded-ds-xs bg-ds-surface-2" />
           </div>
         ))}
       </div>
@@ -743,7 +743,7 @@ export function BookmarkInsightsSection({ active = true }: BookmarkInsightsSecti
                 </div>
                 <div className="min-w-0">
                   <div className="flex flex-wrap items-center gap-2">
-                    <h2 className="m-0 text-sm font-semibold text-ds-text-primary">书签库健康度</h2>
+                    <h2 className="m-0 text-[18px] font-semibold tracking-[-0.02em] text-ds-text-primary">书签库健康度</h2>
                     <Badge tone={healthMeta.tone}>{healthMeta.label}</Badge>
                   </div>
                   <p className="m-0 mt-1 text-xs leading-5 text-ds-text-secondary">
@@ -760,7 +760,7 @@ export function BookmarkInsightsSection({ active = true }: BookmarkInsightsSecti
             </div>
 
             <div
-              className="mt-4 h-2 w-full overflow-hidden rounded-full bg-ds-surface-3"
+              className="mt-4 h-1.5 w-full overflow-hidden rounded-full bg-ds-surface-3"
               role="progressbar"
               aria-label="书签库健康度评分"
               aria-valuemin={0}
@@ -902,10 +902,10 @@ export function BookmarkInsightsSection({ active = true }: BookmarkInsightsSecti
                               {domainItem.count} · {domainItem.percentage}%
                             </span>
                           </div>
-                          <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-ds-surface-3">
+                          <div className="mt-2 h-1 w-full overflow-hidden rounded-full bg-ds-surface-3">
                             <div
-                              className={`h-full rounded-full ${index === 0 ? 'bg-ds-accent' : 'bg-ds-text-secondary/55'}`}
-                              style={{ width: `${widthPercent}%` }}
+                              className={`options-insights-bar h-full w-full rounded-full ${index === 0 ? 'bg-ds-text-primary/65' : 'bg-ds-text-secondary/35'}`}
+                              style={{ transform: `scaleX(${(widthPercent / 100).toFixed(4)})` }}
                             />
                           </div>
                         </button>
@@ -968,10 +968,10 @@ export function BookmarkInsightsSection({ active = true }: BookmarkInsightsSecti
                           <div className="mt-1 truncate pl-7 text-xs text-ds-text-muted">
                             {folderItem.path}
                           </div>
-                          <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-ds-surface-3">
+                          <div className="mt-2 h-1 w-full overflow-hidden rounded-full bg-ds-surface-3">
                             <div
-                              className={`h-full rounded-full ${index === 0 ? 'bg-ds-accent' : 'bg-ds-text-secondary/55'}`}
-                              style={{ width: `${widthPercent}%` }}
+                              className={`options-insights-bar h-full w-full rounded-full ${index === 0 ? 'bg-ds-text-primary/65' : 'bg-ds-text-secondary/35'}`}
+                              style={{ transform: `scaleX(${(widthPercent / 100).toFixed(4)})` }}
                             />
                           </div>
                         </button>

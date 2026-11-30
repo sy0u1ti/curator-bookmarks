@@ -55,7 +55,7 @@ const EMPTY_VIEW: NewtabBackgroundSettingsView = {
   ready: false,
   backgroundStatus: '',
   backgroundStatusTone: 'info',
-  color: '#101013',
+  color: '#131313',
   imageName: '',
   imageRowHidden: true,
   wallpaperAdjustmentsHidden: true,

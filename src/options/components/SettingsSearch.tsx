@@ -76,17 +76,33 @@ export function SettingsSearch({ onNavigate }: { onNavigate: (hash: string) => v
                 event.preventDefault()
                 event.stopPropagation()
                 if (open) setOpen(false)
-                else setQuery('')
+                else if (query) setQuery('')
+                else input.current?.blur()
               }
             }}
           />
-          <kbd
-            className="options-settings-search-kbd"
-            data-hidden={query ? 'true' : 'false'}
-            aria-hidden="true"
-          >
-            {shortcutHint}
-          </kbd>
+          {query ? (
+            <button
+              type="button"
+              className="options-settings-search-clear"
+              aria-label="清空设置搜索"
+              onClick={() => {
+                setQuery('')
+                setOpen(false)
+                input.current?.focus()
+              }}
+            >
+              <Icon name="X" size={13} aria-hidden="true" />
+            </button>
+          ) : (
+            <kbd
+              className="options-settings-search-kbd"
+              data-hidden="false"
+              aria-hidden="true"
+            >
+              {shortcutHint}
+            </kbd>
+          )}
         </div>
         <Combobox.Portal>
           <Combobox.Positioner className="options-settings-search-positioner" side="bottom" align="start" sideOffset={8} collisionPadding={16}>
@@ -95,15 +111,22 @@ export function SettingsSearch({ onNavigate }: { onNavigate: (hash: string) => v
               render={<MotionPanel variant="popover" className="options-settings-search-popup" />}
             >
               <Combobox.Empty className="options-settings-search-empty">没有匹配的设置</Combobox.Empty>
-              <Combobox.List>
+              <Combobox.List className="options-settings-search-list">
                 {(item: SettingsSearchItem) => (
                   <Combobox.Item className="options-settings-search-item" key={item.id} value={item}>
-                    <span>{item.label}</span>
+                    <span className="min-w-0 truncate">{item.label}</span>
                     {item.label !== SECTION_META[item.section].title &&
                       <span className="options-settings-search-section">{SECTION_META[item.section].title}</span>}
                   </Combobox.Item>
                 )}
               </Combobox.List>
+              {items.length > 0 ? (
+                <div className="options-settings-search-footer" aria-hidden="true">
+                  <span>↑↓ 选择</span>
+                  <span>Enter 跳转</span>
+                  <span>Esc 关闭</span>
+                </div>
+              ) : null}
             </Combobox.Popup>
           </Combobox.Positioner>
         </Combobox.Portal>

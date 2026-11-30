@@ -1,5 +1,6 @@
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
 import { Icon } from '../../ui/icons/Icon'
+import { getEventTransitionOrigin, useThemePreference } from '../../shared/theme'
 import { Button } from '../../ui/base/Button'
 import { Tooltip } from '../../ui/base/Tooltip'
 import { Input } from '../../ui/base/Input'
@@ -481,6 +482,7 @@ export function PopupChromeHost({
             <div className={heroActionsClass}>
               <PopupOpenTabsTrigger />
               <SearchHelpControl />
+              <PopupThemeToggleButton />
               <PopupWorkspaceTools />
               <Tooltip content="打开设置页" side="bottom">
                 <Button
@@ -507,7 +509,7 @@ export function PopupChromeHost({
             {isEmbeddedOptions ? (
               <div className="options-bookmarks-toolbar">
                 <div className="options-bookmarks-heading">
-                  <h2 className="m-0 truncate text-[15px] font-semibold leading-none tracking-[-0.01em] text-ds-text-primary">
+                  <h2 className="m-0 truncate text-[20px] font-semibold leading-none tracking-[-0.025em] text-ds-text-primary">
                     书签管理
                   </h2>
                 </div>
@@ -695,7 +697,35 @@ export function PopupChromeHost({
   )
 }
 
+
+function PopupThemeToggleButton() {
+  const { resolved, toggleTheme } = useThemePreference()
+  const nextLabel = resolved === 'dark' ? '切换浅色模式' : '切换深色模式'
+  return (
+    <Tooltip content={nextLabel} side="bottom">
+      <Button
+        id="popup-theme-toggle"
+        className="w-8 min-w-8 !p-0 text-ds-text-secondary hover:text-ds-text-primary"
+        size="sm"
+        variant="ghost"
+        type="button"
+        aria-label={nextLabel}
+        onClick={(event) => toggleTheme(getEventTransitionOrigin(event))}
+      >
+        <span className="t-icon-swap" data-state={resolved === 'dark' ? 'a' : 'b'}>
+          <span className="t-icon" data-icon="a"><Icon name="Sun" size={15} aria-hidden="true" /></span>
+          <span className="t-icon" data-icon="b"><Icon name="Moon" size={15} aria-hidden="true" /></span>
+        </span>
+      </Button>
+    </Tooltip>
+  )
+}
+
 function SearchHelpControl() {
+  useEffect(() => {
+    const timer = window.setTimeout(() => { void loadPopupSearchHelpPopoverModule() }, 150)
+    return () => window.clearTimeout(timer)
+  }, [])
   const [open, setOpen] = useState(false)
   const [mounted, setMounted] = useState(false)
   const pendingOpenRef = useRef(false)

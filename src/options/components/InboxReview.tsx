@@ -1,7 +1,9 @@
 import { OPTION_SURFACE_CLASS } from './option-layout-classes.js'
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { Button } from '../../ui/base/Button.js'
+import { EmptyState } from '../../ui/base/EmptyState.js'
 import { ErrorState } from '../../ui/base/ErrorState.js'
+import { Tooltip } from '../../ui/base/Tooltip.js'
 import { Select } from '../../ui/base/Select.js'
 import { Input } from '../../ui/base/Input.js'
 import { InboxUndoUnavailableError, type InboxItem } from '../../shared/inbox.js'
@@ -138,7 +140,7 @@ export function InboxReview() {
     )
   }
 
-  return <section aria-labelledby="inbox-review-title" className={`mt-5 mb-7 ${OPTION_SURFACE_CLASS} px-5`}>
+  return <section aria-labelledby="inbox-review-title" className={`options-interactive-surface mt-6 mb-7 ${OPTION_SURFACE_CLASS} px-6 max-[760px]:px-4`}>
     <div className="flex min-h-[68px] flex-wrap items-center gap-3 py-4">
       {searchable ? <label className="relative flex min-w-[220px] flex-1 items-center text-ds-text-muted">
         <Icon name="Search" size={15} aria-hidden="true" className="pointer-events-none absolute left-3" />
@@ -164,9 +166,29 @@ export function InboxReview() {
       </div>
       <Button size="sm" variant="secondary" disabled={busy} onClick={() => void refreshInboxReview()}>重新读取</Button>
     </div> : null}
-    {!data ? (!error ? <p className="m-0 border-t border-ds-border-subtle/70 py-10 text-center text-[13px] text-ds-text-muted">正在读取…</p> : null)
-      : !pending.length && !rows.length ? <p className="m-0 border-t border-ds-border-subtle/70 py-10 text-center text-[13px] text-ds-text-muted">没有待整理的书签</p>
-      : filtered.length === 0 && !rows.length ? <p className="m-0 border-t border-ds-border-subtle/70 py-10 text-center text-[13px] text-ds-text-muted">没有匹配的书签</p>
+    {!data ? (!error ? (
+      <div className="grid gap-3 border-t border-ds-border-subtle/70 py-6" role="status" aria-live="polite">
+        <div className="curator-skeleton-shimmer h-14 rounded-ds-sm bg-ds-surface-2" aria-hidden="true" />
+        <div className="curator-skeleton-shimmer h-14 rounded-ds-sm bg-ds-surface-2/75" aria-hidden="true" />
+        <span className="sr-only">正在读取…</span>
+      </div>
+    ) : null)
+      : !pending.length && !rows.length ? (
+        <div className="border-t border-ds-border-subtle/70 py-4">
+          <EmptyState size="card" icon="CheckCircle2" title="没有待整理的书签" description="通过快捷键或弹窗收集的网页会出现在这里。" />
+        </div>
+      )
+      : filtered.length === 0 && !rows.length ? (
+        <div className="border-t border-ds-border-subtle/70 py-4">
+          <EmptyState
+            size="card"
+            icon="Search"
+            title="没有匹配的书签"
+            live
+            actions={<Button size="sm" variant="secondary" type="button" onClick={() => { setQuery(''); setPage(0) }}>清空筛选</Button>}
+          />
+        </div>
+      )
       : <InboxReviewList rows={rows} bookmarks={data.bookmarks} folderMap={folderMap} folderOptions={folderOptions} busy={busy} run={run} />}
     {filtered.length > PAGE_SIZE ? <div className="flex items-center justify-end gap-3 border-t border-ds-border-subtle/70 py-3">
       <span className="text-xs tabular-nums text-ds-text-secondary">{currentPage + 1} / {pageCount}</span>
@@ -268,10 +290,12 @@ const InboxReviewRow = memo(function InboxReviewRow({ item, stale, folderMap, fo
       <Button size="sm" variant="primary" disabled={disabled || !target} onClick={() => void act('move')}>
         <StableLabel text={target === NEW_FOLDER_VALUE ? '新建并移动' : '移动'} reserve={['移动', '新建并移动']} />
       </Button>
-      <Button size="sm" variant="secondary" disabled={busy} onClick={() => void act('keep')}>{stale || analyzing ? '结清待办' : '保留原位'}</Button>
-      <Button size="icon-sm" variant="ghost" disabled={disabled} aria-label="重新分析" title="重新分析" onClick={() => void act('retry')}>
-        <Icon name="RefreshCw" size={14} aria-hidden="true" />
-      </Button>
+      <Button size="sm" variant="ghost" disabled={busy} onClick={() => void act('keep')}>{stale || analyzing ? '结清待办' : '保留原位'}</Button>
+      <Tooltip content="重新分析">
+        <Button size="icon-sm" variant="ghost" disabled={disabled} aria-label="重新分析" onClick={() => void act('retry')}>
+          <Icon name="RefreshCw" size={14} className={analyzing ? 'animate-spin motion-reduce:animate-none' : undefined} aria-hidden="true" />
+        </Button>
+      </Tooltip>
     </div>
   </article>
 })

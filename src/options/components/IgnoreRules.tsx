@@ -25,7 +25,7 @@ const ignoreSummaryMetrics = [
 }>
 
 const IGNORE_SUMMARY_GRID_CLASS =
-  'options-interactive-surface m-0 mt-6 grid grid-cols-4 gap-px overflow-hidden rounded-ds-md border border-ds-border-subtle bg-ds-border-subtle max-[760px]:mt-4 max-[760px]:grid-cols-2'
+  'options-interactive-surface m-0 mt-6 grid grid-cols-4 gap-px overflow-hidden rounded-ds-lg border border-ds-border-subtle bg-ds-border-subtle max-[760px]:mt-4 max-[760px]:grid-cols-2'
 const IGNORE_SUMMARY_ITEM_CLASS = 'grid content-center gap-2 bg-ds-surface-1 px-5 py-4 max-[760px]:px-4'
 const IGNORE_SUMMARY_LABEL_CLASS =
   'block text-xs font-medium leading-4 text-ds-text-muted'

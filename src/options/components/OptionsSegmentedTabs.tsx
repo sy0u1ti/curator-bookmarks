@@ -77,11 +77,17 @@ export function OptionsSegmentedTabs<T extends string>({
               value={item.value}
               aria-controls={item.panelId}
               className={SEGMENTED_TAB_CLASS}
+              onClick={() => {
+                if (item.value === value && typeof window !== 'undefined' && window.scrollY > 24) {
+                  const reduceMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
+                  window.scrollTo({ top: 0, behavior: reduceMotion ? 'auto' : 'smooth' })
+                }
+              }}
             >
               <span>{item.label}</span>
             </TabsTab>
           ))}
-          <TabsIndicator className="curator-tab-indicator rounded-ds-sm bg-ds-active" />
+          <TabsIndicator className="curator-tab-indicator rounded-ds-sm border border-white/[0.08] bg-ds-surface-3 shadow-[inset_0_1px_0_rgba(255,255,255,0.10),0_1px_3px_rgba(0,0,0,0.42)]" />
         </TabsList>
       </TabsRoot>
     </div>

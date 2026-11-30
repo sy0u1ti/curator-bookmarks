@@ -1,6 +1,6 @@
 import { createUiViewStoreSlice, useUiViewStoreSlice } from '../shared/ui-view-store.js'
 
-const DEFAULT_PLACEHOLDER_COLOR = '#101013'
+const DEFAULT_PLACEHOLDER_COLOR = '#131313'
 
 export interface NewtabInstantWallpaperView {
   backgroundColor: string

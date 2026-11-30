@@ -27,7 +27,7 @@
   display: block;
   aspect-ratio: 1.85;
   overflow: hidden;
-  background: #101013;
+  background: #131313;
 }
 
 .texture-preset-swatch::before {

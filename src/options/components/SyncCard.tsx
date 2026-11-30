@@ -403,7 +403,7 @@ export function SyncCard() {
                 { id: 'full-logs', label: '下载完整日志', description: '包含书签标题和网址', onSelect: () => downloadLogs(false) }
               ]}
             />
-            <Button size="sm" variant={loadFailure ? 'secondary' : 'primary'} disabled={busy || (loading && Boolean(loadFailure))}
+            <Button size="sm" variant={loadFailure || profiles.length > 0 ? 'secondary' : 'primary'} disabled={busy || (loading && Boolean(loadFailure))}
               aria-label={loadFailure ? loadFailure.needsReload ? '打开扩展管理以更新后台' : '重新读取同步状态' : '添加同步'}
               onClick={() => loadFailure
                 ? loadFailure.needsReload ? void openExtensionManager() : void refresh()

@@ -99,7 +99,7 @@ function InboxWorkflowControl({ state }: { state: FeatureSettingsControlsState['
         <Select
           ariaLabel="保存到待整理后的整理方式"
           className="w-[268px] shrink-0 max-[760px]:w-full"
-          triggerClassName="w-full border-ds-border bg-ds-page text-[13px] hover:border-ds-border-hover hover:bg-ds-surface-2"
+          triggerClassName="w-full border-ds-border bg-ds-surface-2 text-[13px] shadow-[inset_0_1px_0_rgba(255,255,255,0.06),0_1px_2px_rgba(0,0,0,0.28)] hover:border-ds-border-hover hover:bg-ds-surface-3"
           value={state.value}
           disabled={state.disabled}
           options={[

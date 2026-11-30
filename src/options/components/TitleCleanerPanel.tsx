@@ -676,6 +676,15 @@ export function TitleCleanerPanel({ active = true }: TitleCleanerPanelProps = {}
                 placeholder="搜索原标题、净化后标题、目录或网址"
                 className={keywordFilter ? 'pr-8' : undefined}
                 onChange={(event) => setKeywordFilter(event.target.value)}
+                onKeyDown={(event) => {
+                  if (event.key !== 'Escape' || event.nativeEvent.isComposing) return
+                  if (keywordFilter) {
+                    event.preventDefault()
+                    setKeywordFilter('')
+                  } else {
+                    event.currentTarget.blur()
+                  }
+                }}
               />
               {keywordFilter ? (
                 <Button
