@@ -9419,7 +9419,9 @@ function createSearchSuggestionViewModel(
     return {
       active,
       alias: suggestion.item.alias,
-      ariaLabel: `补全搜索语法：${suggestion.title}`,
+      ariaLabel: suggestion.item.kind === 'folder' && suggestion.item.alias
+        ? `补全搜索语法：${suggestion.title}，${suggestion.item.alias}`
+        : `补全搜索语法：${suggestion.title}`,
       command: false,
       compact: true,
       count: suggestion.item.count,

@@ -26,7 +26,7 @@ const iconClass = 'shrink-0 text-ds-text-muted'
 const iconActiveClass = 'text-ds-text-secondary'
 const labelGroupClass = 'flex min-w-0 items-center gap-1.5 overflow-hidden'
 const labelTextClass = 'min-w-0 truncate font-medium'
-const aliasTextClass = 'shrink-0 truncate text-[11px] font-normal text-ds-text-muted'
+const aliasTextClass = 'max-w-[58%] shrink-0 truncate text-[11px] font-normal text-ds-text-muted'
 const countClass = 'shrink-0 text-[11px] font-medium text-ds-text-muted [font-variant-numeric:tabular-nums]'
 
 export function PopupSearchAutocomplete({

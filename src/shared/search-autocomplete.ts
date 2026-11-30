@@ -1,8 +1,9 @@
 import { parseBookmarkNotesBlocks } from './bookmark-highlights.js'
+import { splitBookmarkPath } from './bookmark-path.js'
 import { getEffectiveBookmarkTags, normalizeBookmarkTags, type BookmarkTagIndex } from './bookmark-tags.js'
 import { isSearchContentForBookmark } from './search/content-identity.js'
 import type { SearchHasFilter } from './search-query.js'
-import { extractDomain, normalizeText } from './text.js'
+import { extractDomain, normalizeText, stripCommonUrlPrefix } from './text.js'
 
 export const SEARCH_AUTOCOMPLETE_LIMIT = 6
 export const SEARCH_AUTOCOMPLETE_DOMAIN_LIMIT = 30
@@ -35,7 +36,7 @@ export interface SearchAutocompleteItem {
 
 export interface SearchAutocompleteSource {
   tags: Array<{ tag: string; count: number }>
-  folders: Array<{ id: string; title: string; path: string; count: number }>
+  folders: Array<{ id: string; title: string; path: string; count: number; qualifier?: { label: string; path: string } }>
   domains: Array<{ domain: string; count: number }>
   hasCounts: Partial<Record<SearchHasFilter, number>>
 }
@@ -104,6 +105,141 @@ const SORT_ENUM_ITEMS: ReadonlyArray<{ value: 'recent' | 'frequent' | 'relevance
   { value: 'frequent', alias: '高频常用' },
   { value: 'relevance', alias: '相关性排序' }
 ]
+
+const folderQuotes = ['""', "''", '“”', '‘’']
+const folderHintBudget = 12
+
+function folderPathToken(path: string): string | null {
+  for (const [open, close] of folderQuotes) {
+    if (!path.includes(close)) return open + path + close
+  }
+  const tail = path.search(/[^\s，。！？；、]*$/u)
+  const head = path.slice(0, Math.max(1, tail))
+  for (const [open, close] of folderQuotes) {
+    if (!head.includes(close)) return open + head + close + path.slice(head.length)
+  }
+  return null
+}
+
+function distinctFolderSuffix(path: string, paths: readonly string[]): string | undefined {
+  const branch = normalizeText(path), head = path.replace(/[^\s，。！？；、]*$/u, '')
+  const start = 1 + Math.min(...folderQuotes.map(([, close]) => head.lastIndexOf(close)))
+  const longest = path.slice(start).trimStart()
+  const boundary = path.indexOf(' / ', start)
+  const candidates = boundary < 0 ? [longest] : [path.slice(boundary + 3), path.slice(boundary + 1), longest]
+  return candidates.find(candidate => {
+    const filter = normalizeText(stripCommonUrlPrefix(candidate))
+    return filter && branch.includes(filter) && folderPathToken(candidate) !== null && !paths.some(other =>
+      other !== branch && !other.startsWith(branch + ' / ') && other.includes(filter))
+  })
+}
+
+function qualifyFolderNames(folders: SearchAutocompleteSource['folders']): void {
+  const byName = new Map<string, typeof folders>()
+  let paths: string[] | undefined
+  for (const folder of folders) {
+    const name = normalizeText(folder.title)
+    const peers = byName.get(name)
+    if (peers) peers.push(folder)
+    else byName.set(name, [folder])
+  }
+
+  for (const peers of byName.values()) {
+    if (peers.length < 2) continue
+    const parentsByPath = new Map<string, string[]>()
+    for (const { path, title } of peers) {
+      const key = normalizeText(path)
+      if (parentsByPath.has(key)) continue
+      const leaf = ' / ' + title
+      parentsByPath.set(key, path === title ? [] : path.endsWith(leaf)
+        ? path.slice(0, -leaf.length).split(' / ')
+        : splitBookmarkPath(path).slice(0, -1))
+    }
+    if (parentsByPath.size < 2) continue
+
+    const suffixCounts = new Map<string, number>()
+    for (const parents of parentsByPath.values()) {
+      for (let start = parents.length - 1; start >= 0; start--) {
+        const suffix = normalizeText(parents.slice(start).join(' / '))
+        suffixCounts.set(suffix, (suffixCounts.get(suffix) || 0) + 1)
+      }
+    }
+    const contextByPath = new Map<string, string>()
+    for (const [path, parents] of parentsByPath) {
+      for (let start = parents.length - 1; start >= 0; start--) {
+        const suffix = parents.slice(start).join(' / ')
+        if (start === 0 || suffixCounts.get(normalizeText(suffix)) === 1) {
+          contextByPath.set(path, suffix)
+          break
+        }
+      }
+    }
+    const contexts = [...new Set(contextByPath.values())].sort()
+    const compact = new Map<string, string>()
+    const usedHints = new Set(contexts.map(normalizeText))
+    const tails = new Map<string, number>()
+    for (const context of contexts) {
+      const tail = Array.from(context).slice(1 - folderHintBudget).join('')
+      tails.set(tail, (tails.get(tail) || 0) + 1)
+    }
+    function keepHint(label: string, forks: string, remainder: string): void {
+      const glyphs = Array.from(label)
+      if (glyphs.length <= folderHintBudget) return
+      const save = (hint: string) => {
+        const key = normalizeText(hint)
+        if (Array.from(hint).length > folderHintBudget || usedHints.has(key)) return false
+        usedHints.add(key)
+        compact.set(label, hint)
+        return true
+      }
+      if (save(forks + remainder)) return
+      const tail = glyphs.slice(1 - folderHintBudget).join('')
+      if (tails.get(tail) === 1 && save('…' + tail)) return
+      const rest = Array.from(remainder), room = folderHintBudget - Array.from(forks).length
+      if (room > 0 && save(forks + rest.slice(0, room - 1).join('') + '…')) return
+      const pivot = Math.max(0, glyphs.length - rest.length - 1)
+      for (let span = folderHintBudget - 2; span > 0; span--) {
+        for (let start = Math.min(pivot, glyphs.length - span); start >= Math.max(0, pivot - span + 1); start--) {
+          const end = start + span
+          if (save((start ? '…' : '') + glyphs.slice(start, end).join('') + (end < glyphs.length ? '…' : ''))) return
+        }
+      }
+      const omitted = '…' + pivot + '字…'
+      const excerpt = omitted + glyphs.slice(pivot, pivot + Math.max(1, folderHintBudget - Array.from(omitted).length - 1)).join('')
+      compact.set(label, excerpt + '…')
+      usedHints.add(normalizeText(excerpt + '…'))
+    }
+    function shortenSharedStarts(labels: string[], offset: number, prefix: string): void {
+      if (labels.length === 1) {
+        keepHint(labels[0], prefix, labels[0].slice(offset))
+        return
+      }
+      const first = labels[0], last = labels[labels.length - 1]
+      let end = offset
+      while (end < first.length && first.codePointAt(end) === last.codePointAt(end)) {
+        end += String.fromCodePoint(first.codePointAt(end)!).length
+      }
+      const stem = prefix + (end > offset ? '…' : '')
+      let start = 0
+      while (start < labels.length) {
+        const point = labels[start].codePointAt(end)
+        const next = point === undefined ? '' : String.fromCodePoint(point)
+        let stop = start + 1
+        while (stop < labels.length && labels[stop].codePointAt(end) === point) stop++
+        if (next) shortenSharedStarts(labels.slice(start, stop), end + next.length, stem + next)
+        else keepHint(labels[start], stem === '…' ? '…' + Array.from(labels[start]).slice(-4).join('') : stem, '')
+        start = stop
+      }
+    }
+    if (contexts.some(label => label.length > folderHintBudget)) shortenSharedStarts(contexts, 0, '')
+    for (const folder of peers) {
+      const label = contextByPath.get(normalizeText(folder.path))
+      if (!label) continue
+      const path = folderPathToken(folder.path) ? folder.path : distinctFolderSuffix(folder.path, paths ??= folders.map(item => normalizeText(item.path)))
+      if (path) folder.qualifier = { label: compact.get(label) || label, path }
+    }
+  }
+}
 
 export function buildSearchAutocompleteSource({
   bookmarks,
@@ -206,6 +342,7 @@ export function buildSearchAutocompleteSource({
     })
   }
 
+  qualifyFolderNames(normalizedFolders)
   const tags = [...tagMap.values()].sort((a, b) => b.count - a.count || a.tag.localeCompare(b.tag, 'zh-CN'))
   normalizedFolders.sort((a, b) => b.count - a.count || a.title.localeCompare(b.title, 'zh-CN'))
   const domains = [...domainMap.entries()]
@@ -388,9 +525,10 @@ export function getSearchAutocompleteSuggestions(
           kind: 'folder',
           icon: 'Folder',
           label: `${active.prefix}${entry.title}`,
+          alias: entry.qualifier?.label,
           highlightTerm: active.query,
           insertPrefix: active.prefix,
-          insertValue: entry.title,
+          insertValue: entry.qualifier?.path ?? entry.title,
           count: entry.count
         }
       })
@@ -479,9 +617,10 @@ export function applySearchAutocompleteItem(
   item: SearchAutocompleteItem
 ): { nextQuery: string; nextCursor: number } {
   const source = String(query || '')
-  const formattedValue = /\s/.test(item.insertValue)
+  const formattedValue = item.kind === 'folder' && item.alias ? folderPathToken(item.insertValue) : /\s/.test(item.insertValue)
     ? `"${item.insertValue.replace(/"/g, '')}"`
     : item.insertValue
+  if (formattedValue === null) throw new Error('无法用当前搜索语法表示此文件夹路径')
   const replacement = `${item.insertPrefix}${formattedValue}`
   const before = source.slice(0, activeToken.start)
   const after = source.slice(activeToken.end)

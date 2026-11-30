@@ -433,7 +433,7 @@ function SearchSuggestions({ suggestions }: { suggestions: SearchSuggestionViewM
                   <HighlightedText terms={highlightTerms} text={suggestion.title} />
                 </span>
                 {suggestion.alias ? (
-                  <span className="shrink-0 truncate text-[11px] font-normal text-[rgba(245,245,247,0.58)]">
+                  <span className="max-w-[58%] shrink-0 truncate text-[11px] font-normal text-[rgba(245,245,247,0.58)]">
                     <HighlightedText terms={highlightTerms} text={suggestion.alias} />
                   </span>
                 ) : null}
