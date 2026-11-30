@@ -1795,25 +1795,31 @@ const SearchSettingsSection = memo(function SearchSettingsSection({
                 sliderValue={searchSettings.width}
               />
             ) : null}
-            <SettingsSelect
-              id="search-position"
-              label="位置"
-              ariaLabel="搜索栏位置"
-              portalContainer={panelElement}
-              value={searchSettings.autoVerticalCenter ? 'center' : searchSettings.offsetY === 0 ? 'flow' : 'custom'}
-              options={[
-                ['flow', '跟随页面布局'],
-                ['center', '自动居中'],
-                ...(!searchSettings.autoVerticalCenter && searchSettings.offsetY !== 0
-                  ? [['custom', `自定义 ${searchSettings.offsetY}px`] as const]
-                  : [])
-              ]}
-              onValueChange={(value) => {
-                if (!value || value === 'custom') return
-                dispatchNewtabSearchSettingFieldChange('offsetY', 0)
-                dispatchNewtabSearchSettingToggle('autoVerticalCenter', value === 'center')
-              }}
-            />
+            <div className={settingRowClassName(ICON_CONTROL_ROW_CLASS)}>
+              <SettingLabelStack title="位置" />
+              <ToggleGroup
+                id="search-position"
+                slidingIndicator
+                aria-label="搜索栏位置"
+                className={SETTINGS_SEGMENTED_CLASS}
+                itemClassName={settingsControlClassName(SETTINGS_SEGMENTED_BUTTON_CLASS)}
+                value={searchSettings.autoVerticalCenter ? 'center' : searchSettings.offsetY === 0 ? 'flow' : 'custom'}
+                items={[
+                  { value: 'flow', label: '跟随布局' },
+                  { value: 'center', label: '自动居中' },
+                  ...(!searchSettings.autoVerticalCenter && searchSettings.offsetY !== 0
+                    ? [{ value: 'custom', label: `自定义 ${searchSettings.offsetY}px`, disabled: true }]
+                    : [])
+                ]}
+                onValueChange={(values) => {
+                  const nextValue = values[0]
+                  if (!nextValue || nextValue === 'custom') return
+                  dispatchNewtabSearchSettingFieldChange('offsetY', 0)
+                  dispatchNewtabSearchSettingToggle('autoVerticalCenter', nextValue === 'center')
+                }}
+                unstyled
+              />
+            </div>
             <div className={SETTINGS_ROW_TEXT_INPUT_CLASS}>
               <label className={SETTINGS_LABEL_CLASS} htmlFor="search-placeholder">提示文字</label>
               <span className={SETTINGS_FIELD_CLASS}>

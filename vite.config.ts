@@ -62,8 +62,8 @@ function syncEnginePlugin(minify: boolean, buildId: string, oauth: ReturnType<ty
       })
       this.emitFile({
         type: 'asset',
-        fileName: 'licenses/wenyuan-rounded-OFL-1.1.txt',
-        source: await readFile(new URL('./src/assets/fonts/licenses/wenyuan-rounded-OFL-1.1.txt', import.meta.url), 'utf8')
+        fileName: 'licenses/helix-mono-OFL-1.1.txt',
+        source: await readFile(new URL('./src/assets/fonts/licenses/helix-mono-OFL-1.1.txt', import.meta.url), 'utf8')
       })
       this.emitFile({
         type: 'asset',

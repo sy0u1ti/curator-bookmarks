@@ -39,7 +39,7 @@ export function NewtabScrollToTop({
   useScrollToTopFocusGuard(visible, buttonRef, shellRef)
 
   return (
-    <div className="curator-scroll-top-slot fixed right-[18px] bottom-[18px] z-30">
+    <div className="curator-scroll-top-slot fixed right-4 bottom-4 z-30">
       <NewtabGlassSurface
         as="button"
         ref={buttonRef}

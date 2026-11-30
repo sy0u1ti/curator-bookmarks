@@ -74,12 +74,19 @@ export function InlineMenu({
     >
       {triggerWrapper ? triggerWrapper(menuTrigger) : menuTrigger}
       <span ref={portalContainerRef} />
-      <BaseMenu.Portal keepMounted container={portalContainerRef}>
-        <BaseMenu.Positioner sideOffset={6} positionMethod="absolute">
+      <BaseMenu.Portal keepMounted container={typeof document === 'undefined' ? portalContainerRef : document.body}>
+        <BaseMenu.Positioner
+          className="curator-cascade-positioner"
+          sideOffset={8}
+          positionMethod="fixed"
+          sticky
+          collisionPadding={16}
+          collisionAvoidance={{ side: 'flip', align: 'shift', fallbackAxisSide: 'start' }}
+        >
           <BaseMenu.Popup
             id={id}
             aria-label={label}
-            render={<MotionPanel variant="menu" className={className} />}
+            render={<MotionPanel variant="menu" className={cx('max-h-[min(420px,var(--available-height,420px),calc(100dvh-32px))] overflow-y-auto overscroll-contain', className)} />}
           >
             <InlineMenuItems actions={actions} cascade={cascade} closeOnSelect />
           </BaseMenu.Popup>

@@ -144,7 +144,7 @@ const savedActionButtonClass = cx(
 )
 
 const manualButtonClass = [
-  'mx-auto inline-flex w-fit items-center justify-center gap-[7px] rounded-ds-sm border border-transparent bg-transparent px-2 py-1.5 text-xs font-semibold text-ds-text-secondary outline-none',
+  'mx-auto inline-flex w-fit items-center justify-center gap-2 rounded-ds-sm border border-transparent bg-transparent px-2 py-1.5 text-xs font-semibold text-ds-text-secondary outline-none',
   'transition-[color,background-color,scale] duration-ds-fast ease-ds-standard',
   'hover:bg-ds-hover hover:text-ds-text-primary',
   'focus-visible:bg-ds-hover focus-visible:text-ds-text-primary focus-visible:outline focus-visible:outline-2 focus-visible:outline-ds-focus focus-visible:outline-offset-1',
@@ -153,7 +153,7 @@ const manualButtonClass = [
 const manualButtonSlotClass = 'mt-auto flex justify-center pt-4'
 const folderIconClass = 'h-3.5 w-3.5 flex-none text-ds-text-secondary'
 
-const permissionCardClass = cx(panelCardClass, 'flex h-full min-h-0 flex-col overflow-hidden px-[18px] py-4')
+const permissionCardClass = cx(panelCardClass, 'flex h-full min-h-0 flex-col overflow-hidden px-4 py-4')
 const permissionBodyClass = 'mx-auto grid w-full max-w-[560px] gap-2.5 py-8'
 const permissionCopyClass = 'm-0 text-xs leading-[1.55] text-ds-text-secondary'
 const permissionErrorClass =
@@ -162,9 +162,9 @@ const permissionOriginsClass = 'flex flex-wrap gap-1.5'
 const permissionOriginClass =
   'max-w-full overflow-hidden truncate whitespace-nowrap rounded-ds-sm border border-ds-border bg-ds-surface-2 px-2 py-1.5 text-xs leading-tight text-ds-text-primary'
 
-const buttonLoadingLabelClass = 'inline-flex min-w-0 items-center justify-center gap-[7px]'
+const buttonLoadingLabelClass = 'inline-flex min-w-0 items-center justify-center gap-2'
 const buttonDotLoaderClass = 'h-3.5 w-3.5'
-const loadingCardClass = cx(panelCardClass, 'flex h-full min-h-0 flex-col overflow-hidden px-[18px] py-4')
+const loadingCardClass = cx(panelCardClass, 'flex h-full min-h-0 flex-col overflow-hidden px-4 py-4')
 const loadingStageClass = 'flex min-h-0 flex-1 items-center justify-center pb-8'
 const loadingBodyClass = 'grid w-full max-w-[590px] grid-cols-[64px_minmax(0,1fr)] items-center gap-4 @max-[430px]/popup:grid-cols-[minmax(0,1fr)] @max-[430px]/popup:justify-items-center @max-[430px]/popup:text-center'
 const loadingLoaderClass = 'opacity-90'
@@ -175,14 +175,14 @@ const loadingStepClass = 'text-xs font-medium text-ds-text-secondary'
 const progressTrackClass = cx('smart-progress-track', SHEEN_PROGRESS_TRACK_CLASS)
 const progressBarClass = SHEEN_PROGRESS_BAR_CLASS
 
-const resultCardClass = cx(panelCardClass, 'flex h-full min-h-0 flex-col overflow-hidden px-[18px] py-4')
+const resultCardClass = cx(panelCardClass, 'flex h-full min-h-0 flex-col overflow-hidden px-4 py-4')
 const titleRowClass = 'mb-3.5 grid grid-cols-[minmax(0,1fr)] gap-2'
 const titleInputClass = [
   'min-h-9 w-full rounded-ds-sm border border-ds-border bg-ds-surface-2 px-3 text-[13px] font-[650] leading-tight text-ds-text-primary outline-none',
   'transition-[border-color,background-color] duration-ds-fast ease-ds-standard',
   'placeholder:text-ds-text-muted hover:border-ds-border-hover focus:border-ds-focus focus:bg-ds-hover'
 ].join(' ')
-const sectionLabelClass = 'mb-[9px] mt-0 text-xs font-semibold text-ds-text-secondary'
+const sectionLabelClass = 'mb-2 mt-0 text-xs font-semibold text-ds-text-secondary'
 const recommendationsClass =
   'ds-scrollbar flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto pr-0.5 [scrollbar-gutter:stable]'
 const folderOptionBaseClass = [
@@ -197,7 +197,7 @@ const folderOptionSelectedClass =
 const folderMainClass = 'grid min-w-0 gap-1'
 const folderHeadClass = 'flex min-w-0 items-center gap-2'
 const folderNameClass = 'min-w-0 truncate text-[13px] font-bold leading-tight text-ds-text-primary'
-const folderPathClass = 'ml-[22px] min-w-0 break-all text-xs leading-snug text-ds-text-secondary'
+const folderPathClass = 'ml-[22px] min-w-0 [overflow-wrap:anywhere] text-xs leading-snug text-ds-text-secondary'
 const folderMetaClass =
   'flex items-start gap-2 text-xs font-[650] text-ds-text-secondary'
 const checkIconClass = 'h-3.5 w-3.5 text-ds-text-primary'

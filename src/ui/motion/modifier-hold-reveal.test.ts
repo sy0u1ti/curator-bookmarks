@@ -217,7 +217,7 @@ test('useModifierHoldReveal.ts stays within 150 lines and enforces 220ms hold, b
   assert.match(source, /\[role="menu"\]/)
 })
 
-test('controls-motion.css implements fine-pointer open-tabs reveal and neutral Curator Mono Alt badges with reduced-motion fallback', () => {
+test('controls-motion.css implements fine-pointer open-tabs reveal and neutral Helix Mono Alt badges with reduced-motion fallback', () => {
   const css = readFileSync('src/styles/controls-motion.css', 'utf8')
   assert.match(css, /@media \(hover: hover\) and \(pointer: fine\)[\s\S]*?\.open-tabs-row \.open-tabs-row-actions/)
   assert.match(css, /\.open-tabs-row:is\(:hover, :focus-within, \[data-active="true"\], \[aria-selected="true"\], \[data-busy="true"\]\)/)

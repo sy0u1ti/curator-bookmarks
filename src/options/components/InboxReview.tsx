@@ -264,7 +264,7 @@ const InboxReviewRow = memo(function InboxReviewRow({ item, stale, folderMap, fo
       )}
     </div>
     <div className="flex flex-nowrap items-center gap-2 max-[1180px]:flex-wrap">
-      <Select className="w-[260px] max-[520px]:w-full" triggerClassName="w-full" valueClassName="truncate text-left" ariaLabel={`为 ${item.title} 选择目录`} value={target} onValueChange={setChosenFolderId} disabled={disabled} placeholder="选择目录" options={options} />
+      <Select className="w-[260px] max-[520px]:w-full" triggerClassName="w-full" valueClassName="truncate text-left" ariaLabel={`为 ${item.title} 选择目录`} searchable="auto" searchPlaceholder="搜索目录…" value={target} onValueChange={setChosenFolderId} disabled={disabled} placeholder="选择目录" options={options} />
       <Button size="sm" variant="primary" disabled={disabled || !target} onClick={() => void act('move')}>
         <StableLabel text={target === NEW_FOLDER_VALUE ? '新建并移动' : '移动'} reserve={['移动', '新建并移动']} />
       </Button>

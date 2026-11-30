@@ -2,6 +2,7 @@ import { useMemo, useState, type MouseEvent as ReactMouseEvent } from 'react'
 import { getSnapshotFaviconSrc } from '../../shared/content-snapshot-reader'
 import { StatusMessage } from '../../ui/base/StatusMessage'
 import { cx } from '../../ui/base/utils'
+import { EmptyState } from '../../ui/base/EmptyState'
 import { Icon } from '../../ui/icons/Icon'
 import type { NewtabOpenTabsLensView } from '../open-tabs-search'
 import { NewtabGlassSurface } from './NewtabGlassSurface'
@@ -87,9 +88,13 @@ export function NewtabOpenTabsLens({ view }: { view: NewtabOpenTabsLensView }) {
       ) : view.loading ? (
         <div className="px-2 py-3 text-center text-xs text-[rgba(245,245,247,0.68)]">读取窗口标签页…</div>
       ) : view.tabs.length === 0 ? (
-        <div className="px-2 py-3 text-center text-xs text-[rgba(245,245,247,0.68)]">
-          {view.filterQuery ? '未找到匹配的打开标签页' : '当前窗口暂无可切换的网页标签页'}
-        </div>
+        <EmptyState
+          size="inline"
+          align="center"
+          icon={view.filterQuery ? 'Search' : 'Globe'}
+          title={view.filterQuery ? '未找到匹配的打开标签页' : '当前窗口暂无可切换的网页标签页'}
+          live={Boolean(view.filterQuery)}
+        />
       ) : (
         <div
           id="newtab-open-tabs-list"

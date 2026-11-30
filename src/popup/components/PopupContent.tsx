@@ -32,6 +32,7 @@ import {
   DialogPanel,
   DialogTitle
 } from '../../ui/base/Dialog'
+import { EmptyState } from '../../ui/base/EmptyState'
 import { ErrorState } from '../../ui/base/ErrorState'
 import { OptionActionsMenu, type OptionMenuAction } from '../../ui/base/OptionActionsMenu'
 import { StatusButton } from '../../ui/actions/StatusButton'
@@ -366,6 +367,7 @@ interface PopupBookmarkReorderRowProps {
   busy: boolean
   dragging: boolean
   pending: boolean
+  rippleDelayMs: number
   shiftY: number
   onKeyDown: (event: KeyboardEvent<HTMLButtonElement>) => void
   onPointerDown: (event: ReactPointerEvent<HTMLButtonElement>) => void
@@ -716,11 +718,17 @@ function usePopupBookmarkReorderDrag({
 
   const getRowProps = useCallback((row: PopupContentBookmarkRowViewModel): PopupBookmarkReorderRowProps => {
     let shiftY = 0
+    let rippleDelayMs = 0
     if (view?.phase === 'dragging') {
+      const distance = Math.abs(row.index - view.targetIndex)
+      rippleDelayMs = Math.min(5, distance) * 22
       if (view.targetIndex < view.sourceIndex && row.index >= view.targetIndex && row.index < view.sourceIndex) {
         shiftY = POPUP_BOOKMARK_ROW_HEIGHT
       } else if (view.targetIndex > view.sourceIndex && row.index > view.sourceIndex && row.index <= view.targetIndex) {
         shiftY = -POPUP_BOOKMARK_ROW_HEIGHT
+      } else if (view.targetIndex !== view.sourceIndex && row.index !== view.sourceIndex && distance > 0 && distance <= 2) {
+        const lean = Math.round(5 * Math.pow(0.7, distance - 1))
+        shiftY = row.index < view.targetIndex ? -lean : lean
       }
     }
 
@@ -728,6 +736,7 @@ function usePopupBookmarkReorderDrag({
       busy,
       dragging: view?.phase === 'dragging' && view.bookmarkId === row.bookmarkId,
       pending: view?.phase === 'pending' && view.bookmarkId === row.bookmarkId,
+      rippleDelayMs,
       shiftY,
       onKeyDown: (event) => {
         if (!event.altKey || event.ctrlKey || event.metaKey || !['ArrowUp', 'ArrowDown'].includes(event.key)) {
@@ -765,10 +774,16 @@ function usePopupBookmarkReorderDrag({
       )
     : null
 
+  const insertionIndex =
+    view?.phase === 'dragging' && view.targetIndex !== view.sourceIndex
+      ? view.targetIndex
+      : null
+
   return {
     dragging: view?.phase === 'dragging',
     getRowProps,
-    ghost
+    ghost,
+    insertionIndex
   }
 }
 
@@ -1764,7 +1779,17 @@ export function PopupContent({
                       aria-hidden="true"
                     />
                   ) : null}
-                  <ul className="popup-row-layer m-0 list-none p-0" role="presentation">
+                  <ul className="popup-row-layer relative m-0 list-none p-0" role="presentation">
+                  {reorderActive && reorderDrag.insertionIndex !== null ? (
+                    <li
+                      className="popup-reorder-insertion-line"
+                      aria-hidden="true"
+                      role="presentation"
+                      style={{
+                        transform: `translate3d(0, ${reorderDrag.insertionIndex * POPUP_BOOKMARK_ROW_HEIGHT + Math.round(POPUP_BOOKMARK_ROW_HEIGHT / 2) - mainWindow.before}px, 0)`
+                      }}
+                    />
+                  ) : null}
                   {visibleMainRows.map((row) => {
                     const rowContextMenuOpen = Boolean(
                       bookmarkContextMenu?.openedFromTrigger && bookmarkContextMenu.bookmarkId === row.bookmarkId
@@ -1815,7 +1840,9 @@ export function PopupContent({
                 </>
               ) : (
                 <ul className="m-0 list-none p-0" role="presentation">
-                  <li className={compactStateClass}>{state.emptyLabel || '暂无可展示书签'}</li>
+                  <li className={compactStateClass}>
+                    <EmptyState size="card" icon="Inbox" title={state.emptyLabel || '暂无可展示书签'} className="p-0" />
+                  </li>
                 </ul>
               )}
             </div>
@@ -2493,7 +2520,7 @@ function PopupMainStatePanel({
 
   return (
     <li className={mainStateClass}>
-      {state.label || '暂无可展示书签'}
+      <EmptyState size="card" icon="Inbox" title={state.label || '暂无可展示书签'} className="p-0" />
     </li>
   )
 }
@@ -2602,6 +2629,7 @@ function PopupBookmarkRow({
   const optionsSurface = isOptionsSurface()
   const style = {
     '--depth': row.depth,
+    '--reorder-ripple-delay': reorder?.rippleDelayMs ? `${reorder.rippleDelayMs}ms` : '0ms',
     height: `${POPUP_BOOKMARK_ROW_HEIGHT}px`,
     transform: reorder?.shiftY ? `translate3d(0, ${reorder.shiftY}px, 0)` : undefined
   } as CSSProperties

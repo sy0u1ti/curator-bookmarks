@@ -65,6 +65,11 @@ html::-webkit-scrollbar-thumb {
   }
 }
 
+.archive-library-status,
+.archive-status-copy {
+  font-variant-numeric: tabular-nums;
+}
+
 .archive-status-copy {
   display: block;
   animation: archive-status-arrive var(--ds-motion-fast) var(--ds-ease-settle) backwards;

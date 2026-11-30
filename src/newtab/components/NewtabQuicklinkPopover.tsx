@@ -254,7 +254,7 @@ export function NewtabQuicklinkPopover({
           side="bottom"
           align="center"
           sideOffset={8}
-          collisionPadding={12}
+          collisionPadding={16}
           className="z-[10050]"
         >
           {activeTarget ? (

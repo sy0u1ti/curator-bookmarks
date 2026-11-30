@@ -1,8 +1,8 @@
 :root {
   color-scheme: dark;
 
-  --font-sans: "Curator Rounded", "SF Pro Rounded", "SF Pro Text", -apple-system, BlinkMacSystemFont, "Segoe UI Variable Text", "Segoe UI", system-ui, "PingFang SC", "Microsoft YaHei UI", "Microsoft YaHei", "Hiragino Sans GB", "Helvetica Neue", Arial, sans-serif;
-  --font-mono: "Curator Mono", "Curator Rounded", "SFMono-Regular", Consolas, "Liberation Mono", Menlo, monospace;
+  --font-sans: "Helix Mono", "Maple Mono CJK", "SFMono-Regular", "SF Pro Text", -apple-system, BlinkMacSystemFont, "Segoe UI Variable Text", "Segoe UI", system-ui, "PingFang SC", "Microsoft YaHei UI", "Microsoft YaHei", "Hiragino Sans GB", "Helvetica Neue", Arial, sans-serif;
+  --font-mono: "Helix Mono", "Maple Mono CJK", "SFMono-Regular", Consolas, "Liberation Mono", Menlo, monospace;
 
   --ds-bg-page: #000000;
   --ds-bg-app: #000000;
@@ -144,7 +144,7 @@
   --tt-in-dur: var(--duration-quick);
   --tt-out-dur: var(--duration-micro);
   --tt-scale: var(--scale-small);
-  --tt-delay: var(--duration-micro);
+  --tt-delay: 500ms;
   --tt-in-ease: var(--ds-ease-standard);
   --tt-out-ease: var(--ds-ease-standard);
   --tt-bg: var(--ds-surface-2);

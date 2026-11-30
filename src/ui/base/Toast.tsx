@@ -1,5 +1,5 @@
 import { Toast as BaseToast } from '@base-ui/react/toast'
-import { useLayoutEffect, useMemo, useRef, type ReactNode } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, type ReactNode } from 'react'
 import { Button } from './Button'
 import { SurfaceMaterial } from './SurfaceMaterial'
 import { cx } from './utils'
@@ -8,9 +8,11 @@ export interface ToastItem {
   action?: string
   actionLabel?: ReactNode
   actions?: ReactNode
+  countdownMs?: number
   description: ReactNode
   id: string
   priority?: 'high' | 'low'
+  timeout?: number
   title?: ReactNode
   type?: string
 }
@@ -61,6 +63,43 @@ export function ToastList({
       />
     </BaseToast.Provider>
   )
+}
+
+function ToastCountdownBar({ durationMs }: { durationMs: number }) {
+  const barRef = useRef<HTMLSpanElement | null>(null)
+
+  useEffect(() => {
+    const bar = barRef.current
+    if (!bar || durationMs <= 0) return
+    if (typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) {
+      bar.style.transform = 'scaleX(1)'
+      return
+    }
+    const toastRoot = bar.closest<HTMLElement>('.t-toast')
+    let remaining = durationMs
+    let lastTime = performance.now()
+    let rafId = 0
+
+    const tick = (now: number) => {
+      const paused = Boolean(toastRoot && (toastRoot.matches(':hover') || toastRoot.matches(':focus-within')))
+      if (!paused) {
+        remaining = Math.max(0, remaining - Math.min(100, now - lastTime))
+      }
+      lastTime = now
+      bar.style.transform = `scaleX(${(remaining / durationMs).toFixed(4)})`
+      if (remaining > 0) {
+        rafId = window.requestAnimationFrame(tick)
+      }
+    }
+
+    bar.style.transform = 'scaleX(1)'
+    rafId = window.requestAnimationFrame(tick)
+    return () => {
+      if (rafId) window.cancelAnimationFrame(rafId)
+    }
+  }, [durationMs])
+
+  return <span ref={barRef} className="t-toast-countdown" aria-hidden="true" />
 }
 
 function ToastListViewport({
@@ -117,7 +156,7 @@ function ToastListViewport({
         data: item,
         priority: item.priority,
         title: item.title,
-        timeout,
+        timeout: item.timeout ?? timeout,
         type: item.type
       }
       if (activeToastIds.has(item.id)) {
@@ -140,7 +179,7 @@ function ToastListViewport({
             key={toast.id}
             toast={toast}
             className={unstyled ? rootClassName : cx(
-              't-toast flex items-center gap-3 rounded-ds-lg border border-ds-border bg-ds-surface-2 ds-inset-panel text-ds-text-primary [filter:var(--ds-filter-popover)] data-[type=error]:border-ds-danger/40',
+              't-toast relative flex items-center gap-3 overflow-hidden rounded-ds-lg border border-ds-border bg-ds-surface-2 ds-inset-panel text-ds-text-primary [filter:var(--ds-filter-popover)] data-[type=error]:border-ds-danger/40',
               rootClassName
             )}
             data-toast-id={toast.id}
@@ -174,6 +213,9 @@ function ToastListViewport({
                 </BaseToast.Close>
               </>
             )}
+            {item?.countdownMs && item.countdownMs > 0 ? (
+              <ToastCountdownBar key={`${toast.id}:${item.countdownMs}`} durationMs={item.countdownMs} />
+            ) : null}
           </BaseToast.Root>
         )
       })}
@@ -189,7 +231,9 @@ function getToastItemSignature(item: ToastItem): string {
     item.action ?? '',
     String(item.actionLabel ?? ''),
     item.priority ?? '',
+    item.timeout ?? '',
     item.type ?? '',
+    item.countdownMs ?? '',
     item.actions ? 'custom-actions' : ''
   ].join('\u0001')
 }

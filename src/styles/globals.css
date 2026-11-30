@@ -24,6 +24,28 @@ body {
 }
 
 @layer base {
+  :where(html:lang(zh)) {
+    line-break: strict;
+    hanging-punctuation: allow-end;
+    text-spacing-trim: trim-start;
+    text-autospace: normal;
+  }
+
+  :where(html:lang(zh)) :where(input, textarea, select, button, code, kbd, pre, samp) {
+    line-break: auto;
+    hanging-punctuation: none;
+    text-spacing-trim: space-all;
+    text-autospace: no-autospace;
+  }
+
+  :where(h1, h2, h3) {
+    text-wrap: balance;
+  }
+
+  :where(p) {
+    text-wrap: pretty;
+  }
+
   /* Custom controls own their pressed/focus treatment; native button painting
      can offset the contents even when the CSS layout box has not moved. */
   button {
@@ -36,6 +58,13 @@ body {
   textarea {
     font: inherit;
     letter-spacing: inherit;
+  }
+}
+
+@media (min-width: 520px) {
+  :where(html:lang(zh)) .curator-reading-prose p {
+    text-align: justify;
+    text-justify: inter-ideograph;
   }
 }
 
@@ -713,37 +742,146 @@ body {
   }
 }
 
+.base-select-popup {
+  max-height: min(16rem, var(--available-height, 16rem), calc(100dvh - 32px));
+}
+
+.curator-empty-state {
+  animation: curator-empty-arrive var(--ds-motion-state) var(--ds-ease-settle) both;
+}
+
+@keyframes curator-empty-arrive {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 6px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+:root[data-motion-input="keyboard"] .curator-empty-state {
+  animation: none !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .curator-empty-state {
+    animation: curator-value-fade var(--duration-quick) linear both;
+  }
+}
+
+.t-tooltip {
+  --t-tooltip-enter-x: 0px;
+  --t-tooltip-enter-y: 4px;
+  opacity: 1;
+  transform: translate3d(0, 0, 0) scale(1);
+  transform-origin: var(--transform-origin, bottom center);
+  transition:
+    opacity var(--tt-in-dur) var(--tt-in-ease),
+    transform var(--tt-in-dur) var(--tt-in-ease);
+}
+
+.t-tooltip[data-side="bottom"] {
+  --t-tooltip-enter-y: -4px;
+  transform-origin: var(--transform-origin, top center);
+}
+
+.t-tooltip[data-side="left"] {
+  --t-tooltip-enter-x: 4px;
+  --t-tooltip-enter-y: 0px;
+  transform-origin: var(--transform-origin, right center);
+}
+
+.t-tooltip[data-side="right"] {
+  --t-tooltip-enter-x: -4px;
+  --t-tooltip-enter-y: 0px;
+  transform-origin: var(--transform-origin, left center);
+}
+
+.t-tooltip[data-starting-style],
+.t-tooltip[data-ending-style] {
+  opacity: 0;
+  transform: translate3d(var(--t-tooltip-enter-x), var(--t-tooltip-enter-y), 0) scale(var(--tt-scale));
+}
+
+.t-tooltip[data-ending-style] {
+  transition-duration: var(--tt-out-dur);
+  transition-timing-function: var(--tt-out-ease);
+}
+
+.t-tooltip[data-instant] {
+  transition-duration: 0s;
+}
+
+@media (hover: none) {
+  .t-tooltip {
+    display: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .t-tooltip {
+    transform: none !important;
+    transition: opacity 80ms linear !important;
+  }
+}
+
 .t-toast {
+  position: relative;
+  overflow: hidden;
   transform-origin: bottom right;
   opacity: 1;
+  filter: blur(0px);
   transform: translateY(0) scale(1);
   transition:
     transform var(--toast-open-dur) var(--toast-ease),
-    opacity   var(--toast-open-dur) var(--toast-ease);
+    opacity   var(--toast-open-dur) var(--toast-ease),
+    filter    var(--toast-open-dur) var(--toast-ease);
 }
 .t-toast[data-starting-style] {
   opacity: 0;
+  filter: blur(5px);
   transform: translateY(var(--toast-offset-y)) scale(var(--toast-scale));
 }
 @starting-style {
   .t-toast {
     opacity: 0;
+    filter: blur(5px);
     transform: translateY(var(--toast-offset-y)) scale(var(--toast-scale));
   }
 }
 .t-toast[data-ending-style] {
   opacity: 0;
+  filter: blur(4px);
   pointer-events: none;
   transform: translateY(var(--toast-offset-y)) scale(var(--toast-scale));
   transition:
     transform var(--toast-close-dur) var(--toast-ease),
-    opacity   var(--toast-close-dur) var(--toast-ease);
+    opacity   var(--toast-close-dur) var(--toast-ease),
+    filter    var(--toast-close-dur) var(--toast-ease);
+}
+
+.t-toast-countdown {
+  position: absolute;
+  inset-inline: 0;
+  bottom: 0;
+  height: 2px;
+  pointer-events: none;
+  background-color: var(--ds-accent-line);
+  transform-origin: left center;
 }
 
 @media (prefers-reduced-motion: reduce) {
   .t-toast {
     transform: none !important;
+    filter: none !important;
     transition: opacity 80ms linear !important;
+  }
+
+  .t-toast-countdown {
+    animation: none !important;
+    opacity: 0.4;
   }
 }
 

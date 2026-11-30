@@ -115,15 +115,15 @@ assert.ok(
 
 const bundledFontUrls = [...fontsCss.matchAll(/url[(]"([^"]+[.]woff2)"[)]/g)].map((match) => match[1])
 assert.ok(
-  tokens.includes('"Curator Rounded"') &&
-    tokens.includes('"Curator Mono"') &&
-    tailwind.includes('"Curator Rounded"') &&
-    tailwind.includes('"Curator Mono"') &&
-    fontsCss.includes('font-family: "Curator Rounded"') &&
-    fontsCss.includes('font-family: "Curator Mono"') &&
-    bundledFontUrls.length >= 8 &&
+  tokens.includes('"Helix Mono"') &&
+    tokens.includes('"Maple Mono CJK"') &&
+    tailwind.includes('"Helix Mono"') &&
+    tailwind.includes('"Maple Mono CJK"') &&
+    fontsCss.includes('font-family: "Helix Mono"') &&
+    fontsCss.includes('font-family: "Maple Mono CJK"') &&
+    bundledFontUrls.length >= 18 &&
     bundledFontUrls.every((rel) => existsSync(rel.startsWith('../') ? 'src/' + rel.slice(3) : rel)),
-  'Bundled CJK + Latin rounded sans and mono variable fonts must be present locally with matching tokens.'
+  'Bundled Helix Mono Latin and Maple Mono CJK fonts must be present locally with matching tokens.'
 )
 
 assert.ok(

@@ -154,7 +154,7 @@ try {
   })
   page.on('pageerror', (err) => errors.push(`pageerror: ${err.message}`))
 
-  // Scenario 1: 800px Popup 450ms hover intent, focus isolation + keyboard nav, note editing guard, snapshot reader jump, help suppression
+  // Scenario 1: 800px Popup 700ms hover intent, focus isolation + keyboard nav, note editing guard, snapshot reader jump, help suppression
   await page.setViewportSize({ width: 800, height: 640 })
   await page.goto(`chrome-extension://${extensionId}/src/popup/popup.html`, { waitUntil: 'domcontentloaded' })
   const richRow = page.locator(`li[data-bookmark-id="${seeded.richId}"]`).first()
@@ -169,7 +169,7 @@ try {
   const peek = page.locator('#bookmark-peek-popover')
   await richRow.hover()
   await page.waitForTimeout(200)
-  assert.equal(await peek.count(), 0, 'Peek popover must NOT open before 450ms hover intent')
+  assert.equal(await peek.count(), 0, 'Peek popover must NOT open before 700ms hover intent')
   await peek.waitFor({ state: 'visible', timeout: 3_000 })
   assert.equal(
     await page.evaluate(() => document.activeElement?.id),
@@ -519,7 +519,7 @@ try {
   await popupPage.goto(`chrome-extension://${extensionId}/src/popup/popup.html`, { waitUntil: 'domcontentloaded' })
   await popupPage.locator(`li[data-bookmark-id="${seeded.richId}"]`).first().waitFor({ state: 'visible', timeout: 10_000 })
   await popupPage.locator(`li[data-bookmark-id="${seeded.richId}"]`).first().hover()
-  await popupPage.waitForTimeout(650)
+  await popupPage.waitForTimeout(850)
   assert.equal(await popupPage.locator('#bookmark-peek-popover').count(), 0, 'Disabled peek toggle must block Popup hover peek')
   await popupPage.keyboard.press('Alt+i')
   await popupPage.waitForTimeout(250)

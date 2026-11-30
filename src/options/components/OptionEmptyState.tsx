@@ -1,11 +1,8 @@
 import { Button } from '../../ui/base/Button'
+import { EmptyState } from '../../ui/base/EmptyState'
+import type { IconName } from '../../ui/icons/Icon'
 import { navigateToOptionsEmptyStateAction } from '../options-section-store.js'
-import {
-  OPTION_EMPTY_STATE_ACTIONS_CLASS,
-  OPTION_EMPTY_STATE_CLASS,
-  OPTION_EMPTY_STATE_TEXT_CLASS,
-  OPTION_EMPTY_STATE_TITLE_CLASS
-} from './option-layout-classes.js'
+import { OPTION_EMPTY_STATE_CLASS } from './option-layout-classes.js'
 
 interface OptionEmptyStateAction {
   action?: string
@@ -16,56 +13,69 @@ interface OptionEmptyStateAction {
 
 const EMPTY_OPTION_EMPTY_STATE_ACTIONS: OptionEmptyStateAction[] = []
 
-const OPTION_EMPTY_STATE_EMBEDDED_CLASS = 'text-left'
+function inferEmptyStateIcon(title: string): IconName {
+  if (/未找到|没有找到|匹配|搜索|筛选/.test(title)) return 'Search'
+  if (/全部|没有重复|无需|已清空|干净|完成/.test(title)) return 'CheckCircle2'
+  if (/历史|记录|提醒/.test(title)) return 'Clock'
+  if (/标签/.test(title)) return 'Tag'
+  if (/目录|文件夹/.test(title)) return 'FolderOpen'
+  return 'Inbox'
+}
 
 export function OptionEmptyState({
   actions = EMPTY_OPTION_EMPTY_STATE_ACTIONS,
   className = '',
   description,
   embedded = false,
+  icon,
+  live = false,
   title
 }: {
   actions?: OptionEmptyStateAction[]
   className?: string
   description?: string
   embedded?: boolean
+  icon?: IconName | false
+  live?: boolean
   title: string
 }) {
+  const resolvedIcon = icon === undefined ? inferEmptyStateIcon(title) : icon
+  const actionButtons = actions.length ? (
+    <>
+      {actions.map((item) => (
+        <Button
+          key={`${item.action || item.label}:${item.label}`}
+          size="sm"
+          type="button"
+          variant={item.variant || 'secondary'}
+          onClick={() => {
+            if (item.onClick) {
+              item.onClick()
+              return
+            }
+            if (item.action) {
+              navigateToOptionsEmptyStateAction(item.action)
+            }
+          }}
+        >
+          {item.label}
+        </Button>
+      ))}
+    </>
+  ) : undefined
+
   return (
-    <div
-      className={[embedded ? OPTION_EMPTY_STATE_EMBEDDED_CLASS : OPTION_EMPTY_STATE_CLASS, className]
+    <EmptyState
+      size={embedded ? 'card' : 'page'}
+      align="start"
+      icon={resolvedIcon}
+      title={title}
+      description={description}
+      actions={actionButtons}
+      live={live}
+      className={[embedded ? 'px-0 py-2' : OPTION_EMPTY_STATE_CLASS, className]
         .filter(Boolean)
         .join(' ')}
-    >
-      <strong className={OPTION_EMPTY_STATE_TITLE_CLASS}>
-        {title}
-      </strong>
-      {description ? <p className={OPTION_EMPTY_STATE_TEXT_CLASS}>
-        {description}
-      </p> : null}
-      {actions.length ? (
-        <div className={OPTION_EMPTY_STATE_ACTIONS_CLASS}>
-          {actions.map((item) => (
-            <Button
-              key={`${item.action || item.label}:${item.label}`}
-              size="sm"
-              type="button"
-              variant={item.variant || 'secondary'}
-              onClick={() => {
-                if (item.onClick) {
-                  item.onClick()
-                  return
-                }
-                if (item.action) {
-                  navigateToOptionsEmptyStateAction(item.action)
-                }
-              }}
-            >
-              {item.label}
-            </Button>
-          ))}
-        </div>
-      ) : null}
-    </div>
+    />
   )
 }

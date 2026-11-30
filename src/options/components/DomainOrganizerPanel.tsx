@@ -845,6 +845,8 @@ export function DomainOrganizerPanel({ active = true }: DomainOrganizerPanelProp
             <span className={FIELD_LABEL_CLASS}>扫描目录范围</span>
             <Select
               ariaLabel="选择扫描目录范围"
+              searchable="auto"
+              searchPlaceholder="搜索目录…"
               disabled={isBusy}
               options={scopeSelectOptions}
               value={effectiveScopeFolderId}
@@ -1046,6 +1048,8 @@ export function DomainOrganizerPanel({ active = true }: DomainOrganizerPanelProp
             <div className="flex flex-wrap items-center gap-2">
               <Select
                 ariaLabel="选择归拢目标文件夹"
+                searchable="auto"
+                searchPlaceholder="搜索目标文件夹…"
                 disabled={isBusy || !hasSelection}
                 options={targetFolderOptions}
                 value={effectiveTargetFolderId}

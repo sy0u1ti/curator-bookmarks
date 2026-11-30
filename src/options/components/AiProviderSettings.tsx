@@ -11,6 +11,7 @@ import { Input } from '../../ui/base/Input'
 import { Select, type SelectOption } from '../../ui/base/Select'
 import { Textarea } from '../../ui/base/Textarea'
 import { ToastList, type ToastItem } from '../../ui/base/Toast'
+import { publishOptionsToastChannel, useHasOptionsToastHost } from './options-undo-toast-store.js'
 import { AiModelSelector } from './AiModelSelector.js'
 import { AiModelDetails } from './AiModelDetails.js'
 import { ReasoningEffortSelector } from './ReasoningEffortSelector.js'
@@ -275,6 +276,7 @@ function AiProviderModelToolsContent({
   state: AiProviderSettingsState
 }) {
   const modelTools = state.modelTools
+  const hasUnifiedHost = useHasOptionsToastHost()
   const fetchError = modelTools.fetchFeedback.status === 'error' ? modelTools.fetchModelsStatus : ''
   const notifications = useMemo<ToastItem[]>(() => fetchError ? [{
     id: `ai-models-fetch-${modelTools.fetchFeedback.updatedAt}`,
@@ -282,6 +284,11 @@ function AiProviderModelToolsContent({
     priority: 'high',
     type: 'error'
   }] : [], [fetchError, modelTools.fetchFeedback.updatedAt])
+
+  useEffect(() => {
+    publishOptionsToastChannel('ai-provider-models', notifications)
+    return () => publishOptionsToastChannel('ai-provider-models', [])
+  }, [notifications])
 
   return (
     <>
@@ -347,7 +354,7 @@ function AiProviderModelToolsContent({
           设置更多模型
         </Button>
       </div>
-      {createPortal(
+      {!hasUnifiedHost ? createPortal(
         <ToastList
           className="pointer-events-none fixed bottom-4 right-4 z-50 w-[min(400px,calc(100vw-32px))]"
           rootClassName="pointer-events-auto data-[type=error]:border-ds-danger/35"
@@ -358,7 +365,7 @@ function AiProviderModelToolsContent({
           limit={1}
         />,
         document.body
-      )}
+      ) : null}
     </>
   )
 }

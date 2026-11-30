@@ -75,7 +75,7 @@ const modalFormClass = 'flex flex-col gap-3'
 const modalFieldClass = 'flex flex-col gap-1.5'
 const modalLabelClass = 'text-xs font-medium leading-tight text-ds-text-secondary'
 const modalInputClass = [
-  'min-h-[42px] w-full rounded-ds-sm border border-ds-border bg-ds-surface-2 px-[11px] text-[13px] leading-normal text-ds-text-primary outline-none',
+  'min-h-[42px] w-full rounded-ds-sm border border-ds-border bg-ds-surface-2 px-3 text-[13px] leading-normal text-ds-text-primary outline-none',
   'transition-[border-color,background-color] duration-ds-fast ease-ds-standard',
   'placeholder:text-ds-text-muted',
   'hover:border-ds-border-hover focus:border-ds-focus focus:bg-ds-hover',
@@ -99,7 +99,7 @@ const modalCardPathClass =
 const modalCardPathChangedClass = 'text-ds-text-secondary'
 const modalPathRowClass = 'flex items-center gap-2'
 const modalAiSetupPromptClass = [
-  'grid grid-cols-[auto_minmax(0,1fr)] items-start gap-[9px]',
+  'grid grid-cols-[auto_minmax(0,1fr)] items-start gap-2',
   '[&_.ai-setup-prompt-copy]:grid [&_.ai-setup-prompt-copy]:gap-1',
   '[&_.ai-setup-prompt-icon]:inline-flex [&_.ai-setup-prompt-icon]:h-[26px] [&_.ai-setup-prompt-icon]:w-[26px] [&_.ai-setup-prompt-icon]:items-center [&_.ai-setup-prompt-icon]:justify-center',
   '[&_.ai-setup-prompt-icon]:rounded-ds-sm [&_.ai-setup-prompt-icon]:border [&_.ai-setup-prompt-icon]:border-white/10 [&_.ai-setup-prompt-icon]:bg-ds-text-primary/[0.04] [&_.ai-setup-prompt-icon]:text-ds-text-secondary'

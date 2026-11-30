@@ -1,24 +1,25 @@
 import { AiSetupPrompt } from '../../ui/ai/AiSetupPrompt'
 import { Button } from '../../ui/base/Button'
+import { EmptyState } from '../../ui/base/EmptyState'
+import type { IconName } from '../../ui/icons/Icon'
 import type { PopupEmptyStateViewModel } from './PopupViewModels'
 
 const EMPTY_STATE_CLASS = [
-  'grid max-w-[320px] justify-items-center gap-[9px]',
+  'grid max-w-[320px] justify-items-center gap-2',
   '[&_.ai-setup-prompt-copy]:grid',
   '[&_.ai-setup-prompt-copy]:justify-items-center',
-  '[&_.ai-setup-prompt-copy]:gap-[7px]',
-  '[&_.ai-setup-prompt-actions]:mt-0.5',
+  '[&_.ai-setup-prompt-copy]:gap-2',
+  '[&_.ai-setup-prompt-actions]:mt-1',
   '[&_.ai-setup-prompt-actions]:flex',
   '[&_.ai-setup-prompt-actions]:flex-wrap',
   '[&_.ai-setup-prompt-actions]:justify-center',
-  '[&_.ai-setup-prompt-actions]:gap-[7px]'
+  '[&_.ai-setup-prompt-actions]:gap-2'
 ].join(' ')
 
-const EMPTY_TITLE_CLASS = 'm-0 text-[13px] font-[750] [color:var(--ds-text-primary)]'
-const EMPTY_HINT_CLASS = 'm-0 [color:var(--ds-text-secondary)]'
-const EMPTY_ACTIONS_CLASS = 'mt-0.5 flex flex-wrap justify-center gap-[7px]'
+const EMPTY_TITLE_CLASS = 'm-0 text-[13px] font-[750] [color:var(--ds-text-primary)] [text-wrap:balance]'
+const EMPTY_HINT_CLASS = 'm-0 [color:var(--ds-text-secondary)] [text-wrap:pretty]'
 const EMPTY_ACTION_BASE_CLASS = [
-  'inline-flex min-h-7 items-center justify-center rounded-ds-sm border px-2.5 text-xs font-bold',
+  'inline-flex min-h-7 items-center justify-center rounded-ds-sm border px-3 text-xs font-bold',
   'transition-[background-color,border-color,color,scale] duration-[var(--duration-quick)] ease-ds-standard',
   'active:scale-[0.98]'
 ].join(' ')
@@ -33,6 +34,12 @@ const EMPTY_PRIMARY_ACTION_CLASS = [
   'focus-visible:bg-ds-accent-hover focus-visible:text-ds-accent-contrast'
 ].join(' ')
 
+function inferPopupEmptyIcon(title: string): IconName {
+  if (/搜索|匹配|未找到|结果/.test(title)) return 'Search'
+  if (/文件夹|目录/.test(title)) return 'FolderOpen'
+  return 'Inbox'
+}
+
 export function PopupEmptyState({
   onAction,
   state
@@ -45,7 +52,7 @@ export function PopupEmptyState({
   }
 
   if (state.kind === 'message') {
-    return <>{state.message}</>
+    return <EmptyState size="inline" align="center" icon={inferPopupEmptyIcon(state.message)} title={state.message} />
   }
 
   if (state.kind === 'natural-setup') {
@@ -80,23 +87,32 @@ export function PopupEmptyState({
   }
 
   return (
-    <div className={EMPTY_STATE_CLASS}>
-      <p className={EMPTY_TITLE_CLASS}>{state.title}</p>
-      <p className={EMPTY_HINT_CLASS}>{state.hint}</p>
-      <div className={EMPTY_ACTIONS_CLASS}>
-        {state.actions.map((action) => (
-          <Button
-            className={getEmptyActionClassName(action.primary)}
-            type="button"
-            onClick={() => onAction?.(action.action)}
-            key={action.action}
-            unstyled
-          >
-            {action.label}
-          </Button>
-        ))}
-      </div>
-    </div>
+    <EmptyState
+      size="card"
+      align="center"
+      icon={inferPopupEmptyIcon(state.title)}
+      title={state.title}
+      description={state.hint}
+      live
+      className="max-w-[320px] p-0"
+      actions={
+        state.actions.length ? (
+          <>
+            {state.actions.map((action) => (
+              <Button
+                className={getEmptyActionClassName(action.primary)}
+                type="button"
+                onClick={() => onAction?.(action.action)}
+                key={action.action}
+                unstyled
+              >
+                {action.label}
+              </Button>
+            ))}
+          </>
+        ) : undefined
+      }
+    />
   )
 }
 

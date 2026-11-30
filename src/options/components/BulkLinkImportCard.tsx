@@ -959,6 +959,8 @@ export function BulkLinkImportCard({ active = true }: BulkLinkImportCardProps = 
             id="bulk-link-target-folder"
             className="gap-2!"
             ariaLabel="目标文件夹"
+            searchable="auto"
+            searchPlaceholder="搜索目标文件夹…"
             value={catalogReady ? targetFolderId : ''}
             disabled={isBusy || !catalogReady || folders.length === 0}
             options={folderOptions}

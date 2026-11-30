@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Button } from '../../ui/base/Button'
+import { EmptyState } from '../../ui/base/EmptyState'
 import { Checkbox } from '../../ui/base/Checkbox'
 import { DialogBackdrop, DialogOverlay, DialogPanel } from '../../ui/base/Dialog'
 import { ErrorState } from '../../ui/base/ErrorState'
@@ -858,7 +859,13 @@ export function PopupSyncWorkspace({ active, onBackToBookmarks, onHeaderModeChan
                   actions={<Button size="sm" variant="primary" disabled={Boolean(pending)} onClick={() => readLogs(!fullLogs)}>重试</Button>}
                 />
               ) : logs.length ? <pre>{logs.slice(-200).join('\n')}</pre> : (
-                <div className="popup-sync-subview-state">还没有同步日志。</div>
+                <EmptyState
+                  size="card"
+                  icon="FileText"
+                  title="还没有同步日志"
+                  description="完成一次同步后，运行记录会显示在这里。"
+                  className="popup-sync-subview-state"
+                />
               )}
             </> : null}
             {activeSubview.kind === 'import' ? <>

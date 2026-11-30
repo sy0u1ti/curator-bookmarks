@@ -24,7 +24,7 @@ const MODEL_SELECTOR_LIST_CLASS =
 const MODEL_SELECTOR_EMPTY_CLASS =
   'model-selector-empty px-3 py-7 text-center text-[13px] text-ds-text-muted empty:p-0'
 const MODEL_SELECTOR_GROUP_CLASS = 'model-selector-group'
-const MODEL_SELECTOR_GROUP_HEADING_CLASS = 'px-2 pb-1.5 pt-[5px] text-xs font-semibold leading-[1.2] text-ds-accent-text'
+const MODEL_SELECTOR_GROUP_HEADING_CLASS = 'px-2 pb-1 pt-1 text-xs font-semibold leading-[1.2] text-ds-accent-text'
 const MODEL_SELECTOR_GROUP_ITEMS_CLASS = 'grid list-none gap-px p-0'
 const MODEL_SELECTOR_ITEM_CLASS =
   'grid min-h-8 w-full touch-manipulation select-none grid-cols-[16px_minmax(0,1fr)_auto_16px] items-center gap-2 rounded-ds-sm border-0 bg-transparent px-2 text-left text-sm font-semibold text-ds-text-primary outline-none transition-[background-color,color] duration-ds-fast ease-ds-standard hover:bg-ds-hover active:bg-ds-active data-[highlighted]:bg-ds-hover data-[selected]:bg-ds-selected data-[selected]:text-ds-accent-text motion-reduce:transition-colors motion-reduce:duration-[80ms]'
@@ -33,7 +33,7 @@ const MODEL_SELECTOR_ITEM_INDICATOR_CLASS =
 const MODEL_SELECTOR_LOGO_CLASS = 'size-3 flex-none object-contain invert'
 const MODEL_SELECTOR_LOGO_GROUP_CLASS = 'ml-auto inline-flex flex-none items-center'
 const MODEL_SELECTOR_TAG_CLASS =
-  '-ml-1 inline-flex h-[18px] min-w-[18px] items-center justify-center rounded-full border border-ds-border bg-ds-surface-1 px-[5px] text-xs font-bold leading-none text-ds-text-secondary'
+  '-ml-1 inline-flex h-[18px] min-w-[18px] items-center justify-center rounded-full border border-ds-border bg-ds-surface-1 px-1 text-xs font-bold leading-none text-ds-text-secondary'
 const MODEL_SELECTOR_NAME_CLASS =
   'model-selector-name min-w-0 overflow-hidden text-left text-ellipsis whitespace-nowrap leading-5'
 

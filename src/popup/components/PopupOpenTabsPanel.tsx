@@ -14,6 +14,7 @@ import {
 import { enqueueReadLaterItem } from '../../shared/read-later'
 import { cleanTrackingUrl } from '../../shared/url-cleaner'
 import { Button } from '../../ui/base/Button'
+import { EmptyState } from '../../ui/base/EmptyState'
 import { Input } from '../../ui/base/Input'
 import { Popover } from '../../ui/base/Popover'
 import { StatusMessage } from '../../ui/base/StatusMessage'
@@ -507,8 +508,19 @@ export function PopupOpenTabsPanel({ className }: { className?: string }) {
           读取窗口标签页…
         </div>
       ) : filteredTabs.length === 0 ? (
-        <div className="flex flex-1 items-center justify-center p-6 text-xs text-ds-text-muted">
-          {query ? '未找到匹配的打开标签页' : '当前窗口暂无可归档网页标签页'}
+        <div className="flex flex-1 items-center justify-center p-4">
+          <EmptyState
+            size="card"
+            icon={query ? 'Search' : 'Globe'}
+            title={query ? '未找到匹配的打开标签页' : '当前窗口暂无可归档网页标签页'}
+            description={query ? '换个关键词试试，或清空筛选查看全部标签页。' : undefined}
+            live={Boolean(query)}
+            actions={query ? (
+              <Button size="sm" variant="secondary" type="button" onClick={() => setQuery('')}>
+                清空筛选
+              </Button>
+            ) : undefined}
+          />
         </div>
       ) : (
         <div role="listbox" aria-label="当前窗口标签页列表" className="ds-scrollbar min-h-0 flex-1 overflow-y-auto p-1.5">

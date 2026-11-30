@@ -7,7 +7,7 @@ release/
 .tmp/
 .tmp-test/
 output/
-
+/kubai-tasks
 # Local promotional media and video projects
 /assets/
 /videos/

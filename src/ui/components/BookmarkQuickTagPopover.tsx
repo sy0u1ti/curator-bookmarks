@@ -466,8 +466,8 @@ export function BookmarkQuickTagPopover({
           anchor={target?.anchorElement ?? undefined}
           side="bottom"
           align="start"
-          sideOffset={6}
-          collisionPadding={10}
+          sideOffset={8}
+          collisionPadding={surface === 'popup' ? 12 : 16}
           className="z-[10060] outline-none"
         >
           {target ? (

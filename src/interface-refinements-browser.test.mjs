@@ -219,8 +219,8 @@ try {
   const desktop = await page.evaluate(readDrawerLayout)
   assert.equal(desktop.presets, 3)
   assert.ok(desktop.tabsBottom <= desktop.contentTop, 'settings tabs occupy a separate fixed row')
-  // Scroll a drawer that actually overflows; the appearance tab fits at 960px.
-  await page.setViewportSize({ width: 1440, height: 600 })
+  // Scroll a drawer that actually overflows; the compacted appearance tab only overflows slightly at 600px.
+  await page.setViewportSize({ width: 1440, height: 460 })
   await settle(page)
   const short = await page.evaluate(readDrawerLayout)
   await page.locator('.settings-drawer-scroll').evaluate(element => { element.scrollTop = element.scrollHeight })
@@ -360,9 +360,10 @@ try {
     }
     assert.equal(await input.evaluate(element => {
       const style = getComputedStyle(element)
+      const surface = element.closest('.bookmark-menu-surface')
       const focusStroke = document.createElement('i')
-      focusStroke.style.color = getComputedStyle(element.closest('.bookmark-menu-surface')).getPropertyValue('--bookmark-control-border-focus')
-      element.append(focusStroke)
+      focusStroke.style.color = getComputedStyle(surface).getPropertyValue('--bookmark-control-border-focus').trim()
+      surface.append(focusStroke)
       const expected = getComputedStyle(focusStroke).color
       focusStroke.remove()
       return element === document.activeElement && style.outlineStyle === 'none' && style.borderTopColor === expected
@@ -495,10 +496,11 @@ try {
     return (await chrome.bookmarks.create({ parentId: source.id, title: '书签来源样例', url: 'https://source-copy.example/guide' })).id
   }, seed.folderId)
   const sourceGroup = page.locator('.duplicate-group').filter({ hasText: 'source-copy.example/guide' })
-  await sourceGroup.getByText('用于新标签页，保留可维持现有入口。', { exact: true }).waitFor()
+  const sourceStatusLive = sourceGroup.locator('.curator-status-message-live')
+  await sourceStatusLive.getByText('用于新标签页，保留可维持现有入口。', { exact: true }).waitFor()
   await sourceGroup.locator(`[data-bookmark-id="${sourceId}"]`).getByRole('checkbox').check()
-  await sourceGroup.getByText('清理此副本也会移除新标签页入口。', { exact: true }).waitFor()
-  assert.equal(await sourceGroup.getByText('用于新标签页，保留可维持现有入口。', { exact: true }).count(), 0,
+  await sourceStatusLive.getByText('删除此副本也会移除新标签页入口。', { exact: true }).waitFor()
+  assert.equal(await sourceStatusLive.getByText('用于新标签页，保留可维持现有入口。', { exact: true }).count(), 0,
     'the deletion consequence replaces the repeated source recommendation')
   reports.duplicates.sourceWarning = true
   assert.deepEqual(errors, [], 'all reviewed surfaces must run without page errors')

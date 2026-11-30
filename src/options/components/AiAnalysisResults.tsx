@@ -38,7 +38,7 @@ const AI_RESULT_META_CLASS =
   'mt-2.5 flex flex-wrap gap-y-1.5 gap-x-3 text-xs font-semibold leading-normal text-ds-text-muted'
 const AI_RESULT_META_ITEM_CLASS = 'min-w-0 [overflow-wrap:anywhere]'
 const AI_RESULT_FOLDER_CLASS =
-  'mt-[9px] flex flex-wrap items-center gap-2.5 text-[13px] leading-normal text-ds-text-secondary'
+  'mt-2 flex flex-wrap items-center gap-2 text-[13px] leading-normal text-ds-text-secondary'
 const AI_RESULT_FOLDER_COPY_CLASS = 'inline-flex min-w-0 flex-wrap items-center gap-2'
 const AI_RESULT_FOLDER_LABEL_CLASS =
   'flex-[0_0_auto] text-xs font-medium text-ds-text-muted'
@@ -51,11 +51,11 @@ const AI_RESULT_TAG_LIST_CLASS =
   'flex max-h-[calc((12px*1.35+6px)*2+6px)] flex-wrap gap-1.5 overflow-hidden'
 const AI_RESULT_TAG_LIST_EXPANDED_CLASS = 'max-h-none'
 const AI_RESULT_TAG_CLASS =
-  'max-w-[180px] overflow-hidden text-ellipsis whitespace-nowrap rounded-full border border-ds-border bg-ds-surface-2 px-2 py-[3px] text-xs font-semibold leading-[1.35] text-ds-text-secondary'
+  'max-w-[180px] overflow-hidden text-ellipsis whitespace-nowrap rounded-full border border-ds-border bg-ds-surface-2 px-2 py-1 text-xs font-semibold leading-[1.35] text-ds-text-secondary'
 const AI_RESULT_TAG_TOGGLE_CLASS = 'mt-2'
 const AI_RESULT_DETAILS_CLASS = 'mt-3'
 const AI_RESULT_DETAIL_CLASS =
-  'mt-[7px] mb-0 text-[13px] leading-[1.6] text-ds-text-secondary [overflow-wrap:anywhere] [word-break:break-word]'
+  'mt-2 mb-0 text-[13px] leading-[1.6] text-ds-text-secondary [overflow-wrap:anywhere] [word-break:break-word]'
 
 const tagPreviewObserverCallbacks = new Map<Element, () => void>()
 let sharedTagPreviewObserver: ResizeObserver | null = null

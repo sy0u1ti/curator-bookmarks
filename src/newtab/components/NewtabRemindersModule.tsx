@@ -36,6 +36,7 @@ import { createBookmark, getBookmarkTree } from '../../shared/bookmarks-api'
 import { formatActionError } from '../../shared/error-utils'
 import { Badge } from '../../ui/base/Badge'
 import { Button } from '../../ui/base/Button'
+import { EmptyState } from '../../ui/base/EmptyState'
 import { Input } from '../../ui/base/Input'
 import { Popover } from '../../ui/base/Popover'
 import { TabsList, TabsRoot, TabsTab } from '../../ui/base/Tabs'
@@ -945,12 +946,12 @@ export function NewtabRemindersModule({
               </Button>
             </div>
           ) : visibleItems.length === 0 ? (
-            <div className="flex h-full min-h-[76px] items-center justify-center px-4 py-4 text-center">
-              <p className="m-0 text-xs text-ds-text-secondary">
-                {activeTab === 'pending'
-                  ? '暂无待回看书签提醒'
-                  : '还没有已完成的回看提醒'}
-              </p>
+            <div className="flex h-full min-h-[76px] items-center justify-center">
+              <EmptyState
+                size="card"
+                icon={activeTab === 'pending' ? 'Clock' : 'CheckCircle2'}
+                title={activeTab === 'pending' ? '暂无待回看书签提醒' : '还没有已完成的回看提醒'}
+              />
             </div>
           ) : (
             <ul className="m-0 flex list-none flex-col gap-0.5 p-0">

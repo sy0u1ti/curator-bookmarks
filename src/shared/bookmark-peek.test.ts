@@ -3,7 +3,10 @@ import test from 'node:test'
 import {
   BOOKMARK_PEEK_ENABLED_STORAGE_KEY,
   buildBookmarkPeekSnapshot,
+  BOOKMARK_PEEK_HOVER_CLOSE_MS,
+  BOOKMARK_PEEK_HOVER_OPEN_MS,
   isPointerHeadingToPeekPopover,
+  isPointerSweepingFast,
   resolveBookmarkPeekEnabled,
   shouldSuppressBookmarkPeek
 } from './bookmark-peek.js'
@@ -340,4 +343,21 @@ test('BookmarkPeekPopover expands tag and reminder pill hit areas without enlarg
   assert.doesNotMatch(popoverSrc, /TAG_PILL_BASE_CLASS =\s*\n\s*'[^']*\btruncate\b/, 'tag pill button itself must not clip ::before via overflow-hidden')
   assert.doesNotMatch(popoverSrc, /REMINDER_PILL_BASE_CLASS =\s*\n\s*'[^']*\btruncate\b/, 'reminder pill button itself must not clip ::before via overflow-hidden')
   assert.match(popoverSrc, /flex flex-wrap items-center gap-2 pointer-coarse:gap-y-3/)
+})
+
+test('calibrates hover-card timing and distinguishes fast pointer sweeps from resting', () => {
+  assert.equal(BOOKMARK_PEEK_HOVER_OPEN_MS, 700)
+  assert.equal(BOOKMARK_PEEK_HOVER_CLOSE_MS, 300)
+  assert.equal(
+    isPointerSweepingFast([{ x: 100, y: 100, t: 1000 }, { x: 140, y: 100, t: 1050 }], 1060),
+    true
+  )
+  assert.equal(
+    isPointerSweepingFast([{ x: 100, y: 100, t: 1000 }, { x: 102, y: 101, t: 1080 }], 1090),
+    false
+  )
+  assert.equal(
+    isPointerSweepingFast([{ x: 100, y: 100, t: 1000 }, { x: 200, y: 100, t: 1050 }], 1250),
+    false
+  )
 })

@@ -1,7 +1,7 @@
 import type { CSSProperties, HTMLAttributes, ReactNode } from 'react'
 import { Badge } from '../base/Badge'
 import { Progress } from '../base/Progress'
-import { Spinner } from '../base/Spinner'
+import { DotMatrixLoader } from '../base/DotMatrixLoader'
 import { cx } from '../base/utils'
 
 export interface AiTaskStatusProps extends Omit<HTMLAttributes<HTMLElement>, 'title'> {
@@ -70,7 +70,7 @@ export function AiTaskStatus({
       <div className="flex items-center justify-between gap-3">
         <div className="flex min-w-0 items-center gap-2">
           {label ? <span className={AI_TASK_STATUS_LABEL_CLASS}>{label}</span> : null}
-          {status === 'running' ? <Spinner /> : null}
+          {status === 'running' ? <DotMatrixLoader variant="spiral" className="size-4 text-ds-text-secondary" /> : null}
           {typeof title === 'string' ? <strong className="text-sm">{title}</strong> : title}
         </div>
         {statusNode || <Badge tone={toneByStatus[status]}>{labelByStatus[status]}</Badge>}

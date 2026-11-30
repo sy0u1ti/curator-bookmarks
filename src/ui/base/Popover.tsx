@@ -48,7 +48,7 @@ export function Popover({
   sticky,
   showArrow = true,
   collisionAvoidance,
-  collisionPadding,
+  collisionPadding = 16,
   trigger,
   triggerId,
   triggerNativeButton,
@@ -72,7 +72,7 @@ export function Popover({
           <MotionPanel
             variant="popover"
             className={cx(
-              'z-50 grid max-w-80 gap-2 rounded-ds-card border border-ds-border bg-ds-surface-2 ds-inset-card text-sm text-ds-text-primary [filter:var(--ds-filter-popover)] outline-none',
+              'z-50 grid max-h-[min(var(--available-height,calc(100dvh-32px)),calc(100dvh-32px))] max-w-80 gap-2 overflow-y-auto overscroll-contain rounded-ds-card border border-ds-border bg-ds-surface-2 ds-inset-card text-sm text-ds-text-primary [filter:var(--ds-filter-popover)] outline-none',
               popupClassName,
               className
             )}

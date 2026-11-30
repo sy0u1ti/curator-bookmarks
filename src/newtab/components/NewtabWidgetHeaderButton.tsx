@@ -1,4 +1,5 @@
 import type { ButtonHTMLAttributes, ReactNode, Ref } from 'react'
+import { Tooltip } from '../../ui/base/Tooltip'
 import { cx } from '../../ui/base/utils'
 
 export interface NewtabWidgetHeaderButtonProps
@@ -13,10 +14,11 @@ export function NewtabWidgetHeaderButton({
   active = false,
   type = 'button',
   className,
+  title,
   children,
   ...rest
 }: NewtabWidgetHeaderButtonProps) {
-  return (
+  const button = (
     <button
       ref={ref}
       type={type}
@@ -32,4 +34,6 @@ export function NewtabWidgetHeaderButton({
       {children}
     </button>
   )
+
+  return title ? <Tooltip content={title}>{button}</Tooltip> : button
 }

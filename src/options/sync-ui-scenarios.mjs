@@ -321,9 +321,9 @@ export async function runSyncInterfaceChecks(page, url, directory) {
     await click('[role="dialog"][aria-labelledby="sync-editor-title"] button:has-text("高级")')
     await page.evaluate(() => Promise.allSettled((document.querySelector('[role="dialog"][aria-labelledby="sync-editor-title"] .t-acc-panel')?.getAnimations({ subtree: true }) || []).map(a => a.finished)))
     await page.evaluate(() => {
-      document.querySelector('[role="switch"][aria-label="使用自定义 OAuth 客户端"]')?.scrollIntoView({ block: 'center' })
+      document.querySelector('[role="checkbox"][aria-label="使用自定义 OAuth 客户端"]')?.scrollIntoView({ block: 'center' })
     })
-    await click('[role="switch"][aria-label="使用自定义 OAuth 客户端"]')
+    await click('[role="checkbox"][aria-label="使用自定义 OAuth 客户端"]')
     check(await page.evaluate(() => document.querySelector('[role="dialog"][aria-labelledby="sync-editor-title"] code')?.textContent.endsWith('.chromiumapp.org/')),
       `${width}: custom clients retain their redirect address in advanced settings`)
     await screenshot(`sync-${width}-editor-oauth-custom`)
@@ -347,17 +347,17 @@ export async function runSyncInterfaceChecks(page, url, directory) {
       btn?.scrollIntoView({ block: 'center' })
     })
     await click('[role="dialog"][aria-labelledby="sync-editor-title"] button:has-text("高级")')
-    await page.waitForFunction(() => [...document.querySelectorAll('[role="dialog"][aria-labelledby="sync-editor-title"] [role="switch"]')].some(node => node.getAttribute('aria-label') === '安全保护'))
+    await page.waitForFunction(() => [...document.querySelectorAll('[role="dialog"][aria-labelledby="sync-editor-title"] [role="checkbox"]')].some(node => node.getAttribute('aria-label') === '安全保护'))
     // Keyboard focus scrolls a newly opened control into view. No resize observer
     // may keep scrolling while the user is aiming at the control.
     await page.evaluate(() => Promise.allSettled(document.querySelector('[role="dialog"][aria-labelledby="sync-editor-title"] .t-acc-panel').getAnimations({ subtree: true })
       .filter(animation => animation.effect?.getComputedTiming().iterations !== Infinity).map(animation => animation.finished)))
     await page.keyboard.press('Tab') // Name
-    await page.keyboard.press('Tab') // Failsafe switch; native Tab brings it into view.
+    await page.keyboard.press('Tab') // Failsafe checkbox; native Tab brings it into view.
     const revealed = await page.waitForFunction(() => {
       const body = document.querySelector('[role="dialog"][aria-labelledby="sync-editor-title"] .curator-dialog-body').getBoundingClientRect()
       const section = document.querySelector('[role="dialog"][aria-labelledby="sync-editor-title"] .t-acc-panel')
-      const control = document.querySelector('[role="dialog"][aria-labelledby="sync-editor-title"] [role="switch"][aria-label="安全保护"]').getBoundingClientRect()
+      const control = document.querySelector('[role="dialog"][aria-labelledby="sync-editor-title"] [role="checkbox"][aria-label="安全保护"]').getBoundingClientRect()
       return section.getAnimations({ subtree: true }).length === 0 && control.top >= body.top && control.bottom <= body.bottom
     }, undefined, { timeout: 5000 }).then(() => true, error => {
       console.log(`Advanced focus wait failed at ${width}: ${error.message}`)
@@ -368,7 +368,7 @@ export async function runSyncInterfaceChecks(page, url, directory) {
       return {
         active: document.activeElement?.outerHTML.slice(0,450),
         body: box(document.querySelector('[role="dialog"][aria-labelledby="sync-editor-title"] .curator-dialog-body')),
-        control: box(document.querySelector('[role="dialog"][aria-labelledby="sync-editor-title"] [role="switch"][aria-label="安全保护"]')),
+        control: box(document.querySelector('[role="dialog"][aria-labelledby="sync-editor-title"] [role="checkbox"][aria-label="安全保护"]')),
         animations: document.querySelector('[role="dialog"][aria-labelledby="sync-editor-title"] .t-acc-panel')?.getAnimations({subtree:true}).map(a=>({state:a.playState,timing:a.effect?.getComputedTiming()}))
       }
     }))
@@ -388,7 +388,7 @@ export async function runSyncInterfaceChecks(page, url, directory) {
     await click('[aria-label="要同步的本地文件夹"]')
     await click('[role="option"]:has-text("工作资料") >> nth=0')
     await click('[role="dialog"][aria-labelledby="sync-editor-title"] button:has-text("高级")')
-    const orderSwitch = '[role="dialog"] [role="switch"][aria-label="同步书签和文件夹顺序"]'
+    const orderSwitch = '[role="dialog"] [role="checkbox"][aria-label="同步书签和文件夹顺序"]'
     await page.waitForSelector(orderSwitch)
     check(await page.evaluate(selector => document.querySelector(selector)?.getAttribute('aria-checked') === 'true', orderSwitch),
       `${width}: new Linkwarden profiles enable ordering`)
@@ -415,8 +415,7 @@ export async function runSyncInterfaceChecks(page, url, directory) {
     await page.evaluate(() => {
       document.querySelector('[role="dialog"][aria-labelledby="sync-editor-title"] [aria-label="同步方向"]')?.scrollIntoView({ block: 'center' })
     })
-    await click('[role="dialog"][aria-labelledby="sync-editor-title"] [aria-label="同步方向"]')
-    await click('[role="option"]:has-text("只上传：本机覆盖服务器")')
+    await click('[role="dialog"][aria-labelledby="sync-editor-title"] [aria-label="同步方向"] button:text-is("只上传")')
     await click('[role="dialog"][aria-labelledby="sync-editor-title"] button:text-is("保存")')
     await page.waitForSelector('#sync-editor-title', { state: 'hidden' })
     check(await page.evaluate(() => window.__sync.calls.filter(call => call.type === 'sync:update' && call.id === 'lw').at(-1)?.data.syncOrder === true),

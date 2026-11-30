@@ -59,11 +59,11 @@ export function OptionActionsMenu({
         {iconOnly ? <Icon name={icon} size={iconSize} aria-hidden="true" /> : triggerLabel}
       </Menu.Trigger>
       <Menu.Portal>
-        <Menu.Positioner side={side} align="end" sideOffset={6} collisionPadding={12} className="z-[10000]">
+        <Menu.Positioner side={side} align="end" sideOffset={8} collisionPadding={16} collisionAvoidance={{ side: 'flip', align: 'shift' }} className="z-[10000]">
           <Menu.Popup
             aria-label={label}
             render={<MotionPanel variant="menu" />}
-            className={`max-h-[var(--available-height)] ${popupWidthClass} overflow-y-auto rounded-ds-menu border border-ds-border bg-ds-surface-2 ds-inset-menu [filter:var(--ds-filter-popover)] outline-none`}
+            className={`max-h-[min(var(--available-height,calc(100dvh-32px)),calc(100dvh-32px))] ${popupWidthClass} overflow-y-auto overscroll-contain rounded-ds-menu border border-ds-border bg-ds-surface-2 ds-inset-menu [filter:var(--ds-filter-popover)] outline-none`}
           >
             {actions.map(action => (
               <Fragment key={action.id}>

@@ -31,9 +31,17 @@ import {
   type MenuPoint
 } from '../ui/base/menu-intent.js'
 
-export const BOOKMARK_PEEK_HOVER_OPEN_MS = 450
-export const BOOKMARK_PEEK_HOVER_CLOSE_MS = 180
+export const BOOKMARK_PEEK_HOVER_OPEN_MS = 700
+export const BOOKMARK_PEEK_HOVER_CLOSE_MS = 300
+export const BOOKMARK_PEEK_HOVER_WARM_SWAP_MS = 120
+export const BOOKMARK_PEEK_FAST_POINTER_SPEED_PX_PER_MS = 0.12
 export const BOOKMARK_PEEK_SCROLL_COOLDOWN_MS = 160
+
+export interface PointerTrailSample {
+  x: number
+  y: number
+  t: number
+}
 export const BOOKMARK_PEEK_ENABLED_STORAGE_KEY = 'curatorBookmarkPeekEnabled'
 const MAX_PEEK_TAGS = 6
 
@@ -302,4 +310,25 @@ export function isPointerHeadingToPeekPopover(
     return pointInMenuTriangle(current, previous, { x: left, y: bottom }, { x: right, y: bottom })
   }
   return false
+}
+
+export function isPointerSweepingFast(
+  samples: readonly PointerTrailSample[],
+  now: number,
+  windowMs = 90,
+  thresholdPxPerMs = BOOKMARK_PEEK_FAST_POINTER_SPEED_PX_PER_MS
+): boolean {
+  if (samples.length < 2) return false
+  const latest = samples[samples.length - 1]
+  if (!latest || now - latest.t > windowMs) return false
+  const cutoff = latest.t - windowMs
+  let anchor = samples[0]
+  for (let i = samples.length - 2; i >= 0; i--) {
+    anchor = samples[i]
+    if (anchor.t <= cutoff) break
+  }
+  const dt = latest.t - anchor.t
+  if (dt < 8) return false
+  const dist = Math.hypot(latest.x - anchor.x, latest.y - anchor.y)
+  return dist / dt > thresholdPxPerMs
 }

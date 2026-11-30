@@ -6,7 +6,8 @@ import { DialogBody, DialogFooter, DialogHeader } from '../base/Dialog'
 import { Input } from '../base/Input'
 import { Select } from '../base/Select'
 import { StableLabel, StatusMessage } from '../base/StatusMessage'
-import { SwitchControl } from '../base/Switch'
+import { CheckboxControl } from '../base/Checkbox'
+import { ToggleGroup } from '../base/ToggleGroup'
 import { HoldConfirmButton } from '../actions/HoldConfirmButton'
 import { RevealInput } from '../actions/RevealInput'
 import { Icon } from '../icons/Icon'
@@ -37,11 +38,6 @@ import {
   type SyncFieldSpec,
   type SyncFolderOption
 } from '../../options/sync/sync-model'
-import {
-  OPTION_SWITCH_CONTROL_CLASS as AI_SETTINGS_SWITCH_CONTROL_CLASS,
-  OPTION_SWITCH_THUMB_CLASS as AI_SETTINGS_SWITCH_THUMB_CLASS,
-  OPTION_SWITCH_WRAP_CLASS as AI_SETTINGS_SWITCH_WRAP_CLASS
-} from '../switch-classes.js'
 import './sync-profile-editor.css'
 
 const OPTIONS_MODAL_TITLE_CLASS = 'm-0 text-base font-semibold leading-[1.35] text-ds-text-primary'
@@ -87,24 +83,21 @@ function Toggle({ label, detail, checked, onChange, disabled }: {
 }) {
   const id = useId()
   return (
-    <div className="grid min-h-9 grid-cols-[minmax(0,1fr)_auto] items-center gap-4">
-      <div className="min-w-0">
-        <span className="block text-sm leading-[1.4] text-ds-text-primary">{label}</span>
-        {detail ? <span id={id} className="mt-0.5 block text-xs leading-[1.5] text-ds-text-secondary">{detail}</span> : null}
-      </div>
-      <span className={AI_SETTINGS_SWITCH_WRAP_CLASS}>
-        <SwitchControl
+    <label className="grid min-h-9 cursor-pointer grid-cols-[auto_minmax(0,1fr)] items-start gap-3 py-1 select-none">
+      <span className="mt-0.5 inline-flex items-center">
+        <CheckboxControl
           aria-label={label}
           aria-describedby={detail ? id : undefined}
           checked={checked}
           disabled={disabled}
-          className={AI_SETTINGS_SWITCH_CONTROL_CLASS}
-          thumbClassName={AI_SETTINGS_SWITCH_THUMB_CLASS}
           onCheckedChange={onChange}
-          unstyled
         />
       </span>
-    </div>
+      <span className="min-w-0">
+        <span className="block text-sm leading-[1.4] text-ds-text-primary">{label}</span>
+        {detail ? <span id={id} className="mt-0.5 block text-xs leading-[1.5] text-ds-text-secondary">{detail}</span> : null}
+      </span>
+    </label>
   )
 }
 
@@ -389,7 +382,7 @@ export function SyncProfileEditor({ profile, onClose, onSaved, embedded = false,
               </Button>
             ) : undefined}
           >
-            {id => <Select id={id} ariaLabel="要同步的本地文件夹" triggerClassName={SELECT_TRIGGER_CLASS} positionerClassName={SELECT_POSITIONER_CLASS} placeholder="选择文件夹"
+            {id => <Select id={id} ariaLabel="要同步的本地文件夹" searchable="auto" searchPlaceholder="搜索本地文件夹…" triggerClassName={SELECT_TRIGGER_CLASS} positionerClassName={SELECT_POSITIONER_CLASS} placeholder="选择文件夹"
               value={draft.localRoot || null} options={folderOptions}
               onValueChange={value => { if (value) set({ localRoot: value }) }} />}
           </Field>
@@ -464,9 +457,11 @@ export function SyncProfileEditor({ profile, onClose, onSaved, embedded = false,
               ) : null}
               {adapter.file ? (
                 <Field label="文件格式">
-                  {id => <Select id={id} ariaLabel="书签文件格式" triggerClassName={SELECT_TRIGGER_CLASS} positionerClassName={SELECT_POSITIONER_CLASS} value={draft.bookmark_file_type || 'xbel'}
-                    options={[{ value: 'xbel', label: 'XBEL（推荐）' }, { value: 'html', label: 'HTML（浏览器可直接导入）' }]}
-                    onValueChange={value => { if (value) set({ bookmark_file_type: value as 'xbel' | 'html' }) }} />}
+                  {id => <ToggleGroup id={id} aria-label="书签文件格式" slidingIndicator className="grid w-full grid-cols-2"
+                    itemClassName="justify-center text-xs"
+                    value={draft.bookmark_file_type || 'xbel'}
+                    items={[{ value: 'xbel', label: 'XBEL（推荐）' }, { value: 'html', label: 'HTML' }]}
+                    onValueChange={values => { const next = values[0]; if (next === 'xbel' || next === 'html') set({ bookmark_file_type: next }) }} />}
                 </Field>
               ) : null}
             </div>
@@ -476,13 +471,15 @@ export function SyncProfileEditor({ profile, onClose, onSaved, embedded = false,
         <section className={SECTION_CLASS} aria-label="同步方式">
           <div className={layoutGrid}>
             <Field label="方向">
-              {id => <Select id={id} ariaLabel="同步方向" triggerClassName={SELECT_TRIGGER_CLASS} positionerClassName={SELECT_POSITIONER_CLASS} value={draft.strategy || 'default'}
-                options={[
+              {id => <ToggleGroup id={id} aria-label="同步方向" slidingIndicator className="grid w-full grid-cols-3"
+                itemClassName="justify-center px-2 text-xs"
+                value={draft.strategy || 'default'}
+                items={[
                   { value: 'default', label: SYNC_DIRECTION_LABELS.default },
-                  { value: 'slave', label: `${SYNC_DIRECTION_LABELS.slave}：服务器覆盖本机` },
-                  { value: 'overwrite', label: `${SYNC_DIRECTION_LABELS.overwrite}：本机覆盖服务器` }
+                  { value: 'slave', label: SYNC_DIRECTION_LABELS.slave },
+                  { value: 'overwrite', label: SYNC_DIRECTION_LABELS.overwrite }
                 ]}
-                onValueChange={value => { if (value) set({ strategy: value as SyncProfileInput['strategy'] }) }} />}
+                onValueChange={values => { const next = values[0]; if (next === 'default' || next === 'slave' || next === 'overwrite') set({ strategy: next }) }} />}
             </Field>
             <Field label="定时间隔">
               {id => <Select id={id} ariaLabel="定时同步间隔" triggerClassName={SELECT_TRIGGER_CLASS} positionerClassName={SELECT_POSITIONER_CLASS}

@@ -8,6 +8,7 @@ import {
   type KeyboardEvent as ReactKeyboardEvent
 } from 'react'
 import { Button } from '../../ui/base/Button'
+import { EmptyState } from '../../ui/base/EmptyState'
 import { Input } from '../../ui/base/Input'
 import { Popover } from '../../ui/base/Popover'
 import { StatusMessage } from '../../ui/base/StatusMessage'
@@ -1100,8 +1101,13 @@ export function NewtabRssModule({
       ) : feedsState.feeds.length > 0 ? (
         <div className="min-h-0 flex-1 overflow-y-auto pr-0.5">
           {visibleItems.length === 0 ? (
-            <div className="flex h-full min-h-[96px] items-center justify-center rounded-ds-md border border-dashed border-ds-border-subtle bg-ds-surface-1 px-4 py-5 text-center text-xs text-ds-text-secondary">
-              <span>{refreshing ? '正在拉取最新文章…' : '暂无缓存文章，点击右上角刷新拉取。'}</span>
+            <div className="flex h-full min-h-[96px] items-center justify-center">
+              <EmptyState
+                size="card"
+                icon="Rss"
+                title={refreshing ? '正在拉取最新文章…' : '暂无缓存文章'}
+                description={refreshing ? undefined : '点击右上角刷新拉取最新订阅内容。'}
+              />
             </div>
           ) : (
             <ul className="m-0 flex list-none flex-col gap-1.5 p-0">

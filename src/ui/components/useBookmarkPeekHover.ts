@@ -2,9 +2,12 @@ import { useCallback, useEffect, useRef, type PointerEvent as ReactPointerEvent 
 import {
   BOOKMARK_PEEK_HOVER_CLOSE_MS,
   BOOKMARK_PEEK_HOVER_OPEN_MS,
+  BOOKMARK_PEEK_HOVER_WARM_SWAP_MS,
   BOOKMARK_PEEK_SCROLL_COOLDOWN_MS,
   isPointerHeadingToPeekPopover,
-  type BookmarkPeekInput
+  isPointerSweepingFast,
+  type BookmarkPeekInput,
+  type PointerTrailSample
 } from '../../shared/bookmark-peek'
 import type { MenuBounds, MenuPoint } from '../base/menu-intent'
 
@@ -13,6 +16,10 @@ export interface BookmarkPeekTarget extends BookmarkPeekInput {
   returnFocusElement?: HTMLElement | null
   trigger: 'hover' | 'keyboard'
 }
+
+const MAX_TRAIL_SAMPLES = 6
+const TRAIL_WINDOW_MS = 120
+const FAST_SWEEP_RECHECK_MS = 80
 
 export function useBookmarkPeekHover({
   suppressed,
@@ -37,6 +44,7 @@ export function useBookmarkPeekHover({
   const scrollingRef = useRef(false)
   const previousPointRef = useRef<MenuPoint | null>(null)
   const lastPointRef = useRef<MenuPoint | null>(null)
+  const trailRef = useRef<PointerTrailSample[]>([])
   const suppressedRef = useRef(suppressed)
   suppressedRef.current = suppressed
 
@@ -62,7 +70,19 @@ export function useBookmarkPeekHover({
       scrollTimerRef.current = 0
     }
     scrollingRef.current = false
+    trailRef.current = []
   }, [clearCloseTimer, clearOpenTimer])
+
+  const recordPointerSample = useCallback((x: number, y: number) => {
+    const now = performance.now()
+    const cutoff = now - TRAIL_WINDOW_MS
+    const next = trailRef.current.filter((sample) => sample.t >= cutoff)
+    next.push({ x, y, t: now })
+    if (next.length > MAX_TRAIL_SAMPLES) {
+      next.splice(0, next.length - MAX_TRAIL_SAMPLES)
+    }
+    trailRef.current = next
+  }, [])
 
   useEffect(() => {
     if (suppressed) {
@@ -102,36 +122,59 @@ export function useBookmarkPeekHover({
     ) {
       return
     }
+    const point = { x: event.clientX, y: event.clientY }
+    const warmOpen = isPeekOpen() && isHoverTriggered()
+    const headingToOpenPopover = warmOpen && isPointerHeadingToPeekPopover(
+      previousPointRef.current ?? lastPointRef.current,
+      point,
+      getPopoverBounds()
+    )
+    previousPointRef.current = lastPointRef.current ?? point
+    lastPointRef.current = point
+    recordPointerSample(point.x, point.y)
+
+    if (headingToOpenPopover) {
+      clearOpenTimer()
+      return
+    }
+
     clearCloseTimer()
     clearOpenTimer()
-    const point = { x: event.clientX, y: event.clientY }
-    previousPointRef.current = point
-    lastPointRef.current = point
-    openTimerRef.current = window.setTimeout(() => {
-      openTimerRef.current = 0
-      if (
-        suppressedRef.current ||
-        scrollingRef.current ||
-        isEditingNotes() ||
-        (isPeekOpen() && !isHoverTriggered()) ||
-        !anchorElement.isConnected
-      ) {
-        return
-      }
-      onOpenHover({
-        ...bookmark,
-        anchorElement,
-        returnFocusElement: anchorElement,
-        trigger: 'hover'
-      })
-    }, BOOKMARK_PEEK_HOVER_OPEN_MS)
-  }, [clearCloseTimer, clearOpenTimer, isEditingNotes, isHoverTriggered, isPeekOpen, onOpenHover])
+
+    const scheduleOpen = (delayMs: number) => {
+      openTimerRef.current = window.setTimeout(() => {
+        openTimerRef.current = 0
+        if (
+          suppressedRef.current ||
+          scrollingRef.current ||
+          isEditingNotes() ||
+          (isPeekOpen() && !isHoverTriggered()) ||
+          !anchorElement.isConnected
+        ) {
+          return
+        }
+        if (isPointerSweepingFast(trailRef.current, performance.now())) {
+          scheduleOpen(FAST_SWEEP_RECHECK_MS)
+          return
+        }
+        onOpenHover({
+          ...bookmark,
+          anchorElement,
+          returnFocusElement: anchorElement,
+          trigger: 'hover'
+        })
+      }, delayMs)
+    }
+
+    scheduleOpen(warmOpen ? BOOKMARK_PEEK_HOVER_WARM_SWAP_MS : BOOKMARK_PEEK_HOVER_OPEN_MS)
+  }, [clearCloseTimer, clearOpenTimer, getPopoverBounds, isEditingNotes, isHoverTriggered, isPeekOpen, onOpenHover, recordPointerSample])
 
   const handleTriggerPointerMove = useCallback((event: ReactPointerEvent<HTMLElement>) => {
     if (event.pointerType !== 'mouse') return
     previousPointRef.current = lastPointRef.current
     lastPointRef.current = { x: event.clientX, y: event.clientY }
-  }, [])
+    recordPointerSample(event.clientX, event.clientY)
+  }, [recordPointerSample])
 
   const handleTriggerPointerLeave = useCallback((event: ReactPointerEvent<HTMLElement>) => {
     if (event.pointerType !== 'mouse') return

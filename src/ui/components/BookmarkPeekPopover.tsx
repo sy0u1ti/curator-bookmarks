@@ -812,7 +812,7 @@ export function BookmarkPeekPopover(props: BookmarkPeekPopoverProps) {
       }}
     >
       <BasePopover.Portal container={portalContainer ?? undefined}>
-        <BasePopover.Positioner anchor={positionerAnchor} side="bottom" align="start" sideOffset={6} collisionPadding={12} className="z-[10045]">
+        <BasePopover.Positioner anchor={positionerAnchor} side="bottom" align="start" sideOffset={6} collisionPadding={surface === 'popup' ? 12 : 16} className="z-[10045]">
           {SurfaceComponent && popupElement ? (
             <SurfaceMaterialProvider component={SurfaceComponent}>{popupElement}</SurfaceMaterialProvider>
           ) : (

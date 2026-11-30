@@ -402,6 +402,8 @@ export function FolderSortPanel({ active }: FolderSortPanelProps) {
               ariaLabel="选择要排序的目标文件夹"
               value={effectiveTargetFolderId}
               disabled={isBusy || sortableFolders.length === 0}
+              searchable="auto"
+              searchPlaceholder="搜索文件夹…"
               options={folderSelectOptions}
               placeholder="全部文件夹"
               onValueChange={(nextValue) =>

@@ -655,6 +655,8 @@ export function TitleCleanerPanel({ active = true }: TitleCleanerPanelProps = {}
               ariaLabel="按目录筛选待净化标题"
               value={effectiveFolderFilter}
               disabled={isBusy || scanResult.folders.length === 0}
+              searchable="auto"
+              searchPlaceholder="搜索目录…"
               options={folderOptions}
               placeholder="全部目录"
               onValueChange={(nextValue) => setFolderFilter(nextValue ?? ALL_FOLDERS_VALUE)}

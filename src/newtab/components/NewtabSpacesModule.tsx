@@ -9,6 +9,7 @@ import {
   type MouseEvent as ReactMouseEvent
 } from 'react'
 import { Button } from '../../ui/base/Button'
+import { EmptyState } from '../../ui/base/EmptyState'
 import { Input } from '../../ui/base/Input'
 import { Popover } from '../../ui/base/Popover'
 import { TabsIndicator, TabsList, TabsRoot, TabsTab } from '../../ui/base/Tabs'
@@ -1361,30 +1362,36 @@ export function NewtabSpacesModule({
             正在读取场景工作区…
           </div>
         ) : activeSpace.items.length === 0 ? (
-          <div className="flex h-full min-h-[76px] flex-col items-center justify-center gap-2.5 px-3 py-4 text-center">
-            <span className="text-xs text-ds-text-secondary">「{activeSpace.name}」暂无网页</span>
-            <div className="flex flex-wrap items-center justify-center gap-1.5">
-              <Button
-                type="button"
-                unstyled
-                disabled={!isInteractive || busyAction !== 'none'}
-                onClick={() => void handleCaptureCurrentWindowTabs()}
-                className="inline-flex h-7 cursor-pointer items-center gap-1 rounded-full border border-ds-border bg-ds-surface-1 px-2.5 text-xs font-medium leading-none text-ds-text-primary transition-colors duration-ds-fast hover:border-ds-border-hover hover:bg-ds-hover focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--ds-accent)] disabled:pointer-events-none disabled:opacity-45"
-              >
-                <Icon name="FolderPlus" size={12} aria-hidden="true" />
-                <span>收入当前标签</span>
-              </Button>
-              <Button
-                type="button"
-                unstyled
-                disabled={!isInteractive}
-                onClick={() => setInlineMode('add-item')}
-                className="inline-flex h-7 cursor-pointer items-center gap-1 rounded-full border border-ds-border-subtle bg-ds-surface-1 px-2.5 text-xs font-medium leading-none text-ds-text-secondary transition-colors duration-ds-fast hover:border-ds-border-hover hover:bg-ds-hover hover:text-ds-text-primary focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--ds-accent)] disabled:pointer-events-none disabled:opacity-45"
-              >
-                <Icon name="Plus" size={12} aria-hidden="true" />
-                <span>添加网址</span>
-              </Button>
-            </div>
+          <div className="flex h-full min-h-[76px] items-center justify-center">
+            <EmptyState
+              size="card"
+              icon="Layers"
+              title={`「${activeSpace.name}」暂无网页`}
+              actions={
+                <>
+                  <Button
+                    type="button"
+                    unstyled
+                    disabled={!isInteractive || busyAction !== 'none'}
+                    onClick={() => void handleCaptureCurrentWindowTabs()}
+                    className="inline-flex h-7 cursor-pointer items-center gap-1 rounded-full border border-ds-border bg-ds-surface-1 px-2.5 text-xs font-medium leading-none text-ds-text-primary transition-colors duration-ds-fast hover:border-ds-border-hover hover:bg-ds-hover focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--ds-accent)] disabled:pointer-events-none disabled:opacity-45"
+                  >
+                    <Icon name="FolderPlus" size={12} aria-hidden="true" />
+                    <span>收入当前标签</span>
+                  </Button>
+                  <Button
+                    type="button"
+                    unstyled
+                    disabled={!isInteractive}
+                    onClick={() => setInlineMode('add-item')}
+                    className="inline-flex h-7 cursor-pointer items-center gap-1 rounded-full border border-ds-border-subtle bg-ds-surface-1 px-2.5 text-xs font-medium leading-none text-ds-text-secondary transition-colors duration-ds-fast hover:border-ds-border-hover hover:bg-ds-hover hover:text-ds-text-primary focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--ds-accent)] disabled:pointer-events-none disabled:opacity-45"
+                  >
+                    <Icon name="Plus" size={12} aria-hidden="true" />
+                    <span>添加网址</span>
+                  </Button>
+                </>
+              }
+            />
           </div>
         ) : (
           <ul className="m-0 grid list-none grid-cols-1 gap-1.5 p-0 @[460px]/spaces:grid-cols-2">

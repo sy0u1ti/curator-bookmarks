@@ -14,7 +14,7 @@ import {
   useScrollToTop
 } from '../../ui/base/ScrollToTopButton'
 import type { OptionsSectionKey } from '../options-section-store'
-import { useOptionsUndoToastView } from './options-undo-toast-store.js'
+import { useOptionsHasActiveToast } from './options-undo-toast-store.js'
 import { useSelectionDockMetrics, type SelectionDockMetrics } from './selection-dock-store'
 
 const OPTIONS_SCROLL_TOP_BUTTON_SIZE = 40
@@ -90,8 +90,7 @@ export function OptionsScrollToTop({
   suppressed?: boolean
 }) {
   const dock = useSelectionDockMetrics()
-  const toastView = useOptionsUndoToastView()
-  const toastOpen = Boolean(toastView)
+  const toastOpen = useOptionsHasActiveToast()
   const targets = useMemo(() => [mainRef, shellRef], [mainRef, shellRef])
   const { visible, scrollToTop, syncVisibility } = useScrollToTop({
     targets,

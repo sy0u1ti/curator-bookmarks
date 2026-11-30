@@ -89,7 +89,7 @@ export function SettingsSearch({ onNavigate }: { onNavigate: (hash: string) => v
           </kbd>
         </div>
         <Combobox.Portal>
-          <Combobox.Positioner className="options-settings-search-positioner" side="bottom" align="start" sideOffset={6} collisionPadding={12}>
+          <Combobox.Positioner className="options-settings-search-positioner" side="bottom" align="start" sideOffset={8} collisionPadding={16}>
             <Combobox.Popup
               finalFocus={false}
               render={<MotionPanel variant="popover" className="options-settings-search-popup" />}

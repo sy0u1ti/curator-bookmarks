@@ -1137,6 +1137,8 @@ export function DormantBookmarksPanel({ active = true }: DormantBookmarksPanelPr
             <Select
               ariaLabel="选择扫描目录范围"
               disabled={isBusy}
+              searchable="auto"
+              searchPlaceholder="搜索目录…"
               options={scopeSelectOptions}
               value={effectiveScopeFolderId}
               triggerClassName="w-full"

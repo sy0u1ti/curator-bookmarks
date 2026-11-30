@@ -50,6 +50,7 @@ import { Button } from '../../ui/base/Button'
 import { Checkbox } from '../../ui/base/Checkbox'
 import { Input } from '../../ui/base/Input'
 import { Select, type SelectOption } from '../../ui/base/Select'
+import { ToggleGroup } from '../../ui/base/ToggleGroup'
 import { StableLabel, StatusMessage } from '../../ui/base/StatusMessage'
 import { SwitchControl } from '../../ui/base/Switch'
 import { Icon } from '../../ui/icons/Icon'
@@ -1464,21 +1465,23 @@ export function DomainRulesSection({ active = true }: DomainRulesSectionProps = 
         </div>
 
         <form className={FORM_GRID_CLASS} onSubmit={(event) => void handleCreateRule(event)}>
-          <div className="min-w-0">
-            <Select
+          <div className="grid min-w-0 gap-2">
+            <span className="text-xs text-ds-text-secondary">匹配字段</span>
+            <ToggleGroup
               id="routing-rule-field"
-              label="匹配字段"
-              ariaLabel="选择匹配字段"
+              aria-label="选择匹配字段"
+              slidingIndicator
               value={field}
-              options={FIELD_OPTIONS}
               disabled={isBusy}
-              onValueChange={(nextValue) => {
+              className="grid h-9 w-full grid-cols-3"
+              itemClassName="justify-center px-2 text-xs"
+              items={FIELD_OPTIONS.map((item) => ({ value: item.value, label: item.label }))}
+              onValueChange={(values) => {
+                const nextValue = values[0]
                 if (nextValue === 'domain' || nextValue === 'url' || nextValue === 'title') {
                   setField(nextValue)
                 }
               }}
-              triggerClassName="w-full"
-              className="!gap-2"
             />
           </div>
 

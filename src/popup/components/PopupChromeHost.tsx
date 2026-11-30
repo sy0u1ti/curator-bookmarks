@@ -1,6 +1,7 @@
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
 import { Icon } from '../../ui/icons/Icon'
 import { Button } from '../../ui/base/Button'
+import { Tooltip } from '../../ui/base/Tooltip'
 import { Input } from '../../ui/base/Input'
 import {
   dispatchPopupChromeAction,
@@ -481,19 +482,20 @@ export function PopupChromeHost({
               <PopupOpenTabsTrigger />
               <SearchHelpControl />
               <PopupWorkspaceTools />
-              <Button
-                id="open-settings"
-                className={heroSettingsButtonClass}
-                size="sm"
-                variant="ghost"
-                type="button"
-                aria-label="打开设置页"
-                title="打开设置页"
-                onClick={() => dispatchPopupChromeAction('open-settings')}
-              >
-                <Icon name="Settings" size={15} aria-hidden="true" />
-                <span>设置</span>
-              </Button>
+              <Tooltip content="打开设置页" side="bottom">
+                <Button
+                  id="open-settings"
+                  className={heroSettingsButtonClass}
+                  size="sm"
+                  variant="ghost"
+                  type="button"
+                  aria-label="打开设置页"
+                  onClick={() => dispatchPopupChromeAction('open-settings')}
+                >
+                  <Icon name="Settings" size={15} aria-hidden="true" />
+                  <span>设置</span>
+                </Button>
+              </Tooltip>
             </div>
           )}
         </header>

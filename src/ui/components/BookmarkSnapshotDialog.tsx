@@ -865,7 +865,7 @@ export function BookmarkSnapshotDialog({
                   onMouseUp={inspectArticleSelection}
                   onKeyUp={inspectArticleSelection}
                   data-snapshot-font-scale={fontScale}
-                  className="flex min-w-0 flex-col gap-4 select-text"
+                  className="curator-reading-prose flex min-w-0 flex-col gap-4 select-text"
                 >
                   {detail.paragraphs.map((paragraph) => {
                     const isMatched = matchedParagraphSet.has(paragraph.id)

@@ -7,6 +7,7 @@ import {
 } from 'react'
 import { Button } from '../../ui/base/Button'
 import { TabsIndicator, TabsList, TabsRoot, TabsTab } from '../../ui/base/Tabs'
+import { EmptyState } from '../../ui/base/EmptyState'
 import { Icon } from '../../ui/icons/Icon'
 import {
   DEFAULT_RECENTLY_ADDED_LIMIT,
@@ -377,10 +378,13 @@ export function NewtabDigestModule({
             onStatusChange={handleFrequentStatusChange}
           />
         ) : digestListItems.length === 0 ? (
-          <div className="flex h-full min-h-[84px] items-center justify-center px-3 py-4 text-center text-xs leading-relaxed text-ds-text-secondary">
-            {activeTab === 'rediscover'
-              ? '暂无可重温的网页书签，多收藏一些好内容吧。'
-              : '暂无近期收藏的网页书签。'}
+          <div className="flex h-full min-h-[84px] items-center justify-center">
+            <EmptyState
+              size="card"
+              icon="Bookmark"
+              title={activeTab === 'rediscover' ? '暂无可重温的网页书签' : '暂无近期收藏的网页书签'}
+              description={activeTab === 'rediscover' ? '收藏网页后，这里会定期挑出值得重温的内容。' : undefined}
+            />
           </div>
         ) : (
           <ul className="m-0 flex list-none flex-col gap-1.5 p-0">

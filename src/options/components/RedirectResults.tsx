@@ -25,11 +25,11 @@ const REDIRECT_CARD_COPY_CLASS = 'mt-3 min-w-0'
 const REDIRECT_CARD_TITLE_CLASS =
   'block min-w-0 text-[15px] font-semibold leading-[1.4] text-ds-text-primary [overflow-wrap:anywhere]'
 const REDIRECT_CARD_DETAIL_CLASS =
-  'mt-[7px] text-[13px] leading-[1.6] text-ds-text-secondary [overflow-wrap:anywhere] [word-break:break-word]'
+  'mt-2 text-[13px] leading-[1.6] text-ds-text-secondary [overflow-wrap:anywhere] [word-break:break-word]'
 const REDIRECT_INLINE_URL_CLASS =
   'font-mono text-xs font-medium text-ds-text-primary [overflow-wrap:anywhere] [word-break:break-word]'
 const REDIRECT_CARD_PATH_CLASS =
-  'mt-[7px] mb-0 text-[13px] leading-[1.6] text-ds-text-muted [overflow-wrap:anywhere] [word-break:break-word]'
+  'mt-2 mb-0 text-[13px] leading-[1.6] text-ds-text-muted [overflow-wrap:anywhere] [word-break:break-word]'
 const REDIRECT_STATUS_BADGE_CLASS =
   'inline-flex min-h-6 max-w-full items-center justify-center rounded-full border border-ds-success/35 bg-ds-success-soft px-2.5 text-xs font-semibold leading-none tracking-[0] text-ds-success-text [overflow-wrap:anywhere]'
 

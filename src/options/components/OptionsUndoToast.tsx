@@ -1,22 +1,26 @@
 import { Toast as BaseToast } from '@base-ui/react/toast'
+import { useEffect, useMemo } from 'react'
 import { createPortal } from 'react-dom'
 import { UNDO_WINDOW_MS } from '../../shared/constants.js'
 import { Button } from '../../ui/base/Button'
-import { ToastList } from '../../ui/base/Toast'
-import { dispatchOptionsUndo, useOptionsUndoToastView } from './options-undo-toast-store.js'
+import { ToastList, type ToastItem } from '../../ui/base/Toast'
+import {
+  dispatchOptionsUndo,
+  registerOptionsToastHost,
+  useOptionsChannelToasts,
+  useOptionsUndoToastView
+} from './options-undo-toast-store.js'
 
 export function OptionsUndoToast() {
   const view = useOptionsUndoToastView()
+  const channelToasts = useOptionsChannelToasts()
 
-  return createPortal(
-    <ToastList
-      className="pointer-events-none fixed bottom-4 right-4 z-50 grid w-[min(400px,calc(100vw-32px))] gap-2"
-      rootClassName="pointer-events-auto"
-      contentClassName="min-w-0 flex-1"
-      titleClassName={view?.tone === 'error' ? 'm-0 text-[13px] font-semibold text-ds-danger-text' : 'm-0 text-[13px] font-semibold'}
-      descriptionClassName="m-0 text-xs leading-relaxed text-ds-text-secondary [overflow-wrap:anywhere] empty:hidden"
-      timeout={UNDO_WINDOW_MS}
-      items={view ? [{
+  useEffect(registerOptionsToastHost, [])
+
+  const items = useMemo<ToastItem[]>(() => {
+    const combined: ToastItem[] = channelToasts.map((item) => ({ ...item, timeout: item.timeout ?? 0 }))
+    if (view) {
+      combined.push({
         actions: (
           <div className="flex shrink-0 items-center gap-2">
             {view.undoable ? (
@@ -29,11 +33,27 @@ export function OptionsUndoToast() {
             </BaseToast.Close>
           </div>
         ),
+        countdownMs: view.undoable && !view.busy ? UNDO_WINDOW_MS : undefined,
         description: view.detail,
         id: view.id,
+        timeout: UNDO_WINDOW_MS,
         title: view.title,
         type: view.tone
-      }] : []}
+      })
+    }
+    return combined
+  }, [channelToasts, view])
+
+  return createPortal(
+    <ToastList
+      className="pointer-events-none fixed bottom-4 right-4 z-50 grid w-[min(400px,calc(100vw-32px))] gap-2"
+      rootClassName="pointer-events-auto data-[type=error]:border-ds-danger/35"
+      contentClassName="min-w-0 flex-1"
+      titleClassName={view?.tone === 'error' ? 'm-0 text-[13px] font-semibold text-ds-danger-text' : 'm-0 text-[13px] font-semibold'}
+      descriptionClassName="m-0 text-xs leading-relaxed text-ds-text-secondary [overflow-wrap:anywhere] empty:hidden"
+      closeClassName="shrink-0"
+      timeout={UNDO_WINDOW_MS}
+      items={items}
     />,
     document.body
   )

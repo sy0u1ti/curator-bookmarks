@@ -38,9 +38,9 @@ const RECYCLE_CARD_TITLE_CLASS =
 const RECYCLE_CARD_URL_CLASS =
   'mt-1.5 inline-block font-mono text-xs leading-[1.6] text-ds-text-muted [overflow-wrap:anywhere] [word-break:break-word]'
 const RECYCLE_CARD_DETAIL_CLASS =
-  'mt-[7px] text-[13px] leading-[1.6] text-ds-text-secondary [overflow-wrap:anywhere] [word-break:break-word]'
+  'mt-2 text-[13px] leading-[1.6] text-ds-text-secondary [overflow-wrap:anywhere] [word-break:break-word]'
 const RECYCLE_CARD_PATH_CLASS =
-  'mt-[7px] mb-0 text-[13px] leading-[1.6] text-ds-text-muted [overflow-wrap:anywhere] [word-break:break-word]'
+  'mt-2 mb-0 text-[13px] leading-[1.6] text-ds-text-muted [overflow-wrap:anywhere] [word-break:break-word]'
 
 export function RecycleBin() {
   const state = useRecycleBinState()

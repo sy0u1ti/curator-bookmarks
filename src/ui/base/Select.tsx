@@ -20,6 +20,7 @@ export interface SelectOption {
   value: string
   label: ReactNode
   disabled?: boolean
+  searchText?: string
 }
 
 export interface SelectProps {
@@ -38,6 +39,10 @@ export interface SelectProps {
   listClassName?: string
   popupAttributes?: Record<`data-${string}`, string | undefined>
   popupClassName?: string
+  collisionPadding?: number
+  sideOffset?: number
+  searchable?: boolean | 'auto'
+  searchPlaceholder?: string
   portalContainer?: ComponentPropsWithoutRef<typeof BaseSelect.Portal>['container']
   positionerClassName?: string
   modal?: boolean
@@ -62,6 +67,10 @@ export function Select({
   inputRef,
   itemClassName,
   listClassName,
+  collisionPadding = 16,
+  sideOffset = 8,
+  searchable = false,
+  searchPlaceholder = '搜索选项…',
   popupAttributes,
   popupClassName,
   portalContainer,
@@ -80,6 +89,7 @@ export function Select({
   const [valueState, setValueState] = useState<string | null>(() => value !== undefined ? value : resolvedDefaultValue)
   const [disabledState, setDisabledState] = useState(() => Boolean(disabledProp))
   const [portalMounted, setPortalMounted] = useState(false)
+  const [searchQuery, setSearchQuery] = useState('')
   const inputElementRef = useRef<HTMLInputElement | null>(null)
   const valueRef = useRef<string | null>(value !== undefined ? value : resolvedDefaultValue)
   const disabledRef = useRef(Boolean(disabledProp))
@@ -192,7 +202,11 @@ export function Select({
       disabled={disabled}
       modal={modal}
       onOpenChange={(nextOpen) => {
-        if (nextOpen) setPortalMounted(true)
+        if (nextOpen) {
+          setPortalMounted(true)
+        } else {
+          setSearchQuery('')
+        }
       }}
       onOpenChangeComplete={(nextOpen) => {
         if (!nextOpen) setPortalMounted(false)
@@ -218,7 +232,12 @@ export function Select({
       </div>
       {portalMounted ? (
         <BaseSelect.Portal container={portalContainer}>
-          <BaseSelect.Positioner className={positionerClassName} sideOffset={6} alignItemWithTrigger={false}>
+          <BaseSelect.Positioner
+            className={cx('z-[10040]', positionerClassName)}
+            sideOffset={sideOffset}
+            collisionPadding={collisionPadding}
+            alignItemWithTrigger={false}
+          >
             <BaseSelect.Popup
               render={<SurfaceMaterial />}
               {...popupAttributes}
@@ -227,23 +246,59 @@ export function Select({
                 popupClassName
               )}
             >
+              {(searchable === true || (searchable === 'auto' && options.length >= 10)) ? (
+                <div className="sticky top-0 z-10 mb-1 border-b border-ds-border-subtle bg-ds-surface-2 pb-1">
+                  <div className="relative flex items-center">
+                    <Icon name="Search" size={13} className="pointer-events-none absolute left-2.5 text-ds-text-muted" aria-hidden="true" />
+                    <input
+                      type="search"
+                      value={searchQuery}
+                      onChange={(event) => setSearchQuery(event.target.value)}
+                      onKeyDown={(event) => {
+                        if (event.key !== 'Escape' && event.key !== 'ArrowDown' && event.key !== 'ArrowUp' && event.key !== 'Enter') {
+                          event.stopPropagation()
+                        }
+                      }}
+                      placeholder={searchPlaceholder}
+                      aria-label={searchPlaceholder}
+                      className="h-8 w-full rounded-ds-sm border border-ds-border-subtle bg-ds-surface-1 pl-7 pr-2 text-xs text-ds-text-primary outline-none placeholder:text-ds-text-muted focus:border-ds-border-hover"
+                    />
+                  </div>
+                </div>
+              ) : null}
               <BaseSelect.List className={cx('base-select-list', listClassName ?? (unstyled ? undefined : 'contents'))}>
-                {options.map((option) => (
-                  <BaseSelect.Item
-                    key={option.value}
-                    value={option.value}
-                    disabled={option.disabled}
-                    className={itemClassNameResolver ?? cx(
-                      'base-select-option flex cursor-default items-center justify-between gap-3 rounded-ds-sm px-3 py-2 text-sm outline-none transition-colors duration-ds-fast ease-ds-standard data-[highlighted]:bg-ds-hover data-[disabled]:opacity-45 motion-reduce:transition-none',
-                      itemClassName
-                    )}
-                  >
-                    <BaseSelect.ItemText>{option.label}</BaseSelect.ItemText>
-                    <BaseSelect.ItemIndicator className="base-select-indicator inline-flex shrink-0">
-                      <Icon name="Check" size={14} aria-hidden="true" />
-                    </BaseSelect.ItemIndicator>
-                  </BaseSelect.Item>
-                ))}
+                {(() => {
+                  const normalized = searchQuery.trim().toLowerCase()
+                  const visibleOptions = normalized
+                    ? options.filter((option) => {
+                        const haystack = (option.searchText ?? (typeof option.label === 'string' ? option.label : option.value)).toLowerCase()
+                        return haystack.includes(normalized) || option.value.toLowerCase().includes(normalized)
+                      })
+                    : options
+                  if (!visibleOptions.length) {
+                    return (
+                      <div role="status" className="px-3 py-2 text-xs text-ds-text-muted">
+                        未找到匹配「{searchQuery.trim()}」的选项
+                      </div>
+                    )
+                  }
+                  return visibleOptions.map((option) => (
+                    <BaseSelect.Item
+                      key={option.value}
+                      value={option.value}
+                      disabled={option.disabled}
+                      className={itemClassNameResolver ?? cx(
+                        'base-select-option flex cursor-default items-center justify-between gap-3 rounded-ds-sm px-3 py-2 text-sm outline-none transition-colors duration-ds-fast ease-ds-standard data-[highlighted]:bg-ds-hover data-[disabled]:opacity-45 motion-reduce:transition-none',
+                        itemClassName
+                      )}
+                    >
+                      <BaseSelect.ItemText>{option.label}</BaseSelect.ItemText>
+                      <BaseSelect.ItemIndicator className="base-select-indicator inline-flex shrink-0">
+                        <Icon name="Check" size={14} aria-hidden="true" />
+                      </BaseSelect.ItemIndicator>
+                    </BaseSelect.Item>
+                  ))
+                })()}
               </BaseSelect.List>
             </BaseSelect.Popup>
           </BaseSelect.Positioner>

@@ -1,4 +1,4 @@
-import { useMemo } from 'react'
+import { useEffect, useMemo } from 'react'
 import { createPortal } from 'react-dom'
 import { AiProviderCard } from '../../ui/ai/AiProviderCard'
 import { SwitchControl } from '../../ui/base/Switch'
@@ -26,6 +26,7 @@ import {
 } from './ai-settings-card-classes.js'
 import { handleFeatureSettingsChange } from '../options-controller'
 import { useFeatureSettingsControlsState } from './feature-settings-store.js'
+import { publishOptionsToastChannel, useHasOptionsToastHost } from './options-undo-toast-store.js'
 import { FEATURE_SWITCH_CONTENT, INBOX_WORKFLOW_STATUS_COPY, type FeatureSwitchItemState, type FeatureSettingsControlsState } from './feature-settings-types.js'
 
 const FEATURE_SETTINGS_LOADING_ROWS = FEATURE_SWITCH_CONTENT
@@ -34,12 +35,18 @@ const INBOX_STATUS_RESERVE = Object.values(INBOX_WORKFLOW_STATUS_COPY)
 
 export function FeatureSettingsControls() {
   const state = useFeatureSettingsControlsState()
+  const hasUnifiedHost = useHasOptionsToastHost()
   const notifications = useMemo<ToastItem[]>(() => state.switches.flatMap(item => item.error ? [{
     id: `feature-${item.key}-${item.error}`,
     description: item.error,
     priority: 'high',
     type: 'error'
   }] : []), [state.switches])
+
+  useEffect(() => {
+    publishOptionsToastChannel('feature-settings', notifications)
+    return () => publishOptionsToastChannel('feature-settings', [])
+  }, [notifications])
 
   return (
     <>
@@ -60,7 +67,7 @@ export function FeatureSettingsControls() {
             ))}
         <InboxWorkflowControl state={state.loading ? undefined : state.inboxWorkflow} />
       </AiProviderCard>
-      {createPortal(
+      {!hasUnifiedHost ? createPortal(
         <ToastList
           className="pointer-events-none fixed bottom-4 right-4 z-50 grid w-[min(400px,calc(100vw-32px))] gap-2"
           rootClassName="pointer-events-auto data-[type=error]:border-ds-danger/35"
@@ -70,7 +77,7 @@ export function FeatureSettingsControls() {
           items={notifications}
         />,
         document.body
-      )}
+      ) : null}
     </>
   )
 }
@@ -132,7 +139,7 @@ function FeatureSwitchLoadingRow({
 
 function FeatureSwitchRow({ item }: { item: FeatureSwitchItemState }) {
   return (
-    <div id={`settings-${item.key}`} className={AI_SETTINGS_ROW_CLASS}>
+    <div id={`settings-${item.key}`} data-error={item.error ? 'true' : undefined} className={AI_SETTINGS_ROW_CLASS}>
       <div className={AI_SETTINGS_COPY_CLASS}>
         <div className={AI_SETTINGS_TITLE_ROW_CLASS}>
           <strong className={AI_SETTINGS_ROW_TITLE_CLASS}>
