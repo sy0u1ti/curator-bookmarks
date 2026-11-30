@@ -191,7 +191,7 @@ function pickDefaultFolderId(folders: readonly FolderOptionItem[]): string {
   if (bookmarksBar) {
     return bookmarksBar.id
   }
-  return folders[0]?.id ?? BOOKMARKS_BAR_ID
+  return folders[0]?.id ?? ''
 }
 
 function hasChromeBookmarksApi(): boolean {
@@ -229,7 +229,8 @@ export function BulkLinkImportCard({ active = true }: BulkLinkImportCardProps = 
   const [rawTagsInput, setRawTagsInput] = useState('')
   const [folders, setFolders] = useState<FolderOptionItem[]>([])
   const [targetFolderId, setTargetFolderId] = useState('')
-  const [existingUrls, setExistingUrls] = useState<Set<string>>(() => new Set())
+  const [existingUrls, setExistingUrls] = useState<Set<string> | null>(null)
+  const [catalogError, setCatalogError] = useState('')
   const [deselectedUrls, setDeselectedUrls] = useState<Set<string>>(() => new Set())
   const [customTitles, setCustomTitles] = useState<Record<string, string>>({})
   const [visiblePreviewLimit, setVisiblePreviewLimit] = useState<number>(PREVIEW_PAGE_SIZE)
@@ -263,11 +264,10 @@ export function BulkLinkImportCard({ active = true }: BulkLinkImportCardProps = 
   }, [])
 
   const refreshBookmarkCatalog = useCallback(async () => {
-    if (!hasChromeBookmarksApi()) {
-      return
-    }
     const currentVersion = ++loadVersionRef.current
+    setCatalogError('')
     try {
+      if (!hasChromeBookmarksApi()) throw new Error('当前环境不可访问浏览器书签接口。')
       const tree = await getBookmarkTree()
       if (!mountedRef.current || currentVersion !== loadVersionRef.current) {
         return
@@ -283,11 +283,16 @@ export function BulkLinkImportCard({ active = true }: BulkLinkImportCardProps = 
         }
         return pickDefaultFolderId(nextFolders)
       })
-    } catch {
+    } catch (error) {
       if (!mountedRef.current || currentVersion !== loadVersionRef.current) {
         return
       }
-      setFolders((previousFolders) => previousFolders)
+      needsRefreshRef.current = true
+      setExistingUrls(null)
+      setCatalogError(error instanceof Error && error.message.trim() ? error.message : '浏览器未提供错误详情。')
+      console.warn('[Curator] 批量导入读取书签库失败', {
+        stage: 'bulk-link-import:read-catalog', version: currentVersion, reason: error instanceof Error ? error.name : 'unknown'
+      })
     }
   }, [])
 
@@ -324,7 +329,7 @@ export function BulkLinkImportCard({ active = true }: BulkLinkImportCardProps = 
   }, [deferredRawText, cleanTrackingParams])
 
   const comparisonUrls = useMemo(
-    () => cleanTrackingParams ? cleanExistingBulkImportUrls(existingUrls) : existingUrls,
+    () => existingUrls === null ? undefined : cleanTrackingParams ? cleanExistingBulkImportUrls(existingUrls) : existingUrls,
     [cleanTrackingParams, existingUrls]
   )
   const extraction = useMemo(
@@ -362,22 +367,20 @@ export function BulkLinkImportCard({ active = true }: BulkLinkImportCardProps = 
   const allSelectableSelected =
     selectableItems.length > 0 && selectedItems.length === selectableItems.length
 
-  const resolvedTargetFolderId = targetFolderId || BOOKMARKS_BAR_ID
+  const catalogReady = existingUrls !== null
 
   const activeFolder = useMemo(
-    () => folders.find((folder) => folder.id === resolvedTargetFolderId) ?? null,
-    [folders, resolvedTargetFolderId]
+    () => catalogReady ? folders.find((folder) => folder.id === targetFolderId) : undefined,
+    [catalogReady, folders, targetFolderId]
   )
 
   const folderOptions = useMemo<SelectOption[]>(() => {
-    if (folders.length === 0) {
-      return [{ value: BOOKMARKS_BAR_ID, label: '书签栏' }]
-    }
+    if (!catalogReady) return []
     return folders.map((folder) => ({
       value: folder.id,
       label: folder.label
     }))
-  }, [folders])
+  }, [catalogReady, folders])
 
   const handleToggleItem = useCallback((item: ExtractedBulkLink, checked: boolean) => {
     setDeselectedUrls((previousSet) => {
@@ -430,7 +433,7 @@ export function BulkLinkImportCard({ active = true }: BulkLinkImportCardProps = 
   const executeUndoImportRef = useRef<((snapshot: BulkImportUndoSnapshot) => Promise<void>) | null>(null)
 
   const handleImport = useCallback(async () => {
-    if (importingRef.current || importing || undoing || selectedItems.length === 0) {
+    if (!activeFolder || importingRef.current || importing || undoing || selectedItems.length === 0) {
       return
     }
     if (!hasChromeBookmarksApi()) {
@@ -444,8 +447,8 @@ export function BulkLinkImportCard({ active = true }: BulkLinkImportCardProps = 
     setStatusMessage(`正在创建自动备份并导入 ${selectedItems.length} 条链接…`)
     setStatusTone('neutral')
 
-    const destinationId = resolvedTargetFolderId
-    const destinationPath = activeFolder?.path || '书签栏'
+    const destinationId = activeFolder.id
+    const destinationPath = activeFolder.path
     const createdTargets: CreatedImportTarget[] = []
     const createdNormalizedUrls: string[] = []
     let tagUndoEntries: BookmarkTagMutationUndoEntry[] = []
@@ -518,6 +521,7 @@ export function BulkLinkImportCard({ active = true }: BulkLinkImportCardProps = 
 
       if (createdNormalizedUrls.length > 0 && mountedRef.current) {
         setExistingUrls((previousUrls) => {
+          if (previousUrls === null) return null
           const nextUrls = new Set(previousUrls)
           for (const createdUrl of createdNormalizedUrls) {
             nextUrls.add(createdUrl)
@@ -589,7 +593,6 @@ export function BulkLinkImportCard({ active = true }: BulkLinkImportCardProps = 
     importing,
     parsedTags,
     refreshBookmarkCatalog,
-    resolvedTargetFolderId,
     selectedItems,
     undoing
   ])
@@ -791,9 +794,14 @@ export function BulkLinkImportCard({ active = true }: BulkLinkImportCardProps = 
           id="bulk-link-import-status"
           className={`${AI_SETTINGS_SUBTITLE_CLASS} tabular-nums`}
           reserve={[DEFAULT_STATUS_COPY]}
-          tone={statusTone}
+          tone={workspaceActive && catalogError ? 'error' : statusTone}
         >
-          {statusMessage || DEFAULT_STATUS_COPY}
+          {workspaceActive && catalogError ? <>
+            书签库未读到，草稿已保留。{' '}
+            <Button id="bulk-link-retry-catalog" unstyled type="button" className="whitespace-nowrap rounded-ds-xs text-ds-accent underline focus-visible:shadow-ds-focus" onClick={() => void refreshBookmarkCatalog()}>重新读取</Button>
+            {' '}{catalogError}{statusMessage && ' ' + statusMessage}
+          </> : workspaceActive && !catalogReady ? '正在读取书签库，仍可编辑草稿。'
+            : statusMessage || (workspaceActive && !activeFolder ? '没有可用的目标文件夹。' : DEFAULT_STATUS_COPY)}
         </StatusMessage>
       }
       status={
@@ -804,17 +812,18 @@ export function BulkLinkImportCard({ active = true }: BulkLinkImportCardProps = 
                 id="bulk-link-import-submit"
                 size="sm"
                 variant="primary"
-                disabled={isBusy || selectedItems.length === 0}
+                disabled={!activeFolder || isBusy || selectedItems.length === 0}
                 onClick={() => void handleImport()}
               >
                 <Icon name="BookmarkPlus" size={14} aria-hidden="true" />
-                <span>
-                  {importing
+                <StableLabel
+                  reserve={[`导入 ${MAX_BULK_EXTRACTED_LINKS} 条链接`, '正在导入…']}
+                  text={importing
                     ? '正在导入…'
-                    : selectedItems.length > 0
+                    : activeFolder && selectedItems.length > 0
                       ? `导入 ${selectedItems.length} 条链接`
                       : '导入链接'}
-                </span>
+                />
               </Button>
               <Button
                 size="sm"
@@ -950,10 +959,10 @@ export function BulkLinkImportCard({ active = true }: BulkLinkImportCardProps = 
             id="bulk-link-target-folder"
             className="gap-2!"
             ariaLabel="目标文件夹"
-            value={resolvedTargetFolderId}
-            disabled={isBusy || folders.length === 0}
+            value={catalogReady ? targetFolderId : ''}
+            disabled={isBusy || !catalogReady || folders.length === 0}
             options={folderOptions}
-            placeholder="书签栏"
+            placeholder={catalogReady ? '选择目标文件夹' : '尚未读取目标目录'}
             triggerClassName="w-full min-w-0 bg-ds-page text-[13px]"
             onValueChange={(nextValue) => {
               if (nextValue) {
@@ -987,9 +996,9 @@ export function BulkLinkImportCard({ active = true }: BulkLinkImportCardProps = 
                 识别 {extraction.totalFoundCount} 条
               </span>
               <span aria-hidden="true">·</span>
-              <span>新链接 {extraction.newCount}</span>
+              <span>新链接 {catalogReady ? extraction.newCount : '—'}</span>
               <span aria-hidden="true">·</span>
-              <span>已存在 {extraction.existingInLibraryCount}</span>
+              <span>已存在 {catalogReady ? extraction.existingInLibraryCount : '—'}</span>
               <span aria-hidden="true">·</span>
               <span>文本去重 {extraction.duplicateInInputCount}</span>
               {extraction.truncatedCount > 0 ? (
