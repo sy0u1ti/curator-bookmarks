@@ -10,6 +10,7 @@ import {
 import { Button } from '../../ui/base/Button'
 import { Input } from '../../ui/base/Input'
 import { Popover } from '../../ui/base/Popover'
+import { StableLabel, StatusMessage } from '../../ui/base/StatusMessage'
 import { cx } from '../../ui/base/utils'
 import { Icon } from '../../ui/icons/Icon'
 import {
@@ -69,10 +70,14 @@ export function NewtabCountdownModule() {
   const [draftDate, setDraftDate] = useState<string>(() => formatLocalIsoDate(new Date()))
   const [draftRepeatYearly, setDraftRepeatYearly] = useState(false)
   const [statusNotice, setStatusNotice] = useState('')
+  const [saving, setSaving] = useState(false)
+  const [saveError, setSaveError] = useState('')
 
   const countdownStateRef = useRef<NewtabCountdownState>(DEFAULT_NEWTAB_COUNTDOWN_STATE)
   const hydratedRef = useRef(false)
+  const savingRef = useRef(false)
   const loadErrorRef = useRef('')
+  const changeDuringReadRef = useRef<NewtabCountdownState | null>(null)
   const mountedRef = useRef(true)
   const loadRequestIdRef = useRef(0)
   const noticeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
@@ -96,6 +101,7 @@ export function NewtabCountdownModule() {
   const reloadCountdown = useCallback(async () => {
     const requestId = loadRequestIdRef.current + 1
     loadRequestIdRef.current = requestId
+    changeDuringReadRef.current = null
     loadErrorRef.current = ''
     setLoadError('')
 
@@ -104,17 +110,21 @@ export function NewtabCountdownModule() {
       return
     }
 
+    const changeDuringRead = changeDuringReadRef.current
+    changeDuringReadRef.current = null
     if (result.ok) {
+      const loaded = changeDuringRead ?? result.state
       hydratedRef.current = true
       loadErrorRef.current = ''
-      countdownStateRef.current = result.state
+      countdownStateRef.current = loaded
       setHydrated(true)
       setLoadError('')
-      setCountdownState(result.state)
+      setCountdownState(loaded)
       return
     }
 
     const message = result.error || '读取倒计时数据失败'
+    console.warn('[Curator] 倒计时读取失败', { stage: 'newtab-countdown:read', requestId })
     hydratedRef.current = false
     loadErrorRef.current = message
     setHydrated(false)
@@ -139,19 +149,21 @@ export function NewtabCountdownModule() {
       if (
         areaName !== 'local' ||
         !(NEWTAB_COUNTDOWN_STORAGE_KEY in changes) ||
+        loadErrorRef.current ||
         !mountedRef.current
       ) {
         return
       }
-      loadRequestIdRef.current += 1
       const loaded = normalizeNewtabCountdownState(
         changes[NEWTAB_COUNTDOWN_STORAGE_KEY]?.newValue
       )
-      hydratedRef.current = true
-      loadErrorRef.current = ''
+      if (!hydratedRef.current) {
+        changeDuringReadRef.current = loaded
+        return
+      }
+      loadRequestIdRef.current += 1
       countdownStateRef.current = loaded
-      setHydrated(true)
-      setLoadError('')
+      if (savingRef.current) return
       setCountdownState(loaded)
     }
 
@@ -231,29 +243,53 @@ export function NewtabCountdownModule() {
       return
     }
     const frameId = requestAnimationFrame(() => {
-      titleInputRef.current?.focus()
+      const field = titleInputRef.current
+      if (field && !savingRef.current && !field.form?.contains(document.activeElement)) {
+        field.focus({ preventScroll: true })
+      }
     })
     return () => cancelAnimationFrame(frameId)
-  }, [composerOpen])
+  }, [composerOpen, saveError])
 
   const commitCountdownState = useCallback(
-    (updater: (current: NewtabCountdownState) => NewtabCountdownState) => {
-      if (!hydratedRef.current || Boolean(loadErrorRef.current)) {
-        return
-      }
-      const nextState = updater(countdownStateRef.current)
-      if (nextState === countdownStateRef.current) {
-        return
-      }
+    async (
+      operation: 'add' | 'remove' | 'pin' | 'progress',
+      updater: (current: NewtabCountdownState) => NewtabCountdownState
+    ) => {
+      if (savingRef.current || !hydratedRef.current || loadErrorRef.current) return false
+      const previous = countdownStateRef.current
+      const next = updater(previous)
+      if (next === previous) return false
+      savingRef.current = true
+      setSaving(true)
+      setSaveError('')
       loadRequestIdRef.current += 1
-      countdownStateRef.current = nextState
-      setCountdownState(nextState)
-      void saveNewtabCountdownState(nextState).catch(() => undefined)
+      try {
+        const saved = await saveNewtabCountdownState(next)
+        if (!mountedRef.current) return false
+        if (countdownStateRef.current === previous) countdownStateRef.current = saved
+        setCountdownState(countdownStateRef.current)
+        return true
+      } catch (error) {
+        console.warn('[Curator] 倒计时未保存', {
+          stage: 'newtab-countdown:save', operation, reason: error instanceof Error ? error.name : 'unknown'
+        })
+        if (mountedRef.current) {
+          setCountdownState(countdownStateRef.current)
+          const reason = error instanceof Error && error.message.trim() ? error.message.trim() : '浏览器未提供错误详情。'
+          setSaveError('未保存：' + reason)
+        }
+        return false
+      } finally {
+        savingRef.current = false
+        if (mountedRef.current) setSaving(false)
+      }
     },
     []
   )
 
-  const isInteractive = hydrated && !loadError
+  const canEdit = hydrated && !loadError
+  const isInteractive = canEdit && !saving
   const isAtItemLimit = countdownState.items.length >= MAX_NEWTAB_COUNTDOWN_ITEMS
 
   const progressSnapshot = useMemo(() => computeTimeProgressSnapshot(now), [now])
@@ -294,16 +330,15 @@ export function NewtabCountdownModule() {
   }, [countdownState.items, now])
 
   const handleToggleProgressBars = useCallback(() => {
-    if (!hydratedRef.current || Boolean(loadErrorRef.current)) {
-      return
-    }
-    commitCountdownState((current) => toggleProgressBarsNewtabCountdown(current))
+    void commitCountdownState('progress', (current) => toggleProgressBarsNewtabCountdown(current))
   }, [commitCountdownState])
 
   const handleComposerOpenChange = useCallback(
     (nextOpen: boolean) => {
+      if (savingRef.current) return
       if (!nextOpen) {
         setComposerOpen(false)
+        setSaveError('')
         return
       }
       if (!hydratedRef.current || Boolean(loadErrorRef.current)) {
@@ -316,6 +351,7 @@ export function NewtabCountdownModule() {
       if (!normalizeCountdownDate(draftDate)) {
         setDraftDate(formatLocalIsoDate(new Date()))
       }
+      setSaveError('')
       setComposerOpen(true)
     },
     [draftDate, showTransientNotice]
@@ -328,9 +364,9 @@ export function NewtabCountdownModule() {
   }, [])
 
   const handleAddCountdown = useCallback(
-    (event: FormEvent<HTMLFormElement>) => {
+    async (event: FormEvent<HTMLFormElement>) => {
       event.preventDefault()
-      if (!hydratedRef.current || Boolean(loadErrorRef.current)) {
+      if (savingRef.current || !hydratedRef.current || loadErrorRef.current) {
         return
       }
       if (countdownStateRef.current.items.length >= MAX_NEWTAB_COUNTDOWN_ITEMS) {
@@ -349,13 +385,14 @@ export function NewtabCountdownModule() {
         return
       }
 
-      commitCountdownState((current) =>
+      const saved = await commitCountdownState('add', (current) =>
         addNewtabCountdownItem(current, {
           title: trimmedTitle,
           targetDate: validDate,
           repeatYearly: draftRepeatYearly
         })
       )
+      if (!saved || !mountedRef.current) return
       setDraftTitle('')
       setDraftRepeatYearly(false)
       setComposerOpen(false)
@@ -365,20 +402,14 @@ export function NewtabCountdownModule() {
 
   const handleTogglePin = useCallback(
     (itemId: string) => {
-      if (!hydratedRef.current || Boolean(loadErrorRef.current)) {
-        return
-      }
-      commitCountdownState((current) => togglePinNewtabCountdownItem(current, itemId))
+      void commitCountdownState('pin', (current) => togglePinNewtabCountdownItem(current, itemId))
     },
     [commitCountdownState]
   )
 
   const handleRemoveItem = useCallback(
     (itemId: string) => {
-      if (!hydratedRef.current || Boolean(loadErrorRef.current)) {
-        return
-      }
-      commitCountdownState((current) => removeNewtabCountdownItem(current, itemId))
+      void commitCountdownState('remove', (current) => removeNewtabCountdownItem(current, itemId))
     },
     [commitCountdownState]
   )
@@ -463,6 +494,7 @@ export function NewtabCountdownModule() {
           >
             <form
               id="newtab-countdown-composer"
+              aria-busy={saving || undefined}
               onSubmit={handleAddCountdown}
               onKeyDown={handleComposerKeyDown}
               className="flex flex-col gap-2"
@@ -471,7 +503,8 @@ export function NewtabCountdownModule() {
                 ref={titleInputRef}
                 id="newtab-countdown-title"
                 size="sm"
-                disabled={!isInteractive}
+                disabled={!canEdit}
+                readOnly={saving}
                 value={draftTitle}
                 maxLength={MAX_COUNTDOWN_TITLE_LENGTH}
                 onChange={(event) => setDraftTitle(event.target.value)}
@@ -487,7 +520,8 @@ export function NewtabCountdownModule() {
                   size="sm"
                   min="1900-01-01"
                   max="9999-12-31"
-                  disabled={!isInteractive}
+                  disabled={!canEdit}
+                  readOnly={saving}
                   value={draftDate}
                   onChange={(event) => setDraftDate(event.target.value)}
                   aria-label="目标日期"
@@ -509,15 +543,26 @@ export function NewtabCountdownModule() {
                 >
                   每年重复
                 </Button>
+              </div>
 
+              <div className="flex min-w-0 items-center gap-2">
+                <StatusMessage
+                  id="newtab-countdown-save-status"
+                  lines={2}
+                  tone={saveError ? 'error' : 'neutral'}
+                  className="min-w-0 flex-1 text-xs leading-4"
+                >
+                  {saveError}
+                </StatusMessage>
                 <Button
                   id="newtab-countdown-submit"
                   type="submit"
                   unstyled
                   disabled={!canSubmit}
+                  aria-describedby={saveError ? 'newtab-countdown-save-status' : undefined}
                   className="inline-flex h-7 shrink-0 cursor-pointer items-center rounded-ds-sm border border-ds-accent-line bg-ds-accent-soft px-2.5 text-xs font-medium leading-none text-ds-accent-text transition-colors duration-ds-fast ease-ds-standard hover:bg-ds-active focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--ds-accent)] disabled:pointer-events-none disabled:opacity-40"
                 >
-                  添加
+                  <StableLabel text={saving ? '保存中…' : saveError ? '重试保存' : '添加'} reserve={['保存中…', '重试保存']} />
                 </Button>
               </div>
             </form>
@@ -651,16 +696,13 @@ export function NewtabCountdownModule() {
       <NewtabWidgetToastOverlay
         message={
           loadError
-            ? '读取失败，已只读保护'
-            : statusNotice
-              ? statusNotice
-              : !hydrated
-                ? '正在同步本地数据…'
-                : null
+            ? '读取失败：' + loadError
+            : (!composerOpen && saveError) || statusNotice || (!hydrated ? '正在同步本地数据…' : null)
         }
-        tone={loadError ? 'error' : 'info'}
+        tone={loadError || (!composerOpen && saveError) ? 'error' : 'info'}
         actionLabel={loadError ? '重试' : undefined}
         onAction={loadError ? () => void reloadCountdown() : undefined}
+        onDismiss={!loadError && !composerOpen && saveError ? () => setSaveError('') : undefined}
       />
     </NewtabGlassSurface>
   )

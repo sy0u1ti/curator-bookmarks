@@ -415,7 +415,14 @@ describe('newtab-countdown', () => {
       { id: 'trip', title: '年度旅行', targetDate: '2026-10-01', repeatYearly: true, pinned: true },
       5000
     )
-    assert.deepEqual(await saveNewtabCountdownState(draftState), draftState)
+    await assert.rejects(saveNewtabCountdownState(draftState), /无法写入本地存储/)
+
+    const readOnly = installMockChromeStorage()
+    Reflect.deleteProperty(chrome.storage.local, 'set')
+    assert.deepEqual(await loadNewtabCountdownDetailed(), { ok: true, state: DEFAULT_NEWTAB_COUNTDOWN_STATE })
+    await assert.rejects(saveNewtabCountdownState(draftState), /无法写入本地存储/)
+    assert.equal(readOnly.setCalls, 0)
+    assert.deepEqual(readOnly.store, {})
 
     const successTracker = installMockChromeStorage()
     const saved = await saveNewtabCountdownState(draftState)
@@ -435,5 +442,10 @@ describe('newtab-countdown', () => {
     assert.ok(failedDetailed.error)
     assert.equal(failureTracker.setCalls, 0)
     assert.deepEqual(failureTracker.store[NEWTAB_COUNTDOWN_STORAGE_KEY], saved)
+
+    const denied = installMockChromeStorage({ [NEWTAB_COUNTDOWN_STORAGE_KEY]: saved }, { failSet: true })
+    await assert.rejects(saveNewtabCountdownState(removeNewtabCountdownItem(saved, 'trip')), /storage write error/)
+    assert.equal(denied.setCalls, 1)
+    assert.deepEqual(denied.store[NEWTAB_COUNTDOWN_STORAGE_KEY], saved)
   })
 })

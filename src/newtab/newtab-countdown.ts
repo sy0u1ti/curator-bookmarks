@@ -517,11 +517,11 @@ export async function loadNewtabCountdownState(): Promise<NewtabCountdownState> 
 export async function saveNewtabCountdownState(
   nextState: NewtabCountdownState
 ): Promise<NewtabCountdownState> {
-  const normalized = normalizeNewtabCountdownState(nextState)
   if (!hasChromeLocalStorage()) {
-    return normalized
+    throw new Error('当前环境无法写入本地存储。')
   }
 
+  const normalized = normalizeNewtabCountdownState(nextState)
   await setLocalStorage({ [NEWTAB_COUNTDOWN_STORAGE_KEY]: normalized })
   return normalized
 }
