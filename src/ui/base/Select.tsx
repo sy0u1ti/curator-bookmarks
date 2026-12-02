@@ -227,7 +227,7 @@ export function Select({
             triggerClassName
           )}
         >
-          <BaseSelect.Value className={cx('base-select-value min-w-0 flex-1 truncate text-left', valueClassName)} placeholder={placeholder}>
+          <BaseSelect.Value className={cx('base-select-value min-w-0 flex-1 truncate text-left tabular-nums', valueClassName)} placeholder={placeholder}>
             {(selectedValue: string | null) => (selectedValue !== null ? optionLabelByValue.get(selectedValue) : undefined) ?? placeholder}
           </BaseSelect.Value>
         </BaseSelect.Trigger>

@@ -335,53 +335,78 @@ export function NewtabClockModule() {
       ? snapshot.secondsText
       : `:${snapshot.secondsText}`
     : ''
+  const colonIndex = snapshot.timeText.indexOf(':')
+  const hourText = colonIndex >= 0 ? snapshot.timeText.slice(0, colonIndex) : snapshot.timeText
+  const minuteText = colonIndex >= 0 ? snapshot.timeText.slice(colonIndex + 1) : ''
+  const hourTens = hourText.length >= 2 ? hourText[0] : ''
+  const hourOnes = hourText.length >= 2 ? hourText.slice(1) : hourText
   const isInteractive = hydrated && !loadError
 
   return (
     <section
       id="newtab-clock-module"
       aria-label="时钟与问候"
-      className="group relative mx-auto flex w-fit min-w-[min(320px,100%)] max-w-full flex-col items-center select-none text-center"
+      className="group relative mx-auto flex w-[min(480px,100%)] max-w-full flex-col items-center select-none text-center"
     >
       <time
         dateTime={now.toISOString()}
-        className="inline-flex min-h-[clamp(44px,7vw,76px)] items-baseline justify-center gap-1.5"
+        className="grid min-h-[clamp(44px,7vw,76px)] w-full grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-baseline"
       >
-        {snapshot.periodText ? (
-          <span className="text-[clamp(14px,1.8vw,20px)] font-medium leading-none text-ds-text-secondary [text-shadow:var(--newtab-hero-sub-text-shadow)]">
-            {snapshot.periodText}
+        <span className="flex w-full items-baseline justify-end">
+          {snapshot.periodText ? (
+            <span className="whitespace-nowrap pr-1.5 text-[clamp(14px,1.8vw,20px)] font-medium leading-none text-ds-text-secondary [text-shadow:var(--newtab-hero-sub-text-shadow)]">
+              {snapshot.periodText}
+            </span>
+          ) : null}
+          {hourTens ? (
+            <span className="tabular-nums text-[clamp(44px,7vw,76px)] font-semibold leading-none tracking-[-0.03em] text-ds-text-primary [text-shadow:var(--newtab-hero-text-shadow)]">
+              {hourTens}
+            </span>
+          ) : null}
+          <span className="tabular-nums text-[clamp(44px,7vw,76px)] font-semibold leading-none tracking-[-0.03em] text-ds-text-primary [text-shadow:var(--newtab-hero-text-shadow)]">
+            {hourOnes}
           </span>
-        ) : null}
-
-        <span className="tabular-nums text-[clamp(44px,7vw,76px)] font-semibold leading-none tracking-[-0.03em] text-ds-text-primary [text-shadow:var(--newtab-hero-text-shadow)]">
-          {snapshot.timeText}
         </span>
 
-        {prefs.showSeconds && formattedSeconds ? (
-          <span className="tabular-nums text-[clamp(20px,2.6vw,30px)] font-medium leading-none tracking-[-0.02em] text-ds-text-secondary [text-shadow:var(--newtab-hero-sub-text-shadow)]">
-            {formattedSeconds}
+        <span className="tabular-nums text-[clamp(44px,7vw,76px)] font-semibold leading-none tracking-[-0.03em] text-ds-text-primary [text-shadow:var(--newtab-hero-text-shadow)]">
+          {colonIndex >= 0 ? ':' : ''}
+        </span>
+
+        <span className="flex w-full items-baseline justify-start">
+          <span className="tabular-nums text-[clamp(44px,7vw,76px)] font-semibold leading-none tracking-[-0.03em] text-ds-text-primary [text-shadow:var(--newtab-hero-text-shadow)]">
+            {minuteText}
           </span>
-        ) : null}
+          {prefs.showSeconds && formattedSeconds ? (
+            <span className="whitespace-nowrap pl-1.5 tabular-nums text-[clamp(20px,2.6vw,30px)] font-medium leading-none tracking-[-0.02em] text-ds-text-secondary [text-shadow:var(--newtab-hero-sub-text-shadow)]">
+              {formattedSeconds}
+            </span>
+          ) : null}
+        </span>
       </time>
 
-      <p className="m-0 mt-2 flex min-h-5 flex-wrap items-center justify-center gap-x-2 text-sm font-medium leading-5 text-ds-text-secondary [text-shadow:var(--newtab-hero-sub-text-shadow)]">
-        <span className="tabular-nums">{snapshot.dateText}</span>
-        {snapshot.lunarText ? (
-          <>
-            <span aria-hidden="true" className="text-ds-text-muted">
-              ·
-            </span>
-            <span>{snapshot.lunarText}</span>
-          </>
-        ) : null}
-        {snapshot.greetingText ? (
-          <>
-            <span aria-hidden="true" className="text-ds-text-muted">
-              ·
-            </span>
-            <span>{snapshot.greetingText}</span>
-          </>
-        ) : null}
+      <p className="m-0 mt-2 grid min-h-5 w-full grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center text-sm font-medium leading-5 text-ds-text-secondary [text-shadow:var(--newtab-hero-sub-text-shadow)] max-[420px]:text-[13px]">
+        <span aria-hidden="true" />
+        <span className="inline-flex items-center justify-center gap-x-2 whitespace-nowrap max-[420px]:gap-x-1.5">
+          <span className="tabular-nums">{snapshot.dateText}</span>
+          {snapshot.greetingText ? (
+            <>
+              <span aria-hidden="true" className="text-ds-text-muted">
+                ·
+              </span>
+              <span>{snapshot.greetingText}</span>
+            </>
+          ) : null}
+        </span>
+        <span className="flex min-w-0 items-center justify-start gap-x-2 pl-2 max-[420px]:gap-x-1.5 max-[420px]:pl-1.5">
+          {snapshot.lunarText ? (
+            <>
+              <span aria-hidden="true" className="shrink-0 text-ds-text-muted">
+                ·
+              </span>
+              <span className="truncate">{snapshot.lunarText}</span>
+            </>
+          ) : null}
+        </span>
       </p>
 
       <NewtabTodayFocusPill enabled={prefs.showTodayFocus} />

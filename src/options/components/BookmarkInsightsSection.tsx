@@ -657,17 +657,17 @@ export function BookmarkInsightsSection({ active = true }: BookmarkInsightsSecti
         onValueChange={handleSelectTab}
       />
 
-      <div ref={insightsTabContentRef}>
+      <div ref={insightsTabContentRef} className="flow-root">
 
       <div
         id="insights-tags-panel"
         role="tabpanel"
         aria-labelledby="insights-tab-tags"
-        className="outline-none"
+        className="flow-root outline-none"
         hidden={activeTab !== 'tags'}
       >
         {hasVisitedTags ? (
-          <Suspense fallback={<OptionsSubPanelLoading />}>
+          <Suspense fallback={<OptionsSubPanelLoading spacing="compact" />}>
             <LazyTagManagerPanel active={isTagsActive} />
           </Suspense>
         ) : null}
@@ -677,11 +677,11 @@ export function BookmarkInsightsSection({ active = true }: BookmarkInsightsSecti
         id="insights-highlights-panel"
         role="tabpanel"
         aria-labelledby="insights-tab-highlights"
-        className="outline-none"
+        className="flow-root outline-none"
         hidden={activeTab !== 'highlights'}
       >
         {hasVisitedHighlights ? (
-          <Suspense fallback={<OptionsSubPanelLoading />}>
+          <Suspense fallback={<OptionsSubPanelLoading spacing="compact" />}>
             <LazyHighlightsLibraryPanel active={isHighlightsActive} />
           </Suspense>
         ) : null}
@@ -691,7 +691,7 @@ export function BookmarkInsightsSection({ active = true }: BookmarkInsightsSecti
         id="insights-overview-panel"
         role="tabpanel"
         aria-labelledby="insights-tab-overview"
-        className="outline-none"
+        className="flow-root outline-none"
         hidden={activeTab !== 'overview'}
       >
         {hasVisitedOverview ? (

@@ -8,6 +8,7 @@ import {
 } from 'react'
 import { Button } from '../../ui/base/Button'
 import { Input } from '../../ui/base/Input'
+import { Popover } from '../../ui/base/Popover'
 import { cx } from '../../ui/base/utils'
 import { Icon } from '../../ui/icons/Icon'
 import { writeClipboardText } from '../../shared/clipboard'
@@ -27,6 +28,7 @@ import {
   updateCalculatorBaseFontSize,
   type NewtabCalculatorState
 } from '../newtab-calculator'
+import { useNewtabWidgetZone } from '../newtab-widget-layout'
 import { useNewtabZenMode } from '../newtab-zen-store'
 import { usePageVisibleInterval } from '../usePageVisibleInterval'
 import { NewtabGlassSurface } from './NewtabGlassSurface'
@@ -47,6 +49,8 @@ const MICRO_ACTION_BUTTON_CLASS =
 
 export function NewtabCalculatorModule() {
   const zenMode = useNewtabZenMode()
+  const zone = useNewtabWidgetZone()
+  const popoverSide = zone === 'footer' ? 'top' : 'bottom'
   const [calculatorState, setCalculatorState] = useState<NewtabCalculatorState>(() =>
     createDefaultNewtabCalculatorState(0)
   )
@@ -341,23 +345,116 @@ export function NewtabCalculatorModule() {
         </div>
 
         <div className="flex shrink-0 items-center gap-1">
-          <Button
-            id="newtab-calculator-rem-toggle"
-            type="button"
-            unstyled
-            aria-pressed={fontSizePanelOpen}
-            aria-label={`设置 rem 基准字号，当前 1rem 等于 ${calculatorState.baseFontSizePx}px`}
-            title="设置 px 与 rem 换算基准字号"
-            onClick={() => setFontSizePanelOpen((previous) => !previous)}
-            className={cx(
-              'inline-flex h-6 shrink-0 cursor-pointer items-center rounded-full border border-ds-border-subtle px-2 font-mono text-xs tabular-nums transition-colors duration-ds-fast focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--ds-accent)]',
-              fontSizePanelOpen
-                ? 'bg-ds-surface-2 text-ds-text-primary'
-                : 'bg-ds-surface-1 text-ds-text-secondary hover:bg-ds-hover hover:text-ds-text-primary'
-            )}
+          <Popover
+            id="newtab-calculator-rem-panel"
+            open={fontSizePanelOpen}
+            onOpenChange={setFontSizePanelOpen}
+            align="end"
+            side={popoverSide}
+            collisionPadding={12}
+            sideOffset={8}
+            keepMounted={false}
+            showArrow={false}
+            popupClassName="w-[min(276px,calc(100vw-2rem))] max-w-none p-2.5"
+            trigger={
+              <Button
+                id="newtab-calculator-rem-toggle"
+                type="button"
+                unstyled
+                aria-expanded={fontSizePanelOpen}
+                aria-controls="newtab-calculator-rem-panel"
+                aria-label={`设置 rem 基准字号，当前 1rem 等于 ${calculatorState.baseFontSizePx}px`}
+                title="设置 px 与 rem 换算基准字号"
+                className={cx(
+                  'inline-flex h-6 shrink-0 cursor-pointer items-center rounded-full border border-ds-border-subtle px-2 font-mono text-xs tabular-nums transition-colors duration-ds-fast focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--ds-accent)]',
+                  fontSizePanelOpen
+                    ? 'bg-ds-surface-2 text-ds-text-primary'
+                    : 'bg-ds-surface-1 text-ds-text-secondary hover:bg-ds-hover hover:text-ds-text-primary'
+                )}
+              >
+                {`1rem=${calculatorState.baseFontSizePx}px`}
+              </Button>
+            }
           >
-            {`1rem=${calculatorState.baseFontSizePx}px`}
-          </Button>
+            <div
+              data-widget-no-drag="true"
+              role="group"
+              aria-label="rem 基准字号设置"
+              className="flex flex-col gap-2"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-medium text-ds-text-secondary">rem 基准字号</span>
+                <div className="flex shrink-0 items-center gap-0.5">
+                  <Button
+                    type="button"
+                    unstyled
+                    disabled={calculatorState.baseFontSizePx <= MIN_CALCULATOR_BASE_FONT_SIZE_PX}
+                    aria-label="减小基准字号"
+                    onClick={() =>
+                      void handleUpdateBaseFontSize(calculatorState.baseFontSizePx - 1)
+                    }
+                    className={cx(
+                      MICRO_ACTION_BUTTON_CLASS,
+                      'font-mono text-xs disabled:pointer-events-none disabled:opacity-35'
+                    )}
+                  >
+                    -
+                  </Button>
+                  <Button
+                    type="button"
+                    unstyled
+                    disabled={calculatorState.baseFontSizePx >= MAX_CALCULATOR_BASE_FONT_SIZE_PX}
+                    aria-label="增大基准字号"
+                    onClick={() =>
+                      void handleUpdateBaseFontSize(calculatorState.baseFontSizePx + 1)
+                    }
+                    className={cx(
+                      MICRO_ACTION_BUTTON_CLASS,
+                      'font-mono text-xs disabled:pointer-events-none disabled:opacity-35'
+                    )}
+                  >
+                    +
+                  </Button>
+                  {calculatorState.baseFontSizePx !== DEFAULT_CALCULATOR_BASE_FONT_SIZE_PX ? (
+                    <Button
+                      type="button"
+                      unstyled
+                      aria-label="恢复默认 16px"
+                      title="恢复 16px"
+                      onClick={() =>
+                        void handleUpdateBaseFontSize(DEFAULT_CALCULATOR_BASE_FONT_SIZE_PX)
+                      }
+                      className={MICRO_ACTION_BUTTON_CLASS}
+                    >
+                      <Icon name="RotateCcw" size={11} aria-hidden="true" />
+                    </Button>
+                  ) : null}
+                </div>
+              </div>
+              <div className="flex flex-wrap items-center gap-1">
+                {BASE_FONT_SIZE_PRESETS.map((presetPx) => {
+                  const isActive = calculatorState.baseFontSizePx === presetPx
+                  return (
+                    <Button
+                      key={presetPx}
+                      type="button"
+                      unstyled
+                      aria-pressed={isActive}
+                      onClick={() => void handleUpdateBaseFontSize(presetPx)}
+                      className={cx(
+                        'inline-flex h-6 cursor-pointer items-center rounded-full px-2 font-mono text-xs tabular-nums transition-colors duration-ds-fast focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--ds-accent)]',
+                        isActive
+                          ? 'bg-ds-accent-soft text-ds-accent-text'
+                          : 'text-ds-text-muted hover:bg-ds-hover hover:text-ds-text-primary'
+                      )}
+                    >
+                      {`${presetPx}px`}
+                    </Button>
+                  )
+                })}
+              </div>
+            </div>
+          </Popover>
         </div>
       </header>
 
@@ -397,95 +494,16 @@ export function NewtabCalculatorModule() {
       </div>
 
       <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto pr-0.5">
-        {fontSizePanelOpen ? (
-          <div
-            id="newtab-calculator-rem-panel"
-            data-widget-no-drag="true"
-            role="group"
-            aria-label="rem 基准字号设置"
-            className="flex shrink-0 flex-wrap items-center justify-between gap-1.5 rounded-ds-md border border-ds-border-subtle bg-ds-surface-1 px-2.5 py-1.5"
-          >
-            <div className="flex flex-wrap items-center gap-1">
-              {BASE_FONT_SIZE_PRESETS.map((presetPx) => {
-                const isActive = calculatorState.baseFontSizePx === presetPx
-                return (
-                  <Button
-                    key={presetPx}
-                    type="button"
-                    unstyled
-                    aria-pressed={isActive}
-                    onClick={() => void handleUpdateBaseFontSize(presetPx)}
-                    className={cx(
-                      'inline-flex h-5 cursor-pointer items-center rounded-full px-2 font-mono text-xs tabular-nums transition-colors duration-ds-fast focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--ds-accent)]',
-                      isActive
-                        ? 'bg-ds-accent-soft text-ds-accent-text'
-                        : 'text-ds-text-muted hover:bg-ds-hover hover:text-ds-text-primary'
-                    )}
-                  >
-                    {`${presetPx}px`}
-                  </Button>
-                )
-              })}
-            </div>
-            <div className="flex shrink-0 items-center gap-0.5">
-              <Button
-                type="button"
-                unstyled
-                disabled={calculatorState.baseFontSizePx <= MIN_CALCULATOR_BASE_FONT_SIZE_PX}
-                aria-label="减小基准字号"
-                onClick={() =>
-                  void handleUpdateBaseFontSize(calculatorState.baseFontSizePx - 1)
-                }
-                className={cx(
-                  MICRO_ACTION_BUTTON_CLASS,
-                  'font-mono text-xs disabled:pointer-events-none disabled:opacity-35'
-                )}
-              >
-                -
-              </Button>
-              <Button
-                type="button"
-                unstyled
-                disabled={calculatorState.baseFontSizePx >= MAX_CALCULATOR_BASE_FONT_SIZE_PX}
-                aria-label="增大基准字号"
-                onClick={() =>
-                  void handleUpdateBaseFontSize(calculatorState.baseFontSizePx + 1)
-                }
-                className={cx(
-                  MICRO_ACTION_BUTTON_CLASS,
-                  'font-mono text-xs disabled:pointer-events-none disabled:opacity-35'
-                )}
-              >
-                +
-              </Button>
-              {calculatorState.baseFontSizePx !== DEFAULT_CALCULATOR_BASE_FONT_SIZE_PX ? (
-                <Button
-                  type="button"
-                  unstyled
-                  aria-label="恢复默认 16px"
-                  title="恢复 16px"
-                  onClick={() =>
-                    void handleUpdateBaseFontSize(DEFAULT_CALCULATOR_BASE_FONT_SIZE_PX)
-                  }
-                  className={MICRO_ACTION_BUTTON_CLASS}
-                >
-                  <Icon name="RotateCcw" size={11} aria-hidden="true" />
-                </Button>
-              ) : null}
-            </div>
-          </div>
-        ) : null}
-
         <div
           id="newtab-calculator-result"
           data-widget-no-drag="true"
           className={cx(
-            'flex min-w-0 shrink-0 flex-col justify-center gap-2 rounded-ds-md border border-ds-border-subtle bg-ds-surface-1 px-3',
+            'flex min-h-[100px] min-w-0 shrink-0 flex-col justify-center gap-2 rounded-ds-md border border-ds-border-subtle bg-ds-surface-1 px-3',
             !evaluation ? 'items-center py-2' : 'py-2.5'
           )}
         >
           {!evaluation ? (
-            <div className="flex flex-wrap items-center justify-center gap-1.5">
+            <div key="empty" className="flex flex-wrap items-center justify-center gap-1.5">
               {CALCULATOR_QUICK_EXAMPLES.map((example) => (
                 <Button
                   key={example.expression}
@@ -499,7 +517,7 @@ export function NewtabCalculatorModule() {
               ))}
             </div>
           ) : 'result' in evaluation ? (
-            <>
+            <div key="result" className="flex min-w-0 flex-col gap-2">
               <div className="flex min-w-0 items-center justify-between gap-2">
                 <div className="flex min-w-0 items-center gap-2">
                   <span className="inline-flex h-5 shrink-0 items-center rounded-full bg-ds-surface-2 px-2 text-xs font-medium text-ds-text-secondary">
@@ -577,9 +595,9 @@ export function NewtabCalculatorModule() {
                   })}
                 </div>
               ) : null}
-            </>
+            </div>
           ) : (
-            <div className="flex min-w-0 items-center gap-2">
+            <div key="error" className="flex min-w-0 items-center gap-2">
               <span className="inline-flex h-5 shrink-0 items-center rounded-full bg-ds-danger-soft px-2 text-xs font-medium text-ds-danger-text">
                 {evaluation.categoryLabel}
               </span>

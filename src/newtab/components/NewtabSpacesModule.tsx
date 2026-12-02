@@ -971,6 +971,7 @@ export function NewtabSpacesModule({
           {isPinnedActive ? (
             pinnedState.pinnedItems.length > 0 ? (
               <span
+                key="pinned-count"
                 aria-label={`共 ${pinnedState.pinnedItems.length} 个固定入口`}
                 className="inline-flex h-5 shrink-0 items-center rounded-full bg-ds-surface-2 px-2 text-xs font-medium tabular-nums leading-none text-ds-text-secondary"
               >
@@ -979,6 +980,7 @@ export function NewtabSpacesModule({
             ) : null
           ) : isReadLaterActive ? (
             <span
+              key="read-later-count"
               aria-label={`${readLater.counts.unreadCount} 条待读`}
               className="inline-flex h-5 shrink-0 items-center rounded-full bg-ds-surface-2 px-2 text-xs font-medium tabular-nums leading-none text-ds-text-secondary"
             >
@@ -986,6 +988,7 @@ export function NewtabSpacesModule({
             </span>
           ) : (
             <span
+              key="custom-count"
               aria-label={`当前场景共 ${activeSpace.items.length} 个网址，上限 ${MAX_NEWTAB_SPACE_ITEMS} 个`}
               className="inline-flex h-5 shrink-0 items-center rounded-full bg-ds-surface-2 px-2 text-xs font-medium tabular-nums leading-none text-ds-text-secondary"
             >
@@ -994,9 +997,10 @@ export function NewtabSpacesModule({
           )}
         </div>
 
-        <div className="flex shrink-0 items-center gap-1">
+        <div className="flex min-w-[146px] shrink-0 items-center justify-end gap-1">
           {isPinnedActive ? (
             <Button
+              key="pinned-open-group"
               id="newtab-speed-dial-open-group"
               type="button"
               unstyled
@@ -1248,80 +1252,82 @@ export function NewtabSpacesModule({
           ) : null}
         </div>
 
-        {isCustomSpaceActive ? (
-          <div className="flex shrink-0 items-center gap-0.5">
-            <Popover
-              open={inlineMode === 'rename'}
-              onOpenChange={(nextOpen) => {
-                if (nextOpen) {
-                  handleStartRename()
-                } else if (inlineMode === 'rename') {
-                  setInlineMode('none')
-                }
-              }}
-              align="end"
-              side={popoverSide}
-              collisionPadding={12}
-              sideOffset={8}
-              keepMounted={false}
-              showArrow={false}
-              popupClassName="w-[min(264px,calc(100vw-2rem))] max-w-none gap-2 p-2.5"
-              trigger={
-                <NewtabWidgetHeaderButton
-                  active={inlineMode === 'rename'}
-                  disabled={!isInteractive}
-                  aria-expanded={inlineMode === 'rename'}
-                  aria-label={`重命名场景：${activeSpace.name}`}
-                  title="重命名当前场景"
-                >
-                  <Icon name="Pencil" size={12} aria-hidden="true" />
-                </NewtabWidgetHeaderButton>
-              }
-            >
-              <form onSubmit={handleRenameSubmit} className="flex flex-col gap-2">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="truncate text-xs font-medium text-ds-text-secondary">
-                    {`重命名「${activeSpace.name}」`}
-                  </span>
-                </div>
-                <Input
-                  type="text"
-                  maxLength={MAX_NEWTAB_SPACE_NAME_LENGTH}
-                  aria-label="重命名场景"
-                  placeholder="输入新的场景名称…"
-                  value={spaceNameDraft}
-                  onChange={(event) => setSpaceNameDraft(event.currentTarget.value)}
-                  className={INLINE_INPUT_CLASS}
-                  unstyled
-                  autoFocus
-                />
-                <div className="flex items-center justify-end gap-1.5">
-                  <Button
-                    type="button"
-                    unstyled
-                    aria-label="取消"
-                    onClick={() => setInlineMode('none')}
-                    className={ACTION_CHIP_CLASS}
+        <div className="flex w-[58px] shrink-0 items-center justify-end gap-0.5">
+          {isCustomSpaceActive ? (
+            <>
+              <Popover
+                open={inlineMode === 'rename'}
+                onOpenChange={(nextOpen) => {
+                  if (nextOpen) {
+                    handleStartRename()
+                  } else if (inlineMode === 'rename') {
+                    setInlineMode('none')
+                  }
+                }}
+                align="end"
+                side={popoverSide}
+                collisionPadding={12}
+                sideOffset={8}
+                keepMounted={false}
+                showArrow={false}
+                popupClassName="w-[min(264px,calc(100vw-2rem))] max-w-none gap-2 p-2.5"
+                trigger={
+                  <NewtabWidgetHeaderButton
+                    active={inlineMode === 'rename'}
+                    disabled={!isInteractive}
+                    aria-expanded={inlineMode === 'rename'}
+                    aria-label={`重命名场景：${activeSpace.name}`}
+                    title="重命名当前场景"
                   >
-                    取消
-                  </Button>
-                  <Button type="submit" unstyled className={PRIMARY_CHIP_CLASS}>
-                    <Icon name="Check" size={12} aria-hidden="true" />
-                    <span>保存</span>
-                  </Button>
-                </div>
-              </form>
-            </Popover>
-            <NewtabWidgetHeaderButton
-              disabled={!isInteractive || !canDeleteSpace}
-              aria-label={`删除场景：${activeSpace.name}`}
-              title={canDeleteSpace ? '删除当前场景' : '至少保留一个场景'}
-              onClick={handleDeleteSpace}
-            >
-              <Icon name="Trash2" size={12} aria-hidden="true" />
-            </NewtabWidgetHeaderButton>
-          </div>
-        ) : null}
+                    <Icon name="Pencil" size={12} aria-hidden="true" />
+                  </NewtabWidgetHeaderButton>
+                }
+              >
+                <form onSubmit={handleRenameSubmit} className="flex flex-col gap-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="truncate text-xs font-medium text-ds-text-secondary">
+                      {`重命名「${activeSpace.name}」`}
+                    </span>
+                  </div>
+                  <Input
+                    type="text"
+                    maxLength={MAX_NEWTAB_SPACE_NAME_LENGTH}
+                    aria-label="重命名场景"
+                    placeholder="输入新的场景名称…"
+                    value={spaceNameDraft}
+                    onChange={(event) => setSpaceNameDraft(event.currentTarget.value)}
+                    className={INLINE_INPUT_CLASS}
+                    unstyled
+                    autoFocus
+                  />
+                  <div className="flex items-center justify-end gap-1.5">
+                    <Button
+                      type="button"
+                      unstyled
+                      aria-label="取消"
+                      onClick={() => setInlineMode('none')}
+                      className={ACTION_CHIP_CLASS}
+                    >
+                      取消
+                    </Button>
+                    <Button type="submit" unstyled className={PRIMARY_CHIP_CLASS}>
+                      <Icon name="Check" size={12} aria-hidden="true" />
+                      <span>保存</span>
+                    </Button>
+                  </div>
+                </form>
+              </Popover>
+              <NewtabWidgetHeaderButton
+                disabled={!isInteractive || !canDeleteSpace}
+                aria-label={`删除场景：${activeSpace.name}`}
+                title={canDeleteSpace ? '删除当前场景' : '至少保留一个场景'}
+                onClick={handleDeleteSpace}
+              >
+                <Icon name="Trash2" size={12} aria-hidden="true" />
+              </NewtabWidgetHeaderButton>
+            </>
+          ) : null}
+        </div>
       </div>
 
       <div

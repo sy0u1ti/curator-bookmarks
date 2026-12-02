@@ -1494,7 +1494,7 @@ function ClockPlaceholder() {
   return (
     <div
       aria-hidden="true"
-      className="mx-auto flex w-[240px] max-w-full flex-col items-center text-center"
+      className="mx-auto flex w-[min(480px,100%)] max-w-full flex-col items-center text-center"
     >
       <div className="flex min-h-[clamp(44px,7vw,76px)] items-center justify-center">
         <NewtabGlassSurface

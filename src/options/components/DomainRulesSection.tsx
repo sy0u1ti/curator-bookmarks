@@ -1691,7 +1691,7 @@ export function DomainRulesSection({ active = true }: DomainRulesSectionProps = 
         id="rules-batch-panel"
         role="tabpanel"
         aria-labelledby="rules-tab-batch"
-        className="outline-none"
+        className="flow-root outline-none"
         hidden={activeTab !== 'batch'}
       >
         {hasVisitedBatch ? (
@@ -1705,7 +1705,7 @@ export function DomainRulesSection({ active = true }: DomainRulesSectionProps = 
         id="rules-rules-panel"
         role="tabpanel"
         aria-labelledby="rules-tab-rules"
-        className="outline-none"
+        className="flow-root outline-none"
         hidden={activeTab !== 'rules'}
       >
         <section ref={rulesCardRef} className={RULES_CARD_CLASS} aria-labelledby="rules-list-title">

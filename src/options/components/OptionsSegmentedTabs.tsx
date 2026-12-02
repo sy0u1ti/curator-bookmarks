@@ -94,10 +94,19 @@ export function OptionsSegmentedTabs<T extends string>({
   )
 }
 
-export function OptionsSubPanelLoading({ label = '正在载入工具…' }: { label?: string }) {
+export function OptionsSubPanelLoading({
+  label = '正在载入工具…',
+  spacing = 'default'
+}: {
+  label?: string
+  spacing?: 'default' | 'compact'
+}) {
   return (
     <div
-      className="mt-5 flex min-h-36 items-center justify-center gap-2.5 rounded-ds-md border border-ds-border-subtle bg-ds-surface-1 text-[13px] text-ds-text-muted max-[760px]:mt-4"
+      className={[
+        'options-interactive-surface flex min-h-36 items-center justify-center gap-2.5 rounded-ds-lg border border-ds-border-subtle bg-ds-surface-1 text-[13px] text-ds-text-muted',
+        spacing === 'compact' ? 'mt-4' : 'mt-6 max-[760px]:mt-4'
+      ].join(' ')}
       role="status"
       aria-live="polite"
     >

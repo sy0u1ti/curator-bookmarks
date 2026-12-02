@@ -867,7 +867,7 @@ export function UrlCleanerSection({ active = true }: { active?: boolean } = {}) 
         id="url-bulk-replace-panel"
         role="tabpanel"
         aria-labelledby="url-cleaner-tab-replace"
-        className="outline-none"
+        className="flow-root outline-none"
         hidden={activeTab !== 'replace'}
       >
         {hasVisitedReplace ? (
@@ -881,7 +881,7 @@ export function UrlCleanerSection({ active = true }: { active?: boolean } = {}) 
         id="url-title-cleaner-panel"
         role="tabpanel"
         aria-labelledby="url-cleaner-tab-titles"
-        className="outline-none"
+        className="flow-root outline-none"
         hidden={activeTab !== 'titles'}
       >
         {hasVisitedTitles ? (
@@ -895,7 +895,7 @@ export function UrlCleanerSection({ active = true }: { active?: boolean } = {}) 
         id="url-folder-sort-panel"
         role="tabpanel"
         aria-labelledby="url-cleaner-tab-sort"
-        className="outline-none"
+        className="flow-root outline-none"
         hidden={activeTab !== 'sort'}
       >
         {hasVisitedSort ? (
@@ -909,7 +909,7 @@ export function UrlCleanerSection({ active = true }: { active?: boolean } = {}) 
         id="url-folder-compare-panel"
         role="tabpanel"
         aria-labelledby="url-cleaner-tab-compare"
-        className="outline-none"
+        className="flow-root outline-none"
         hidden={activeTab !== 'compare'}
       >
         {hasVisitedCompare ? (
@@ -923,7 +923,7 @@ export function UrlCleanerSection({ active = true }: { active?: boolean } = {}) 
         id="url-dormant-bookmarks-panel"
         role="tabpanel"
         aria-labelledby="url-cleaner-tab-dormant"
-        className="outline-none"
+        className="flow-root outline-none"
         hidden={activeTab !== 'dormant'}
       >
         {hasVisitedDormant ? (
@@ -937,7 +937,7 @@ export function UrlCleanerSection({ active = true }: { active?: boolean } = {}) 
         id="url-folder-structure-panel"
         role="tabpanel"
         aria-labelledby="url-cleaner-tab-structure"
-        className="outline-none"
+        className="flow-root outline-none"
         hidden={activeTab !== 'structure'}
       >
         {hasVisitedStructure ? (
@@ -951,7 +951,7 @@ export function UrlCleanerSection({ active = true }: { active?: boolean } = {}) 
         id="url-cleaner-tracking-panel"
         role="tabpanel"
         aria-labelledby="url-cleaner-tab-tracking"
-        className="outline-none"
+        className="flow-root outline-none"
         hidden={activeTab !== 'tracking'}
       >
         {hasVisitedTracking ? (
@@ -1009,7 +1009,7 @@ export function UrlCleanerSection({ active = true }: { active?: boolean } = {}) 
             onClick={() => void handleCleanSelected()}
           >
             <Icon name="Sparkles" size={14} aria-hidden="true" />
-            <span>
+            <span className="tabular-nums">
               {busyAction === 'cleaning'
                 ? '正在净化…'
                 : `一键净化选中链接 (${selectedCandidates.length})`}
