@@ -88,6 +88,7 @@ import {
 import { PopupDragGhost } from './PopupDragGhost'
 import { MemoPopupFolderRow, PopupFolderPane } from './PopupFolderPane'
 import { SidepanelFolderSplitter } from './SidepanelFolderSplitter'
+import { readSidepanelFolderLayoutCache, writeSidepanelFolderLayoutCache, type SidepanelFolderLayoutCache } from '../sidepanel-folder-layout-cache'
 import { resolveSidepanelAutoExpandOnDrag, usePopupBookmarkFolderDrop } from '../popup-folder-drop'
 import {
   POPUP_FOLDER_SORT_OPTIONS,
@@ -1541,6 +1542,28 @@ export function PopupContent({
   const effectiveSidepanelHeight = pendingSidepanelHeight !== undefined
     ? pendingSidepanelHeight
     : (state.sidepanelFolderHeight ?? null)
+  const sidepanelLayoutCache = useMemo(() => (sidePanel ? readSidepanelFolderLayoutCache() : null), [sidePanel])
+  const sidepanelFolderRowCount = isLoading
+    ? (sidepanelLayoutCache?.rows ?? POPUP_CONTENT_SKELETON_FOLDER_ROWS.length)
+    : sidebarRows.length
+  const sidepanelWorkspaceStyle = useMemo(() => ({
+    '--sidepanel-folder-height': `${effectiveSidepanelHeight ?? (58 + sidepanelFolderRowCount * POPUP_FOLDER_ROW_HEIGHT)}px`,
+    '--sidepanel-folder-max-height': effectiveSidepanelHeight !== null ? '58dvh' : '46%'
+  }) as CSSProperties, [effectiveSidepanelHeight, sidepanelFolderRowCount])
+  const folderFilterQuery = state.folderFilter?.query || ''
+  const sidepanelFolderRowsCachedRef = useRef(false)
+  useEffect(() => {
+    if (!sidePanel || isLoading) return
+    const layout: Partial<SidepanelFolderLayoutCache> = {
+      collapsed: Boolean(state.sidepanelFolderCollapsed),
+      height: state.sidepanelFolderHeight ?? null
+    }
+    if (!sidepanelFolderRowsCachedRef.current && !folderFilterQuery) {
+      layout.rows = sidebarRows.length
+      sidepanelFolderRowsCachedRef.current = true
+    }
+    writeSidepanelFolderLayoutCache(layout)
+  }, [folderFilterQuery, isLoading, sidePanel, sidebarRows.length, state.sidepanelFolderCollapsed, state.sidepanelFolderHeight])
   const activeMainIndex = selection?.activeResultIndex ?? state.activeResultIndex ?? mainRows.findIndex((row) => row.active)
   const activeFolderIndex = selection?.activeFolderIndex ?? state.activeFolderIndex ?? sidebarRows.findIndex((row) => row.keyboardActive)
   const mainWindowed = mode === 'tree' && !state.mainState && mainRows.length > POPUP_VIRTUALIZATION_THRESHOLD
@@ -1590,7 +1613,12 @@ export function PopupContent({
       data-squircle-subtree="off"
     >
       <div className={workspaceSkeletonLayerClass} aria-hidden="true">
-        <MemoPopupContentSkeleton mode={mode} title={title} />
+        <MemoPopupContentSkeleton
+          folderCollapsed={sidePanel && effectiveSidepanelCollapsed}
+          mode={mode}
+          style={sidepanelWorkspaceStyle}
+          title={title}
+        />
       </div>
       <div className={cx(workspaceContentLayerClass, isLoading ? workspaceContentLoadingClass : '')}>
         <div
@@ -1599,10 +1627,8 @@ export function PopupContent({
           data-has-splitter={sidePanel ? 'true' : undefined}
           data-splitter-dragging={splitterDragging ? 'true' : undefined}
           data-folder-dragging={folderDrop.dragging ? 'true' : undefined}
-          style={{
-            '--sidepanel-folder-height': `${effectiveSidepanelHeight ?? (58 + sidebarRows.length * POPUP_FOLDER_ROW_HEIGHT)}px`,
-            '--sidepanel-folder-max-height': effectiveSidepanelHeight !== null ? '58dvh' : '46%'
-          } as CSSProperties}
+          data-folder-motion={workspaceReveal.settled ? 'ready' : undefined}
+          style={sidepanelWorkspaceStyle}
         >
           <PopupFolderPane
             activeIndex={activeFolderIndex}
@@ -1684,48 +1710,6 @@ export function PopupContent({
                   syncKey={`${mode}:${title}:${mainRows.length}`}
                 />
                 <div className="inline-flex flex-none items-center gap-1">
-                {multiSelect && !reorderActive ? (
-                  <Button
-                    id="popup-selection-mode-toggle"
-                    className={cx(
-                      paneHeaderActionClass,
-                      multiSelectActive ? paneHeaderActionActiveClass : '',
-                      '@max-[520px]/popup:w-7 @max-[520px]/popup:justify-center @max-[520px]/popup:px-0'
-                    )}
-                    type="button"
-                    aria-label={multiSelectActive ? '退出多选' : '多选书签'}
-                    aria-pressed={multiSelectActive}
-                    disabled={multiSelect.busy || (!multiSelectActive && !multiSelect.canEnter)}
-                    title={multiSelectActive
-                      ? '退出多选模式 (Esc)'
-                      : multiSelect.canEnter
-                        ? '多选书签进行批量移动或删除'
-                        : '当前列表没有可选择的书签'}
-                    onClick={() => handlers?.onSelectionModeChange?.(!multiSelectActive)}
-                    unstyled
-                  >
-                    <Icon name="ListChecks" size={14} aria-hidden="true" />
-                    <span className="@max-[520px]/popup:hidden">{multiSelectActive ? '退出多选' : '多选'}</span>
-                  </Button>
-                ) : null}
-                {mode === 'tree' && state.reorder && !multiSelectActive ? (
-                  <Button
-                    className={paneHeaderActionClass}
-                    type="button"
-                    aria-pressed={state.reorder.active}
-                    disabled={state.reorder.busy || (!state.reorder.active && !state.reorder.canEnter)}
-                    title={state.reorder.active
-                      ? '完成书签排序'
-                      : state.reorder.canEnter
-                        ? `调整「${state.reorder.folderTitle}」中的直属书签顺序`
-                        : '当前文件夹至少需要 2 个直属书签'}
-                    onClick={() => handlers?.onReorderModeChange?.(!state.reorder?.active)}
-                    unstyled
-                  >
-                    <Icon name={state.reorder.active ? 'Check' : 'GripVertical'} size={14} aria-hidden="true" />
-                    <span>{state.reorder.active ? '完成排序' : '调整顺序'}</span>
-                  </Button>
-                ) : null}
                 {mode === 'tree' && folderManagement && !folderManagement.isAllBookmarksScope && !reorderActive && !multiSelectActive ? (
                   <>
                     <OptionActionsMenu
@@ -1754,6 +1738,50 @@ export function PopupContent({
                       actions={folderManageMenuActions}
                     />
                   </>
+                ) : null}
+                {mode === 'tree' && state.reorder && !multiSelectActive ? (
+                  <Button
+                    className={paneHeaderActionClass}
+                    type="button"
+                    aria-pressed={state.reorder.active}
+                    disabled={state.reorder.busy || (!state.reorder.active && !state.reorder.canEnter)}
+                    title={state.reorder.active
+                      ? '完成书签排序'
+                      : state.reorder.canEnter
+                        ? `调整「${state.reorder.folderTitle}」中的直属书签顺序`
+                        : '当前文件夹至少需要 2 个直属书签'}
+                    onClick={() => handlers?.onReorderModeChange?.(!state.reorder?.active)}
+                    unstyled
+                  >
+                    <Icon name={state.reorder.active ? 'Check' : 'GripVertical'} size={14} aria-hidden="true" />
+                    <span>{state.reorder.active ? '完成排序' : '调整顺序'}</span>
+                  </Button>
+                ) : null}
+                {multiSelect ? (
+                  <Button
+                    id="popup-selection-mode-toggle"
+                    className={cx(
+                      paneHeaderActionClass,
+                      multiSelectActive ? paneHeaderActionActiveClass : '',
+                      '@max-[520px]/popup:w-7 @max-[520px]/popup:justify-center @max-[520px]/popup:px-0'
+                    )}
+                    type="button"
+                    aria-label={multiSelectActive ? '退出多选' : '多选书签'}
+                    aria-pressed={multiSelectActive}
+                    disabled={multiSelect.busy || reorderActive || (!multiSelectActive && !multiSelect.canEnter)}
+                    title={multiSelectActive
+                      ? '退出多选模式 (Esc)'
+                      : reorderActive
+                        ? '完成排序后才能多选'
+                        : multiSelect.canEnter
+                          ? '多选书签进行批量移动或删除'
+                          : '当前列表没有可选择的书签'}
+                    onClick={() => handlers?.onSelectionModeChange?.(!multiSelectActive)}
+                    unstyled
+                  >
+                    <Icon name="ListChecks" size={14} aria-hidden="true" />
+                    <span className="@max-[520px]/popup:hidden">{multiSelectActive ? '退出多选' : '多选'}</span>
+                  </Button>
                 ) : null}
                 </div>
               </div>
@@ -1896,7 +1924,12 @@ export function PopupContent({
       </div>
       {workspaceReveal.settled ? null : (
         <div className={workspaceBackdropLayerClass} aria-hidden="true">
-          <MemoPopupWorkspaceBackdrop mode={mode} title={title} />
+          <MemoPopupWorkspaceBackdrop
+            folderCollapsed={sidePanel && effectiveSidepanelCollapsed}
+            mode={mode}
+            style={sidepanelWorkspaceStyle}
+            title={title}
+          />
         </div>
       )}
       {qrDialogMounted ? (
@@ -2348,14 +2381,18 @@ function useFixedRowWindow({
 }
 
 function PopupWorkspaceBackdrop({
+  folderCollapsed = false,
   mode,
+  style,
   title
 }: {
+  folderCollapsed?: boolean
   mode: 'search' | 'tree'
+  style?: CSSProperties
   title: string
 }) {
   return (
-    <div className={cx(workspaceClass, workspacePlaceholderClass)}>
+    <div className={cx(workspaceClass, workspacePlaceholderClass)} data-folder-collapsed={folderCollapsed ? 'true' : undefined} style={style}>
       <div className={paneClass}>
         <header className={folderPaneHeaderClass}>
           <span className="shrink-0">全部文件夹</span>
@@ -2388,14 +2425,18 @@ function PopupWorkspaceBackdrop({
 const MemoPopupWorkspaceBackdrop = memo(PopupWorkspaceBackdrop)
 
 function PopupContentSkeleton({
+  folderCollapsed = false,
   mode,
+  style,
   title
 }: {
+  folderCollapsed?: boolean
   mode: 'search' | 'tree'
+  style?: CSSProperties
   title: string
 }) {
   return (
-    <div className={cx(workspaceClass, workspacePlaceholderClass)}>
+    <div className={cx(workspaceClass, workspacePlaceholderClass)} data-folder-collapsed={folderCollapsed ? 'true' : undefined} style={style}>
       <aside className={paneClass} aria-label="文件夹树加载占位">
         <header className={paneHeaderClass}>
           <span className="invisible shrink-0">全部文件夹</span>

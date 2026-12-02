@@ -5,6 +5,7 @@ import {
   computeBookmarkLibraryOverview,
   selectOldestStaleBookmarks
 } from './bookmark-insights.js'
+import { collectNewTabShortcutFolderIds } from './duplicate-scope.js'
 
 test('computeBookmarkLibraryInsights handles an empty library without NaN or division errors', () => {
   const insights = computeBookmarkLibraryInsights({
@@ -429,5 +430,112 @@ test('computeBookmarkLibraryOverview computes insights, tracking counts, and sta
   assert.deepEqual(
     overview.staleSummary.staleBookmarks.map((item) => item.id),
     ['bm-2', 'bm-1']
+  )
+})
+
+test('duplicate counts leave out New Tab shortcut folders, matching duplicate detection', () => {
+  const tree = {
+    id: '0',
+    title: '',
+    children: [
+      {
+        id: '1',
+        parentId: '0',
+        title: '书签栏',
+        children: [
+          {
+            id: 'tools',
+            parentId: '1',
+            title: '工具',
+            children: [
+              { id: 'picx-a', parentId: 'tools', title: 'picx', url: 'https://picx.xpoet.cn/#/upload' },
+              { id: 'picx-b', parentId: 'tools', title: 'PicX 图床', url: 'https://picx.xpoet.cn/#/upload' },
+              { id: 'github', parentId: 'tools', title: 'GitHub', url: 'https://github.com/' },
+              { id: 'gmail', parentId: 'tools', title: 'Gmail', url: 'https://mail.google.com/' },
+              { id: 'bili', parentId: 'tools', title: 'bilibili', url: 'https://www.bilibili.com/' }
+            ]
+          },
+          {
+            id: 'shortcuts',
+            parentId: '1',
+            title: '标签页',
+            children: [
+              { id: 'github-copy', parentId: 'shortcuts', title: 'GitHub', url: 'https://github.com/' },
+              { id: 'gmail-copy', parentId: 'shortcuts', title: 'Gmail', url: 'https://mail.google.com/' },
+              {
+                id: 'shortcut-group',
+                parentId: 'shortcuts',
+                title: '视频',
+                children: [
+                  { id: 'bili-copy', parentId: 'shortcut-group', title: 'bilibili', url: 'https://www.bilibili.com/' }
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  } as chrome.bookmarks.BookmarkTreeNode
+
+  const excludedFolderIds = collectNewTabShortcutFolderIds(tree)
+  assert.deepEqual([...excludedFolderIds].sort(), ['shortcut-group', 'shortcuts'])
+
+  const bookmarks = [
+    { id: 'picx-a', title: 'picx', url: 'https://picx.xpoet.cn/#/upload', parentId: 'tools', ancestorIds: ['1', 'tools'] },
+    { id: 'picx-b', title: 'PicX 图床', url: 'https://picx.xpoet.cn/#/upload', parentId: 'tools', ancestorIds: ['1', 'tools'] },
+    { id: 'github', title: 'GitHub', url: 'https://github.com/', parentId: 'tools', ancestorIds: ['1', 'tools'] },
+    { id: 'gmail', title: 'Gmail', url: 'https://mail.google.com/', parentId: 'tools', ancestorIds: ['1', 'tools'] },
+    { id: 'bili', title: 'bilibili', url: 'https://www.bilibili.com/', parentId: 'tools', ancestorIds: ['1', 'tools'] },
+    { id: 'github-copy', title: 'GitHub', url: 'https://github.com/', parentId: 'shortcuts', ancestorIds: ['1', 'shortcuts'] },
+    { id: 'gmail-copy', title: 'Gmail', url: 'https://mail.google.com/', parentId: 'shortcuts', ancestorIds: ['1', 'shortcuts'] },
+    {
+      id: 'bili-copy',
+      title: 'bilibili',
+      url: 'https://www.bilibili.com/',
+      parentId: 'shortcut-group',
+      ancestorIds: ['1', 'shortcuts', 'shortcut-group']
+    }
+  ]
+  const folders = [
+    { id: 'tools', title: '工具', path: '书签栏 / 工具', depth: 2, bookmarkCount: 5, childFolderCount: 0 },
+    { id: 'shortcuts', title: '标签页', path: '书签栏 / 标签页', depth: 2, bookmarkCount: 2, childFolderCount: 1 },
+    { id: 'shortcut-group', title: '视频', path: '书签栏 / 标签页 / 视频', depth: 3, bookmarkCount: 1, childFolderCount: 0 }
+  ]
+
+  const unscoped = computeBookmarkLibraryInsights({ bookmarks, folders })
+  assert.equal(unscoped.duplicateGroupCount, 4)
+  assert.equal(unscoped.duplicateBookmarkCount, 4)
+
+  const scoped = computeBookmarkLibraryInsights({
+    bookmarks,
+    folders,
+    duplicateExcludedFolderIds: excludedFolderIds
+  })
+  assert.equal(scoped.duplicateGroupCount, 1)
+  assert.equal(scoped.duplicateBookmarkCount, 1)
+  assert.equal(scoped.totalBookmarks, 8, 'Shortcut copies still count as bookmarks')
+  assert.equal(scoped.topDomains.find((item) => item.domain === 'github.com')?.count, 2)
+  assert.ok(scoped.healthScore > unscoped.healthScore)
+})
+
+test('a 标签页 folder outside the bookmarks bar stays in duplicate scope unless New Tab shows it', () => {
+  const tree = {
+    id: '0',
+    title: '',
+    children: [
+      { id: '1', parentId: '0', title: '书签栏', children: [] },
+      {
+        id: '2',
+        parentId: '0',
+        title: '其他书签',
+        children: [{ id: 'other-tabs', parentId: '2', title: '标签页', children: [] }]
+      }
+    ]
+  } as chrome.bookmarks.BookmarkTreeNode
+
+  assert.equal(collectNewTabShortcutFolderIds(tree).size, 0)
+  assert.deepEqual(
+    [...collectNewTabShortcutFolderIds(tree, { selectedFolderIds: ['other-tabs'] })],
+    ['other-tabs']
   )
 })

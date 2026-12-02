@@ -1,6 +1,10 @@
+import { useRef, type ReactNode } from 'react'
 import { cva } from 'class-variance-authority'
 import { Icon } from '../../ui/icons/Icon'
-import { dispatchPopupChromeAction, usePopupSearchChips } from '../popup-controller-store'
+import { useHorizontalRailOverflow } from '../../ui/motion/useHorizontalRailOverflow'
+import { dispatchPopupChromeAction, usePopupQuicklinkView, usePopupSearchChips } from '../popup-controller-store'
+
+type SearchChipPlacement = 'row' | 'island'
 
 const CHIPS_CLASS = 'flex shrink-0 flex-nowrap items-center gap-1.5'
 const searchChipVariants = cva(
@@ -34,7 +38,37 @@ const searchChipVariants = cva(
   }
 )
 
-export function PopupSearchChips() {
+const islandChipVariants = cva(
+  't-badge-pop inline-flex h-7 min-h-7 shrink-0 items-center rounded-ds-sm bg-ds-surface-2 px-3 text-xs font-medium leading-none text-ds-text-primary',
+  {
+    variants: {
+      excluded: {
+        false: null,
+        true: 'text-ds-danger-text'
+      },
+      danger: {
+        false: null,
+        true: 'bg-ds-danger-soft text-ds-danger-text'
+      },
+      removable: {
+        false: null,
+        true: [
+          'group/chip cursor-pointer gap-1 pr-2 outline-none',
+          'transition-colors duration-ds-fast ease-ds-standard',
+          'hover:bg-ds-surface-3 focus-visible:bg-ds-surface-3',
+          'focus-visible:outline focus-visible:outline-2 focus-visible:outline-ds-focus focus-visible:outline-offset-1'
+        ].join(' ')
+      }
+    },
+    defaultVariants: {
+      excluded: false,
+      danger: false,
+      removable: false
+    }
+  }
+)
+
+export function PopupSearchChips({ placement = 'row' }: { placement?: SearchChipPlacement }) {
   const chips = usePopupSearchChips()
 
   return (
@@ -51,7 +85,7 @@ export function PopupSearchChips() {
           return (
             <button
               type="button"
-              className={getSearchChipClassName(chip.kind, chip.value, true)}
+              className={getSearchChipClassName(placement, chip.kind, chip.value, true)}
               data-search-chip-kind={chip.kind}
               data-search-chip-value={chip.value || undefined}
               data-search-chip-removable="true"
@@ -66,7 +100,7 @@ export function PopupSearchChips() {
               <span>{chip.label}</span>
               <Icon
                 name="X"
-                size={11}
+                size={placement === 'island' ? 12 : 11}
                 className="shrink-0 opacity-55 transition-opacity duration-ds-fast group-hover/chip:opacity-100 group-focus-visible/chip:opacity-100"
                 aria-hidden="true"
               />
@@ -75,7 +109,7 @@ export function PopupSearchChips() {
         }
         return (
           <span
-            className={getSearchChipClassName(chip.kind, chip.value, false)}
+            className={getSearchChipClassName(placement, chip.kind, chip.value, false)}
             data-search-chip-kind={chip.kind}
             data-search-chip-value={chip.value || undefined}
             key={key}
@@ -88,8 +122,32 @@ export function PopupSearchChips() {
   )
 }
 
-function getSearchChipClassName(kind: string, value: string | undefined, removable: boolean) {
-  return searchChipVariants({
+export function PopupSearchIsland({ status, accessory }: { status?: ReactNode; accessory?: ReactNode }) {
+  const chips = usePopupSearchChips()
+  const quicklinkOpen = Boolean(usePopupQuicklinkView())
+  const railRef = useRef<HTMLDivElement | null>(null)
+  useHorizontalRailOverflow(railRef, chips.map((chip) => chip.kind + ':' + chip.label).join('|'))
+
+  return (
+    <div className="popup-search-island">
+      <span className="popup-activity-icon" aria-hidden="true">
+        <Icon name="ListFilter" size={15} />
+      </span>
+      <div ref={railRef} className="popup-search-island-rail curator-scroll-rail-fade" inert={quicklinkOpen || undefined} aria-hidden={quicklinkOpen || undefined}>
+        <PopupSearchChips placement="island" />
+      </div>
+      {status || accessory ? (
+        <div className="popup-activity-actions">
+          {status}
+          {accessory}
+        </div>
+      ) : null}
+    </div>
+  )
+}
+
+function getSearchChipClassName(placement: SearchChipPlacement, kind: string, value: string | undefined, removable: boolean) {
+  return (placement === 'island' ? islandChipVariants : searchChipVariants)({
     excluded: kind === 'exclude',
     danger: kind === 'has' && value === 'broken',
     removable

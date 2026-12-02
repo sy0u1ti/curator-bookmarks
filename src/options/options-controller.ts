@@ -13,6 +13,7 @@ import {
   ROOT_ID,
   STORAGE_KEYS
 } from '../shared/constants.js'
+import { collectNewTabShortcutFolderIds } from '../shared/duplicate-scope.js'
 import type {
   AvailabilityResult,
   BookmarkRecord,
@@ -446,7 +447,6 @@ const LEGACY_AI_NAMING_CACHE_STORAGE_KEYS = [
 ]
 
 const SHORTCUTS_SETTINGS_URL = 'chrome://extensions/shortcuts'
-const NEW_TAB_SHORTCUT_FOLDER_TITLE = '标签页'
 const RESULTS_PAGE_SIZE = 25
 const SHORTCUT_COMMAND_ORDER = [
   'curator-capture-inbox',
@@ -1527,60 +1527,6 @@ function setAvailabilityFilter(nextFilter: unknown): void {
     resetResultsPage('availability-review')
   }
   renderAvailabilitySection()
-}
-
-function collectNewTabShortcutFolderIds(
-  rootNode: chrome.bookmarks.BookmarkTreeNode | null | undefined,
-  rawFolderSettings?: unknown
-): Set<string> {
-  const excludedFolderIds = new Set<string>()
-  if (!rootNode) {
-    return excludedFolderIds
-  }
-
-  const selectedFolderIds = new Set(getSelectedNewTabFolderIds(rawFolderSettings))
-
-  function walk(
-    node: chrome.bookmarks.BookmarkTreeNode,
-    parentId = '',
-    insideShortcutFolder = false
-  ) {
-    if (node.url) {
-      return
-    }
-
-    const folderId = String(node.id || '').trim()
-    const effectiveParentId = String(node.parentId || parentId || '').trim()
-    const title = String(node.title || '').trim()
-    const isShortcutFolder =
-      title === NEW_TAB_SHORTCUT_FOLDER_TITLE &&
-      (effectiveParentId === BOOKMARKS_BAR_ID || selectedFolderIds.has(folderId))
-    const shouldExclude = insideShortcutFolder || isShortcutFolder
-
-    if (folderId && shouldExclude) {
-      excludedFolderIds.add(folderId)
-    }
-
-    for (const child of node.children || []) {
-      walk(child, folderId, shouldExclude)
-    }
-  }
-
-  walk(rootNode)
-  return excludedFolderIds
-}
-
-function getSelectedNewTabFolderIds(rawFolderSettings?: unknown): string[] {
-  if (!rawFolderSettings || typeof rawFolderSettings !== 'object' || Array.isArray(rawFolderSettings)) {
-    return []
-  }
-
-  const selectedFolderIds = (rawFolderSettings as Record<string, unknown>).selectedFolderIds
-  if (!Array.isArray(selectedFolderIds)) {
-    return []
-  }
-
-  return selectedFolderIds.flatMap(folderId => { const mappedResult = String(folderId || '').trim(); return mappedResult ? [mappedResult] : [] })
 }
 
 async function hydrateAvailabilityCatalog({

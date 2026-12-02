@@ -103,6 +103,7 @@ import {
   collectBookmarkLibraryTags,
   getEffectiveBookmarkTags,
   loadBookmarkTagIndex,
+  loadBookmarkTagIndexReadOnly,
   normalizeBookmarkNotes,
   normalizeBookmarkTags,
   restoreManualTagsSnapshot,
@@ -245,6 +246,7 @@ import {
 import { registerPopupBrowserEventActions } from './popup-browser-events-store.js'
 import { getPopupSearchFocusPlan } from './popup-search-focus.js'
 import { clampSidepanelFolderHeight, normalizePopupPreferences } from '../shared/popup-preferences.js'
+import { readSidepanelFolderLayoutCache } from './sidepanel-folder-layout-cache.js'
 import {
   collectFolderFilterVisibility,
   folderFilterMatchesTarget,
@@ -610,6 +612,10 @@ let pendingInitialPinnedStorage: {
   session: number
   promise: Promise<Record<string, unknown>>
 } | null = null
+let pendingInitialTagIndex: {
+  session: number
+  promise: Promise<BookmarkTagIndex | null>
+} | null = null
 let pendingBookmarkManagerTarget: BookmarkManagerTarget | null = null
 let popupBaseRefreshInFlight = false
 let popupMoveRoutingRules: BookmarkRoutingRule[] | null = null
@@ -694,6 +700,9 @@ export function startPopupController(): () => void {
 
   perfMark('popup.domContentLoaded')
   bindEvents()
+  if (isSidePanelSurface()) {
+    seedSidepanelFolderLayoutFromCache()
+  }
   if (!embeddedInOptions) {
     adoptInitialPopupPrebootSearchQuery()
   }
@@ -702,6 +711,7 @@ export function startPopupController(): () => void {
   perfMeasure('popup.shellReady', 'popup.domContentLoaded', 'popup.firstRender')
   const coldStartStoragePromise = getLocalStorage([...POPUP_COLD_START_STORAGE_KEYS]).catch(() => null)
   pendingInitialPinnedStorage = { session, promise: coldStartStoragePromise.then((stored) => stored ?? {}) }
+  pendingInitialTagIndex = { session, promise: loadBookmarkTagIndexReadOnly().catch(() => null) }
   // 偏好加载与书签加载并行。
   // hydratePopupPreferences 最终只得出两个布尔值（语义搜索开关及其 AI 是否已配置），
   // 书签列表不读它们。但它里的 AI 配置检查要动态 import natural-search-ai
@@ -834,6 +844,13 @@ function adoptInitialPopupPrebootSearchQuery(): void {
 
   state.searchQuery = nextQuery
   state.debouncedQuery = nextQuery.trim()
+}
+
+function seedSidepanelFolderLayoutFromCache(): void {
+  const cached = readSidepanelFolderLayoutCache()
+  if (!cached) return
+  state.sidepanelFolderCollapsed = cached.collapsed
+  state.sidepanelFolderHeight = clampSidepanelFolderHeight(cached.height, window.innerHeight)
 }
 
 async function hydratePopupPreferences(prefetchedStoragePromise?: Promise<Record<string, unknown> | null>) {
@@ -1213,6 +1230,7 @@ function handlePopupStorageChanged(
   }
   if ([STORAGE_KEYS.bookmarkTagIndex, STORAGE_KEYS.contentSnapshotIndex, STORAGE_KEYS.contentSnapshotSettings]
     .some(key => changes[key])) {
+    pendingInitialTagIndex = null
     clearTimeout(popupMetadataRefreshTimer)
     popupMetadataRefreshTimer = setTimeout(() => {
       popupMetadataRefreshTimer = undefined
@@ -1631,6 +1649,7 @@ async function refreshData({ initial = false, preserveSearch = true } = {}) {
 }
 const POPUP_COLD_START_ACTIVE_TAB_WAIT_MS = 150
 const POPUP_COLD_START_PINNED_WAIT_MS = 60
+const POPUP_COLD_START_TAG_INDEX_WAIT_MS = 150
 
 function waitForOptionalStartupValue<T>(
   promise: Promise<T>,
@@ -1673,12 +1692,19 @@ async function loadPopupBaseRefreshData(
   const pinnedStoragePromise = initialPinnedEntry
     ? waitForOptionalStartupValue(initialPinnedEntry.promise, POPUP_COLD_START_PINNED_WAIT_MS)
     : Promise.resolve({ ready: false } as const)
+  const initialTagIndex = initial && pendingInitialTagIndex && pendingInitialTagIndex.session === popupSessionId
+    ? pendingInitialTagIndex.promise
+    : null
+  if (initialTagIndex) pendingInitialTagIndex = null
   const [tree, , activeTabResult, pinnedStorageResult] = await Promise.all([
     consumePopupBookmarkTree(),
     waitForPopupShellPaint(),
     activeTabPromise,
     pinnedStoragePromise
   ])
+  const tagIndexResult = initialTagIndex
+    ? await waitForOptionalStartupValue(initialTagIndex, POPUP_COLD_START_TAG_INDEX_WAIT_MS)
+    : { ready: false } as const
   if (pinnedStorageResult.ready && pendingInitialPinnedStorage === initialPinnedEntry) {
     pendingInitialPinnedStorage = null
   }
@@ -1687,8 +1713,8 @@ async function loadPopupBaseRefreshData(
   const bookmarksBarNode = findBookmarksBar(rootNode)
   const catalog = buildBookmarkCatalogSnapshot({
     rootNode,
-    tagIndex: null,
-    snapshotState: null,
+    tagIndex: (tagIndexResult.ready ? tagIndexResult.value : null) ?? state.searchTagIndex,
+    snapshotState: state.searchSnapshotState,
     includeFullText: false
   })
   const indexedBookmarks = buildLightPopupSearchIndexFromCatalog(catalog)
@@ -2089,6 +2115,7 @@ function cleanupPopupController() {
   popupAutoAnalyzeStatusVersion++
   popupSessionId += 1
   pendingInitialPinnedStorage = null
+  pendingInitialTagIndex = null
   pendingBookmarkManagerTarget = null
   popupBaseRefreshInFlight = false
   popupMoveRoutingRules = null

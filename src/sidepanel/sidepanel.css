@@ -25,11 +25,16 @@ html[data-curator-surface="sidepanel"] .popup-workspace {
   grid-template-columns: minmax(0, 1fr);
   grid-template-rows: minmax(42px, min(var(--sidepanel-folder-max-height, 46%), var(--sidepanel-folder-height, 260px))) minmax(0, 1fr);
   gap: 8px;
-  transition: grid-template-rows var(--acc-expand) var(--acc-ease);
 }
 html[data-curator-surface="sidepanel"] .popup-workspace[data-has-splitter="true"] {
   grid-template-rows: minmax(42px, min(var(--sidepanel-folder-max-height, 46%), var(--sidepanel-folder-height, 260px))) 8px minmax(0, 1fr);
   row-gap: 0;
+}
+html[data-curator-surface="sidepanel"] .popup-workspace[data-folder-collapsed="true"]:not([data-has-splitter="true"]) {
+  grid-template-rows: minmax(42px, 42px) minmax(0, 1fr);
+}
+html[data-curator-surface="sidepanel"] .popup-workspace[data-folder-motion="ready"] {
+  transition: grid-template-rows var(--acc-expand) var(--acc-ease);
 }
 html[data-curator-surface="sidepanel"] .popup-workspace[data-splitter-dragging="true"] {
   transition: none;

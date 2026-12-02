@@ -2146,7 +2146,13 @@ describe('wallpaper thumbnail downsampling cache', () => {
     assert.equal(modalSource.includes('backdrop-blur'), false)
     assert.equal(modalSource.includes('group-hover:scale-'), false)
     assert.doesNotMatch(modalSource, /(?:bg-gradient-|bg-linear-|linear-gradient\()/)
-    assert.ok(modalSource.includes('wallpaper-gallery-caption'))
+    // Cards show the photo plus its resolution only: no title, credit or caption mask.
+    assert.equal(modalSource.includes('wallpaper-gallery-caption'), false)
+    assert.equal(newtabCss.includes('.wallpaper-gallery-caption'), false)
+    assert.equal(modalSource.includes('{item.credit}'), false)
+    assert.ok(modalSource.includes('data-wallpaper-resolution={item.id}'))
+    assert.equal(modalSource.includes("'border-ds-accent shadow-ds-focus'"), false,
+      'The active card must not borrow the keyboard focus ring')
     assert.ok(modalSource.includes('key={displayImageSrc}'))
     assert.match(newtabCss, /@media \(prefers-reduced-motion: no-preference\)\s*\{\s*\.wallpaper-gallery-thumbnail/)
     assert.ok(newtabCss.includes('filter var(--ds-motion-enter-opacity) var(--ease-out-quart)'))

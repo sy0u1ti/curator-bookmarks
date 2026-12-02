@@ -5,9 +5,12 @@ import { parseEgoSpaceArg, prepareIsolatedQaExtension, runEgoScenario } from '..
 // Runs the real built extension inside an isolated agent-owned Ego TaskSpace
 // with isolated bookmark & tab shims so user bookmarks and tabs are never touched.
 const space = parseEgoSpaceArg()
+const editLayoutOnly = process.argv.includes('--edit-layout')
 const root = path.resolve('.tmp', `popup-folder-mgmt-${Date.now()}`)
 const output = path.resolve('output/playwright/popup-folder-management')
-await mkdir(output, { recursive: true })
+const editScreenshots = process.argv.includes('--screenshots') ? path.resolve('output/popup-edit-layout') : null
+if (!editLayoutOnly) await mkdir(output, { recursive: true })
+if (editScreenshots) await mkdir(editScreenshots, { recursive: true })
 
 const extension = await prepareIsolatedQaExtension({
   name: 'Curator QA popup folder management',
@@ -21,6 +24,8 @@ await runEgoScenario({
   scenarioFile: 'src/testing/popup-folder-management-scenarios.mjs',
   exportName: 'runPopupFolderManagementChecks',
   config: {
+    editLayoutOnly,
+    editScreenshots,
     extension: extension.replaceAll('\\', '/'),
     output: output.replaceAll('\\', '/')
   }

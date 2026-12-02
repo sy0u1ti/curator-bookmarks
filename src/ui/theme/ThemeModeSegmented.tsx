@@ -20,10 +20,12 @@ const THEME_OPTIONS: ReadonlyArray<{
 export function ThemeModeSegmented({
   className,
   compact = false,
+  describedBy,
   id
 }: {
   className?: string
   compact?: boolean
+  describedBy?: string
   id?: string
 }) {
   const { mode, setThemeMode } = useThemePreference()
@@ -65,6 +67,7 @@ export function ThemeModeSegmented({
       id={id}
       role="radiogroup"
       aria-label="界面主题模式"
+      aria-describedby={describedBy}
       className={cx(
         'curator-theme-segmented relative inline-grid grid-cols-3 items-center rounded-ds-sm border border-ds-border bg-ds-app p-[3px]',
         compact ? 'h-8 min-w-[206px]' : 'h-9 min-w-[252px]',

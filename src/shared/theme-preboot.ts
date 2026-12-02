@@ -2,10 +2,13 @@
   try {
     const rawMode = window.localStorage.getItem('curatorThemeMode')
     const mode = rawMode === 'light' || rawMode === 'dark' || rawMode === 'system' ? rawMode : 'dark'
-    const resolved = mode === 'system'
-      ? (window.matchMedia && window.matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark')
-      : mode
     const root = document.documentElement
+    // New Tab keeps its glass material in every theme (see THEME_LOCKED_SURFACES in theme.ts).
+    const resolved = root.dataset.curatorSurface === 'newtab'
+      ? 'dark'
+      : mode === 'system'
+        ? (window.matchMedia && window.matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark')
+        : mode
     root.dataset.theme = resolved
     root.dataset.themeMode = mode
     root.style.colorScheme = resolved

@@ -51,8 +51,13 @@ export async function runPopupActivityChecks(page, origin, directory, { cases } 
     return { card: rect('#popup-activity'), pane: rect('.popup-main-pane'), search: rect('#search-input') }
   })
   const remove = async title => {
-    await page.click(`button[aria-label="打开 ${title} 的操作菜单"]`)
-    await page.click(`button[aria-label="删除书签：${title}"]`)
+    const trigger = `button[aria-label="打开 ${title} 的操作菜单"]`
+    await page.click(trigger)
+    const inlineHidden = await page.evaluate(selector => {
+      const rail = document.querySelector(selector)?.closest('.popup-row-actions')?.querySelector('.popup-row-actions-menu')
+      return !rail || getComputedStyle(rail).display === 'none'
+    }, trigger)
+    await page.click(inlineHidden ? '#popup-bookmark-context-menu [data-bookmark-context-action="delete"]' : `button[aria-label="删除书签：${title}"]`)
     await active(`已删除 ${title}`)
     await settled()
   }

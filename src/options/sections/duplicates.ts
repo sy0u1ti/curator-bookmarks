@@ -12,6 +12,7 @@ import {
   compareByPathTitle,
   syncSelectionSet
 } from '../shared-options/utils.js'
+import { isBookmarkInFolderSet } from '../../shared/duplicate-scope.js'
 import { deleteBookmarksToRecycle } from './recycle.js'
 import { publishDuplicateControls } from '../components/duplicate-controls-store.js'
 import { publishDuplicateGroups } from '../components/duplicate-groups-store.js'
@@ -43,7 +44,7 @@ export function buildDuplicateGroups(bookmarks, options: BuildDuplicateGroupsOpt
       continue
     }
 
-    if (isBookmarkInExcludedFolder(bookmark, excludedFolderIds)) {
+    if (isBookmarkInFolderSet(bookmark, excludedFolderIds)) {
       continue
     }
 
@@ -75,20 +76,6 @@ export function refreshDuplicateRecommendations(): void {
   managerState.duplicateGroups = managerState.duplicateGroups.map(group =>
     buildDuplicateGroupModel(group.key, group.items)
   )
-}
-
-function isBookmarkInExcludedFolder(bookmark, excludedFolderIds: Set<string>): boolean {
-  if (!excludedFolderIds.size) {
-    return false
-  }
-
-  const parentId = String(bookmark.parentId || '').trim()
-  if (parentId && excludedFolderIds.has(parentId)) {
-    return true
-  }
-
-  const ancestorIds = Array.isArray(bookmark.ancestorIds) ? bookmark.ancestorIds : []
-  return ancestorIds.some((folderId) => excludedFolderIds.has(String(folderId || '').trim()))
 }
 
 function buildDuplicateGroupModel(key, items) {

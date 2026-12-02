@@ -33,7 +33,7 @@ const DUPLICATE_DATE_FORMATTER = new Intl.DateTimeFormat('zh-CN', {
 
 const RESULTS_CLASS = `${OPTION_LIST_SECTION_CLASS} mt-4 divide-y divide-ds-border-subtle`
 const EMPTY_CLASS =
-  'mt-5 rounded-ds-lg border border-ds-border-subtle bg-ds-surface-1 px-6 py-4 text-[13px] leading-[1.55] text-ds-text-secondary shadow-none'
+  'mt-6 rounded-ds-lg border border-ds-border-subtle bg-ds-surface-1 px-6 py-4 text-[13px] leading-[1.55] text-ds-text-secondary shadow-none max-[760px]:mt-4'
 const DOCKED_SELECTION_CLASS =
   'grid grid-cols-[minmax(0,1fr)_auto] items-center gap-3.5 rounded-ds-card border border-ds-border bg-ds-surface-2 ds-inset-card [filter:var(--ds-filter-card)] max-[760px]:grid-cols-1'
 const DOCKED_COPY_CLASS = 'min-w-0'
@@ -75,7 +75,7 @@ export function DuplicateGroups() {
 
   if (!state.catalogLoading && !state.groups.length) {
     return (
-      <div className="mt-5 max-[760px]:mt-4">
+      <div className="mt-6 max-[760px]:mt-4">
         <OptionEmptyState
           title="未发现重复书签"
           description="按网址检测，并给出推荐保留项。"

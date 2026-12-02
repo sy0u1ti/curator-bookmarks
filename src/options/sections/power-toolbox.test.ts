@@ -20,15 +20,22 @@ import { resolveSettingsSearchTarget, searchSettings } from '../settings-search.
 import {
   STALE_BOOKMARKS_LIMIT,
   buildBookmarkInsights,
+  buildRoutingFolderOptions,
+  captureRoutingRulePosition,
   collectPendingInboxBookmarkIds,
+  describeRoutingRuleCondition,
+  describeRoutingRuleTarget,
   ensureRoutingFolderPath,
   filterRoutingMatchesForTagCap,
+  isSameRoutingRuleCondition,
   loadPowerToolboxBookmarksOnlySnapshot,
+  normalizeRoutingFolderQuery,
+  normalizeRoutingRulePatternInput,
   parseRuleTagsInput,
   reconcileUrlCleanerSelection,
   reorderRoutingRules,
+  restoreRoutingRule,
   resolveRulesForPlanning,
-  deriveRoutingRuleNamePlaceholder,
   isImeComposingKeyEvent,
   resolveRuleTargetFolder,
   resolveTagMergeCandidateState
@@ -456,6 +463,72 @@ test('reorderRoutingRules moves rules up and down without mutating original arra
   assert.deepEqual(reorderRoutingRules(original, 'r3', 'down').map((rule) => rule.id), ['r1', 'r2', 'r3'])
 })
 
+test('routing rule helpers keep pasted hosts, spot same conditions and restore a deleted rule between its neighbours', () => {
+  assert.equal(normalizeRoutingRulePatternInput('domain', 'https://www.GitHub.com/features?tab=1'), 'github.com')
+  assert.equal(normalizeRoutingRulePatternInput('domain', '*.Example.org.'), 'example.org')
+  assert.equal(normalizeRoutingRulePatternInput('domain', 'localhost:3000'), 'localhost')
+  assert.equal(normalizeRoutingRulePatternInput('domain', 'github'), 'github')
+  assert.equal(normalizeRoutingRulePatternInput('url', '  /Docs/  '), '/Docs/')
+  assert.equal(describeRoutingRuleCondition({ field: 'title', operator: 'startsWith' }), '标题开头是')
+
+  assert.equal(isSameRoutingRuleCondition(
+    { field: 'domain', operator: 'contains', pattern: 'www.github.com' },
+    { field: 'domain', operator: 'contains', pattern: 'GitHub.com' }
+  ), true)
+  assert.equal(isSameRoutingRuleCondition(
+    { field: 'domain', operator: 'equals', pattern: 'github.com' },
+    { field: 'domain', operator: 'contains', pattern: 'github.com' }
+  ), false)
+  assert.equal(isSameRoutingRuleCondition(
+    { field: 'title', operator: 'contains', pattern: 'Docs' },
+    { field: 'url', operator: 'contains', pattern: 'docs' }
+  ), false)
+
+  const makeRule = (id: string) => createBookmarkRoutingRule({
+    id,
+    enabled: true,
+    name: id,
+    field: 'domain',
+    operator: 'equals',
+    pattern: id + '.example',
+    targetFolderPath: '',
+    addTags: ['tag']
+  })
+  const [ruleA, ruleB, ruleC, ruleD] = ['a', 'b', 'c', 'd'].map(makeRule)
+  const position = captureRoutingRulePosition([ruleA, ruleB, ruleC], 'b')
+  assert.deepEqual(position, { index: 1, precedingRuleIds: ['a'], followingRuleIds: ['c'] })
+  assert.equal(captureRoutingRulePosition([ruleA], 'missing'), null)
+  if (!position) return
+  assert.deepEqual(restoreRoutingRule([ruleD, ruleA, ruleC], ruleB, position).map((rule) => rule.id), ['d', 'a', 'b', 'c'])
+  assert.deepEqual(restoreRoutingRule([ruleC], ruleB, position).map((rule) => rule.id), ['b', 'c'])
+  assert.deepEqual(restoreRoutingRule([ruleA, ruleB, ruleC], ruleB, position).map((rule) => rule.id), ['a', 'b', 'c'])
+})
+
+test('routing folder options show real paths and refuse folders that a stored path cannot find again', () => {
+  const folders = [
+    makeFolder({ id: '1', title: '书签栏', path: '书签栏', depth: 1 }),
+    makeFolder({ id: '10', title: '开发', path: '书签栏 / 开发', depth: 2 }),
+    makeFolder({ id: '11', title: 'GitHub', path: '书签栏 / 开发 / GitHub', depth: 3 }),
+    makeFolder({ id: '12', title: 'AI/ML', path: '书签栏 / AI/ML', depth: 2 })
+  ]
+  const options = buildRoutingFolderOptions(folders)
+  assert.deepEqual(
+    options.map((option) => [option.id, option.parentPath, option.title, option.targetable]),
+    [
+      ['1', '', '书签栏', true],
+      ['10', '书签栏', '开发', true],
+      ['11', '书签栏 / 开发', 'GitHub', true],
+      ['12', '书签栏', 'AI/ML', false]
+    ]
+  )
+  assert.equal(normalizeRoutingFolderQuery('开发/GitHub'), '开发/github')
+  assert.ok(options[2].searchKey.includes(normalizeRoutingFolderQuery('开发 / GitHub')))
+  assert.deepEqual(describeRoutingRuleTarget('开发/GitHub', folders), { path: '书签栏 / 开发 / GitHub', folderId: '11', exists: true })
+  assert.deepEqual(describeRoutingRuleTarget('技术/前端', folders), { path: '书签栏 / 技术 / 前端', folderId: '', exists: false })
+  assert.deepEqual(describeRoutingRuleTarget('技术/前端', null), { path: '技术 / 前端', folderId: '', exists: true })
+  assert.equal(describeRoutingRuleTarget('  ', folders), null)
+})
+
 test('reconcileUrlCleanerSelection auto-selects only on initial scan and preserves empty user selection afterwards', () => {
   const initialSelection = reconcileUrlCleanerSelection(new Set(), ['b1', 'b2', 'b3'], false)
   assert.deepEqual([...initialSelection], ['b1', 'b2', 'b3'])
@@ -663,7 +736,7 @@ test('options power-toolbox panels enforce P1/P2 performance, batch control, und
   assert.match(titleCleanerSource, /animate-spin motion-reduce:animate-none/)
 })
 
-test('R5-4: resolveTagMergeCandidateState, IME guard, and deriveRoutingRuleNamePlaceholder enforce canonical behavior', () => {
+test('R5-4: resolveTagMergeCandidateState and IME guard enforce canonical behavior', () => {
   const inventory = [
     { tag: 'Source', totalCount: 3 },
     { tag: 'Rust', totalCount: 5 },
@@ -729,21 +802,17 @@ test('R5-4: resolveTagMergeCandidateState, IME guard, and deriveRoutingRuleNameP
   assert.equal(isImeComposingKeyEvent({ nativeEvent: { isComposing: true }, keyCode: 13 }), true)
   assert.equal(isImeComposingKeyEvent({ keyCode: 229 }), true)
   assert.equal(isImeComposingKeyEvent({ nativeEvent: { isComposing: false }, keyCode: 13 }), false)
-
-  // 8. Name-Derived Placeholder
-  assert.equal(deriveRoutingRuleNamePlaceholder('', 'github.com'), '默认：github.com')
-  assert.equal(deriveRoutingRuleNamePlaceholder('', '  github.com  '), '默认：github.com')
-  assert.equal(deriveRoutingRuleNamePlaceholder('Custom Rule', 'github.com'), '留空则默认使用匹配内容')
-  assert.equal(deriveRoutingRuleNamePlaceholder('', '   '), '留空则默认使用匹配内容')
 })
 
 test('R5-4: TagManagerPanel, HighlightsLibraryPanel, and DomainRulesSection enforce no datalist, fixed candidate slot, no nested borders, and control-level 4px grid', async () => {
   const readSource = (relativePath: string) =>
     readFile(path.resolve(process.cwd(), relativePath), 'utf8')
-  const [tagSource, highlightsSource, rulesSource] = await Promise.all([
+  const [tagSource, highlightsSource, rulesSource, ruleEditorSource, folderPickerSource] = await Promise.all([
     readSource('src/options/components/TagManagerPanel.tsx'),
     readSource('src/options/components/HighlightsLibraryPanel.tsx'),
-    readSource('src/options/components/DomainRulesSection.tsx')
+    readSource('src/options/components/DomainRulesSection.tsx'),
+    readSource('src/options/components/RoutingRuleEditor.tsx'),
+    readSource('src/options/components/RoutingFolderPicker.tsx')
   ])
 
   // 1. TagManagerPanel: no <datalist>, always-mounted fixed-height candidate slot (h-8 flex-nowrap), fixed-height pills (h-6 shrink-0), IME & busy guards, canonical case submit
@@ -770,8 +839,11 @@ test('R5-4: TagManagerPanel, HighlightsLibraryPanel, and DomainRulesSection enfo
   assert.ok(plainNotesMatch)
   assert.doesNotMatch(plainNotesMatch[0], /\bborder\b|\bbg-ds-/)
 
-  // 3. DomainRulesSection uses deriveRoutingRuleNamePlaceholder
-  assert.match(rulesSource, /placeholder=\{deriveRoutingRuleNamePlaceholder\(ruleName, pattern\)\}/)
+  // 3. Rule targets are picked from existing folders instead of typed as a path
+  assert.match(rulesSource, /<RoutingRuleEditor\b/)
+  assert.match(ruleEditorSource, /<RoutingFolderPicker\b/)
+  assert.match(folderPickerSource, /from '@base-ui\/react\/combobox'/)
+  assert.doesNotMatch(rulesSource + ruleEditorSource, /目标文件夹路径/)
 
   // 4. Panel-level AND control-level 4px spacing audit
   const non4pxPattern = /\b(?:[mp][trblxy]?|gap|space-[xy]|inset|top|right|bottom|left)-(?:0\.5|1\.5|2\.5|3\.5|5|7|9|11|13|15)\b/
@@ -808,7 +880,9 @@ test('R5-4: TagManagerPanel, HighlightsLibraryPanel, and DomainRulesSection enfo
   for (const [name, src] of [
     ['TagManagerPanel', tagSource],
     ['HighlightsLibraryPanel', highlightsSource],
-    ['DomainRulesSection', rulesSource]
+    ['DomainRulesSection', rulesSource],
+    ['RoutingRuleEditor', ruleEditorSource],
+    ['RoutingFolderPicker', folderPickerSource]
   ] as const) {
     assert.doesNotMatch(src, non4pxPattern, `${name} must not contain non-4px spacing utilities`)
     for (const btn of extractOpenTags(src, 'Button').filter((t) => /size="sm"/.test(t))) {

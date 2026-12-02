@@ -12,7 +12,7 @@ const extension = path.resolve('dist')
 const context = await chromium.launchPersistentContext(profile, {
   channel: 'chromium',
   headless: process.env.CURATOR_HEADLESS === '1',
-  viewport: { width: 1440, height: 1000 },
+  viewport: { width: 1440, height: 1200 },
   hasTouch: true,
   args: [`--load-extension=${extension}`, `--disable-extensions-except=${extension}`]
 })
@@ -141,7 +141,8 @@ try {
   await page.screenshot({ path: path.join(output, 'desktop.png'), animations: 'disabled' })
   report.diagonalTransit = true
 
-  await crossParentRowDiagonally()
+  const resting = await crossParentRowDiagonally()
+  assert.equal(await resting.crossedRow.getAttribute('aria-label'), '移动到：Development', 'The desktop safe-window check needs room for the Design submenu to open downward')
   await page.waitForTimeout(1300)
   await expect(folderItem('Development')).toHaveAttribute('aria-expanded', 'true')
   await expect(folderItem('Design')).toHaveAttribute('aria-expanded', 'false')

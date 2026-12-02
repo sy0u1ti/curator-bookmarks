@@ -50,7 +50,8 @@ const imageDataUrlKey = 'curatorNewTabInstantWallpaperImageDataUrl'
 const targetKey = 'curatorNewTabInstantWallpaperTarget'
 const adjustmentsSnapshotKey = 'curatorNewTabWallpaperAdjustments'
 const legacyMaskSnapshotKey = 'curatorNewTabBackgroundMaskSnapshot'
-const fallbackColor = document.documentElement.dataset.theme === 'light' ? '#DAD6CD' : '#131313'
+// New Tab ignores the light theme, so the startup canvas is always charcoal.
+const fallbackColor = '#131313'
 const bootGlobal = globalThis as Record<string, unknown>
 const startupView = createStartupView()
 

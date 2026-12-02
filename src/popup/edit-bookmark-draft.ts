@@ -69,6 +69,26 @@ export interface SyncedPopupEditBookmarkDraft extends PopupEditBookmarkDraftSnap
   changed: boolean
 }
 
+export function displayNotesOnOneLine(notes: string): string {
+  return notes.replace(/\n/g, ' ')
+}
+
+export function applySingleLineNotesEdit(notes: string, value: string): string {
+  if (!notes.includes('\n')) return value
+  const previous = displayNotesOnOneLine(notes)
+  if (previous === value) return notes
+
+  let start = 0
+  while (start < Math.min(previous.length, value.length) && previous[start] === value[start]) start++
+  let previousEnd = previous.length
+  let nextEnd = value.length
+  while (previousEnd > start && nextEnd > start && previous[previousEnd - 1] === value[nextEnd - 1]) {
+    previousEnd--
+    nextEnd--
+  }
+  return notes.slice(0, start) + value.slice(start, nextEnd) + notes.slice(previousEnd)
+}
+
 export function getPopupEditBookmarkDraftState(
   input: PopupEditBookmarkDraftInput
 ): PopupEditBookmarkDraftState {

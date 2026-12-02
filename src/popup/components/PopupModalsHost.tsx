@@ -14,6 +14,7 @@ import {
   type PopupModalsView
 } from '../popup-controller-store'
 import { focusFolderPickerEdge } from '../popup-keyboard-navigation'
+import { applySingleLineNotesEdit, displayNotesOnOneLine } from '../edit-bookmark-draft'
 import { PopupFolderPickerHost } from './PopupFolderPickerHost'
 import { PopupMoveRecommendations } from './PopupMoveRecommendations'
 import type { PopupFolderPickerState } from './PopupViewModels'
@@ -132,8 +133,8 @@ const modalListClass = [
 ].join(' ')
 const modalCompactListClass = cx(modalListClass, 'max-h-[170px]')
 const editFolderPickerClass = 'edit-folder-picker flex min-h-0 flex-col gap-1.5'
-const modalEditCardClass = cx(modalStandardCardClass, 'popup-edit-modal gap-2.5')
-const modalEditFormClass = 'popup-edit-form ds-scrollbar flex min-h-0 flex-col gap-2.5 overflow-y-auto overscroll-contain pb-1'
+const modalEditCardClass = cx(modalCardShellClass, 'popup-edit-modal w-full min-w-0 max-w-[min(528px,calc(100vw_-_32px))] max-h-full gap-y-3')
+const modalEditFormClass = 'popup-edit-form ds-scrollbar flex min-h-0 flex-col gap-2 overflow-y-auto overscroll-contain pb-1'
 const modalEditInlineFieldClass = 'grid grid-cols-[36px_minmax(0,1fr)] items-center gap-2'
 const modalEditTopFieldClass = 'grid grid-cols-[36px_minmax(0,1fr)] items-start gap-2'
 const modalEditCompactInputClass = [
@@ -168,13 +169,6 @@ const modalTagSuggestionClass = [
 ].join(' ')
 const modalTagSuggestionSelectedClass =
   'border-ds-accent/55 bg-ds-accent-soft text-ds-text-primary hover:border-ds-accent hover:bg-ds-accent-soft hover:text-ds-text-primary'
-const modalEditNotesTextareaClass = [
-  'ds-scrollbar min-h-[54px] max-h-[72px] w-full resize-none rounded-ds-sm border border-ds-border bg-ds-app px-2.5 py-1.5 text-[13px] leading-[1.45] text-ds-text-primary shadow-[inset_0_1.5px_3px_rgba(0,0,0,0.42)] outline-none',
-  'transition-[border-color,background-color] duration-ds-fast ease-ds-standard',
-  'placeholder:text-ds-text-muted',
-  'hover:border-ds-border-hover focus:border-ds-focus focus:bg-ds-surface-1',
-  'disabled:opacity-50'
-].join(' ')
 const modalEditFolderBarClass =
   'relative flex min-h-[40px] items-center gap-2 rounded-ds-sm border-0 bg-ds-surface-2 px-2.5 py-1.5 shadow-none'
 
@@ -1065,12 +1059,12 @@ function EditBookmarkModal({
             ) : null}
           </div>
         </div>
-        <label className={modalEditTopFieldClass} htmlFor="edit-notes-input">
-          <span className={cx(modalLabelClass, 'pt-2')}>备注</span>
-          <textarea
+        <label className={modalEditInlineFieldClass} htmlFor="edit-notes-input">
+          <span className={modalLabelClass}>备注</span>
+          <Input
             id="edit-notes-input"
-            className={modalEditNotesTextareaClass}
-            rows={2}
+            className={modalEditCompactInputClass}
+            type="text"
             maxLength={1000}
             placeholder={
               metadataLoadFailed
@@ -1079,10 +1073,11 @@ function EditBookmarkModal({
                   ? '正在加载备注…'
                   : '添加个人备注，支持关键词搜索'
             }
-            value={view.notes}
+            value={displayNotesOnOneLine(view.notes)}
             disabled={view.notesDisabled}
-            onChange={(event) => dispatchPopupModalAction('edit-notes-change', event.target.value)}
-            onKeyDown={handleEditNotesKeydown}
+            onValueChange={(value) => dispatchPopupModalAction('edit-notes-change', applySingleLineNotesEdit(view.notes, value))}
+            onKeyDown={handleEditInputKeydown}
+            unstyled
           />
         </label>
       </div>
@@ -1304,14 +1299,6 @@ function handleEditTagInputKeydown(
   if (event.key === 'Backspace' && !tagInput && manualTags.length) {
     event.preventDefault()
     dispatchPopupModalAction('edit-tag-remove', manualTags[manualTags.length - 1])
-  }
-}
-
-function handleEditNotesKeydown(event: React.KeyboardEvent<HTMLTextAreaElement>) {
-  if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return
-  if ((event.ctrlKey || event.metaKey) && event.key === 'Enter') {
-    event.preventDefault()
-    dispatchPopupModalAction('save-edit')
   }
 }
 

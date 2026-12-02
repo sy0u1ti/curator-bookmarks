@@ -1,11 +1,11 @@
 import { readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 
-function readSources(dir: string): Array<{ file: string, source: string }> {
+function readSources(dir: string, pattern: RegExp): Array<{ file: string, source: string }> {
   return readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
     const file = join(dir, entry.name)
-    if (entry.isDirectory()) return readSources(file)
-    if (!/\.tsx?$/.test(entry.name) || /\.(test|fixture)\./.test(entry.name)) return []
+    if (entry.isDirectory()) return readSources(file, pattern)
+    if (!pattern.test(entry.name) || /\.(test|fixture)\./.test(entry.name)) return []
     return [{ file, source: readFileSync(file, 'utf8') }]
   })
 }
@@ -162,20 +162,23 @@ function run(): void {
   assert(main.includes("'visibilitychange'"), 'popup close guard must run when Chrome hides the action popup')
 
   // Chrome's action popup re-evaluates viewport media queries on every autosize
-  // pass; a width query in the popup sheet re-ran style for the whole tree per
-  // held arrow key. Compact surfaces size from the #popup-root container.
+  // pass; a width query in any sheet the popup loads re-ran style for the whole
+  // tree per held arrow key. Compact surfaces size from the #popup-root container.
   const sidepanelMain = readFileSync('src/sidepanel/main.tsx', 'utf8')
-  const sidepanelCss = readFileSync('src/sidepanel/sidepanel.css', 'utf8')
   assert(
     main.includes("'../styles/compact-globals.css'") && sidepanelMain.includes("'../styles/compact-globals.css'"),
     'popup and side panel must load the compact stylesheet, not the full-site utility scan'
   )
   assert(/#popup-root\s*\{[^}]*container:\s*popup\s*\/\s*inline-size/.test(popupCss), 'popup root must be the size container for compact layout')
-  for (const [name, css] of [['popup.css', popupCss], ['popup.html', html], ['sidepanel.css', sidepanelCss]]) {
-    assert(!/@media[^{]*\b(min|max)-width\b|@media[^{]*\bwidth\s*[<>]/.test(css), `${name} must not use viewport width media queries`)
+  // Only the options, new tab and archive pages own their sheets and utility
+  // scans. Every other source, globals.css included, reaches the popup.
+  const pageOnly = /^src[\\/](?:options|newtab|archive)[\\/]/
+  const popupReachable = (pattern: RegExp) => readSources('src', pattern).filter(({ file }) => !pageOnly.test(file))
+  for (const { file, source } of [{ file: 'src/popup/popup.html', source: html }, ...popupReachable(/\.css$/)]) {
+    assert(!/@media[^{]*\b(?:width|aspect-ratio|orientation)\b/.test(source), `${file} must not use viewport width media queries; query a container instead`)
   }
   const viewportBreakpoint = /(?<![\w@/-])(?:max-|min-)?(?:sm|md|lg|xl|2xl|\[\d+(?:px|rem|em)\]):[a-z!-]/
-  for (const { file, source } of [...readSources('src/popup'), ...readSources('src/sidepanel')]) {
+  for (const { file, source } of popupReachable(/\.tsx?$/)) {
     assert(!viewportBreakpoint.test(source), `${file} must use @max-[N]/popup container variants instead of viewport breakpoints`)
   }
 

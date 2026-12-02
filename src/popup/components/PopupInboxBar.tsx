@@ -216,9 +216,7 @@ function openInboxBookmarkUrl(url: string): void {
   window.open(url, '_blank', 'noopener,noreferrer')
 }
 
-export function PopupInboxPill() {
-  const pendingCount = usePopupInboxPendingCount()
-  const open = usePopupInboxOpen()
+function usePopupInboxShortcut(): void {
   const modalsOpen = usePopupModalsView().open
   const modalsOpenRef = useRef(modalsOpen)
   modalsOpenRef.current = modalsOpen
@@ -270,6 +268,12 @@ export function PopupInboxPill() {
       document.removeEventListener('keydown', onShortcut)
     }
   }, [])
+}
+
+export function PopupInboxPill() {
+  const pendingCount = usePopupInboxPendingCount()
+  const open = usePopupInboxOpen()
+  usePopupInboxShortcut()
 
   if (pendingCount === 0 && !open) {
     return null
@@ -294,6 +298,33 @@ export function PopupInboxPill() {
       <NumberPop text={pendingCount} />
       <span className="alt-shortcut-badge" data-alt-hint-key="B" aria-hidden="true">B</span>
     </button>
+  )
+}
+
+export function PopupInboxTrigger() {
+  const pendingCount = usePopupInboxPendingCount()
+  const open = usePopupInboxOpen()
+  usePopupInboxShortcut()
+
+  if (pendingCount === 0 && !open) {
+    return null
+  }
+
+  return (
+    <Button
+      id="popup-inbox-toggle"
+      size="sm"
+      variant="ghost"
+      aria-pressed={open}
+      aria-label={open ? '返回书签列表' : `查看 ${pendingCount} 条待整理书签`}
+      title={open ? '返回书签列表 (Alt+B)' : `查看 ${pendingCount} 条待整理书签 (Alt+B)`}
+      className={cx('relative gap-1 !px-2', open && 'bg-ds-accent-soft text-ds-accent-text hover:bg-ds-accent-soft hover:text-ds-accent-text')}
+      onClick={() => setPopupInboxOpen(!open)}
+    >
+      <Icon name="Inbox" size={16} aria-hidden="true" />
+      {pendingCount > 0 ? <NumberPop text={pendingCount} className={open ? undefined : 'text-ds-warning-text'} /> : null}
+      <span className="alt-shortcut-badge" data-alt-hint-key="B" aria-hidden="true">B</span>
+    </Button>
   )
 }
 

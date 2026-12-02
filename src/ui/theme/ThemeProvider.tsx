@@ -1,10 +1,10 @@
 import { useEffect, type ReactNode } from 'react'
 import { observeMotionPreferences } from '../../shared/motion-preferences'
-import { observeThemePreference, useThemePreference } from '../../shared/theme'
+import { observeThemePreference, resolveDocumentTheme, useThemePreference } from '../../shared/theme'
 import { TooltipProvider } from '../base/Tooltip'
 
 export function ThemeProvider({ children }: { children: ReactNode }) {
-  const { resolved } = useThemePreference()
+  const resolved = resolveDocumentTheme(useThemePreference().resolved)
 
   useEffect(observeMotionPreferences, [])
   useEffect(observeThemePreference, [])

@@ -67,13 +67,15 @@ async function selectFavorites(page, prefix) {
 function snapshot(page) {
   return page.evaluate(() => [...document.querySelectorAll('[data-wallpaper-card]')].map(card => {
     const image = card.querySelector('img')
-    const caption = card.querySelector('button > div.absolute')
+    const badge = card.querySelector('[data-wallpaper-resolution]')
     const box = card.getBoundingClientRect()
-    const styles = getComputedStyle(caption)
+    const badgeBox = badge.getBoundingClientRect()
+    const styles = getComputedStyle(badge)
     const paint = document.createElement('canvas').getContext('2d')
     paint.fillStyle = styles.backgroundColor
     paint.fillRect(0, 0, 1, 1)
-    return { id: card.dataset.wallpaperCard, geometry: [box.x,box.y,box.width,box.height], state: image?.dataset.thumbnailState, filter: image && getComputedStyle(image).filter, blob: image?.currentSrc.startsWith('blob:'), alpha: paint.getImageData(0, 0, 1, 1).data[3] / 255, background: styles.backgroundImage, backdrop: styles.backdropFilter, pad: [styles.paddingLeft,styles.paddingTop], textWidth: caption.firstElementChild.clientWidth, badgeWidth: caption.lastElementChild.clientWidth, overlap: card.querySelector('[data-wallpaper-favorite]').getBoundingClientRect().bottom > caption.getBoundingClientRect().top }
+    const overlays = [...card.querySelectorAll('button > *')].filter(node => node !== badge && getComputedStyle(node).position === 'absolute')
+    return { id: card.dataset.wallpaperCard, geometry: [box.x,box.y,box.width,box.height], state: image?.dataset.thumbnailState, filter: image && getComputedStyle(image).filter, blob: image?.currentSrc.startsWith('blob:'), alpha: paint.getImageData(0, 0, 1, 1).data[3] / 255, backdrop: styles.backdropFilter, pad: [styles.paddingLeft,styles.paddingTop], badgeText: badge.textContent, inside: badgeBox.left >= box.left && badgeBox.right <= box.right && badgeBox.bottom <= box.bottom, overlays: overlays.length, text: card.querySelector('button').innerText.trim(), overlap: card.querySelector('[data-wallpaper-favorite]').getBoundingClientRect().bottom > badgeBox.top }
   }))
 }
 
@@ -121,12 +123,14 @@ async function measure(page, management, { width, scheme, reduce, screenshots })
   assert.deepEqual(after.map(item => item.geometry), before.map(item => item.geometry), prefix + ': card positions changed')
   assert.deepEqual(after.map(item => item.blob), [false,false,true])
   for (const card of after) {
-    assert.ok(card.alpha >= 0.9, 'caption must remain readable on bright photos')
-    assert.equal(card.background, 'none')
+    // Only the resolution badge sits on the photo: no title, credit or caption mask.
+    assert.equal(card.overlays, 0, prefix + ': photo is covered by a caption overlay')
+    assert.equal(card.text, '2.5K', prefix + ': card shows text other than the resolution')
+    assert.ok(card.alpha >= 0.5, 'resolution badge must remain readable on bright photos')
     assert.equal(card.backdrop, 'none')
-    assert.deepEqual(card.pad, ['12px','4px'])
-    assert.ok(card.textWidth && card.badgeWidth)
-    assert.equal(card.overlap, false, prefix + ': favorite button overlaps caption')
+    assert.deepEqual(card.pad, ['8px','4px'])
+    assert.equal(card.inside, true, prefix + ': resolution badge leaves the card')
+    assert.equal(card.overlap, false, prefix + ': favorite button overlaps resolution badge')
   }
   if (screenshots) await page.screenshot({ path: path.join(screenshots, prefix + '.png') })
   const motion = await page.evaluate(prefix => window.qaTransitions.filter(event => event.id.startsWith(prefix)), prefix)

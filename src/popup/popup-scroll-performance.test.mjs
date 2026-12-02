@@ -186,7 +186,7 @@ try {
   await page.evaluate(() => { delete document.getElementById('popup-app-shell').dataset.keyboardNav })
   await row.hover()
   await settle()
-  assert.equal(await row.locator('.popup-row-actions-menu button').count(), 5, 'Hovering must still reveal every quick action.')
+  assert.deepEqual(await row.locator('.popup-row-actions-menu button').evaluateAll(buttons => buttons.map(button => button.getAttribute('aria-label'))), ['edit b1', 'copy-url b1', 'open-current-tab b1', 'delete b1'], 'Hovering must still reveal every quick action.')
   await row.getByRole('button', { name: 'copy-url b1', exact: true }).click()
   assert.equal((await page.evaluate(() => window.readProbe())).lastAction.menuAction, 'copy-url')
 

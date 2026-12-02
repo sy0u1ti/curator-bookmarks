@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { writeFile } from 'node:fs/promises'
 import { extensionCommand } from './ego-extension-command.mjs'
+import { checkPopupEditLayout } from './popup-edit-layout-scenario.mjs'
 
 const TIMEOUT = 15000
 
@@ -56,6 +57,7 @@ export async function runPopupFolderManagementChecks(task, config) {
   const output = config.output
   const pageErrors = []
   const report = { engine: 'ego-browser', spaceId: task.spaceId }
+  const checkEditLayout = () => checkPopupEditLayout(page, { baseUrl, screenshots: config.editScreenshots, setViewport, settleUi })
 
   try {
     await setViewport(page, 800, 600)
@@ -66,6 +68,8 @@ export async function runPopupFolderManagementChecks(task, config) {
       undefined,
       { timeout: TIMEOUT }
     )
+
+    if (config.editLayoutOnly) return { ...report, editLayout: await checkEditLayout() }
 
     const seed = await page.evaluate(async () => {
       const tree = await chrome.bookmarks.getTree()
@@ -704,6 +708,7 @@ export async function runPopupFolderManagementChecks(task, config) {
     report.sidepanelNarrow = narrowMetrics
     await collectPageErrors(page, 'sidepanel', pageErrors)
 
+    report.editLayout = await checkEditLayout()
     assert.deepEqual(pageErrors, [], `unexpected page errors: ${pageErrors.join('; ')}`)
     await writeFile(`${output}/report.json`, JSON.stringify(report, null, 2))
     return report

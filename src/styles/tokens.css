@@ -1,8 +1,8 @@
 :root {
   color-scheme: dark;
 
-  --font-sans: "Helix Mono", "Maple Mono CJK", "SFMono-Regular", "SF Pro Text", -apple-system, BlinkMacSystemFont, "Segoe UI Variable Text", "Segoe UI", system-ui, "PingFang SC", "Microsoft YaHei UI", "Microsoft YaHei", "Hiragino Sans GB", "Helvetica Neue", Arial, sans-serif;
-  --font-mono: "Helix Mono", "Maple Mono CJK", "SFMono-Regular", Consolas, "Liberation Mono", Menlo, monospace;
+  --font-sans: "Helix Mono", "Maple Mono CJK", "Curator Mono Fallback", "Curator CJK Fallback", "SFMono-Regular", "SF Pro Text", -apple-system, BlinkMacSystemFont, "Segoe UI Variable Text", "Segoe UI", system-ui, "PingFang SC", "Microsoft YaHei UI", "Microsoft YaHei", "Hiragino Sans GB", "Helvetica Neue", Arial, sans-serif;
+  --font-mono: "Helix Mono", "Maple Mono CJK", "Curator Mono Fallback", "Curator CJK Fallback", "SFMono-Regular", Consolas, "Liberation Mono", Menlo, monospace;
 
   /* Geist matte neutral charcoal scale (strictly achromatic R === G === B, zero purple cast) */
   --charcoal-950: #050505;
@@ -506,6 +506,12 @@
   --ds-switch-thumb-shadow: 0 1px 3px rgba(39, 36, 29, 0.24), 0 0 0 0.5px rgba(39, 36, 29, 0.10);
   --ds-switch-thumb-on-shadow: 0 1.5px 4px rgba(39, 36, 29, 0.32), 0 0 0 0.5px rgba(255, 255, 255, 0.40);
   --ds-checkbox-border: var(--stone-400);
+}
+
+html[data-theme-switching="true"] :not(.t-icon-swap .t-icon),
+html[data-theme-switching="true"] ::before,
+html[data-theme-switching="true"] ::after {
+  transition: none !important;
 }
 
 /* View Transitions radial theme reveal (kubai-design-tips continuity) */

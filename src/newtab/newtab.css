@@ -1,6 +1,6 @@
 :root {
   color-scheme: dark;
-  --newtab-font-sans: "Helix Mono", "Maple Mono CJK", "SFMono-Regular", "SF Pro Text", -apple-system, BlinkMacSystemFont, "Segoe UI Variable Text", "Segoe UI", system-ui, "PingFang SC", "Microsoft YaHei UI", "Microsoft YaHei", "Hiragino Sans GB", "Helvetica Neue", Arial, sans-serif;
+  --newtab-font-sans: "Helix Mono", "Maple Mono CJK", "Curator Mono Fallback", "Curator CJK Fallback", "SFMono-Regular", "SF Pro Text", -apple-system, BlinkMacSystemFont, "Segoe UI Variable Text", "Segoe UI", system-ui, "PingFang SC", "Microsoft YaHei UI", "Microsoft YaHei", "Hiragino Sans GB", "Helvetica Neue", Arial, sans-serif;
   /* A light neutral tint lets the wallpaper show through the frosted surface.
      Tint and blur are shared by every module and restored before first paint. */
   --newtab-glass-bg-fill: rgba(0, 0, 0, 0.13);
@@ -2039,10 +2039,17 @@ body.newtab-widget-dragging *,
   }
 }
 
-.wallpaper-gallery-caption {
-  background-color: rgba(16, 16, 20, 0.86);
-  -webkit-backdrop-filter: blur(8px);
-  backdrop-filter: blur(8px);
+/* Chips on photos carry their own dark fill: the dialog's translucent panel
+   tokens would leave them unreadable on bright images. */
+
+.wallpaper-gallery-chip {
+  background-color: rgba(19, 19, 19, 0.72);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  button.wallpaper-gallery-chip:not(:disabled):hover {
+    background-color: rgba(19, 19, 19, 0.86);
+  }
 }
 
 .wallpaper-gallery-thumbnail[data-thumbnail-state="pending"],
@@ -2212,123 +2219,6 @@ body.newtab-widget-dragging *,
   border-bottom: 1px solid rgba(255, 255, 255, 0.07);
 }
 
-/* Warm Stone Light Mode for New Tab SettingsDrawer & solid-canvas surfaces */
-:root[data-theme="light"] {
-  --bg: #DAD6CD;
-  --wallpaper-placeholder-bg: #DAD6CD;
-  --newtab-glass-bg-fill: rgba(251, 246, 237, 0.72);
-  --newtab-glass-slider-fill: rgba(39, 36, 29, 0.12);
-  --newtab-glass-stroke: rgba(39, 36, 29, 0.16);
-  --newtab-glass-drop-shadow: 0 8px 24px -8px rgba(39, 36, 29, 0.12);
-  --newtab-glass-drop: drop-shadow(0 6px 16px rgba(39, 36, 29, 0.10));
-  --newtab-hero-text-shadow: none;
-  --newtab-hero-sub-text-shadow: none;
-}
-
-:root[data-theme="light"] .newtab-app {
-  --newtab-focus-outline: 2px solid rgba(39, 36, 29, 0.44);
-  --newtab-bookmark-hover-overlay: rgba(39, 36, 29, 0.05);
-  --newtab-bookmark-hover-shadow:
-    0 14px 22px -18px rgba(39, 36, 29, 0.24),
-    0 6px 12px -10px rgba(39, 36, 29, 0.14),
-    0 2px 5px -3px rgba(39, 36, 29, 0.10);
-  --newtab-focus-ring: 0 0 0 2px rgba(251, 246, 237, 0.9), 0 0 0 4px rgba(39, 36, 29, 0.44);
-}
-
-:root[data-theme="light"] .newtab-app,
-:root[data-theme="light"] #newtab-settings-drawer {
-  --ds-selected: rgba(39, 36, 29, 0.10);
-  --ds-accent: rgba(39, 36, 29, 0.14);
-  --ds-accent-hover: rgba(39, 36, 29, 0.20);
-  --ds-accent-text: #27241D;
-  --ds-accent-soft: rgba(39, 36, 29, 0.09);
-  --ds-accent-line: rgba(39, 36, 29, 0.28);
-  --ds-accent-contrast: #FBF6ED;
-  --ds-focus: rgba(39, 36, 29, 0.48);
-  --ds-shadow-focus: 0 0 0 2px rgba(251, 246, 237, 0.85), 0 0 0 4px rgba(39, 36, 29, 0.36);
-  --ds-text-inverse: #FBF6ED;
-  --ui-focus-ring-soft: rgba(39, 36, 29, 0.16);
-}
-
-:root[data-theme="light"] #newtab-settings-drawer {
-  --newtab-focus-outline: 2px solid rgba(39, 36, 29, 0.44);
-  --slider-thumb-bg: #27241D;
-  --slider-indicator-bg: rgba(39, 36, 29, 0.65);
-  --slider-detent-color: rgba(39, 36, 29, 0.82);
-  --slider-grip-border: rgba(39, 36, 29, 0.26);
-  --slider-grip-shadow: 0 1px 3px rgba(39, 36, 29, 0.24), 0 0 0 1px rgba(251, 246, 237, 0.7);
-}
-
-:root[data-theme="light"] #newtab-settings-drawer .settings-drawer-panel {
-  background: rgba(251, 246, 237, 0.90);
-  border-color: #C1BDB5;
-  box-shadow: var(--ds-shadow-dialog);
-}
-
-:root[data-theme="light"] #newtab-settings-drawer .settings-module-group {
-  background: rgba(239, 235, 226, 0.82);
-  border: 1px solid rgba(39, 36, 29, 0.10);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.70);
-}
-
-@media (hover: hover) and (pointer: fine) {
-  :root[data-theme="light"] #newtab-settings-drawer .settings-module-group .settings-control-row:hover {
-    background: rgba(39, 36, 29, 0.045);
-  }
-}
-
-:root[data-theme="light"] #newtab-settings-drawer .t-tabs-pill {
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.75), 0 1px 2px rgba(39, 36, 29, 0.10);
-}
-
-/* Keep New Tab light-text readability intact when a dark photo wallpaper is active */
-:root[data-theme="light"].has-wallpaper .newtab-app {
-  --ds-text-primary: #EFEFEF;
-  --ds-text-secondary: #D5D5D5;
-  --ds-text-muted: #BBBBBB;
-  --newtab-glass-bg-fill: rgba(19, 19, 19, 0.24);
-  --newtab-glass-slider-fill: rgba(255, 255, 255, 0.18);
-  --newtab-glass-stroke: rgba(255, 255, 255, 0.20);
-  --newtab-hero-text-shadow: 0 2px 20px rgba(0, 0, 0, 0.38);
-  --newtab-hero-sub-text-shadow: 0 1px 14px rgba(0, 0, 0, 0.44);
-}
-
-:root[data-theme="light"] #newtab-settings-drawer .options-switch-control {
-  --color-ds-surface-3: #DAD6CD;
-  --color-ds-text-secondary: #56524B;
-  --color-ds-accent: #3D3A33;
-  --color-ds-accent-contrast: #FBF6ED;
-}
-
-:root[data-theme="light"] #newtab-settings-drawer .settings-drawer-scrollbar-track {
-  background: rgba(39, 36, 29, 0.05);
-  box-shadow: inset 0 0 0 1px rgba(39, 36, 29, 0.06);
-}
-
-:root[data-theme="light"] #newtab-settings-drawer .settings-drawer-scrollbar-thumb {
-  background: rgba(39, 36, 29, 0.28);
-}
-
-:root[data-theme="light"]:not(.has-wallpaper) .folder-section-header {
-  color: var(--ds-text-secondary);
-}
-
-:root[data-theme="light"]:not(.has-wallpaper) .newtab-search-input::placeholder {
-  color: var(--ds-text-muted);
-}
-
-:root[data-theme="light"]:not(.has-wallpaper) .newtab-search-natural {
-  color: var(--ds-text-secondary);
-  border-color: var(--ds-border);
-}
-
-:root[data-theme="light"] .newtab-solid-background-noise[data-active="true"] { opacity: 0.04; mix-blend-mode: multiply; }
-:root[data-theme="light"]:not(.has-wallpaper) .newtab-search-surface { background-color: rgba(251, 246, 237, 0.84); border-color: #C1BDB5; }
-:root[data-theme="light"]:not(.has-wallpaper) .bookmark-tile.newtab-glass { background-color: rgba(251, 246, 237, 0.84); border-color: rgba(39, 36, 29, 0.14); }
-:root[data-theme="light"]:not(.has-wallpaper) .bookmark-tile.newtab-glass:hover { background-color: #FBF6ED; border-color: #A5A199; }
-
-:root[data-theme=light]:not(.has-wallpaper) .newtab-search-suggestion.active .newtab-search-suggestion-meta { color: var(--ds-text-primary); }
-
 /* Cycle A UI Round: Dense frosted backdrop when search dropdown is open (eliminates background icon bleed) */
 .newtab-search-shell:has(.newtab-search.is-panel-open) .newtab-search-surface.newtab-glass {
   --glass-fill: rgba(24, 24, 24, 0.92);
@@ -2336,13 +2226,6 @@ body.newtab-widget-dragging *,
   -webkit-backdrop-filter: blur(24px) saturate(1.25);
   backdrop-filter: blur(24px) saturate(1.25);
   box-shadow: 0 20px 44px -12px rgba(0, 0, 0, 0.56), 0 2px 8px rgba(0, 0, 0, 0.28);
-}
-
-:root[data-theme="light"]:not(.has-wallpaper) .newtab-search-shell:has(.newtab-search.is-panel-open) .newtab-search-surface.newtab-glass {
-  --glass-fill: rgba(251, 246, 237, 0.96);
-  background-color: rgba(251, 246, 237, 0.96);
-  border-color: #C1BDB5;
-  box-shadow: 0 18px 40px -12px rgba(39, 36, 29, 0.18), 0 2px 8px rgba(39, 36, 29, 0.08);
 }
 
 /* Scrollbar-safe bottom fade mask for New Tab search suggestions (detail.design #47) */
@@ -2353,50 +2236,4 @@ body.newtab-widget-dragging *,
     linear-gradient(to left, #000 10px, transparent 10px);
   -webkit-mask-composite: source-over;
   mask-composite: add;
-}
-
-/* Warm Stone Light Mode primary New Tab action buttons & alabaster widget cards */
-:root[data-theme="light"]:not(.has-wallpaper) .newtab-button:not(.secondary) {
-  border-color: var(--stone-900);
-  background-color: var(--stone-900);
-  color: var(--stone-50);
-}
-
-:root[data-theme="light"]:not(.has-wallpaper) .newtab-button:not(.secondary):hover {
-  border-color: var(--stone-800);
-  background-color: var(--stone-800);
-  color: var(--stone-50);
-}
-
-:root[data-theme="light"]:not(.has-wallpaper) .newtab-widget-card.newtab-glass {
-  background-color: rgba(251, 246, 237, 0.88);
-  border-color: #C1BDB5;
-}
-
-:root[data-theme="light"]:not(.has-wallpaper) .newtab-widget-card :is(input, textarea) {
-  background-color: #EFEBE2;
-  border-color: #C1BDB5;
-}
-
-/* Cycle B Motion Round: Blurred image appearing (detail.design #20) on wallpaper cards */
-.wallpaper-gallery-card img {
-  transition:
-    transform 420ms var(--ease-smooth-out),
-    opacity 260ms var(--ds-ease-standard),
-    filter 280ms var(--ease-smooth-out);
-}
-
-@starting-style {
-  .wallpaper-gallery-card img {
-    opacity: 0;
-    filter: blur(4px);
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .wallpaper-gallery-card img {
-    transition: opacity 120ms linear;
-    filter: none;
-    transform: none;
-  }
 }

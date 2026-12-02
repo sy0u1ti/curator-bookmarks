@@ -155,6 +155,29 @@ html:not([data-curator-surface="options"]) {
 .popup-activity-meta:empty { display: none; }
 .popup-activity-actions { display: flex; align-items: center; gap: 4px; }
 
+.popup-search-island {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  block-size: 100%;
+  padding: 6px 6px 6px 10px;
+  border-radius: inherit;
+  background: var(--ds-surface-1);
+}
+.popup-search-island > .popup-activity-icon { flex: none; }
+.popup-search-island-rail {
+  display: flex;
+  flex: 1 1 auto;
+  align-items: center;
+  align-self: stretch;
+  min-inline-size: 0;
+  padding-inline: 4px;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;
+}
+.popup-search-island-rail::-webkit-scrollbar { display: none; }
+
 .popup-activity-action,
 .popup-activity-dismiss,
 .popup-activity-detail-trigger {
@@ -699,7 +722,7 @@ html:not([data-curator-surface="options"]) body::after {
 
 /* Keep the tree viewport bounded while the surrounding card stretches. The
    card uses its native radius, avoiding per-frame JS clip-path regeneration. */
-.popup-edit-modal > :not(.edit-folder-accordion) {
+.popup-edit-modal > :not(.edit-folder-accordion, .popup-edit-form) {
   flex-shrink: 0;
 }
 /* The card keeps its closed layout box while the visual surface and content
@@ -757,7 +780,7 @@ html:not([data-curator-surface="options"]) body::after {
   z-index: 1;
 }
 
-.popup-edit-form {
+.popup-edit-modal:has(.edit-folder-accordion[data-open]) .popup-edit-form {
   max-height: var(--popup-edit-form-max-height, none);
 }
 

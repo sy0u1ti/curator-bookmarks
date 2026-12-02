@@ -1,3 +1,4 @@
+import { useLayoutEffect, useRef } from 'react'
 import { HighlightedText } from '../../ui/base/HighlightedText'
 import { Icon } from '../../ui/icons/Icon'
 import { cx } from '../../ui/base/utils'
@@ -31,23 +32,46 @@ const countClass = 'shrink-0 text-[11px] font-medium text-ds-text-muted [font-va
 
 export function PopupSearchAutocomplete({
   activeIndex,
+  below,
   items,
   onActiveIndexChange,
   onSelect,
   open
 }: {
   activeIndex: number
+  /** Id of a surface under the search box that must stay visible; the list opens beneath it. */
+  below?: string
   items: readonly SearchAutocompleteItem[]
   onActiveIndexChange: (index: number) => void
   onSelect: (item: SearchAutocompleteItem) => void
   open: boolean
 }) {
-  if (!open || items.length === 0) {
+  const listRef = useRef<HTMLDivElement | null>(null)
+  const visible = open && items.length > 0
+
+  useLayoutEffect(() => {
+    const list = listRef.current
+    const anchor = below ? document.getElementById(below) : null
+    const parent = list?.offsetParent
+    if (!visible || !list || !anchor || !(parent instanceof HTMLElement)) return
+    const place = () => {
+      const bottom = anchor.getBoundingClientRect().bottom
+      if (bottom > 0) list.style.top = `${Math.round(bottom - parent.getBoundingClientRect().top + 4)}px`
+    }
+    place()
+    const observer = new ResizeObserver(place)
+    observer.observe(parent)
+    observer.observe(anchor)
+    return () => observer.disconnect()
+  }, [visible, below])
+
+  if (!visible) {
     return null
   }
 
   return (
     <div
+      ref={listRef}
       id={POPUP_SEARCH_AUTOCOMPLETE_ID}
       className={listboxClass}
       role="listbox"

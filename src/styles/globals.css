@@ -61,7 +61,10 @@ body {
   }
 }
 
-@media (min-width: 520px) {
+/* The reader sizes from its own dialog. A viewport width query here reaches
+   the action popup, whose autosize flips it on every layout and recalculates
+   style for the whole tree per held arrow key. */
+@container snapshot (width >= 520px) {
   :where(html:lang(zh)) .curator-reading-prose p {
     text-align: justify;
     text-justify: inter-ideograph;
@@ -215,6 +218,17 @@ body {
 /* 内容自己再往退出方向让一点，纯高度塌陷读起来像被裁掉而不是离开。 */
 .t-list-exit[data-exiting="true"] > .t-list-exit-inner > * {
   transform: translate3d(0, calc(0px - var(--list-exit-shift)), 0) scale(0.985);
+}
+
+@starting-style {
+  .t-list-exit[data-entering="true"] {
+    grid-template-rows: 0fr;
+    opacity: 0;
+  }
+
+  .t-list-exit[data-entering="true"] > .t-list-exit-inner > * {
+    transform: translate3d(0, calc(0px - var(--list-exit-shift)), 0) scale(0.985);
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {

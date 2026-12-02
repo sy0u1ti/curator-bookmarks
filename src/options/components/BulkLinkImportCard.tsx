@@ -54,6 +54,11 @@ import {
   AI_SETTINGS_TITLE_CLASS
 } from './ai-settings-card-classes.js'
 import { BACKUP_CARD_COPY_CLASS } from './BackupRow.js'
+import {
+  BACKUP_TOOL_COMPACT_ACTIONS_CLASS,
+  BULK_LINK_IMPORT_DESCRIPTION,
+  BULK_LINK_IMPORT_TITLE
+} from './BackupToolPlaceholders.js'
 import { OPTION_RESULT_CHECKBOX_CLASS } from './option-layout-classes.js'
 import { dismissOptionsUndoToast, showOptionsUndoToast } from './options-undo-toast-store.js'
 
@@ -90,8 +95,7 @@ type ImportStatusTone = 'neutral' | 'success' | 'warning' | 'error'
 const PREVIEW_PAGE_SIZE = 60
 const UNDO_BATCH_CHUNK_SIZE = 50
 
-const DEFAULT_STATUS_COPY =
-  '支持粘贴 Markdown、HTML、OneTab 列表或任意聊天文本，自动清洗跟踪参数并去重导入。'
+const DEFAULT_STATUS_COPY = BULK_LINK_IMPORT_DESCRIPTION
 
 const TEXTAREA_CLASS =
   'min-h-[116px] max-h-[220px] resize-y rounded-ds-sm border-ds-border bg-ds-page px-3 py-2 text-[13px] leading-relaxed text-ds-text-primary placeholder:text-ds-text-muted hover:border-ds-border-hover focus:border-ds-focus'
@@ -783,10 +787,10 @@ export function BulkLinkImportCard({ active = true }: BulkLinkImportCardProps = 
       as="section"
       id="settings-bulk-link-import"
       aria-labelledby="bulk-link-import-title"
-      className={`${AI_SETTINGS_CARD_CLASS} [&_[data-control-size=sm]]:px-3`}
+      className={`${AI_SETTINGS_CARD_CLASS} ${BACKUP_TOOL_COMPACT_ACTIONS_CLASS}`}
       title={
         <h2 id="bulk-link-import-title" className={AI_SETTINGS_TITLE_CLASS}>
-          粘贴文本批量提取与导入
+          {BULK_LINK_IMPORT_TITLE}
         </h2>
       }
       description={

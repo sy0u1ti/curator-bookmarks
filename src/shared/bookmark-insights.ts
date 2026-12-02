@@ -1,4 +1,5 @@
 import { getEffectiveBookmarkTags, type BookmarkTagRecord } from './bookmark-tags.js'
+import { isBookmarkInFolderSet } from './duplicate-scope.js'
 import { buildDuplicateKey, extractDomain } from './text.js'
 import { cleanTrackingUrl } from './url-cleaner.js'
 
@@ -21,10 +22,14 @@ export interface BookmarkInsightsInput {
     domain?: string
     path?: string
     parentId?: string
+    ancestorIds?: string[]
     duplicateKey?: string
     dateAdded?: number
   }>
   folders: BookmarkInsightFolder[]
+  // Bookmarks inside these folders are left out of duplicate counts only,
+  // matching duplicate detection (New Tab shortcut folders mirror bookmarks).
+  duplicateExcludedFolderIds?: Iterable<string>
   tagRecords?: Record<
     string,
     {
@@ -436,6 +441,12 @@ function computeInsightsInternal(
     }
   }
 
+  const duplicateExcludedFolderIds = new Set(
+    [...(input.duplicateExcludedFolderIds ?? [])].flatMap((folderId) => {
+      const normalizedId = String(folderId ?? '').trim()
+      return normalizedId ? [normalizedId] : []
+    })
+  )
   const domainCounts = new Map<string, number>()
   const duplicateKeyCounts = new Map<string, number>()
   const monthCounts = new Map<string, number>()
@@ -459,7 +470,7 @@ function computeInsightsInternal(
 
     const explicitDuplicateKey = String(bookmark.duplicateKey ?? '').trim()
     const duplicateKey = explicitDuplicateKey || buildDuplicateKey(bookmark.url)
-    if (duplicateKey) {
+    if (duplicateKey && !isBookmarkInFolderSet(bookmark, duplicateExcludedFolderIds)) {
       duplicateKeyCounts.set(duplicateKey, (duplicateKeyCounts.get(duplicateKey) ?? 0) + 1)
     }
 

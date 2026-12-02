@@ -85,13 +85,14 @@ try {
 
   const ticketInput = quicklinkBar.locator('[data-quicklink-input="ticket"]')
   await page.waitForFunction(() => document.activeElement?.getAttribute('data-quicklink-input') === 'ticket', undefined, { timeout: 5_000 })
-  // Underlying search & chips siblings must be inert while quicklink bar overlays them
+  // The obscured search input must be inert while the quicklink bar overlays it; search filters live in
+  // the island and only exist while a filter is applied, and then they must be inert too.
   const underlyingInert = await page.evaluate(() => {
     const searchWrap = document.getElementById('search-input')?.closest('[inert]')
-    const railWrap = document.getElementById('search-chips')?.closest('[inert]')
-    return Boolean(searchWrap && railWrap)
+    const chips = document.getElementById('search-chips')
+    return Boolean(searchWrap && (!chips || chips.closest('[inert]')))
   })
-  assert.equal(underlyingInert, true, 'Obscured search input and search chips rail must be inert while PopupQuicklinkBar is open')
+  assert.equal(underlyingInert, true, 'Obscured search input and any search filters must be inert while PopupQuicklinkBar is open')
 
   // Empty submit -> inline error with 0px reflow
   await ticketInput.press('Enter')
@@ -116,6 +117,7 @@ try {
   await openedTab1.waitForLoadState('domcontentloaded')
   assert.equal(openedTab1.url(), `${baseUrl}/issue/ENG-402`)
   await openedTab1.close()
+  await quicklinkBar.waitFor({ state: 'detached', timeout: 5_000 })
 
   // Fast-path: typing "linear PROJ-99" + Ctrl+Enter opens directly without quicklink bar
   const searchInput = page.locator('#search-input')

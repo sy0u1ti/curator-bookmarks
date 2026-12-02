@@ -170,7 +170,16 @@ export async function runSidebarMotionScenarios(page, output) {
   const reversal = await stopRecord()
   report.traces.reversal = reversal
   assert.ok(reversal.filter(frame => frame.moving).length > 3)
-  assert.ok(reversal.slice(1).every((frame, index) => Math.abs(frame.y - reversal[index].y) < 130), 'A retarget must not teleport to a new origin')
+  // The glide runs on the compositor in real time, so a throttled QA window samples
+  // fewer frames. Bound each step by elapsed time: the spring peaks near 6 px/ms on
+  // the longest sidebar route, while a teleport covers a whole route in one frame.
+  const teleports = reversal.slice(1).flatMap((frame, index) => {
+    const previous = reversal[index]
+    const distance = Math.abs(frame.y - previous.y)
+    const elapsed = Math.max(1, frame.time - previous.time)
+    return distance < 130 || distance <= 6.5 * elapsed ? [] : [{ at: previous.time, distance, elapsed }]
+  })
+  assert.deepEqual(teleports, [], 'A retarget must not teleport to a new origin')
   assert.equal(await page.evaluate(() => location.hash), '#recycle')
   pass('rapid retarget preserves continuity and ends at the latest selection')
 
@@ -212,11 +221,13 @@ export async function runSidebarMotionScenarios(page, output) {
   await page.hover(link('redirects'))
   await settled()
   await aligned()
-  assert.deepEqual(await page.evaluate(root => [...document.querySelector(root).querySelectorAll('.options-nav-selection')].map(mark => ({
-    fill: getComputedStyle(mark).backgroundColor, shadow: getComputedStyle(mark).boxShadow
-  })), desktop), [
-    { fill: material.fill, shadow: material.shadow }, { fill: material.fill, shadow: material.shadow }
-  ])
+  const surfaces = await page.evaluate(root => [...document.querySelector(root).querySelectorAll('.options-nav-selection')].map(mark => ({
+    fill: getComputedStyle(mark).backgroundColor, shadow: getComputedStyle(mark).boxShadow, hidden: mark.hidden
+  })), desktop)
+  // The parent recedes to the hover fill while its child carries the selection material.
+  assert.equal(surfaces.length, 2)
+  assert.ok(surfaces.every(surface => !surface.hidden && surface.fill !== 'rgba(0, 0, 0, 0)' && surface.shadow.includes('inset')), JSON.stringify(surfaces))
+  assert.deepEqual(surfaces[1], { fill: material.fill, shadow: material.shadow, hidden: false })
   pass('re-clicking or hovering inside the active group never removes either selection surface')
   await page.hover('#options-main')
   await shot('options-1440-parent-child')

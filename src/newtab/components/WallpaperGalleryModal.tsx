@@ -709,7 +709,7 @@ const WallpaperGalleryCard = memo(function WallpaperGalleryCard({
       className={cx(
         'group relative aspect-video overflow-hidden rounded-ds-card border bg-ds-surface-2 transition-colors duration-ds-fast ease-ds-standard [content-visibility:auto] [contain-intrinsic-size:auto_168px] motion-reduce:transition-none has-[>button:first-of-type:focus-visible]:border-ds-focus',
         isActive
-          ? 'border-ds-accent shadow-ds-focus'
+          ? 'border-ds-accent'
           : 'border-ds-border-subtle hover:border-ds-border-hover'
       )}
     >
@@ -727,14 +727,9 @@ const WallpaperGalleryCard = memo(function WallpaperGalleryCard({
               <div className="truncate text-xs font-medium leading-4 text-ds-text-primary">
                 {item.title}
               </div>
-              {item.credit ? (
-                <div className="mt-1 truncate text-xs leading-4 text-ds-text-secondary">
-                  {item.credit}
-                </div>
-              ) : null}
             </div>
             {item.resolutionLabel ? (
-              <span title={item.resolutionLabel} className="max-w-[45%] shrink-0 truncate rounded-ds-xs bg-ds-surface-3 px-2 py-1 text-xs font-medium leading-none text-ds-text-secondary">
+              <span data-wallpaper-resolution={item.id} title={item.resolutionLabel} className="max-w-[45%] shrink-0 truncate rounded-ds-xs bg-ds-surface-3 px-2 py-1 text-xs font-medium leading-none text-ds-text-secondary">
                 {item.resolutionLabel}
               </span>
             ) : null}
@@ -746,7 +741,7 @@ const WallpaperGalleryCard = memo(function WallpaperGalleryCard({
           onClick={() => onApply(item)}
           aria-pressed={isActive}
           aria-label={`应用壁纸：${item.title || '精选壁纸'}`}
-          className="block size-full cursor-pointer border-0 bg-transparent p-0 text-left outline-none focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ds-focus"
+          className="block size-full cursor-pointer rounded-[calc(var(--ds-radius-card)-1px)] border-0 bg-transparent p-0 text-left outline-none focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ds-focus"
         >
           {displayImageSrc ? (
             <img
@@ -765,23 +760,15 @@ const WallpaperGalleryCard = memo(function WallpaperGalleryCard({
           ) : (
             <div className="size-full bg-ds-surface-2" aria-hidden="true" />
           )}
-          <div className="wallpaper-gallery-caption pointer-events-none absolute inset-x-0 bottom-0 flex items-center justify-between gap-2 border-t border-white/10 px-3 py-1.5">
-            <div className="min-w-0 flex-1">
-              <div className="truncate text-xs font-medium leading-4 text-ds-text-primary">
-                {item.title}
-              </div>
-              {item.credit ? (
-                <div className="mt-1 truncate text-xs leading-4 text-ds-text-secondary">
-                  {item.credit}
-                </div>
-              ) : null}
-            </div>
-            {item.resolutionLabel ? (
-              <span title={item.resolutionLabel} className="max-w-[45%] shrink-0 truncate rounded-ds-xs bg-white/[0.08] px-1.5 py-1 text-[11px] font-medium leading-none text-ds-text-secondary">
-                {item.resolutionLabel}
-              </span>
-            ) : null}
-          </div>
+          {item.resolutionLabel ? (
+            <span
+              data-wallpaper-resolution={item.id}
+              title={item.resolutionLabel}
+              className="wallpaper-gallery-chip pointer-events-none absolute bottom-2 right-2 max-w-[45%] truncate rounded-ds-xs border border-ds-border-subtle px-2 py-1 text-xs font-medium leading-none text-ds-text-primary"
+            >
+              {item.resolutionLabel}
+            </span>
+          ) : null}
         </button>
       )}
 
@@ -821,9 +808,10 @@ const WallpaperGalleryCard = memo(function WallpaperGalleryCard({
         }}
         className={cx(
           'absolute right-2 top-2 inline-flex size-8 cursor-pointer items-center justify-center rounded-ds-full border outline-none transition-[background-color,border-color,color,transform,opacity] duration-ds-fast ease-ds-standard focus-visible:border-ds-focus focus-visible:shadow-ds-focus active:scale-[var(--ds-press-scale)] disabled:pointer-events-none disabled:opacity-40 motion-reduce:transition-none motion-reduce:active:scale-100',
+          // A filled heart marks a favorite and stays visible; an empty one appears on intent.
           favorited
-            ? 'border-ds-accent/50 bg-ds-accent/20 text-ds-accent hover:bg-ds-accent/30'
-            : 'border-ds-border-subtle bg-ds-page/65 text-ds-text-primary opacity-85 hover:border-ds-border-hover hover:bg-ds-page/85 group-hover:opacity-100 focus-visible:opacity-100'
+            ? 'wallpaper-gallery-chip border-ds-border-subtle text-ds-text-primary hover:border-ds-border-hover'
+            : 'wallpaper-gallery-chip border-ds-border-subtle text-ds-text-primary hover:border-ds-border-hover [@media(hover:hover)_and_(pointer:fine)]:opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100'
         )}
       >
         <Icon
@@ -1857,7 +1845,7 @@ export function WallpaperGalleryModal({
               ))}
             </div>
           ) : showErrorState ? (
-            <div className="flex h-full min-h-full flex-col items-center justify-center gap-3 rounded-ds-card border border-ds-border-subtle bg-ds-surface-2/60 px-6 py-8 text-center">
+            <div className="flex h-full min-h-full flex-col items-center justify-center gap-3 px-6 py-8 text-center">
               <span className="inline-flex size-10 items-center justify-center rounded-ds-full border border-ds-danger/25 bg-ds-danger-soft text-ds-danger-text" aria-hidden="true">
                 <Icon name="AlertTriangle" size={18} />
               </span>
@@ -1879,7 +1867,7 @@ export function WallpaperGalleryModal({
               </Button>
             </div>
           ) : showEmptyState ? (
-            <div className="flex h-full min-h-full flex-col items-center justify-center gap-3 rounded-ds-card border border-ds-border-subtle bg-ds-surface-2/60 px-6 py-8 text-center">
+            <div className="flex h-full min-h-full flex-col items-center justify-center gap-3 px-6 py-8 text-center">
               <span className="inline-flex size-10 items-center justify-center rounded-ds-full border border-ds-border-subtle bg-ds-surface-1 text-ds-text-muted" aria-hidden="true">
                 <Icon name={activeCategory === 'favorites' ? 'Heart' : 'Sparkles'} size={18} />
               </span>
@@ -1965,7 +1953,7 @@ export function WallpaperGalleryModal({
                       disabled={!dailySettingsLoaded}
                       onClick={() => handleDailyCategorySelect(category.id)}
                       className={cx(
-                        'inline-flex h-7 shrink-0 cursor-pointer select-none items-center rounded-ds-full border px-2.5 text-xs font-medium leading-4 whitespace-nowrap outline-none transition-[background-color,border-color,color,transform] duration-ds-fast ease-ds-standard focus-visible:outline-2 focus-visible:outline-ds-focus focus-visible:-outline-offset-2 active:scale-[var(--ds-press-scale)] disabled:pointer-events-none disabled:opacity-45 motion-reduce:transition-none motion-reduce:active:scale-100',
+                        'inline-flex h-7 shrink-0 cursor-pointer select-none items-center rounded-ds-full border px-3 text-xs font-medium leading-4 whitespace-nowrap outline-none transition-[background-color,border-color,color,transform] duration-ds-fast ease-ds-standard focus-visible:outline-2 focus-visible:outline-ds-focus focus-visible:-outline-offset-2 active:scale-[var(--ds-press-scale)] disabled:pointer-events-none disabled:opacity-45 motion-reduce:transition-none motion-reduce:active:scale-100',
                         isSelected
                           ? 'border-ds-accent-line bg-ds-accent-soft text-ds-accent-text'
                           : 'border-ds-border-subtle bg-ds-surface-2 text-ds-text-secondary hover:border-ds-border-hover hover:text-ds-text-primary'

@@ -179,7 +179,8 @@ export function OptionsScrollToTop({
   const slotStyle = {
     left: `${placement.left}px`,
     bottom: `${placement.bottom}px`,
-    '--scroll-top-lift': `${placement.lift}px`
+    '--scroll-top-lift': `${placement.lift}px`,
+    visibility: visible ? undefined : 'hidden'
   } as CSSProperties
 
   return createPortal(

@@ -3,13 +3,14 @@ import { Button } from '../../ui/base/Button'
 import { Popover } from '../../ui/base/Popover'
 import { Icon } from '../../ui/icons/Icon'
 import {
-  dispatchPopupActivityAction, usePopupAutoAnalyzeStatusView, usePopupChromeView, usePopupModalsView
+  dispatchPopupActivityAction, usePopupAutoAnalyzeStatusView, usePopupChromeView, usePopupModalsView, usePopupSearchChips
 } from '../popup-controller-store'
 import { popupActivities, usePopupActivity } from '../popup-activity-store'
 import type { PopupActivity } from '../popup-activity'
 import { PopupSmartClassifier, type PopupSmartClassifierActionHandlers } from './PopupSmartClassifier'
 import type { PopupSmartClassifierViewModel } from './PopupViewModels'
 import { PopupActivityTransition } from './PopupActivityTransition'
+import { PopupSearchIsland } from './PopupSearchChips'
 import { usePopupActivityMorph } from './usePopupActivityMorph'
 
 const DOT_LIMIT = 3
@@ -46,6 +47,7 @@ export function PopupActivityHost({ state, handlers, suspended, covered = false,
   const chromeView = usePopupChromeView()
   const analysis = usePopupAutoAnalyzeStatusView()
   const modals = usePopupModalsView()
+  const searching = usePopupSearchChips().length > 0
   const root = useRef<HTMLElement>(null)
   const previous = useRef<PopupActivity | undefined>(undefined)
   const actionFocusId = useRef<string | null>(null)
@@ -145,7 +147,7 @@ export function PopupActivityHost({ state, handlers, suspended, covered = false,
       id="popup-activity"
       ref={root}
       className="popup-activity-slot popup-surface"
-      aria-label="当前网页与操作反馈"
+      aria-label="当前网页、搜索条件与操作反馈"
       tabIndex={-1}
       onPointerEnter={event => {
         recordMorph()
@@ -157,7 +159,7 @@ export function PopupActivityHost({ state, handlers, suspended, covered = false,
         if (!event.currentTarget.contains(event.relatedTarget as Node | null)) popupActivities.pause('focus', false)
       }}
     >
-      <PopupActivityTransition identity={active ? 'activity' : 'page'} onSettle={recordMorph}>
+      <PopupActivityTransition identity={active ? 'activity' : searching ? 'search' : 'page'} onSettle={recordMorph}>
         {active ? (
           <article className="popup-activity-card" data-activity-id={active.id} data-tone={active.type}>
             <span className="popup-activity-icon" aria-hidden="true">
@@ -202,6 +204,8 @@ export function PopupActivityHost({ state, handlers, suspended, covered = false,
               {pageActionAccessory}
             </div>
           </article>
+        ) : searching ? (
+          <PopupSearchIsland status={dots} accessory={pageActionAccessory} />
         ) : (
           <PopupSmartClassifier state={state} handlers={handlers} pageStatusAccessory={dots} pageActionAccessory={pageActionAccessory} />
         )}

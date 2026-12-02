@@ -1333,8 +1333,12 @@ const BackgroundSettingsSection = memo(function BackgroundSettingsSection({
       </div>
       <Surface className={SETTINGS_MODULE_GROUP_CLASS} variant="plain">
         <div className={settingRowClassName()}>
-          <span className={SETTINGS_LABEL_CLASS}>界面主题</span>
-          <ThemeModeSegmented compact />
+          <SettingLabelStack
+            title="界面主题"
+            description="仅作用于弹窗、侧边栏与设置页"
+            descriptionId="settings-theme-mode-description"
+          />
+          <ThemeModeSegmented compact describedBy="settings-theme-mode-description" />
         </div>
         <SettingsSelect
           id="background-type"

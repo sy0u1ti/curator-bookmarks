@@ -14,7 +14,7 @@ import { Button } from '../../ui/base/Button'
 import { CheckboxControl } from '../../ui/base/Checkbox'
 import { Input } from '../../ui/base/Input'
 import { Select, type SelectOption } from '../../ui/base/Select'
-import { StatusMessage } from '../../ui/base/StatusMessage'
+import { StableLabel, StatusMessage } from '../../ui/base/StatusMessage'
 import { Textarea } from '../../ui/base/Textarea'
 import { Icon } from '../../ui/icons/Icon'
 import { subscribeToBookmarkLibraryChanges } from '../sections/power-toolbox.js'
@@ -728,7 +728,7 @@ export function TitleCleanerPanel({ active = true }: TitleCleanerPanelProps = {}
                 onClick={handleStopClean}
               >
                 <Icon name="X" size={14} aria-hidden="true" />
-                <span>{stoppingClean ? '正在停止…' : '停止'}</span>
+                <StableLabel reserve={['停止', '正在停止…']} text={stoppingClean ? '正在停止…' : '停止'} />
               </Button>
             ) : null}
 

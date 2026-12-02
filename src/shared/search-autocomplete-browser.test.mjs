@@ -34,7 +34,7 @@ try {
         version: 1,
         updatedAt: Date.now(),
         records: {
-          'react.dev/learn': {
+          [b1.id]: {
             schemaVersion: 1,
             bookmarkId: b1.id,
             url: b1.url,
@@ -56,7 +56,7 @@ try {
             generatedAt: Date.now(),
             updatedAt: Date.now()
           },
-          'github.com/example/curator': {
+          [b2.id]: {
             schemaVersion: 1,
             bookmarkId: b2.id,
             url: b2.url,

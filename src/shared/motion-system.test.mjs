@@ -77,6 +77,12 @@ test('opening a settings panel leaves the main thread free for the sidebar slide
     'The storage inventory reads all of storage and must stay in the worker')
   assert.ok(app.includes('runIdle(preloadOptionsPanels'),
     'Lazy panels preload so navigation does not commit a suspended panel mid-slide')
+  const sidebar = read('src/options/options-sidebar-motion.ts')
+  assert.ok(sidebar.includes('indicator.animate(') && sidebar.includes("easing: 'linear'"),
+    'The sidebar slide plays a sampled spring on the compositor so a section mount cannot stall it')
+  const step = sidebar.slice(sidebar.indexOf('const step = () =>'), sidebar.indexOf('const watch = () =>'))
+  assert.ok(step && !step.includes('style.transform') && !step.includes('advanceSpring('),
+    'The per-frame watcher must not paint the highlight from the main thread')
 })
 
 test('motion roles separate feedback, state and surfaces without delaying opacity', () => {
@@ -139,6 +145,19 @@ test('keyboard policy removes interpolation, not truthful transforms or busy ind
   assert.ok(read('src/shared/motion-preferences.ts').includes("document.addEventListener('keydown', onKey, true)"))
   assert.ok(read('src/shared/motion-preferences.ts').includes('root.dataset.motionInput !== input'),
     'Pointer movement and key repeat must not rewrite the root attribute each time')
+})
+
+test('theme switch keeps the radial reveal but repaints once, off the GPU path other windows share', () => {
+  const theme = read('src/shared/theme.ts')
+  const css = read('src/styles/tokens.css')
+  assert.match(css, /html\[data-theme-switching="true"\] :not\(\.t-icon-swap \.t-icon\),[\s\S]*?\{\s*transition: none !important;/,
+    'Colour fades must not replay on every element while the theme swaps; the sun and moon swap keeps its motion')
+  assert.ok(theme.includes("root.dataset.themeSwitching = 'true'") && theme.includes('void root.offsetWidth'),
+    'Styles must settle while transitions are held off, before the attribute is removed')
+  assert.ok(theme.includes("pseudoElement: '::view-transition-new(root)'") && theme.includes("'px round ' + radius + 'px)'"),
+    'The reveal stays radial, drawn as a fully rounded inset()')
+  assert.doesNotMatch(theme, /clipPath:[^\n]*circle\(/,
+    'circle() makes the compositor rasterise a clip mask on every frame of the reveal')
 })
 test('options sidebar nav labels reserve semibold width via ::after data-text without layout shift', () => {
   const css = read('src/options/options.css')

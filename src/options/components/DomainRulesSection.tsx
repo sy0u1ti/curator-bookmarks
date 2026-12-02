@@ -3,10 +3,11 @@ import {
   Suspense,
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
-  type FormEvent
+  type ReactNode
 } from 'react'
 import { withSuppressedAutoBookmarkMutations } from '../../shared/auto-mutation-suppression.js'
 import { computeAutoBackupTagFingerprint } from '../../shared/auto-backup-index.js'
@@ -41,44 +42,59 @@ import {
   readTagGovernanceEpoch,
   withTagGovernanceLock,
   type BookmarkRoutingRule,
-  type RoutingRuleField,
-  type RoutingRuleMatch,
-  type RoutingRuleOperator
+  type RoutingRuleMatch
 } from '../../shared/domain-rules.js'
-import { Badge } from '../../ui/base/Badge'
+import { getMotionDurationMs, getMotionEasing, shouldSkipMotion } from '../../shared/motion.js'
+import type { FolderRecord } from '../../shared/types.js'
 import { Button } from '../../ui/base/Button'
-import { Checkbox } from '../../ui/base/Checkbox'
-import { Input } from '../../ui/base/Input'
-import { Select, type SelectOption } from '../../ui/base/Select'
-import { ToggleGroup } from '../../ui/base/ToggleGroup'
+import { EmptyState } from '../../ui/base/EmptyState'
 import { StableLabel, StatusMessage } from '../../ui/base/StatusMessage'
 import { SwitchControl } from '../../ui/base/Switch'
+import { ToggleGroup } from '../../ui/base/ToggleGroup'
+import { cx } from '../../ui/base/utils'
 import { Icon } from '../../ui/icons/Icon'
+import { MotionDisclosure } from '../../ui/motion/MotionDisclosure'
+import { useListExit } from '../../ui/motion/useListExit'
 import {
   buildEffectiveTagsByBookmarkId,
+  captureRoutingRulePosition,
   collectPendingInboxBookmarkIds,
+  describeRoutingRuleCondition,
+  describeRoutingRuleTarget,
   ensureRoutingFolderPath,
   filterRoutingMatchesForTagCap,
+  isSameRoutingRuleCondition,
+  loadPowerToolboxBookmarksOnlySnapshot,
   loadPowerToolboxLibrarySnapshot,
+  normalizeRoutingRulePatternInput,
   parseRuleTagsInput,
   reorderRoutingRules,
   resolveRulesForPlanning,
   resolveRuleTargetFolder,
+  restoreRoutingRule,
   ROUTING_RULE_PRESETS,
   subscribeToBookmarkLibraryChanges,
-  type RoutingRulePreset,
-  deriveRoutingRuleNamePlaceholder
+  type RoutingRulePreset
 } from '../sections/power-toolbox.js'
 import {
   OPTION_PANEL_CLASS
 } from './option-layout-classes.js'
-import { OptionEmptyState } from './OptionEmptyState.js'
+import { showOptionsUndoToast } from './options-undo-toast-store.js'
+import { OptionActionsMenu, type OptionMenuAction } from './OptionActionsMenu.js'
 import { OptionPanelHeader } from './OptionPanelHeader.js'
 import {
   OptionsSegmentedTabs,
   OptionsSubPanelLoading,
   type OptionsSegmentedTabItem
 } from './OptionsSegmentedTabs.js'
+import {
+  createEmptyRoutingRuleDraft,
+  createPresetRoutingRuleDraft,
+  createRoutingRuleDraft,
+  RoutingRuleEditor,
+  type RoutingRuleDraft,
+  type RoutingRuleDraftError
+} from './RoutingRuleEditor'
 
 const LazyDomainOrganizerPanel = lazy(() =>
   import('./DomainOrganizerPanel.js').then((module) => ({ default: module.DomainOrganizerPanel }))
@@ -137,76 +153,84 @@ export interface DomainRulesSectionProps {
   active?: boolean
 }
 
-const FIELD_OPTIONS: SelectOption[] = [
-  { value: 'domain', label: '域名' },
-  { value: 'url', label: '网址' },
-  { value: 'title', label: '标题' }
-]
+type RulesEditorState = { mode: 'new' } | { mode: 'edit'; ruleId: string } | null
 
-const OPERATOR_OPTIONS: SelectOption[] = [
-  { value: 'contains', label: '包含' },
-  { value: 'equals', label: '等于' },
-  { value: 'startsWith', label: '前缀匹配' },
-  { value: 'endsWith', label: '后缀匹配' }
-]
-
-const FIELD_LABEL_MAP: Record<RoutingRuleField, string> = {
-  domain: '域名',
-  url: '网址',
-  title: '标题'
+interface RulesNotice {
+  message: string
+  tone: StatusTone
 }
 
-const OPERATOR_LABEL_MAP: Record<RoutingRuleOperator, string> = {
-  contains: '包含',
-  equals: '等于',
-  startsWith: '前缀',
-  endsWith: '后缀'
+interface RuleMutationResult {
+  applied: boolean
+  error: string
 }
 
+interface PendingRuleReorder {
+  ruleId: string
+  direction: 'up' | 'down'
+  hadFocus: boolean
+  tops: Map<string, number>
+}
+
+const NEW_RULE_KEY = 'new'
 const PREVIEW_PAGE_SIZE = 100
 const ROUTING_APPLY_CHUNK_SIZE = 50
+const ENTERING_RULE_CLEAR_MS = 800
+const FOCUS_REQUEST_TTL_MS = 1200
 
-const RULES_TOOL_PANEL_CLASS =
-  'options-interactive-surface curator-motion-surface mt-6 rounded-ds-lg border border-ds-border-subtle bg-ds-surface-1 p-6 shadow-none max-[760px]:p-4'
-const RULES_LIST_SECTION_CLASS =
+const SCOPE_ITEMS = [
+  { value: 'all', label: '全部书签' },
+  { value: 'inbox', label: '待整理' }
+]
+
+const RULES_CARD_CLASS =
   'options-interactive-surface curator-motion-surface mt-6 overflow-hidden rounded-ds-lg border border-ds-border-subtle bg-ds-surface-1 shadow-none'
-const RULES_LIST_HEADER_CLASS =
-  'flex min-w-0 flex-wrap items-center justify-between gap-3 border-b border-ds-border-subtle px-6 py-4 max-[760px]:flex-col max-[760px]:items-start max-[760px]:px-4'
-const RULES_LIST_ROW_CLASS =
-  'min-w-0 bg-transparent px-6 py-4 transition-colors duration-ds-fast ease-ds-standard hover:bg-ds-hover/65 max-[760px]:px-4'
-const SUMMARY_GRID_CLASS =
-  'options-interactive-surface m-0 mt-6 grid grid-cols-3 gap-px overflow-hidden rounded-ds-lg border border-ds-border-subtle bg-ds-border-subtle max-[600px]:grid-cols-1'
-const SUMMARY_CELL_CLASS = 'grid content-center gap-2 bg-ds-surface-1 px-4 py-4'
-const SUMMARY_LABEL_CLASS = 'block text-xs font-medium leading-4 text-ds-text-muted'
-const SUMMARY_VALUE_CLASS =
-  'm-0 text-2xl font-semibold leading-none tracking-[-0.03em] text-ds-text-primary tabular-nums'
-const FORM_GRID_CLASS =
-  'mt-4 grid grid-cols-2 gap-3 max-[760px]:grid-cols-1'
-const FIELD_LABEL_CLASS =
-  'mb-2 block text-xs font-medium leading-4 text-ds-text-secondary'
+const RULES_CARD_HEADER_CLASS =
+  'flex min-w-0 items-start justify-between gap-4 px-6 py-4 max-[760px]:px-4'
+const RULES_CARD_TITLE_CLASS = 'm-0 text-sm font-semibold leading-5 text-ds-text-primary'
+const RULES_CARD_HINT_CLASS = 'm-0 mt-1 text-xs leading-[1.5]'
+const RULE_ROW_CLASS =
+  'group/rule border-t border-ds-border-subtle px-6 py-4 transition-colors duration-ds-fast ease-ds-standard max-[760px]:px-4'
+const RULE_ACTIONS_CLASS = [
+  'flex shrink-0 items-center gap-1 transition-opacity duration-ds-fast ease-ds-standard',
+  '[@media(hover:hover)_and_(pointer:fine)]:opacity-0 group-hover/rule:opacity-100 group-focus-within/rule:opacity-100'
+].join(' ')
+const RUN_CARD_HEADER_CLASS =
+  'flex min-w-0 flex-wrap items-center justify-between gap-3 px-6 pt-4 pb-2 max-[760px]:px-4'
+const PREVIEW_ROW_CLASS =
+  'border-t border-ds-border-subtle px-6 py-3 first:border-t-0 max-[760px]:px-4'
 const PRESET_CHIP_CLASS = [
-  'inline-flex items-center gap-2 rounded-full border border-ds-border-subtle bg-ds-surface-2/80 px-3 py-1 text-xs text-ds-text-secondary shadow-[inset_0_1px_0_rgba(255,255,255,0.05)]',
+  'inline-flex h-8 items-center rounded-full border border-ds-border-subtle bg-ds-surface-2 px-3 text-xs text-ds-text-secondary',
   'transition-colors duration-ds-fast ease-ds-standard hover:border-ds-border-hover hover:bg-ds-surface-3 hover:text-ds-text-primary',
   'focus-visible:outline-none focus-visible:border-ds-focus focus-visible:shadow-ds-focus disabled:pointer-events-none disabled:opacity-50'
 ].join(' ')
 const STATUS_CLASS =
-  'm-0 mt-3 text-xs leading-[1.5] text-ds-text-secondary tabular-nums [overflow-wrap:anywhere]'
+  'm-0 min-w-0 flex-1 text-xs leading-[1.5] text-ds-text-secondary tabular-nums [overflow-wrap:anywhere]'
 
-const RESTING_STATUS_RESERVE = ['先预览匹配结果，确认后再批量移动与补充标签。'] as const
+const RULES_HINT = '新书签会自动套用第一条匹配的规则。'
+const RESTING_STATUS_RESERVE = ['执行前会自动备份，完成后可以撤销。'] as const
+const NO_ENABLED_RULE_STATUS = '先启用至少一条规则。'
+const RUN_SECONDARY_LABELS = ['预览匹配', '正在预览…', '停止', '停止中…']
+const RUN_PRIMARY_LABELS = ['执行归类', '正在执行…']
 
-function isSameRuleDefinition(
-  rule: BookmarkRoutingRule,
-  candidate: Pick<
-    RoutingRulePreset,
-    'field' | 'operator' | 'pattern' | 'targetFolderPath' | 'addTags'
-  >
-): boolean {
-  return (
-    rule.field === candidate.field &&
-    rule.operator === candidate.operator &&
-    rule.pattern.trim().toLowerCase() === candidate.pattern.trim().toLowerCase() &&
-    rule.targetFolderPath.trim().toLowerCase() === candidate.targetFolderPath.trim().toLowerCase()
-  )
+function ruleEditSelector(ruleId: string): string {
+  return '[data-rule-edit="' + CSS.escape(ruleId) + '"]'
+}
+
+function ruleMoveSelector(ruleId: string, direction: 'up' | 'down'): string {
+  return '[data-rule-move="' + CSS.escape(ruleId + ':' + direction) + '"]'
+}
+
+function editorPatternSelector(editorKey: string): string {
+  return '[id="' + CSS.escape(getEditorIdPrefix(editorKey) + '-pattern') + '"]'
+}
+
+function getEditorIdPrefix(editorKey: string): string {
+  return editorKey === NEW_RULE_KEY ? 'rules-new' : 'rules-edit-' + editorKey
+}
+
+function describeRule(rule: Pick<BookmarkRoutingRule, 'field' | 'operator' | 'pattern'>): string {
+  return describeRoutingRuleCondition(rule) + ' ' + rule.pattern
 }
 
 function buildBookmarkTreeUndoIndex(roots: readonly chrome.bookmarks.BookmarkTreeNode[]): {
@@ -252,13 +276,25 @@ export function DomainRulesSection({ active = true }: DomainRulesSectionProps = 
   const [busyAction, setBusyAction] = useState<'idle' | 'preview' | 'apply' | 'undo'>('idle')
   const [applyStopping, setApplyStopping] = useState(false)
 
-  const [ruleName, setRuleName] = useState('')
-  const [field, setField] = useState<RoutingRuleField>('domain')
-  const [operator, setOperator] = useState<RoutingRuleOperator>('contains')
-  const [pattern, setPattern] = useState('')
-  const [targetFolderPath, setTargetFolderPath] = useState('')
-  const [tagsInput, setTagsInput] = useState('')
   const [onlyInbox, setOnlyInbox] = useState(false)
+  const [editor, setEditor] = useState<RulesEditorState>(null)
+  const [drafts, setDrafts] = useState<Record<string, RoutingRuleDraft>>({})
+  const [draftError, setDraftError] = useState<{ key: string; error: RoutingRuleDraftError } | null>(null)
+  const [folders, setFolders] = useState<FolderRecord[] | null>(null)
+  const [rulesNotice, setRulesNotice] = useState<RulesNotice | null>(null)
+  const [loadError, setLoadError] = useState('')
+  const [enteringRuleIds, setEnteringRuleIds] = useState<ReadonlySet<string>>(() => new Set())
+  const rulesRef = useRef(rules)
+  rulesRef.current = rules
+  const activeRef = useRef(active)
+  const savingRulesRef = useRef(false)
+  const foldersVersionRef = useRef(0)
+  const rulesCardRef = useRef<HTMLElement>(null)
+  const ruleListRef = useRef<HTMLUListElement>(null)
+  const pendingReorderRef = useRef<PendingRuleReorder | null>(null)
+  const pendingFocusRef = useRef<{ selectors: string[]; until: number } | null>(null)
+  const enteringTimersRef = useRef(new Set<number>())
+  const lastPreviewMatchesRef = useRef<PreviewMatchItem[]>([])
 
   const [previewSnapshot, setPreviewSnapshot] = useState<PreviewSnapshot | null>(null)
   const [visibleLimit, setVisibleLimit] = useState(PREVIEW_PAGE_SIZE)
@@ -311,6 +347,28 @@ export function DomainRulesSection({ active = true }: DomainRulesSectionProps = 
     setVisibleLimit(PREVIEW_PAGE_SIZE)
   }, [])
 
+  const refreshFolders = useCallback(async () => {
+    const currentVersion = ++foldersVersionRef.current
+    try {
+      const snapshot = await loadPowerToolboxBookmarksOnlySnapshot()
+      if (mountedRef.current && currentVersion === foldersVersionRef.current) {
+        setFolders(snapshot.extracted.folders)
+      }
+    } catch (error) {
+      console.warn('[Curator] 读取书签文件夹失败', error)
+      if (mountedRef.current && currentVersion === foldersVersionRef.current) {
+        setFolders((current) => current ?? [])
+      }
+    }
+  }, [])
+
+  useEffect(() => {
+    activeRef.current = active
+    if (active) {
+      void refreshFolders()
+    }
+  }, [active, refreshFolders])
+
   useEffect(() => {
     mountedRef.current = true
     return () => {
@@ -331,14 +389,14 @@ export function DomainRulesSection({ active = true }: DomainRulesSectionProps = 
         return
       }
       setRules(loaded)
+      setLoadError('')
       updatePreviewSnapshot(null)
     } catch (error) {
       console.warn('[Curator] 读取自动归类规则失败', error)
       if (!mountedRef.current || currentLoadVersion !== loadRulesVersionRef.current) {
         return
       }
-      setStatusMessage(extractErrorMessage(error, '读取自动归类规则失败。'))
-      setStatusTone('error')
+      setLoadError(extractErrorMessage(error, '读取自动归类规则失败。'))
     } finally {
       if (mountedRef.current && currentLoadVersion === loadRulesVersionRef.current) {
         setLoadingRules(false)
@@ -371,6 +429,10 @@ export function DomainRulesSection({ active = true }: DomainRulesSectionProps = 
       previewVersionRef.current += 1
       setRules(nextRules)
       setLoadingRules(false)
+      setLoadError('')
+      setEditor((current) => (
+        current?.mode === 'edit' && !nextRules.some((rule) => rule.id === current.ruleId) ? null : current
+      ))
       updatePreviewSnapshot(null)
     }
 
@@ -382,7 +444,13 @@ export function DomainRulesSection({ active = true }: DomainRulesSectionProps = 
 
   useEffect(() => {
     return subscribeToBookmarkLibraryChanges(() => {
-      if (!mountedRef.current || mutatingRef.current) {
+      if (!mountedRef.current) {
+        return
+      }
+      if (activeRef.current) {
+        void refreshFolders()
+      }
+      if (mutatingRef.current) {
         return
       }
       previewVersionRef.current += 1
@@ -392,7 +460,7 @@ export function DomainRulesSection({ active = true }: DomainRulesSectionProps = 
         setStatusTone('neutral')
       }
     })
-  }, [updatePreviewSnapshot])
+  }, [refreshFolders, updatePreviewSnapshot])
 
   const enabledRuleCount = useMemo(
     () => rules.filter((rule) => rule.enabled).length,
@@ -401,205 +469,395 @@ export function DomainRulesSection({ active = true }: DomainRulesSectionProps = 
 
   const isBusy = loadingRules || savingRules || busyAction !== 'idle'
 
+  const rulesLocked = loadingRules || busyAction !== 'idle'
+  const editorKey = editor ? (editor.mode === 'new' ? NEW_RULE_KEY : editor.ruleId) : ''
+
+  const requestRulesFocus = (selectors: string[]) => {
+    pendingFocusRef.current = { selectors, until: performance.now() + FOCUS_REQUEST_TTL_MS }
+  }
+
+  const showRulesError = (error: string) => {
+    if (error) {
+      setRulesNotice({ message: error, tone: 'error' })
+    }
+  }
+
+  const markRulesEntering = useCallback((ruleIds: readonly string[]) => {
+    if (ruleIds.length === 0 || shouldSkipMotion()) {
+      return
+    }
+    setEnteringRuleIds((current) => new Set([...current, ...ruleIds]))
+    const timer = window.setTimeout(() => {
+      enteringTimersRef.current.delete(timer)
+      if (!mountedRef.current) {
+        return
+      }
+      setEnteringRuleIds((current) => {
+        const next = new Set([...current].filter((ruleId) => !ruleIds.includes(ruleId)))
+        return next.size === current.size ? current : next
+      })
+    }, ENTERING_RULE_CLEAR_MS)
+    enteringTimersRef.current.add(timer)
+  }, [])
+
+  useEffect(() => () => {
+    for (const timer of enteringTimersRef.current) {
+      window.clearTimeout(timer)
+    }
+    enteringTimersRef.current.clear()
+  }, [])
+
+  useLayoutEffect(() => {
+    const reorder = pendingReorderRef.current
+    const list = ruleListRef.current
+    if (!reorder || !list) {
+      return
+    }
+    pendingReorderRef.current = null
+    const duration = getMotionDurationMs('--ds-motion-state', 280, list)
+    const easing = getMotionEasing('--ds-ease-settle', 'cubic-bezier(0.32, 0.72, 0, 1)')
+    for (const row of list.querySelectorAll<HTMLElement>('[data-rule-row-id]')) {
+      const ruleId = row.dataset.ruleRowId ?? ''
+      const previousTop = reorder.tops.get(ruleId)
+      const offset = previousTop === undefined ? 0 : previousTop - row.offsetTop
+      if (duration <= 0 || Math.abs(offset) < 1) {
+        continue
+      }
+      row.style.zIndex = ruleId === reorder.ruleId ? '1' : ''
+      const animation = row.animate(
+        [{ transform: 'translateY(' + offset + 'px)' }, { transform: 'translateY(0)' }],
+        { duration, easing }
+      )
+      const clearLayer = () => {
+        row.style.zIndex = ''
+      }
+      animation.onfinish = clearLayer
+      animation.oncancel = clearLayer
+    }
+    const focused = document.activeElement as HTMLButtonElement | null
+    if (reorder.hadFocus && (!focused || !list.contains(focused) || focused.disabled)) {
+      const opposite = reorder.direction === 'up' ? 'down' : 'up'
+      for (const selector of [
+        ruleMoveSelector(reorder.ruleId, reorder.direction),
+        ruleMoveSelector(reorder.ruleId, opposite),
+        ruleEditSelector(reorder.ruleId)
+      ]) {
+        const target = list.querySelector<HTMLButtonElement>(selector)
+        if (target && !target.disabled) {
+          target.focus({ preventScroll: true })
+          break
+        }
+      }
+    }
+  }, [rules])
+
+  useLayoutEffect(() => {
+    const request = pendingFocusRef.current
+    const card = rulesCardRef.current
+    if (!request || !card) {
+      return
+    }
+    if (performance.now() > request.until) {
+      pendingFocusRef.current = null
+      return
+    }
+    for (const selector of request.selectors) {
+      const target = card.querySelector<HTMLButtonElement>(selector)
+      if (target && !target.disabled && !target.closest('[inert]')) {
+        pendingFocusRef.current = null
+        target.focus({ preventScroll: true })
+        return
+      }
+    }
+  })
+
   const mutateRules = async (
     updater: (currentRules: BookmarkRoutingRule[]) => {
       nextRules: BookmarkRoutingRule[]
-      statusMessage: string
-      statusTone?: StatusTone
       applied?: boolean
-    }
-  ): Promise<boolean> => {
+    },
+    failureMessage = '保存规则失败，请稍后重试。'
+  ): Promise<RuleMutationResult> => {
+    savingRulesRef.current = true
     setSavingRules(true)
     previewVersionRef.current += 1
-    let outcome: { statusMessage: string; statusTone: StatusTone; applied: boolean } = {
-      statusMessage: '',
-      statusTone: 'success',
-      applied: true
-    }
+    const knownRuleIds = new Set(rulesRef.current.map((rule) => rule.id))
+    let applied = true
     try {
       const saved = await mutateBookmarkRoutingRules((currentRules) => {
         const planned = updater(currentRules)
-        outcome = {
-          statusMessage: planned.statusMessage,
-          statusTone: planned.statusTone ?? 'success',
-          applied: planned.applied ?? true
-        }
+        applied = planned.applied ?? true
         return planned.nextRules
       })
       if (!mountedRef.current) {
-        return false
+        return { applied: false, error: '' }
       }
       loadRulesVersionRef.current += 1
       previewVersionRef.current += 1
       setRules(saved)
-      updatePreviewSnapshot(null)
-      if (outcome.statusMessage) {
-        setStatusMessage(outcome.statusMessage)
-        setStatusTone(outcome.statusTone)
+      setLoadError('')
+      if (applied) {
+        setRulesNotice(null)
+        markRulesEntering(saved.filter((rule) => !knownRuleIds.has(rule.id)).map((rule) => rule.id))
       }
-      return outcome.applied
+      if (previewSnapshotRef.current) {
+        setStatusMessage('')
+        setStatusTone('neutral')
+      }
+      updatePreviewSnapshot(null)
+      return { applied, error: '' }
     } catch (error) {
       console.warn('[Curator] 保存自动归类规则失败', error)
-      if (!mountedRef.current) {
-        return false
-      }
-      setStatusMessage(extractErrorMessage(error, '保存规则失败，请稍后重试。'))
-      setStatusTone('error')
-      return false
+      return { applied: false, error: mountedRef.current ? extractErrorMessage(error, failureMessage) : '' }
     } finally {
+      savingRulesRef.current = false
       if (mountedRef.current) {
         setSavingRules(false)
       }
     }
   }
 
-  const handleCreateRule = async (event: FormEvent<HTMLFormElement>) => {
-    event.preventDefault()
-    if (isBusy) {
+  const updateDraft = (key: string, patch: Partial<RoutingRuleDraft>) => {
+    setDrafts((current) => (current[key] ? { ...current, [key]: { ...current[key], ...patch } } : current))
+    setDraftError((current) => (current?.key === key ? null : current))
+  }
+
+  const handleOpenNewRule = (preset?: RoutingRulePreset) => {
+    if (rulesLocked) {
       return
     }
-
-    const trimmedPattern = pattern.trim()
-    const trimmedFolder = targetFolderPath.trim()
-    const parsedTags = parseRuleTagsInput(tagsInput)
-
-    if (!trimmedPattern) {
-      setStatusMessage('请先填写匹配关键词或域名。')
-      setStatusTone('warning')
-      return
-    }
-    if (!trimmedFolder && parsedTags.length === 0) {
-      setStatusMessage('请至少填写目标文件夹路径或自动标签中的一项。')
-      setStatusTone('warning')
-      return
-    }
-
-    try {
-      const createdRule = createBookmarkRoutingRule({
-        enabled: true,
-        name: ruleName.trim() || trimmedPattern,
-        field,
-        operator,
-        pattern: trimmedPattern,
-        targetFolderPath: trimmedFolder,
-        addTags: parsedTags
-      })
-
-      const saved = await mutateRules((currentRules) => ({
-        nextRules: [createdRule, ...currentRules],
-        statusMessage: `已添加规则「${createdRule.name}」。`
-      }))
-      if (saved && mountedRef.current) {
-        setRuleName('')
-        setPattern('')
-        setTargetFolderPath('')
-        setTagsInput('')
-      }
-    } catch (error) {
-      console.warn('[Curator] 创建自动归类规则失败', error)
-      if (!mountedRef.current) {
-        return
-      }
-      setStatusMessage(extractErrorMessage(error, '创建规则失败，请检查输入。'))
-      setStatusTone('error')
+    const alreadyOpen = editor?.mode === 'new'
+    setDrafts((current) => ({
+      ...current,
+      [NEW_RULE_KEY]: preset
+        ? createPresetRoutingRuleDraft(preset)
+        : alreadyOpen && current[NEW_RULE_KEY]
+          ? current[NEW_RULE_KEY]
+          : createEmptyRoutingRuleDraft()
+    }))
+    setDraftError(null)
+    setEditor({ mode: 'new' })
+    if (alreadyOpen) {
+      requestRulesFocus([editorPatternSelector(NEW_RULE_KEY)])
     }
   }
 
-  const handleApplyPreset = async (preset: RoutingRulePreset) => {
-    if (isBusy) {
+  const handleOpenEditRule = (rule: BookmarkRoutingRule) => {
+    if (rulesLocked) {
+      return
+    }
+    if (editor?.mode === 'edit' && editor.ruleId === rule.id) {
+      requestRulesFocus([editorPatternSelector(rule.id)])
+      return
+    }
+    setDrafts((current) => ({ ...current, [rule.id]: createRoutingRuleDraft(rule) }))
+    setDraftError(null)
+    setEditor({ mode: 'edit', ruleId: rule.id })
+  }
+
+  const handleCancelEditor = () => {
+    const closing = editor
+    setEditor(null)
+    setDraftError(null)
+    requestRulesFocus(
+      closing?.mode === 'edit'
+        ? [ruleEditSelector(closing.ruleId), '#rules-new-rule']
+        : ['#rules-new-rule', '#rules-empty-new-rule']
+    )
+  }
+
+  const handleSubmitDraft = async () => {
+    if (!editor || rulesLocked || savingRulesRef.current) {
+      return
+    }
+    const submittedKey = editorKey
+    const editingRuleId = editor.mode === 'edit' ? editor.ruleId : ''
+    const submitted = drafts[submittedKey]
+    if (!submitted) {
+      return
+    }
+    const pattern = normalizeRoutingRulePatternInput(submitted.field, submitted.pattern)
+    const addTags = parseRuleTagsInput(submitted.tagsInput)
+    const targetFolderPath = (submitted.targetFolderPath ?? '').trim()
+    const condition = { field: submitted.field, operator: submitted.operator, pattern }
+    const reject = (error: RoutingRuleDraftError) => setDraftError({ key: submittedKey, error })
+    const duplicateMessage = '已有一条相同条件的规则，可以直接编辑那一条。'
+    const hasDuplicate = (candidates: readonly BookmarkRoutingRule[]) =>
+      candidates.some((rule) => rule.id !== editingRuleId && isSameRoutingRuleCondition(rule, condition))
+
+    if (pattern !== submitted.pattern) {
+      updateDraft(submittedKey, { pattern })
+    }
+    if (!pattern) {
+      reject({ target: 'pattern', message: '填写要匹配的内容。' })
+      return
+    }
+    if (!targetFolderPath && addTags.length === 0) {
+      reject({ target: 'folder', message: '选择要移到的文件夹，或者填写标签。' })
+      return
+    }
+    if (hasDuplicate(rules)) {
+      reject({ target: 'pattern', message: duplicateMessage })
       return
     }
 
-    const createdRule = createBookmarkRoutingRule({
-      enabled: true,
-      name: preset.name,
-      field: preset.field,
-      operator: preset.operator,
-      pattern: preset.pattern,
-      targetFolderPath: preset.targetFolderPath,
-      addTags: preset.addTags
-    })
-    await mutateRules((currentRules) => {
-      if (currentRules.some((existing) => isSameRuleDefinition(existing, preset))) {
-        return {
-          nextRules: currentRules,
-          statusMessage: `预设规则「${preset.name}」已存在于规则列表中。`,
-          statusTone: 'neutral',
-          applied: false
-        }
+    const outcome = { ruleId: '', missing: false, duplicate: false }
+    const result = await mutateRules((currentRules) => {
+      if (hasDuplicate(currentRules)) {
+        outcome.duplicate = true
+        return { nextRules: currentRules, applied: false }
       }
-      return {
-        nextRules: [createdRule, ...currentRules],
-        statusMessage: `已添加预设规则「${preset.name}」。`
+      if (!editingRuleId) {
+        const createdRule = createBookmarkRoutingRule({
+          enabled: true,
+          name: pattern,
+          ...condition,
+          targetFolderPath,
+          addTags
+        })
+        outcome.ruleId = createdRule.id
+        return { nextRules: [createdRule, ...currentRules] }
       }
+      const existingRule = currentRules.find((rule) => rule.id === editingRuleId)
+      if (!existingRule) {
+        outcome.missing = true
+        return { nextRules: currentRules, applied: false }
+      }
+      const updatedRule = createBookmarkRoutingRule({
+        ...existingRule,
+        name: existingRule.name === existingRule.pattern ? pattern : existingRule.name,
+        ...condition,
+        targetFolderPath,
+        addTags
+      })
+      outcome.ruleId = updatedRule.id
+      return { nextRules: currentRules.map((rule) => (rule.id === editingRuleId ? updatedRule : rule)) }
     })
+    if (!mountedRef.current) {
+      return
+    }
+    if (result.applied) {
+      setEditor((current) => {
+        const currentKey = current ? (current.mode === 'new' ? NEW_RULE_KEY : current.ruleId) : ''
+        return currentKey === submittedKey ? null : current
+      })
+      requestRulesFocus([ruleEditSelector(outcome.ruleId), '#rules-new-rule'])
+      return
+    }
+    if (outcome.duplicate) {
+      reject({ target: 'pattern', message: duplicateMessage })
+      return
+    }
+    if (outcome.missing) {
+      setEditor(null)
+      setRulesNotice({ message: '这条规则已在别处删除。', tone: 'warning' })
+      return
+    }
+    reject({ target: 'form', message: result.error || '保存规则失败，请稍后重试。' })
   }
 
   const handleToggleRule = async (ruleId: string, enabled: boolean) => {
-    if (isBusy) {
+    if (rulesLocked || savingRulesRef.current) {
       return
     }
-    await mutateRules((currentRules) => {
-      const targetRule = currentRules.find((rule) => rule.id === ruleId)
-      if (!targetRule) {
-        return {
-          nextRules: currentRules,
-          statusMessage: '该规则已不存在，规则列表已同步更新。',
-          statusTone: 'neutral',
-          applied: false
-        }
-      }
-      return {
-        nextRules: currentRules.map((rule) =>
-          rule.id === ruleId ? { ...rule, enabled } : rule
-        ),
-        statusMessage: `${enabled ? '已启用' : '已停用'}规则「${targetRule.name || '未命名规则'}」。`
-      }
-    })
+    const result = await mutateRules((currentRules) => (
+      currentRules.some((rule) => rule.id === ruleId)
+        ? { nextRules: currentRules.map((rule) => (rule.id === ruleId ? { ...rule, enabled } : rule)) }
+        : { nextRules: currentRules, applied: false }
+    ))
+    showRulesError(result.error)
   }
 
   const handleDeleteRule = async (ruleId: string) => {
-    if (isBusy) {
+    if (rulesLocked || savingRulesRef.current) {
       return
     }
-    await mutateRules((currentRules) => {
+    const index = rules.findIndex((rule) => rule.id === ruleId)
+    const position = captureRoutingRulePosition(rules, ruleId)
+    if (index < 0 || !position) {
+      return
+    }
+    const neighbour = rules[index + 1] ?? rules[index - 1] ?? null
+    if (editor?.mode === 'edit' && editor.ruleId === ruleId) {
+      setEditor(null)
+      setDraftError(null)
+    }
+    const removal: { rule: BookmarkRoutingRule | null } = { rule: null }
+    const result = await mutateRules((currentRules) => {
       const targetRule = currentRules.find((rule) => rule.id === ruleId)
       if (!targetRule) {
-        return {
-          nextRules: currentRules,
-          statusMessage: '该规则已不存在，规则列表已同步更新。',
-          statusTone: 'neutral',
-          applied: false
-        }
+        return { nextRules: currentRules, applied: false }
       }
-      return {
-        nextRules: currentRules.filter((rule) => rule.id !== ruleId),
-        statusMessage: `已删除规则「${targetRule.name || '未命名规则'}」。`
+      removal.rule = targetRule
+      return { nextRules: currentRules.filter((rule) => rule.id !== ruleId) }
+    }, '删除规则失败，请稍后重试。')
+    const removedRule = removal.rule
+    if (!result.applied || !removedRule) {
+      showRulesError(result.error)
+      return
+    }
+    requestRulesFocus(
+      neighbour
+        ? [ruleEditSelector(neighbour.id), '#rules-new-rule']
+        : ['#rules-new-rule', '#rules-empty-new-rule']
+    )
+    const restoreRemovedRule = async () => {
+      const restored = await mutateRules(
+        (currentRules) => ({ nextRules: restoreRoutingRule(currentRules, removedRule, position) }),
+        '恢复规则失败，请稍后重试。'
+      )
+      if (!restored.applied) {
+        showOptionsUndoToast({
+          title: '恢复规则失败',
+          detail: restored.error || '请稍后重试。',
+          tone: 'error',
+          onUndo: restoreRemovedRule
+        })
       }
-    })
+    }
+    showOptionsUndoToast({ title: '已删除规则', detail: describeRule(removedRule), onUndo: restoreRemovedRule })
   }
 
   const handleMoveRule = async (ruleId: string, direction: 'up' | 'down') => {
-    if (isBusy) {
+    if (rulesLocked || savingRulesRef.current) {
       return
     }
-    await mutateRules((currentRules) => {
+    const list = ruleListRef.current
+    const tops = new Map<string, number>()
+    if (list && !shouldSkipMotion()) {
+      for (const row of list.querySelectorAll<HTMLElement>('[data-rule-row-id]')) {
+        tops.set(row.dataset.ruleRowId ?? '', row.offsetTop)
+      }
+    }
+    const movedRow = list?.querySelector<HTMLElement>('[data-rule-row-id="' + CSS.escape(ruleId) + '"]')
+    pendingReorderRef.current = {
+      ruleId,
+      direction,
+      hadFocus: Boolean(movedRow?.contains(document.activeElement)),
+      tops
+    }
+    const result = await mutateRules((currentRules) => {
       const reordered = reorderRoutingRules(currentRules, ruleId, direction)
-      const changed = reordered.some((rule, index) => rule.id !== currentRules[index]?.id)
-      if (!changed) {
-        return {
-          nextRules: currentRules,
-          statusMessage: '',
-          statusTone: 'neutral',
-          applied: false
-        }
-      }
-      const targetRule = currentRules.find((rule) => rule.id === ruleId)
-      return {
-        nextRules: reordered,
-        statusMessage: `已调整规则「${targetRule?.name || '未命名规则'}」的匹配优先级。`
-      }
+      const changed = reordered.some((rule, ruleIndex) => rule.id !== currentRules[ruleIndex]?.id)
+      return { nextRules: changed ? reordered : currentRules, applied: changed }
     })
+    if (!result.applied) {
+      pendingReorderRef.current = null
+      showRulesError(result.error)
+    }
+  }
+
+  const handleScopeChange = (nextOnlyInbox: boolean) => {
+    if (isBusy || nextOnlyInbox === onlyInbox) {
+      return
+    }
+    previewVersionRef.current += 1
+    setOnlyInbox(nextOnlyInbox)
+    if (previewSnapshotRef.current) {
+      setStatusMessage('')
+      setStatusTone('neutral')
+    }
+    updatePreviewSnapshot(null)
   }
 
   const computeLivePreview = useCallback(
@@ -1387,9 +1645,37 @@ export function DomainRulesSection({ active = true }: DomainRulesSectionProps = 
   }
 
   const previewMatches = previewSnapshot?.matches ?? []
-  const previewMoveCount = previewMatches.filter((item) => item.needsMove).length
-  const previewTagCount = previewMatches.filter((item) => item.needsTags).length
-  const visibleStatusText = statusMessage || RESTING_STATUS_RESERVE[0]
+  if (previewMatches.length > 0) {
+    lastPreviewMatchesRef.current = previewMatches
+  }
+  const listedPreviewMatches = previewMatches.length > 0 ? previewMatches : lastPreviewMatchesRef.current
+  const disabledRuleCount = rules.length - enabledRuleCount
+  const ruleIndexById = new Map(rules.map((rule, index) => [rule.id, index]))
+  const ruleEntries = useListExit(rules, (rule) => rule.id)
+  const showEmptyState = !loadingRules && !loadError && rules.length === 0 && editor?.mode !== 'new'
+  const visibleStatusText =
+    statusMessage || (enabledRuleCount === 0 ? NO_ENABLED_RULE_STATUS : RESTING_STATUS_RESERVE[0])
+  const applying = busyAction === 'apply'
+
+  const renderEditor = (key: string) => {
+    const keyDraft = drafts[key]
+    if (!keyDraft) {
+      return null
+    }
+    return (
+      <RoutingRuleEditor
+        idPrefix={getEditorIdPrefix(key)}
+        mode={key === NEW_RULE_KEY ? 'new' : 'edit'}
+        draft={keyDraft}
+        folders={folders}
+        error={draftError?.key === key ? draftError.error : null}
+        disabled={rulesLocked || editorKey !== key}
+        onDraftChange={(patch) => updateDraft(key, patch)}
+        onSubmit={() => void handleSubmitDraft()}
+        onCancel={handleCancelEditor}
+      />
+    )
+  }
 
   return (
     <div>
@@ -1422,319 +1708,263 @@ export function DomainRulesSection({ active = true }: DomainRulesSectionProps = 
         className="outline-none"
         hidden={activeTab !== 'rules'}
       >
-      <dl className={SUMMARY_GRID_CLASS}>
-        <div className={SUMMARY_CELL_CLASS}>
-          <dt className={SUMMARY_LABEL_CLASS}>规则总数</dt>
-          <dd className={SUMMARY_VALUE_CLASS}>{rules.length}</dd>
-        </div>
-        <div className={SUMMARY_CELL_CLASS}>
-          <dt className={SUMMARY_LABEL_CLASS}>已启用规则</dt>
-          <dd className={SUMMARY_VALUE_CLASS}>{enabledRuleCount}</dd>
-        </div>
-        <div className={SUMMARY_CELL_CLASS}>
-          <dt className={SUMMARY_LABEL_CLASS}>最近预览命中</dt>
-          <dd className={SUMMARY_VALUE_CLASS}>
-            {previewSnapshot ? previewMatches.length : '—'}
-          </dd>
-        </div>
-      </dl>
-
-      <section className={RULES_TOOL_PANEL_CLASS} aria-labelledby="rules-create-title">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="min-w-0">
-            <h2 id="rules-create-title" className="m-0 text-sm font-semibold text-ds-text-primary">
-              新建归类规则
-            </h2>
-          </div>
-        </div>
-
-        <div className="mt-4 flex flex-wrap items-center gap-2" aria-label="快速预设模板">
-          <span className="text-xs text-ds-text-muted">快速预设：</span>
-          {ROUTING_RULE_PRESETS.map((preset) => (
-            <button
-              key={preset.id}
-              type="button"
-              className={PRESET_CHIP_CLASS}
-              disabled={isBusy}
-              onClick={() => void handleApplyPreset(preset)}
-            >
-              <Icon name="Sparkles" size={12} aria-hidden="true" />
-              <span>{preset.label}</span>
-            </button>
-          ))}
-        </div>
-
-        <form
-          className={FORM_GRID_CLASS}
-          onKeyDown={(event) => {
-            if ((event.metaKey || event.ctrlKey) && event.key === 'Enter' && !event.nativeEvent.isComposing && !isBusy) {
-              event.preventDefault()
-              event.currentTarget.requestSubmit()
-            }
-          }}
-          onSubmit={(event) => void handleCreateRule(event)}
-        >
-          <div className="grid min-w-0 gap-2">
-            <span className="text-xs text-ds-text-secondary">匹配字段</span>
-            <ToggleGroup
-              id="routing-rule-field"
-              aria-label="选择匹配字段"
-              slidingIndicator
-              value={field}
-              disabled={isBusy}
-              className="grid h-9 w-full grid-cols-3"
-              itemClassName="justify-center px-2 text-xs"
-              items={FIELD_OPTIONS.map((item) => ({ value: item.value, label: item.label }))}
-              onValueChange={(values) => {
-                const nextValue = values[0]
-                if (nextValue === 'domain' || nextValue === 'url' || nextValue === 'title') {
-                  setField(nextValue)
-                }
-              }}
-            />
-          </div>
-
-          <div className="min-w-0">
-            <Select
-              id="routing-rule-operator"
-              label="匹配方式"
-              ariaLabel="选择匹配方式"
-              value={operator}
-              options={OPERATOR_OPTIONS}
-              disabled={isBusy}
-              onValueChange={(nextValue) => {
-                if (
-                  nextValue === 'contains' ||
-                  nextValue === 'equals' ||
-                  nextValue === 'startsWith' ||
-                  nextValue === 'endsWith'
-                ) {
-                  setOperator(nextValue)
-                }
-              }}
-              triggerClassName="h-9 w-full"
-              className="!gap-2"
-            />
-          </div>
-
-          <div className="min-w-0">
-            <label htmlFor="routing-rule-pattern" className={FIELD_LABEL_CLASS}>
-              匹配内容
-            </label>
-            <Input
-              id="routing-rule-pattern"
-              value={pattern}
-              disabled={isBusy}
-              placeholder={
-                field === 'domain'
-                  ? '例如：github.com'
-                  : field === 'url'
-                    ? '例如：/docs/'
-                    : '例如：教程'
-              }
-              onChange={(event) => setPattern(event.target.value)}
-            />
-          </div>
-
-          <div className="min-w-0">
-            <label htmlFor="routing-rule-name" className={FIELD_LABEL_CLASS}>
-              规则名称（可选）
-            </label>
-            <Input
-              id="routing-rule-name"
-              value={ruleName}
-              disabled={isBusy}
-              placeholder={deriveRoutingRuleNamePlaceholder(ruleName, pattern)}
-              onChange={(event) => setRuleName(event.target.value)}
-            />
-          </div>
-
-          <div className="min-w-0">
-            <label htmlFor="routing-rule-folder" className={FIELD_LABEL_CLASS}>
-              目标文件夹路径（可选）
-            </label>
-            <Input
-              id="routing-rule-folder"
-              value={targetFolderPath}
-              disabled={isBusy}
-              placeholder="例如：技术/前端（不存在时自动创建）"
-              onChange={(event) => setTargetFolderPath(event.target.value)}
-            />
-          </div>
-
-          <div className="min-w-0">
-            <label htmlFor="routing-rule-tags" className={FIELD_LABEL_CLASS}>
-              自动补充标签（可选，逗号分隔）
-            </label>
-            <Input
-              id="routing-rule-tags"
-              value={tagsInput}
-              disabled={isBusy}
-              placeholder="例如：开源, 文档"
-              onChange={(event) => setTagsInput(event.target.value)}
-            />
-          </div>
-
-          <div className="col-span-full flex flex-wrap items-center justify-end gap-2 pt-1">
-            <Button size="sm" type="submit" variant="primary" disabled={isBusy} className="!px-3">
-              <Icon name="Plus" size={14} aria-hidden="true" />
-              <span>添加规则</span>
-            </Button>
-          </div>
-        </form>
-      </section>
-
-      <section className={RULES_TOOL_PANEL_CLASS} aria-label="批量归类执行操作">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <Checkbox
-            checked={onlyInbox}
-            disabled={isBusy}
-            onCheckedChange={(checked) => {
-              previewVersionRef.current += 1
-              setOnlyInbox(Boolean(checked))
-              updatePreviewSnapshot(null)
-            }}
-            label="仅整理待整理书签"
-          />
-
-          <div className="flex flex-wrap items-center gap-2">
-            <Button
-              size="sm"
-              type="button"
-              variant="secondary"
-              disabled={isBusy || enabledRuleCount === 0}
-              onClick={() => void handlePreviewMatches()}
-              className="!px-3"
-            >
-              <Icon name="Search" size={14} aria-hidden="true" />
-              <StableLabel
-                reserve={['预览匹配', '正在预览…']}
-                text={busyAction === 'preview' ? '正在预览…' : '预览匹配'}
-              />
-            </Button>
-            <Button
-              size="sm"
-              type="button"
-              variant="primary"
-              disabled={isBusy || enabledRuleCount === 0 || !previewSnapshot || previewMatches.length === 0}
-              onClick={() => void handleExecuteRouting()}
-              className="!px-3"
-            >
-              <Icon name="Play" size={14} aria-hidden="true" />
-              <StableLabel
-                reserve={['执行批量归类', '正在执行…']}
-                text={busyAction === 'apply' ? '正在执行…' : '执行批量归类'}
-              />
-            </Button>
-            <Button
-              size="sm"
-              type="button"
-              variant="secondary"
-              disabled={busyAction !== 'apply' || applyStopping}
-              onClick={handleStopRouting}
-              className="!px-3"
-            >
-              <StableLabel
-                reserve={['停止', '停止中…']}
-                text={applyStopping ? '停止中…' : '停止'}
-              />
-            </Button>
-            <Button
-              size="sm"
-              type="button"
-              variant="secondary"
-              disabled={isBusy || !lastAppliedUndo}
-              onClick={() => void handleUndoLastRouting()}
-              className="!px-3"
-            >
-              <Icon name="RotateCcw" size={14} aria-hidden="true" />
-              <StableLabel
-                reserve={['撤销上次批量归类', '正在撤销…']}
-                text={busyAction === 'undo' ? '正在撤销…' : '撤销上次批量归类'}
-              />
-            </Button>
-          </div>
-        </div>
-
-        <StatusMessage
-          className={STATUS_CLASS}
-          reserve={RESTING_STATUS_RESERVE}
-          tone={statusTone}
-        >
-          {visibleStatusText}
-        </StatusMessage>
-      </section>
-
-      {previewSnapshot ? (
-        <section className={RULES_LIST_SECTION_CLASS} aria-labelledby="rules-preview-title">
-          <div className={RULES_LIST_HEADER_CLASS}>
+        <section ref={rulesCardRef} className={RULES_CARD_CLASS} aria-labelledby="rules-list-title">
+          <div className={RULES_CARD_HEADER_CLASS}>
             <div className="min-w-0">
-              <h2 id="rules-preview-title" className="m-0 text-sm font-semibold text-ds-text-primary">
-                匹配预览结果
+              <h2 id="rules-list-title" className={RULES_CARD_TITLE_CLASS}>
+                规则
+                {rules.length > 0 ? (
+                  <span className="ml-2 font-normal tabular-nums text-ds-text-muted">
+                    {rules.length} 条{disabledRuleCount > 0 ? ' · ' + disabledRuleCount + ' 条已停用' : ''}
+                  </span>
+                ) : null}
               </h2>
-              <p className="m-0 mt-1 text-xs text-ds-text-muted">
-                已扫描 {previewSnapshot.scannedCount} 条
-                {previewSnapshot.onlyInbox ? '待整理' : ''}
-                书签 · 待移动 {previewMoveCount} 条 · 待补标签 {previewTagCount} 条
-              </p>
+              {rules.length > 0 || rulesNotice ? (
+                <StatusMessage
+                  className={RULES_CARD_HINT_CLASS}
+                  reserve={[RULES_HINT]}
+                  tone={rulesNotice?.tone ?? 'neutral'}
+                >
+                  <span className={rulesNotice ? undefined : 'text-ds-text-muted'}>
+                    {rulesNotice?.message || RULES_HINT}
+                  </span>
+                </StatusMessage>
+              ) : null}
             </div>
-            <Badge tone={previewMatches.length > 0 ? 'success' : 'neutral'} className="tabular-nums !py-1">
-              {previewMatches.length} 条待执行
-            </Badge>
+            {rules.length > 0 ? (
+              <Button
+                id="rules-new-rule"
+                size="sm"
+                type="button"
+                variant="secondary"
+                disabled={rulesLocked}
+                onClick={() => handleOpenNewRule()}
+                className="!px-3 shrink-0"
+              >
+                <Icon name="Plus" size={14} aria-hidden="true" />
+                <span>新建规则</span>
+              </Button>
+            ) : null}
           </div>
 
-          {previewMatches.length === 0 ? (
-            <div className="px-4 py-6 text-xs text-ds-text-secondary">
-              当前范围内没有需要移动或新增标签的书签。
+          <MotionDisclosure open={editor?.mode === 'new'}>
+            <div className="border-t border-ds-border-subtle px-6 py-4 max-[760px]:px-4">
+              {renderEditor(NEW_RULE_KEY)}
             </div>
-          ) : (
-            <>
-              <ul className="m-0 flex max-h-[420px] list-none flex-col divide-y divide-ds-border-subtle overflow-y-auto p-0">
-                {previewMatches.slice(0, visibleLimit).map((match) => (
-                <li key={match.bookmarkId} className={RULES_LIST_ROW_CLASS}>
-                  <div className="flex flex-wrap items-start justify-between gap-2">
-                    <div className="min-w-0 flex-1">
-                      <strong className="block truncate text-[14px] font-semibold leading-5 text-ds-text-primary">
+          </MotionDisclosure>
+
+          {loadError && rules.length === 0 ? (
+            <div className="border-t border-ds-border-subtle">
+              <EmptyState
+                size="card"
+                icon="AlertTriangle"
+                title="读取规则失败"
+                description={loadError}
+                live
+                actions={
+                  <Button size="sm" type="button" variant="secondary" className="!px-3" onClick={() => void loadRules()}>
+                    <Icon name="RefreshCw" size={14} aria-hidden="true" />
+                    <span>重试</span>
+                  </Button>
+                }
+              />
+            </div>
+          ) : null}
+
+          {showEmptyState ? (
+            <div className="border-t border-ds-border-subtle">
+              <EmptyState
+                size="card"
+                icon="ListChecks"
+                title="还没有归类规则"
+                description="新收藏的书签会按规则自动移到指定文件夹，并加上标签。"
+                actions={
+                  <div className="grid justify-items-center gap-3">
+                    <Button
+                      id="rules-empty-new-rule"
+                      size="sm"
+                      type="button"
+                      variant="primary"
+                      disabled={rulesLocked}
+                      className="!px-3"
+                      onClick={() => handleOpenNewRule()}
+                    >
+                      <Icon name="Plus" size={14} aria-hidden="true" />
+                      <span>新建规则</span>
+                    </Button>
+                    <div
+                      className="flex flex-wrap items-center justify-center gap-2"
+                      role="group"
+                      aria-labelledby="rules-preset-label"
+                    >
+                      <span id="rules-preset-label" className="text-xs text-ds-text-muted">从常用网站开始</span>
+                      {ROUTING_RULE_PRESETS.map((preset) => (
+                        <button
+                          key={preset.id}
+                          type="button"
+                          className={PRESET_CHIP_CLASS}
+                          disabled={rulesLocked}
+                          onClick={() => handleOpenNewRule(preset)}
+                        >
+                          {preset.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                }
+              />
+            </div>
+          ) : null}
+
+          {ruleEntries.length > 0 ? (
+            <ul ref={ruleListRef} className="relative m-0 list-none p-0" aria-label="规则列表">
+              {ruleEntries.map((entry) => {
+                const rule = entry.item
+                const index = ruleIndexById.get(rule.id) ?? -1
+                return (
+                  <li key={entry.key} data-rule-row-id={entry.key} className="relative">
+                    <div
+                      ref={entry.ref}
+                      className="t-list-exit"
+                      data-exiting={entry.exiting ? 'true' : 'false'}
+                      data-entering={enteringRuleIds.has(entry.key) ? 'true' : undefined}
+                      inert={entry.exiting || undefined}
+                    >
+                      <div className="t-list-exit-inner">
+                        <RoutingRuleRow
+                          rule={rule}
+                          target={describeRoutingRuleTarget(rule.targetFolderPath, folders)}
+                          editing={editor?.mode === 'edit' && editor.ruleId === rule.id}
+                          locked={rulesLocked || entry.exiting}
+                          showMove={rules.length > 1}
+                          canMoveUp={index > 0}
+                          canMoveDown={index >= 0 && index < rules.length - 1}
+                          onToggle={(enabled) => void handleToggleRule(rule.id, enabled)}
+                          onEdit={() => handleOpenEditRule(rule)}
+                          onMove={(direction) => void handleMoveRule(rule.id, direction)}
+                          onDelete={() => void handleDeleteRule(rule.id)}
+                        >
+                          {renderEditor(rule.id)}
+                        </RoutingRuleRow>
+                      </div>
+                    </div>
+                  </li>
+                )
+              })}
+            </ul>
+          ) : null}
+        </section>
+
+        {rules.length > 0 || lastAppliedUndo || busyAction !== 'idle' ? (
+          <section className={RULES_CARD_CLASS} aria-labelledby="rules-run-title">
+            <div className={RUN_CARD_HEADER_CLASS}>
+              <h2 id="rules-run-title" className={RULES_CARD_TITLE_CLASS}>整理现有书签</h2>
+              <div className="flex min-w-0 flex-wrap items-center gap-2">
+                <ToggleGroup
+                  aria-label="整理范围"
+                  slidingIndicator
+                  value={onlyInbox ? 'inbox' : 'all'}
+                  disabled={isBusy}
+                  className="grid h-8 grid-cols-2"
+                  itemClassName="justify-center px-3 text-xs"
+                  items={SCOPE_ITEMS}
+                  onValueChange={(values) => {
+                    const nextScope = values[0]
+                    if (nextScope === 'all' || nextScope === 'inbox') {
+                      handleScopeChange(nextScope === 'inbox')
+                    }
+                  }}
+                />
+                <Button
+                  size="sm"
+                  type="button"
+                  variant="secondary"
+                  disabled={applying ? applyStopping : isBusy || enabledRuleCount === 0}
+                  onClick={applying ? handleStopRouting : () => void handlePreviewMatches()}
+                  className="!px-3"
+                >
+                  <Icon name={applying ? 'Pause' : 'Search'} size={14} aria-hidden="true" />
+                  <StableLabel
+                    reserve={RUN_SECONDARY_LABELS}
+                    text={applying ? (applyStopping ? '停止中…' : '停止') : busyAction === 'preview' ? '正在预览…' : '预览匹配'}
+                  />
+                </Button>
+                <Button
+                  size="sm"
+                  type="button"
+                  variant="primary"
+                  disabled={isBusy || enabledRuleCount === 0 || !previewSnapshot || previewMatches.length === 0}
+                  focusableWhenDisabled={applying}
+                  onClick={() => void handleExecuteRouting()}
+                  className="!px-3"
+                >
+                  <Icon name="Play" size={14} aria-hidden="true" />
+                  <StableLabel reserve={RUN_PRIMARY_LABELS} text={applying ? '正在执行…' : '执行归类'} />
+                </Button>
+              </div>
+            </div>
+
+            <div className="flex min-w-0 items-center gap-3 px-6 pb-4 max-[760px]:px-4">
+              <StatusMessage className={STATUS_CLASS} reserve={RESTING_STATUS_RESERVE} tone={statusTone}>
+                {visibleStatusText}
+              </StatusMessage>
+              {lastAppliedUndo || busyAction === 'undo' ? (
+                <Button
+                  size="sm"
+                  type="button"
+                  variant="ghost"
+                  disabled={isBusy || !lastAppliedUndo}
+                  onClick={() => void handleUndoLastRouting()}
+                  className="!px-3 shrink-0"
+                >
+                  <Icon name="RotateCcw" size={14} aria-hidden="true" />
+                  <StableLabel
+                    reserve={['撤销上次归类', '正在撤销…']}
+                    text={busyAction === 'undo' ? '正在撤销…' : '撤销上次归类'}
+                  />
+                </Button>
+              ) : null}
+            </div>
+
+            <MotionDisclosure open={previewMatches.length > 0}>
+              <ul
+                className="m-0 max-h-[420px] list-none overflow-y-auto overscroll-contain border-t border-ds-border-subtle p-0"
+                aria-label="匹配预览"
+              >
+                {listedPreviewMatches.slice(0, visibleLimit).map((match) => (
+                  <li key={match.bookmarkId} className={PREVIEW_ROW_CLASS}>
+                    <div className="flex min-w-0 items-baseline justify-between gap-3">
+                      <strong className="min-w-0 truncate text-sm font-medium leading-5 text-ds-text-primary">
                         {match.title}
                       </strong>
-                      <span className="mt-1 block truncate font-mono text-xs text-ds-text-muted">
-                        {match.url}
+                      <span className="max-w-[40%] shrink-0 truncate text-xs text-ds-text-muted">
+                        {describeRule(match.rule)}
                       </span>
                     </div>
-                    <Badge tone="neutral" className="shrink-0 !py-1">
-                      {match.rule.name}
-                    </Badge>
-                  </div>
-
-                  <div className="mt-2 flex flex-wrap items-center gap-2 text-xs">
-                    {match.needsMove ? (
-                      <span className="inline-flex min-w-0 flex-wrap items-center gap-2 rounded-ds-xs border border-ds-border-subtle bg-ds-page/60 px-2 py-1 text-ds-text-secondary">
-                        <Icon name="Folder" size={12} className="shrink-0 text-ds-text-muted" aria-hidden="true" />
-                        <span className="truncate">{match.currentPath || '根目录'}</span>
-                        <Icon name="ArrowRight" size={12} className="shrink-0 text-ds-accent-text" aria-hidden="true" />
-                        <span className="truncate font-medium text-ds-text-primary">
-                          {match.targetFolderPath}
+                    <span className="mt-1 block truncate font-mono text-xs text-ds-text-muted">{match.url}</span>
+                    <div className="mt-2 flex min-w-0 flex-wrap items-center gap-x-4 gap-y-1 text-xs leading-5 text-ds-text-secondary">
+                      {match.needsMove ? (
+                        <span className="inline-flex min-w-0 max-w-full items-center gap-1">
+                          <Icon name="Folder" size={12} className="shrink-0 text-ds-text-muted" aria-hidden="true" />
+                          <span className="truncate">{match.currentPath || '根目录'}</span>
+                          <Icon name="ArrowRight" size={12} className="shrink-0 text-ds-text-muted" aria-hidden="true" />
+                          <span className="truncate text-ds-text-primary">{match.targetFolderPath}</span>
+                          {match.folderWillBeCreated ? (
+                            <span className="shrink-0 text-ds-warning">（将新建）</span>
+                          ) : null}
                         </span>
-                        {match.folderWillBeCreated ? (
-                          <Badge tone="warning" className="ml-1 !py-1">
-                            新建目录
-                          </Badge>
-                        ) : null}
-                      </span>
-                    ) : null}
-
-                    {match.needsTags
-                      ? match.addTags.map((tag) => (
-                          <Badge key={`${match.bookmarkId}-${tag}`} tone="success" className="!py-1">
-                            +{tag}
-                          </Badge>
-                        ))
-                      : null}
-                  </div>
-                </li>
+                      ) : null}
+                      {match.needsTags ? (
+                        <span className="inline-flex min-w-0 max-w-full items-center gap-1">
+                          <Icon name="Tag" size={12} className="shrink-0 text-ds-text-muted" aria-hidden="true" />
+                          <span className="truncate text-ds-success-text">+{match.addTags.join(' +')}</span>
+                        </span>
+                      ) : null}
+                    </div>
+                  </li>
                 ))}
               </ul>
-              {previewMatches.length > visibleLimit ? (
+              {listedPreviewMatches.length > visibleLimit ? (
                 <div className="flex items-center justify-center border-t border-ds-border-subtle px-4 py-3">
                   <Button
                     size="sm"
@@ -1743,131 +1973,152 @@ export function DomainRulesSection({ active = true }: DomainRulesSectionProps = 
                     onClick={() => setVisibleLimit((current) => current + PREVIEW_PAGE_SIZE)}
                     className="!px-3"
                   >
-                    加载更多（剩余 {previewMatches.length - visibleLimit} 条）
+                    加载更多（剩余 {listedPreviewMatches.length - visibleLimit} 条）
                   </Button>
                 </div>
               ) : null}
-            </>
-          )}
-        </section>
-      ) : null}
+            </MotionDisclosure>
+          </section>
+        ) : null}
+      </div>
+    </div>
+  )
+}
 
-      {!loadingRules && rules.length === 0 ? (
-        <div className="mt-4">
-          <OptionEmptyState
-            title="还没有自动归类规则"
-            description="在上方自定义匹配条件，或直接点击一个快速预设模板，即可按域名、网址或标题自动整理书签。"
+function RoutingRuleRow({
+  rule,
+  target,
+  editing,
+  locked,
+  showMove,
+  canMoveUp,
+  canMoveDown,
+  onToggle,
+  onEdit,
+  onMove,
+  onDelete,
+  children
+}: {
+  rule: BookmarkRoutingRule
+  target: ReturnType<typeof describeRoutingRuleTarget>
+  editing: boolean
+  locked: boolean
+  showMove: boolean
+  canMoveUp: boolean
+  canMoveDown: boolean
+  onToggle: (enabled: boolean) => void
+  onEdit: () => void
+  onMove: (direction: 'up' | 'down') => void
+  onDelete: () => void
+  children: ReactNode
+}) {
+  const summary = describeRule(rule)
+  const menuActions: OptionMenuAction[] = [
+    ...(showMove
+      ? [
+          { id: 'up', label: '上移', icon: 'ArrowUp', disabled: locked || !canMoveUp, onSelect: () => onMove('up') },
+          { id: 'down', label: '下移', icon: 'ArrowDown', disabled: locked || !canMoveDown, onSelect: () => onMove('down') }
+        ] satisfies OptionMenuAction[]
+      : []),
+    { id: 'delete', label: '删除', icon: 'Trash2', danger: true, separatorBefore: showMove, disabled: locked, onSelect: onDelete }
+  ]
+  return (
+    <div className={cx(RULE_ROW_CLASS, editing ? 'bg-ds-hover/40' : 'bg-ds-surface-1 hover:bg-ds-hover/65')}>
+      <div className="flex min-w-0 items-start gap-3">
+        <div className="pt-1">
+          <SwitchControl
+            checked={rule.enabled}
+            disabled={locked}
+            aria-label={'启用规则：' + summary}
+            onCheckedChange={(checked) => onToggle(Boolean(checked))}
           />
         </div>
-      ) : null}
-
-      {rules.length > 0 ? (
-        <section className={RULES_LIST_SECTION_CLASS} aria-labelledby="rules-list-title">
-          <div className={RULES_LIST_HEADER_CLASS}>
-            <div className="min-w-0">
-              <h2 id="rules-list-title" className="m-0 text-sm font-semibold text-ds-text-primary">
-                已保存规则
-              </h2>
-              <p className="m-0 mt-1 text-xs text-ds-text-muted">
-                按从上到下的顺序命中第一条已启用规则。
-              </p>
-            </div>
-            <Badge tone="neutral" className="tabular-nums !py-1">
-              {enabledRuleCount} / {rules.length} 启用
-            </Badge>
-          </div>
-
-          <ul className="m-0 flex max-h-[460px] list-none flex-col divide-y divide-ds-border-subtle overflow-y-auto p-0">
-            {rules.map((rule, ruleIndex) => (
-              <li key={rule.id} className={RULES_LIST_ROW_CLASS}>
-                <div className="flex flex-wrap items-center justify-between gap-3">
-                  <div className="flex min-w-0 flex-1 items-start gap-3">
-                    <div className="pt-1">
-                      <SwitchControl
-                        checked={rule.enabled}
-                        disabled={isBusy}
-                        aria-label={`启用或停用规则：${rule.name}`}
-                        onCheckedChange={(checked) => void handleToggleRule(rule.id, Boolean(checked))}
-                      />
-                    </div>
-
-                    <div className="min-w-0 flex-1">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <strong
-                          className={`truncate text-[14px] font-semibold leading-5 ${
-                            rule.enabled ? 'text-ds-text-primary' : 'text-ds-text-muted'
-                          }`}
-                        >
-                          {rule.name}
-                        </strong>
-                        <Badge tone="neutral" className="!py-1">
-                          {FIELD_LABEL_MAP[rule.field]} · {OPERATOR_LABEL_MAP[rule.operator]} · {rule.pattern}
-                        </Badge>
-                      </div>
-
-                      <div className="mt-2 flex flex-wrap items-center gap-2 text-xs text-ds-text-secondary">
-                        {rule.targetFolderPath ? (
-                          <span className="inline-flex items-center gap-1 rounded-ds-xs border border-ds-border-subtle bg-ds-page/60 px-2 py-1">
-                            <Icon name="FolderPlus" size={12} className="shrink-0 text-ds-text-muted" aria-hidden="true" />
-                            <span>{rule.targetFolderPath}</span>
-                          </span>
-                        ) : null}
-                        {rule.addTags.map((tag) => (
-                          <span
-                            key={`${rule.id}-tag-${tag}`}
-                            className="inline-flex items-center gap-1 rounded-ds-xs border border-ds-border-subtle bg-ds-page/60 px-2 py-1"
-                          >
-                            <Icon name="Tag" size={11} className="shrink-0 text-ds-text-muted" aria-hidden="true" />
-                            <span>{tag}</span>
-                          </span>
-                        ))}
-                      </div>
-                    </div>
-                  </div>
-
-                  <div className="flex shrink-0 items-center gap-1">
-                    <Button
-                      size="icon-sm"
-                      type="button"
-                      variant="ghost"
-                      disabled={isBusy || ruleIndex === 0}
-                      aria-label={`上移规则：${rule.name}`}
-                      title="上移优先级"
-                      onClick={() => void handleMoveRule(rule.id, 'up')}
-                    >
-                      <Icon name="ArrowUp" size={14} aria-hidden="true" />
-                    </Button>
-                    <Button
-                      size="icon-sm"
-                      type="button"
-                      variant="ghost"
-                      disabled={isBusy || ruleIndex === rules.length - 1}
-                      aria-label={`下移规则：${rule.name}`}
-                      title="下移优先级"
-                      onClick={() => void handleMoveRule(rule.id, 'down')}
-                    >
-                      <Icon name="ArrowDown" size={14} aria-hidden="true" />
-                    </Button>
-                    <Button
-                      size="sm"
-                      type="button"
-                      variant="ghost"
-                      disabled={isBusy}
-                      aria-label={`删除规则：${rule.name}`}
-                      onClick={() => void handleDeleteRule(rule.id)}
-                      className="!px-3"
-                    >
-                      <Icon name="Trash2" size={14} aria-hidden="true" />
-                      <span>删除</span>
-                    </Button>
-                  </div>
-                </div>
-              </li>
-            ))}
-          </ul>
-        </section>
-      ) : null}
+        <button
+          type="button"
+          data-rule-edit={rule.id}
+          disabled={locked}
+          aria-label={'编辑规则：' + summary}
+          className="min-w-0 flex-1 cursor-pointer rounded-ds-sm text-left outline-none focus-visible:shadow-ds-focus disabled:cursor-default"
+          onClick={onEdit}
+        >
+          <span
+            className={cx(
+              'block truncate text-sm leading-6 transition-colors duration-ds-fast ease-ds-standard',
+              rule.enabled ? 'text-ds-text-primary' : 'text-ds-text-muted'
+            )}
+          >
+            <span className={rule.enabled ? 'text-ds-text-secondary' : undefined}>
+              {describeRoutingRuleCondition(rule)}
+            </span>{' '}
+            <span className="font-medium">{rule.pattern}</span>
+          </span>
+          <span className="mt-1 flex min-w-0 flex-wrap items-center gap-x-4 gap-y-1 text-xs leading-5 text-ds-text-muted">
+            {target ? (
+              <span className="inline-flex min-w-0 max-w-full items-center gap-1">
+                <Icon name={target.exists ? 'Folder' : 'FolderPlus'} size={12} className="shrink-0" aria-hidden="true" />
+                <span className="truncate text-ds-text-secondary">{target.path}</span>
+                {target.exists ? null : <span className="shrink-0">（将新建）</span>}
+              </span>
+            ) : null}
+            {rule.addTags.length > 0 ? (
+              <span className="inline-flex min-w-0 max-w-full items-center gap-1">
+                <Icon name="Tag" size={12} className="shrink-0" aria-hidden="true" />
+                <span className="truncate text-ds-text-secondary">{rule.addTags.join('、')}</span>
+              </span>
+            ) : null}
+          </span>
+        </button>
+        <div className={cx(RULE_ACTIONS_CLASS, 'max-[640px]:hidden')}>
+          {showMove ? (
+            <>
+              <Button
+                size="icon-sm"
+                type="button"
+                variant="ghost"
+                data-rule-move={rule.id + ':up'}
+                disabled={locked || !canMoveUp}
+                aria-label={'上移规则：' + summary}
+                title="上移"
+                className={canMoveUp ? undefined : 'invisible'}
+                onClick={() => onMove('up')}
+              >
+                <Icon name="ArrowUp" size={14} aria-hidden="true" />
+              </Button>
+              <Button
+                size="icon-sm"
+                type="button"
+                variant="ghost"
+                data-rule-move={rule.id + ':down'}
+                disabled={locked || !canMoveDown}
+                aria-label={'下移规则：' + summary}
+                title="下移"
+                className={canMoveDown ? undefined : 'invisible'}
+                onClick={() => onMove('down')}
+              >
+                <Icon name="ArrowDown" size={14} aria-hidden="true" />
+              </Button>
+            </>
+          ) : null}
+          <Button
+            size="icon-sm"
+            type="button"
+            variant="ghost"
+            disabled={locked}
+            aria-label={'删除规则：' + summary}
+            title="删除"
+            className="hover:text-ds-danger-text"
+            onClick={onDelete}
+          >
+            <Icon name="Trash2" size={14} aria-hidden="true" />
+          </Button>
+        </div>
+        <div className="hidden shrink-0 max-[640px]:block">
+          <OptionActionsMenu actions={menuActions} label={'更多操作：' + summary} iconOnly triggerVariant="ghost" />
+        </div>
       </div>
+      <MotionDisclosure open={editing}>
+        <div className="pt-4 pl-14 max-[640px]:pl-0">{children}</div>
+      </MotionDisclosure>
     </div>
   )
 }

@@ -662,6 +662,11 @@ body {
     --options-nav-selection-fill: var(--ds-surface-2);
   }
 
+  /* The parent that recedes behind a selected child stays opaque as well. */
+  .options-sidebar:has(.options-nav-sublist [aria-current="page"]) .options-nav-active-indicator {
+    background: var(--ds-surface-1);
+  }
+
   .options-modal-backdrop,
   .options-mobile-nav-backdrop {
     background: rgba(0, 0, 0, 0.92) !important;

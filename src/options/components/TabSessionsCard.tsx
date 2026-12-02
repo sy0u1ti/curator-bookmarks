@@ -58,6 +58,13 @@ import {
   AI_SETTINGS_TITLE_CLASS
 } from './ai-settings-card-classes.js'
 import { BACKUP_CARD_COPY_CLASS } from './BackupRow.js'
+import {
+  TAB_SESSIONS_DESCRIPTION,
+  TAB_SESSIONS_EMPTY_BODY_CLASS,
+  TAB_SESSIONS_EMPTY_COPY,
+  TAB_SESSIONS_TITLE,
+  TabSessionsLoadingPlaceholder
+} from './BackupToolPlaceholders.js'
 import { dismissOptionsUndoToast, showOptionsUndoToast } from './options-undo-toast-store.js'
 
 type SessionStatusTone = 'neutral' | 'success' | 'warning' | 'error'
@@ -67,11 +74,9 @@ interface DeletedTabSessionUndoEntry {
   recycleBlueprint?: DeletedFolderBlueprint
 }
 
-const DEFAULT_DESCRIPTION_COPY =
-  '把当前窗口标签页与分组保存为书签快照，随时按组一键恢复'
+const DEFAULT_DESCRIPTION_COPY = TAB_SESSIONS_DESCRIPTION
 
-const EMPTY_SESSIONS_COPY =
-  '还没有保存的标签页快照，点击右上角即可保存当前窗口'
+const EMPTY_SESSIONS_COPY = TAB_SESSIONS_EMPTY_COPY
 
 const LOAD_ERROR_BODY_COPY =
   '暂未能读取快照列表，可点击右上角「重试」再次加载。'
@@ -1014,7 +1019,7 @@ export function TabSessionsCard({ active = true }: TabSessionsCardProps = {}) {
       title={
         <div className="flex min-w-0 flex-wrap items-center gap-2">
           <h2 id="tab-sessions-title" className={AI_SETTINGS_TITLE_CLASS}>
-            标签页会话快照
+            {TAB_SESSIONS_TITLE}
           </h2>
           {!loading && sessions.length > 0 ? (
             <Badge tone="neutral" className="tabular-nums">
@@ -1080,13 +1085,10 @@ export function TabSessionsCard({ active = true }: TabSessionsCardProps = {}) {
       headerClassName={AI_SETTINGS_HEADER_CLASS}
       copyClassName={BACKUP_CARD_COPY_CLASS}
       iconName={false}
-      bodyClassName={sessions.length > 0 ? AI_SETTINGS_BODY_CLASS : 'px-6 py-4 max-[760px]:px-4'}
+      bodyClassName={sessions.length > 0 ? AI_SETTINGS_BODY_CLASS : TAB_SESSIONS_EMPTY_BODY_CLASS}
     >
       {loading && sessions.length === 0 ? (
-        <div className="grid gap-3 py-1" aria-hidden="true">
-          <div className="curator-skeleton-shimmer h-10 rounded-ds-sm bg-ds-surface-2" />
-          <div className="curator-skeleton-shimmer h-10 rounded-ds-sm bg-ds-surface-2/70" />
-        </div>
+        <TabSessionsLoadingPlaceholder />
       ) : !loading && loadError && sessions.length === 0 ? (
         <EmptyState
           size="inline"

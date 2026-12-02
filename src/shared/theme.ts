@@ -39,6 +39,23 @@ export function resolveTheme(mode: ThemeMode): ResolvedTheme {
   return mode === 'system' ? getSystemTheme() : mode
 }
 
+// New Tab draws its glass material over the wallpaper in every theme, so its
+// document keeps the dark token set. The saved preference still drives the
+// other extension pages. Keep in sync with theme-preboot.ts.
+const THEME_LOCKED_SURFACES: Readonly<Record<string, ResolvedTheme>> = { newtab: 'dark' }
+
+export function getDocumentThemeLock(): ResolvedTheme | null {
+  if (typeof document === 'undefined') {
+    return null
+  }
+  const surface = document.documentElement?.dataset.curatorSurface || ''
+  return Object.hasOwn(THEME_LOCKED_SURFACES, surface) ? THEME_LOCKED_SURFACES[surface] : null
+}
+
+export function resolveDocumentTheme(resolved: ResolvedTheme): ResolvedTheme {
+  return getDocumentThemeLock() ?? resolved
+}
+
 function readLocalThemeMode(): ThemeMode {
   try {
     return normalizeThemeMode(window.localStorage.getItem(LOCAL_THEME_MODE_KEY))
@@ -77,10 +94,11 @@ function updateSnapshot(mode: ThemeMode, resolved: ResolvedTheme): boolean {
   return true
 }
 
-export function applyThemeToDocument(mode: ThemeMode, resolved: ResolvedTheme): void {
+export function applyThemeToDocument(mode: ThemeMode, preferredTheme: ResolvedTheme): void {
   if (typeof document === 'undefined') {
     return
   }
+  const resolved = resolveDocumentTheme(preferredTheme)
   const root = document.documentElement
   root.dataset.theme = resolved
   root.dataset.themeMode = mode
@@ -96,6 +114,29 @@ export function applyThemeToDocument(mode: ThemeMode, resolved: ResolvedTheme): 
   if (themeColorMeta) {
     themeColorMeta.content = resolved === 'light' ? LIGHT_THEME_COLOR : DARK_THEME_COLOR
   }
+}
+
+function switchTheme(mode: ThemeMode, resolved: ResolvedTheme): void {
+  const root = typeof document === 'undefined' ? null : document.documentElement
+  const repaints = root !== null && root.dataset.theme !== resolveDocumentTheme(resolved)
+  if (repaints) root.dataset.themeSwitching = 'true'
+  try {
+    flushSync(() => {
+      applyThemeToDocument(mode, resolved)
+      updateSnapshot(mode, resolved)
+    })
+    if (repaints) void root.offsetWidth
+  } finally {
+    if (repaints) delete root.dataset.themeSwitching
+  }
+}
+
+function revealClip(x: number, y: number, radius: number): string {
+  const top = y - radius
+  const right = window.innerWidth - x - radius
+  const bottom = window.innerHeight - y - radius
+  const left = x - radius
+  return 'inset(' + top + 'px ' + right + 'px ' + bottom + 'px ' + left + 'px round ' + radius + 'px)'
 }
 
 function shouldRunViewTransition(resolvedChanged: boolean): boolean {
@@ -147,12 +188,13 @@ function commitThemeWithOptionalTransition(
   nextResolved: ResolvedTheme,
   origin?: ThemeTransitionOrigin
 ): void {
-  const resolvedChanged = currentSnapshot.resolved !== nextResolved
+  // A locked surface does not repaint, so it never needs the reveal transition.
+  const resolvedChanged =
+    resolveDocumentTheme(currentSnapshot.resolved) !== resolveDocumentTheme(nextResolved)
   persistLocalTheme(nextMode, nextResolved)
 
   if (!shouldRunViewTransition(resolvedChanged)) {
-    applyThemeToDocument(nextMode, nextResolved)
-    updateSnapshot(nextMode, nextResolved)
+    switchTheme(nextMode, nextResolved)
     return
   }
 
@@ -177,10 +219,7 @@ function commitThemeWithOptionalTransition(
 
   try {
     const transition = document.startViewTransition(() => {
-      flushSync(() => {
-        applyThemeToDocument(nextMode, nextResolved)
-        updateSnapshot(nextMode, nextResolved)
-      })
+      switchTheme(nextMode, nextResolved)
     })
     activeTransition = transition
 
@@ -190,12 +229,7 @@ function commitThemeWithOptionalTransition(
           return
         }
         root.animate(
-          {
-            clipPath: [
-              'circle(0px at ' + x + 'px ' + y + 'px)',
-              'circle(' + Math.ceil(maxRadius) + 'px at ' + x + 'px ' + y + 'px)'
-            ]
-          },
+          { clipPath: [revealClip(x, y, 0), revealClip(x, y, Math.ceil(maxRadius))] },
           {
             duration: THEME_TRANSITION_DURATION_MS,
             easing: THEME_TRANSITION_EASING,
@@ -215,8 +249,7 @@ function commitThemeWithOptionalTransition(
     })
   } catch {
     delete root.dataset.themeTransitioning
-    applyThemeToDocument(nextMode, nextResolved)
-    updateSnapshot(nextMode, nextResolved)
+    switchTheme(nextMode, nextResolved)
   }
 }
 
@@ -259,8 +292,8 @@ export function observeThemePreference(): () => void {
       const normalized = normalizeThemeMode(nextMode)
       const nextResolved = resolveTheme(normalized)
       persistLocalTheme(normalized, nextResolved)
-      applyThemeToDocument(normalized, nextResolved)
-      updateSnapshot(normalized, nextResolved)
+      if (normalized === currentSnapshot.mode && nextResolved === currentSnapshot.resolved) return
+      switchTheme(normalized, nextResolved)
     }
 
     try {

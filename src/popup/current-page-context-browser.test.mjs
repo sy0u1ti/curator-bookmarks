@@ -103,10 +103,12 @@ try {
   assert.ok((await sitePill.innerText()).includes('同站 2'), 'Same-domain pill must show count 2')
   assert.equal(await sitePill.getAttribute('aria-pressed'), 'false')
 
-  // Click same-domain pill -> site:qa-target8.test filter active
+  // Click same-domain pill -> site:qa-target8.test filter active. While a filter applies, the island
+  // trades the current page for the filter, so the pill turns into the removable site filter.
   await sitePill.click()
   await page1.waitForFunction(() => document.getElementById('search-input')?.value === 'site:qa-target8.test', undefined, { timeout: 5_000 })
-  assert.equal(await sitePill.getAttribute('aria-pressed'), 'true')
+  await page1.locator('#popup-activity #search-chips [data-search-chip-kind="site"]').waitFor({ state: 'visible', timeout: 5_000 })
+  await sitePill.waitFor({ state: 'detached', timeout: 5_000 })
   await page1.waitForFunction(
     () => {
       const text = document.getElementById('content')?.innerText || ''
@@ -116,9 +118,10 @@ try {
     { timeout: 5_000 }
   )
 
-  // Alt+S toggles same-domain filter off cleanly
+  // Alt+S toggles same-domain filter off cleanly and brings the current page back
   await page1.keyboard.press('Alt+s')
   await page1.waitForFunction(() => document.getElementById('search-input')?.value === '', undefined, { timeout: 5_000 })
+  await sitePill.waitFor({ state: 'visible', timeout: 5_000 })
   assert.equal(await sitePill.getAttribute('aria-pressed'), 'false')
   assert.deepEqual(trackedPopup.errors, [])
   await page1.close()

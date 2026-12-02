@@ -45,6 +45,11 @@ import {
 } from './ai-settings-card-classes.js'
 import { BACKUP_CARD_COPY_CLASS } from './BackupRow.js'
 import {
+  BACKUP_TOOL_COMPACT_ACTIONS_CLASS,
+  STARTPAGE_EXPORT_DESCRIPTION,
+  STARTPAGE_EXPORT_TITLE
+} from './BackupToolPlaceholders.js'
+import {
   OPTIONS_MODAL_BACKDROP_CLASS,
   OPTIONS_MODAL_TITLE_CLASS
 } from './options-modal-classes.js'
@@ -66,8 +71,7 @@ const ALL_BOOKMARKS_SCOPE: ScopeFolderOption = { id: '__all__', label: '全部�
 let documentExportScope: ScopeFolderOption | null = null
 const DOWNLOAD_BUTTON_CLASS = 'shrink-0 whitespace-nowrap disabled:text-ds-text-secondary! disabled:transition-none!'
 const DEFAULT_PAGE_TITLE = '我的书签导航'
-const DEFAULT_STATUS_COPY =
-  '生成单文件离线交互式书签导航页，双击即可本地浏览，支持即时搜索、目录与标签筛选，零外部网络请求。'
+const DEFAULT_STATUS_COPY = STARTPAGE_EXPORT_DESCRIPTION
 const DOWNLOAD_REVOKE_DELAY_MS = 10_000
 const TAG_STORAGE_DEBOUNCE_MS = 180
 const PREVIEW_PAGE_SIZE = 120
@@ -546,11 +550,11 @@ export function StartpageExportCard({ active = true }: StartpageExportCardProps 
         id="settings-startpage-export"
         aria-labelledby="startpage-export-title"
         aria-busy={loading || generating || undefined}
-        className={`${AI_SETTINGS_CARD_CLASS} [&_[data-control-size=sm]]:px-3`}
+        className={`${AI_SETTINGS_CARD_CLASS} ${BACKUP_TOOL_COMPACT_ACTIONS_CLASS}`}
         title={
           <div className="flex min-w-0 flex-wrap items-center gap-2">
             <h2 id="startpage-export-title" className={AI_SETTINGS_TITLE_CLASS}>
-              导出离线可视化导航页 HTML
+              {STARTPAGE_EXPORT_TITLE}
             </h2>
             {expanded && !loading && summary ? (
               <Badge tone="neutral" className="py-0! tabular-nums">

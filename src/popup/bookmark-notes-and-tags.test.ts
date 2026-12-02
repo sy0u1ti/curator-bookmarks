@@ -11,6 +11,8 @@ import {
 import { buildDuplicateKey, extractDomain, normalizeText } from '../shared/text.js'
 import type { BookmarkRecord } from '../shared/types.js'
 import {
+  applySingleLineNotesEdit,
+  displayNotesOnOneLine,
   getPopupEditBookmarkDraftState,
   getPopupEditBookmarkSavePlan,
   syncPopupEditBookmarkDraft
@@ -76,6 +78,18 @@ test('searchBookmarksTopK finds bookmarks by personal notes and surfaces note ma
   const englishHits = searchBookmarksTopK('spacingchecklist', indexed, 10)
   assert.equal(englishHits.length, 1)
   assert.equal(englishHits[0].id, '1')
+})
+
+test('single-line note edits preserve untouched line breaks and quoted excerpts', () => {
+  const notes = 'First line\nSecond line\n\n> Excerpt\nhttps://example.test/'
+  const line = displayNotesOnOneLine(notes)
+  assert.equal(line, 'First line Second line  > Excerpt https://example.test/')
+  assert.equal(applySingleLineNotesEdit(notes, line), notes)
+  assert.equal(applySingleLineNotesEdit(notes, line.replace('Second', 'New')), notes.replace('Second', 'New'))
+  assert.equal(applySingleLineNotesEdit(notes, line + 'a'), notes + 'a')
+  assert.equal(applySingleLineNotesEdit(notes, line.replace('line Second', 'lineSecond')), notes.replace('line\nSecond', 'lineSecond'))
+  assert.equal(applySingleLineNotesEdit(notes, ''), '')
+  assert.equal(applySingleLineNotesEdit('', '新备注'), '新备注')
 })
 
 test('getPopupEditBookmarkDraftState and getPopupEditBookmarkSavePlan track manual tags, pending input, and notes', () => {

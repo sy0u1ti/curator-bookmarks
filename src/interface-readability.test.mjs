@@ -153,10 +153,10 @@ try {
   await help.waitFor({ state: 'visible' })
   // Dismiss by clicking non-interactive popup content outside the panel. The
   // list has no blank tail, so a point inside the pane would open a bookmark.
-  const brandBox = await page.locator('.hero-brand').boundingBox()
+  const markBox = await page.locator('.hero-mark').boundingBox()
   const helpBox = await help.boundingBox()
-  assert.ok(brandBox.x + brandBox.width < helpBox.x, 'the dismiss target must sit outside the help panel')
-  await page.mouse.click(brandBox.x + brandBox.width / 2, brandBox.y + brandBox.height / 2)
+  assert.ok(markBox.y + markBox.height <= helpBox.y, 'the logo must sit above the help panel for outside dismissal')
+  await page.mouse.click(markBox.x + markBox.width / 2, markBox.y + markBox.height / 2)
   await help.waitFor({ state: 'hidden' })
 
   const settings = page.locator('#open-settings')

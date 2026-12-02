@@ -85,7 +85,7 @@ export interface RoutingRulePreset {
 export const ROUTING_RULE_PRESETS: readonly RoutingRulePreset[] = [
   {
     id: 'preset-github',
-    label: 'GitHub → 开发/GitHub',
+    label: 'GitHub',
     name: 'GitHub 项目归类',
     field: 'domain',
     operator: 'equals',
@@ -95,7 +95,7 @@ export const ROUTING_RULE_PRESETS: readonly RoutingRulePreset[] = [
   },
   {
     id: 'preset-bilibili',
-    label: 'Bilibili → 视频收藏',
+    label: 'Bilibili',
     name: 'Bilibili 视频归类',
     field: 'domain',
     operator: 'contains',
@@ -105,7 +105,7 @@ export const ROUTING_RULE_PRESETS: readonly RoutingRulePreset[] = [
   },
   {
     id: 'preset-youtube',
-    label: 'YouTube → 视频收藏',
+    label: 'YouTube',
     name: 'YouTube 视频归类',
     field: 'domain',
     operator: 'contains',
@@ -115,7 +115,7 @@ export const ROUTING_RULE_PRESETS: readonly RoutingRulePreset[] = [
   },
   {
     id: 'preset-mdn',
-    label: 'MDN → 文档参考',
+    label: 'MDN',
     name: 'MDN 文档归类',
     field: 'domain',
     operator: 'contains',
@@ -681,10 +681,179 @@ export function isImeComposingKeyEvent(event: {
   return Boolean(event.nativeEvent?.isComposing || event.isComposing || event.keyCode === 229)
 }
 
-export function deriveRoutingRuleNamePlaceholder(ruleName: string, pattern: string): string {
-  const trimmedPattern = pattern.trim()
-  if (!ruleName && trimmedPattern) {
-    return `默认：${trimmedPattern}`
+export const ROUTING_RULE_FIELD_LABELS: Readonly<Record<RoutingRuleField, string>> = {
+  domain: '域名',
+  url: '网址',
+  title: '标题'
+}
+
+export const ROUTING_RULE_OPERATOR_LABELS: Readonly<Record<RoutingRuleOperator, string>> = {
+  contains: '包含',
+  equals: '等于',
+  startsWith: '开头是',
+  endsWith: '结尾是'
+}
+
+export function describeRoutingRuleCondition(
+  rule: Pick<BookmarkRoutingRule, 'field' | 'operator'>
+): string {
+  return `${ROUTING_RULE_FIELD_LABELS[rule.field]}${ROUTING_RULE_OPERATOR_LABELS[rule.operator]}`
+}
+
+const URL_SCHEME_PATTERN = /^[a-z][a-z\d+.-]*:\/\//i
+
+/** Domain rules compare hosts, so a pasted address keeps only its host. */
+export function normalizeRoutingRulePatternInput(field: RoutingRuleField, rawValue: string): string {
+  const value = String(rawValue ?? '').trim()
+  if (field !== 'domain' || !value) {
+    return value
   }
-  return '留空则默认使用匹配内容'
+  const hasScheme = URL_SCHEME_PATTERN.test(value)
+  const host = hasScheme || /[/:?#]/.test(value)
+    ? extractDomain(hasScheme ? value : `https://${value}`) || value
+    : value
+  return host
+    .toLowerCase()
+    .replace(/^(?:\*\.)+/, '')
+    .replace(/^\.+/, '')
+    .replace(/^www\./, '')
+    .replace(/\.+$/, '')
+}
+
+function normalizeRoutingPatternKey(field: RoutingRuleField, pattern: string): string {
+  return field === 'domain'
+    ? normalizeRoutingRulePatternInput(field, pattern)
+    : pattern.trim().toLowerCase()
+}
+
+export function isSameRoutingRuleCondition(
+  left: Pick<BookmarkRoutingRule, 'field' | 'operator' | 'pattern'>,
+  right: Pick<BookmarkRoutingRule, 'field' | 'operator' | 'pattern'>
+): boolean {
+  return (
+    left.field === right.field &&
+    left.operator === right.operator &&
+    normalizeRoutingPatternKey(left.field, left.pattern) ===
+      normalizeRoutingPatternKey(right.field, right.pattern)
+  )
+}
+
+export interface RoutingRulePosition {
+  index: number
+  precedingRuleIds: string[]
+  followingRuleIds: string[]
+}
+
+export function captureRoutingRulePosition(
+  rules: readonly BookmarkRoutingRule[],
+  ruleId: string
+): RoutingRulePosition | null {
+  const index = rules.findIndex((rule) => rule.id === ruleId)
+  if (index < 0) {
+    return null
+  }
+  return {
+    index,
+    precedingRuleIds: rules.slice(0, index).map((rule) => rule.id),
+    followingRuleIds: rules.slice(index + 1).map((rule) => rule.id)
+  }
+}
+
+/** Rules are tried in order, so a restored rule goes back between the neighbours that remain. */
+export function restoreRoutingRule(
+  rules: readonly BookmarkRoutingRule[],
+  rule: BookmarkRoutingRule,
+  position: RoutingRulePosition
+): BookmarkRoutingRule[] {
+  if (rules.some((candidate) => candidate.id === rule.id)) {
+    return [...rules]
+  }
+  let lastPrecedingIndex = -1
+  for (const ruleId of position.precedingRuleIds) {
+    lastPrecedingIndex = Math.max(lastPrecedingIndex, rules.findIndex((candidate) => candidate.id === ruleId))
+  }
+  let firstFollowingIndex = -1
+  for (const ruleId of position.followingRuleIds) {
+    const index = rules.findIndex((candidate) => candidate.id === ruleId)
+    if (index !== -1 && (firstFollowingIndex === -1 || index < firstFollowingIndex)) {
+      firstFollowingIndex = index
+    }
+  }
+  const insertIndex = lastPrecedingIndex !== -1
+    ? lastPrecedingIndex + 1
+    : firstFollowingIndex !== -1
+      ? firstFollowingIndex
+      : Math.max(0, Math.min(position.index, rules.length))
+  const restored = [...rules]
+  restored.splice(insertIndex, 0, rule)
+  return restored
+}
+
+const ROUTING_FOLDER_PATH_SEPARATOR = ' / '
+
+export interface RoutingFolderOption {
+  id: string
+  path: string
+  parentPath: string
+  title: string
+  searchKey: string
+  targetable: boolean
+}
+
+export function formatRoutingFolderPath(value: string): string {
+  return splitBookmarkPath(value).join(ROUTING_FOLDER_PATH_SEPARATOR)
+}
+
+export function normalizeRoutingFolderQuery(value: string): string {
+  return splitBookmarkPath(value).join('/').toLowerCase()
+}
+
+export function buildRoutingFolderOptions(folders: readonly FolderRecord[]): RoutingFolderOption[] {
+  return folders.flatMap((folder) => {
+    const segments = splitBookmarkPath(folder.path)
+    if (segments.length === 0) {
+      return []
+    }
+    const targetable = segments.length === folder.depth && Boolean(folder.normalizedTitle)
+    const title = targetable ? segments[segments.length - 1] : folder.title
+    const parentPath = targetable
+      ? segments.slice(0, -1).join(ROUTING_FOLDER_PATH_SEPARATOR)
+      : folder.path.endsWith(folder.title)
+        ? folder.path.slice(0, -folder.title.length).replace(/[\s/]+$/, '')
+        : folder.path
+    return [{
+      id: folder.id,
+      path: segments.join(ROUTING_FOLDER_PATH_SEPARATOR),
+      parentPath,
+      title,
+      searchKey: segments.join('/').toLowerCase(),
+      targetable
+    }]
+  })
+}
+
+export interface RoutingRuleTargetView {
+  path: string
+  folderId: string
+  exists: boolean
+}
+
+export function describeRoutingRuleTarget(
+  targetFolderPath: string,
+  folders: readonly FolderRecord[] | null
+): RoutingRuleTargetView | null {
+  const trimmedPath = String(targetFolderPath ?? '').trim()
+  if (!trimmedPath) {
+    return null
+  }
+  if (!folders) {
+    return { path: formatRoutingFolderPath(trimmedPath), folderId: '', exists: true }
+  }
+  const resolution = resolveRuleTargetFolder(trimmedPath, folders)
+  const folder = resolution.existingFolder
+  return {
+    path: formatRoutingFolderPath(folder ? folder.path : resolution.resolvedPath || trimmedPath),
+    folderId: folder?.id ?? '',
+    exists: Boolean(folder)
+  }
 }

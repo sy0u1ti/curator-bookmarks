@@ -10,6 +10,7 @@ import { extractBookmarkData } from '../../../shared/bookmark-tree'
 import { getBookmarkTree } from '../../../shared/bookmarks-api'
 import { isSafeHttpUrl } from '../../../shared/url-bulk-replace'
 import { Button } from '../../../ui/base/Button'
+import { StableLabel } from '../../../ui/base/StatusMessage'
 import { cx } from '../../../ui/base/utils'
 import { Icon } from '../../../ui/icons/Icon'
 import {
@@ -796,7 +797,7 @@ export function DigestFrequentTab({
             onClick={handleRequestPermission}
             className="inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-ds-sm border border-ds-accent-line bg-ds-accent-soft px-3 text-xs font-medium leading-none text-ds-accent-text transition-colors duration-ds-fast ease-ds-standard hover:bg-ds-active focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--ds-accent)] disabled:pointer-events-none disabled:opacity-45"
           >
-            {requestingPermission ? '正在请求授权…' : '授权开启'}
+            <StableLabel reserve={['授权开启', '正在请求授权…']} text={requestingPermission ? '正在请求授权…' : '授权开启'} />
           </Button>
         </div>
       ) : loadError ? (

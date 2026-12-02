@@ -1,4 +1,3 @@
-import { useThemePreference } from '../../shared/theme'
 import { useEffect, type CSSProperties } from 'react'
 import { useNewtabBackgroundSettingsView } from '../newtab-background-settings-store'
 import { useNewtabDragUiView } from '../newtab-drag-ui-store'
@@ -13,9 +12,9 @@ export function useNewtabAppChromeAttributes() {
   const dragUi = useNewtabDragUiView()
   const folderSource = useNewtabFolderSourceView()
   const instantWallpaper = useNewtabInstantWallpaperView()
-  const { resolved } = useThemePreference()
   const hasWallpaperImg = Boolean((instantWallpaper.image && instantWallpaper.image !== 'none') || (instantWallpaper.previewImage && instantWallpaper.previewImage !== 'none'))
-  const resolveBg = (c: string) => { const n = String(c || '').trim().toLowerCase(); return (!hasWallpaperImg && (!n || n === '#101013' || n === '#131313')) ? (resolved === 'light' ? '#DAD6CD' : '#131313') : c }
+  // New Tab ignores the light theme: the default solid canvas stays charcoal under its glass.
+  const resolveBg = (c: string) => { const n = String(c || '').trim().toLowerCase(); return (!hasWallpaperImg && (!n || n === '#101013')) ? '#131313' : c }
   const settingsDrawerOpen = useNewtabSettingsDrawerOpen()
   const dragActive = dragUi.bookmarkDragging || dragUi.folderOrderDragging
 

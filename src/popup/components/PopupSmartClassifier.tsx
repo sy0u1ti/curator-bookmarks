@@ -103,6 +103,7 @@ const pageSkeletonTitleClass = cx(skeletonBarBaseClass, 'h-[10px] w-[148px] max-
 const pageSkeletonStatusClass = cx(skeletonBarBaseClass, 'h-2 w-[104px] max-w-[48%] opacity-[0.72]')
 const pageSkeletonActionsClass = cx(skeletonSurfaceBaseClass, 'h-7 w-36 flex-none rounded-ds-sm @max-[520px]/popup:w-full')
 const pageSkeletonSyncActionClass = cx(skeletonSurfaceBaseClass, 'h-7 w-[88px] flex-none rounded-ds-sm @max-[520px]/popup:w-20')
+const pageSkeletonReadLaterClass = cx(skeletonSurfaceBaseClass, 'h-7 w-7 flex-none rounded-ds-sm')
 const PAGE_SYNC_HOLD_MAX_MS = 120
 
 const panelCardClass =
@@ -546,6 +547,7 @@ function PopupSmartPageSkeletonContent({ showSyncSlot = false }: { showSyncSlot?
       </div>
       <div className="popup-page-actions" aria-hidden="true">
         <span className={pageSkeletonActionsClass} data-origin="right"></span>
+        <span className={pageSkeletonReadLaterClass} data-origin="right"></span>
         {showSyncSlot ? <span className={pageSkeletonSyncActionClass} data-origin="right"></span> : null}
       </div>
     </>
@@ -581,6 +583,9 @@ function PopupSmartPagePlaceholderContent({ accessory, actionAccessory }: { acce
           智能
         </Button>
       </Toolbar>
+      <Button className={readLaterButtonIdleClass} type="button" aria-label="加入稍后阅读" disabled unstyled>
+        <Icon name="Clock" size={14} aria-hidden="true" />
+      </Button>
       {actionAccessory}
       </div>
     </>

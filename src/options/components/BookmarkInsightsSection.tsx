@@ -7,12 +7,14 @@ import {
 import { loadBookmarkTagIndex } from '../../shared/bookmark-tags.js'
 import { extractBookmarkData } from '../../shared/bookmark-tree.js'
 import { getBookmarkTree } from '../../shared/bookmarks-api.js'
+import { getLocalStorage } from '../../shared/storage.js'
 import { STORAGE_KEYS } from '../../shared/constants.js'
+import { collectNewTabShortcutFolderIds } from '../../shared/duplicate-scope.js'
 import { buildBookmarkManagerHash } from '../../shared/extension-surfaces.js'
 import { isSafeHttpUrl } from '../../shared/url-bulk-replace.js'
 import { Badge, type BadgeTone } from '../../ui/base/Badge'
 import { Button } from '../../ui/base/Button'
-import { StatusMessage } from '../../ui/base/StatusMessage'
+import { StableLabel, StatusMessage } from '../../ui/base/StatusMessage'
 import { Icon } from '../../ui/icons/Icon'
 import type { IconName } from '../../ui/icons/icon-map'
 import {
@@ -425,7 +427,11 @@ export function BookmarkInsightsSection({ active = true }: BookmarkInsightsSecti
     setLoading(true)
     setErrorMessage('')
     try {
-      const [tree, tagIndex] = await Promise.all([getBookmarkTree(), loadBookmarkTagIndex()])
+      const [tree, tagIndex, newTabStorage] = await Promise.all([
+        getBookmarkTree(),
+        loadBookmarkTagIndex(),
+        getLocalStorage([STORAGE_KEYS.newTabFolderSettings])
+      ])
       if (!mountedRef.current || currentScanVersion !== scanVersionRef.current) {
         return
       }
@@ -453,6 +459,10 @@ export function BookmarkInsightsSection({ active = true }: BookmarkInsightsSecti
       const overview = computeBookmarkLibraryOverview({
         bookmarks,
         folders: mappedFolders,
+        duplicateExcludedFolderIds: collectNewTabShortcutFolderIds(
+          tree[0],
+          newTabStorage[STORAGE_KEYS.newTabFolderSettings]
+        ),
         tagRecords: tagIndex.records,
         now: loadedAt
       })
@@ -695,7 +705,7 @@ export function BookmarkInsightsSection({ active = true }: BookmarkInsightsSecti
           onClick={() => void loadInsights()}
         >
           <Icon name="RefreshCw" size={14} aria-hidden="true" />
-          <span>{loading ? '正在刷新…' : '刷新洞察'}</span>
+          <StableLabel reserve={['刷新洞察', '正在刷新…']} text={loading ? '正在刷新…' : '刷新洞察'} />
         </Button>
       </div>
 

@@ -4,14 +4,68 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { extensionCommand } from '../testing/ego-extension-command.mjs'
 
-export async function verifyBookmarkRows(task, { extension, output }) {
-  const management = task.page('p1')
-  await management.goto('chrome://extensions/')
-  const { id } = await extensionCommand(task, management, 'Extensions.loadUnpacked', { path: extension })
-  const page = await task.newPage()
-  const base = 'chrome-extension://' + id + '/src/'
-  const results = []
+function fitsViewport(box, width, height) {
+  return box && box.width > 0 && box.height > 0 && box.left >= -0.5 && box.top >= -0.5 &&
+    box.right <= width + 0.5 && box.bottom <= height + 0.5
+}
+
+async function checkHelpRow(page, surface) {
+  const embedded = surface === 'options'
+  const region = embedded ? '#bookmarks [data-popup-embedded="options"] .options-bookmarks-search-stage' : '#popup-app-shell header.hero'
+  const helpButtons = ['#search-help-toggle', '#popup-keyboard-help']
+  const order = embedded ? ['#search-input', '#popup-open-tabs-toggle', ...helpButtons] : ['.hero-logo', ...helpButtons, '#popup-open-tabs-toggle']
+  const { counts, boxes, width, height } = await page.evaluate(({ region, order }) => {
+    const row = document.querySelector(region)
+    const counts = ['#search-help-toggle, button[aria-label="查看高级搜索语法"]', '#popup-keyboard-help, button[aria-label="查看键盘帮助"]']
+      .map(selector => document.querySelectorAll(selector).length)
+    const boxes = order.map(selector => {
+      const element = row?.querySelector(selector)
+      return element?.checkVisibility({ opacityProperty: true, visibilityProperty: true }) ? element.getBoundingClientRect().toJSON() : null
+    })
+    return { counts, boxes, width: innerWidth, height: innerHeight }
+  }, { region, order })
+  assert.deepEqual(counts, [1, 1], surface + ': expected one search syntax button and one keyboard help button in the document')
+  for (const [index, box] of boxes.entries()) {
+    assert.ok(fitsViewport(box, width, height), surface + ': expected ' + order[index] + ' visible in ' + region + ': ' + JSON.stringify(box))
+    if (!index) continue
+    const previous = boxes[index - 1]
+    assert.ok(previous.right <= box.left + 0.5 && Math.max(previous.top, box.top) < Math.min(previous.bottom, box.bottom),
+      surface + ': expected one left-to-right row: ' + order.join(' → ') + '; got ' + JSON.stringify(boxes))
+    if (helpButtons.includes(order[index])) {
+      assert.ok(box.left - previous.right <= box.width, surface + ': ' + order[index] + ' is not beside ' + order[index - 1])
+    }
+  }
+}
+
+async function checkAndDismissHelp(page, surface, selector, screenshots) {
+  await page.waitForSelector(selector, { state: 'visible' })
+  await page.waitForFunction(selector => {
+    const panel = document.querySelector(selector)
+    return panel?.matches('[data-open]:not([data-starting-style])') && getComputedStyle(panel).opacity === '1' &&
+      !panel.getAnimations().some(animation => animation.playState === 'running')
+  }, selector)
+  if (screenshots) await page.screenshot({ path: path.join(screenshots, surface + '-' + selector.slice(1) + '.png') })
+  const { count, box, width, height } = await page.evaluate(selector => {
+    const panels = document.querySelectorAll(selector)
+    return { count: panels.length, box: panels[0].getBoundingClientRect().toJSON(), width: innerWidth, height: innerHeight }
+  }, selector)
+  assert.equal(count, 1, surface + ': expected a single ' + selector)
+  assert.ok(fitsViewport(box, width, height), surface + ': ' + selector + ' escapes the viewport: ' + JSON.stringify({ box, width, height }))
+  await page.keyboard.press('Escape')
+  await page.waitForSelector(selector, { state: 'hidden' })
+  assert.equal(await page.evaluate(() => window.__curatorQa.closed), false, surface + ': Escape must close just the help layer')
+}
+
+export async function verifyBookmarkRows(task, { extension, output, screenshots, reuseSpace }) {
+  const management = reuseSpace ? await task.newPage() : task.page('p1')
+  let extensionId, page
+  let measurementsPassed = false
   try {
+    await management.goto('chrome://extensions/')
+    extensionId = (await extensionCommand(task, management, 'Extensions.loadUnpacked', { path: extension })).id
+    page = await task.newPage()
+    const base = 'chrome-extension://' + extensionId + '/src/'
+    const results = []
     await page.goto(base + 'options/options.html#general')
     const ids = await page.evaluate(async () => {
       const firstFolder = (await chrome.bookmarks.getTree())[0].children[0]
@@ -39,6 +93,7 @@ export async function verifyBookmarkRows(task, { extension, output }) {
       const view = await readRow()
       assert.equal(view.badge, false); assert.equal(view.queries, 0); assert.equal(view.insets[0], view.insets[1]); assert.equal(view.copyWidths[0], view.copyWidths[1]); assert.equal(view.actionOffsets[0], view.actionOffsets[1]); assert.ok(Number(view.count.replace(/[^0-9]/g,'')) >= 3)
       await page.screenshot({ path: path.join(output, surface + '.png') })
+      await checkHelpRow(page, surface)
       await page.fill('#search-input', 'QA Row')
       await page.waitForSelector('#popup-search-result-' + ids[0], { state: 'visible' })
       await page.waitForSelector('#popup-search-result-' + ids[1], { state: 'visible' })
@@ -47,7 +102,12 @@ export async function verifyBookmarkRows(task, { extension, output }) {
       await page.click('#search-help-toggle')
       await page.waitForSelector('#popup-status-filter-pills', { state: 'visible' })
       assert.equal(await page.evaluate(() => Boolean(document.querySelector('#popup-enable-open-tabs-indicator')) || document.querySelector('#search-help-popover').textContent.includes('开启“已打开”')), false)
-      await page.keyboard.press('Escape')
+      await checkAndDismissHelp(page, surface, '#search-help-popover', screenshots)
+      await page.waitForFunction(() => document.activeElement?.id === 'search-help-toggle')
+      await page.keyboard.press('Tab')
+      assert.equal(await page.evaluate(() => document.activeElement?.id), 'popup-keyboard-help', surface + ': Tab should reach keyboard help next')
+      await page.keyboard.press('Enter')
+      await checkAndDismissHelp(page, surface, '#popup-keyboard-help-dialog', screenshots)
       await page.evaluate(() => { window.__rowAudit.allowed = true })
       await page.fill('#search-input', 'has:open')
       await page.waitForFunction(ids => window.__rowAudit.scans > 0 && document.querySelector('#popup-search-result-' + ids[0]) && !document.querySelector('#popup-search-result-' + ids[1]), ids)
@@ -75,14 +135,27 @@ export async function verifyBookmarkRows(task, { extension, output }) {
       assert.deepEqual(opened, expected ? ['https://qa.example.test/live'] : [])
       results.push({ immediateEnter: query, opens: opened.length })
     }
+    measurementsPassed = true
     return results
   } finally {
-    await extensionCommand(task, management, 'Extensions.uninstall', { id })
+    const cleanupErrors = []
+    const clean = async action => {
+      try { await action() } catch (error) { cleanupErrors.push(error) }
+    }
+    if (reuseSpace && page) await clean(() => page.close())
+    if (extensionId) await clean(() => extensionCommand(task, management, 'Extensions.uninstall', { id: extensionId }))
+    if (reuseSpace) await clean(() => management.close())
+    if (cleanupErrors.length) {
+      const message = 'Bookmark QA cleanup failed: ' + cleanupErrors.map(String).join('; ')
+      if (measurementsPassed) throw new AggregateError(cleanupErrors, message)
+      console.warn(message)
+    }
   }
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  const { prepareIsolatedQaExtension, runEgoScenario } = await import('../testing/ego-qa-extension.mjs')
+  const { parseEgoSpaceArg, prepareIsolatedQaExtension, runEgoScenario } = await import('../testing/ego-qa-extension.mjs')
+  const space = parseEgoSpaceArg()
   const temp = path.resolve('.tmp'); await mkdir(temp, { recursive: true })
   const root = await mkdtemp(path.join(temp, 'bookmark-rows-'))
   const extension = await prepareIsolatedQaExtension({ name: 'Curator QA Bookmark Rows', root })
@@ -103,5 +176,10 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
       return respond([tab], callback)
     }
   }.toString() + ')();\n')
-  await runEgoScenario({ root, title: 'Curator bookmark rows ' + Date.now(), scenarioFile: fileURLToPath(import.meta.url), exportName: 'verifyBookmarkRows', config: { extension, output: root } })
+  const screenshots = process.argv.includes('--screenshots') ? path.resolve('output/popup-help-layout') : null
+  if (screenshots) {
+    await mkdir(screenshots, { recursive: true })
+    console.log('Help layout screenshots:', screenshots)
+  }
+  await runEgoScenario({ root, space, title: 'Curator bookmark rows ' + Date.now(), scenarioFile: fileURLToPath(import.meta.url), exportName: 'verifyBookmarkRows', config: { extension, output: screenshots || root, screenshots, reuseSpace: space !== null } })
 }

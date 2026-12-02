@@ -191,7 +191,7 @@ try {
     const surface = element.querySelector('.popup-edit-surface').getBoundingClientRect()
     return { bottom: surface.bottom, footer: footer.bottom, width: card.width }
   })
-  assert.ok(narrow.width <= 390 && narrow.footer <= narrow.bottom && narrow.bottom <= 600)
+  assert.ok(narrow.width <= 390 && narrow.footer <= narrow.bottom && narrow.bottom <= 600, JSON.stringify(narrow))
   await page.screenshot({ path: path.join(output, 'expanded-narrow.png') })
 
   await page.emulateMedia({ reducedMotion: 'reduce' })

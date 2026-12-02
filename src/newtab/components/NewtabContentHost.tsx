@@ -1585,17 +1585,7 @@ function PrimarySlotContent({
   }
 
   if (module.kind === 'loading') {
-    return (
-      <PrimarySlot
-        contentState={contentState}
-        flowVerticalCenter={flowVerticalCenter}
-        hasAdjacentWidgets={hasAdjacentWidgets}
-        iconVerticalCenter={iconVerticalCenter}
-        primarySlotRef={primarySlotRef}
-      >
-        <LoadingState hasSearch={hasSearch} label={module.label} />
-      </PrimarySlot>
-    )
+    return <LoadingState hasSearch={hasSearch} label={module.label} />
   }
 
   if (module.kind === 'missing-folder') {

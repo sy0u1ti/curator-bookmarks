@@ -226,7 +226,8 @@ try {
   await checkStatusPill('reminder', ['Reminder Guide'])
   await checkStatusPill('duplicate', ['Dup Alpha', 'Dup Beta'])
   await checkStatusPill('broken', ['Broken Guide'])
-  assert.equal(await popup.locator('#search-chips [data-search-chip-value="broken"]').count(), 1, 'is:broken chip must render')
+  await popup.locator('#popup-activity #search-chips [data-search-chip-value="broken"]').waitFor({ state: 'attached', timeout: 5_000 })
+  assert.equal(await popup.locator('#search-chips [data-search-chip-value="broken"]').count(), 1, 'is:broken chip must render once, in the island')
 
   // Verify synonym query activates status pill and clicking it clears instead of duplicating
   await popup.locator('#search-input').fill('has:broken')

@@ -1,16 +1,77 @@
 import { getMotionSpring, shouldSkipMotion } from '../shared/motion'
-import { advanceSpring, springSettled, type SpringAxis } from '../shared/motion-spring'
+import { advanceSpring, springSettled, type SpringAxis, type SpringConfig } from '../shared/motion-spring'
 
 type Rect = { x: number; y: number; width: number; height: number }
-const axes = ['x', 'y', 'width', 'height'] as const
+type Axis = keyof Rect
+const axes = ['x', 'y', 'width', 'height'] as const satisfies readonly Axis[]
+
+// The slide is sampled from the spring and played as a compositor animation,
+// so a settings section mounting on the main thread cannot stall it mid-travel.
+const SAMPLE_SECONDS = 1 / 120
+const MAX_SAMPLES = 240
+const RETARGET_EPSILON = 0.5
+const ZERO_RECT: Rect = { x: 0, y: 0, width: 0, height: 0 }
+
+interface Glide {
+  samples: Rect[]
+  velocities: Rect[]
+  target: Rect
+  move: Animation
+  size: Animation | null
+}
+
+const sameRect = (left: Rect, right: Rect) =>
+  axes.every(key => Math.abs(left[key] - right[key]) < RETARGET_EPSILON)
+
+const lerpRect = (from: Rect, to: Rect, fraction: number): Rect => ({
+  x: from.x + (to.x - from.x) * fraction,
+  y: from.y + (to.y - from.y) * fraction,
+  width: from.width + (to.width - from.width) * fraction,
+  height: from.height + (to.height - from.height) * fraction
+})
+
+function simulateGlide(from: Rect, velocity: Rect, target: Rect, spring: SpringConfig) {
+  const state = Object.fromEntries(
+    axes.map(key => [key, { position: from[key], velocity: velocity[key] }])
+  ) as Record<Axis, SpringAxis>
+  const read = (field: keyof SpringAxis): Rect => ({
+    x: state.x[field], y: state.y[field], width: state.width[field], height: state.height[field]
+  })
+  const samples: Rect[] = [{ ...from }]
+  const velocities: Rect[] = [{ ...velocity }]
+  while (samples.length < MAX_SAMPLES) {
+    for (const key of axes) advanceSpring(state[key], target[key], SAMPLE_SECONDS, spring)
+    if (axes.every(key => springSettled(state[key], target[key]))) break
+    samples.push(read('position'))
+    velocities.push(read('velocity'))
+  }
+  samples.push({ ...target })
+  velocities.push({ ...ZERO_RECT })
+  return { samples, velocities }
+}
+
+function sampleGlide(glide: Glide): { position: Rect; velocity: Rect } {
+  if (glide.move.playState === 'idle') {
+    return { position: { ...glide.target }, velocity: { ...ZERO_RECT } }
+  }
+  const last = glide.samples.length - 1
+  const exact = Math.min(last, Math.max(0, Number(glide.move.currentTime ?? 0) / 1000 / SAMPLE_SECONDS))
+  const index = Math.min(Math.max(0, last - 1), Math.floor(exact))
+  const fraction = last > 0 ? exact - index : 0
+  const next = Math.min(last, index + 1)
+  return {
+    position: lerpRect(glide.samples[index], glide.samples[next], fraction),
+    velocity: lerpRect(glide.velocities[index], glide.velocities[next], fraction)
+  }
+}
 
 export function attachSidebarMotion(sidebar: HTMLElement, indicator: HTMLElement) {
   const spring = getMotionSpring(sidebar)
-  const position = Object.fromEntries(axes.map(key => [key, { position: 0, velocity: 0 }])) as Record<keyof Rect, SpringAxis>
   const reduce = matchMedia('(prefers-reduced-motion: reduce)')
+  const position: Rect = { ...ZERO_RECT }
+  let glide: Glide | null = null
   let row: HTMLElement | null = null
   let frame = 0
-  let previousTime = 0
   let placed = false
   let readyFrame = 0
   let lastWidth = -1
@@ -38,16 +99,22 @@ export function attachSidebarMotion(sidebar: HTMLElement, indicator: HTMLElement
     }
   }
 
-  const paint = () => {
-    indicator.style.transform = `translate3d(${position.x.position}px, ${position.y.position}px, 0)`
-    if (position.width.position !== lastWidth) {
-      lastWidth = position.width.position
+  const writeSize = (rect: Rect) => {
+    if (rect.width !== lastWidth) {
+      lastWidth = rect.width
       indicator.style.width = `${lastWidth}px`
     }
-    if (position.height.position !== lastHeight) {
-      lastHeight = position.height.position
+    if (rect.height !== lastHeight) {
+      lastHeight = rect.height
       indicator.style.height = `${lastHeight}px`
     }
+  }
+
+  // Inline style always holds the resting state; a running glide overrides it.
+  const commit = (rect: Rect) => {
+    Object.assign(position, rect)
+    indicator.style.transform = `translate3d(${rect.x}px, ${rect.y}px, 0)`
+    writeSize(rect)
   }
 
   const positionSublists = (instant = false) => {
@@ -83,6 +150,15 @@ export function attachSidebarMotion(sidebar: HTMLElement, indicator: HTMLElement
     }
   }
 
+  const cancelGlide = () => {
+    if (!glide) return
+    const active = glide
+    glide = null
+    active.move.onfinish = null
+    active.move.cancel()
+    active.size?.cancel()
+  }
+
   const stop = () => {
     cancelAnimationFrame(frame)
     frame = 0
@@ -90,8 +166,8 @@ export function attachSidebarMotion(sidebar: HTMLElement, indicator: HTMLElement
   }
 
   const put = (rect: Rect) => {
-    for (const key of axes) Object.assign(position[key], { position: rect[key], velocity: 0 })
-    paint()
+    commit(rect)
+    cancelGlide()
     stop()
   }
 
@@ -142,11 +218,14 @@ export function attachSidebarMotion(sidebar: HTMLElement, indicator: HTMLElement
     (isClosingPanel(panel) && !panel.hidden && (panel.getBoundingClientRect().height > 0.5 || panelClosingRowGap(panel) > 0))
   )
 
-  const step = (now: number) => {
+  // The watcher never moves the highlight. It only retargets the glide when a
+  // folding group shifts the destination, then snaps to the live row once settled.
+  const step = () => {
     frame = 0
     const currentRow = row
     const liveRect = currentRow?.isConnected ? geometry(currentRow) : null
     if (!liveRect) {
+      cancelGlide()
       indicator.hidden = true
       placed = false
       stop()
@@ -157,27 +236,66 @@ export function attachSidebarMotion(sidebar: HTMLElement, indicator: HTMLElement
       return
     }
     const targetRect = settledGeometry(currentRow) ?? liveRect
-    const elapsed = (now - previousTime) / 1000
-    previousTime = now
-    for (const key of axes) advanceSpring(position[key], targetRect[key], elapsed, spring)
-    if (axes.every(key => springSettled(position[key], targetRect[key])) && !folding()) {
+    if (glide) {
+      if (!sameRect(glide.target, targetRect)) glideTo(targetRect)
+    } else if (!folding()) {
       put(liveRect)
       return
+    } else if (!sameRect(position, targetRect)) {
+      glideTo(targetRect)
     }
-    paint()
-    frame = requestAnimationFrame(step)
+    if (!frame) frame = requestAnimationFrame(step)
   }
 
-  const go = () => {
-    if (frame) return
+  const watch = () => {
     indicator.dataset.moving = 'true'
-    previousTime = performance.now()
-    frame = requestAnimationFrame(step)
+    if (!frame) frame = requestAnimationFrame(step)
+  }
+
+  // A new target keeps every axis's current velocity, including a mid-fold reversal.
+  const glideTo = (target: Rect) => {
+    if (glide && sameRect(glide.target, target)) {
+      watch()
+      return
+    }
+    const state = glide ? sampleGlide(glide) : { position: { ...position }, velocity: { ...ZERO_RECT } }
+    if (!glide && sameRect(state.position, target)) {
+      watch()
+      return
+    }
+    const { samples, velocities } = simulateGlide(state.position, state.velocity, target, spring)
+    const timing: KeyframeAnimationOptions = {
+      duration: Math.max(1, (samples.length - 1) * SAMPLE_SECONDS * 1000),
+      easing: 'linear',
+      fill: 'forwards'
+    }
+    cancelGlide()
+    const move = indicator.animate(
+      samples.map(rect => ({ transform: `translate3d(${rect.x}px, ${rect.y}px, 0)` })),
+      timing
+    )
+    // Rows usually share one size; only a real size change runs off the compositor.
+    const resizes = samples.some(rect =>
+      Math.abs(rect.width - target.width) >= RETARGET_EPSILON ||
+      Math.abs(rect.height - target.height) >= RETARGET_EPSILON
+    )
+    const size = resizes
+      ? indicator.animate(samples.map(rect => ({ width: `${rect.width}px`, height: `${rect.height}px` })), timing)
+      : null
+    const next: Glide = { samples, velocities, target: { ...target }, move, size }
+    glide = next
+    commit(target)
+    move.onfinish = () => {
+      if (glide !== next) return
+      cancelGlide()
+      watch()
+    }
+    watch()
   }
 
   const sync = (instant = false) => {
     positionSublists(instant)
-    // The main spring stays on the active parent. Its child has a separate,
+    // The main highlight stays on the active parent. Its child has a separate,
     // locally clipped indicator, just like Magpie's nav-top-hl and nav-hl.
     const next = sidebar.querySelector<HTMLElement>('.options-nav-trigger[data-active]') ??
       sidebar.querySelector<HTMLElement>('.options-nav-link[aria-current="page"][data-nav-level="primary"]')
@@ -185,6 +303,7 @@ export function attachSidebarMotion(sidebar: HTMLElement, indicator: HTMLElement
     row = next
     const rect = next ? geometry(next) : null
     if (!rect) {
+      cancelGlide()
       indicator.hidden = true
       placed = false
       stop()
@@ -193,11 +312,10 @@ export function attachSidebarMotion(sidebar: HTMLElement, indicator: HTMLElement
     indicator.hidden = false
     indicator.style.opacity = '1'
     if (instant || !placed || shouldSkipMotion() || document.hidden ||
-      (!changed && !frame && !folding())) {
+      (!changed && !glide && !frame && !folding())) {
       put(rect)
     } else {
-      // A new target keeps every axis's velocity, including a mid-fold reversal.
-      go()
+      glideTo(settledGeometry(next) ?? rect)
     }
     placed = true
     indicator.dataset.ready = 'true'
@@ -227,6 +345,7 @@ export function attachSidebarMotion(sidebar: HTMLElement, indicator: HTMLElement
   return {
     sync,
     dispose() {
+      cancelGlide()
       stop()
       cancelAnimationFrame(readyFrame)
       observer.disconnect()

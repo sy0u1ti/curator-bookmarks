@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { Button } from '../../ui/base/Button'
 import { CloseButton } from '../../ui/base/CloseButton'
+import { OptionActionsMenu, type OptionMenuAction } from '../../ui/base/OptionActionsMenu'
 import { Tooltip } from '../../ui/base/Tooltip'
 import { DialogBackdrop, DialogOverlay, DialogPanel, DialogTitle } from '../../ui/base/Dialog'
 import { Icon } from '../../ui/icons/Icon'
@@ -15,6 +16,12 @@ import {
 } from '../../shared/extension-surfaces'
 import { getPopupCurrentBookmarkManagerTarget } from '../popup-controller'
 import { setPopupKeyboardHelpOpen, usePopupKeyboardHelpOpen } from '../popup-workspace-state'
+
+export const HERO_NARROW_HIDDEN_CLASS = '@max-[390px]/popup:hidden'
+const HERO_COMPACT_HIDDEN_CLASS = '@max-[440px]/popup:hidden'
+const HERO_COMPACT_MENU_CLASS = 'hidden @max-[440px]/popup:flex @max-[390px]/popup:hidden'
+const HERO_NARROW_MENU_CLASS = 'hidden @max-[390px]/popup:flex'
+const HERO_MENU_WIDTH_CLASS = 'w-[min(220px,calc(100vw_-_24px))]'
 
 const shortcutGroups = [
   {
@@ -102,15 +109,17 @@ export function PopupKeyboardHelpDialog() {
   )
 }
 
-export function PopupKeyboardHelpButton() {
+export function PopupKeyboardHelpButton({ className }: { className?: string } = {}) {
   return (
     <>
       <Tooltip content="键盘帮助" side="bottom">
         <Button
           id="popup-keyboard-help"
+          className={className}
           size="icon-sm"
           variant="ghost"
           aria-label="查看键盘帮助"
+          aria-haspopup="dialog"
           onClick={() => setPopupKeyboardHelpOpen(true)}
         >
           <Icon name="Keyboard" size={16} />
@@ -149,13 +158,30 @@ export function PopupWorkspaceTools() {
       setError({ message: reason instanceof Error ? reason.message : '无法打开全页书签管理，请稍后重试。' })
     }
   }
+  function openArchive() {
+    setError(null)
+    void openPageArchiveWorkspace().catch(reason => setError({ message: reason.message }))
+  }
+  const toolActions: OptionMenuAction[] = [
+    { id: 'archive', label: '存档当前页面', icon: 'Save', onSelect: openArchive },
+    ...(isOptionsSurface() ? [] : [{ id: 'full-manager', label: '全页书签管理', icon: 'Maximize2' as const, onSelect: () => void openFullManager() }])
+  ]
+  const narrowActions: OptionMenuAction[] = [
+    { id: 'keyboard-help', label: '键盘帮助', icon: 'Keyboard', onSelect: () => setPopupKeyboardHelpOpen(true) },
+    ...toolActions
+  ]
 
-  return <>
+  return (
     <div className="relative flex items-center gap-1">
-      <Tooltip content="键盘帮助" side="bottom"><Button id="popup-keyboard-help" size="icon-sm" variant="ghost" aria-label="查看键盘帮助" onClick={() => setPopupKeyboardHelpOpen(true)}><Icon name="Keyboard" size={16} /></Button></Tooltip>
-      <Tooltip content="存档当前页面" side="bottom"><Button id="open-page-archive" size="icon-sm" variant="ghost" aria-label="存档当前页面" onClick={() => { setError(null); void openPageArchiveWorkspace().catch(reason => setError({ message: reason.message })) }}><Icon name="Save" size={16} /></Button></Tooltip>
+      <Tooltip content="存档当前页面" side="bottom"><Button id="open-page-archive" className={HERO_COMPACT_HIDDEN_CLASS} size="icon-sm" variant="ghost" aria-label="存档当前页面" onClick={openArchive}><Icon name="Save" size={16} /></Button></Tooltip>
       {!isSidePanelSurface() && <Tooltip content="打开常驻书签侧栏" side="bottom"><Button id="open-side-panel" size="icon-sm" variant="ghost" aria-label="打开常驻书签侧栏" disabled={opening} onClick={() => void openPanel()}><Icon name="PanelRight" size={16} /></Button></Tooltip>}
-      {!isOptionsSurface() && <Tooltip content="全页书签管理" side="bottom"><Button id="open-bookmark-manager" size="icon-sm" variant="ghost" aria-label="在全页管理书签" onClick={() => void openFullManager()}><Icon name="Maximize2" size={15} /></Button></Tooltip>}
+      {!isOptionsSurface() && <Tooltip content="全页书签管理" side="bottom"><Button id="open-bookmark-manager" className={HERO_COMPACT_HIDDEN_CLASS} size="icon-sm" variant="ghost" aria-label="在全页管理书签" onClick={() => void openFullManager()}><Icon name="Maximize2" size={15} /></Button></Tooltip>}
+      <span className={HERO_COMPACT_MENU_CLASS}>
+        <OptionActionsMenu iconOnly label="更多工具" triggerId="popup-more-tools" actions={toolActions} popupWidthClass={HERO_MENU_WIDTH_CLASS} />
+      </span>
+      <span className={HERO_NARROW_MENU_CLASS}>
+        <OptionActionsMenu iconOnly label="更多工具" triggerId="popup-more-tools-narrow" actions={narrowActions} popupWidthClass={HERO_MENU_WIDTH_CLASS} />
+      </span>
       {error && <div className="absolute right-0 top-full z-[120] mt-2 w-[300px] max-w-[calc(100vw-28px)] rounded-ds-lg border border-ds-danger/35 bg-ds-surface-2 ds-inset-panel text-xs text-ds-text-primary [filter:var(--ds-filter-popover)]" role="alert">
         <div className="flex items-start gap-2.5">
           <span className="mt-0.5 grid size-6 flex-none place-items-center rounded-full bg-ds-danger-soft text-ds-danger-text" aria-hidden="true">
@@ -171,6 +197,5 @@ export function PopupWorkspaceTools() {
         </div>
       </div>}
     </div>
-    <PopupKeyboardHelpDialog />
-  </>
+  )
 }

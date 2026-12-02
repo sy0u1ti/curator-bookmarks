@@ -52,10 +52,12 @@ const searchHelpHintClass = 'border-t border-ds-border-subtle pt-2 text-xs leadi
 const searchHelpToggleClass = 'w-8 min-w-8 !p-0'
 
 export function PopupSearchHelpPopover({
+  align,
   onMounted,
   onOpenChange,
   open
 }: {
+  align: 'start' | 'end'
   onMounted?: () => void
   onOpenChange: (open: boolean) => void
   open: boolean
@@ -90,7 +92,7 @@ export function PopupSearchHelpPopover({
       keepMounted={keepMounted}
       positionMethod="fixed"
       triggerId="search-help-toggle"
-      align="end"
+      align={align}
       side="bottom"
       sideOffset={8}
       collisionPadding={10}

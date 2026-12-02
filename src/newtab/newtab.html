@@ -8,7 +8,7 @@
       :root {
         color-scheme: dark;
         --bg: #131313;
-        --newtab-font-sans: "Helix Mono", "Maple Mono CJK", "SFMono-Regular", "SF Pro Text", -apple-system, BlinkMacSystemFont, "Segoe UI Variable Text", "Segoe UI", system-ui, "PingFang SC", "Microsoft YaHei UI", "Microsoft YaHei", "Hiragino Sans GB", "Helvetica Neue", Arial, sans-serif;
+        --newtab-font-sans: "Helix Mono", "Maple Mono CJK", "Curator Mono Fallback", "Curator CJK Fallback", "SFMono-Regular", "SF Pro Text", -apple-system, BlinkMacSystemFont, "Segoe UI Variable Text", "Segoe UI", system-ui, "PingFang SC", "Microsoft YaHei UI", "Microsoft YaHei", "Hiragino Sans GB", "Helvetica Neue", Arial, sans-serif;
         --wallpaper-placeholder-bg: #131313;
         --instant-wallpaper-preview-blur: 0px;
         --instant-wallpaper-preview-loading-blur: 0px;
@@ -22,7 +22,6 @@
         text-size-adjust: 100%;
       }
 
-      :root[data-theme="light"] { color-scheme: light; --bg: #DAD6CD; --wallpaper-placeholder-bg: #DAD6CD; background-color: #DAD6CD; }
       html,
       body {
         width: 100%;
@@ -91,8 +90,6 @@
         background: radial-gradient(ellipse at 15% 0%, #ffffff08, transparent 65%), #131313;
         --texture-field-mask: radial-gradient(ellipse at 50% 40%, #0003 5%, #0006 38%, #000 90%);
       }
-      :root[data-theme="light"] #newtab-texture-stage { background: radial-gradient(ellipse at 15% 0%, rgba(251, 246, 237, 0.55), transparent 65%), #DAD6CD; }
-      :root[data-theme="light"] #newtab-texture-stage::before { filter: invert(1); opacity: 0.08; }
       html[data-texture-background] #newtab-texture-stage {
         display: block;
       }

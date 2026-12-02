@@ -34,13 +34,13 @@ import {
 } from '../popup-preboot-input'
 import { PopupSearchChips } from './PopupSearchChips'
 import { PopupQuicklinkBar } from './PopupQuicklinkBar'
-import { PopupInboxPill, usePopupInboxPendingCount } from './PopupInboxBar'
-import { PopupReadLaterPill } from './PopupReadLaterBar'
+import { PopupInboxPill, PopupInboxTrigger, usePopupInboxPendingCount } from './PopupInboxBar'
+import { PopupReadLaterPill, PopupReadLaterTrigger } from './PopupReadLaterBar'
 import { usePopupInboxOpen } from '../popup-inbox-state'
 import { usePopupOpenTabsOpen } from '../popup-open-tabs-state'
 import { usePopupReadLaterOpen, usePopupReadLaterUnreadCount } from '../popup-read-later-state'
 import { PopupOpenTabsTrigger } from './PopupOpenTabsPanel'
-import { PopupKeyboardHelpButton, PopupWorkspaceTools } from './PopupWorkspaceTools'
+import { HERO_NARROW_HIDDEN_CLASS, PopupKeyboardHelpButton, PopupWorkspaceTools } from './PopupWorkspaceTools'
 import { useModifierHoldReveal } from '../../ui/motion/useModifierHoldReveal'
 import { useHorizontalRailOverflow } from '../../ui/motion/useHorizontalRailOverflow'
 import { isPopupSyncOpen } from '../popup-sync-state'
@@ -66,19 +66,13 @@ const searchChipsScrollRailClass = 'curator-scroll-rail-fade flex h-[26px] min-w
 const heroBaseClass =
   'hero relative z-[5] -mx-3.5 flex h-[37px] min-h-[37px] flex-[0_0_37px] items-center overflow-visible border-0 bg-transparent px-3.5 @max-[520px]/popup:-mx-2.5 @max-[520px]/popup:px-2.5'
 const heroBrandClass =
-  'hero-brand flex min-w-0 flex-none items-center justify-start gap-2.5'
+  'hero-brand inline-flex shrink-0 items-center gap-1'
 const heroMarkClass =
-  'hero-mark relative block h-[27px] w-[27px] flex-none overflow-hidden rounded-ds-sm bg-ds-page shadow-none'
+  'hero-mark relative block h-[27px] w-[27px] flex-none overflow-hidden rounded-ds-sm bg-ds-page shadow-none @max-[390px]/popup:hidden'
 const heroLogoClass =
   'hero-logo block h-full w-full object-cover'
-const heroCopyClass =
-  'hero-copy flex min-w-0 flex-1 flex-col gap-px'
-const heroEyebrowClass =
-  'hero-eyebrow m-0 text-xs font-medium leading-4 text-ds-text-secondary'
-const heroTitleRowClass =
-  'hero-title-row flex min-w-0 items-center gap-[5px]'
 const heroActionsClass =
-  'hero-actions inline-flex items-center gap-1'
+  'hero-actions flex flex-1 items-center justify-end gap-1 @max-[440px]/popup:gap-0'
 const heroSettingsButtonClass = 'hero-settings-button shrink-0'
 const commandPanelBaseClass = 'grid gap-2'
 const commandPanelDefaultClass =
@@ -473,15 +467,18 @@ export function PopupChromeHost({
             <div className={heroMarkClass} aria-hidden="true">
               <img className={heroLogoClass} src="../assets/icon128.png" alt="" />
             </div>
-            <div className={heroCopyClass}>
-              <p className={heroEyebrowClass} hidden>Chrome Bookmark Manager</p>
-              <div className={heroTitleRowClass} />
-            </div>
+            {!smartActive && (
+              <>
+                <SearchHelpControl align="start" />
+                <PopupKeyboardHelpButton className={HERO_NARROW_HIDDEN_CLASS} />
+              </>
+            )}
           </div>
           {smartActive ? null : (
             <div className={heroActionsClass}>
+              <PopupInboxTrigger />
+              <PopupReadLaterTrigger />
               <PopupOpenTabsTrigger />
-              <SearchHelpControl />
               <PopupThemeToggleButton />
               <PopupWorkspaceTools />
               <Tooltip content="打开设置页" side="bottom">
@@ -582,11 +579,11 @@ export function PopupChromeHost({
                     </div>
                     <div className="inline-flex shrink-0 items-center gap-1">
                       <PopupOpenTabsTrigger />
-                      <SearchHelpControl />
+                      <SearchHelpControl align="end" />
                       <PopupKeyboardHelpButton />
                     </div>
                   </div>
-                  <div className={showSearchMetaRow ? searchChipsRowClass : 'hidden'} hidden={!showSearchMetaRow} inert={quicklinkOpen || undefined} aria-hidden={quicklinkOpen || undefined}>
+                  <div className={searchChipsRowClass} inert={quicklinkOpen || undefined} aria-hidden={quicklinkOpen || undefined}>
                     <PopupSearchChipsScrollRail contentKey={(showSearchMetaRow ? '1:' : '0:') + searchChipsKey} />
                     <div className="ml-auto flex shrink-0 items-center gap-1 empty:hidden">
                       <PopupReadLaterPill />
@@ -671,15 +668,9 @@ export function PopupChromeHost({
                   </label>
                 </div>
 
-                <div className={showSearchMetaRow ? searchChipsRowClass : 'hidden'} hidden={!showSearchMetaRow} inert={quicklinkOpen || undefined} aria-hidden={quicklinkOpen || undefined}>
-                  <PopupSearchChipsScrollRail contentKey={(showSearchMetaRow ? '1:' : '0:') + searchChipsKey} />
-                  <div className="ml-auto flex shrink-0 items-center gap-1 empty:hidden">
-                    <PopupReadLaterPill />
-                    <PopupInboxPill />
-                  </div>
-                </div>
                 <PopupSearchAutocomplete
                   open={autocompleteOpen}
+                  below="popup-activity"
                   items={autocomplete.items}
                   activeIndex={safeAutocompleteIndex}
                   onActiveIndexChange={setActiveAutocompleteIndex}
@@ -721,7 +712,7 @@ function PopupThemeToggleButton() {
   )
 }
 
-function SearchHelpControl() {
+function SearchHelpControl({ align }: { align: 'start' | 'end' }) {
   useEffect(() => {
     const timer = window.setTimeout(() => { void loadPopupSearchHelpPopoverModule() }, 150)
     return () => window.clearTimeout(timer)
@@ -794,7 +785,7 @@ function SearchHelpControl() {
 
   return (
     <Suspense fallback={fallbackTrigger}>
-      <LazyPopupSearchHelpPopover open={open} onOpenChange={setOpen} onMounted={handleMounted} />
+      <LazyPopupSearchHelpPopover align={align} open={open} onOpenChange={setOpen} onMounted={handleMounted} />
     </Suspense>
   )
 }

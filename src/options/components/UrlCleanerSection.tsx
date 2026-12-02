@@ -18,7 +18,7 @@ import {
 import { Badge } from '../../ui/base/Badge'
 import { Button } from '../../ui/base/Button'
 import { CheckboxControl } from '../../ui/base/Checkbox'
-import { StatusMessage } from '../../ui/base/StatusMessage'
+import { StableLabel, StatusMessage } from '../../ui/base/StatusMessage'
 import { SwitchControl } from '../../ui/base/Switch'
 import { Icon } from '../../ui/icons/Icon'
 import {
@@ -1024,7 +1024,7 @@ export function UrlCleanerSection({ active = true }: { active?: boolean } = {}) 
               onClick={handleStopClean}
             >
               <Icon name="X" size={14} aria-hidden="true" />
-              <span>{stoppingClean ? '正在停止…' : '停止'}</span>
+              <StableLabel reserve={['停止', '正在停止…']} text={stoppingClean ? '正在停止…' : '停止'} />
             </Button>
           ) : null}
           {lastCleanedBatch.length > 0 ? (
@@ -1076,7 +1076,7 @@ export function UrlCleanerSection({ active = true }: { active?: boolean } = {}) 
             onClick={() => void scanLibrary()}
           >
             <Icon name="RefreshCw" size={14} aria-hidden="true" />
-            <span>{loading ? '扫描中…' : '重新扫描'}</span>
+            <StableLabel reserve={['重新扫描', '扫描中…']} text={loading ? '扫描中…' : '重新扫描'} />
           </Button>
         </div>
       </div>

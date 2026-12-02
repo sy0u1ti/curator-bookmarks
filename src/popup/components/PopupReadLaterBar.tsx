@@ -48,6 +48,9 @@ const FILTER_TAB_CLASS = [
   'transition-colors duration-ds-fast ease-ds-standard focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--ds-accent)]'
 ].join(' ')
 
+const HERO_TRIGGER_OPEN_CLASS = 'bg-ds-accent-soft text-ds-accent-text hover:bg-ds-accent-soft hover:text-ds-accent-text'
+const HERO_COUNT_TRIGGER_CLASS = 'relative gap-1 !px-2'
+
 function isVisibleElement(el: HTMLElement | null): el is HTMLElement {
   if (!el || !el.isConnected || el.closest('[hidden]')) return false
   const rect = el.getBoundingClientRect()
@@ -115,6 +118,31 @@ export function PopupReadLaterPill() {
       <span>待读 ·</span>
       <NumberPop text={unreadCount} />
     </button>
+  )
+}
+
+export function PopupReadLaterTrigger() {
+  const unreadCount = usePopupReadLaterUnreadCount()
+  const open = usePopupReadLaterOpen()
+
+  if (unreadCount === 0 && !open) {
+    return null
+  }
+
+  return (
+    <Button
+      id="popup-read-later-toggle"
+      size="sm"
+      variant="ghost"
+      aria-label={open ? '返回书签列表' : `查看稍后阅读，共 ${unreadCount} 条待读`}
+      aria-pressed={open}
+      title={open ? '返回书签列表' : `稍后阅读（${unreadCount} 条待读）`}
+      className={cx(HERO_COUNT_TRIGGER_CLASS, open && HERO_TRIGGER_OPEN_CLASS)}
+      onClick={() => setPopupReadLaterOpen(!open)}
+    >
+      <Icon name="Clock" size={16} aria-hidden="true" />
+      {unreadCount > 0 ? <NumberPop text={unreadCount} /> : null}
+    </Button>
   )
 }
 

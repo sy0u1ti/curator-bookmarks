@@ -468,13 +468,15 @@ function testSearchHelpPopoverLazyLoadsWithoutViewportClipping(): void {
   )
   assert(
     popover.includes('keepMounted={keepMounted}') &&
-      popover.includes('align="end"') &&
+      chrome.includes('<SearchHelpControl align="start" />') &&
+      chrome.includes('<SearchHelpControl align="end" />') &&
+      popover.includes('align={align}') &&
       !popover.includes('max-h-[min(460px') &&
       !popover.includes('100vh') &&
       !popover.includes('100vw') &&
       !popover.includes('100cqi') &&
       popover.includes('var(--available-height'),
-    'search help popover must lazy-mount body on first open, align to the trigger end, and size against Base UI available space without viewport units or clipping'
+    'search help must lazy-mount, align with its trigger on either toolbar, and fit the available space without viewport units or clipping'
   )
 }
 
