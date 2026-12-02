@@ -1,5 +1,40 @@
 <!doctype html>
 <html lang="zh-CN" data-curator-surface="sidepanel">
-  <head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0"><title>Curator 书签侧栏</title><link rel="preload" as="image" href="../assets/icon128.png" vite-ignore></head>
+  <head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Curator 书签侧栏</title>
+    <link rel="preload" as="image" href="../assets/icon128.png" vite-ignore>
+    <style id="sidepanel-critical-startup-style">
+      *, *::before, *::after { box-sizing: border-box; }
+      :root {
+        color-scheme: dark;
+        background: #131313;
+        font-family:
+          "Helix Mono",
+          "Maple Mono CJK",
+          "Curator Mono Fallback",
+          "Curator CJK Fallback",
+          "SFMono-Regular",
+          "SF Pro Text",
+          -apple-system,
+          BlinkMacSystemFont,
+          "Segoe UI Variable Text",
+          "Segoe UI",
+          system-ui,
+          "PingFang SC",
+          "Microsoft YaHei UI",
+          "Microsoft YaHei",
+          "Hiragino Sans GB",
+          "Helvetica Neue",
+          Arial,
+          sans-serif;
+        font-optical-sizing: auto;
+        font-synthesis: none;
+      }
+      html, body, #popup-root { width: 100%; min-width: 0; height: 100dvh; margin: 0; overflow: hidden; background: #131313; color: #EFEFEF; }
+      :root[data-theme="light"], :root[data-theme="light"] body, :root[data-theme="light"] #popup-root { color-scheme: light; background: #DAD6CD; color: #27241D; }
+    </style>
+  </head>
   <body><div id="popup-root" data-popup-ready="true"></div><script type="module" src="./main.tsx"></script></body>
 </html>

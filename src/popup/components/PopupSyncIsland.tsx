@@ -7,11 +7,10 @@ import { popupActivities, usePopupActivity } from '../popup-activity-store'
 import { isPopupSyncOpen, setPopupSyncOpen, usePopupSyncOpen, usePopupSyncStatus } from '../popup-sync-state'
 import { PopupSmartClassifierHost } from './PopupSmartClassifierHost'
 import { PopupContentHost } from './PopupContentHost'
-import { PopupInboxTriagePanel, setPopupInboxOpen, usePopupInboxOpen } from './PopupInboxBar'
-import { PopupReadLaterPanel } from './PopupReadLaterBar'
+import { setPopupInboxOpen, usePopupInboxOpen } from './PopupInboxBar'
 import { setPopupOpenTabsOpen, usePopupOpenTabsOpen } from '../popup-open-tabs-state'
 import { setPopupReadLaterOpen, usePopupReadLaterOpen } from '../popup-read-later-state'
-import { PopupOpenTabsPanel } from './PopupOpenTabsPanel'
+import { PopupWorkspaceOverlayHost, type PopupWorkspaceOverlayKind } from './PopupWorkspaceOverlayHost'
 import '../popup-sync.css'
 
 type SyncWorkspace = ComponentType<{
@@ -139,14 +138,18 @@ export function PopupSyncIsland({ hidden }: { hidden: boolean }) {
       : status?.state === 'idle'
         ? 'Check'
         : 'RefreshCw'
+  const activeOverlayKind: PopupWorkspaceOverlayKind | null = inboxOpen
+    ? 'inbox'
+    : openTabsOpen
+      ? 'open-tabs'
+      : readLaterOpen
+        ? 'read-later'
+        : null
   return <section ref={root} className="popup-sync-stage" hidden={hidden} data-sync-open={open ? 'true' : 'false'}>
     <div className="popup-sync-bookmarks" inert={open} aria-hidden={open || undefined}>
-      <div className="h-full min-h-0" inert={inboxOpen || openTabsOpen || readLaterOpen || undefined} aria-hidden={inboxOpen || openTabsOpen || readLaterOpen || undefined}>
+      <PopupWorkspaceOverlayHost activeKind={activeOverlayKind}>
         <PopupContentHost />
-      </div>
-      {inboxOpen ? <PopupInboxTriagePanel className="absolute inset-0 z-10" /> : null}
-      {openTabsOpen ? <PopupOpenTabsPanel className="absolute inset-0 z-10" /> : null}
-      {readLaterOpen ? <PopupReadLaterPanel className="absolute inset-0 z-10" /> : null}
+      </PopupWorkspaceOverlayHost>
     </div>
     <div className="popup-sync-surface">
       <div className="popup-sync-page" inert={open} aria-hidden={open || undefined}>

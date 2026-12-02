@@ -23,6 +23,7 @@ import {
   readOptionsSectionKey,
   subscribeToOptionsSectionChanges
 } from '../options-section-store.js'
+import { captureOptionsNavigationSource } from '../options-title-continuity'
 import {
   subscribeToBookmarkLibraryChanges
 } from '../sections/power-toolbox.js'
@@ -40,6 +41,7 @@ import {
   OptionsSubPanelLoading,
   type OptionsSegmentedTabItem
 } from './OptionsSegmentedTabs.js'
+import { useDirectionalPanelEntrance } from '../../ui/motion/useTabSlideDirection'
 
 const LazyTagManagerPanel = lazy(() =>
   import('./TagManagerPanel.js').then((module) => ({ default: module.TagManagerPanel }))
@@ -122,6 +124,7 @@ function collectFolderTreeMetrics(
 const TOOLBAR_CLASS =
   'mt-5 flex flex-wrap items-center justify-between gap-3 max-[760px]:mt-4'
 type InsightsTab = 'overview' | 'tags' | 'highlights'
+const INSIGHTS_TAB_ORDER: readonly InsightsTab[] = ['overview', 'tags', 'highlights']
 const INSIGHTS_TAB_ITEMS: readonly OptionsSegmentedTabItem<InsightsTab>[] = [
   {
     value: 'overview',
@@ -642,6 +645,8 @@ export function BookmarkInsightsSection({ active = true }: BookmarkInsightsSecti
         : DEFAULT_STATUS_TEXT
 
   const statusTone = errorMessage ? 'error' : 'neutral'
+  const insightsTabContentRef = useRef<HTMLDivElement | null>(null)
+  useDirectionalPanelEntrance(insightsTabContentRef, activeTab, INSIGHTS_TAB_ORDER)
 
   return (
     <div>
@@ -651,6 +656,8 @@ export function BookmarkInsightsSection({ active = true }: BookmarkInsightsSecti
         items={INSIGHTS_TAB_ITEMS}
         onValueChange={handleSelectTab}
       />
+
+      <div ref={insightsTabContentRef}>
 
       <div
         id="insights-tags-panel"
@@ -809,7 +816,10 @@ export function BookmarkInsightsSection({ active = true }: BookmarkInsightsSecti
                       key={shortcut.id}
                       type="button"
                       className={SHORTCUT_BUTTON_CLASS}
-                      onClick={() => navigateToOptionsSectionHash(shortcut.hash)}
+                      onClick={(event) => {
+                        captureOptionsNavigationSource(event.currentTarget)
+                        navigateToOptionsSectionHash(shortcut.hash)
+                      }}
                     >
                       <span className="flex min-w-0 items-center gap-2.5">
                         <span className="flex size-8 shrink-0 items-center justify-center rounded-ds-xs bg-ds-surface-2 text-ds-text-secondary">
@@ -1021,9 +1031,9 @@ export function BookmarkInsightsSection({ active = true }: BookmarkInsightsSecti
                   }}
                 >
                   {monthlyGrowth.map((monthStat, index) => {
-                    const barHeightPercent = Math.max(
-                      8,
-                      Math.round((monthStat.count / monthlyGrowthMax) * 100)
+                    const barHeightRatio = Math.max(
+                      0.08,
+                      Math.min(1, monthStat.count / monthlyGrowthMax)
                     )
                     const isLatest = index === monthlyGrowth.length - 1
                     return (
@@ -1035,10 +1045,13 @@ export function BookmarkInsightsSection({ active = true }: BookmarkInsightsSecti
                         <span className="text-xs font-medium text-ds-text-secondary tabular-nums">
                           {monthStat.count}
                         </span>
-                        <div className="flex h-28 w-full items-end rounded-ds-xs bg-ds-surface-2 px-1.5 pb-1 pt-2">
+                        <div className="flex h-28 w-full items-end overflow-hidden rounded-ds-xs bg-ds-surface-2 px-1.5 pb-1 pt-2">
                           <div
-                            className={`w-full rounded-ds-xs ${isLatest ? 'bg-ds-accent' : 'bg-ds-text-secondary/50'}`}
-                            style={{ height: `${barHeightPercent}%` }}
+                            className={`options-insights-bar-vertical h-full w-full rounded-ds-xs ${isLatest ? 'bg-ds-accent' : 'bg-ds-text-secondary/50'}`}
+                            style={{
+                              transform: `scaleY(${barHeightRatio.toFixed(4)})`,
+                              transitionDelay: `${Math.min(index, 11) * 20}ms`
+                            }}
                           />
                         </div>
                         <span className="truncate text-xs text-ds-text-muted tabular-nums">
@@ -1151,6 +1164,7 @@ export function BookmarkInsightsSection({ active = true }: BookmarkInsightsSecti
       ) : null}
           </>
         ) : null}
+      </div>
       </div>
     </div>
   )

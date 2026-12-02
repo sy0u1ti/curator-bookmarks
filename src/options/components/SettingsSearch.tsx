@@ -4,6 +4,7 @@ import { Icon } from '../../ui/icons/Icon'
 import { MotionPanel } from '../../ui/motion/MotionPanel'
 import { SECTION_META } from '../shared-options/constants'
 import { searchSettings, type SettingsSearchItem } from '../settings-search'
+import { captureOptionsNavigationSource } from '../options-title-continuity'
 
 export function SettingsSearch({ onNavigate }: { onNavigate: (hash: string) => void }) {
   const input = useRef<HTMLInputElement>(null)
@@ -33,6 +34,8 @@ export function SettingsSearch({ onNavigate }: { onNavigate: (hash: string) => v
 
   const navigate = (item: SettingsSearchItem | null) => {
     if (!item || composing) return
+    const highlighted = document.querySelector<HTMLElement>('.options-settings-search-item[data-highlighted]')
+    captureOptionsNavigationSource(highlighted?.firstElementChild ?? highlighted ?? input.current)
     setOpen(false)
     setQuery('')
     onNavigate(`#${item.id}`)

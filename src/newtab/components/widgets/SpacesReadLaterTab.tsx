@@ -866,10 +866,10 @@ export function SpacesReadLaterTab({
             type="button"
             unstyled
             onClick={handleClearCompleted}
-            className="inline-flex h-6 shrink-0 cursor-pointer items-center gap-1 rounded-ds-xs px-2 text-xs font-medium leading-none text-ds-text-secondary transition-colors duration-ds-fast hover:bg-ds-hover hover:text-ds-text-primary focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--ds-accent)]"
+            className="inline-flex h-6 shrink-0 cursor-pointer items-center gap-1 rounded-ds-xs px-2 text-xs font-medium tabular-nums leading-none text-ds-text-secondary transition-colors duration-ds-fast hover:bg-ds-hover hover:text-ds-text-primary focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--ds-accent)]"
           >
             <Icon name="Trash2" size={11} aria-hidden="true" />
-            <span>{`清理已读 (${counts.completedCount})`}</span>
+            <span className="tabular-nums">{`清理已读 (${counts.completedCount})`}</span>
           </Button>
         ) : null}
       </div>
@@ -885,7 +885,7 @@ export function SpacesReadLaterTab({
             <div
               key={rowKey}
               aria-hidden="true"
-              className="flex h-11 items-center gap-2.5 rounded-ds-sm px-2 opacity-60"
+              className="flex h-[50px] items-center gap-2.5 rounded-ds-sm px-2 opacity-60"
             >
               <span className="h-4 w-4 shrink-0 rounded-full bg-ds-hover" />
               <div className="min-w-0 flex-1 space-y-1.5">

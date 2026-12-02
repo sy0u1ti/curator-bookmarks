@@ -1,7 +1,8 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent } from 'react'
+import { useCallback, useEffect, useRef, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent } from 'react'
 import { Button } from '../../ui/base/Button'
 import { NumberPop } from '../../ui/motion/NumberPop'
 import { useHorizontalRailOverflow } from '../../ui/motion/useHorizontalRailOverflow'
+import { useSlidingPillIndicator } from '../../ui/motion/useSlidingPillIndicator'
 import { getMotionAwareScrollBehavior } from '../../shared/motion'
 import type { SourceNavigationState } from '../newtab-bookmark-content-store'
 import { resolveSourceFilterRailNextIndex } from '../source-filter-rail'
@@ -27,15 +28,8 @@ const SOURCE_CHIP_ACTIVE_CLASS = 'border-ds-accent-line text-[var(--ui-text-prim
 const SOURCE_CHIP_TITLE_CLASS = 'source-navigation-title min-w-0 overflow-hidden text-ellipsis whitespace-nowrap text-xs font-[650] leading-none'
 const SOURCE_CHIP_COUNT_CLASS = 'source-navigation-count inline-flex shrink-0 items-center justify-center self-center text-xs font-[700] leading-[1.2] tabular-nums text-[var(--ui-accent-text)]'
 const SOURCE_INDICATOR_BASE_CLASS = [
-  'pointer-events-none absolute top-0.5 bottom-0.5 left-0 z-0 rounded-full border border-ds-accent-line bg-ds-accent-soft',
-  'motion-reduce:transition-none'
+  'pointer-events-none absolute top-0 left-0 z-0 rounded-full border border-ds-accent-line bg-ds-accent-soft'
 ].join(' ')
-const SOURCE_INDICATOR_ANIMATED_CLASS = 'transition-[transform,width] duration-[var(--tabs-dur)] ease-[var(--tabs-ease)]'
-
-interface IndicatorRect {
-  left: number
-  width: number
-}
 
 export function NewtabSourceFilterRail({
   onFocusSource,
@@ -46,9 +40,7 @@ export function NewtabSourceFilterRail({
 }) {
   const listRef = useRef<HTMLDivElement | null>(null)
   const pendingAltAnchorRef = useRef<string | null>(null)
-  const didMeasureOnceRef = useRef(false)
-  const [indicator, setIndicator] = useState<IndicatorRect | null>(null)
-  const [animateIndicator, setAnimateIndicator] = useState(false)
+  const didScrollInitRef = useRef(false)
 
   const activeIndex = state.activeFolderId
     ? Math.max(0, state.items.findIndex((item) => item.id === state.activeFolderId) + 1)
@@ -57,6 +49,14 @@ export function NewtabSourceFilterRail({
   const railContentKey = state.totalBookmarkCount + ':' + state.items.map((item) => item.id + ':' + item.title + ':' + item.bookmarkCount).join('|')
   useHorizontalRailOverflow(listRef, railContentKey)
 
+  const activeKey = state.activeFolderId ?? '__all__'
+  const { pillRef, pillStyle, visible: indicatorVisible } = useSlidingPillIndicator(listRef, activeKey, {
+    activeSelector: '[role="tab"][aria-selected="true"]',
+    durationMs: 280,
+    narrowDurationMs: 420,
+    layoutKey: railContentKey
+  })
+
   const getTabButton = useCallback((index: number): HTMLButtonElement | null => {
     const list = listRef.current
     if (!list) return null
@@ -64,43 +64,15 @@ export function NewtabSourceFilterRail({
     return tabs[index] ?? null
   }, [])
 
-  const measureIndicator = useCallback(() => {
-    const activeTab = getTabButton(activeIndex)
-    if (!activeTab) {
-      setIndicator(null)
-      return
-    }
-    const nextRect = { left: activeTab.offsetLeft, width: activeTab.offsetWidth }
-    setIndicator((prev) => (prev && prev.left === nextRect.left && prev.width === nextRect.width ? prev : nextRect))
-    if (!didMeasureOnceRef.current) {
-      didMeasureOnceRef.current = true
-    } else {
-      setAnimateIndicator(true)
-    }
-  }, [activeIndex, getTabButton])
-
-  useLayoutEffect(() => {
-    measureIndicator()
-  }, [measureIndicator, state.items, state.totalBookmarkCount])
-
-  useEffect(() => {
-    const list = listRef.current
-    if (!list || typeof ResizeObserver === 'undefined') {
-      return
-    }
-    const observer = new ResizeObserver(() => measureIndicator())
-    observer.observe(list)
-    return () => observer.disconnect()
-  }, [measureIndicator])
-
   useEffect(() => {
     const activeTab = getTabButton(activeIndex)
     if (!activeTab || typeof activeTab.scrollIntoView !== 'function') {
       return
     }
-    if (didMeasureOnceRef.current && state.activeFolderId !== null) {
+    if (didScrollInitRef.current && state.activeFolderId !== null) {
       activeTab.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: getMotionAwareScrollBehavior('smooth') })
     }
+    didScrollInitRef.current = true
   }, [activeIndex, getTabButton, state.activeFolderId])
 
   useEffect(() => {
@@ -153,12 +125,13 @@ export function NewtabSourceFilterRail({
         aria-label="来源目录筛选"
         aria-orientation="horizontal"
       >
-        {indicator ? (
+        {indicatorVisible ? (
           <span
+            ref={pillRef}
             aria-hidden="true"
             data-source-filter-indicator="true"
-            className={`${SOURCE_INDICATOR_BASE_CLASS} ${animateIndicator ? SOURCE_INDICATOR_ANIMATED_CLASS : ''}`}
-            style={{ width: `${indicator.width}px`, transform: `translateX(${indicator.left}px)` }}
+            className={SOURCE_INDICATOR_BASE_CLASS}
+            style={pillStyle}
           />
         ) : null}
         <NewtabGlassSurface

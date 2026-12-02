@@ -1,5 +1,14 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { cx } from '../ui/base/utils'
+import { prefersReducedMotion } from '../shared/motion'
+import {
+  animateElementFlip,
+  CONTINUITY_EASE_SETTLE,
+  isKeyboardMotionInput,
+  readBoxRect,
+  REDUCED_MOTION_FADE_MS,
+  type BoxRect
+} from '../ui/motion/continuity'
 import { ThemeProvider } from '../ui/theme/ThemeProvider'
 import {
   dispatchPopupModalAction,
@@ -18,11 +27,10 @@ import { PopupSyncIsland } from './components/PopupSyncIsland'
 import { usePopupSyncMonitor } from './popup-sync-state'
 import { PopupSmartClassifierHost } from './components/PopupSmartClassifierHost'
 import { PopupContentHost } from './components/PopupContentHost'
-import { PopupInboxTriagePanel, setPopupInboxOpen, usePopupInboxOpen } from './components/PopupInboxBar'
-import { PopupReadLaterPanel } from './components/PopupReadLaterBar'
+import { setPopupInboxOpen, usePopupInboxOpen } from './components/PopupInboxBar'
 import { setPopupOpenTabsOpen, usePopupOpenTabsOpen } from './popup-open-tabs-state'
 import { setPopupReadLaterOpen, usePopupReadLaterOpen } from './popup-read-later-state'
-import { PopupOpenTabsPanel } from './components/PopupOpenTabsPanel'
+import { PopupWorkspaceOverlayHost, type PopupWorkspaceOverlayKind } from './components/PopupWorkspaceOverlayHost'
 import { PopupHostEnvironmentProvider } from './components/PopupContent'
 import { PopupEmbeddedActivityOverlay } from './components/PopupActivityHost'
 import { InputCaretHost } from '../ui/input-caret/InputCaretHost'
@@ -115,14 +123,21 @@ export function PopupEmbeddedBookmarkManager({
         inert={shellInert}
       >
         <PopupChromeHost embedded="options" />
-        <div className="relative min-h-0 flex-1 overflow-hidden">
-          <div className="h-full min-h-0" inert={inboxOpen || openTabsOpen || readLaterOpen || undefined} aria-hidden={inboxOpen || openTabsOpen || readLaterOpen || undefined}>
-            <PopupContentHost />
-          </div>
-          {inboxOpen ? <PopupInboxTriagePanel className="absolute inset-0 z-10" onOpenFullInbox={onOpenInboxSection} /> : null}
-          {openTabsOpen ? <PopupOpenTabsPanel className="absolute inset-0 z-10" /> : null}
-          {readLaterOpen ? <PopupReadLaterPanel className="absolute inset-0 z-10" /> : null}
-        </div>
+        <PopupWorkspaceOverlayHost
+          className="min-h-0 flex-1 overflow-hidden"
+          activeKind={
+            (inboxOpen
+              ? 'inbox'
+              : openTabsOpen
+                ? 'open-tabs'
+                : readLaterOpen
+                  ? 'read-later'
+                  : null) as PopupWorkspaceOverlayKind | null
+          }
+          onOpenFullInbox={onOpenInboxSection}
+        >
+          <PopupContentHost />
+        </PopupWorkspaceOverlayHost>
         <PopupEmbeddedActivityOverlay />
       </div>
       <DeferredPopupModalLayer
@@ -176,6 +191,97 @@ function PopupShell({ portalContainer }: { portalContainer?: HTMLElement | null 
   const modalOpen = modalsView.open
   const shellInert = modalOpen || qrOpen
   const smartActive = ['loading', 'results', 'error', 'permission'].includes(smartClassifierView.status)
+  const shellRef = useRef<HTMLElement | null>(null)
+  const lastSmartActiveRef = useRef(smartActive)
+  const restingPageCardRectRef = useRef<BoxRect | null>(null)
+  const workflowCardRectRef = useRef<BoxRect | null>(null)
+
+  useEffect(() => {
+    const captureRestingRect = () => {
+      const shell = shellRef.current
+      if (!shell) return
+      if (!lastSmartActiveRef.current) {
+        const pageCard = shell.querySelector<HTMLElement>('.popup-sync-page')
+        const rect = readBoxRect(pageCard)
+        if (rect) restingPageCardRectRef.current = rect
+      } else {
+        const workflowCard = shell.querySelector<HTMLElement>('#smart-classifier > article')
+        const rect = readBoxRect(workflowCard)
+        if (rect) workflowCardRectRef.current = rect
+      }
+    }
+    captureRestingRect()
+    document.addEventListener('pointerdown', captureRestingRect, true)
+    document.addEventListener('keydown', captureRestingRect, true)
+    return () => {
+      document.removeEventListener('pointerdown', captureRestingRect, true)
+      document.removeEventListener('keydown', captureRestingRect, true)
+    }
+  }, [])
+
+  useLayoutEffect(() => {
+    const previous = lastSmartActiveRef.current
+    lastSmartActiveRef.current = smartActive
+    if (previous === smartActive) return
+
+    const shell = shellRef.current
+    if (!shell) return
+
+    const isNarrow = shell.clientWidth > 0 && shell.clientWidth < 520
+    const reduced = prefersReducedMotion()
+    const keyboard = isKeyboardMotionInput()
+
+    if (smartActive) {
+      const workflowCard = shell.querySelector<HTMLElement>('#smart-classifier > article')
+      if (!workflowCard) return
+      const targetRect = readBoxRect(workflowCard)
+      if (targetRect) workflowCardRectRef.current = targetRect
+      const fromRect = restingPageCardRectRef.current
+      animateElementFlip(workflowCard, fromRect, {
+        duration: isNarrow ? 450 : 320,
+        keyboardDuration: 180,
+        scaleMode: 'both'
+      })
+      return
+    }
+
+    const pageCard = shell.querySelector<HTMLElement>('.popup-sync-page')
+    const bookmarksPane = shell.querySelector<HTMLElement>('.popup-sync-bookmarks')
+    const fromRect = workflowCardRectRef.current
+    if (pageCard) {
+      const currentPageRect = readBoxRect(pageCard)
+      if (currentPageRect) restingPageCardRectRef.current = currentPageRect
+      const previousZ = pageCard.style.zIndex
+      pageCard.style.zIndex = '15'
+      animateElementFlip(pageCard, fromRect, {
+        duration: isNarrow ? 340 : 240,
+        keyboardDuration: 140,
+        scaleMode: 'both',
+        onFinish: () => {
+          pageCard.style.zIndex = previousZ
+        }
+      })
+    }
+    if (bookmarksPane && typeof bookmarksPane.animate === 'function') {
+      if (reduced) {
+        bookmarksPane.animate([{ opacity: 0.01 }, { opacity: 1 }], {
+          duration: REDUCED_MOTION_FADE_MS,
+          easing: 'linear'
+        })
+      } else if (!keyboard) {
+        bookmarksPane.animate(
+          [
+            { opacity: 0.68, transform: 'scale(0.95)' },
+            { opacity: 1, transform: 'scale(1)' }
+          ],
+          {
+            duration: isNarrow ? 340 : 240,
+            easing: CONTINUITY_EASE_SETTLE
+          }
+        )
+      }
+    }
+  }, [smartActive])
   useEffect(() => {
     const unsubscribeStorageChanges = subscribeToPopupStorageChanges()
     const unsubscribeBookmarkChanges = subscribeToPopupBookmarkChanges()
@@ -205,6 +311,7 @@ function PopupShell({ portalContainer }: { portalContainer?: HTMLElement | null 
   return (
     <PopupHostEnvironmentProvider embeddedInOptions={false} portalContainer={portalContainer ?? null}>
       <main
+        ref={shellRef}
         id="popup-app-shell"
         className={appShellClassName}
         aria-hidden={shellInert ? 'true' : 'false'}

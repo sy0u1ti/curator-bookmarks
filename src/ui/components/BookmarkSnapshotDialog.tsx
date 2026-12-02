@@ -20,6 +20,7 @@ import {
 } from '../../shared/content-snapshot-reader'
 import { closeTransientPopup, isOptionsSurface } from '../../shared/extension-surfaces'
 import { getMotionAwareScrollBehavior } from '../../shared/motion'
+import { useCardDialogTransition } from '../motion/useCardDialogTransition'
 import { extractDomain } from '../../shared/text'
 import { Button } from '../base/Button'
 import { CloseButton } from '../base/CloseButton'
@@ -236,6 +237,7 @@ export function BookmarkSnapshotDialog({
 
   const noticeTimerRef = useRef<number | null>(null)
   const panelRef = useRef<HTMLDivElement | null>(null)
+  const titleRef = useRef<HTMLHeadingElement | null>(null)
   const bodyRef = useRef<HTMLDivElement | null>(null)
   const articleRef = useRef<HTMLElement | null>(null)
   const tocNavRef = useRef<HTMLElement | null>(null)
@@ -606,6 +608,14 @@ export function BookmarkSnapshotDialog({
     }
   }, [detail, focusFindInput])
 
+  useCardDialogTransition({
+    open,
+    bookmarkId: activeBookmarkId,
+    panelRef,
+    titleRef,
+    bodyRef
+  })
+
   const bodyParagraphSizeClass = compact
     ? (fontScale === 'large' ? 'text-[16px] leading-[1.75]' : 'text-[14px] leading-[1.7]')
     : (fontScale === 'large' ? 'text-[17px] leading-[1.8]' : 'text-[15px] leading-[1.75]')
@@ -647,7 +657,7 @@ export function BookmarkSnapshotDialog({
               )}
             </span>
             <div className="grid min-w-0 flex-1 gap-0.5">
-              <DialogTitle as="h2" title={displayTitle} className="m-0 min-w-0 truncate text-sm font-semibold leading-snug text-ds-text-primary">
+              <DialogTitle ref={titleRef} as="h2" title={displayTitle} className="m-0 min-w-0 truncate text-sm font-semibold leading-snug text-ds-text-primary">
                 {displayTitle}
               </DialogTitle>
               {subtitleParts.length > 0 ? (

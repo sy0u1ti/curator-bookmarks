@@ -944,9 +944,18 @@ body {
   transition: transform 340ms var(--ds-ease-settle);
 }
 
+.options-insights-bar-vertical {
+  transform-origin: center bottom;
+  transition: transform 340ms var(--ds-ease-settle);
+}
+
 @starting-style {
   .options-insights-bar {
     transform: scaleX(0.06);
+  }
+
+  .options-insights-bar-vertical {
+    transform: scaleY(0.06);
   }
 }
 
@@ -960,6 +969,11 @@ body {
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .options-insights-bar-vertical {
+    transition: none !important;
+    transition-delay: 0s !important;
+  }
+
   .options-toast-viewport,
   .options-insights-bar,
   .options-nav-link svg,
@@ -1051,23 +1065,23 @@ body {
    instead of hiding the page title behind scroll-padding. */
 .options-main-scroll > section {
   scroll-margin-block-start: 100dvh;
+  flex: 0 0 auto;
 }
 
 #options-main[data-section-key="bookmarks"] {
-  display: flex;
-  flex-direction: column;
-  overflow: hidden;
   padding: 18px clamp(18px, 2.4vw, 32px) 20px;
 }
 
+.options-main-scroll > .options-bookmarks-section,
 .options-bookmarks-section {
   display: flex;
-  flex: 1 1 auto;
+  flex: 1 1 0%;
   flex-direction: column;
   width: 100%;
   min-width: 0;
   height: 100%;
   min-height: 0;
+  overflow: hidden;
 }
 
 html[data-curator-surface="options"] #popup-root {
@@ -1243,7 +1257,9 @@ html[data-curator-surface="options"] #popup-root .popup-search-shell {
     padding: 16px 0 0;
   }
 
+  .options-main-scroll > .options-bookmarks-section,
   .options-bookmarks-section {
+    flex: 0 0 auto;
     height: max(560px, calc(100dvh - 112px));
     min-height: 520px;
   }

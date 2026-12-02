@@ -1,7 +1,14 @@
 .curator-menu-items {
+  position: relative;
   display: grid;
   min-width: 0;
   gap: inherit;
+}
+
+.curator-menu-items > [role="menuitem"],
+.curator-menu-items > button {
+  position: relative;
+  z-index: 1;
 }
 
 .curator-cascade-positioner {
@@ -55,7 +62,14 @@
 
 .curator-cascade-popup .curator-cascade-item[data-cascade-highlighted],
 .curator-cascade-popup .curator-cascade-item[data-popup-open] {
-  background: var(--ds-hover);
+  background: transparent;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .curator-cascade-popup .curator-cascade-item[data-cascade-highlighted],
+  .curator-cascade-popup .curator-cascade-item[data-popup-open] {
+    background: var(--ds-hover);
+  }
 }
 
 .curator-cascade-popup .curator-cascade-item:focus-visible {

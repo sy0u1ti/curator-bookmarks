@@ -8,6 +8,9 @@ import { StatusMessage } from '../../ui/base/StatusMessage'
 import { cx } from '../../ui/base/utils'
 import { Icon } from '../../ui/icons/Icon'
 import { NumberPop } from '../../ui/motion/NumberPop'
+import { useListExit } from '../../ui/motion/useListExit'
+import { useSlidingPillIndicator } from '../../ui/motion/useSlidingPillIndicator'
+import { useTabSlideDirection } from '../../ui/motion/useTabSlideDirection'
 import { popupActivities } from '../popup-activity-store'
 import { refreshPopupBookmarks } from '../popup-controller'
 import { usePopupLiveBookmarksSnapshot } from '../popup-live-bookmarks-store'
@@ -44,9 +47,10 @@ const ROW_ACTION_BTN_CLASS = [
 ].join(' ')
 
 const FILTER_TAB_CLASS = [
-  'inline-flex h-6 cursor-pointer items-center gap-1 rounded-ds-xs border-0 px-2 text-xs font-medium outline-none',
+  'relative z-[1] inline-flex h-6 cursor-pointer items-center gap-1 rounded-ds-xs border-0 bg-transparent px-2 text-xs font-medium outline-none',
   'transition-colors duration-ds-fast ease-ds-standard focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--ds-accent)]'
 ].join(' ')
+const READ_LATER_TAB_ORDER: readonly PopupReadLaterFilterMode[] = ['unread', 'all']
 
 const HERO_TRIGGER_OPEN_CLASS = 'bg-ds-accent-soft text-ds-accent-text hover:bg-ds-accent-soft hover:text-ds-accent-text'
 const HERO_COUNT_TRIGGER_CLASS = 'relative gap-1 !px-2'
@@ -170,6 +174,14 @@ export function PopupReadLaterPanel({ className }: { className?: string }) {
     () => filterPopupReadLaterItems(snapshot.items, filterMode),
     [filterMode, snapshot.items]
   )
+  const visibleEntries = useListExit(visibleItems, (item) => item.id, filterMode)
+  const filterTabsRef = useRef<HTMLDivElement | null>(null)
+  const filterPill = useSlidingPillIndicator(filterTabsRef, filterMode, {
+    activeSelector: '[role="tab"][aria-selected="true"]',
+    durationMs: 260,
+    narrowDurationMs: 380
+  })
+  const tabSlide = useTabSlideDirection(filterMode, READ_LATER_TAB_ORDER)
   const liveBookmarkLookup = useMemo(() => {
     if (!liveSnapshot.ready) {
       return { ready: false, ids: new Set<string>(), idByCanonicalKey: new Map<string, string>() }
@@ -191,7 +203,7 @@ export function PopupReadLaterPanel({ className }: { className?: string }) {
     }
     initialFocusedRef.current = true
     window.requestAnimationFrame(() => {
-      const firstRow = listRef.current?.querySelector<HTMLElement>('[data-popup-read-later-row]')
+      const firstRow = listRef.current?.querySelector<HTMLElement>('[data-popup-read-later-row][data-exiting="false"]')
       if (firstRow) {
         firstRow.focus({ preventScroll: true })
         return
@@ -222,7 +234,7 @@ export function PopupReadLaterPanel({ className }: { className?: string }) {
         event.preventDefault()
         event.stopPropagation()
         event.stopImmediatePropagation()
-        const firstRow = listRef.current?.querySelector<HTMLElement>('[data-popup-read-later-row]')
+        const firstRow = listRef.current?.querySelector<HTMLElement>('[data-popup-read-later-row][data-exiting="false"]')
         if (firstRow) {
           firstRow.focus({ preventScroll: true })
           return
@@ -242,7 +254,7 @@ export function PopupReadLaterPanel({ className }: { className?: string }) {
   const focusRemainingRow = useCallback((preferredIndex: number) => {
     window.requestAnimationFrame(() => {
       const rows = Array.from(
-        listRef.current?.querySelectorAll<HTMLElement>('[data-popup-read-later-row]') ?? []
+        listRef.current?.querySelectorAll<HTMLElement>('[data-popup-read-later-row][data-exiting="false"]') ?? []
       )
       if (rows.length === 0) {
         panelRef.current?.querySelector<HTMLButtonElement>('#popup-read-later-close')?.focus({ preventScroll: true })
@@ -392,7 +404,7 @@ export function PopupReadLaterPanel({ className }: { className?: string }) {
         event.preventDefault()
         event.stopPropagation()
         const rows = Array.from(
-          listRef.current?.querySelectorAll<HTMLElement>('[data-popup-read-later-row]') ?? []
+          listRef.current?.querySelectorAll<HTMLElement>('[data-popup-read-later-row][data-exiting="false"]') ?? []
         )
         const currentIndex = rows.indexOf(event.currentTarget)
         if (currentIndex < 0) return
@@ -461,7 +473,16 @@ export function PopupReadLaterPanel({ className }: { className?: string }) {
         </div>
 
         <div className="flex shrink-0 items-center gap-1">
-          <div role="tablist" aria-label="稍后阅读筛选" className="inline-flex items-center gap-1 rounded-ds-sm bg-ds-surface-2 p-1">
+          <div ref={filterTabsRef} role="tablist" aria-label="稍后阅读筛选" className="relative isolate inline-flex items-center gap-1 rounded-ds-sm bg-ds-surface-2 p-1">
+            {filterPill.visible ? (
+              <span
+                ref={filterPill.pillRef}
+                aria-hidden="true"
+                data-read-later-filter-indicator="true"
+                className="pointer-events-none absolute top-0 left-0 z-0 rounded-ds-xs bg-ds-surface-1 shadow-[var(--ds-shadow-segment-pill)]"
+                style={filterPill.pillStyle}
+              />
+            ) : null}
             <button
               type="button"
               role="tab"
@@ -471,8 +492,8 @@ export function PopupReadLaterPanel({ className }: { className?: string }) {
               className={cx(
                 FILTER_TAB_CLASS,
                 filterMode === 'unread'
-                  ? 'bg-ds-surface-1 text-ds-text-primary'
-                  : 'bg-transparent text-ds-text-muted hover:text-ds-text-primary'
+                  ? 'text-ds-text-primary'
+                  : 'text-ds-text-muted hover:text-ds-text-primary'
               )}
             >
               待读
@@ -486,8 +507,8 @@ export function PopupReadLaterPanel({ className }: { className?: string }) {
               className={cx(
                 FILTER_TAB_CLASS,
                 filterMode === 'all'
-                  ? 'bg-ds-surface-1 text-ds-text-primary'
-                  : 'bg-transparent text-ds-text-muted hover:text-ds-text-primary'
+                  ? 'text-ds-text-primary'
+                  : 'text-ds-text-muted hover:text-ds-text-primary'
               )}
             >
               全部
@@ -543,7 +564,13 @@ export function PopupReadLaterPanel({ className }: { className?: string }) {
         </div>
       ) : null}
 
-      <div ref={listRef} role="list" className="ds-scrollbar flex min-h-0 flex-1 flex-col gap-1 overflow-y-auto p-2 @max-[420px]/popup:p-1">
+      <div
+        key={tabSlide.key}
+        ref={listRef}
+        role="list"
+        data-tab-direction={tabSlide.direction}
+        className="curator-tab-content-directional ds-scrollbar flex min-h-0 flex-1 flex-col overflow-y-auto p-2 @max-[420px]/popup:p-1"
+      >
         {!snapshot.loaded ? (
           <div role="status" className="flex flex-1 items-center justify-center py-8 text-xs text-ds-text-secondary">
             正在读取稍后阅读…
@@ -557,7 +584,7 @@ export function PopupReadLaterPanel({ className }: { className?: string }) {
               重试
             </Button>
           </div>
-        ) : visibleItems.length === 0 ? (
+        ) : visibleEntries.length === 0 ? (
           <div className="flex flex-1 flex-col items-center justify-center gap-2 px-4 py-8 text-center">
             <Icon name="Check" size={18} className="text-ds-success-text" aria-hidden="true" />
             <span className="text-xs text-ds-text-secondary">
@@ -577,93 +604,105 @@ export function PopupReadLaterPanel({ className }: { className?: string }) {
             </div>
           </div>
         ) : (
-          visibleItems.map((item, rowIndex) => {
+          visibleEntries.map((entry, rowIndex) => {
+            const item = entry.item
             const isCompleted = item.readAt !== null
             const liveBookmarkId = resolveReadLaterLiveBookmarkId(item, liveBookmarkLookup)
             const isBookmarked = Boolean(liveBookmarkId)
-            const isRowBusy = busyId === item.id || busyId === '__clear_completed__'
+            const isRowBusy = entry.exiting || busyId === item.id || busyId === '__clear_completed__'
             const domain = item.host || extractDomain(item.url) || item.url
             const displayTitle = item.title.trim() || domain
 
             return (
               <div
-                key={item.id}
-                role="listitem"
-                tabIndex={0}
-                data-popup-read-later-row={item.id}
-                data-completed={isCompleted ? 'true' : 'false'}
-                onKeyDown={(event) => handleRowKeyDown(event, item)}
-                className={cx(
-                  'group flex min-w-0 items-center gap-2 rounded-ds-sm px-2 py-2 outline-none transition-colors duration-ds-fast ease-ds-standard',
-                  'hover:bg-ds-hover focus-visible:bg-ds-hover focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[var(--ds-accent)]',
-                  '@max-[420px]/popup:gap-1 @max-[420px]/popup:px-2'
-                )}
+                key={entry.key}
+                ref={entry.ref}
+                className="t-list-exit [--list-exit-gap:4px]"
+                data-exiting={entry.exiting ? 'true' : 'false'}
+                inert={entry.exiting || undefined}
+                aria-hidden={entry.exiting || undefined}
               >
-                <button
-                  type="button"
-                  data-read-later-action="open"
-                  title={`打开链接：${displayTitle}`}
-                  onClick={() => handleOpenLink(item)}
-                  className="flex min-w-0 flex-1 cursor-pointer items-center gap-2 border-0 bg-transparent p-0 text-left outline-none focus-visible:underline"
-                >
-                  <ReadLaterFavicon url={item.url} />
-                  <span className="grid min-w-0 flex-1 gap-1">
-                    <span
-                      className={cx(
-                        'truncate text-xs font-medium leading-tight',
-                        isCompleted ? 'text-ds-text-muted line-through' : 'text-ds-text-primary'
-                      )}
+                <div className="t-list-exit-inner">
+                  <div
+                    role="listitem"
+                    tabIndex={entry.exiting ? -1 : 0}
+                    data-popup-read-later-row={item.id}
+                    data-exiting={entry.exiting ? 'true' : 'false'}
+                    data-completed={isCompleted ? 'true' : 'false'}
+                    onKeyDown={(event) => handleRowKeyDown(event, item)}
+                    className={cx(
+                      'group flex min-w-0 items-center gap-2 rounded-ds-sm px-2 py-2 outline-none transition-colors duration-ds-fast ease-ds-standard',
+                      'hover:bg-ds-hover focus-visible:bg-ds-hover focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[var(--ds-accent)]',
+                      '@max-[420px]/popup:gap-1 @max-[420px]/popup:px-2'
+                    )}
+                  >
+                    <button
+                      type="button"
+                      data-read-later-action="open"
+                      title={`打开链接：${displayTitle}`}
+                      onClick={() => handleOpenLink(item)}
+                      className="flex min-w-0 flex-1 cursor-pointer items-center gap-2 border-0 bg-transparent p-0 text-left outline-none focus-visible:underline"
                     >
-                      {displayTitle}
-                    </span>
-                    <span className="flex min-w-0 items-center gap-2 text-[11px] leading-tight text-ds-text-muted">
-                      <span className="min-w-0 truncate">{domain}</span>
-                      {isBookmarked ? (
-                        <span className="shrink-0 text-ds-success-text">已收藏</span>
-                      ) : null}
-                      {isCompleted ? (
-                        <span className="shrink-0">已读</span>
-                      ) : null}
-                    </span>
-                  </span>
-                </button>
+                      <ReadLaterFavicon url={item.url} />
+                      <span className="grid min-w-0 flex-1 gap-1">
+                        <span
+                          className={cx(
+                            'truncate text-xs font-medium leading-tight',
+                            isCompleted ? 'text-ds-text-muted line-through' : 'text-ds-text-primary'
+                          )}
+                        >
+                          {displayTitle}
+                        </span>
+                        <span className="flex min-w-0 items-center gap-2 text-[11px] leading-tight text-ds-text-muted">
+                          <span className="min-w-0 truncate">{domain}</span>
+                          {isBookmarked ? (
+                            <span className="shrink-0 text-ds-success-text">已收藏</span>
+                          ) : null}
+                          {isCompleted ? (
+                            <span className="shrink-0">已读</span>
+                          ) : null}
+                        </span>
+                      </span>
+                    </button>
 
-                <div className="flex shrink-0 items-center gap-1">
-                  <button
-                    type="button"
-                    disabled={isRowBusy}
-                    data-read-later-action="toggle-done"
-                    aria-label={isCompleted ? `移回待读：${displayTitle}` : `标记已读：${displayTitle}`}
-                    title={isCompleted ? '移回待读' : '标记已读'}
-                    onClick={() => handleToggleDone(item, rowIndex)}
-                    className={ROW_ACTION_BTN_CLASS}
-                  >
-                    <Icon name={isCompleted ? 'RotateCcw' : 'Check'} size={14} aria-hidden="true" />
-                  </button>
+                    <div className="flex shrink-0 items-center gap-1">
+                      <button
+                        type="button"
+                        disabled={isRowBusy}
+                        data-read-later-action="toggle-done"
+                        aria-label={isCompleted ? `移回待读：${displayTitle}` : `标记已读：${displayTitle}`}
+                        title={isCompleted ? '移回待读' : '标记已读'}
+                        onClick={() => handleToggleDone(item, rowIndex)}
+                        className={ROW_ACTION_BTN_CLASS}
+                      >
+                        <Icon name={isCompleted ? 'RotateCcw' : 'Check'} size={14} aria-hidden="true" />
+                      </button>
 
-                  <button
-                    type="button"
-                    disabled={isRowBusy || isBookmarked}
-                    data-read-later-action="save-bookmark"
-                    aria-label={isBookmarked ? `已在书签中：${displayTitle}` : `保存为书签：${displayTitle}`}
-                    title={isBookmarked ? '已在书签中' : '保存为书签'}
-                    onClick={() => handleSaveAsBookmark(item)}
-                    className={cx(ROW_ACTION_BTN_CLASS, isBookmarked && 'text-ds-success-text')}
-                  >
-                    <Icon name={isBookmarked ? 'Bookmark' : 'BookmarkPlus'} size={14} aria-hidden="true" />
-                  </button>
+                      <button
+                        type="button"
+                        disabled={isRowBusy || isBookmarked}
+                        data-read-later-action="save-bookmark"
+                        aria-label={isBookmarked ? `已在书签中：${displayTitle}` : `保存为书签：${displayTitle}`}
+                        title={isBookmarked ? '已在书签中' : '保存为书签'}
+                        onClick={() => handleSaveAsBookmark(item)}
+                        className={cx(ROW_ACTION_BTN_CLASS, isBookmarked && 'text-ds-success-text')}
+                      >
+                        <Icon name={isBookmarked ? 'Bookmark' : 'BookmarkPlus'} size={14} aria-hidden="true" />
+                      </button>
 
-                  <button
-                    type="button"
-                    disabled={isRowBusy}
-                    data-read-later-action="remove"
-                    aria-label={`移出稍后阅读：${displayTitle}`}
-                    title="移出稍后阅读"
-                    onClick={() => handleRemove(item, rowIndex)}
-                    className={ROW_ACTION_BTN_CLASS}
-                  >
-                    <Icon name="Trash2" size={14} aria-hidden="true" />
-                  </button>
+                      <button
+                        type="button"
+                        disabled={isRowBusy}
+                        data-read-later-action="remove"
+                        aria-label={`移出稍后阅读：${displayTitle}`}
+                        title="移出稍后阅读"
+                        onClick={() => handleRemove(item, rowIndex)}
+                        className={ROW_ACTION_BTN_CLASS}
+                      >
+                        <Icon name="Trash2" size={14} aria-hidden="true" />
+                      </button>
+                    </div>
+                  </div>
                 </div>
               </div>
             )

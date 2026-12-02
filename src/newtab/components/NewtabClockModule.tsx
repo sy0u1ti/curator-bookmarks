@@ -365,7 +365,7 @@ export function NewtabClockModule() {
       </time>
 
       <p className="m-0 mt-2 flex min-h-5 flex-wrap items-center justify-center gap-x-2 text-sm font-medium leading-5 text-ds-text-secondary [text-shadow:var(--newtab-hero-sub-text-shadow)]">
-        <span>{snapshot.dateText}</span>
+        <span className="tabular-nums">{snapshot.dateText}</span>
         {snapshot.lunarText ? (
           <>
             <span aria-hidden="true" className="text-ds-text-muted">

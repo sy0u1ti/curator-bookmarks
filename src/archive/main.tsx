@@ -352,10 +352,29 @@ function ArchivePage() {
       ) : (
         <>
           <Surface as="section" className="rounded-ds-lg border border-ds-border-subtle bg-ds-surface-1 p-6 shadow-[inset_0_1px_0_rgba(255,255,255,0.05)]" aria-label="来源网页" aria-busy={loading}>
-            <h2 className="ds-scrollbar m-0 max-h-[2lh] overflow-auto text-base font-semibold tracking-[-0.01em]" title={source?.title}>{source?.title || '正在读取来源网页…'}</h2>
-            {source?.url ? (
-              <p className="ds-scrollbar m-0 mt-2 max-h-[2lh] overflow-auto font-mono text-xs text-ds-text-muted [overflow-wrap:anywhere]">{source.url}</p>
-            ) : null}
+            <h2 className="ds-scrollbar m-0 min-h-[2lh] max-h-[2lh] overflow-auto text-base font-semibold tracking-[-0.01em]" title={source?.title}>
+              {source?.title ? (
+                <span className="archive-source-reveal">{source.title}</span>
+              ) : (
+                <span className="grid gap-2 py-1" role="status">
+                  <span className="sr-only">正在读取来源网页…</span>
+                  <span className="curator-skeleton-shimmer block h-4 w-[78%] rounded-ds-xs bg-ds-surface-3" aria-hidden="true" />
+                  <span className="curator-skeleton-shimmer block h-4 w-[52%] rounded-ds-xs bg-ds-surface-2" aria-hidden="true" />
+                </span>
+              )}
+            </h2>
+            <p className="ds-scrollbar m-0 mt-2 min-h-[2lh] max-h-[2lh] overflow-auto font-mono text-xs text-ds-text-muted [overflow-wrap:anywhere]">
+              {source?.url ? (
+                <span className="archive-source-reveal">{source.url}</span>
+              ) : loading && !source ? (
+                <span className="grid gap-1 py-1" aria-hidden="true">
+                  <span className="curator-skeleton-shimmer block h-3 w-[88%] rounded-ds-xs bg-ds-surface-2" />
+                  <span className="curator-skeleton-shimmer block h-3 w-[44%] rounded-ds-xs bg-ds-surface-2" />
+                </span>
+              ) : (
+                <span className="invisible select-none" aria-hidden="true">-</span>
+              )}
+            </p>
             <div className="mt-3 border-t border-ds-border-subtle pt-3">
               <StatusMessage
                 lines={2}

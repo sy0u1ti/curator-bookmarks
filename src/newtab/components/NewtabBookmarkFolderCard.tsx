@@ -1,4 +1,4 @@
-import { useCallback, useState } from 'react'
+import { useCallback, useState, type MouseEvent as ReactMouseEvent } from 'react'
 import { Icon } from '../../ui/icons/Icon'
 import { NumberPop } from '../../ui/motion/NumberPop'
 import type { BookmarkFolderCardViewModel } from '../newtab-bookmark-content-store'
@@ -20,9 +20,11 @@ const FOLDER_PREVIEW_EMPTY_CLASS = 'h-full w-full rounded-ds-xs bg-[var(--ui-sur
 
 export function BookmarkFolderCard({
   folder,
+  onBeforeOpen,
   showTitles
 }: {
   folder: BookmarkFolderCardViewModel
+  onBeforeOpen?: (element: HTMLElement) => void
   showTitles: boolean
 }) {
   const [failedSources, setFailedSources] = useState<ReadonlySet<string>>(() => new Set())
@@ -50,7 +52,10 @@ export function BookmarkFolderCard({
       title={folder.title}
       data-folder-card-id={folder.folderId}
       aria-label={`进入文件夹「${folder.title}」，${folder.bookmarkCount} 个书签`}
-      onClick={folder.onOpen}
+      onClick={(event: ReactMouseEvent<HTMLButtonElement>) => {
+        onBeforeOpen?.(event.currentTarget)
+        folder.onOpen(event)
+      }}
       onContextMenu={folder.onContextMenu}
     >
       <span className={BOOKMARK_FOLDER_CARD_ICON_CLASS} aria-hidden="true">
@@ -81,6 +86,8 @@ export function BookmarkFolderCard({
                       className={FOLDER_PREVIEW_IMG_CLASS}
                       src={icon.src}
                       alt=""
+                      width={14}
+                      height={14}
                       draggable={false}
                       loading="lazy"
                       decoding="async"

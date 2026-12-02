@@ -14,6 +14,7 @@ import { Input } from '../../ui/base/Input'
 import { Popover } from '../../ui/base/Popover'
 import { TabsIndicator, TabsList, TabsRoot, TabsTab } from '../../ui/base/Tabs'
 import { useHorizontalRailOverflow } from '../../ui/motion/useHorizontalRailOverflow'
+import { useDirectionalPanelEntrance } from '../../ui/motion/useTabSlideDirection'
 import { cx } from '../../ui/base/utils'
 import { Icon } from '../../ui/icons/Icon'
 import type { NewTabWorkspaceSettings } from '../../shared/newtab-workspace-settings'
@@ -549,6 +550,12 @@ export function NewtabSpacesModule({
   }, [spacesState])
 
   const activeTabId = activeSystemTab ?? activeSpace?.id
+  const spacesPanelRef = useRef<HTMLDivElement | null>(null)
+  const spacesTabOrder = useMemo(
+    () => [PINNED_TAB_ID, READ_LATER_TAB_ID, ...spacesState.spaces.map((space) => space.id)],
+    [spacesState.spaces]
+  )
+  useDirectionalPanelEntrance(spacesPanelRef, activeTabId ?? '', spacesTabOrder)
   useLayoutEffect(() => {
     const rail = railRef.current
     if (!rail || !activeTabId) return
@@ -1139,9 +1146,15 @@ export function NewtabSpacesModule({
               <TabsTab id="newtab-spaces-tab-pinned" value={PINNED_TAB_ID} data-space-tab-id={PINNED_TAB_ID} aria-controls="newtab-spaces-panel" className={SPACE_TAB_CLASS}>
                 <Icon name="Pin" size={11} aria-hidden="true" />
                 <span>固定入口</span>
-                {pinnedState.pinnedItems.length > 0 ? (
-                  <span className="text-[11px] tabular-nums text-ds-text-muted">{pinnedState.pinnedItems.length}</span>
-                ) : null}
+                <span
+                  aria-hidden={pinnedState.pinnedItems.length === 0 || undefined}
+                  className={cx(
+                    'inline-block min-w-[2ch] shrink-0 text-center text-[11px] tabular-nums text-ds-text-muted transition-opacity duration-ds-fast ease-ds-standard',
+                    pinnedState.pinnedItems.length > 0 ? 'opacity-100' : 'invisible opacity-0'
+                  )}
+                >
+                  {pinnedState.pinnedItems.length > 0 ? (pinnedState.pinnedItems.length > 99 ? '99+' : pinnedState.pinnedItems.length) : ''}
+                </span>
               </TabsTab>
               {spacesState.spaces.map((space, index) => (
                 <TabsTab key={space.id} value={space.id} data-space-tab-id={space.id} aria-controls="newtab-spaces-panel"
@@ -1152,11 +1165,16 @@ export function NewtabSpacesModule({
               <TabsTab id="newtab-spaces-tab-read-later" value={READ_LATER_TAB_ID} data-space-tab-id={READ_LATER_TAB_ID} aria-controls="newtab-spaces-panel" className={SPACE_TAB_CLASS}>
                 <Icon name="Bookmark" size={11} aria-hidden="true" />
                 <span>稍后阅读</span>
-                {readLater.counts.unreadCount > 0 ? (
-                  <span aria-label={`${readLater.counts.unreadCount} 条未读`} className="inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-ds-accent-soft px-1 text-[11px] font-medium tabular-nums leading-none text-ds-accent-text">
-                    {readLater.counts.unreadCount}
-                  </span>
-                ) : null}
+                <span
+                  aria-label={readLater.counts.unreadCount > 0 ? `${readLater.counts.unreadCount} 条未读` : undefined}
+                  aria-hidden={readLater.counts.unreadCount === 0 || undefined}
+                  className={cx(
+                    'inline-flex h-4 min-w-[22px] shrink-0 items-center justify-center rounded-full bg-ds-accent-soft px-1 text-[11px] font-medium tabular-nums leading-none text-ds-accent-text transition-opacity duration-ds-fast ease-ds-standard',
+                    readLater.counts.unreadCount > 0 ? 'opacity-100' : 'invisible opacity-0'
+                  )}
+                >
+                  {readLater.counts.unreadCount > 0 ? (readLater.counts.unreadCount > 99 ? '99+' : readLater.counts.unreadCount) : ''}
+                </span>
               </TabsTab>
               <TabsIndicator className="curator-tab-indicator rounded-full border border-ds-accent-line bg-ds-accent-soft" />
             </TabsList>
@@ -1307,6 +1325,7 @@ export function NewtabSpacesModule({
       </div>
 
       <div
+        ref={spacesPanelRef}
         id="newtab-spaces-panel"
         role="tabpanel"
         aria-label={

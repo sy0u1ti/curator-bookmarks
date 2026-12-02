@@ -2,6 +2,7 @@ import { Menu as BaseMenu } from '@base-ui/react/menu'
 import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react'
 import { Icon } from '../icons/Icon'
 import { MotionPanel } from '../motion/MotionPanel'
+import { MenuHighlightTracker } from '../motion/MenuHighlightTracker'
 import type { InlineMenuAction } from './InlineMenu.js'
 import { createMenuIntent, type MenuIntent, type MenuIntentSnapshot } from './menu-intent.js'
 import { getInlineMenuActionLabel } from './menu-labels.js'
@@ -122,7 +123,9 @@ export function InlineMenuItems({
 }) {
   const actions = useMemo(() => typeof source === 'function' ? source() : source, [source])
   const key = pathKey(path)
+  const itemsHostRef = useRef<HTMLDivElement | null>(null)
   const register = useCallback((node: HTMLDivElement | null) => {
+    itemsHostRef.current = node
     if (node) {
       const element = node.closest<HTMLElement>('[role="menu"]') || node
       cascade.levels.current.set(key, { element, path: JSON.parse(key) })
@@ -305,9 +308,17 @@ export function InlineMenuItems({
     )
   })
 
-  if (!cascade.enabled) return <>{items}</>
   return (
-    <div ref={register} className="curator-menu-items" onKeyDownCapture={() => intent.keyboard()}>
+    <div
+      ref={register}
+      className="curator-menu-items curator-menu-has-highlight"
+      onKeyDownCapture={cascade.enabled ? () => intent.keyboard() : undefined}
+    >
+      <MenuHighlightTracker
+        containerRef={itemsHostRef}
+        selector={cascade.enabled ? '[data-cascade-highlighted], [data-popup-open]' : '[data-highlighted], [data-cascade-highlighted]'}
+        syncKey={`${cascade.active}:${actions.length}`}
+      />
       {items}
     </div>
   )

@@ -6,6 +6,7 @@ import { StatusMessage } from '../../ui/base/StatusMessage'
 import { SwitchControl } from '../../ui/base/Switch'
 import { cx } from '../../ui/base/utils'
 import { Icon } from '../../ui/icons/Icon'
+import { useSlidingPillIndicator } from '../../ui/motion/useSlidingPillIndicator'
 import {
   dispatchNewtabBackgroundSettingFieldChange,
   useNewtabBackgroundSettingsView
@@ -749,6 +750,8 @@ const WallpaperGalleryCard = memo(function WallpaperGalleryCard({
               ref={imageElementRef}
               src={displayImageSrc}
               alt={item.title}
+              width={640}
+              height={360}
               loading={eager ? 'eager' : 'lazy'}
               decoding="async"
               fetchPriority={eager ? 'high' : 'low'}
@@ -833,6 +836,7 @@ export function WallpaperGalleryModal({
   const backgroundSettings = useNewtabBackgroundSettingsView()
 
   const [activeCategory, setActiveCategory] = useState<WallpaperGalleryCategoryId>(modalView.initialCategory)
+  const galleryTabsRef = useRef<HTMLDivElement | null>(null)
   const [items, setItems] = useState<WallpaperGalleryItem[]>([])
   const [featuredItems, setFeaturedItems] = useState<WallpaperGalleryItem[]>(() => [...FEATURED_WALLPAPERS])
   const [favorites, setFavorites] = useState<WallpaperGalleryItem[]>([])
@@ -1674,6 +1678,12 @@ export function WallpaperGalleryModal({
     ? favoritesHydrated && !favoritesLoadError && visibleItems.length === 0
     : !loading && !errorMessage && visibleItems.length === 0
   const canRefresh = !isFavoritesCategory && (activeCategory === 'featured' || Boolean(activeCategoryMeta?.refreshable))
+  const galleryTabPill = useSlidingPillIndicator(galleryTabsRef, modalView.open ? activeCategory : null, {
+    activeSelector: '[role="tab"][aria-selected="true"]',
+    durationMs: 280,
+    narrowDurationMs: 420,
+    layoutKey: `${modalView.open ? 1 : 0}:${favorites.length}`
+  })
 
   return (
     <DialogOverlay
@@ -1792,12 +1802,22 @@ export function WallpaperGalleryModal({
 
         <div className="shrink-0 border-b border-ds-border-subtle px-5 py-2">
           <div
+            ref={galleryTabsRef}
             id="wallpaper-gallery-tabs"
             role="tablist"
             aria-label="壁纸分类"
             onKeyDown={handleTabListKeyDown}
-            className="ds-scrollbar flex items-center gap-2 overflow-x-auto py-1"
+            className="ds-scrollbar relative isolate flex items-center gap-2 overflow-x-auto py-1"
           >
+            {galleryTabPill.visible ? (
+              <span
+                ref={galleryTabPill.pillRef}
+                aria-hidden="true"
+                data-wallpaper-tabs-indicator="true"
+                className="pointer-events-none absolute top-0 left-0 z-0 rounded-ds-full border border-ds-border-hover bg-ds-surface-3 shadow-[var(--ds-shadow-segment-pill)]"
+                style={galleryTabPill.pillStyle}
+              />
+            ) : null}
             {WALLPAPER_GALLERY_CATEGORIES.map((category) => {
               const isActive = category.id === activeCategory
               const tabLabel = category.id === 'favorites' && favorites.length > 0
@@ -1814,10 +1834,10 @@ export function WallpaperGalleryModal({
                   title={category.description}
                   onClick={() => handleCategorySelect(category.id)}
                   className={cx(
-                    'inline-flex h-8 shrink-0 cursor-pointer select-none items-center rounded-ds-full border px-3 text-xs font-medium leading-4 whitespace-nowrap outline-none transition-[background-color,border-color,color,transform] duration-ds-fast ease-ds-standard focus-visible:outline-2 focus-visible:outline-ds-focus focus-visible:-outline-offset-2 active:scale-[var(--ds-press-scale)] motion-reduce:transition-none motion-reduce:active:scale-100',
+                    'relative z-[1] inline-flex h-8 shrink-0 cursor-pointer select-none items-center rounded-ds-full border border-transparent px-3 text-xs font-medium leading-4 whitespace-nowrap outline-none transition-[background-color,border-color,color,transform] duration-ds-fast ease-ds-standard focus-visible:outline-2 focus-visible:outline-ds-focus focus-visible:-outline-offset-2 active:scale-[var(--ds-press-scale)] motion-reduce:transition-none motion-reduce:active:scale-100',
                     isActive
-                      ? 'border-ds-border-hover bg-ds-surface-3 text-ds-text-primary shadow-[var(--ds-shadow-segment-pill)]'
-                      : 'border-transparent bg-ds-surface-2/70 text-ds-text-secondary hover:border-ds-border-subtle hover:bg-ds-hover hover:text-ds-text-primary'
+                      ? 'bg-transparent text-ds-text-primary'
+                      : 'bg-ds-surface-2/70 text-ds-text-secondary hover:border-ds-border-subtle hover:bg-ds-hover hover:text-ds-text-primary'
                   )}
                 >
                   {tabLabel}

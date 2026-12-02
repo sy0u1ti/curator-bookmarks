@@ -465,7 +465,7 @@ export function PopupChromeHost({
         <header className={[heroBaseClass, smartActive ? 'justify-center' : 'justify-between'].join(' ')}>
           <div className={heroBrandClass}>
             <div className={heroMarkClass} aria-hidden="true">
-              <img className={heroLogoClass} src="../assets/icon128.png" alt="" />
+              <img className={heroLogoClass} src="../assets/icon128.png" alt="" width={27} height={27} />
             </div>
             {!smartActive && (
               <>

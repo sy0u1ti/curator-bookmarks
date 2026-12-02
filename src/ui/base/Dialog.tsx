@@ -261,11 +261,13 @@ export function InlineDialogPanel({ className, ...props }: InlineDialogPanelProp
 
 export interface DialogTitleProps extends BaseDialogTitleProps {
   as?: DialogTitleElement
+  ref?: Ref<HTMLHeadingElement>
 }
 
-export function DialogTitle({ as, render, ...props }: DialogTitleProps) {
+export function DialogTitle({ as, render, ref, ...props }: DialogTitleProps) {
   return (
     <BaseDialog.Title
+      ref={ref}
       render={render ?? (as ? createElement(as) : undefined)}
       {...props}
     />

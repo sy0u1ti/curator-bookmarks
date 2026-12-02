@@ -12,6 +12,7 @@ import { TabsIndicator, TabsList, TabsRoot, TabsTab } from '../../ui/base/Tabs'
 import { Textarea } from '../../ui/base/Textarea'
 import { cx } from '../../ui/base/utils'
 import { Icon } from '../../ui/icons/Icon'
+import { useDirectionalPanelEntrance } from '../../ui/motion/useTabSlideDirection'
 import {
   MAX_NEWTAB_NOTES_LENGTH,
   getNewtabNotesStats
@@ -47,6 +48,7 @@ export interface NewtabNotesModuleProps {
 
 const COPY_FEEDBACK_MS = 1800
 const UNDO_CLEAR_WINDOW_MS = 6000
+const NOTES_TAB_ORDER: readonly NotesTabKey[] = ['notes', 'snippets']
 
 const TAB_BUTTON_BASE_CLASS =
   'relative z-[1] inline-flex h-6 shrink-0 cursor-pointer items-center gap-1 whitespace-nowrap rounded-ds-xs bg-transparent px-2 text-ds-text-secondary hover:text-ds-text-primary aria-selected:text-ds-text-primary text-xs font-medium leading-none transition-colors duration-ds-fast ease-ds-standard focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--ds-accent)]'
@@ -88,7 +90,9 @@ export function NewtabNotesModule({
   const onConsumeInitialTabHintRef = useRef(onConsumeInitialTabHint)
   onConsumeInitialTabHintRef.current = onConsumeInitialTabHint
   const editorRef = useRef<HTMLTextAreaElement>(null)
+  const notesPanelRef = useRef<HTMLDivElement | null>(null)
   const conflictControlsRef = useRef<HTMLDivElement>(null)
+  useDirectionalPanelEntrance(notesPanelRef, activeTab, NOTES_TAB_ORDER)
   const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const undoTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const feedbackScopeRef = useRef(0)
@@ -408,6 +412,7 @@ export function NewtabNotesModule({
       </div>
 
       <div
+        ref={notesPanelRef}
         id="newtab-notes-panel"
         role="tabpanel"
         aria-labelledby={

@@ -1,6 +1,7 @@
 import {
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -19,6 +20,14 @@ import { Popover } from '../../ui/base/Popover'
 import { cx } from '../../ui/base/utils'
 import { Icon } from '../../ui/icons/Icon'
 import { NumberPop } from '../../ui/motion/NumberPop'
+import { prefersReducedMotion } from '../../shared/motion'
+import {
+  animateElementFlip,
+  CONTINUITY_EASE_SETTLE,
+  isKeyboardMotionInput,
+  readBoxRect,
+  type BoxRect
+} from '../../ui/motion/continuity'
 import { useNewtabPrivacyMode } from '../newtab-privacy-store'
 import { useNewtabZenMode } from '../newtab-zen-store'
 import {
@@ -101,6 +110,9 @@ export function NewtabTodayFocusPill({ enabled }: { enabled: boolean }) {
 
   const mountedRef = useRef(true)
   const composingRef = useRef(false)
+  const slotRef = useRef<HTMLDivElement | null>(null)
+  const lastPillModeRef = useRef<string | null>(null)
+  const lastPillRectRef = useRef<BoxRect | null>(null)
   const inputRef = useRef<HTMLInputElement | null>(null)
   const triggerRef = useRef<HTMLButtonElement | null>(null)
   const loadRequestIdRef = useRef(0)
@@ -325,17 +337,67 @@ export function NewtabTodayFocusPill({ enabled }: { enabled: boolean }) {
     }
   }, [])
 
+  const pillModeKey = !enabled || zenMode || privacyMode || !hydrated
+    ? 'hidden'
+    : errorMessage
+      ? 'error'
+      : adding
+        ? 'input'
+        : view.mode
+
+  useLayoutEffect(() => {
+    const slot = slotRef.current
+    const pill = slot?.querySelector<HTMLElement>('#newtab-today-focus-pill') ?? null
+    const previousMode = lastPillModeRef.current
+    const previousRect = lastPillRectRef.current
+    lastPillModeRef.current = pillModeKey
+
+    if (!pill || pillModeKey === 'hidden') {
+      lastPillRectRef.current = null
+      return
+    }
+
+    const nextRect = readBoxRect(pill)
+    if (previousMode && previousMode !== 'hidden' && previousMode !== pillModeKey && previousRect) {
+      const isNarrow = typeof window !== 'undefined' && window.innerWidth <= 640
+      animateElementFlip(pill, previousRect, {
+        duration: isNarrow ? 360 : 240,
+        keyboardDuration: 140,
+        scaleMode: 'x'
+      })
+      if (!prefersReducedMotion() && !isKeyboardMotionInput()) {
+        for (const child of Array.from(pill.children)) {
+          if (child instanceof HTMLElement && typeof child.animate === 'function') {
+            child.animate(
+              [{ opacity: 0 }, { opacity: 1 }],
+              {
+                duration: 150,
+                delay: 75,
+                easing: CONTINUITY_EASE_SETTLE,
+                fill: 'backwards'
+              }
+            )
+          }
+        }
+      }
+    }
+    if (nextRect) {
+      lastPillRectRef.current = nextRect
+    }
+  }, [pillModeKey, view.primaryTodo?.id])
+
   if (!enabled) {
     return null
   }
 
-  // Keep fixed 32px slot so state switches and Zen/Privacy toggles never shift --search-offset-y.
+  // Keep fixed 32px full-width slot so hydration and Zen/Privacy toggles never shift horizontally or vertically.
   if (zenMode || privacyMode || !hydrated) {
-    return <div id="newtab-today-focus-slot" className="mt-2 h-8" aria-hidden="true" />
+    return <div id="newtab-today-focus-slot" className="mt-2 h-8 w-full max-w-full min-w-0" aria-hidden="true" />
   }
 
   return (
     <div
+      ref={slotRef}
       id="newtab-today-focus-slot"
       onContextMenu={stopModuleContextMenu}
       className="relative mt-2 flex h-8 w-full max-w-full min-w-0 items-center justify-center gap-1.5"
@@ -512,7 +574,7 @@ export function NewtabTodayFocusPill({ enabled }: { enabled: boolean }) {
           align="center"
           side="bottom"
           sideOffset={8}
-          keepMounted={false}
+          keepMounted
           showArrow={false}
           popupClassName="w-[min(300px,calc(100vw-32px))] max-w-none gap-1.5 p-2.5 text-left"
           trigger={

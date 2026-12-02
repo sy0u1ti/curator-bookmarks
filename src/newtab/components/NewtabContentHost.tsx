@@ -20,6 +20,7 @@ import {
 import { Button } from '../../ui/base/Button'
 import { ErrorState } from '../../ui/base/ErrorState'
 import { cx } from '../../ui/base/utils'
+import { useGridLayoutFlip } from '../../ui/motion/useGridLayoutFlip'
 import type { NewTabWorkspaceSettings } from '../../shared/newtab-workspace-settings'
 import type {
   NewTabBookmarkItem,
@@ -950,6 +951,21 @@ function WidgetZoneSection({
     : [...keys]
   const visualCount = visualKeys.length
   useUtilityModuleResizeObserver(zoneRef, notifyLayoutResize)
+
+  const widgetLayoutKey = useMemo(
+    () => keys.map((key) => `${key}:${resolveEffectiveSize(key)}`).join('|'),
+    [effectiveSizes, keys, resizingState]
+  )
+  useGridLayoutFlip(gridRef, {
+    idAttribute: 'data-widget-module',
+    itemSelector: ':scope > [data-widget-module]',
+    layoutKey: widgetLayoutKey,
+    disabled: dragUi.widgetDragging || dragUi.bookmarkDragging || dragUi.folderOrderDragging,
+    duration: 240,
+    keyboardDuration: 150,
+    rowThresholdPx: 36,
+    crossRowWrapOffsetPx: 32
+  })
 
   const handleResizePointerDown = useCallback(
     (event: ReactPointerEvent<HTMLButtonElement>, key: NewTabDockModuleSettingKey) => {

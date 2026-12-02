@@ -70,6 +70,20 @@ html::-webkit-scrollbar-thumb:hover {
   }
 }
 
+.archive-source-reveal {
+  display: block;
+  animation: archive-source-fade var(--ds-motion-fast) var(--ds-ease-standard) backwards;
+}
+
+@keyframes archive-source-fade {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
 .archive-library-status,
 .archive-status-copy {
   font-variant-numeric: tabular-nums;
@@ -101,7 +115,8 @@ html::-webkit-scrollbar-thumb:hover {
     transition: opacity 80ms linear !important;
   }
 
-  .archive-status-copy {
+  .archive-status-copy,
+  .archive-source-reveal {
     animation: none !important;
   }
 }

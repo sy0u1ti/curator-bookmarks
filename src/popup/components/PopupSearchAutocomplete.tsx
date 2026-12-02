@@ -1,7 +1,9 @@
-import { useLayoutEffect, useRef } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { HighlightedText } from '../../ui/base/HighlightedText'
 import { Icon } from '../../ui/icons/Icon'
 import { cx } from '../../ui/base/utils'
+import { isKeyboardMotionInput, waitForElementAnimations } from '../../ui/motion/continuity'
+import { MenuHighlightTracker } from '../../ui/motion/MenuHighlightTracker'
 import type { SearchAutocompleteItem } from '../../shared/search-autocomplete'
 
 export const POPUP_SEARCH_AUTOCOMPLETE_ID = 'popup-search-autocomplete'
@@ -11,18 +13,18 @@ export function getPopupSearchAutocompleteOptionId(index: number): string {
 }
 
 const listboxClass = [
-  'popup-search-autocomplete absolute inset-x-0 top-[calc(100%+4px)] z-40 grid gap-0.5',
+  'popup-search-autocomplete curator-menu-has-highlight absolute inset-x-0 top-[calc(100%+4px)] z-40 grid gap-0.5',
   'rounded-ds-md border border-ds-border bg-ds-surface-2 p-1 shadow-ds-popover'
 ].join(' ')
 
 const optionBaseClass = [
-  'grid h-[30px] min-h-[30px] w-full min-w-0 cursor-pointer grid-cols-[13px_minmax(0,1fr)_auto] items-center gap-2',
+  'popup-search-autocomplete-option relative z-[1] grid h-[30px] min-h-[30px] w-full min-w-0 cursor-pointer grid-cols-[13px_minmax(0,1fr)_auto] items-center gap-2',
   'rounded-ds-sm border-0 bg-transparent px-2 text-left text-xs leading-none text-ds-text-secondary outline-none',
   'transition-colors duration-ds-fast ease-ds-standard',
-  'hover:bg-ds-hover hover:text-ds-text-primary'
+  'hover:text-ds-text-primary'
 ].join(' ')
 
-const optionActiveClass = 'bg-ds-active text-ds-text-primary'
+const optionActiveClass = 'text-ds-text-primary'
 const iconClass = 'shrink-0 text-ds-text-muted'
 const iconActiveClass = 'text-ds-text-secondary'
 const labelGroupClass = 'flex min-w-0 items-center gap-1.5 overflow-hidden'
@@ -48,12 +50,37 @@ export function PopupSearchAutocomplete({
 }) {
   const listRef = useRef<HTMLDivElement | null>(null)
   const visible = open && items.length > 0
+  const [rendered, setRendered] = useState<{
+    phase: 'open' | 'closing'
+    items: readonly SearchAutocompleteItem[]
+    activeIndex: number
+  } | null>(() => (visible ? { phase: 'open', items, activeIndex } : null))
+
+  useLayoutEffect(() => {
+    if (visible) {
+      setRendered({ phase: 'open', items, activeIndex })
+      return
+    }
+    setRendered((current) => {
+      if (!current) return null
+      if (isKeyboardMotionInput()) return null
+      if (current.phase === 'closing') return current
+      return { ...current, phase: 'closing' }
+    })
+  }, [activeIndex, items, visible])
+
+  useEffect(() => {
+    if (!rendered || rendered.phase !== 'closing') return
+    return waitForElementAnimations(listRef.current, () => {
+      setRendered((current) => (current?.phase === 'closing' ? null : current))
+    })
+  }, [rendered?.phase])
 
   useLayoutEffect(() => {
     const list = listRef.current
     const anchor = below ? document.getElementById(below) : null
     const parent = list?.offsetParent
-    if (!visible || !list || !anchor || !(parent instanceof HTMLElement)) return
+    if (!rendered || !list || !anchor || !(parent instanceof HTMLElement)) return
     const place = () => {
       const bottom = anchor.getBoundingClientRect().bottom
       if (bottom > 0) list.style.top = `${Math.round(bottom - parent.getBoundingClientRect().top + 4)}px`
@@ -63,11 +90,15 @@ export function PopupSearchAutocomplete({
     observer.observe(parent)
     observer.observe(anchor)
     return () => observer.disconnect()
-  }, [visible, below])
+  }, [rendered, below])
 
-  if (!visible) {
+  if (!rendered) {
     return null
   }
+
+  const displayItems = visible ? items : rendered.items
+  const displayActiveIndex = visible ? activeIndex : rendered.activeIndex
+  const closing = rendered.phase === 'closing'
 
   return (
     <div
@@ -76,10 +107,19 @@ export function PopupSearchAutocomplete({
       className={listboxClass}
       role="listbox"
       aria-label="搜索语法补全"
-      data-search-autocomplete-open="true"
+      data-search-autocomplete-open={visible ? 'true' : 'false'}
+      data-autocomplete-phase={rendered.phase}
+      inert={closing || undefined}
+      aria-hidden={closing || undefined}
     >
-      {items.map((item, index) => {
-        const active = index === activeIndex
+      <MenuHighlightTracker
+        containerRef={listRef}
+        selector='[role="option"][data-active="true"]'
+        syncKey={`${displayActiveIndex}:${displayItems.length}`}
+        className="curator-menu-highlight--active"
+      />
+      {displayItems.map((item, index) => {
+        const active = index === displayActiveIndex
         const highlightTerms = item.highlightTerm ? [item.highlightTerm] : []
         return (
           <button
@@ -94,11 +134,11 @@ export function PopupSearchAutocomplete({
             data-autocomplete-value={item.insertValue}
             onPointerDown={(event) => event.preventDefault()}
             onPointerMove={(event) => {
-              if (!active && (event.movementX || event.movementY)) {
+              if (!closing && !active && (event.movementX || event.movementY)) {
                 onActiveIndexChange(index)
               }
             }}
-            onClick={() => onSelect(item)}
+            onClick={() => { if (!closing) onSelect(item) }}
           >
             <Icon
               name={item.icon}

@@ -81,6 +81,7 @@ import { InputCaretHost } from '../ui/input-caret/InputCaretHost'
 import { SettingsSearch } from './components/SettingsSearch'
 import { useSettingsSearchTarget } from './useSettingsSearchTarget'
 import { useOptionsReadingPosition } from './useOptionsReadingPosition'
+import { captureOptionsNavigationSource } from './options-title-continuity'
 
 // A native promise suspends once even after it has settled, and React holds the
 // retried commit back for its 300ms fallback throttle, landing it mid-slide. A
@@ -326,7 +327,7 @@ function OptionsHeader({
         onClick={onNavigate}
       >
         <span className={optionsBrandMarkClass} aria-hidden="true">
-          <img className={optionsBrandMarkImageClass} src="../assets/icon128.png" alt="" />
+          <img className={optionsBrandMarkImageClass} src="../assets/icon128.png" alt="" width={34} height={34} />
         </span>
         <span className={optionsBrandCopyClass}>
           <strong className="block whitespace-nowrap text-[15px] font-[650] leading-none tracking-[-0.01em] text-ds-text-primary">
@@ -730,6 +731,8 @@ export function OptionsApp() {
       }
       return
     }
+    const labelEl = event.currentTarget.querySelector<HTMLElement>('.options-nav-label') ?? event.currentTarget
+    captureOptionsNavigationSource(labelEl)
     navigateToSectionHash(navigation.hash)
   }
 

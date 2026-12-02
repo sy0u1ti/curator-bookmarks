@@ -9,6 +9,7 @@ import { Button } from '../../ui/base/Button'
 import { TabsIndicator, TabsList, TabsRoot, TabsTab } from '../../ui/base/Tabs'
 import { EmptyState } from '../../ui/base/EmptyState'
 import { Icon } from '../../ui/icons/Icon'
+import { useDirectionalPanelEntrance } from '../../ui/motion/useTabSlideDirection'
 import {
   DEFAULT_RECENTLY_ADDED_LIMIT,
   DEFAULT_REDISCOVER_LIMIT,
@@ -52,6 +53,7 @@ export interface NewtabDigestModuleProps {
 }
 
 const FEEDBACK_CLEAR_MS = 4000
+const DIGEST_TAB_ORDER: readonly DigestTabKey[] = ['inbox', 'rediscover', 'recent', 'frequent']
 
 const TAB_BUTTON_BASE_CLASS =
   'relative z-[1] inline-flex h-6 shrink-0 cursor-pointer items-center gap-1 whitespace-nowrap rounded-ds-xs bg-transparent px-2 text-ds-text-secondary hover:text-ds-text-primary aria-selected:text-ds-text-primary text-xs font-medium leading-none transition-colors duration-ds-fast ease-ds-standard focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--ds-accent)]'
@@ -108,7 +110,9 @@ export function NewtabDigestModule({
   } | null>(null)
 
   const mountedRef = useRef(true)
+  const digestPanelRef = useRef<HTMLDivElement | null>(null)
   const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  useDirectionalPanelEntrance(digestPanelRef, activeTab, DIGEST_TAB_ORDER)
   const onConsumeInitialTabHintRef = useRef(onConsumeInitialTabHint)
   onConsumeInitialTabHintRef.current = onConsumeInitialTabHint
 
@@ -313,14 +317,13 @@ export function NewtabDigestModule({
               className={TAB_BUTTON_BASE_CLASS}
             >
               <span>待整理</span>
-              {inbox.pendingCount > 0 ? (
-                <span
-                  aria-label={`${inbox.pendingCount} 条待整理`}
-                  className="inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-ds-accent-soft px-1 text-[11px] font-medium tabular-nums leading-none text-ds-accent-text"
-                >
-                  {inbox.pendingCount}
-                </span>
-              ) : null}
+              <span
+                aria-label={inbox.pendingCount > 0 ? `${inbox.pendingCount} 条待整理` : undefined}
+                aria-hidden={inbox.pendingCount === 0 || undefined}
+                className={`inline-flex h-4 min-w-[22px] shrink-0 items-center justify-center rounded-full bg-ds-accent-soft px-1 text-[11px] font-medium tabular-nums leading-none text-ds-accent-text transition-opacity duration-ds-fast ease-ds-standard ${inbox.pendingCount > 0 ? 'opacity-100' : 'invisible opacity-0'}`}
+              >
+                {inbox.pendingCount > 0 ? (inbox.pendingCount > 99 ? '99+' : inbox.pendingCount) : ''}
+              </span>
             </TabsTab>
             <TabsTab
               value="rediscover"
@@ -352,6 +355,7 @@ export function NewtabDigestModule({
       </div>
 
       <div
+        ref={digestPanelRef}
         id="newtab-digest-panel"
         role="tabpanel"
         aria-labelledby={activeTabLabelId}

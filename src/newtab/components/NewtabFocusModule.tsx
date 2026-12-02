@@ -14,6 +14,8 @@ import { SliderControl } from '../../ui/base/Slider'
 import { TabsIndicator, TabsList, TabsRoot, TabsTab } from '../../ui/base/Tabs'
 import { cx } from '../../ui/base/utils'
 import { Icon } from '../../ui/icons/Icon'
+import { useListExit } from '../../ui/motion/useListExit'
+import { useDirectionalPanelEntrance } from '../../ui/motion/useTabSlideDirection'
 import {
   AMBIENT_SOUND_PRESETS,
   AMBIENT_SOUND_PREFS_STORAGE_KEY,
@@ -82,6 +84,7 @@ export interface NewtabFocusModuleProps {
 type PomodoroPhase = NewtabPomodoroPhase
 
 const DEFAULT_FOCUS_MINUTES = 25
+const FOCUS_TAB_ORDER: readonly FocusTabKey[] = ['todos', 'habits']
 const DEFAULT_BREAK_MINUTES = 5
 const TIMER_TICK_MS = 1000
 const COMPLETION_NOTICE_MS = 8000
@@ -861,6 +864,9 @@ export function NewtabFocusModule({
   }, [commitSoundPrefs, phase, running, startAmbientSound])
 
   const todos = focusState.items
+  const todoEntries = useListExit(todos, (item) => item.id, activeTab)
+  const focusPanelRef = useRef<HTMLDivElement | null>(null)
+  useDirectionalPanelEntrance(focusPanelRef, activeTab, FOCUS_TAB_ORDER)
   const totalCount = todos.length
   const isInteractive = hydrated && !loadError
   const isSoundInteractive = soundHydrated && !soundLoadError
@@ -1188,6 +1194,7 @@ export function NewtabFocusModule({
       </div>
 
       <div
+        ref={focusPanelRef}
         id="newtab-focus-panel"
         role="tabpanel"
         aria-labelledby={
@@ -1233,54 +1240,69 @@ export function NewtabFocusModule({
                 <div className="flex h-full min-h-[76px] items-center justify-center px-3 py-4 text-center text-xs text-ds-text-secondary">
                   正在读取专注数据…
                 </div>
-              ) : todos.length === 0 ? (
+              ) : todoEntries.length === 0 ? (
                 <div className="flex h-full min-h-[76px] items-center justify-center px-3 py-4 text-center text-xs text-ds-text-secondary">
                   写下一件今天想推进的事，按回车添加。
                 </div>
               ) : (
-                <ul className="m-0 flex list-none flex-col gap-1 p-0">
-                  {todos.map((item) => (
-                    <li
-                      key={item.id}
-                      className="group flex min-w-0 items-center gap-2 rounded-ds-sm px-1.5 py-1 transition-colors duration-ds-fast hover:bg-ds-hover"
-                    >
-                      <Checkbox
-                        checked={item.done}
-                        disabled={!isInteractive}
-                        onCheckedChange={() => handleToggleTodo(item.id)}
-                        aria-label={item.done ? `取消完成：${item.text}` : `标记完成：${item.text}`}
-                        labelClassName={cx(
-                          'flex min-h-6 min-w-0 flex-1 items-center gap-2 py-0.5 select-none',
-                          isInteractive ? 'cursor-pointer' : 'cursor-not-allowed opacity-50'
-                        )}
-                        className="shrink-0"
+                <ul className="m-0 flex list-none flex-col p-0">
+                  {todoEntries.map((entry) => {
+                    const item = entry.item
+                    return (
+                      <li
+                        key={entry.key}
+                        className="min-w-0"
+                        inert={entry.exiting || undefined}
+                        aria-hidden={entry.exiting || undefined}
                       >
-                        <span
-                          title={item.text}
-                          className={cx(
-                            'min-w-0 flex-1 truncate text-xs leading-4',
-                            item.done
-                              ? 'text-ds-text-muted line-through'
-                              : 'text-ds-text-primary'
-                          )}
+                        <div
+                          ref={entry.ref}
+                          className="t-list-exit [--list-exit-gap:4px]"
+                          data-exiting={entry.exiting ? 'true' : 'false'}
                         >
-                          {item.text}
-                        </span>
-                      </Checkbox>
+                          <div className="t-list-exit-inner">
+                            <div className="group flex min-w-0 items-center gap-2 rounded-ds-sm px-1.5 py-1 transition-colors duration-ds-fast hover:bg-ds-hover">
+                              <Checkbox
+                                checked={item.done}
+                                disabled={!isInteractive || entry.exiting}
+                                onCheckedChange={() => handleToggleTodo(item.id)}
+                                aria-label={item.done ? `取消完成：${item.text}` : `标记完成：${item.text}`}
+                                labelClassName={cx(
+                                  'flex min-h-6 min-w-0 flex-1 items-center gap-2 py-0.5 select-none',
+                                  isInteractive ? 'cursor-pointer' : 'cursor-not-allowed opacity-50'
+                                )}
+                                className="shrink-0"
+                              >
+                                <span
+                                  title={item.text}
+                                  className={cx(
+                                    'min-w-0 flex-1 truncate text-xs leading-4',
+                                    item.done
+                                      ? 'text-ds-text-muted line-through'
+                                      : 'text-ds-text-primary'
+                                  )}
+                                >
+                                  {item.text}
+                                </span>
+                              </Checkbox>
 
-                      <Button
-                        type="button"
-                        unstyled
-                        disabled={!isInteractive}
-                        onClick={() => handleRemoveTodo(item.id)}
-                        aria-label={`删除待办：${item.text}`}
-                        title="删除"
-                        className="inline-flex h-5 w-5 shrink-0 cursor-pointer items-center justify-center rounded-ds-xs text-ds-text-muted opacity-70 transition-[background-color,color,opacity] duration-ds-fast hover:bg-ds-hover hover:text-ds-text-primary hover:opacity-100 focus-visible:opacity-100 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--ds-accent)] disabled:pointer-events-none disabled:opacity-30 group-hover:opacity-100"
-                      >
-                        <Icon name="X" size={12} aria-hidden="true" />
-                      </Button>
-                    </li>
-                  ))}
+                              <Button
+                                type="button"
+                                unstyled
+                                disabled={!isInteractive || entry.exiting}
+                                onClick={() => handleRemoveTodo(item.id)}
+                                aria-label={`删除待办：${item.text}`}
+                                title="删除"
+                                className="inline-flex h-5 w-5 shrink-0 cursor-pointer items-center justify-center rounded-ds-xs text-ds-text-muted opacity-70 transition-[background-color,color,opacity] duration-ds-fast hover:bg-ds-hover hover:text-ds-text-primary hover:opacity-100 focus-visible:opacity-100 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--ds-accent)] disabled:pointer-events-none disabled:opacity-30 group-hover:opacity-100"
+                              >
+                                <Icon name="X" size={12} aria-hidden="true" />
+                              </Button>
+                            </div>
+                          </div>
+                        </div>
+                      </li>
+                    )
+                  })}
                 </ul>
               )}
             </div>

@@ -396,7 +396,7 @@ function PopupSmartPageCardContent({
     <>
       <div className={pageMainClass}>
         <span className={pageIconClass} aria-hidden="true">
-          {page.favicon ? <img className={pageFaviconClass} src={page.favicon} alt="" /> : page.fallbackIcon}
+          {page.favicon ? <img className={pageFaviconClass} src={page.favicon} alt="" width={26} height={26} /> : page.fallbackIcon}
         </span>
         <div className={pageCopyClass}>
           <p className={pageTitleClass} title={page.title}>{page.title}</p>

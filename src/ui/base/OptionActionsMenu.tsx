@@ -1,9 +1,10 @@
 import { Menu } from '@base-ui/react/menu'
-import { Fragment } from 'react'
+import { Fragment, useRef } from 'react'
 import { Button } from './Button'
 import { Icon } from '../icons/Icon'
 import type { IconName } from '../icons/icon-map'
 import { MotionPanel } from '../motion/MotionPanel'
+import { MenuHighlightTracker } from '../motion/MenuHighlightTracker'
 
 export interface OptionMenuAction {
   id: string
@@ -46,6 +47,7 @@ export function OptionActionsMenu({
   /** A trigger at the bottom of a fixed-height surface opens upward. */
   side?: 'top' | 'bottom'
 }) {
+  const popupRef = useRef<HTMLDivElement | null>(null)
   if (!actions.length) return null
   const resolvedVariant = triggerVariant ?? (iconOnly ? 'ghost' : 'secondary')
   return (
@@ -64,22 +66,24 @@ export function OptionActionsMenu({
       <Menu.Portal>
         <Menu.Positioner side={side} align="end" sideOffset={8} collisionPadding={16} collisionAvoidance={{ side: 'flip', align: 'shift' }} className="z-[10000]">
           <Menu.Popup
+            ref={popupRef}
             aria-label={label}
             render={<MotionPanel variant="menu" />}
-            className={`max-h-[min(var(--available-height,calc(100dvh-32px)),calc(100dvh-32px))] ${popupWidthClass} overflow-y-auto overscroll-contain rounded-ds-menu border border-ds-border bg-ds-surface-2 ds-inset-menu shadow-[inset_0_1px_0_rgba(255,255,255,0.06)] [filter:var(--ds-filter-popover)] outline-none`}
+            className={`curator-menu-has-highlight relative max-h-[min(var(--available-height,calc(100dvh-32px)),calc(100dvh-32px))] ${popupWidthClass} overflow-y-auto overscroll-contain rounded-ds-menu border border-ds-border bg-ds-surface-2 ds-inset-menu shadow-[inset_0_1px_0_rgba(255,255,255,0.06)] [filter:var(--ds-filter-popover)] outline-none`}
           >
+            <MenuHighlightTracker containerRef={popupRef} selector="[data-highlighted]" />
             {actions.map(action => (
               <Fragment key={action.id}>
                 {action.separatorBefore ? <Menu.Separator className="my-1 h-px bg-ds-border-subtle" /> : null}
                 <Menu.Item
                   disabled={action.disabled}
                   nativeButton
-                  render={<button type="button" />}
+                  render={<button type="button" data-danger={action.danger ? 'true' : undefined} />}
                   aria-label={action.description ? action.label + '：' + action.description : action.label}
                   onClick={action.onSelect}
-                  className={`curator-menu-item flex min-h-10 w-full cursor-pointer items-start gap-2.5 rounded-ds-sm px-3 py-2.5 text-left text-[13px] outline-none data-[disabled]:cursor-default data-[disabled]:opacity-45 ${
-                    action.danger ? 'text-ds-danger-text hover:bg-ds-danger-soft data-[highlighted]:bg-ds-danger-soft'
-                      : 'text-ds-text-primary hover:bg-ds-hover data-[highlighted]:bg-ds-hover'}`}
+                  className={`curator-menu-item relative z-[1] flex min-h-10 w-full cursor-pointer items-start gap-2.5 rounded-ds-sm px-3 py-2.5 text-left text-[13px] outline-none data-[disabled]:cursor-default data-[disabled]:opacity-45 ${
+                    action.danger ? 'text-ds-danger-text'
+                      : 'text-ds-text-primary'}`}
                 >
                   {action.icon ? <Icon name={action.icon} size={15} aria-hidden="true" className="mt-0.5 shrink-0" /> : null}
                   <span className="grid min-w-0 gap-1">

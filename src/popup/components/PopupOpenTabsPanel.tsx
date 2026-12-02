@@ -21,6 +21,7 @@ import { StatusMessage } from '../../ui/base/StatusMessage'
 import { cx } from '../../ui/base/utils'
 import { Icon } from '../../ui/icons/Icon'
 import { NumberPop } from '../../ui/motion/NumberPop'
+import { useListExit } from '../../ui/motion/useListExit'
 import { hasOpenTabsPermission, requestOpenTabsPermissionGrant } from '../open-tabs-permission'
 import { popupActivities } from '../popup-activity-store'
 import { refreshPopupBookmarks } from '../popup-controller'
@@ -199,6 +200,7 @@ export function PopupOpenTabsPanel({ className }: { className?: string }) {
   }, [])
 
   const filteredTabs = useMemo(() => filterOpenWindowTabs(tabs, query), [tabs, query])
+  const tabEntries = useListExit(filteredTabs, (tab) => String(tab.tabId), query)
 
   useEffect(() => {
     setActiveIndex((prev) => (filteredTabs.length ? Math.min(prev, filteredTabs.length - 1) : 0))
@@ -507,7 +509,7 @@ export function PopupOpenTabsPanel({ className }: { className?: string }) {
         <div className="flex flex-1 items-center justify-center text-xs text-ds-text-muted">
           读取窗口标签页…
         </div>
-      ) : filteredTabs.length === 0 ? (
+      ) : tabEntries.length === 0 ? (
         <div className="flex flex-1 items-center justify-center p-4">
           <EmptyState
             size="card"
@@ -524,116 +526,128 @@ export function PopupOpenTabsPanel({ className }: { className?: string }) {
         </div>
       ) : (
         <div role="listbox" aria-label="当前窗口标签页列表" className="ds-scrollbar min-h-0 flex-1 overflow-y-auto p-1.5">
-          <div className="grid gap-1">
-            {filteredTabs.map((tab, idx) => {
+          <div className="grid">
+            {tabEntries.map((entry, idx) => {
+              const tab = entry.item
               const selected = selectedIds.has(tab.tabId)
-              const active = idx === activeIndex
-              const isBusy = busyTabId === tab.tabId || archiving
+              const active = !entry.exiting && idx === activeIndex
+              const isBusy = entry.exiting || busyTabId === tab.tabId || archiving
               return (
                 <div
-                  key={tab.tabId}
-                  role="option"
-                  aria-selected={active}
-                  data-open-tab-row={tab.tabId}
-                  data-active={active ? 'true' : undefined}
-                  data-selected={selected ? 'true' : undefined}
-                  data-busy={isBusy ? 'true' : undefined}
-                  onMouseEnter={() => setActiveIndex(idx)}
-                  className={cx(
-                    'open-tabs-row flex min-h-[44px] min-w-0 items-center gap-2 rounded-ds-sm border border-transparent px-2 py-1 transition-colors duration-ds-fast @max-[420px]/popup:gap-1.5 @max-[420px]/popup:px-1.5',
-                    active && 'border-ds-border-hover bg-ds-hover',
-                    selected && 'bg-ds-selected'
-                  )}
+                  key={entry.key}
+                  ref={entry.ref}
+                  className="t-list-exit [--list-exit-gap:4px]"
+                  data-exiting={entry.exiting ? 'true' : 'false'}
+                  inert={entry.exiting || undefined}
+                  aria-hidden={entry.exiting || undefined}
                 >
-                  <button
-                    type="button"
-                    disabled={archiving}
-                    data-open-tab-select={tab.tabId}
-                    aria-label={`${selected ? '取消勾选' : '勾选'}标签页：${tab.title}`}
-                    aria-pressed={selected}
-                    onClick={() => {
-                      setSelectedIds((prev) => {
-                        const next = new Set(prev)
-                        if (next.has(tab.tabId)) next.delete(tab.tabId)
-                        else next.add(tab.tabId)
-                        return next
-                      })
-                    }}
-                    className="inline-flex h-6 w-6 shrink-0 cursor-pointer items-center justify-center rounded-ds-xs border-0 bg-transparent p-0 outline-none focus-visible:outline focus-visible:outline-2 focus-visible:outline-ds-focus"
-                  >
-                    <span className={CHECKBOX_CLASS} data-checked={selected ? 'true' : undefined} aria-hidden="true">
-                      <Icon name="Check" size={10} aria-hidden="true" />
-                    </span>
-                  </button>
-
-                  <button
-                    type="button"
-                    data-open-tab-switch={tab.tabId}
-                    title={`切换到标签页：${tab.title}`}
-                    onClick={() => void handleSwitchTab(tab)}
-                    className="flex min-w-0 flex-1 cursor-pointer items-center gap-2 border-0 bg-transparent p-0 text-left text-ds-text-primary outline-none focus-visible:underline"
-                  >
-                    <TabFavicon url={tab.url} favIconUrl={tab.favIconUrl} />
-                    <span className="grid min-w-0 flex-1 gap-0.5">
-                      <span className="truncate text-xs font-semibold leading-tight text-ds-text-primary">
-                        {tab.title}
-                      </span>
-                      <span className="flex min-w-0 items-center gap-1.5 text-[11px] leading-tight text-ds-text-muted">
-                        <span className="min-w-0 truncate">{tab.domain || tab.url}</span>
-                        {tab.bookmarked ? (
-                          <span
-                            data-open-tab-bookmarked="true"
-                            title={tab.bookmarkedFolder ? `已收藏于 ${tab.bookmarkedFolder}` : '已收藏'}
-                            className="inline-flex h-4 shrink-0 items-center rounded-ds-xs border border-ds-success/40 bg-ds-success-soft px-1 text-[10px] font-medium leading-none text-ds-success-text"
-                          >
-                            已收藏
-                          </span>
-                        ) : null}
-                        {tab.active ? (
-                          <span className="inline-flex h-4 shrink-0 items-center rounded-ds-xs border border-ds-border-subtle bg-ds-surface-3 px-1 text-[10px] font-medium leading-none text-ds-text-secondary">
-                            当前
-                          </span>
-                        ) : null}
-                      </span>
-                    </span>
-                  </button>
-
-                  <div className="open-tabs-row-actions flex shrink-0 items-center gap-0.5">
-                    {!tab.bookmarked ? (
+                  <div className="t-list-exit-inner">
+                    <div
+                      role="option"
+                      aria-selected={active}
+                      data-open-tab-row={tab.tabId}
+                      data-exiting={entry.exiting ? 'true' : 'false'}
+                      data-active={active ? 'true' : undefined}
+                      data-selected={selected ? 'true' : undefined}
+                      data-busy={isBusy ? 'true' : undefined}
+                      onMouseEnter={() => { if (!entry.exiting) setActiveIndex(idx) }}
+                      className={cx(
+                        'open-tabs-row flex min-h-[44px] min-w-0 items-center gap-2 rounded-ds-sm border border-transparent px-2 py-1 transition-colors duration-ds-fast @max-[420px]/popup:gap-1.5 @max-[420px]/popup:px-1.5',
+                        active && 'border-ds-border-hover bg-ds-hover',
+                        selected && 'bg-ds-selected'
+                      )}
+                    >
                       <button
                         type="button"
-                        disabled={isBusy}
-                        data-open-tab-action="save"
-                        aria-label={`收藏标签页：${tab.title}`}
-                        title="收藏到书签栏"
-                        onClick={() => void handleQuickSaveTab(tab)}
-                        className={ROW_ACTION_BTN_CLASS}
+                        disabled={archiving || entry.exiting}
+                        data-open-tab-select={tab.tabId}
+                        aria-label={`${selected ? '取消勾选' : '勾选'}标签页：${tab.title}`}
+                        aria-pressed={selected}
+                        onClick={() => {
+                          setSelectedIds((prev) => {
+                            const next = new Set(prev)
+                            if (next.has(tab.tabId)) next.delete(tab.tabId)
+                            else next.add(tab.tabId)
+                            return next
+                          })
+                        }}
+                        className="inline-flex h-6 w-6 shrink-0 cursor-pointer items-center justify-center rounded-ds-xs border-0 bg-transparent p-0 outline-none focus-visible:outline focus-visible:outline-2 focus-visible:outline-ds-focus"
                       >
-                        <Icon name="BookmarkPlus" size={14} aria-hidden="true" />
+                        <span className={CHECKBOX_CLASS} data-checked={selected ? 'true' : undefined} aria-hidden="true">
+                          <Icon name="Check" size={10} aria-hidden="true" />
+                        </span>
                       </button>
-                    ) : null}
-                    <button
-                      type="button"
-                      disabled={isBusy}
-                      data-open-tab-action="read-later"
-                      aria-label={`稍后阅读：${tab.title}`}
-                      title="加入稍后阅读"
-                      onClick={() => void handleAddReadLater(tab)}
-                      className={ROW_ACTION_BTN_CLASS}
-                    >
-                      <Icon name="Clock" size={13} aria-hidden="true" />
-                    </button>
-                    <button
-                      type="button"
-                      disabled={isBusy}
-                      data-open-tab-action="close"
-                      aria-label={`关闭标签页：${tab.title}`}
-                      title="关闭此标签页"
-                      onClick={() => void handleCloseTab(tab)}
-                      className={cx(ROW_ACTION_BTN_CLASS, 'hover:bg-ds-danger-soft hover:text-ds-danger-text')}
-                    >
-                      <Icon name="X" size={13} aria-hidden="true" />
-                    </button>
+
+                      <button
+                        type="button"
+                        data-open-tab-switch={tab.tabId}
+                        title={`切换到标签页：${tab.title}`}
+                        onClick={() => void handleSwitchTab(tab)}
+                        className="flex min-w-0 flex-1 cursor-pointer items-center gap-2 border-0 bg-transparent p-0 text-left text-ds-text-primary outline-none focus-visible:underline"
+                      >
+                        <TabFavicon url={tab.url} favIconUrl={tab.favIconUrl} />
+                        <span className="grid min-w-0 flex-1 gap-0.5">
+                          <span className="truncate text-xs font-semibold leading-tight text-ds-text-primary">
+                            {tab.title}
+                          </span>
+                          <span className="flex min-w-0 items-center gap-1.5 text-[11px] leading-tight text-ds-text-muted">
+                            <span className="min-w-0 truncate">{tab.domain || tab.url}</span>
+                            {tab.bookmarked ? (
+                              <span
+                                data-open-tab-bookmarked="true"
+                                title={tab.bookmarkedFolder ? `已收藏于 ${tab.bookmarkedFolder}` : '已收藏'}
+                                className="inline-flex h-4 shrink-0 items-center rounded-ds-xs border border-ds-success/40 bg-ds-success-soft px-1 text-[10px] font-medium leading-none text-ds-success-text"
+                              >
+                                已收藏
+                              </span>
+                            ) : null}
+                            {tab.active ? (
+                              <span className="inline-flex h-4 shrink-0 items-center rounded-ds-xs border border-ds-border-subtle bg-ds-surface-3 px-1 text-[10px] font-medium leading-none text-ds-text-secondary">
+                                当前
+                              </span>
+                            ) : null}
+                          </span>
+                        </span>
+                      </button>
+
+                      <div className="open-tabs-row-actions flex shrink-0 items-center gap-0.5">
+                        {!tab.bookmarked ? (
+                          <button
+                            type="button"
+                            disabled={isBusy}
+                            data-open-tab-action="save"
+                            aria-label={`收藏标签页：${tab.title}`}
+                            title="收藏到书签栏"
+                            onClick={() => void handleQuickSaveTab(tab)}
+                            className={ROW_ACTION_BTN_CLASS}
+                          >
+                            <Icon name="BookmarkPlus" size={14} aria-hidden="true" />
+                          </button>
+                        ) : null}
+                        <button
+                          type="button"
+                          disabled={isBusy}
+                          data-open-tab-action="read-later"
+                          aria-label={`稍后阅读：${tab.title}`}
+                          title="加入稍后阅读"
+                          onClick={() => void handleAddReadLater(tab)}
+                          className={ROW_ACTION_BTN_CLASS}
+                        >
+                          <Icon name="Clock" size={13} aria-hidden="true" />
+                        </button>
+                        <button
+                          type="button"
+                          disabled={isBusy}
+                          data-open-tab-action="close"
+                          aria-label={`关闭标签页：${tab.title}`}
+                          title="关闭此标签页"
+                          onClick={() => void handleCloseTab(tab)}
+                          className={cx(ROW_ACTION_BTN_CLASS, 'hover:bg-ds-danger-soft hover:text-ds-danger-text')}
+                        >
+                          <Icon name="X" size={13} aria-hidden="true" />
+                        </button>
+                      </div>
+                    </div>
                   </div>
                 </div>
               )

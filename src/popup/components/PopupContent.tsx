@@ -35,6 +35,7 @@ import {
 import { EmptyState } from '../../ui/base/EmptyState'
 import { ErrorState } from '../../ui/base/ErrorState'
 import { OptionActionsMenu, type OptionMenuAction } from '../../ui/base/OptionActionsMenu'
+import { StableLabel } from '../../ui/base/StatusMessage'
 import { StatusButton } from '../../ui/actions/StatusButton'
 import { COPY_ACTION_LABELS } from '../../ui/actions/ActionFeedback'
 import { IDLE_ACTION_FEEDBACK } from '../../shared/action-feedback'
@@ -284,6 +285,7 @@ const mainRowClass =
   'popup-main-row relative z-[1] grid min-h-[var(--popup-bookmark-row-height)] grid-cols-[minmax(0,1fr)] items-center border-t border-ds-border-subtle py-1'
 const virtualSpacerClass = 'pointer-events-none block w-full'
 const POPUP_FOLDER_ROW_HEIGHT = 34
+const SIDEPANEL_DEFAULT_FOLDER_HEIGHT = 58 + 5 * POPUP_FOLDER_ROW_HEIGHT
 const POPUP_VIRTUALIZATION_THRESHOLD = 24
 const activeResultIndicatorClass = 'popup-active-result-indicator'
 const rootFolderBranchClass =
@@ -1543,13 +1545,14 @@ export function PopupContent({
     ? pendingSidepanelHeight
     : (state.sidepanelFolderHeight ?? null)
   const sidepanelLayoutCache = useMemo(() => (sidePanel ? readSidepanelFolderLayoutCache() : null), [sidePanel])
-  const sidepanelFolderRowCount = isLoading
-    ? (sidepanelLayoutCache?.rows ?? POPUP_CONTENT_SKELETON_FOLDER_ROWS.length)
-    : sidebarRows.length
+  const cachedSidepanelHeight = isLoading ? (sidepanelLayoutCache?.height ?? null) : null
+  const resolvedSidepanelFolderHeight = effectiveSidepanelHeight
+    ?? cachedSidepanelHeight
+    ?? SIDEPANEL_DEFAULT_FOLDER_HEIGHT
   const sidepanelWorkspaceStyle = useMemo(() => ({
-    '--sidepanel-folder-height': `${effectiveSidepanelHeight ?? (58 + sidepanelFolderRowCount * POPUP_FOLDER_ROW_HEIGHT)}px`,
-    '--sidepanel-folder-max-height': effectiveSidepanelHeight !== null ? '58dvh' : '46%'
-  }) as CSSProperties, [effectiveSidepanelHeight, sidepanelFolderRowCount])
+    '--sidepanel-folder-height': `${resolvedSidepanelFolderHeight}px`,
+    '--sidepanel-folder-max-height': (effectiveSidepanelHeight !== null || cachedSidepanelHeight !== null) ? '58dvh' : '46%'
+  }) as CSSProperties, [cachedSidepanelHeight, effectiveSidepanelHeight, resolvedSidepanelFolderHeight])
   const folderFilterQuery = state.folderFilter?.query || ''
   const sidepanelFolderRowsCachedRef = useRef(false)
   useEffect(() => {
@@ -1754,7 +1757,7 @@ export function PopupContent({
                     unstyled
                   >
                     <Icon name={state.reorder.active ? 'Check' : 'GripVertical'} size={14} aria-hidden="true" />
-                    <span>{state.reorder.active ? '完成排序' : '调整顺序'}</span>
+                    <StableLabel text={state.reorder.active ? '完成排序' : '调整顺序'} reserve={['完成排序', '调整顺序']} />
                   </Button>
                 ) : null}
                 {multiSelect ? (
@@ -1780,7 +1783,11 @@ export function PopupContent({
                     unstyled
                   >
                     <Icon name="ListChecks" size={14} aria-hidden="true" />
-                    <span className="@max-[520px]/popup:hidden">{multiSelectActive ? '退出多选' : '多选'}</span>
+                    <StableLabel
+                      className="@max-[520px]/popup:hidden"
+                      text={multiSelectActive ? '退出多选' : '多选'}
+                      reserve={['退出多选', '多选']}
+                    />
                   </Button>
                 ) : null}
                 </div>
@@ -1885,9 +1892,7 @@ export function PopupContent({
                 {state.reorder?.announcement}
               </p>
             ) : null}
-            {multiSelectActive && multiSelect ? (
-              <PopupSelectionDock handlers={handlers} selection={multiSelect} />
-            ) : null}
+            <PopupSelectionDock open={Boolean(multiSelectActive && multiSelect)} handlers={handlers} selection={multiSelect} />
           </section>
           {/* Workspace-level indicator — slides freely across both panes */}
           <div

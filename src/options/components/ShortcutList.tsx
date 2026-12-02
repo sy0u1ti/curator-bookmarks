@@ -16,7 +16,10 @@ const SHORTCUT_KEY_PLUS_CLASS =
   'text-xs font-medium text-ds-text-muted select-none'
 const SHORTCUT_KEY_UNASSIGNED_CLASS =
   'inline-flex h-6 items-center text-xs font-normal text-ds-text-muted'
-const SHORTCUT_EMPTY_CLASS = 'px-5 py-4 text-[13px] leading-[1.6] text-ds-text-secondary max-[760px]:px-4'
+const SHORTCUT_EMPTY_CLASS =
+  'flex min-h-[304px] items-center justify-center px-5 py-4 text-[13px] leading-[1.6] text-ds-text-secondary max-[760px]:min-h-[440px] max-[760px]:px-4'
+const SHORTCUT_ERROR_WRAP_CLASS =
+  'flex min-h-[304px] items-center justify-center px-5 py-4 max-[760px]:min-h-[440px] max-[760px]:px-4'
 const SHORTCUT_LOADING_COPY_CLASS = 'grid min-h-11 content-center gap-2'
 const SHORTCUT_LOADING_TITLE_CLASS =
   'curator-skeleton-shimmer block h-2.5 w-[min(62%,260px)] rounded-full bg-ds-surface-3/80'
@@ -49,11 +52,13 @@ export function ShortcutList({ state }: { state: ShortcutListState }) {
 
   if (state.kind === 'error') {
     return (
-      <ErrorState
-        size="compact"
-        title="无法读取扩展快捷键"
-        detail={state.message}
-      />
+      <div className={SHORTCUT_ERROR_WRAP_CLASS}>
+        <ErrorState
+          size="compact"
+          title="无法读取扩展快捷键"
+          detail={state.message}
+        />
+      </div>
     )
   }
 

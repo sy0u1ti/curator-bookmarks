@@ -111,6 +111,8 @@ export function BookmarkIconShell({
         data-favicon-ready={loaded && !missing ? 'true' : undefined}
         src={source}
         alt=""
+        width={32}
+        height={32}
         draggable={false}
         hidden={missing}
         loading={favicon.loading}

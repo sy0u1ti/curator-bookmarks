@@ -11,6 +11,7 @@ import {
   type Ref
 } from 'react'
 import { Icon } from '../icons/Icon'
+import { MenuHighlightTracker } from '../motion/MenuHighlightTracker'
 import { cx } from './utils'
 import { assignRef, findPropertyDescriptor, restorePropertyDescriptor } from './input-sync'
 import { InputStateCommit } from './InputStateCommit'
@@ -91,6 +92,7 @@ export function Select({
   const [portalMounted, setPortalMounted] = useState(false)
   const [searchQuery, setSearchQuery] = useState('')
   const inputElementRef = useRef<HTMLInputElement | null>(null)
+  const popupRef = useRef<HTMLDivElement | null>(null)
   const valueRef = useRef<string | null>(value !== undefined ? value : resolvedDefaultValue)
   const disabledRef = useRef(Boolean(disabledProp))
   const valueControlledRef = useRef(value !== undefined)
@@ -239,13 +241,15 @@ export function Select({
             alignItemWithTrigger={false}
           >
             <BaseSelect.Popup
+              ref={popupRef}
               render={<SurfaceMaterial />}
               {...popupAttributes}
-              className={unstyled ? cx('base-select-popup t-dropdown overflow-y-auto overscroll-contain', popupClassName) : cx(
-                'base-select-popup t-dropdown z-50 max-h-64 min-w-[var(--anchor-width)] overflow-y-auto overscroll-contain rounded-ds-menu border border-ds-border bg-ds-surface-2 ds-inset-menu text-ds-text-primary [filter:var(--ds-filter-popover)] outline-none',
+              className={unstyled ? cx('base-select-popup t-dropdown overflow-y-auto overscroll-contain curator-menu-has-highlight relative', popupClassName) : cx(
+                'base-select-popup t-dropdown z-50 max-h-64 min-w-[var(--anchor-width)] overflow-y-auto overscroll-contain rounded-ds-menu border border-ds-border bg-ds-surface-2 ds-inset-menu text-ds-text-primary [filter:var(--ds-filter-popover)] outline-none curator-menu-has-highlight relative',
                 popupClassName
               )}
             >
+              <MenuHighlightTracker containerRef={popupRef} selector="[data-highlighted]" syncKey={searchQuery} />
               {(searchable === true || (searchable === 'auto' && options.length >= 10)) ? (
                 <div className="sticky top-0 z-10 mb-1 border-b border-ds-border-subtle bg-ds-surface-2 pb-1">
                   <div className="relative flex items-center">
@@ -288,7 +292,7 @@ export function Select({
                       value={option.value}
                       disabled={option.disabled}
                       className={itemClassNameResolver ?? cx(
-                        'base-select-option flex cursor-default items-center justify-between gap-3 rounded-ds-sm px-3 py-2 text-sm outline-none transition-colors duration-ds-fast ease-ds-standard data-[highlighted]:bg-ds-hover data-[disabled]:opacity-45 motion-reduce:transition-none',
+                        'base-select-option relative z-[1] flex cursor-default items-center justify-between gap-3 rounded-ds-sm px-3 py-2 text-sm outline-none transition-colors duration-ds-fast ease-ds-standard data-[disabled]:opacity-45 motion-reduce:transition-none',
                         itemClassName
                       )}
                     >
