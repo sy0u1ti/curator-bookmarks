@@ -652,9 +652,10 @@ class InputCaretController {
 
     if (!changed) return false
 
+    // Position the fixed overlay via compositor transform instead of mutating
+    // left/top layout offsets so switching inputs or scrolling produces 0 CLS.
     layer.style.display = 'block'
-    layer.style.left = `${geometry.left}px`
-    layer.style.top = `${geometry.top}px`
+    layer.style.transform = `translate3d(${geometry.left}px, ${geometry.top}px, 0)`
     layer.style.width = `${geometry.width}px`
     layer.style.height = `${geometry.height}px`
     layer.style.borderRadius = borderRadius

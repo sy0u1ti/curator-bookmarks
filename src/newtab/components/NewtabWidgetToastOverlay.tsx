@@ -36,6 +36,7 @@ export function NewtabWidgetToastOverlay({
       )}
     >
       <div
+        key={`${tone}:${trimmed}:${actionLabel ?? ''}`}
         role={isError ? 'alert' : 'status'}
         aria-live={isError ? 'assertive' : 'polite'}
         className={cx(

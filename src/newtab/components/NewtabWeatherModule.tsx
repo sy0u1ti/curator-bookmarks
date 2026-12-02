@@ -807,7 +807,7 @@ export function NewtabWeatherModule() {
         data-widget-drag-handle="true"
         className="flex h-7 shrink-0 min-w-0 items-center justify-between gap-2"
       >
-        <div className="flex min-w-0 flex-1 items-center gap-1.5">
+        <div className="flex h-7 min-w-0 flex-1 items-center gap-1.5">
           {prefs.location ? (
             <Button
               type="button"
@@ -831,7 +831,7 @@ export function NewtabWeatherModule() {
               </h2>
             </Button>
           ) : (
-            <>
+            <div className="inline-flex h-7 min-w-0 items-center gap-1.5 px-1.5">
               <CloudSun
                 size={14}
                 strokeWidth={1.75}
@@ -844,11 +844,11 @@ export function NewtabWeatherModule() {
               >
                 天气
               </h2>
-            </>
+            </div>
           )}
         </div>
 
-        <div className="flex shrink-0 items-center gap-1">
+        <div className="flex h-7 shrink-0 items-center justify-end gap-1">
           <Button
             type="button"
             unstyled
@@ -870,35 +870,37 @@ export function NewtabWeatherModule() {
             {prefs.unit === 'c' ? '°C' : '°F'}
           </Button>
 
-          {prefs.location ? (
-            <NewtabWidgetHeaderButton
-              disabled={!hydrated || loading}
-              aria-label="刷新天气"
-              title={
-                updatedLabel
-                  ? `刷新天气（更新于 ${updatedLabel} · ${WEATHER_DATA_SOURCE_LABEL}）`
-                  : '刷新天气'
-              }
-              onClick={handleManualRefresh}
-            >
-              <RefreshCw
-                size={13}
-                strokeWidth={1.85}
-                aria-hidden="true"
-                className={cx(loading && 'animate-spin motion-reduce:animate-none')}
-              />
-            </NewtabWidgetHeaderButton>
-          ) : null}
-
-          {pickingCity && prefs.location ? (
-            <NewtabWidgetHeaderButton
-              aria-label="返回天气视图"
-              title="返回"
-              onClick={handleToggleCityPicker}
-            >
-              <X size={13} strokeWidth={1.85} aria-hidden="true" />
-            </NewtabWidgetHeaderButton>
-          ) : null}
+          <div className="inline-flex h-7 w-7 shrink-0 items-center justify-center">
+            {pickingCity && prefs.location ? (
+              <NewtabWidgetHeaderButton
+                key="weather-close-picker"
+                aria-label="返回天气视图"
+                title="返回"
+                onClick={handleToggleCityPicker}
+              >
+                <X size={13} strokeWidth={1.85} aria-hidden="true" />
+              </NewtabWidgetHeaderButton>
+            ) : prefs.location ? (
+              <NewtabWidgetHeaderButton
+                key="weather-refresh"
+                disabled={!hydrated || loading}
+                aria-label="刷新天气"
+                title={
+                  updatedLabel
+                    ? `刷新天气（更新于 ${updatedLabel} · ${WEATHER_DATA_SOURCE_LABEL}）`
+                    : '刷新天气'
+                }
+                onClick={handleManualRefresh}
+              >
+                <RefreshCw
+                  size={13}
+                  strokeWidth={1.85}
+                  aria-hidden="true"
+                  className={cx(loading && 'animate-spin motion-reduce:animate-none')}
+                />
+              </NewtabWidgetHeaderButton>
+            ) : null}
+          </div>
         </div>
       </header>
 

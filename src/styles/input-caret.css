@@ -13,11 +13,14 @@ textarea[data-curator-input-caret="true"] {
 
 .curator-input-caret-layer {
   position: fixed;
+  top: 0;
+  left: 0;
   z-index: 2147483646;
   display: none;
   overflow: hidden;
   pointer-events: none;
   contain: layout paint;
+  transform-origin: 0 0;
 }
 
 .curator-input-caret-layer[data-visible="true"] {

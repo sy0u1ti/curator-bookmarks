@@ -570,10 +570,14 @@ export function NewtabCountdownModule() {
         </div>
       </header>
 
-      {countdownState.showProgressBars ? (
+      <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden">
         <div
           aria-label="时间进度"
-          className="flex shrink-0 flex-col gap-1 rounded-ds-md border border-ds-border-subtle bg-ds-surface-1 px-2.5 py-2"
+          aria-hidden={!countdownState.showProgressBars || undefined}
+          className={cx(
+            'flex shrink-0 flex-col gap-1 rounded-ds-md border border-ds-border-subtle bg-ds-surface-1 px-2.5 py-2 transition-[opacity,transform] duration-ds-fast ease-ds-standard motion-reduce:transition-none',
+            !countdownState.showProgressBars && 'pointer-events-none invisible opacity-0'
+          )}
         >
           {progressRows.map((row) => (
             <div key={row.key} title={row.title} className="flex min-w-0 items-center gap-2">
@@ -605,9 +609,14 @@ export function NewtabCountdownModule() {
             </div>
           ))}
         </div>
-      ) : null}
 
-      <div className="min-h-0 flex-1 overflow-y-auto pr-0.5">
+        <div
+          key={countdownState.showProgressBars ? 'list-with-progress' : 'list-expanded'}
+          className={cx(
+            'min-h-0 overflow-y-auto pr-0.5',
+            countdownState.showProgressBars ? 'mt-2 flex-1' : 'absolute inset-0'
+          )}
+        >
           {!hydrated && !loadError ? (
             <div className="flex h-full min-h-[56px] items-center justify-center px-3 py-3 text-center text-xs text-ds-text-muted">
               正在读取倒计时…
@@ -691,6 +700,7 @@ export function NewtabCountdownModule() {
             ))}
             </ul>
           )}
+        </div>
       </div>
 
       <NewtabWidgetToastOverlay

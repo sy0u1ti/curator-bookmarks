@@ -17,6 +17,7 @@ import {
 import { getLocalStorage } from '../../shared/storage'
 import { extractDomain } from '../../shared/text'
 import { Popover } from '../../ui/base/Popover'
+import { StableLabel } from '../../ui/base/StatusMessage'
 import { cx } from '../../ui/base/utils'
 import { Icon } from '../../ui/icons/Icon'
 import { NumberPop } from '../../ui/motion/NumberPop'
@@ -511,20 +512,28 @@ export function NewtabTodayFocusPill({ enabled }: { enabled: boolean }) {
             onClick={() => void commitFocusMutation((current) => toggleTodayFocusPomodoroState(current, Date.now()))}
             className={cx(
               ACTION_ICON_BTN_CLASS,
+              'min-w-[80px] justify-center',
               view.timerRunning && 'text-ds-text-primary'
             )}
           >
-            {view.isIdleFullFocus ? (
-              <Icon name="Play" size={11} aria-hidden="true" />
-            ) : (
-              <MiniPomodoroRing progressRatio={view.progressRatio} />
-            )}
-            <span className="tabular-nums" data-today-focus-timer="true">
-              {view.timerLabel}
+            <span className="inline-flex h-3 w-3 shrink-0 items-center justify-center" aria-hidden="true">
+              {view.isIdleFullFocus ? (
+                <Icon key="idle-play" name="Play" size={11} aria-hidden="true" />
+              ) : (
+                <MiniPomodoroRing key="active-ring" progressRatio={view.progressRatio} />
+              )}
             </span>
-            {!view.isIdleFullFocus ? (
-              <Icon name={view.timerRunning ? 'Pause' : 'Play'} size={10} aria-hidden="true" />
-            ) : null}
+            <span data-today-focus-timer="true" className="tabular-nums">
+              <StableLabel
+                text={view.timerLabel}
+                reserve={['25:00', '25m']}
+              />
+            </span>
+            <span className="inline-flex h-2.5 w-2.5 shrink-0 items-center justify-center" aria-hidden="true">
+              {!view.isIdleFullFocus ? (
+                <Icon name={view.timerRunning ? 'Pause' : 'Play'} size={10} aria-hidden="true" />
+              ) : null}
+            </span>
           </button>
         </NewtabGlassSurface>
       ) : view.primaryTodo ? (

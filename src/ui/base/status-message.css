@@ -85,7 +85,8 @@
 .curator-stable-label {
   display: inline-grid;
   align-items: center;
-  justify-items: center;
+  justify-items: stretch;
+  text-align: center;
   min-width: 0;
   white-space: nowrap;
 }
