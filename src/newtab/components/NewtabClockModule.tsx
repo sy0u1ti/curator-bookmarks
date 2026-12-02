@@ -341,7 +341,7 @@ export function NewtabClockModule() {
     <section
       id="newtab-clock-module"
       aria-label="时钟与问候"
-      className="group relative mx-auto flex w-fit max-w-full min-w-0 flex-col items-center select-none text-center"
+      className="group relative mx-auto flex w-fit min-w-[min(320px,100%)] max-w-full flex-col items-center select-none text-center"
     >
       <time
         dateTime={now.toISOString()}

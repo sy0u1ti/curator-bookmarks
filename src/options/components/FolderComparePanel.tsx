@@ -39,7 +39,7 @@ import {
 } from '../../ui/base/Dialog'
 import { Input } from '../../ui/base/Input'
 import { Select, type SelectOption } from '../../ui/base/Select'
-import { StatusMessage } from '../../ui/base/StatusMessage'
+import { StableLabel, StatusMessage } from '../../ui/base/StatusMessage'
 import { SwitchControl } from '../../ui/base/Switch'
 import { ToggleGroup, type ToggleGroupItem } from '../../ui/base/ToggleGroup'
 import { Icon } from '../../ui/icons/Icon'
@@ -1163,7 +1163,7 @@ export function FolderComparePanel({ active = true }: FolderComparePanelProps) {
             onClick={() => void handleRescan()}
           >
             <Icon name="RefreshCw" size={14} aria-hidden="true" />
-            <span>{loading ? '扫描中…' : '重新扫描'}</span>
+            <StableLabel text={loading ? '扫描中…' : '重新扫描'} reserve={['扫描中…', '重新扫描']} />
           </Button>
         </div>
       </section>
@@ -1197,7 +1197,7 @@ export function FolderComparePanel({ active = true }: FolderComparePanelProps) {
               onClick={() => void handleMergeUniqueFromB()}
             >
               <Icon name={mergeMode === 'move' ? 'Move' : 'Copy'} size={14} aria-hidden="true" />
-              <span>{mergeButtonLabel}</span>
+              <span className="tabular-nums">{mergeButtonLabel}</span>
             </Button>
 
             <Button
@@ -1208,7 +1208,7 @@ export function FolderComparePanel({ active = true }: FolderComparePanelProps) {
               onClick={() => setDedupeConfirmOpen(true)}
             >
               <Icon name="Trash2" size={14} aria-hidden="true" />
-              <span>{dedupeButtonLabel}</span>
+              <span className="tabular-nums">{dedupeButtonLabel}</span>
             </Button>
 
             <Button
@@ -1219,7 +1219,7 @@ export function FolderComparePanel({ active = true }: FolderComparePanelProps) {
               onClick={() => void handleUndoLastOperation()}
             >
               <Icon name="RotateCcw" size={14} aria-hidden="true" />
-              <span>{busyAction === 'undoing' ? '正在撤销…' : '撤销上次操作'}</span>
+              <StableLabel text={busyAction === 'undoing' ? '正在撤销…' : '撤销上次操作'} reserve={['正在撤销…', '撤销上次操作']} />
             </Button>
           </div>
         </div>
@@ -1285,9 +1285,9 @@ export function FolderComparePanel({ active = true }: FolderComparePanelProps) {
               />
             </div>
 
-            <div className="flex min-h-8 flex-wrap items-center gap-2 text-xs text-ds-text-secondary">
+            <div className="flex min-h-8 flex-1 flex-wrap items-center justify-end gap-2 text-xs text-ds-text-secondary">
               {selectablePageItems.length > 0 ? (
-                <div className="inline-flex items-center gap-2">
+                <div className="inline-flex h-8 items-center gap-2">
                   <CheckboxControl
                     checked={allSelectablePageItemsChecked}
                     disabled={isBusy}
@@ -1305,6 +1305,7 @@ export function FolderComparePanel({ active = true }: FolderComparePanelProps) {
                   size="sm"
                   type="button"
                   variant="ghost"
+                  className="tabular-nums"
                   disabled={isBusy || allSelectableFilteredChecked}
                   onClick={handleSelectAllFiltered}
                 >
@@ -1319,6 +1320,7 @@ export function FolderComparePanel({ active = true }: FolderComparePanelProps) {
                   size="sm"
                   type="button"
                   variant="ghost"
+                  className="tabular-nums"
                   disabled={isBusy}
                   onClick={handleClearSelection}
                 >
@@ -1326,7 +1328,7 @@ export function FolderComparePanel({ active = true }: FolderComparePanelProps) {
                 </Button>
               ) : null}
 
-              <span className="tabular-nums text-ds-text-muted">
+              <span className="inline-flex h-8 min-w-[13ch] items-center justify-end tabular-nums text-ds-text-muted">
                 {filteredItems.length > 0
                   ? `显示 ${rangeStart}-${rangeEnd} / 共 ${filteredItems.length} 项`
                   : '共 0 项'}

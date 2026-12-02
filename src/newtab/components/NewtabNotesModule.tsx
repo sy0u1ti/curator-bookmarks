@@ -331,7 +331,7 @@ export function NewtabNotesModule({
           </span>
         </div>
 
-        <div className="flex shrink-0 items-center gap-0.5">
+        <div className="flex min-w-[84px] shrink-0 items-center justify-end gap-0.5">
           {activeTab === 'notes' ? (
             <>
               <NewtabWidgetHeaderButton

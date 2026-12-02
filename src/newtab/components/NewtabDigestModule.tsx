@@ -255,7 +255,7 @@ export function NewtabDigestModule({
           </h2>
         </div>
 
-        <div className="flex h-7 shrink-0 items-center">
+        <div className="flex h-7 min-w-[88px] shrink-0 items-center justify-end">
           {activeTab === 'inbox' ? (
             <Button
               type="button"

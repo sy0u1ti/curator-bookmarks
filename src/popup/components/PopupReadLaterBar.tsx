@@ -472,7 +472,20 @@ export function PopupReadLaterPanel({ className }: { className?: string }) {
           </span>
         </div>
 
-        <div className="flex shrink-0 items-center gap-1">
+        <div className="flex min-w-0 flex-1 items-center justify-end gap-1">
+          {filterMode === 'all' && counts.completedCount > 0 ? (
+            <Button
+              type="button"
+              size="sm"
+              variant="ghost"
+              disabled={Boolean(busyId)}
+              onClick={handleClearCompleted}
+              className="h-7 px-2 text-xs text-ds-text-secondary"
+            >
+              清空已读
+            </Button>
+          ) : null}
+
           <div ref={filterTabsRef} role="tablist" aria-label="稍后阅读筛选" className="relative isolate inline-flex items-center gap-1 rounded-ds-sm bg-ds-surface-2 p-1">
             {filterPill.visible ? (
               <span
@@ -514,19 +527,6 @@ export function PopupReadLaterPanel({ className }: { className?: string }) {
               全部
             </button>
           </div>
-
-          {filterMode === 'all' && counts.completedCount > 0 ? (
-            <Button
-              type="button"
-              size="sm"
-              variant="ghost"
-              disabled={Boolean(busyId)}
-              onClick={handleClearCompleted}
-              className="h-7 px-2 text-xs text-ds-text-secondary"
-            >
-              清空已读
-            </Button>
-          ) : null}
 
           <Button
             id="popup-read-later-close"

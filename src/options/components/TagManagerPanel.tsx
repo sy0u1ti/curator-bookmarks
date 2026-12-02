@@ -37,7 +37,7 @@ import {
 import { Badge } from '../../ui/base/Badge'
 import { Button } from '../../ui/base/Button'
 import { Input } from '../../ui/base/Input'
-import { StatusMessage } from '../../ui/base/StatusMessage'
+import { StableLabel, StatusMessage } from '../../ui/base/StatusMessage'
 import { Icon } from '../../ui/icons/Icon'
 import { navigateToOptionsSectionHash } from '../options-section-store.js'
 import {
@@ -698,7 +698,7 @@ export function TagManagerPanel({ active = true, onOpenTagFilter }: TagManagerPa
             className="!px-3"
           >
             <Icon name="RefreshCw" size={14} aria-hidden="true" />
-            <span>{loading ? '刷新中…' : '刷新'}</span>
+            <StableLabel text={loading ? '刷新中…' : '刷新'} reserve={['刷新中…', '刷新']} />
           </Button>
         </div>
       </div>

@@ -27,7 +27,7 @@ import { Badge } from '../../ui/base/Badge'
 import { Button } from '../../ui/base/Button'
 import { Input } from '../../ui/base/Input'
 import { Select, type SelectOption } from '../../ui/base/Select'
-import { StatusMessage } from '../../ui/base/StatusMessage'
+import { StableLabel, StatusMessage } from '../../ui/base/StatusMessage'
 import { Textarea } from '../../ui/base/Textarea'
 import { ToggleGroup, type ToggleGroupItem } from '../../ui/base/ToggleGroup'
 import { Icon } from '../../ui/icons/Icon'
@@ -1031,7 +1031,7 @@ export function HighlightsLibraryPanel({ active = true }: HighlightsLibraryPanel
               className="!px-3"
             >
               <Icon name="RefreshCw" size={13} aria-hidden="true" />
-              <span>{loading ? '刷新中…' : '刷新'}</span>
+              <StableLabel text={loading ? '刷新中…' : '刷新'} reserve={['刷新中…', '刷新']} />
             </Button>
           </div>
         </div>
