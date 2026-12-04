@@ -21,6 +21,7 @@
   --glass-shadow: var(--newtab-glass-drop-shadow);
   background-color: var(--glass-fill);
   background-image: var(--glass-sheen);
+  background-origin: border-box;
   border-color: var(--newtab-glass-stroke);
   box-shadow: var(--glass-material-shadow);
   filter: none;
@@ -190,7 +191,7 @@
   color: var(--ds-text-primary);
 }
 
-.settings-trigger[aria-expanded="true"] {
+#newtab-settings-trigger[aria-expanded="true"] {
   visibility: hidden;
   opacity: 0;
   pointer-events: none;

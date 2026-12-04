@@ -3,6 +3,8 @@
    has a different center from the host's border; independently masking it
    produces a second antialiased edge. Native backgrounds and inset shadows
    share the border geometry, without extra DOM or composited masks. */
+@layer properties, theme, base, components, utilities;
+
 @layer components {
   .glass-surface {
     position: relative;

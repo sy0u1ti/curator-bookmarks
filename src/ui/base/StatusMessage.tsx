@@ -64,15 +64,24 @@ export function StatusMessage({
   )
 }
 
-export function StableLabel({ text, reserve, className }: {
+export function StableLabel({ text, reserve, className, leadingIcon, align = 'center' }: {
   text: string
   reserve: readonly string[]
   className?: string
+  leadingIcon?: ReactNode
+  align?: 'center' | 'start'
 }) {
   return (
-    <span className={cx('curator-stable-label', className)}>
-      {reserve.map((label) => <span key={label} aria-hidden="true" className="curator-stable-label-reserve">{label}</span>)}
-      <span>{text}</span>
+    <span
+      className={cx('curator-stable-label', className)}
+      data-align={align === 'start' ? 'start' : undefined}
+    >
+      {reserve.map((label) => (
+        <span key={label} aria-hidden="true" className="curator-stable-label-reserve">
+          {leadingIcon ? <>{leadingIcon}<span>{label}</span></> : label}
+        </span>
+      ))}
+      <span>{leadingIcon ? <>{leadingIcon}<span>{text}</span></> : text}</span>
     </span>
   )
 }

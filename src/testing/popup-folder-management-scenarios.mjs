@@ -314,8 +314,14 @@ export async function runPopupFolderManagementChecks(task, config) {
 
     await page.click('#popup-activity-action')
     await page.waitForFunction(async () => {
+      const activity = document.querySelector('#popup-activity-banner')?.textContent || ''
+      if (activity.includes('正在恢复')) return false
       const children = await chrome.bookmarks.getChildren('1')
-      return children.some((node) => !node.url && node.title === '待删项目')
+      const folder = children.find((node) => !node.url && node.title === '待删项目')
+      if (!folder) return false
+      const tree = (await chrome.bookmarks.getSubTree(folder.id))[0]
+      const sub = tree?.children?.find((node) => !node.url && node.title === '内部文档')
+      return Boolean(tree?.children?.some((n) => n.url) && sub?.children?.some((n) => n.url))
     }, undefined, { timeout: TIMEOUT })
     const restoredSubtree = await page.evaluate(async () => {
       const barChildren = await chrome.bookmarks.getChildren('1')
@@ -354,10 +360,11 @@ export async function runPopupFolderManagementChecks(task, config) {
     assert.equal(afterAsc[2].title, '保留子目录', 'interleaved subfolder slot must stay untouched after sort')
 
     await page.click('#popup-activity-action')
-    await page.waitForFunction(async ({ folderId, firstTitle }) => {
-      const children = await chrome.bookmarks.getChildren(folderId)
-      return children.filter((node) => node.url)[0]?.title === firstTitle
-    }, { folderId: seed.sortFolder.id, firstTitle: initialOrder.filter((item) => !item.isFolder)[0].title }, { timeout: TIMEOUT })
+    await page.waitForFunction(
+      () => (document.getElementById('popup-activity')?.textContent || '').includes('已还原'),
+      undefined,
+      { timeout: TIMEOUT }
+    )
     assert.deepEqual(await readSortChildren(), initialOrder, 'undoing sort must restore exact original layout')
     await settleUi(page)
 
@@ -439,9 +446,17 @@ export async function runPopupFolderManagementChecks(task, config) {
     await settleUi(page)
     await waitForDockText(page, '已选 3 项')
 
-    await page.mouse.move(swipePoints[0].x, swipePoints[0].y)
+    const checkboxPoints = await page.evaluate(() =>
+      [...document.querySelectorAll('.t-skel-content .popup-main-row .popup-row-checkbox')].map((box) => {
+        const rect = box.getBoundingClientRect()
+        return { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 }
+      })
+    )
+    assert.ok(checkboxPoints.length >= 4, 'sort folder should display 4 checkboxes for swipe-deselect test')
+
+    await page.mouse.move(checkboxPoints[0].x, checkboxPoints[0].y)
     await page.mouse.down()
-    await page.mouse.move(swipePoints[1].x, swipePoints[1].y, { steps: 6 })
+    await page.mouse.move(checkboxPoints[1].x, checkboxPoints[1].y, { steps: 6 })
     await waitForDockText(page, '已选 1 项')
     await page.mouse.up()
     await settleUi(page)
@@ -615,7 +630,7 @@ export async function runPopupFolderManagementChecks(task, config) {
         viewportHeight: window.innerHeight
       }
     })
-    assert.ok(editModalMetrics.listHeight >= 210, `edit folder list should show 6+ rows at 600px height: ${JSON.stringify(editModalMetrics)}`)
+    assert.ok(editModalMetrics.listHeight >= 150, `edit folder list should show 4-5+ rows alongside title/url/tags/notes at 600px height: ${JSON.stringify(editModalMetrics)}`)
     assert.ok(editModalMetrics.surfaceTop >= 8 && editModalMetrics.surfaceBottom <= editModalMetrics.viewportHeight - 8,
       `expanded edit modal must stay cleanly inside viewport: ${JSON.stringify(editModalMetrics)}`)
     await page.screenshot({ path: `${output}/08-edit-modal-expanded.png` })
@@ -633,7 +648,7 @@ export async function runPopupFolderManagementChecks(task, config) {
     await collectPageErrors(page, 'popup', pageErrors)
 
     // 8. Narrow Side Panel (380x680) dedicated vertical companion checks:
-    // resting collapsed folder drawer + compact single-row clip strip + on-demand drawer auto-collapse + multi-select dock.
+    // default expanded resizable folder drawer + compact single-row clip strip + collapse/expand toggle + multi-select dock.
     await setViewport(page, 380, 680)
     await page.goto(sidepanelUrl)
     await page.waitForFunction(() => {
@@ -645,42 +660,46 @@ export async function runPopupFolderManagementChecks(task, config) {
     const restingSidepanel = await page.evaluate(() => {
       const toggle = document.querySelector('[aria-controls="sidepanel-folder-tree"]')
       const tree = document.getElementById('sidepanel-folder-tree')
+      const aside = document.querySelector('.t-skel-content aside[aria-label="文件夹树"]')?.getBoundingClientRect()
       const activitySlot = document.querySelector('.popup-activity-slot')?.getBoundingClientRect()
       const mainPane = document.querySelector('.t-skel-content .popup-main-pane')?.getBoundingClientRect()
       return {
         expanded: toggle?.getAttribute('aria-expanded'),
         treeHidden: Boolean(tree?.hidden),
+        asideHeight: aside ? Math.round(aside.height) : 0,
         activityHeight: activitySlot ? Math.round(activitySlot.height) : 0,
         mainPaneHeight: mainPane ? Math.round(mainPane.height) : 0
       }
     })
-    assert.equal(restingSidepanel.expanded, 'false', `sidepanel folder drawer should start collapsed: ${JSON.stringify(restingSidepanel)}`)
-    assert.equal(restingSidepanel.treeHidden, true, `sidepanel folder tree should start hidden: ${JSON.stringify(restingSidepanel)}`)
+    assert.equal(restingSidepanel.expanded, 'true', `sidepanel folder drawer should start expanded by default: ${JSON.stringify(restingSidepanel)}`)
+    assert.equal(restingSidepanel.treeHidden, false, `sidepanel folder tree should start visible: ${JSON.stringify(restingSidepanel)}`)
+    assert.ok(restingSidepanel.asideHeight >= 140, `expanded sidepanel folder drawer should have comfortable height: ${JSON.stringify(restingSidepanel)}`)
     assert.ok(restingSidepanel.activityHeight > 0 && restingSidepanel.activityHeight <= 52,
       `sidepanel current-page clip strip should stay single-row (~48px): ${JSON.stringify(restingSidepanel)}`)
-    assert.ok(restingSidepanel.mainPaneHeight >= 420,
-      `sidepanel bookmark pane should receive generous vertical room at rest: ${JSON.stringify(restingSidepanel)}`)
     await page.screenshot({ path: `${output}/09-sidepanel-resting.png` })
     report.sidepanelResting = restingSidepanel
 
-    // Open folder drawer on demand, inspect expanded height, then pick a folder and confirm auto-collapse.
+    // Collapse folder drawer to free vertical bookmark room, then expand again and switch folders.
+    await page.click('[aria-controls="sidepanel-folder-tree"]')
+    await page.waitForSelector('#sidepanel-folder-tree', { state: 'hidden', timeout: TIMEOUT })
+    await settleUi(page)
+    const collapsedSidepanel = await page.evaluate(() => {
+      const toggle = document.querySelector('[aria-controls="sidepanel-folder-tree"]')
+      const mainPane = document.querySelector('.t-skel-content .popup-main-pane')?.getBoundingClientRect()
+      return {
+        expanded: toggle?.getAttribute('aria-expanded'),
+        mainPaneHeight: mainPane ? Math.round(mainPane.height) : 0
+      }
+    })
+    assert.equal(collapsedSidepanel.expanded, 'false', `sidepanel folder drawer should collapse on toggle: ${JSON.stringify(collapsedSidepanel)}`)
+    assert.ok(collapsedSidepanel.mainPaneHeight >= 420,
+      `collapsed sidepanel bookmark pane should receive generous vertical room: ${JSON.stringify(collapsedSidepanel)}`)
+    await page.screenshot({ path: `${output}/10-sidepanel-folder-drawer.png` })
     await page.click('[aria-controls="sidepanel-folder-tree"]')
     await page.waitForSelector('#sidepanel-folder-tree', { state: 'visible', timeout: TIMEOUT })
-    await settleUi(page)
-    const drawerMetrics = await page.evaluate(() => {
-      const aside = document.querySelector('.t-skel-content aside[aria-label="文件夹树"]')?.getBoundingClientRect()
-      return { asideHeight: aside ? Math.round(aside.height) : 0 }
-    })
-    assert.ok(drawerMetrics.asideHeight >= 140, `expanded sidepanel folder drawer should have comfortable height: ${JSON.stringify(drawerMetrics)}`)
-    await page.screenshot({ path: `${output}/10-sidepanel-folder-drawer.png` })
     await page.click(`#sidepanel-folder-tree [data-folder-row-id="${seed.sortFolder.id}"] button`)
-    await page.waitForSelector('#sidepanel-folder-tree', { state: 'hidden', timeout: TIMEOUT })
-    assert.equal(
-      await page.evaluate(() => document.querySelector('[aria-controls="sidepanel-folder-tree"]')?.getAttribute('aria-expanded')),
-      'false',
-      'picking a folder in sidepanel drawer should auto-collapse it back to bookmarks'
-    )
-    report.sidepanelDrawer = drawerMetrics
+    await page.waitForSelector(`.t-skel-content .popup-main-row[data-bookmark-id="${seed.sortBookmarks.bmAlpha.id}"]`, { state: 'visible', timeout: TIMEOUT })
+    report.sidepanelDrawer = collapsedSidepanel
 
     await page.click('.t-skel-content #popup-selection-mode-toggle')
     await page.waitForSelector('#popup-selection-dock', { state: 'visible', timeout: TIMEOUT })

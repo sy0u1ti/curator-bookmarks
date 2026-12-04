@@ -39,6 +39,13 @@ export function useTabSlideDirection<T extends string | number>(
   }
 }
 
+export interface DirectionalPanelEntranceOptions {
+  disabled?: boolean
+  distancePx?: number
+  durationMs?: number
+  narrowDurationMs?: number
+}
+
 /**
  * Plays a lightweight directional content entrance on the panel node whenever
  * `activeKey` moves across `orderedKeys`, without remounting React children or
@@ -47,8 +54,15 @@ export function useTabSlideDirection<T extends string | number>(
 export function useDirectionalPanelEntrance<T extends string | number>(
   panelRef: RefObject<HTMLElement | null>,
   activeKey: T,
-  orderedKeys: readonly T[]
+  orderedKeys: readonly T[],
+  options: DirectionalPanelEntranceOptions = {}
 ): void {
+  const {
+    disabled = false,
+    distancePx = 12,
+    durationMs = 220,
+    narrowDurationMs = 280
+  } = options
   const previousIndexRef = useRef<number>(-1)
   const animRef = useRef<Animation | null>(null)
 
@@ -57,7 +71,7 @@ export function useDirectionalPanelEntrance<T extends string | number>(
     const previousIndex = previousIndexRef.current
     previousIndexRef.current = currentIndex
 
-    if (previousIndex === -1 || currentIndex === -1 || currentIndex === previousIndex) {
+    if (disabled || previousIndex === -1 || currentIndex === -1 || currentIndex === previousIndex) {
       return
     }
 
@@ -81,16 +95,28 @@ export function useDirectionalPanelEntrance<T extends string | number>(
       return
     }
 
-    const fromX = currentIndex > previousIndex ? 12 : -12
+    const isNarrow = typeof window !== 'undefined' && window.innerWidth <= 640
+    const duration = isNarrow ? narrowDurationMs : durationMs
+    if (distancePx <= 0) {
+      animRef.current = element.animate(
+        [{ opacity: 0.25 }, { opacity: 1 }],
+        {
+          duration,
+          easing: CONTINUITY_EASE_SETTLE
+        }
+      )
+      return
+    }
+    const fromX = currentIndex > previousIndex ? distancePx : -distancePx
     animRef.current = element.animate(
       [
         { opacity: 0, transform: `translate3d(${fromX}px, 0, 0)` },
         { opacity: 1, transform: 'translate3d(0, 0, 0)' }
       ],
       {
-        duration: 220,
+        duration,
         easing: CONTINUITY_EASE_SETTLE
       }
     )
-  }, [activeKey, orderedKeys, panelRef])
+  }, [activeKey, disabled, distancePx, durationMs, narrowDurationMs, orderedKeys, panelRef])
 }

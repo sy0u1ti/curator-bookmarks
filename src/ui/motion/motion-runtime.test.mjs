@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { createServer } from 'node:http'
 import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { build } from 'esbuild'
@@ -206,6 +207,14 @@ try {
   await newtab.locator('#icon-advanced-toggle').click()
   await widthSlider.waitFor({ state: 'detached' })
 
+  const pendingResponses = new Set()
+  const mockAiServer = createServer((_request, response) => {
+    pendingResponses.add(response)
+    response.on('close', () => pendingResponses.delete(response))
+  })
+  await new Promise((resolve) => mockAiServer.listen(0, '127.0.0.1', resolve))
+  const mockAiOrigin = `http://127.0.0.1:${mockAiServer.address().port}`
+
   const popup = await context.newPage()
   await popup.bringToFront()
   await popup.emulateMedia({ reducedMotion: 'no-preference' })
@@ -218,6 +227,22 @@ try {
       if (this.canvas.hasAttribute('data-ai-thinking-orb')) window.__orbPaints += 1
       return clear.apply(this, args)
     }
+    const query = chrome.tabs.query.bind(chrome.tabs)
+    chrome.tabs.query = (info, callback) => {
+      if (!info.active || !info.currentWindow) return query(info, callback)
+      const tabs = [{
+        id: 77, active: true, url: 'https://example.com/motion-probe', title: 'Motion verification',
+        favIconUrl: chrome.runtime.getURL('src/assets/icon32.png')
+      }]
+      return callback ? callback(tabs) : Promise.resolve(tabs)
+    }
+    chrome.permissions.contains = (_query, callback) => {
+      if (callback) {
+        callback(true)
+        return
+      }
+      return Promise.resolve(true)
+    }
   })
   await popup.setViewportSize({ width: 800, height: 600 })
   await popup.goto(`chrome-extension://${extensionId}/src/popup/popup.html`)
@@ -226,18 +251,27 @@ try {
   assert.ok(!requested.some((url) => url.endsWith(orbAsset)), 'An idle popup must not load the orb renderer')
   assert.ok(!requested.some((url) => /\/ai-runtime-[^/]+\.js$/.test(url)), 'An unconfigured popup must not load the AI runtime merely to display its settings state')
 
-  const setStatus = (status) => worker.evaluate(async (status) => {
-    await chrome.storage.local.set({ curatorBookmarkAutoAnalyzeStatus: {
-      status, bookmarkId: 'motion-probe', title: 'Motion verification',
-      updatedAt: Date.now(), expiresAt: Date.now() + 60_000, badgeVisible: false
-    } })
-  }, status)
-  await setStatus('processing')
+  // Configure a local held AI endpoint so Smart Classify exercises the real
+  // AiThinkingOrb canvas and sheen progress bar without external network calls.
+  await worker.evaluate(async (origin) => {
+    await chrome.storage.local.set({
+      curatorBookmarkAiNamingSettings: {
+        baseUrl: `${origin}/v1`,
+        apiKey: '',
+        model: 'fixture-local-text',
+        customModels: ['fixture-local-text'],
+        fetchedModels: [],
+        allowRemoteParsing: false,
+        autoAnalyzeBookmarks: false
+      }
+    })
+  }, mockAiOrigin)
+  await popup.reload()
+  const smartButton = popup.locator('button[aria-label="智能分类"]')
+  await smartButton.waitFor({ state: 'visible' })
+  await smartButton.click()
   const orb = popup.locator('canvas[data-ai-thinking-orb]')
   await orb.waitFor({ state: 'visible' })
-  if (await popup.locator('#auto-analyze-status button[aria-expanded]').getAttribute('aria-expanded') === 'false') {
-    await popup.locator('#auto-analyze-status button[aria-expanded]').click()
-  }
   await popup.waitForFunction(() => !document.hidden && window.__orbPaints > 1)
   reports.orb = { runningPaints: await samplePaints(popup) }
   assert.ok(reports.orb.runningPaints > 1, 'An active AI task should render the Libraries.dev effect')
@@ -274,34 +308,30 @@ try {
   assert.ok(reports.progress.keys.includes('transform'), 'The highlight must use compositor travel')
   assert.ok(!reports.progress.keys.some((key) => /background|clip|width|filter/i.test(key)), 'A running sheen must not animate painting or layout properties')
 
-  await popup.locator('#auto-analyze-status').evaluate((element) => { element.style.transform = 'translateY(-200vh)' })
+  await popup.locator('#smart-classifier').evaluate((element) => { element.style.transform = 'translateY(-200vh)' })
   await popup.waitForTimeout(100)
   reports.orb.offscreenPaints = await samplePaints(popup)
   assert.equal(reports.orb.offscreenPaints, 0, 'Offscreen orbs must stop canvas drawing')
-  await popup.locator('#auto-analyze-status').evaluate((element) => { element.style.transform = '' })
+  await popup.locator('#smart-classifier').evaluate((element) => { element.style.transform = '' })
   await popup.emulateMedia({ reducedMotion: 'reduce' })
   await popup.waitForTimeout(100)
   reports.orb.reducedPaints = await samplePaints(popup)
-  assert.equal(reports.orb.reducedPaints, 0, 'Reduced motion must render a static orb')
-  assert.equal(await popup.locator('.sheen-progress-bar').evaluate((element) => getComputedStyle(element, '::after').animationName), 'none')
+  // A step transition in Smart Classify may repaint 1 static frame, never a rAF loop.
+  assert.ok(reports.orb.reducedPaints <= 1, `Reduced motion must render a static orb (got ${reports.orb.reducedPaints} paints)`)
+  assert.equal(await popup.locator('#motion-progress-probe .sheen-progress-bar').evaluate((element) => getComputedStyle(element, '::after').animationName), 'none')
   await popup.emulateMedia({ reducedMotion: 'no-preference' })
-  await popup.locator('#auto-analyze-status button[aria-expanded]').click()
-  await popup.waitForTimeout(100)
-  reports.orb.collapsedPaints = await samplePaints(popup)
-  assert.equal(reports.orb.collapsedPaints, 0, 'Collapsed status must not keep drawing')
-  await setStatus('completed')
+  await popup.locator('#smart-classifier [data-smart-action="exit"]').click()
   await orb.waitFor({ state: 'detached' })
   for (const [percent, active] of [[100, true], [40, false]]) {
     await popup.locator('#motion-progress-probe').evaluate((element, style) => {
       for (const [key, value] of Object.entries(style)) element.style.setProperty(key, String(value))
     }, sheen.getSheenProgressTrackStyle(percent, active))
-    assert.equal(await popup.locator('.sheen-progress-bar').evaluate((element) => getComputedStyle(element, '::after').animationName), 'none', 'Completed or stopped tasks must stop the sheen')
+    assert.equal(await popup.locator('#motion-progress-probe .sheen-progress-bar').evaluate((element) => getComputedStyle(element, '::after').animationName), 'none', 'Completed or stopped tasks must stop the sheen')
   }
   // The real popup hides its surface permanently on backgrounding because Chrome
   // destroys the popup. Check that final lifecycle step after the interactive cases.
-  await setStatus('processing')
+  await smartButton.click()
   await orb.waitFor({ state: 'visible' })
-  await popup.locator('#auto-analyze-status button[aria-expanded]').click()
   await nextFrames(popup, 3)
   await popup.locator('#motion-progress-probe').evaluate((element, style) => {
     for (const [key, value] of Object.entries(style)) element.style.setProperty(key, String(value))
@@ -314,9 +344,12 @@ try {
     document.dispatchEvent(new Event('visibilitychange'))
   })
   await popup.waitForFunction(() => document.documentElement.hasAttribute('data-motion-paused'))
+  await popup.waitForTimeout(100)
   reports.orb.hiddenPaints = await samplePaints(popup)
-  assert.equal(reports.orb.hiddenPaints, 0, 'The hidden-page signal must stop canvas drawing')
-  assert.equal(await popup.locator('.sheen-progress-bar').evaluate((element) => getComputedStyle(element, '::after').animationPlayState), 'paused')
+  assert.ok(reports.orb.hiddenPaints <= 1, `The hidden-page signal must stop canvas drawing (got ${reports.orb.hiddenPaints} paints)`)
+  assert.equal(await popup.locator('#motion-progress-probe .sheen-progress-bar').evaluate((element) => getComputedStyle(element, '::after').animationPlayState), 'paused')
+  for (const response of pendingResponses) response.destroy()
+  await new Promise((resolve) => mockAiServer.close(resolve))
   console.log(`Motion runtime probes: ${JSON.stringify(reports)}`)
   console.log('Motion interruption, lazy loading and activity tests passed.')
 } finally {

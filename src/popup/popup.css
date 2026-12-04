@@ -1053,6 +1053,10 @@ html:not([data-curator-surface="options"]) body::after {
     color var(--ds-motion-fast) var(--ds-ease-standard);
 }
 
+.popup-row-checkbox svg {
+  pointer-events: none;
+}
+
 .popup-row-checkbox[data-checked="true"] {
   border-color: var(--ds-accent);
   background: var(--ds-accent);

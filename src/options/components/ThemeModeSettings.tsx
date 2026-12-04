@@ -8,7 +8,10 @@ import {
 
 export function ThemeModeSettings({ embedded = false }: { embedded?: boolean } = {}) {
   return (
-    <div className={AI_SETTINGS_ROW_CLASS} data-embedded={embedded ? 'true' : undefined}>
+    <div
+      className={`${AI_SETTINGS_ROW_CLASS} max-[760px]:grid-cols-1 max-[760px]:items-start max-[760px]:gap-3`}
+      data-embedded={embedded ? 'true' : undefined}
+    >
       <div className={AI_SETTINGS_COPY_CLASS}>
         <label htmlFor="options-theme-mode-control" className={AI_SETTINGS_ROW_TITLE_CLASS}>
           外观主题

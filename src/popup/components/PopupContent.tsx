@@ -1068,7 +1068,7 @@ function usePopupBookmarkSwipeSelect({
     if (event.shiftKey || event.ctrlKey || event.metaKey || event.altKey) {
       return
     }
-    const target = event.target instanceof HTMLElement ? event.target : null
+    const target = event.target instanceof Element ? event.target : null
     if (!target) {
       return
     }
@@ -1757,7 +1757,7 @@ export function PopupContent({
                     unstyled
                   >
                     <Icon name={state.reorder.active ? 'Check' : 'GripVertical'} size={14} aria-hidden="true" />
-                    <StableLabel text={state.reorder.active ? '完成排序' : '调整顺序'} reserve={['完成排序', '调整顺序']} />
+                    <StableLabel align="start" text={state.reorder.active ? '完成排序' : '调整顺序'} reserve={['完成排序', '调整顺序']} />
                   </Button>
                 ) : null}
                 {multiSelect ? (
@@ -1784,6 +1784,7 @@ export function PopupContent({
                   >
                     <Icon name="ListChecks" size={14} aria-hidden="true" />
                     <StableLabel
+                      align="start"
                       className="@max-[520px]/popup:hidden"
                       text={multiSelectActive ? '退出多选' : '多选'}
                       reserve={['退出多选', '多选']}

@@ -713,14 +713,25 @@ function PopupThemeToggleButton() {
 }
 
 function SearchHelpControl({ align }: { align: 'start' | 'end' }) {
-  useEffect(() => {
-    const timer = window.setTimeout(() => { void loadPopupSearchHelpPopoverModule() }, 150)
-    return () => window.clearTimeout(timer)
-  }, [])
   const [open, setOpen] = useState(false)
   const [mounted, setMounted] = useState(false)
   const pendingOpenRef = useRef(false)
   const openFrameRef = useRef<number | null>(null)
+
+  useEffect(() => {
+    let cancelled = false
+    const timer = window.setTimeout(() => {
+      void loadPopupSearchHelpPopoverModule().then(() => {
+        if (!cancelled && document.activeElement?.id !== 'search-help-toggle') {
+          setMounted(true)
+        }
+      })
+    }, 150)
+    return () => {
+      cancelled = true
+      window.clearTimeout(timer)
+    }
+  }, [])
 
   useEffect(() => {
     return () => {
@@ -737,6 +748,10 @@ function SearchHelpControl({ align }: { align: 'start' | 'end' }) {
     pendingOpenRef.current = false
     openFrameRef.current = window.requestAnimationFrame(() => {
       openFrameRef.current = null
+      const liveTrigger = document.getElementById('search-help-toggle')
+      if (liveTrigger instanceof HTMLElement && document.activeElement !== liveTrigger) {
+        liveTrigger.focus({ preventScroll: true })
+      }
       setOpen(true)
     })
   }, [])

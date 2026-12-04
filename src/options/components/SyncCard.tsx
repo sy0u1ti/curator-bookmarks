@@ -84,7 +84,7 @@ export function SyncCard() {
   const [loadFailure, setLoadFailure] = useState<{ text: string; needsReload: boolean } | null>(null)
   const [loading, setLoading] = useState(false)
   const [busy, setBusy] = useState(false)
-  const [editor, setEditor] = useState<{ open: boolean; key: number; profile: SyncProfileView | null; transfer?: SyncEditorTransfer }>({ open: false, key: 0, profile: null })
+  const [editor, setEditor] = useState<{ open: boolean; key: number; profile: SyncProfileView | null; transfer?: SyncEditorTransfer; sourceElement?: HTMLElement | null }>({ open: false, key: 0, profile: null, sourceElement: null })
   const [overwrite, setOverwrite] = useState<{ open: boolean; profile: SyncProfileView | null; mode: 'download' | 'upload' | 'force' }>({ open: false, profile: null, mode: 'download' })
   const [exportSelection, setExportSelection] = useState<{ open: boolean; ids: string[] }>({ open: false, ids: [] })
   const [, tick] = useState(0)
@@ -110,8 +110,9 @@ export function SyncCard() {
     }
   }, [])
 
-  const openEditor = useCallback((profile: SyncProfileView | null) => {
-    setEditor(current => ({ open: true, key: current.key + 1, profile }))
+  const openEditor = useCallback((profile: SyncProfileView | null, trigger?: HTMLElement | null) => {
+    const sourceElement = trigger?.closest<HTMLElement>('li.sync-profile-item') ?? trigger ?? null
+    setEditor(current => ({ open: true, key: current.key + 1, profile, sourceElement }))
   }, [])
 
   const formatImportSuccessText = useCallback((receipt: SyncImportResult, hasIncomplete: boolean) => (
@@ -405,11 +406,14 @@ export function SyncCard() {
             />
             <Button size="sm" variant={loadFailure || profiles.length > 0 ? 'secondary' : 'primary'} disabled={busy || (loading && Boolean(loadFailure))}
               aria-label={loadFailure ? loadFailure.needsReload ? '打开扩展管理以更新后台' : '重新读取同步状态' : '添加同步'}
-              onClick={() => loadFailure
+              onClick={(event) => loadFailure
                 ? loadFailure.needsReload ? void openExtensionManager() : void refresh()
-                : openEditor(null)}>
-              <Icon name={loadFailure ? 'RefreshCw' : 'Plus'} size={14} aria-hidden="true" />
-              <StableLabel reserve={['添加', '扩展管理', '重试']} text={loadFailure ? loadFailure.needsReload ? '扩展管理' : '重试' : '添加'} />
+                : openEditor(null, event.currentTarget)}>
+              <StableLabel
+                leadingIcon={<Icon name={loadFailure ? 'RefreshCw' : 'Plus'} size={14} aria-hidden="true" />}
+                reserve={['添加', '扩展管理', '重试']}
+                text={loadFailure ? loadFailure.needsReload ? '扩展管理' : '重试' : '添加'}
+              />
             </Button>
             <Input ref={importInputRef} aria-label="导入同步配置文件" type="file" accept="application/json,.json" disabled={busy} hidden
               onChange={(event) => {
@@ -475,7 +479,7 @@ export function SyncCard() {
                     </>}
                   >
                     <Button size="sm" variant="secondary" aria-label={`同步设置：${title}`}
-                      onClick={() => openEditor(profile)}>
+                      onClick={(event) => openEditor(profile, event.currentTarget)}>
                       <Icon name="Settings" size={14} aria-hidden="true" />
                       设置
                     </Button>
@@ -495,9 +499,9 @@ export function SyncCard() {
                     <Button size="sm" variant="secondary"
                       aria-label={active ? `取消同步：${title}` : state.state === 'authorize' ? `连接同步账号：${title}` : state.state === 'folder' ? `选择同步文件夹：${title}` : `同步：${title}`}
                       disabled={busy}
-                      onClick={() => active
+                      onClick={(event) => active
                         ? act(() => requestSync({ type: 'sync:cancel', id: profile.id }), '取消失败，请重试。')
-                        : state.state === 'authorize' || state.state === 'folder' ? openEditor(profile) : run(profile, 'normal')}>
+                        : state.state === 'authorize' || state.state === 'folder' ? openEditor(profile, event.currentTarget) : run(profile, 'normal')}>
                       <Icon name={active ? 'X' : state.state === 'folder' ? 'Folder' : 'RefreshCw'} size={14} aria-hidden="true" />
                       <StableLabel text={active ? '取消' : state.state === 'authorize' ? '连接' : state.state === 'folder' ? '选择文件夹' : '同步'} reserve={RUN_LABELS} />
                     </Button>
@@ -509,7 +513,7 @@ export function SyncCard() {
         </MotionDisclosure>
       </AiProviderCard>
 
-      <SyncDialog open={editor.open} form labelledBy="sync-editor-title" onClose={() => setEditor(current => ({ ...current, open: false }))}>
+      <SyncDialog open={editor.open} form labelledBy="sync-editor-title" sourceElement={editor.sourceElement} onClose={() => setEditor(current => ({ ...current, open: false }))}>
         {/* The dialog stays mounted while closed; the editor reads the bookmark tree, so it waits for its first opening. */}
         {editor.key ? (
           <SyncProfileEditor

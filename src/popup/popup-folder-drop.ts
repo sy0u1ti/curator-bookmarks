@@ -456,7 +456,7 @@ export function usePopupBookmarkFolderDrop({
     if (event.shiftKey || event.ctrlKey || event.metaKey || event.altKey) {
       return
     }
-    const target = event.target instanceof HTMLElement ? event.target : null
+    const target = event.target instanceof Element ? event.target : null
     if (!target || target.closest(IGNORED_DRAG_START_SELECTOR)) {
       return
     }

@@ -3,6 +3,7 @@ import '../../popup/popup.css'
 import { PopupEmbeddedBookmarkManager } from '../../popup/PopupApp'
 import { applyPopupBookmarkManagerTarget } from '../../popup/popup-controller'
 import { parseBookmarkManagerAnchor } from '../../shared/extension-surfaces'
+import { resolveDocumentTheme, useThemePreference } from '../../shared/theme'
 import { navigateToOptionsSectionHash } from '../options-section-store'
 
 export function BookmarksManagerPanel({
@@ -13,6 +14,7 @@ export function BookmarksManagerPanel({
   sectionRevision: number
 }) {
   const [portalContainer, setPortalContainer] = useState<HTMLDivElement | null>(null)
+  const resolvedTheme = resolveDocumentTheme(useThemePreference().resolved)
 
   useEffect(() => {
     const target = parseBookmarkManagerAnchor(sectionAnchor)
@@ -34,7 +36,7 @@ export function BookmarksManagerPanel({
         data-popup-embedded="options"
         ref={setPortalContainer}
       >
-        <div className="curator-react-root dark">
+        <div className={`curator-react-root ${resolvedTheme}`} data-theme={resolvedTheme}>
           <PopupEmbeddedBookmarkManager
             portalContainer={portalContainer}
             onOpenSnapshotSettings={() => navigateToOptionsSectionHash('#general:full-text')}

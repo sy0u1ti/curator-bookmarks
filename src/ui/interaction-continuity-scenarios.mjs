@@ -44,9 +44,9 @@ export async function runContinuityScenarios(page, origin, directory) {
     await check(`model-search/${width}`, async () => {
       await open('models', width)
       await page.click('[aria-label="选择 AI 模型"]')
-      await page.waitForSelector('input[placeholder^="Search models"]')
+      await page.waitForSelector('input[aria-label="搜索模型"]')
       await settle()
-      const input = 'input[placeholder^="Search models"]'
+      const input = 'input[aria-label="搜索模型"]'
       const before = await rect(input)
       const background = await page.evaluate(() => ({ window: scrollY, main: document.querySelector('main').scrollTop }))
       await page.fill(input, 'not-in-catalog')
@@ -200,7 +200,7 @@ export async function runContinuityScenarios(page, origin, directory) {
     await page.click('[aria-label="选择 AI 模型"]')
     await page.waitForSelector('.model-selector-list')
     await settle()
-    const before = await rect('input[placeholder^="Search models"]')
+    const before = await rect('input[aria-label="搜索模型"]')
     const result = await page.evaluate(async () => {
       const panel = document.querySelector('.model-selector-content')
       const list = panel.querySelector('.model-selector-list')
@@ -219,7 +219,7 @@ export async function runContinuityScenarios(page, origin, directory) {
     assert.equal(result.reentering, false)
     assert.equal(result.moving, false)
     assert.equal(result.beforeScroll, result.afterScroll)
-    unchanged(before, await rect('input[placeholder^="Search models"]'), 'Refresh leaves the search anchor intact')
+    unchanged(before, await rect('input[aria-label="搜索模型"]'), 'Refresh leaves the search anchor intact')
     return result
   })
 
@@ -344,7 +344,7 @@ export async function runContinuityScenarios(page, origin, directory) {
     await page.click('[aria-label="选择 AI 模型"]')
     await page.waitForSelector('.model-selector-content[data-open]')
     await settle()
-    await page.fill('input[placeholder^="Search models"]', 'fixture-04')
+    await page.fill('input[aria-label="搜索模型"]', 'fixture-04')
     await page.waitForFunction(() => document.querySelectorAll('[data-ai-model-id]').length === 1)
     await page.keyboard.press('Enter')
     await page.waitForFunction(() => !document.querySelector('.model-selector-content[data-open]'))

@@ -21,6 +21,7 @@ html {
 
 body {
   position: relative;
+  font-family: var(--font-sans);
 }
 
 @layer base {
@@ -31,11 +32,23 @@ body {
     text-autospace: normal;
   }
 
+  /* Helix Mono's U+0020 space is a full 0.60em monospace advance; trimming
+     0.26em per text element keeps mixed CJK/Latin prose, headings, and
+     buttons at a consistent ~0.34em space across every font size while
+     overriding Chrome UA's button { word-spacing: normal }. */
+  :where(html:lang(zh), html:lang(zh) :where(h1, h2, h3, h4, h5, h6, p, a, button, label, li, span, strong, small, dt, dd, th, td, summary, figcaption, div)) {
+    word-spacing: -0.26em;
+  }
+
   :where(html:lang(zh)) :where(input, textarea, select, button, code, kbd, pre, samp) {
     line-break: auto;
     hanging-punctuation: none;
     text-spacing-trim: space-all;
     text-autospace: no-autospace;
+  }
+
+  :where(html:lang(zh)) :where(input, textarea, select, code, kbd, pre, samp, .font-mono, code *, kbd *, pre *, samp *, .font-mono *) {
+    word-spacing: normal;
   }
 
   :where(h1, h2, h3) {
@@ -624,7 +637,7 @@ body {
   transform: translate3d(calc(var(--segment-index) * 100%), 0, 0);
   pointer-events: none;
   transition:
-    transform var(--tabs-dur) var(--ds-ease-settle),
+    transform var(--tabs-dur) var(--ds-ease-standard),
     opacity var(--ds-motion-fast) var(--ds-ease-standard);
 }
 
@@ -1649,6 +1662,10 @@ body {
     .folder-section-add
   ) {
     border-color: rgba(255, 255, 255, 0.72) !important;
+  }
+
+  :where(.source-navigation-label, .source-navigation-link) {
+    transition-property: color !important;
   }
 
   :where(

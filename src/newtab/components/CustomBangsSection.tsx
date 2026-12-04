@@ -48,20 +48,26 @@ const BUILTIN_REFERENCE_LINE = `内置快捷：${NEWTAB_SEARCH_BANGS.map((item) 
 const BUILTIN_REFERENCE_TITLE = NEWTAB_SEARCH_BANGS.map(
   (item) => `!${item.key} ${item.label}`
 ).join(' · ')
+const EMPTY_CUSTOM_BANGS_COPY =
+  '暂无自定义规则。添加后可在搜索栏输入 !触发词 关键词 直达搜索。'
+const POPULATED_CUSTOM_BANGS_COPY =
+  '输入 !触发词 关键词 直达搜索；点击下方快捷词可快速覆写。'
+const LOADING_CUSTOM_BANGS_COPY = '正在读取自定义快捷搜索…'
+const STATUS_RESERVE = [EMPTY_CUSTOM_BANGS_COPY] as const
 const SUBMIT_LABELS = ['添加', '更新'] as const
 
-const SECTION_CLASS = 'grid gap-2.5'
-const HEADER_CLASS = 'flex items-center justify-between gap-2'
+const SECTION_CLASS = 'grid min-w-0 gap-2.5'
+const HEADER_CLASS = 'flex min-h-8 items-center justify-between gap-3'
 const TITLE_CLASS =
-  'm-0 text-xs font-semibold leading-none tracking-[0.04em] text-ds-text-secondary'
-const COUNT_CLASS = 'text-xs font-medium tabular-nums text-ds-text-muted'
+  'm-0 text-sm font-semibold leading-snug text-ds-text-primary'
+const COUNT_CLASS = 'text-xs font-medium tabular-nums text-ds-text-secondary'
 const CARD_CLASS =
-  'grid gap-2.5 rounded-ds-lg border border-ds-border-subtle bg-ds-surface-2 p-3'
+  'settings-module-group grid gap-3 rounded-ds-lg p-3'
 const INPUT_CLASS =
   'h-9 w-full min-w-0 rounded-ds-sm border border-ds-border bg-ds-app px-2.5 shadow-[var(--ds-shadow-trough)] text-xs font-medium text-ds-text-primary outline-none transition-[border-color,box-shadow] duration-ds-fast ease-ds-standard placeholder:text-ds-text-muted focus-visible:border-ds-accent-line focus-visible:shadow-ds-focus disabled:opacity-50'
 const STATUS_CLASS =
   'text-xs leading-5 text-ds-text-secondary data-[tone=error]:text-ds-danger-text data-[tone=success]:text-ds-success-text'
-const LIST_CLASS = 'm-0 grid max-h-[210px] list-none gap-1.5 overflow-y-auto p-0 pr-0.5'
+const LIST_CLASS = 'ds-scrollbar m-0 grid max-h-[210px] list-none gap-1.5 overflow-y-auto p-0 pr-0.5'
 const ROW_CLASS =
   'grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-2 rounded-ds-xs border border-ds-border-subtle bg-ds-surface-1 px-2.5 py-2'
 const TRIGGER_BADGE_CLASS =
@@ -69,7 +75,7 @@ const TRIGGER_BADGE_CLASS =
 const DELETE_BUTTON_CLASS =
   'inline-flex h-7 w-7 shrink-0 cursor-pointer items-center justify-center rounded-ds-sm border border-transparent bg-transparent text-ds-text-secondary transition-colors duration-ds-fast ease-ds-standard hover:border-ds-danger hover:bg-ds-danger-soft hover:text-ds-danger-text focus-visible:border-ds-danger focus-visible:bg-ds-danger-soft focus-visible:text-ds-danger-text focus-visible:shadow-ds-focus disabled:pointer-events-none disabled:opacity-40'
 const BUILTIN_REF_CLASS =
-  'm-0 flex flex-wrap items-center gap-1 border-t border-ds-border-subtle pt-2.5 text-xs leading-4 text-ds-text-muted'
+  'm-0 flex flex-wrap items-center gap-1 border-t border-ds-border-subtle pt-3 text-xs leading-4 text-ds-text-muted'
 
 export const CustomBangsSection = memo(function CustomBangsSection() {
   const [records, setRecords] = useState<CustomSearchBangRecord[]>([])
@@ -462,21 +468,27 @@ export const CustomBangsSection = memo(function CustomBangsSection() {
   )
 
   const controlsDisabled = !loaded || Boolean(loadError) || revalidating || saving
+  const visibleStatusText = effectiveStatus.text || (
+    loadError
+      ? loadError
+      : !loaded
+        ? LOADING_CUSTOM_BANGS_COPY
+        : records.length === 0
+          ? EMPTY_CUSTOM_BANGS_COPY
+          : POPULATED_CUSTOM_BANGS_COPY
+  )
+  const visibleStatusTone: CustomBangStatusState['tone'] = effectiveStatus.text
+    ? effectiveStatus.tone
+    : loadError
+      ? 'error'
+      : 'neutral'
 
   return (
     <section className={SECTION_CLASS} aria-labelledby="settings-custom-bangs-title">
       <div className={HEADER_CLASS}>
-        <div className="flex min-w-0 items-center gap-1.5">
-          <Icon
-            name="Search"
-            size={13}
-            className="shrink-0 text-ds-text-secondary"
-            aria-hidden="true"
-          />
-          <h2 id="settings-custom-bangs-title" className={TITLE_CLASS}>
-            自定义快捷搜索 (!bang)
-          </h2>
-        </div>
+        <h2 id="settings-custom-bangs-title" className={TITLE_CLASS}>
+          自定义快捷搜索 (!bang)
+        </h2>
         <span className={COUNT_CLASS}>{`${records.length}/${MAX_CUSTOM_BANGS}`}</span>
       </div>
 
@@ -565,18 +577,16 @@ export const CustomBangsSection = memo(function CustomBangsSection() {
           </div>
         </form>
 
-        <StatusMessage
-          id="newtab-custom-bang-status"
-          lines={1}
-          tone={effectiveStatus.tone}
-          className={STATUS_CLASS}
-        >
-          {effectiveStatus.text}
-        </StatusMessage>
-
-        {loadError ? (
-          <div className="flex items-center justify-between gap-2 py-1.5 text-xs text-ds-danger-text">
-            <span className="min-w-0 truncate">{loadError}</span>
+        <div className="flex min-w-0 items-center justify-between gap-2">
+          <StatusMessage
+            id="newtab-custom-bang-status"
+            reserve={STATUS_RESERVE}
+            tone={visibleStatusTone}
+            className={cx(STATUS_CLASS, 'min-w-0 flex-1')}
+          >
+            {visibleStatusText}
+          </StatusMessage>
+          {loadError ? (
             <Button
               type="button"
               size="sm"
@@ -585,20 +595,10 @@ export const CustomBangsSection = memo(function CustomBangsSection() {
             >
               重试
             </Button>
-          </div>
-        ) : null}
+          ) : null}
+        </div>
 
-        {!loaded ? (
-          loadError ? null : (
-            <p className="m-0 py-1.5 text-xs text-ds-text-secondary">正在读取自定义快捷搜索…</p>
-          )
-        ) : records.length === 0 ? (
-          loadError ? null : (
-            <p className="m-0 py-1.5 text-xs text-ds-text-secondary">
-              暂无自定义规则。添加后可在搜索栏输入 !触发词 关键词 直达搜索。
-            </p>
-          )
-        ) : (
+        {loaded && records.length > 0 ? (
           <ul className={LIST_CLASS} aria-label="已保存的自定义快捷搜索">
             {records.map((item) => (
               <li key={item.key} className={ROW_CLASS}>
@@ -628,7 +628,7 @@ export const CustomBangsSection = memo(function CustomBangsSection() {
               </li>
             ))}
           </ul>
-        )}
+        ) : null}
 
         <p className={BUILTIN_REF_CLASS} title={BUILTIN_REFERENCE_TITLE}>
           <span className="mr-0.5 text-xs font-medium text-ds-text-muted">内置快捷：</span>{NEWTAB_SEARCH_BANGS.map((item) => (<button key={item.key} type="button" title={`点击覆写 !${item.key}`} disabled={controlsDisabled} className="cursor-pointer rounded-ds-xs border border-ds-border-subtle bg-ds-surface-1 px-1.5 py-0.5 font-mono text-xs text-ds-text-secondary transition-colors duration-ds-fast hover:border-ds-border-hover hover:bg-ds-hover hover:text-ds-text-primary focus-visible:shadow-ds-focus disabled:cursor-default disabled:opacity-50" onClick={() => { draftRevisionRef.current += 1; pendingIntentRef.current = null; setTriggerInput(item.key); document.getElementById('newtab-custom-bang-url')?.focus(); }}>!{item.key}</button>))}

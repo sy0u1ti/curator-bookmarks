@@ -48,7 +48,8 @@ export function useSettingsSearchTarget(
         // Navigation is a direct request to see this control. Wait for a lazy
         // panel's DOM, then position and focus it without scrolling past it.
         node.scrollIntoView({ block: 'center', inline: 'nearest', behavior: 'instant' })
-        const focusNode = node.matches(':disabled') ? node.closest<HTMLElement>('label') ?? node.parentElement ?? node : node
+        const isDisabled = node.matches(':disabled') || node.getAttribute('aria-disabled') === 'true'
+        const focusNode = isDisabled ? node.closest<HTMLElement>('label') ?? node.parentElement ?? node : node
         focusTarget = focusNode
         if (!focusNode.hasAttribute('tabindex') && !focusNode.matches('input,button,select,textarea,a[href]')) {
           focusNode.tabIndex = -1

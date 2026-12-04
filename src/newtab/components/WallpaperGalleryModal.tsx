@@ -6,7 +6,9 @@ import { StatusMessage } from '../../ui/base/StatusMessage'
 import { SwitchControl } from '../../ui/base/Switch'
 import { cx } from '../../ui/base/utils'
 import { Icon } from '../../ui/icons/Icon'
+import { useGridLayoutFlip } from '../../ui/motion/useGridLayoutFlip'
 import { useSlidingPillIndicator } from '../../ui/motion/useSlidingPillIndicator'
+import { useDirectionalPanelEntrance } from '../../ui/motion/useTabSlideDirection'
 import {
   dispatchNewtabBackgroundSettingFieldChange,
   useNewtabBackgroundSettingsView
@@ -62,6 +64,7 @@ interface BackgroundSnapshot {
 }
 
 const GALLERY_GRID_CLASS = 'grid grid-cols-1 gap-3 min-[480px]:grid-cols-2 md:grid-cols-3'
+const WALLPAPER_CATEGORY_ORDER: readonly WallpaperGalleryCategoryId[] = WALLPAPER_GALLERY_CATEGORIES.map((category) => category.id)
 const SKELETON_COUNT = 9
 const INITIAL_EAGER_CARD_COUNT = 3
 const DIRECT_IMAGE_MAX_CONCURRENCY = 4
@@ -837,6 +840,8 @@ export function WallpaperGalleryModal({
 
   const [activeCategory, setActiveCategory] = useState<WallpaperGalleryCategoryId>(modalView.initialCategory)
   const galleryTabsRef = useRef<HTMLDivElement | null>(null)
+  const galleryPanelContentRef = useRef<HTMLDivElement | null>(null)
+  const galleryCardsGridRef = useRef<HTMLDivElement | null>(null)
   const [items, setItems] = useState<WallpaperGalleryItem[]>([])
   const [featuredItems, setFeaturedItems] = useState<WallpaperGalleryItem[]>(() => [...FEATURED_WALLPAPERS])
   const [favorites, setFavorites] = useState<WallpaperGalleryItem[]>([])
@@ -1684,6 +1689,25 @@ export function WallpaperGalleryModal({
     narrowDurationMs: 420,
     layoutKey: `${modalView.open ? 1 : 0}:${favorites.length}`
   })
+  const visibleWallpaperIdsKey = useMemo(
+    () => visibleItems.map((item) => item.id).join('\0'),
+    [visibleItems]
+  )
+  useDirectionalPanelEntrance(galleryPanelContentRef, activeCategory, WALLPAPER_CATEGORY_ORDER, {
+    disabled: !modalView.open,
+    distancePx: 0,
+    durationMs: 180,
+    narrowDurationMs: 220
+  })
+  useGridLayoutFlip(galleryCardsGridRef, {
+    idAttribute: 'data-wallpaper-card',
+    itemSelector: '[data-wallpaper-card]',
+    layoutKey: `${activeCategory}:${visibleWallpaperIdsKey}`,
+    disabled: !modalView.open || showSkeletons || showErrorState || showEmptyState,
+    maxItems: 60,
+    duration: 240,
+    keyboardDuration: 140
+  })
 
   return (
     <DialogOverlay
@@ -1853,8 +1877,9 @@ export function WallpaperGalleryModal({
           role="tabpanel"
           aria-label={activeCategoryMeta?.label || '精选图库'}
           data-squircle-subtree="off"
-          className="ds-scrollbar isolate min-h-0 flex-1 overflow-y-auto overscroll-contain bg-ds-surface-1 px-5 py-4 [contain:layout_paint_style] [scrollbar-gutter:stable]"
+          className="ds-scrollbar isolate min-h-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-contain bg-ds-surface-1 px-5 py-4 [contain:layout_paint_style] [scrollbar-gutter:stable]"
         >
+          <div ref={galleryPanelContentRef} className="min-h-full">
           {showSkeletons ? (
             <div className={GALLERY_GRID_CLASS} aria-busy="true" aria-label="正在加载壁纸">
               {SKELETON_KEYS.map((skeletonKey) => (
@@ -1904,7 +1929,7 @@ export function WallpaperGalleryModal({
               ) : null}
             </div>
           ) : (
-            <div className={GALLERY_GRID_CLASS}>
+            <div ref={galleryCardsGridRef} className={GALLERY_GRID_CLASS}>
               {visibleItems.map((item, itemIndex) => {
                 const isActive =
                   backgroundSettings.type === 'urls' && backgroundSettings.url === item.fullUrl
@@ -1935,6 +1960,7 @@ export function WallpaperGalleryModal({
               })}
             </div>
           )}
+          </div>
         </div>
 
         <footer className="flex h-[52px] shrink-0 items-center justify-between gap-3 border-t border-ds-border-subtle bg-ds-surface-1 px-5">
