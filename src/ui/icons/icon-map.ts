@@ -14,7 +14,6 @@ import {
   Calendar,
   Check,
   CheckCircle2,
-  ChevronRight,
   CircleHelp,
   ClipboardPaste,
   Clock,
@@ -68,6 +67,7 @@ import {
   Volume2,
   VolumeX,
   X,
+  Zap,
   type LucideIcon
 } from 'lucide-react'
 
@@ -87,7 +87,6 @@ export const iconMap = {
   Calendar,
   Check,
   CheckCircle2,
-  ChevronRight,
   CircleHelp,
   ClipboardPaste,
   Clock,
@@ -140,7 +139,8 @@ export const iconMap = {
   Upload,
   Volume2,
   VolumeX,
-  X
+  X,
+  Zap
 } satisfies Record<string, LucideIcon>
 
 export type IconName = keyof typeof iconMap

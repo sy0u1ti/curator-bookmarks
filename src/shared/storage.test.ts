@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import {
+  getLocalStorage,
   removeLocalStorage,
   setLocalStorage,
   withLocalStorageTransaction
@@ -96,4 +97,34 @@ test('a failed transaction does not poison later storage writes', async () => {
   runtimeError = ''
   await setLocalStorage({ recovered: true })
   assert.deepEqual(writes, ['set:recovered'])
+})
+
+test('supports Promise-returning chrome.storage.local implementations without hanging', async () => {
+  const previousLocal = chrome.storage.local
+  const store: Record<string, unknown> = { existing: 'ok' }
+  ;(chrome.storage as { local: unknown }).local = {
+    async get(keys: string | string[]) {
+      if (typeof keys === 'string') return keys in store ? { [keys]: store[keys] } : {}
+      const out: Record<string, unknown> = {}
+      for (const k of keys) if (k in store) out[k] = store[k]
+      return out
+    },
+    async set(payload: Record<string, unknown>) {
+      if ('fail' in payload) throw new Error('promise write failed')
+      Object.assign(store, payload)
+    },
+    async remove(keys: string | string[]) {
+      for (const k of Array.isArray(keys) ? keys : [keys]) delete store[k]
+    }
+  }
+  try {
+    assert.deepEqual(await getLocalStorage(['existing']), { existing: 'ok' })
+    await setLocalStorage({ added: 42 })
+    assert.equal(store.added, 42)
+    await assert.rejects(setLocalStorage({ fail: true }), /promise write failed/)
+    await removeLocalStorage('added')
+    assert.equal('added' in store, false)
+  } finally {
+    ;(chrome.storage as { local: unknown }).local = previousLocal
+  }
 })

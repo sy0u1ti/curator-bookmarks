@@ -545,35 +545,14 @@ export function PopupReadLaterPanel({ className }: { className?: string }) {
         </div>
       </header>
 
-      {inlineError ? (
+      <div className="relative flex min-h-0 flex-1 flex-col">
         <div
-          id="popup-read-later-status"
-          className="flex shrink-0 items-center justify-between gap-2 border-b border-ds-danger/25 bg-ds-danger-soft px-3 py-2 @max-[420px]/popup:px-2"
+          key={tabSlide.key}
+          ref={listRef}
+          role="list"
+          data-tab-direction={tabSlide.direction}
+          className="curator-tab-content-directional ds-scrollbar flex min-h-0 flex-1 flex-col overflow-y-auto p-2 @max-[420px]/popup:p-1"
         >
-          <StatusMessage tone="error" lines={2} className="min-w-0 flex-1 text-xs">
-            {inlineError}
-          </StatusMessage>
-          <div className="flex shrink-0 items-center gap-1">
-            <Button
-              type="button"
-              size="sm"
-              variant="secondary"
-              disabled={Boolean(busyId)}
-              onClick={handleRetryError}
-            >
-              重试
-            </Button>
-          </div>
-        </div>
-      ) : null}
-
-      <div
-        key={tabSlide.key}
-        ref={listRef}
-        role="list"
-        data-tab-direction={tabSlide.direction}
-        className="curator-tab-content-directional ds-scrollbar flex min-h-0 flex-1 flex-col overflow-y-auto p-2 @max-[420px]/popup:p-1"
-      >
         {!snapshot.loaded ? (
           <div role="status" className="flex flex-1 items-center justify-center py-8 text-xs text-ds-text-secondary">
             正在读取稍后阅读…
@@ -711,6 +690,43 @@ export function PopupReadLaterPanel({ className }: { className?: string }) {
             )
           })
         )}
+        </div>
+
+        {inlineError ? (
+          <div
+            id="popup-read-later-status"
+            role="alert"
+            className="pointer-events-auto absolute inset-x-2 bottom-2 z-10 flex items-center justify-between gap-2 rounded-ds-sm border border-ds-danger/35 bg-ds-surface-2 px-3 py-2 shadow-ds-popover @max-[420px]/popup:inset-x-1 @max-[420px]/popup:px-2"
+          >
+            <StatusMessage tone="error" lines={2} className="min-w-0 flex-1 text-xs">
+              {inlineError}
+            </StatusMessage>
+            <div className="flex shrink-0 items-center gap-1">
+              <Button
+                type="button"
+                size="sm"
+                variant="secondary"
+                disabled={Boolean(busyId)}
+                onClick={handleRetryError}
+              >
+                重试
+              </Button>
+              <Button
+                type="button"
+                size="icon-xs"
+                variant="ghost"
+                aria-label="关闭错误提示"
+                title="关闭错误提示"
+                onClick={() => {
+                  setActionError('')
+                  retryActionRef.current = null
+                }}
+              >
+                <Icon name="X" size={12} aria-hidden="true" />
+              </Button>
+            </div>
+          </div>
+        ) : null}
       </div>
     </section>
   )

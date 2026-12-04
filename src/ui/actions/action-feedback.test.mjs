@@ -103,4 +103,15 @@ for (const status of ['success', 'error']) {
   assert.equal(getActionFeedbackStatus({ status, updatedAt: 100 }, 100 + ACTION_FEEDBACK_DURATION_MS - 1), status)
   assert.equal(getActionFeedbackStatus({ status, updatedAt: 100 }, 100 + ACTION_FEEDBACK_DURATION_MS), 'idle')
 }
-console.log('Action feedback and hold-confirmation regressions passed (8 scenarios).')
+
+const { readFileSync } = await import('node:fs')
+const revealInputSource = readFileSync('src/ui/actions/RevealInput.tsx', 'utf8')
+assert.match(revealInputSource, /type=\{revealed \? 'text' : 'password'\}/, 'RevealInput stays editable in both revealed and hidden modes')
+assert.match(revealInputSource, /window\.addEventListener\('blur', hide\)/, 'RevealInput hides on window blur')
+assert.match(revealInputSource, /document\.addEventListener\('visibilitychange', onVisibilityChange\)/, 'RevealInput hides when document becomes hidden')
+assert.match(revealInputSource, /if \(document\.hidden\) hide\(\)/)
+assert.match(revealInputSource, /event\.key === 'Escape' && revealed[\s\S]*?onRevealChange\(false\)/, 'RevealInput hides on Escape')
+assert.match(revealInputSource, /onBlur=\{\(event\) => \{[\s\S]*?!event\.currentTarget\.contains\(event\.relatedTarget\)[\s\S]*?onRevealChange\(false\)/, 'RevealInput hides when focus leaves container')
+assert.match(revealInputSource, /return \(\) => \{[\s\S]*?hide\(\)/, 'RevealInput hides on unmount')
+
+console.log('Action feedback, reveal-input, and hold-confirmation regressions passed.')

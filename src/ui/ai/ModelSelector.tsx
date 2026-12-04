@@ -1,9 +1,9 @@
 import { Combobox as BaseCombobox } from '@base-ui/react/combobox'
 import { Dialog as BaseDialog } from '@base-ui/react/dialog'
-import { SearchIcon, SparklesIcon, XIcon } from 'lucide-react'
 import { useEffect, useState, type ComponentPropsWithoutRef, type ReactNode } from 'react'
 import { DialogAnchorProvider, DialogBackdrop, DialogPanel } from '../base/Dialog'
 import { cx } from '../base/utils'
+import { Icon } from '../icons/Icon'
 
 const MODEL_SELECTOR_TRIGGER_CLASS =
   'inline-flex min-h-[40px] w-full touch-manipulation select-none items-center justify-start gap-2 rounded-ds-sm border border-ds-border bg-ds-surface-2 px-3.5 text-sm font-semibold leading-5 text-ds-text-primary shadow-[inset_0_1px_0_rgba(255,255,255,0.06),0_1px_2px_rgba(0,0,0,0.28)] outline-none transition-[border-color,background-color,color,box-shadow] duration-ds-fast ease-ds-standard hover:not-disabled:border-ds-border-hover hover:not-disabled:bg-ds-surface-3 active:not-disabled:bg-ds-active focus-visible:border-ds-focus focus-visible:bg-ds-surface-3 focus-visible:shadow-ds-focus disabled:cursor-not-allowed disabled:opacity-60 motion-reduce:transition-colors motion-reduce:duration-[80ms]'
@@ -159,7 +159,7 @@ export type ModelSelectorInputProps = Omit<
 export function ModelSelectorInput({ className, onClear, ...props }: ModelSelectorInputProps) {
   return (
     <div className={MODEL_SELECTOR_INPUT_WRAPPER_CLASS}>
-      <SearchIcon className={MODEL_SELECTOR_INPUT_ICON_CLASS} aria-hidden="true" />
+      <Icon name="Search" size={17} className={MODEL_SELECTOR_INPUT_ICON_CLASS} aria-hidden="true" />
       <BaseCombobox.Input className={cx(MODEL_SELECTOR_INPUT_CLASS, className)} {...props} />
       {onClear ? (
         <BaseCombobox.Clear
@@ -169,7 +169,7 @@ export function ModelSelectorInput({ className, onClear, ...props }: ModelSelect
           keepMounted
           onClick={onClear}
         >
-          <XIcon className={MODEL_SELECTOR_INPUT_ICON_CLASS} aria-hidden="true" />
+          <Icon name="X" size={17} className={MODEL_SELECTOR_INPUT_ICON_CLASS} aria-hidden="true" />
         </BaseCombobox.Clear>
       ) : null}
     </div>
@@ -281,7 +281,7 @@ export function ModelSelectorLogo({ provider, className, onError, onLoad, ...pro
   return (
     <span className="inline-flex size-3.5 flex-none items-center justify-center">
       {status !== 'loaded' ? (
-        <SparklesIcon className="size-3.5 text-ds-text-muted" aria-hidden="true" />
+        <Icon name="Sparkles" size={14} className="size-3.5 text-ds-text-muted" aria-hidden="true" />
       ) : null}
       {status !== 'error' ? (
         <img

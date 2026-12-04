@@ -1,5 +1,5 @@
-import { CheckIcon } from 'lucide-react'
 import { useMemo, useState } from 'react'
+import { Icon } from '../../ui/icons/Icon'
 import {
   ModelSelector,
   ModelSelectorCombobox,
@@ -139,7 +139,7 @@ export function AiModelSelector({
                         ))}
                       </ModelSelectorLogoGroup>
                       <ModelSelectorItemIndicator>
-                        <CheckIcon className={MODEL_SELECTOR_CHECK_CLASS} />
+                        <Icon name="Check" size={14} className={MODEL_SELECTOR_CHECK_CLASS} aria-hidden="true" />
                       </ModelSelectorItemIndicator>
                     </ModelSelectorItem>
                   )

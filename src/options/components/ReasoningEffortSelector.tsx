@@ -1,4 +1,3 @@
-import { ZapIcon } from 'lucide-react'
 import {
   useCallback,
   useEffect,
@@ -13,6 +12,7 @@ import { advanceSpring, springSettled } from '../../shared/motion-spring'
 import { Button } from '../../ui/base/Button'
 import { Popover } from '../../ui/base/Popover'
 import { cx } from '../../ui/base/utils'
+import { Icon } from '../../ui/icons/Icon'
 import { advanceSliderWeight, createSliderWeight, type SliderWeightState } from '../../ui/base/slider-weight'
 import { OPTIONS_REDUCED_MOTION_SURFACE_CLASS } from './options-motion-classes.js'
 
@@ -461,7 +461,9 @@ export function ReasoningEffortSelector({
       aria-label={`${ariaLabel}：${currentLevel?.label ?? '—'}；模型：${modelName}`}
       disabled={disabled}
     >
-      <ZapIcon
+      <Icon
+        name="Zap"
+        size={14}
         className={cx(
           'mr-2 size-3.5 flex-none fill-current',
           isHighestLevel ? 'text-ds-warning' : 'text-ds-text-primary'

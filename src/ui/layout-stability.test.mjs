@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
+import { readdirSync, readFileSync } from 'node:fs'
 import test from 'node:test'
 
 const source = path => readFileSync(new URL(path, import.meta.url), 'utf8')
@@ -107,6 +107,24 @@ test('resting copy owns the status slot, so no blank fixed-height line appears a
     }
   }
   assert.doesNotMatch(source('../options/components/DuplicateGroups.tsx'), /<StatusMessage className=\{RECOMMENDATION_TEXT_CLASS\}/)
+})
+
+test('every options StatusMessage declares reserve or explicit lines so new settings cannot cause reflow', () => {
+  const fixedProgressSlots = new Set(['AiAnalysisStatusCard.tsx', 'AvailabilityDecisionPanel.tsx'])
+  for (const name of readdirSync(new URL('../options/components', import.meta.url))) {
+    if (!name.endsWith('.tsx') || fixedProgressSlots.has(name)) continue
+    const file = source(`../options/components/${name}`)
+    for (const [tag] of file.matchAll(/<StatusMessage\b[^>]*>/g)) {
+      assert.match(tag, /\b(?:reserve|lines)=/, `${name}: every StatusMessage must specify reserve={...} or lines={N}`)
+    }
+  }
+})
+
+test('popup read-later inline error stays a non-reflowing overlay instead of pushing the list', () => {
+  const bar = source('../popup/components/PopupReadLaterBar.tsx')
+  const match = bar.match(/id="popup-read-later-status"[\s\S]{0,400}?className="([^"]+)"/)
+  assert.ok(match, 'Expected #popup-read-later-status error container')
+  assert.match(match[1], /\babsolute\b/, '#popup-read-later-status must overlay the list rather than shifting it in flow')
 })
 
 test('a panel named by the URL hash is never scrolled past its own title', () => {
