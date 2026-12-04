@@ -875,8 +875,108 @@ html:not([data-curator-surface="options"]) body::after {
   flex-shrink: 0;
 }
 
+/* PopupModalLayer owns its own anchor-to-card morph on the inner dialog card.
+   Keep the full-screen host panel stationary so Base UI's open/close lifecycle
+   remains intact without double-scaling or skewing the card's coordinates. */
+.popup-modal-host-panel.curator-overlay-panel {
+  opacity: 1;
+  transform: none;
+  will-change: auto;
+  transition: opacity var(--popup-modal-open-dur, 300ms) linear;
+}
+
+.popup-modal-host-panel.curator-overlay-panel[data-starting-style] {
+  opacity: 0.999;
+  transform: none;
+  will-change: auto;
+}
+
+.popup-modal-host-panel.curator-overlay-panel[data-ending-style] {
+  opacity: 0.999;
+  transform: none;
+  will-change: auto;
+  pointer-events: none;
+  transition: opacity var(--popup-modal-close-dur, 240ms) linear;
+}
+
+.popup-modal-morph-shell {
+  position: absolute;
+  z-index: 1;
+  margin: 0;
+  box-sizing: border-box;
+  pointer-events: none;
+  transform-origin: center center;
+  backface-visibility: hidden;
+}
+
+.popup-modal-morph-icon {
+  position: absolute;
+  z-index: 2;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: none;
+  transform-origin: center center;
+  backface-visibility: hidden;
+}
+
+#modal-backdrop section[data-morph-animating="true"] {
+  background-color: transparent !important;
+  border-color: transparent !important;
+  box-shadow: none !important;
+}
+
+/* Create Folder dialog inline parent picker: zero-reflow vertical card stretch. */
+.popup-folder-modal {
+  isolation: isolate;
+}
+
+.popup-folder-surface {
+  position: absolute;
+  inset: -1px;
+  z-index: 0;
+  border-radius: inherit;
+  border: 1px solid var(--ds-border);
+  background: var(--ds-surface-1);
+  opacity: 0;
+  pointer-events: none;
+  transform-origin: center center;
+  backface-visibility: hidden;
+}
+
+.popup-folder-upper,
+.popup-folder-lower,
+.popup-folder-picker-slot {
+  position: relative;
+  z-index: 1;
+}
+
+.popup-folder-modal[data-folder-picker-animating="true"] {
+  border-color: transparent;
+  background-color: transparent;
+  overflow: visible;
+}
+
+.popup-folder-modal[data-folder-picker-animating="true"] > .popup-folder-surface {
+  opacity: 1;
+}
+
+.popup-folder-picker-slot[data-closing="true"] {
+  pointer-events: none;
+}
+
 
 @media (prefers-reduced-motion: reduce) {
+  .popup-modal-host-panel.curator-overlay-panel[data-starting-style],
+  .popup-modal-host-panel.curator-overlay-panel[data-ending-style] {
+    opacity: 0;
+    transform: none;
+    transition: opacity 150ms linear;
+  }
+
+  .popup-modal-host-panel.curator-overlay-panel {
+    transition: opacity 150ms linear;
+  }
   .popup-edit-surface,
   .popup-edit-upper,
   .popup-edit-lower,

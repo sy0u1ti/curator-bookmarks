@@ -9,16 +9,18 @@ const modalPortalClass =
   'absolute inset-x-0 top-0 z-20 grid h-dvh max-h-full min-h-0 w-full place-items-center overflow-hidden pointer-events-none'
 const modalBackdropClass = 'absolute inset-0 bg-ds-overlay'
 const modalPanelClass =
-  'pointer-events-auto h-full max-h-full min-h-0 w-full overflow-hidden bg-transparent outline-none'
+  'popup-modal-host-panel pointer-events-auto h-full max-h-full min-h-0 w-full overflow-hidden bg-transparent outline-none'
 
 export function PopupModalLayer({
   onDismiss,
   open,
-  portalContainer
+  portalContainer,
+  sourceElement = null
 }: {
   onDismiss: () => void
   open: boolean
   portalContainer?: HTMLElement
+  sourceElement?: HTMLElement | null
 }) {
   return (
     <DialogOverlay
@@ -41,7 +43,7 @@ export function PopupModalLayer({
         initialFocus={false}
         finalFocus={false}
       >
-        <PopupModalsHost />
+        <PopupModalsHost sourceElement={sourceElement} />
       </DialogPanel>
     </DialogOverlay>
   )

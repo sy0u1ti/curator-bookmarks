@@ -123,6 +123,7 @@ class InputCaretController {
   private enabled: boolean | null = null
   private focusInBound = false
   private followFrame = 0
+  private inFollowStep = false
   private forcedColorsQuery: MediaQueryList | null = null
   private layer: HTMLDivElement | null = null
   private lastInputAt: number | null = null
@@ -307,6 +308,9 @@ class InputCaretController {
   // from the field's ancestors (a dialog opening, a panel sliding in). While any
   // of them animates, re-measure every frame until the field comes to rest.
   private isTargetMoving(target: CaretTarget): boolean {
+    if (target.closest('[data-morph-animating="true"], [data-folder-picker-animating="true"]')) {
+      return true
+    }
     for (let node: Element | null = target; node; node = node.parentElement) {
       if (typeof node.getAnimations !== 'function') continue
       const animations = node.getAnimations()
@@ -322,11 +326,16 @@ class InputCaretController {
 
   private followTargetMotion(): void {
     const target = this.activeTarget
-    if (!target || this.followFrame || !this.isTargetMoving(target)) return
+    if (!target || this.followFrame || this.inFollowStep || !this.isTargetMoving(target)) return
     const step = () => {
       this.followFrame = 0
       if (this.activeTarget !== target) return
-      this.update()
+      this.inFollowStep = true
+      try {
+        this.update()
+      } finally {
+        this.inFollowStep = false
+      }
       if (this.activeTarget === target && this.isTargetMoving(target)) {
         this.followFrame = requestAnimationFrame(step)
       } else if (this.activeTarget === target) {
@@ -553,6 +562,12 @@ class InputCaretController {
       document.activeElement !== target
     ) {
       this.deactivate()
+      return
+    }
+
+    if (target.closest('[data-morph-animating="true"], [data-folder-picker-animating="true"]')) {
+      this.hideLayer()
+      this.followTargetMotion()
       return
     }
 

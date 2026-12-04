@@ -231,13 +231,21 @@ export async function runPopupActivityChecks(page, origin, directory, { cases } 
     await page.click('button[aria-label="打开 Agent Router 的操作菜单"]')
     await page.click('button[aria-label="编辑书签：Agent Router"]')
     await page.waitForSelector('#edit-url-input', { state: 'visible' })
+    await page.evaluate(async () => {
+      const modal = document.getElementById('edit-modal')
+      if (!modal) return
+      await Promise.allSettled(
+        modal.getAnimations({ subtree: true }).map((animation) => animation.finished)
+      )
+      await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))
+    })
     const before = await page.evaluate(() => document.querySelector('#save-edit').getBoundingClientRect().toJSON())
     await page.fill('#edit-url-input', 'invalid-url')
     await page.click('#save-edit')
     await page.waitForFunction(() => document.querySelector('#popup-modal-error')?.textContent.includes('有效的网址'))
     const after = await page.evaluate(() => document.querySelector('#save-edit').getBoundingClientRect().toJSON())
     verify('form error stays in dialog', await page.evaluate(() => document.querySelector('#edit-modal')?.contains(document.querySelector('#popup-modal-error'))))
-    verify('form error does not push buttons', before.y === after.y && before.height === after.height)
+    verify('form error does not push buttons', Math.abs(before.y - after.y) < 0.5 && Math.abs(before.height - after.height) < 0.5)
     await page.fill('#edit-url-input', 'https://reference.example.test/0')
     await page.fill('#edit-title-input', '已编辑的参考')
     await page.click('#save-edit')
@@ -246,6 +254,14 @@ export async function runPopupActivityChecks(page, origin, directory, { cases } 
     await park()
     await page.click('[data-current-page-action="save"]')
     await page.waitForSelector('#save-smart-folder-button', { state: 'visible' })
+    await page.evaluate(async () => {
+      const modal = document.getElementById('smart-folder-modal')
+      if (!modal) return
+      await Promise.allSettled(
+        modal.getAnimations({ subtree: true }).map((animation) => animation.finished)
+      )
+      await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))
+    })
     await page.click('#save-smart-folder-button')
     await page.waitForSelector('#smart-folder-modal', { state: 'hidden' })
     await page.waitForFunction(() => window.__popupFixture.all().some(node => node.title === 'magpie'))

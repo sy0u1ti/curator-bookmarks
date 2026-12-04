@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react'
-import { getMotionDurationMs } from '../../shared/motion'
+import { getMotionDurationMs, prefersReducedMotion } from '../../shared/motion'
 import { AiSetupPrompt } from '../../ui/ai/AiSetupPrompt'
 import { Icon } from '../../ui/icons/Icon'
 import { Button } from '../../ui/base/Button'
@@ -7,6 +7,20 @@ import { StableLabel, StatusMessage } from '../../ui/base/StatusMessage'
 import { CollapsiblePanel, CollapsibleRoot, CollapsibleTrigger } from '../../ui/base/Collapsible'
 import { Input } from '../../ui/base/Input'
 import { cx } from '../../ui/base/utils'
+import {
+  animateContainerMorph,
+  animateVerticalCardResize,
+  CONTINUITY_EASE_SETTLE,
+  isKeyboardMotionInput,
+  parseBorderRadiusPx,
+  readBoxRect,
+  REDUCED_MOTION_FADE_MS,
+  type BoxRect,
+  type ContainerMorphHandle,
+  type ContainerMorphSnapshot,
+  type VerticalCardResizeHandle,
+  type VerticalCardResizeMetrics
+} from '../../ui/motion/continuity'
 import {
   dispatchPopupFolderPickerAction,
   dispatchPopupModalAction,
@@ -172,11 +186,48 @@ const modalTagSuggestionSelectedClass =
 const modalEditFolderBarClass =
   'relative flex min-h-[40px] items-center gap-2 rounded-ds-sm border-0 bg-ds-surface-2 px-2.5 py-1.5 shadow-none'
 
-export function PopupModalsHost() {
+const POPUP_MODAL_SOURCE_SELECTOR =
+  '.popup-main-row, .popup-folder-row, .popup-sync-page, #popup-selection-dock, button'
+
+function resolvePopupModalSourceElement(candidate: EventTarget | null): HTMLElement | null {
+  if (!(candidate instanceof Element)) return null
+  if (candidate.closest('#modal-backdrop, [role="menu"], [role="dialog"]')) return null
+  const matched = candidate.closest<HTMLElement>(POPUP_MODAL_SOURCE_SELECTOR)
+  if (!matched || !matched.closest('#popup-root')) return null
+  return matched
+}
+
+function findFallbackPopupModalSource(): HTMLElement | null {
+  if (typeof document === 'undefined') return null
+  const active = resolvePopupModalSourceElement(document.activeElement)
+  if (active) return active
+  return document.querySelector<HTMLElement>('#popup-root .popup-main-row[data-active="true"]')
+}
+
+function isRectInViewport(rect: BoxRect | null): rect is BoxRect {
+  if (!rect || rect.width <= 0 || rect.height <= 0) return false
+  return (
+    rect.top + rect.height > 0 &&
+    rect.top < window.innerHeight &&
+    rect.left + rect.width > 0 &&
+    rect.left < window.innerWidth
+  )
+}
+
+export function PopupModalsHost({ sourceElement = null }: { sourceElement?: HTMLElement | null } = {}) {
   const liveState = usePopupModalsView()
   const lastOpenStateRef = useRef(liveState)
   const state = liveState.open ? liveState : lastOpenStateRef.current
   const previousActiveRef = useRef<string | null>(null)
+  const modalStackRef = useRef<HTMLDivElement | null>(null)
+  const lastSourceElementRef = useRef<HTMLElement | null>(null)
+  const activeSourceRef = useRef<{ element: HTMLElement | null; rect: BoxRect; radius: number } | null>(null)
+  const wasOpenRef = useRef(false)
+  const morphHandleRef = useRef<ContainerMorphHandle | null>(null)
+  const sourceRestoreRef = useRef<(() => void) | null>(null)
+  const fallbackAnimRef = useRef<Animation | null>(null)
+  const pendingFrameRef = useRef<number | null>(null)
+  const canceledTokenRef = useRef(0)
   const liveEditOpen = liveState.open && liveState.edit.open
   const [editSession, setEditSession] = useState(() => ({ open: liveEditOpen, key: 0 }))
   if (editSession.open !== liveEditOpen) {
@@ -195,11 +246,254 @@ export function PopupModalsHost() {
   const folderCancelRef = useRef<HTMLButtonElement | null>(null)
   const batchTagInputRef = useRef<HTMLInputElement | null>(null)
 
+  useEffect(() => {
+    const recordSource = (event: Event) => {
+      const source = resolvePopupModalSourceElement(event.target)
+      if (source) {
+        lastSourceElementRef.current = source
+      }
+    }
+    document.addEventListener('pointerdown', recordSource, true)
+    document.addEventListener('contextmenu', recordSource, true)
+    document.addEventListener('keydown', recordSource, true)
+    return () => {
+      document.removeEventListener('pointerdown', recordSource, true)
+      document.removeEventListener('contextmenu', recordSource, true)
+      document.removeEventListener('keydown', recordSource, true)
+      canceledTokenRef.current += 1
+      if (pendingFrameRef.current !== null) {
+        window.cancelAnimationFrame(pendingFrameRef.current)
+        pendingFrameRef.current = null
+      }
+      morphHandleRef.current?.cancel()
+      morphHandleRef.current = null
+      sourceRestoreRef.current?.()
+      sourceRestoreRef.current = null
+      fallbackAnimRef.current?.cancel()
+      fallbackAnimRef.current = null
+    }
+  }, [])
+
   useLayoutEffect(() => {
     if (liveState.open) {
       lastOpenStateRef.current = liveState
     }
   }, [liveState])
+
+  useLayoutEffect(() => {
+    const wasOpen = wasOpenRef.current
+    wasOpenRef.current = liveState.open
+    if (wasOpen === liveState.open) return
+
+    const stack = modalStackRef.current
+    const hostPanel = stack?.closest<HTMLElement>('.popup-modal-host-panel') ?? null
+    const card = stack?.querySelector<HTMLElement>('section') ?? null
+    const runToken = ++canceledTokenRef.current
+
+    if (pendingFrameRef.current !== null) {
+      window.cancelAnimationFrame(pendingFrameRef.current)
+      pendingFrameRef.current = null
+    }
+
+    // Capture live mid-flight snapshot before cancelling any active transition
+    // so rapid open/close interruption smoothly takes over from the current frame.
+    const interruptedSnapshot: ContainerMorphSnapshot | null =
+      morphHandleRef.current?.getCurrentSnapshot() ?? null
+    morphHandleRef.current?.cancel()
+    morphHandleRef.current = null
+    fallbackAnimRef.current?.cancel()
+    fallbackAnimRef.current = null
+
+    if (card) {
+      card.style.visibility = ''
+    }
+
+    const reduced = prefersReducedMotion()
+    const keyboard = isKeyboardMotionInput()
+    const isNarrow = typeof window !== 'undefined' && window.innerWidth <= 560
+
+    if (liveState.open && !wasOpen) {
+      sourceRestoreRef.current?.()
+      sourceRestoreRef.current = null
+      hostPanel?.style.removeProperty('--popup-modal-close-dur')
+
+      const sourceEl =
+        (sourceElement?.isConnected ? sourceElement : null) ??
+        (lastSourceElementRef.current?.isConnected ? lastSourceElementRef.current : null) ??
+        findFallbackPopupModalSource()
+      const sourceRect = readBoxRect(sourceEl)
+      if (sourceEl && isRectInViewport(sourceRect)) {
+        activeSourceRef.current = {
+          element: sourceEl,
+          rect: sourceRect,
+          radius: parseBorderRadiusPx(getComputedStyle(sourceEl).borderRadius, 8)
+        }
+      } else {
+        activeSourceRef.current = null
+      }
+
+      if (reduced || !card || !stack || typeof card.animate !== 'function') return
+
+      const source = activeSourceRef.current
+      const openDuration = keyboard ? 200 : isNarrow ? 340 : 300
+      const fallbackOpenDuration = keyboard ? 150 : 220
+      hostPanel?.style.setProperty(
+        '--popup-modal-open-dur',
+        `${(source || interruptedSnapshot) ? openDuration : fallbackOpenDuration}ms`
+      )
+
+      const launchOpen = (): boolean => {
+        if (runToken !== canceledTokenRef.current || !card.isConnected || !stack.isConnected) return true
+        const targetRect = readBoxRect(card)
+        if (!targetRect || targetRect.width <= 0 || targetRect.height <= 0) return false
+        card.style.visibility = ''
+
+        if (!source && !interruptedSnapshot) {
+          fallbackAnimRef.current = card.animate(
+            [
+              { transform: 'translate3d(0, 8px, 0) scale(0.96)', opacity: 0 },
+              { transform: 'translate3d(0, 0, 0) scale(1)', opacity: 1 }
+            ],
+            {
+              duration: fallbackOpenDuration,
+              easing: CONTINUITY_EASE_SETTLE,
+              composite: 'replace'
+            }
+          )
+          return true
+        }
+
+        const fromSnapshot: ContainerMorphSnapshot = interruptedSnapshot ?? {
+          rect: source!.rect,
+          radius: source!.radius
+        }
+        const toSnapshot: ContainerMorphSnapshot = {
+          rect: targetRect,
+          radius: parseBorderRadiusPx(getComputedStyle(card).borderRadius, 16)
+        }
+
+        const handle = animateContainerMorph({
+          card,
+          mountContainer: stack,
+          from: fromSnapshot,
+          to: toSnapshot,
+          direction: 'open',
+          duration: openDuration,
+          sourceElement: source?.element ?? null,
+          onFinish: () => {
+            if (morphHandleRef.current === handle) {
+              morphHandleRef.current = null
+            }
+          }
+        })
+        morphHandleRef.current = handle
+        sourceRestoreRef.current = handle.restoreSource
+        return true
+      }
+
+      if (!launchOpen()) {
+        card.style.visibility = 'hidden'
+        queueMicrotask(() => {
+          if (!launchOpen() && runToken === canceledTokenRef.current) {
+            pendingFrameRef.current = window.requestAnimationFrame(() => {
+              pendingFrameRef.current = null
+              if (!launchOpen() && card.isConnected) {
+                card.style.visibility = ''
+              }
+            })
+          }
+        })
+      }
+      return
+    }
+
+    if (!liveState.open && wasOpen) {
+      if (reduced || !card || !stack || typeof card.animate !== 'function') {
+        sourceRestoreRef.current?.()
+        sourceRestoreRef.current = null
+        hostPanel?.style.removeProperty('--popup-modal-close-dur')
+        return
+      }
+
+      const source = activeSourceRef.current
+      const liveSourceRect = source?.element?.isConnected ? readBoxRect(source.element) : null
+      const currentCardRect = readBoxRect(card)
+      const editAccordionExpanded = Boolean(card.querySelector('.edit-folder-accordion[data-open]'))
+      const closeDuration = keyboard ? 160 : isNarrow ? 260 : 240
+
+      if (
+        !editAccordionExpanded &&
+        isRectInViewport(liveSourceRect) &&
+        currentCardRect &&
+        currentCardRect.width > 0 &&
+        currentCardRect.height > 0
+      ) {
+        hostPanel?.style.setProperty('--popup-modal-close-dur', `${closeDuration + 16}ms`)
+        const fromSnapshot: ContainerMorphSnapshot = interruptedSnapshot ?? {
+          rect: currentCardRect,
+          radius: parseBorderRadiusPx(getComputedStyle(card).borderRadius, 16)
+        }
+        const toSnapshot: ContainerMorphSnapshot = {
+          rect: liveSourceRect,
+          radius: source?.element?.isConnected
+            ? parseBorderRadiusPx(getComputedStyle(source.element).borderRadius, source.radius)
+            : (source?.radius ?? 8)
+        }
+
+        const previousRestore = sourceRestoreRef.current
+        sourceRestoreRef.current = null
+
+        const handle = animateContainerMorph({
+          card,
+          mountContainer: stack,
+          from: fromSnapshot,
+          to: toSnapshot,
+          direction: 'close',
+          duration: closeDuration,
+          sourceElement: source?.element ?? null,
+          onFinish: () => {
+            previousRestore?.()
+            if (morphHandleRef.current === handle) {
+              morphHandleRef.current = null
+            }
+          }
+        })
+        morphHandleRef.current = handle
+        // Cancel previous open-hold animation now that close animation owns source opacity.
+        previousRestore?.()
+        sourceRestoreRef.current = handle.restoreSource
+        return
+      }
+
+      // Fallback exit when anchor is off-screen or edit accordion is expanded.
+      sourceRestoreRef.current?.()
+      sourceRestoreRef.current = null
+      const fallbackCloseDuration = keyboard ? 140 : 170
+      hostPanel?.style.setProperty('--popup-modal-close-dur', `${fallbackCloseDuration + 16}ms`)
+      const anim = card.animate(
+        [
+          { transform: 'translate3d(0, 0, 0) scale(1)', opacity: 1 },
+          { transform: 'translate3d(0, 6px, 0) scale(0.96)', opacity: 0 }
+        ],
+        {
+          duration: fallbackCloseDuration,
+          easing: CONTINUITY_EASE_SETTLE,
+          fill: 'forwards',
+          composite: 'replace'
+        }
+      )
+      anim.onfinish = () => {
+        if (card.isConnected) {
+          card.style.visibility = 'hidden'
+        }
+        anim.cancel()
+        if (fallbackAnimRef.current === anim) {
+          fallbackAnimRef.current = null
+        }
+      }
+      fallbackAnimRef.current = anim
+    }
+  }, [liveState.open, sourceElement])
 
   useEffect(() => {
     if (!liveState.open) {
@@ -227,6 +521,7 @@ export function PopupModalsHost() {
 
   return (
     <div
+      ref={modalStackRef}
       className={modalStackClass}
     >
       <Button
@@ -591,7 +886,15 @@ function FolderDialogModal({
   titleRef: RefObject<HTMLInputElement | null>
   view: PopupModalsView['folder']
 }) {
+  const modalRef = useRef<HTMLElement | null>(null)
+  const surfaceRef = useRef<HTMLDivElement | null>(null)
+  const upperRef = useRef<HTMLDivElement | null>(null)
+  const lowerRef = useRef<HTMLDivElement | null>(null)
+  const pickerSlotRef = useRef<HTMLDivElement | null>(null)
   const parentSearchRef = useRef<HTMLInputElement | null>(null)
+  const resizeHandleRef = useRef<VerticalCardResizeHandle | null>(null)
+  const reducedFadeRef = useRef<Animation | null>(null)
+  const closedMetricsRef = useRef<VerticalCardResizeMetrics | null>(null)
   const previousPickerOpenRef = useRef(view.parentPickerOpen)
   const isDelete = view.mode === 'delete'
   const isCreate = view.mode === 'create'
@@ -604,9 +907,217 @@ function FolderDialogModal({
         ? `${view.subfolderCount} 个空子文件夹 · 可撤销`
         : '空文件夹 · 可撤销'
 
-  useEffect(() => {
+  const effectivePickerOpen = isCreate && view.open && view.parentPickerOpen
+  const [pickerState, setPickerState] = useState(() => ({
+    lastOpen: effectivePickerOpen,
+    closing: false
+  }))
+  if (pickerState.lastOpen !== effectivePickerOpen) {
+    setPickerState({
+      lastOpen: effectivePickerOpen,
+      closing: !effectivePickerOpen && isCreate && view.open
+    })
+  }
+  const renderPicker = isCreate && (effectivePickerOpen || pickerState.closing)
+
+  useEffect(() => () => {
+    resizeHandleRef.current?.cancel()
+    resizeHandleRef.current = null
+    reducedFadeRef.current?.cancel()
+    reducedFadeRef.current = null
+  }, [])
+
+  useLayoutEffect(() => {
+    const modal = modalRef.current
+    const surface = surfaceRef.current
+    const upper = upperRef.current
+    const lower = lowerRef.current
+    const picker = pickerSlotRef.current
     const wasOpen = previousPickerOpenRef.current
-    previousPickerOpenRef.current = view.parentPickerOpen
+    previousPickerOpenRef.current = effectivePickerOpen
+
+    if (!isCreate || !view.open) {
+      resizeHandleRef.current?.cancel()
+      resizeHandleRef.current = null
+      reducedFadeRef.current?.cancel()
+      reducedFadeRef.current = null
+      closedMetricsRef.current = null
+      return
+    }
+
+    if (!effectivePickerOpen && !pickerState.closing) {
+      if (modal && upper && lower && !modal.hasAttribute('data-morph-animating')) {
+        const cardRect = readBoxRect(modal)
+        const upperRect = readBoxRect(upper)
+        const lowerRect = readBoxRect(lower)
+        if (cardRect && upperRect && lowerRect) {
+          closedMetricsRef.current = {
+            cardRect,
+            upperTop: upperRect.top,
+            lowerTop: lowerRect.top
+          }
+        }
+      }
+      return
+    }
+
+    if (!modal || !surface || !upper || !lower || !picker) {
+      if (pickerState.closing) {
+        setPickerState((prev) => (prev.closing ? { ...prev, closing: false } : prev))
+      }
+      return
+    }
+
+    if (wasOpen === effectivePickerOpen) return
+
+    const liveMetrics = resizeHandleRef.current?.getCurrentMetrics() ?? null
+    resizeHandleRef.current?.cancel()
+    resizeHandleRef.current = null
+    reducedFadeRef.current?.cancel()
+    reducedFadeRef.current = null
+
+    const reduced = prefersReducedMotion()
+    const keyboard = isKeyboardMotionInput()
+    const isNarrow = typeof window !== 'undefined' && window.innerWidth <= 560
+
+    if (reduced) {
+      if (effectivePickerOpen) {
+        if (typeof picker.animate === 'function') {
+          reducedFadeRef.current = picker.animate(
+            [{ opacity: 0 }, { opacity: 1 }],
+            { duration: REDUCED_MOTION_FADE_MS, easing: 'linear' }
+          )
+        }
+      } else if (pickerState.closing) {
+        if (typeof picker.animate === 'function') {
+          const anim = picker.animate(
+            [{ opacity: 1 }, { opacity: 0 }],
+            { duration: REDUCED_MOTION_FADE_MS, easing: 'linear', fill: 'forwards' }
+          )
+          anim.onfinish = () => {
+            if (reducedFadeRef.current === anim) {
+              reducedFadeRef.current = null
+            }
+            setPickerState((prev) => (prev.closing ? { ...prev, closing: false } : prev))
+          }
+          reducedFadeRef.current = anim
+        } else {
+          setPickerState((prev) => (prev.closing ? { ...prev, closing: false } : prev))
+        }
+      }
+      return
+    }
+
+    // If the outer dialog is still flying in from its anchor, let the picker
+    // settle cleanly without fighting the outer container morph.
+    if (modal.hasAttribute('data-morph-animating')) {
+      if (pickerState.closing) {
+        setPickerState((prev) => (prev.closing ? { ...prev, closing: false } : prev))
+      }
+      return
+    }
+
+    const expandedCardRect = readBoxRect(modal)
+    const expandedUpperRect = readBoxRect(upper)
+    const expandedLowerRect = readBoxRect(lower)
+    const pickerRect = readBoxRect(picker)
+    if (!expandedCardRect || !expandedUpperRect || !expandedLowerRect || !pickerRect) {
+      if (pickerState.closing) {
+        setPickerState((prev) => (prev.closing ? { ...prev, closing: false } : prev))
+      }
+      return
+    }
+
+    const rowGap = Number.parseFloat(getComputedStyle(modal).rowGap) || 12
+    const deltaHeight = pickerRect.height + rowGap
+    const computedClosedHeight = Math.max(80, expandedCardRect.height - deltaHeight)
+    const halfDelta = (expandedCardRect.height - computedClosedHeight) / 2
+    const computedClosedMetrics: VerticalCardResizeMetrics = {
+      cardRect: {
+        left: expandedCardRect.left,
+        top: expandedCardRect.top + halfDelta,
+        width: expandedCardRect.width,
+        height: computedClosedHeight
+      },
+      upperTop: expandedUpperRect.top + halfDelta,
+      lowerTop: expandedLowerRect.top - halfDelta
+    }
+
+    if (effectivePickerOpen) {
+      const cached = closedMetricsRef.current
+      const useCached = Boolean(
+        cached &&
+        Math.abs(cached.cardRect.width - expandedCardRect.width) <= 1.5 &&
+        Math.abs(cached.cardRect.height - computedClosedHeight) <= 2.5
+      )
+      const fromMetrics = liveMetrics ?? (useCached ? cached! : computedClosedMetrics)
+      const expandDuration = keyboard ? 190 : isNarrow ? 300 : 260
+
+      const handle = animateVerticalCardResize({
+        modal,
+        surface,
+        upper,
+        lower,
+        content: picker,
+        fromCardRect: fromMetrics.cardRect,
+        toCardRect: expandedCardRect,
+        fromUpperTop: fromMetrics.upperTop,
+        toUpperTop: expandedUpperRect.top,
+        fromLowerTop: fromMetrics.lowerTop,
+        toLowerTop: expandedLowerRect.top,
+        direction: 'expand',
+        duration: expandDuration,
+        onFinish: () => {
+          if (resizeHandleRef.current === handle) {
+            resizeHandleRef.current = null
+          }
+        }
+      })
+      resizeHandleRef.current = handle
+      return
+    }
+
+    if (pickerState.closing) {
+      const fromMetrics: VerticalCardResizeMetrics = liveMetrics ?? {
+        cardRect: expandedCardRect,
+        upperTop: expandedUpperRect.top,
+        lowerTop: expandedLowerRect.top
+      }
+      // Compute target closed geometry from the live expanded DOM so a newly
+      // selected long folder path that wrapped onto two lines never snaps on finish.
+      const toMetrics = computedClosedMetrics
+      const collapseDuration = keyboard ? 160 : isNarrow ? 250 : 220
+
+      const handle = animateVerticalCardResize({
+        modal,
+        surface,
+        upper,
+        lower,
+        content: picker,
+        fromCardRect: fromMetrics.cardRect,
+        toCardRect: toMetrics.cardRect,
+        fromUpperTop: fromMetrics.upperTop,
+        toUpperTop: toMetrics.upperTop,
+        fromLowerTop: fromMetrics.lowerTop,
+        toLowerTop: toMetrics.lowerTop,
+        direction: 'collapse',
+        duration: collapseDuration,
+        onFinish: () => {
+          if (resizeHandleRef.current === handle) {
+            resizeHandleRef.current = null
+          }
+          closedMetricsRef.current = toMetrics
+          setPickerState((prev) => (prev.closing ? { ...prev, closing: false } : prev))
+        }
+      })
+      resizeHandleRef.current = handle
+    }
+  }, [effectivePickerOpen, isCreate, pickerState.closing, view.open])
+
+  const previousFocusPickerOpenRef = useRef(view.parentPickerOpen)
+  useEffect(() => {
+    const wasOpen = previousFocusPickerOpenRef.current
+    previousFocusPickerOpenRef.current = view.parentPickerOpen
     if (!isCreate || !view.open) return
     if (!wasOpen && view.parentPickerOpen) {
       parentSearchRef.current?.focus({ preventScroll: true })
@@ -615,24 +1126,166 @@ function FolderDialogModal({
     }
   }, [isCreate, titleRef, view.open, view.parentPickerOpen])
 
-  return (
-    <section id="folder-modal" className={isCreate ? modalStandardCardClass : modalSmallCardClass} aria-labelledby="folder-modal-title" tabIndex={-1}>
-      <header className={modalHeaderClass}>
-        <div className={modalHeaderCopyClass}>
-          <h2 id="folder-modal-title" className={modalTitleClass}>{heading}</h2>
+  const headerBlock = (
+    <header className={modalHeaderClass}>
+      <div className={modalHeaderCopyClass}>
+        <h2 id="folder-modal-title" className={modalTitleClass}>{heading}</h2>
+      </div>
+      <Button
+        id="close-folder-modal"
+        className={modalCloseButtonClass}
+        type="button"
+        aria-label={`关闭${heading}面板`}
+        disabled={view.saving}
+        onClick={() => dispatchPopupModalAction('close')}
+        unstyled
+      >
+        <Icon name="X" size={16} aria-hidden="true" />
+      </Button>
+    </header>
+  )
+
+  const footerBlock = (
+    <footer className={modalActionsClass}>
+      <Button
+        ref={cancelRef}
+        id="cancel-folder-modal"
+        className={modalSecondaryButtonClass}
+        type="button"
+        disabled={view.saving}
+        onClick={() => dispatchPopupModalAction('close')}
+        unstyled
+      >
+        取消
+      </Button>
+      <Button
+        id="confirm-folder-modal"
+        className={isDelete ? modalDangerButtonClass : modalPrimaryButtonClass}
+        type="button"
+        disabled={view.saveDisabled}
+        onClick={() => dispatchPopupModalAction('save-folder-dialog')}
+        unstyled
+      >
+        <StableLabel
+          text={view.saveLabel}
+          reserve={isDelete ? ['确认删除', '删除中…'] : isCreate ? ['创建', '创建中…'] : ['保存', '保存中…']}
+        />
+      </Button>
+    </footer>
+  )
+
+  if (isCreate) {
+    return (
+      <section
+        ref={modalRef}
+        id="folder-modal"
+        className={cx(modalStandardCardClass, 'popup-folder-modal gap-3')}
+        aria-labelledby="folder-modal-title"
+        tabIndex={-1}
+      >
+        <div ref={surfaceRef} className="popup-folder-surface" aria-hidden="true" />
+        <div ref={upperRef} className="popup-folder-upper flex shrink-0 flex-col gap-4">
+          {headerBlock}
+          <div className={modalBookmarkCardClass}>
+            <p className={modalCardLabelClass}>创建位置</p>
+            <div className={modalPathRowClass}>
+              <p
+                id="folder-modal-path"
+                className={cx(
+                  modalCardPathClass,
+                  'flex-auto',
+                  view.parentChanged ? modalCardPathChangedClass : ''
+                )}
+              >
+                {view.parentPath || view.targetPath}
+              </p>
+              <Button
+                id="folder-parent-picker-button"
+                className={modalCompactButtonClass}
+                type="button"
+                aria-expanded={view.parentPickerOpen}
+                aria-controls="folder-parent-picker"
+                disabled={view.saving}
+                onClick={() => dispatchPopupModalAction('folder-parent-picker-toggle')}
+                unstyled
+              >
+                {view.parentPickerOpen ? '收起' : '更改'}
+              </Button>
+            </div>
+          </div>
         </div>
-        <Button
-          id="close-folder-modal"
-          className={modalCloseButtonClass}
-          type="button"
-          aria-label={`关闭${heading}面板`}
-          disabled={view.saving}
-          onClick={() => dispatchPopupModalAction('close')}
-          unstyled
-        >
-          <Icon name="X" size={16} aria-hidden="true" />
-        </Button>
-      </header>
+        {renderPicker ? (
+          <div
+            ref={pickerSlotRef}
+            id="folder-parent-picker"
+            className="popup-folder-picker-slot flex min-h-0 flex-1 flex-col gap-2"
+            data-closing={pickerState.closing ? 'true' : undefined}
+            aria-hidden={pickerState.closing ? 'true' : undefined}
+            inert={pickerState.closing}
+          >
+            <FolderSearch
+              inputRef={parentSearchRef}
+              htmlFor="folder-parent-search-input"
+              inputId="folder-parent-search-input"
+              placeholder="搜索上级文件夹"
+              label="搜索上级文件夹"
+              mode="folder-create"
+              controls="folder-parent-list"
+              value={view.parentQuery}
+              action="folder-parent-query-change"
+              disabled={view.saving}
+            />
+            <PopupFolderPickerHost
+              id="folder-parent-list"
+              className={modalCompactListClass}
+              mode="folder-create"
+              data-squircle-subtree="off"
+            />
+          </div>
+        ) : null}
+        <div ref={lowerRef} className="popup-folder-lower flex shrink-0 flex-col gap-4">
+          <div className={modalFieldClass}>
+            <label className={modalLabelClass} htmlFor="folder-title-input">文件夹名称</label>
+            <Input
+              ref={titleRef}
+              id="folder-title-input"
+              className={modalInputClass}
+              type="text"
+              maxLength={180}
+              spellCheck={false}
+              autoComplete="off"
+              placeholder="输入文件夹名称"
+              value={view.title}
+              disabled={view.saving}
+              onValueChange={(nextValue) => dispatchPopupModalAction('folder-title-change', nextValue)}
+              onKeyDown={(event) => {
+                if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return
+                if (event.key === 'Enter') {
+                  event.preventDefault()
+                  if (!view.saveDisabled) {
+                    dispatchPopupModalAction('save-folder-dialog')
+                  }
+                }
+              }}
+              unstyled
+            />
+          </div>
+          <PopupModalFeedback id="folder-modal-error" message={view.error} />
+          {footerBlock}
+        </div>
+      </section>
+    )
+  }
+
+  return (
+    <section
+      ref={modalRef}
+      id="folder-modal"
+      className={modalSmallCardClass}
+      aria-labelledby="folder-modal-title"
+      tabIndex={-1}
+    >
+      {headerBlock}
       {isDelete ? (
         <>
           <div className={modalBookmarkCardClass}>
@@ -645,56 +1298,13 @@ function FolderDialogModal({
       ) : (
         <div className={cx(modalFormClass, 'min-h-0 flex-1')}>
           <div className={modalBookmarkCardClass}>
-            <p className={modalCardLabelClass}>{isCreate ? '创建位置' : '当前位置'}</p>
+            <p className={modalCardLabelClass}>当前位置</p>
             <div className={modalPathRowClass}>
-              <p
-                id="folder-modal-path"
-                className={cx(
-                  modalCardPathClass,
-                  'flex-auto',
-                  isCreate && view.parentChanged ? modalCardPathChangedClass : ''
-                )}
-              >
-                {isCreate ? (view.parentPath || view.targetPath) : view.targetPath}
+              <p id="folder-modal-path" className={cx(modalCardPathClass, 'flex-auto')}>
+                {view.targetPath}
               </p>
-              {isCreate ? (
-                <Button
-                  id="folder-parent-picker-button"
-                  className={modalCompactButtonClass}
-                  type="button"
-                  aria-expanded={view.parentPickerOpen}
-                  aria-controls="folder-parent-picker"
-                  disabled={view.saving}
-                  onClick={() => dispatchPopupModalAction('folder-parent-picker-toggle')}
-                  unstyled
-                >
-                  {view.parentPickerOpen ? '收起' : '更改'}
-                </Button>
-              ) : null}
             </div>
           </div>
-          {isCreate && view.parentPickerOpen ? (
-            <div id="folder-parent-picker" className="flex min-h-0 flex-1 flex-col gap-2">
-              <FolderSearch
-                inputRef={parentSearchRef}
-                htmlFor="folder-parent-search-input"
-                inputId="folder-parent-search-input"
-                placeholder="搜索上级文件夹"
-                label="搜索上级文件夹"
-                mode="folder-create"
-                controls="folder-parent-list"
-                value={view.parentQuery}
-                action="folder-parent-query-change"
-                disabled={view.saving}
-              />
-              <PopupFolderPickerHost
-                id="folder-parent-list"
-                className={modalCompactListClass}
-                mode="folder-create"
-                data-squircle-subtree="off"
-              />
-            </div>
-          ) : null}
           <div className={modalFieldClass}>
             <label className={modalLabelClass} htmlFor="folder-title-input">文件夹名称</label>
             <Input
@@ -705,7 +1315,7 @@ function FolderDialogModal({
               maxLength={180}
               spellCheck={false}
               autoComplete="off"
-              placeholder={isCreate ? '输入文件夹名称' : '输入新名称'}
+              placeholder="输入新名称"
               value={view.title}
               disabled={view.saving}
               onValueChange={(nextValue) => dispatchPopupModalAction('folder-title-change', nextValue)}
@@ -724,32 +1334,7 @@ function FolderDialogModal({
         </div>
       )}
       <PopupModalFeedback id="folder-modal-error" message={view.error} />
-      <footer className={modalActionsClass}>
-        <Button
-          ref={cancelRef}
-          id="cancel-folder-modal"
-          className={modalSecondaryButtonClass}
-          type="button"
-          disabled={view.saving}
-          onClick={() => dispatchPopupModalAction('close')}
-          unstyled
-        >
-          取消
-        </Button>
-        <Button
-          id="confirm-folder-modal"
-          className={isDelete ? modalDangerButtonClass : modalPrimaryButtonClass}
-          type="button"
-          disabled={view.saveDisabled}
-          onClick={() => dispatchPopupModalAction('save-folder-dialog')}
-          unstyled
-        >
-          <StableLabel
-            text={view.saveLabel}
-            reserve={isDelete ? ['确认删除', '删除中…'] : isCreate ? ['创建', '创建中…'] : ['保存', '保存中…']}
-          />
-        </Button>
-      </footer>
+      {footerBlock}
     </section>
   )
 }

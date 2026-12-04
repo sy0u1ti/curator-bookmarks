@@ -334,6 +334,17 @@ function PopupShell({ portalContainer }: { portalContainer?: HTMLElement | null 
   )
 }
 
+const POPUP_MODAL_SOURCE_SELECTOR =
+  '.popup-main-row, .popup-folder-row, .popup-sync-page, #popup-selection-dock, button'
+
+function resolveDeferredModalSource(candidate: EventTarget | null): HTMLElement | null {
+  if (!(candidate instanceof Element)) return null
+  if (candidate.closest('#modal-backdrop, [role="menu"], [role="dialog"]')) return null
+  const matched = candidate.closest<HTMLElement>(POPUP_MODAL_SOURCE_SELECTOR)
+  if (!matched || !matched.closest('#popup-root')) return null
+  return matched
+}
+
 function DeferredPopupModalLayer({
   open,
   portalContainer
@@ -342,6 +353,33 @@ function DeferredPopupModalLayer({
   portalContainer?: HTMLElement
 }) {
   const [Layer, setLayer] = useState<PopupModalLayerComponent | null>(() => popupModalLayerComponent)
+  const lastSourceRef = useRef<HTMLElement | null>(null)
+  const wasOpenRef = useRef(false)
+  const activeSourceRef = useRef<HTMLElement | null>(null)
+
+  if (open && !wasOpenRef.current) {
+    activeSourceRef.current =
+      (lastSourceRef.current?.isConnected ? lastSourceRef.current : null) ??
+      resolveDeferredModalSource(document.activeElement)
+  }
+  wasOpenRef.current = open
+
+  useEffect(() => {
+    const recordSource = (event: Event) => {
+      const matched = resolveDeferredModalSource(event.target)
+      if (matched) {
+        lastSourceRef.current = matched
+      }
+    }
+    document.addEventListener('pointerdown', recordSource, true)
+    document.addEventListener('contextmenu', recordSource, true)
+    document.addEventListener('keydown', recordSource, true)
+    return () => {
+      document.removeEventListener('pointerdown', recordSource, true)
+      document.removeEventListener('contextmenu', recordSource, true)
+      document.removeEventListener('keydown', recordSource, true)
+    }
+  }, [])
 
   useEffect(() => {
     if (Layer || !open) {
@@ -364,6 +402,7 @@ function DeferredPopupModalLayer({
     <Layer
       open={open}
       portalContainer={portalContainer}
+      sourceElement={activeSourceRef.current}
       onDismiss={() => dispatchPopupModalAction('close')}
     />
   ) : null
