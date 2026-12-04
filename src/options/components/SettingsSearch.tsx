@@ -1,13 +1,14 @@
 import { Combobox } from '@base-ui/react/combobox'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Icon } from '../../ui/icons/Icon'
+import { MenuHighlightTracker } from '../../ui/motion/MenuHighlightTracker'
 import { MotionPanel } from '../../ui/motion/MotionPanel'
 import { SECTION_META } from '../shared-options/constants'
 import { searchSettings, type SettingsSearchItem } from '../settings-search'
-import { captureOptionsNavigationSource } from '../options-title-continuity'
 
 export function SettingsSearch({ onNavigate }: { onNavigate: (hash: string) => void }) {
   const input = useRef<HTMLInputElement>(null)
+  const listContainerRef = useRef<HTMLDivElement | null>(null)
   const [query, setQuery] = useState('')
   const [open, setOpen] = useState(false)
   const [composing, setComposing] = useState(false)
@@ -34,8 +35,6 @@ export function SettingsSearch({ onNavigate }: { onNavigate: (hash: string) => v
 
   const navigate = (item: SettingsSearchItem | null) => {
     if (!item || composing) return
-    const highlighted = document.querySelector<HTMLElement>('.options-settings-search-item[data-highlighted]')
-    captureOptionsNavigationSource(highlighted?.firstElementChild ?? highlighted ?? input.current)
     setOpen(false)
     setQuery('')
     onNavigate(`#${item.id}`)
@@ -114,15 +113,23 @@ export function SettingsSearch({ onNavigate }: { onNavigate: (hash: string) => v
               render={<MotionPanel variant="popover" className="options-settings-search-popup" />}
             >
               <Combobox.Empty className="options-settings-search-empty">没有匹配的设置</Combobox.Empty>
-              <Combobox.List className="options-settings-search-list">
-                {(item: SettingsSearchItem) => (
-                  <Combobox.Item className="options-settings-search-item" key={item.id} value={item}>
-                    <span className="min-w-0 truncate">{item.label}</span>
-                    {item.label !== SECTION_META[item.section].title &&
-                      <span className="options-settings-search-section">{SECTION_META[item.section].title}</span>}
-                  </Combobox.Item>
-                )}
-              </Combobox.List>
+              <div ref={listContainerRef} className="options-settings-search-list-wrap curator-menu-has-highlight">
+                <MenuHighlightTracker
+                  containerRef={listContainerRef}
+                  selector="[data-highlighted]"
+                  syncKey={`${open ? 1 : 0}:${query}:${items.length}`}
+                  className="options-settings-search-highlight"
+                />
+                <Combobox.List className="options-settings-search-list">
+                  {(item: SettingsSearchItem) => (
+                    <Combobox.Item className="options-settings-search-item" key={item.id} value={item}>
+                      <span className="min-w-0 truncate">{item.label}</span>
+                      {item.label !== SECTION_META[item.section].title &&
+                        <span className="options-settings-search-section">{SECTION_META[item.section].title}</span>}
+                    </Combobox.Item>
+                  )}
+                </Combobox.List>
+              </div>
               {items.length > 0 ? (
                 <div className="options-settings-search-footer" aria-hidden="true">
                   <span>↑↓ 选择</span>

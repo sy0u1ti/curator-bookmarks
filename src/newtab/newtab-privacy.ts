@@ -4,7 +4,7 @@ import { NEW_TAB_MODULE_SETTING_KEYS, type NewTabModuleSettingKey } from './modu
 
 export const NEWTAB_PRIVACY_MODE_STORAGE_KEY = 'curatorBookmarkNewTabPrivacyMode'
 
-const PUBLIC_NEWTAB_MODULES = new Set<string>(['clock', 'worldClock'])
+const PUBLIC_NEWTAB_MODULES = new Set<string>(['clock'])
 
 export const PRIVACY_SENSITIVE_MODULES: ReadonlySet<NewTabModuleSettingKey> = new Set(
   NEW_TAB_MODULE_SETTING_KEYS.filter((moduleKey) => !PUBLIC_NEWTAB_MODULES.has(moduleKey))

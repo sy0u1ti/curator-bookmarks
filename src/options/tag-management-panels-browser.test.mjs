@@ -48,7 +48,7 @@ async function seed(page) {
 }
 
 async function checkView(page, options, shot) {
-  await page.goto(options + '#insights:tags')
+  await page.goto(options + '#tags')
   await page.reload()
   await openEditor(page)
   await page.fill(input, 'Long')
@@ -74,18 +74,7 @@ async function checkView(page, options, shot) {
   }, input)
   assert.deepEqual(tagPadding, ['12px','12px'])
   assert.equal(await page.evaluate(selector => document.querySelector(selector)?.value, input), 'rUsT')
-  await page.goto(options + '#insights:highlights')
-  await page.waitForSelector('#insights-highlights-panel blockquote')
-  const notes = await page.evaluate(() => {
-    const scope = document.getElementById('insights-highlights-panel')
-    const quote = scope.querySelector('blockquote').parentElement
-    const plain = [...scope.querySelectorAll('p')].find(node => node.textContent === 'A plain note')
-    const sides = node => ['borderTopWidth','borderRightWidth','borderBottomWidth','borderLeftWidth'].map(prop => getComputedStyle(node)[prop])
-    return { quote: sides(quote), plain: sides(plain), padding: getComputedStyle(scope.querySelector('.base-input')).paddingLeft, filters: [...scope.querySelectorAll('.base-toggle-group-item')].map(node => getComputedStyle(node).paddingTop), icons: scope.querySelectorAll('.t-icon-swap').length, overflow: document.documentElement.scrollWidth > innerWidth }
-  })
-  assert.deepEqual(notes, { quote: ['0px','0px','0px','2px'], plain: ['0px','0px','0px','0px'], padding: '12px', filters: ['0px','0px','0px'], icons: 3, overflow: false })
-  await shot('#insights-highlights-panel blockquote', 'notes')
-  await page.goto(options + '#rules:rules')
+  await page.goto(options + '#rules')
   await page.waitForSelector('#rules-new-rule')
   await page.click('#rules-new-rule')
   await page.waitForSelector('#rules-new-pattern')
@@ -107,7 +96,7 @@ export async function checkTagManagementPanels(task, { extension, screenshots })
   const options = 'chrome-extension://' + id + '/src/options/options.html'
   const views = []
   try {
-    await page.goto(options + '#insights:tags')
+    await page.goto(options + '#tags')
     await seed(page)
     for (const width of [1440, 768, 390]) {
       for (const scheme of ['light', 'dark']) {
@@ -121,7 +110,7 @@ export async function checkTagManagementPanels(task, { extension, screenshots })
         views.push(width + '/' + scheme)
       }
     }
-    await page.goto(options + '#insights:tags')
+    await page.goto(options + '#tags')
     await page.reload()
     await openEditor(page)
     await page.fill(input, 'rUsT')

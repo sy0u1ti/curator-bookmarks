@@ -17,15 +17,6 @@ import {
   invalidateSearchAccelerationForBookmarks,
   scheduleSearchAccelerationWarmup
 } from '../popup/search.js'
-import type { NewtabDigestBookmarkLike } from './newtab-widgets-data.js'
-import type {
-  NewTabConsolidatedModuleKey,
-  NewTabMigratedSubTabHints,
-  NewTabModuleSettingKey,
-  NewTabWidgetPlacementMap,
-  NewTabWidgetSizeMap
-} from './module-settings.js'
-import type { NewTabWorkspaceSettings } from '../shared/newtab-workspace-settings.js'
 
 export type NewTabContentState =
   | { type: 'loading' }
@@ -60,41 +51,6 @@ export interface NewTabClockModule {
   placement: 'utility'
 }
 
-export interface NewTabWidgetsDockModule {
-  id: 'widgets-dock'
-  kind: 'widgets-dock'
-  placement: 'utility'
-  moduleOrder?: readonly NewTabModuleSettingKey[]
-  widgetPlacement?: Partial<NewTabWidgetPlacementMap>
-  widgetSize?: Partial<NewTabWidgetSizeMap>
-  initialSubTabHints?: NewTabMigratedSubTabHints
-  onConsumeInitialTabHint?: (module: NewTabConsolidatedModuleKey) => void
-  showClock?: boolean
-  showWorldClock?: boolean
-  showWeather?: boolean
-  showSpaces: boolean
-  showNotes: boolean
-  showFocus: boolean
-  showCountdown?: boolean
-  showDigest: boolean
-  showRss?: boolean
-  showReminders?: boolean
-  showQuote?: boolean
-  showCalculator?: boolean
-  sharedBookmarks?: readonly NewtabDigestBookmarkLike[]
-  spaceBookmarks?: readonly NewtabDigestBookmarkLike[]
-  digestBookmarks?: readonly NewtabDigestBookmarkLike[]
-  openInNewTab?: boolean
-  openSpaceInNewTab?: boolean
-  openRssInNewTab?: boolean
-  openRemindersInNewTab?: boolean
-  openDigestInNewTab?: boolean
-  workspaceSettings?: NewTabWorkspaceSettings
-  onRecordDigestOpen?: (bookmarkId: string) => void
-  onBookmarkCreated?: () => void
-  onOpenInbox: () => void
-}
-
 export interface NewTabBookmarksModule {
   id: 'bookmarks'
   iconVerticalCenter: boolean
@@ -122,7 +78,6 @@ export type NewTabPageModule =
   | NewTabMissingFolderModule
   | NewTabOnboardingModule
   | NewTabSearchModule
-  | NewTabWidgetsDockModule
 
 export interface NewTabPageOptions {
   modules: NewTabPageModule[]

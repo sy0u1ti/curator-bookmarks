@@ -11,9 +11,6 @@ export const SECTION_META = {
   history: {
     title: '检测历史'
   },
-  'bookmark-history': {
-    title: 'AI 整理记录'
-  },
   ai: {
     title: '书签智能分析'
   },
@@ -26,11 +23,11 @@ export const SECTION_META = {
   duplicates: {
     title: '重复书签'
   },
-  insights: {
-    title: '书签库洞察'
+  tags: {
+    title: '标签管理'
   },
   'url-cleaner': {
-    title: '整理与净化工具'
+    title: '链接与目录净化'
   },
   rules: {
     title: '自动归类规则'

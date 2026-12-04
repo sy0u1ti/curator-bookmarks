@@ -112,42 +112,28 @@ try {
 
   await page.goto(`chrome-extension://${extensionId}/src/newtab/newtab.html`)
   await page.locator('.bookmark-tile').first().waitFor({ state: 'visible', timeout: 15_000 })
-  await page.locator('#newtab-reminders-module').waitFor({ state: 'visible', timeout: 15_000 })
-  const readLaterTab = page.getByRole('tab', { name: /稍后阅读/ })
-  if (await readLaterTab.count()) {
-    await readLaterTab.click()
-  }
+  await page.locator('#newtab-inbox-trigger').waitFor({ state: 'visible', timeout: 15_000 })
+  await page.locator('#newtab-inbox-trigger').click()
+  await page.locator('#newtab-inbox-popover').waitFor({ state: 'visible', timeout: 15_000 })
+  await page.locator('#newtab-inbox-tab-read-later').click()
   await page.locator('[data-read-later-rail="true"]').first().waitFor({ state: 'attached', timeout: 15_000 })
-  await page.locator('[data-reminder-rail="true"]').first().waitFor({ state: 'attached', timeout: 15_000 })
 
-  // 1. Verify borderless glass list rows, 2px overdue bar, and intent rail opacity at rest vs hover/focus
-  const rowChecks = await page.evaluate(() => {
+  // 1a. Verify borderless glass list rows & intent rail opacity at rest for Read Later
+  const rlRowChecks = await page.evaluate(() => {
     const rlRow = document.querySelector('[data-read-later-rail="true"]')?.closest('li')
     const rlRail = document.querySelector('[data-read-later-rail="true"]')
-    const overdueRow = document.querySelector('li[data-reminder-overdue="true"]')
-    const overdueBar = overdueRow?.querySelector('[data-overdue-bar="true"]')
-    const remRail = overdueRow?.querySelector('[data-reminder-rail="true"]')
-    if (!rlRow || !rlRail || !overdueRow || !overdueBar || !remRail) return null
+    if (!rlRow || !rlRail) return null
     const rlStyle = getComputedStyle(rlRow)
-    const overdueStyle = getComputedStyle(overdueRow)
     return {
       rlBorderTop: rlStyle.borderTopWidth,
       rlBg: rlStyle.backgroundColor,
-      rlRailOpacityRest: getComputedStyle(rlRail).opacity,
-      overdueBorderTop: overdueStyle.borderTopWidth,
-      overdueBg: overdueStyle.backgroundColor,
-      overdueBarWidth: overdueBar.getBoundingClientRect().width,
-      remRailOpacityRest: getComputedStyle(remRail).opacity
+      rlRailOpacityRest: getComputedStyle(rlRail).opacity
     }
   })
-  assert.ok(rowChecks, 'Read Later and Reminder rows must render')
-  assert.equal(rowChecks.rlBorderTop, '0px')
-  assert.equal(rowChecks.rlBg, 'rgba(0, 0, 0, 0)')
-  assert.equal(rowChecks.rlRailOpacityRest, '0')
-  assert.equal(rowChecks.overdueBorderTop, '0px')
-  assert.equal(rowChecks.overdueBg, 'rgba(0, 0, 0, 0)')
-  assert.ok(rowChecks.overdueBarWidth >= 1.5 && rowChecks.overdueBarWidth <= 2.5)
-  assert.equal(rowChecks.remRailOpacityRest, '0')
+  assert.ok(rlRowChecks, 'Read Later rows must render')
+  assert.equal(rlRowChecks.rlBorderTop, '0px')
+  assert.equal(rlRowChecks.rlBg, 'rgba(0, 0, 0, 0)')
+  assert.equal(rlRowChecks.rlRailOpacityRest, '0')
 
   // Check intranet snapshot button disabled with explicit title
   const intranetRow = page.locator('li').filter({ hasText: 'Local Dev Panel' }).first()
@@ -188,7 +174,11 @@ try {
   await page.keyboard.press('Escape')
   await snapshotDialog.waitFor({ state: 'hidden', timeout: 10_000 })
 
-  // 3. Open Reminder dialog from Read Later item -> verify glass shell, borderless target info, cross-widget sync
+  // 3. Open Reminder dialog from Read Later item -> verify glass shell, borderless target info, cross-tab sync
+  if (!(await page.locator('#newtab-inbox-popover').isVisible())) {
+    await page.locator('#newtab-inbox-trigger').click()
+    await page.locator('#newtab-inbox-tab-read-later').click()
+  }
   await firstRlRow.hover()
   await firstRlRow.locator('[data-read-later-rail="true"] button').nth(1).click()
   const reminderDialog = page.locator('#bookmark-reminder-dialog')
@@ -204,9 +194,33 @@ try {
   await page.screenshot({ path: path.join(shotDir, 'reminder-dialog-1440.png') })
   await reminderDialog.getByRole('button', { name: '设定提醒' }).click()
   await reminderDialog.waitFor({ state: 'hidden', timeout: 10_000 })
-  await page.locator('#newtab-reminders-module').getByText('极简玻璃界面设计笔记').waitFor({ state: 'visible', timeout: 10_000 })
 
-  // 4. Open Snapshot dialog from Reminder row -> verify glass shell
+  // 4. Switch to Reminders tab -> verify borderless rows, 2px overdue bar, and Snapshot dialog from Reminder row
+  if (!(await page.locator('#newtab-inbox-popover').isVisible())) {
+    await page.locator('#newtab-inbox-trigger').click()
+  }
+  await page.locator('#newtab-inbox-tab-reminders').click()
+  await page.locator('#newtab-inbox-popover').getByText('极简玻璃界面设计笔记').waitFor({ state: 'visible', timeout: 10_000 })
+  await page.locator('[data-reminder-rail="true"]').first().waitFor({ state: 'attached', timeout: 15_000 })
+  const remRowChecks = await page.evaluate(() => {
+    const overdueRow = document.querySelector('li[data-reminder-overdue="true"]')
+    const overdueBar = overdueRow?.querySelector('[data-overdue-bar="true"]')
+    const remRail = overdueRow?.querySelector('[data-reminder-rail="true"]')
+    if (!overdueRow || !overdueBar || !remRail) return null
+    const overdueStyle = getComputedStyle(overdueRow)
+    return {
+      overdueBorderTop: overdueStyle.borderTopWidth,
+      overdueBg: overdueStyle.backgroundColor,
+      overdueBarWidth: overdueBar.getBoundingClientRect().width,
+      remRailOpacityRest: getComputedStyle(remRail).opacity
+    }
+  })
+  assert.ok(remRowChecks, 'Overdue reminder row must render')
+  assert.equal(remRowChecks.overdueBorderTop, '0px')
+  assert.equal(remRowChecks.overdueBg, 'rgba(0, 0, 0, 0)')
+  assert.ok(remRowChecks.overdueBarWidth >= 1.5 && remRowChecks.overdueBarWidth <= 2.5)
+  assert.equal(remRowChecks.remRailOpacityRest, '0')
+
   const overdueRow = page.locator('li[data-reminder-overdue="true"]').first()
   await overdueRow.hover()
   await overdueRow.locator('[data-reminder-rail="true"] button').first().click()
@@ -214,6 +228,9 @@ try {
   assert.equal(await snapshotDialog.getAttribute('data-glass-tone'), 'panel')
   await page.keyboard.press('Escape')
   await snapshotDialog.waitFor({ state: 'hidden', timeout: 10_000 })
+  if (await page.locator('#newtab-inbox-popover').isVisible()) {
+    await page.keyboard.press('Escape')
+  }
 
   // 5. Open QR dialog from bookmark context menu -> verify glass shell
   await page.locator('.bookmark-tile').first().click({ button: 'right' })
@@ -227,22 +244,35 @@ try {
   await qrDialog.waitFor({ state: 'hidden', timeout: 10_000 })
 
   // 6. Responsive widths 1440 / 768 / 390 / 320px: zero horizontal overflow and titles stay readable
+  await page.locator('#newtab-inbox-trigger').click()
+  await page.locator('#newtab-inbox-popover').waitFor({ state: 'visible', timeout: 10_000 })
   for (const width of [1440, 768, 390, 320]) {
     await page.setViewportSize({ width, height: 900 })
-    await page.waitForTimeout(120)
-    const metrics = await page.evaluate(() => {
+    await page.locator('#newtab-inbox-tab-read-later').click()
+    await page.waitForTimeout(100)
+    const rlMetrics = await page.evaluate(() => {
       const overflow = document.documentElement.scrollWidth - window.innerWidth
       const rlLink = document.querySelector('[data-read-later-rail="true"]')?.closest('li')?.querySelector('a')
+      return {
+        overflow,
+        rlLinkWidth: rlLink ? rlLink.getBoundingClientRect().width : 0
+      }
+    })
+    assert.ok(rlMetrics.overflow <= 1, `Horizontal overflow at ${width}px: ${rlMetrics.overflow}`)
+    assert.ok(rlMetrics.rlLinkWidth >= 100, `Read Later title crushed at ${width}px: ${rlMetrics.rlLinkWidth}`)
+
+    await page.locator('#newtab-inbox-tab-reminders').click()
+    await page.waitForTimeout(100)
+    const remMetrics = await page.evaluate(() => {
+      const overflow = document.documentElement.scrollWidth - window.innerWidth
       const remLink = document.querySelector('[data-reminder-rail="true"]')?.closest('li')?.querySelector('a')
       return {
         overflow,
-        rlLinkWidth: rlLink ? rlLink.getBoundingClientRect().width : 0,
         remLinkWidth: remLink ? remLink.getBoundingClientRect().width : 0
       }
     })
-    assert.ok(metrics.overflow <= 1, `Horizontal overflow at ${width}px: ${metrics.overflow}`)
-    assert.ok(metrics.rlLinkWidth >= 100, `Read Later title crushed at ${width}px: ${metrics.rlLinkWidth}`)
-    assert.ok(metrics.remLinkWidth >= 100, `Reminder title crushed at ${width}px: ${metrics.remLinkWidth}`)
+    assert.ok(remMetrics.overflow <= 1, `Horizontal overflow at ${width}px: ${remMetrics.overflow}`)
+    assert.ok(remMetrics.remLinkWidth >= 100, `Reminder title crushed at ${width}px: ${remMetrics.remLinkWidth}`)
     if (width === 390 || width === 320) {
       await page.screenshot({ path: path.join(shotDir, `rows-${width}.png`) })
     }

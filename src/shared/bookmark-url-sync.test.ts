@@ -16,7 +16,6 @@ import { buildContentSnapshotFullTextMap } from './content-snapshots.js'
 import { READ_LATER_STORAGE_KEY, loadReadLaterStateDetailed } from './read-later.js'
 import { isSearchContentForBookmark } from './search/content-identity.js'
 import { collectReadLaterBookmarkIds, collectReminderBookmarkIds, collectSnapshotBookmarkIds } from './search-status-sets.js'
-import { applyBulkUrlReplace, undoBulkUrlReplace } from './url-bulk-replace.js'
 import { runAutoCleanOnBookmarkCreated } from '../service-worker/auto-routing.js'
 
 interface MockEnv {
@@ -234,7 +233,7 @@ test('syncBookmarkUrlChanges and rollback keep tags, snapshots (has:snapshot), r
   }
 })
 
-test('applyBulkUrlReplace, undoBulkUrlReplace, Wayback rescue + undo, and auto-clean synchronize all four stores and expose write errors', async () => {
+test('Wayback rescue + undo and auto-clean synchronize all four stores and expose write errors', async () => {
   const originalUrl = 'https://legacy.example.com/post?utm_medium=mail'
   const env = installMockChrome(originalUrl)
   const warnings: unknown[][] = []
@@ -242,29 +241,7 @@ test('applyBulkUrlReplace, undoBulkUrlReplace, Wayback rescue + undo, and auto-c
   console.warn = (...args: unknown[]) => { warnings.push(args) }
 
   try {
-    // 1. Bulk URL replace + undo
-    const applied = await applyBulkUrlReplace([
-      {
-        bookmarkId: 'bm-1',
-        title: 'Design Guide',
-        folderPath: '书签栏',
-        originalUrl,
-        nextUrl: 'https://migrated.example.net/post?utm_medium=mail'
-      }
-    ])
-    assert.equal(applied.updated.length, 1)
-    assert.equal(applied.syncWarning, undefined)
-    assert.equal((await loadContentSnapshotIndex()).records['bm-1']?.url, 'https://migrated.example.net/post?utm_medium=mail')
-    assert.equal((await loadBookmarkRemindersState()).items[0]?.url, 'https://migrated.example.net/post?utm_medium=mail')
-    assert.equal((await loadReadLaterStateDetailed()).state.items[0]?.host, 'migrated.example.net')
-
-    const undone = await undoBulkUrlReplace(applied.updated, { syncRollback: applied.syncRollback })
-    assert.equal(undone.updated.length, 1)
-    assert.equal((await loadContentSnapshotIndex()).records['bm-1']?.url, originalUrl)
-    assert.equal((await loadBookmarkRemindersState()).items[0]?.url, originalUrl)
-    assert.equal((await loadReadLaterStateDetailed()).state.items[0]?.host, 'legacy.example.com')
-
-    // 2. Auto-clean on create syncs auxiliary stores
+    // 1. Auto-clean on create syncs auxiliary stores
     const autoCleanRes = await runAutoCleanOnBookmarkCreated(
       { id: 'bm-1', url: originalUrl },
       {
@@ -279,7 +256,7 @@ test('applyBulkUrlReplace, undoBulkUrlReplace, Wayback rescue + undo, and auto-c
     assert.equal((await loadContentSnapshotIndex()).records['bm-1']?.url, 'https://legacy.example.com/post')
     assert.equal((await loadBookmarkRemindersState()).items[0]?.url, 'https://legacy.example.com/post')
 
-    // 3. Wayback replacement + undo
+    // 2. Wayback replacement + undo
     const waybackUrl = 'https://web.archive.org/web/20250101000000/https://legacy.example.com/post'
     const wbRes = await applyBookmarkWaybackReplacement({
       bookmarkId: 'bm-1',
@@ -308,22 +285,20 @@ test('applyBulkUrlReplace, undoBulkUrlReplace, Wayback rescue + undo, and auto-c
       assert.equal((await loadReadLaterStateDetailed()).state.items[0]?.host, 'legacy.example.com')
     }
 
-    // 4. Simulated auxiliary storage write failure exposes explicit warning & [Curator] console.warn
+    // 3. Simulated auxiliary storage write failure surfaces explicit error (never silently swallowed)
     env.setStorageError('QUOTA_BYTES exceeded')
-    const failedSyncReplace = await applyBulkUrlReplace([
-      {
-        bookmarkId: 'bm-1',
-        title: 'Design Guide',
-        folderPath: '书签栏',
-        originalUrl: 'https://legacy.example.com/post',
-        nextUrl: 'https://failed-sync.example.org/post'
-      }
-    ])
-    assert.equal(failedSyncReplace.updated.length, 1)
-    assert.match(failedSyncReplace.syncWarning || '', /QUOTA_BYTES exceeded/)
-    assert.ok(
-      warnings.some((args) => String(args[0] || '').includes('[Curator]')),
-      'storage sync failure must emit [Curator] warning log'
+    await assert.rejects(
+      syncBookmarkUrlChanges(
+        [
+          {
+            bookmarkId: 'bm-1',
+            previousUrl: 'https://legacy.example.com/post',
+            nextUrl: 'https://failed-sync.example.org/post'
+          }
+        ],
+        { mode: 'preserve-snapshot' }
+      ),
+      /QUOTA_BYTES exceeded/
     )
   } finally {
     console.warn = origWarn
@@ -407,12 +382,10 @@ test('manual-edit syncs snapshot only for same site+path after tracking cleanup 
   }
 })
 
-test('R3-1 static contract: bookmark-url-sync stays <= 400 lines and UrlCleanerSection / url-bulk-replace have zero silent URL sync catches', () => {
+test('R3-1 static contract: bookmark-url-sync stays <= 400 lines and UrlCleanerSection has zero silent URL sync catches', () => {
   const syncSrc = readFileSync('src/shared/bookmark-url-sync.ts', 'utf8')
   const cleanerSrc = readFileSync('src/options/components/UrlCleanerSection.tsx', 'utf8')
-  const replaceSrc = readFileSync('src/shared/url-bulk-replace.ts', 'utf8')
 
   assert.ok(syncSrc.split(/\r?\n/).length <= 400, 'bookmark-url-sync.ts must stay <= 400 lines')
   assert.doesNotMatch(cleanerSrc, /\.catch\(\(\)\s*=>\s*\{\s*\}\)/, 'UrlCleanerSection must not swallow sync errors')
-  assert.doesNotMatch(replaceSrc, /\.catch\(\(\)\s*=>\s*\{\s*\}\)/, 'url-bulk-replace must not swallow sync errors')
 })

@@ -39,6 +39,7 @@ import { Button } from '../../ui/base/Button'
 import { Input } from '../../ui/base/Input'
 import { StableLabel, StatusMessage } from '../../ui/base/StatusMessage'
 import { Icon } from '../../ui/icons/Icon'
+import { useListExit } from '../../ui/motion/useListExit'
 import { navigateToOptionsSectionHash } from '../options-section-store.js'
 import {
   isImeComposingKeyEvent,
@@ -46,7 +47,9 @@ import {
   resolveTagMergeCandidateState,
   subscribeToBookmarkLibraryChanges
 } from '../sections/power-toolbox.js'
+import { OPTION_PANEL_CLASS } from './option-layout-classes.js'
 import { OptionEmptyState } from './OptionEmptyState.js'
+import { OptionPanelHeader } from './OptionPanelHeader.js'
 
 export interface TagManagerPanelProps {
   active?: boolean
@@ -312,6 +315,16 @@ export function TagManagerPanel({ active = true, onOpenTagFilter }: TagManagerPa
   }, [inventory, searchQuery])
 
   const isBusy = loading || busyAction !== 'idle'
+
+  const visibleInventory = useMemo(
+    () => filteredInventory.slice(0, visibleLimit),
+    [filteredInventory, visibleLimit]
+  )
+  const visibleEntries = useListExit(
+    visibleInventory,
+    (item) => item.tag,
+    searchQuery.trim().toLowerCase()
+  )
 
   const openTagFilter = (tag: string) => {
     if (onOpenTagFilter) {
@@ -697,8 +710,11 @@ export function TagManagerPanel({ active = true, onOpenTagFilter }: TagManagerPa
             onClick={() => void loadInventory()}
             className="!px-3"
           >
-            <Icon name="RefreshCw" size={14} aria-hidden="true" />
-            <StableLabel text={loading ? '刷新中…' : '刷新'} reserve={['刷新中…', '刷新']} />
+            <StableLabel
+              leadingIcon={<Icon name="RefreshCw" size={14} aria-hidden="true" />}
+              text={loading ? '刷新中…' : '刷新'}
+              reserve={['刷新中…', '刷新']}
+            />
           </Button>
         </div>
       </div>
@@ -751,15 +767,16 @@ export function TagManagerPanel({ active = true, onOpenTagFilter }: TagManagerPa
             <div className="px-4 py-6 text-xs text-ds-text-muted">
               正在加载标签清单…
             </div>
-          ) : filteredInventory.length === 0 ? (
+          ) : visibleEntries.length === 0 ? (
             <div className="px-4 py-6 text-xs text-ds-text-secondary">
               未找到包含「{searchQuery.trim()}」的标签。
             </div>
           ) : (
             <>
-            <ul className="m-0 flex max-h-[460px] list-none flex-col divide-y divide-ds-border-subtle overflow-y-auto p-0">
-              {filteredInventory.slice(0, visibleLimit).map((item) => {
-                const isCurrentRowActive = activeAction?.tag === item.tag
+            <ul className="ds-scrollbar m-0 flex max-h-[460px] list-none flex-col overflow-y-auto p-0">
+              {visibleEntries.map((entry) => {
+                const item = entry.item
+                const isCurrentRowActive = !entry.exiting && activeAction?.tag === item.tag
                 const currentMode = isCurrentRowActive ? activeAction.mode : null
                 const mergeState =
                   currentMode === 'merge'
@@ -767,7 +784,16 @@ export function TagManagerPanel({ active = true, onOpenTagFilter }: TagManagerPa
                     : null
 
                 return (
-                  <li key={item.tag} className={TAG_LIST_ROW_CLASS}>
+                  <li key={entry.key} className="list-none">
+                    <div
+                      ref={entry.ref}
+                      className="t-list-exit"
+                      data-exiting={entry.exiting ? 'true' : 'false'}
+                      inert={entry.exiting || undefined}
+                      aria-hidden={entry.exiting || undefined}
+                    >
+                      <div className="t-list-exit-inner">
+                        <div className={`${TAG_LIST_ROW_CLASS} border-b border-ds-border-subtle`}>
                     <div className="flex min-w-0 flex-wrap items-center justify-between gap-3">
                       <div className="flex min-w-0 flex-wrap items-center gap-2">
                         <button
@@ -836,7 +862,7 @@ export function TagManagerPanel({ active = true, onOpenTagFilter }: TagManagerPa
                     </div>
 
                     {currentMode === 'rename' ? (
-                      <div className={INLINE_EDITOR_CLASS}>
+                      <div key="rename" className={`${INLINE_EDITOR_CLASS} tag-inline-editor-enter`}>
                         <Input
                           size="sm"
                           value={draftTargetTag}
@@ -882,7 +908,7 @@ export function TagManagerPanel({ active = true, onOpenTagFilter }: TagManagerPa
                     ) : null}
 
                     {currentMode === 'merge' && mergeState ? (
-                      <div className={`${INLINE_EDITOR_CLASS} flex-col items-stretch`}>
+                      <div key="merge" className={`${INLINE_EDITOR_CLASS} tag-inline-editor-enter flex-col items-stretch`}>
                         <div className="flex flex-wrap items-center gap-2">
                           <Input
                             size="sm"
@@ -983,7 +1009,7 @@ export function TagManagerPanel({ active = true, onOpenTagFilter }: TagManagerPa
                     ) : null}
 
                     {currentMode === 'delete' ? (
-                      <div className={`${INLINE_EDITOR_CLASS} justify-between`}>
+                      <div key="delete" className={`${INLINE_EDITOR_CLASS} tag-inline-editor-enter justify-between`}>
                         <span className="text-xs text-ds-danger-text">
                           {item.totalCount > 0
                             ? item.ruleCount > 0
@@ -1016,6 +1042,9 @@ export function TagManagerPanel({ active = true, onOpenTagFilter }: TagManagerPa
                         </div>
                       </div>
                     ) : null}
+                        </div>
+                      </div>
+                    </div>
                   </li>
                 )
               })}
@@ -1038,5 +1067,16 @@ export function TagManagerPanel({ active = true, onOpenTagFilter }: TagManagerPa
         </section>
       )}
     </div>
+  )
+}
+
+export function TagManagerSectionPanel({ hidden }: { hidden: boolean }) {
+  return (
+    <section id="tags" className={OPTION_PANEL_CLASS} aria-labelledby="tags-title" hidden={hidden}>
+      <OptionPanelHeader titleId="tags-title" title="标签管理" />
+      <div id="insights-tags-panel" className="flow-root outline-none">
+        <TagManagerPanel active={!hidden} />
+      </div>
+    </section>
   )
 }

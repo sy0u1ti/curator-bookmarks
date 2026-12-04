@@ -1,7 +1,7 @@
 import { decideDirectPageFetch } from '../../../options/sections/content-extraction'
 import { normalizeSafeReminderUrl } from '../../../shared/bookmark-reminders'
 import type { ReadLaterItem } from '../../../shared/read-later'
-import { isSafeHttpUrl } from '../../../shared/url-bulk-replace'
+import { isSafeHttpUrl } from '../../../shared/safe-url'
 import { Button } from '../../../ui/base/Button'
 import { cx } from '../../../ui/base/utils'
 import { Icon } from '../../../ui/icons/Icon'

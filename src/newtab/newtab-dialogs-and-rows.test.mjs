@@ -246,9 +246,9 @@ test('bookmark menu store bridges Read Later snapshot promote and reminder onSch
   api.dispatchNewtabBookmarkReminderTarget(null)
 })
 
-test('SpacesReadLaterTab and NewtabRemindersModule stay under 1000 lines', async () => {
+test('SpacesReadLaterTab and NewtabBookmarkInboxPanel stay under 1000 lines', async () => {
   const rlLines = (await readFile('src/newtab/components/widgets/SpacesReadLaterTab.tsx', 'utf8')).split(/\r?\n/).length
-  const remLines = (await readFile('src/newtab/components/NewtabRemindersModule.tsx', 'utf8')).split(/\r?\n/).length
+  const inboxLines = (await readFile('src/newtab/components/NewtabBookmarkInboxPanel.tsx', 'utf8')).split(/\r?\n/).length
   assert.ok(rlLines < 1000, `SpacesReadLaterTab.tsx should be < 1000 lines, got ${rlLines}`)
-  assert.ok(remLines < 1000, `NewtabRemindersModule.tsx should be < 1000 lines, got ${remLines}`)
+  assert.ok(inboxLines < 1000, `NewtabBookmarkInboxPanel.tsx should be < 1000 lines, got ${inboxLines}`)
 })

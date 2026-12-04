@@ -25,14 +25,13 @@ import {
   type InboxSelectableFolder
 } from '../../../shared/inbox-client'
 import { extractDomain } from '../../../shared/text'
-import { isSafeHttpUrl } from '../../../shared/url-bulk-replace'
+import { isSafeHttpUrl } from '../../../shared/safe-url'
 import { Button } from '../../../ui/base/Button'
 import { Input } from '../../../ui/base/Input'
 import { Popover } from '../../../ui/base/Popover'
 import { cx } from '../../../ui/base/utils'
 import { Icon } from '../../../ui/icons/Icon'
 import { useListExit } from '../../../ui/motion/useListExit'
-import { useNewtabWidgetZone } from '../../newtab-widget-layout'
 import type { NewtabWidgetToastTone } from '../NewtabWidgetToastOverlay'
 import {
   openHttpLinkFromWidget,
@@ -245,7 +244,6 @@ export function DigestInboxTab({
   onReload,
   onNotify
 }: DigestInboxTabProps) {
-  const widgetZone = useNewtabWidgetZone()
   const runnerRef = useRef(createInboxSerialRunner())
   const listRef = useRef<HTMLDivElement | null>(null)
   const mountedRef = useRef(true)
@@ -611,7 +609,7 @@ export function DigestInboxTab({
                         }
                       }}
                       align="end"
-                      side={widgetZone === 'footer' ? 'top' : 'bottom'}
+                      side="bottom"
                       collisionPadding={12}
                       sideOffset={6}
                       keepMounted={false}

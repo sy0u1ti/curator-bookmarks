@@ -37,10 +37,7 @@ export function DrawerOverlay({
           !nextOpen &&
           eventDetails.reason === 'escape-key' &&
           typeof document !== 'undefined' &&
-          (eventDetails.event?.defaultPrevented ||
-            document.body.classList.contains('newtab-widget-dragging') ||
-            document.body.dataset.newtabWidgetResizing === 'true' ||
-            document.body.dataset.newtabPinnedDragging === 'true')
+          Boolean(eventDetails.event?.defaultPrevented)
         ) {
           eventDetails.cancel()
           return

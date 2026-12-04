@@ -1,3 +1,4 @@
+import { withSuppressedAutoBookmarkMutations } from '../../shared/auto-mutation-suppression.js'
 import { validateManagedTargetTag } from '../../shared/tag-manager.js'
 import { splitBookmarkPath } from '../../shared/bookmark-path.js'
 import {
@@ -8,7 +9,7 @@ import {
   type BookmarkTagIndex
 } from '../../shared/bookmark-tags.js'
 import { extractBookmarkData } from '../../shared/bookmark-tree.js'
-import { createBookmark, getBookmarkTree } from '../../shared/bookmarks-api.js'
+import { createBookmark, getBookmarkById, getBookmarkTree, removeBookmark } from '../../shared/bookmarks-api.js'
 import { BOOKMARKS_BAR_ID } from '../../shared/constants.js'
 import type {
   BookmarkRoutingRule,
@@ -856,4 +857,83 @@ export function describeRoutingRuleTarget(
     folderId: folder?.id ?? '',
     exists: Boolean(folder)
   }
+}
+
+async function getDefaultFolderChildren(
+  folderId: string
+): Promise<chrome.bookmarks.BookmarkTreeNode[]> {
+  const chromeApi = (globalThis as { chrome?: typeof chrome }).chrome
+  const bookmarksApi = chromeApi?.bookmarks
+  if (bookmarksApi && typeof bookmarksApi.getChildren === 'function') {
+    return await new Promise<chrome.bookmarks.BookmarkTreeNode[]>((resolve, reject) => {
+      bookmarksApi.getChildren(folderId, (children) => {
+        const runtimeError = chromeApi?.runtime?.lastError
+        if (runtimeError) {
+          reject(new Error(runtimeError.message))
+          return
+        }
+        resolve(Array.isArray(children) ? children : [])
+      })
+    })
+  }
+
+  const tree = await getBookmarkTree()
+  const pendingNodes: chrome.bookmarks.BookmarkTreeNode[] = [...tree]
+  const visitedIds = new Set<string>()
+  while (pendingNodes.length > 0) {
+    const currentNode = pendingNodes.pop()
+    if (!currentNode) {
+      continue
+    }
+    const currentId = String(currentNode.id)
+    if (visitedIds.has(currentId)) {
+      continue
+    }
+    visitedIds.add(currentId)
+    if (currentId === folderId) {
+      return Array.isArray(currentNode.children) ? currentNode.children : []
+    }
+    if (Array.isArray(currentNode.children) && currentNode.children.length > 0) {
+      pendingNodes.push(...currentNode.children)
+    }
+  }
+  throw new Error(`找不到目标文件夹：${folderId}`)
+}
+
+export async function removeEmptyBookmarkFolderIfUnused(
+  folderId: string,
+  deps: {
+    getBookmarkById?: (bookmarkId: string) => Promise<chrome.bookmarks.BookmarkTreeNode | null>
+    getChildren?: (folderId: string) => Promise<chrome.bookmarks.BookmarkTreeNode[]>
+    removeBookmark?: (bookmarkId: string) => Promise<void>
+  } = {}
+): Promise<boolean> {
+  const normalizedFolderId = String(folderId || '').trim()
+  if (!normalizedFolderId) {
+    return false
+  }
+
+  const getBookmarkByIdFn = deps.getBookmarkById ?? getBookmarkById
+  const getChildrenFn = deps.getChildren ?? getDefaultFolderChildren
+  const removeBookmarkFn = deps.removeBookmark ?? removeBookmark
+
+  return withSuppressedAutoBookmarkMutations(
+    async () => {
+      try {
+        const folderNode = await getBookmarkByIdFn(normalizedFolderId)
+        if (!folderNode || Boolean(folderNode.url)) {
+          return false
+        }
+        const children = await getChildrenFn(normalizedFolderId)
+        if (children.length > 0) {
+          return false
+        }
+        await removeBookmarkFn(normalizedFolderId)
+        return true
+      } catch {
+        return false
+      }
+    },
+    { reason: 'routing-rules-cleanup-empty-folder' }
+  )
 }

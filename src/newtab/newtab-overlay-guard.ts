@@ -6,6 +6,7 @@ import {
   isNewtabBookmarkReminderOpen,
   isNewtabBookmarkSnapshotOpen
 } from './newtab-bookmark-menu-store'
+import { getNewtabBookmarkInboxView } from './newtab-inbox-popover-store'
 import { getNewtabSettingsDrawerView } from './newtab-settings-drawer-store'
 import { isSettingsDrawerModalViewport } from './settings-drawer-mode'
 import { isNewtabShortcutsOpen } from './newtab-shortcuts-store'
@@ -29,6 +30,9 @@ export function hasBlockingNewtabOverlay(
   } = options
 
   if (getNewtabSettingsDrawerView().open && (!ignoreNonModalSettingsDrawer || isSettingsDrawerModalViewport())) {
+    return true
+  }
+  if (getNewtabBookmarkInboxView().open) {
     return true
   }
   if (getWallpaperGalleryModalView().open) {

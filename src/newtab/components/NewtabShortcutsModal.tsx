@@ -36,13 +36,6 @@ const SHORTCUT_SECTIONS: readonly ShortcutSection[] = [
       { id: 'peek-bookmark', keys: ['Alt', 'I'], joiner: '+', description: '速览聚焦书签摘要与笔记' },
       { id: 'open-tabs-lens', keys: ['Alt', 'O'], joiner: '+', description: '检索、切换或归档当前窗口标签页' },
       { id: 'quick-bookmark', keys: ['Alt', '1~9'], joiner: '+', description: '快速打开可见书签' },
-      { id: 'switch-workspace', keys: ['Alt', 'Shift', '1~6'], joiner: '+', description: '切换场景工作区' },
-      {
-        id: 'reorder-widgets',
-        keys: ['长按拖拽', 'Alt+方向键', 'Alt+Shift+↑↓'],
-        joiner: '/',
-        description: '小组件跨区排序，聚焦标题栏支持键盘排序与换区'
-      },
       { id: 'toggle-shortcuts', keys: ['?'], description: '打开或关闭本速查表' },
       { id: 'dismiss-overlay', keys: ['Esc'], description: '关闭浮层或清空搜索' }
     ]
@@ -55,9 +48,9 @@ const SHORTCUT_SECTIONS: readonly ShortcutSection[] = [
     entries: [
       {
         id: 'command-palette',
-        keys: ['>', '/tabs', '/reminders', '/snippets'],
+        keys: ['>', '/tabs', '/reminders'],
         joiner: '/',
-        description: '打开命令面板，或直达回访提醒与常用片段（在「便签与片段」中）'
+        description: '打开命令面板，或直达打开标签页与书签回看提醒'
       },
       { id: 'site-bangs', keys: ['!gh', '!zh', '!mdn'], joiner: '/', description: '站内直搜（支持自定义）' },
       { id: 'math-unit-color', keys: ['128 * 3.5', '10km to mi', '#3b82f6'], joiner: '/', description: '计算与换算' },

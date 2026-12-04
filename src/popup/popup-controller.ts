@@ -62,7 +62,6 @@ import {
   normalizeText
 } from '../shared/text.js'
 import { normalizeBookmarkSaveUrl } from '../shared/bookmark-save-url.js'
-import { normalizeNewTabModuleSettings } from '../newtab/module-settings.js'
 import {
   createBookmark,
   createTab,
@@ -10221,20 +10220,8 @@ function addBookmarkToReadLater(bookmarkId: string): Promise<void> {
       })
       return
     }
-    let readLaterWidgetEnabled = false
-    try {
-      const storedModules = await getLocalStorage([STORAGE_KEYS.newTabModuleSettings])
-      const rawModules = storedModules[STORAGE_KEYS.newTabModuleSettings]
-      readLaterWidgetEnabled = normalizeNewTabModuleSettings(rawModules).spaces
-    } catch {
-      readLaterWidgetEnabled = true
-    }
-    if (session !== popupSessionId) return
-    const baseNotice = result.duplicate ? '已在稍后阅读清单顶部' : '已加入稍后阅读清单'
     showMutationNotice(
-      readLaterWidgetEnabled
-        ? baseNotice
-        : `${baseNotice}（可在新标签页开启「场景工作区」查看稍后阅读）`
+      result.duplicate ? '已在稍后阅读清单顶部' : '已加入稍后阅读清单'
     )
   })
   popupReadLaterWriteChain = task.catch(() => undefined)

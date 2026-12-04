@@ -19,7 +19,8 @@ const source = await readFile('src/options/options-controller.ts', 'utf8')
 const stubs = [...source.matchAll(/export\s+(?:async\s+)?function\s+(\w+)/g)].map(([, name]) =>
   `export function ${name}(...args) { ${name.startsWith('handle') && name !== 'handleOptionsWindowSectionChange' ? `
     const hideSecret=${JSON.stringify(name)}==='handleAiProviderSettingsAction' && args[0]?.action==='toggle-api-key' && args[0]?.value===false;
-    if(!hideSecret){window.__almaUi.mutations++;window.__almaUi.actions.push({name:${JSON.stringify(name)},action:args[0]?.action});}
+    const readOnlySync=${JSON.stringify(name)}==='handleRecycleAction' && args[0]==='sync';
+    if(!hideSecret && !readOnlySync){window.__almaUi.mutations++;window.__almaUi.actions.push({name:${JSON.stringify(name)},action:args[0]?.action});}
   ` : ''} }`
 ).join('\n')
 const result = await build({

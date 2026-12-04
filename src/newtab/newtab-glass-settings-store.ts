@@ -1,7 +1,17 @@
 import { createUiViewStoreSlice, useUiViewStoreSlice } from '../shared/ui-view-store.js'
 import { STORAGE_KEYS } from '../shared/constants.js'
 import { getLocalStorage } from '../shared/storage.js'
-import { applyGlassSettingsCss, DEFAULT_GLASS_SETTINGS, GLASS_SETTINGS_CACHE_KEY, normalizeGlassSettings, readGlassSettingsCache, type NewtabGlassSettingKey, type NewtabGlassSettings } from './glass-settings.js'
+import {
+  applyGlassSettingsCss,
+  DEFAULT_GLASS_SETTINGS,
+  GLASS_SETTINGS_CACHE_KEY,
+  GLASS_STYLE_PRESETS,
+  normalizeGlassSettings,
+  readGlassSettingsCache,
+  type NewtabGlassPresetKey,
+  type NewtabGlassSettingKey,
+  type NewtabGlassSettings
+} from './glass-settings.js'
 
 interface GlassSettingsView {
   settings: NewtabGlassSettings
@@ -102,6 +112,10 @@ export function changeNewtabGlassSetting(key: NewtabGlassSettingKey, value: numb
   if (next[key] !== current[key]) update(next)
 }
 export function resetNewtabGlassSettings(): void { update({ ...DEFAULT_GLASS_SETTINGS }) }
+
+export function applyNewtabGlassPreset(preset: NewtabGlassPresetKey): void {
+  update({ ...GLASS_STYLE_PRESETS[preset] })
+}
 
 export function beginNewtabGlassEditSession(): void {
   editBaseline = { ...store.getState().settings }

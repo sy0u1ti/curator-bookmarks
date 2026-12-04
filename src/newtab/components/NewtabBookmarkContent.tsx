@@ -250,8 +250,7 @@ function BookmarkContent({
     disabled:
       prebootHandoffStatus === 'checking' ||
       dragUi.folderOrderDragging ||
-      dragUi.bookmarkDragging ||
-      dragUi.widgetDragging,
+      dragUi.bookmarkDragging,
     duration: 240,
     keyboardDuration: 150
   })
@@ -459,7 +458,6 @@ function BookmarkFolderGrid({
     disabled:
       dragUi.bookmarkDragging ||
       dragUi.folderOrderDragging ||
-      dragUi.widgetDragging ||
       dragUi.previewInitializing,
     duration: 240,
     keyboardDuration: 150
@@ -628,8 +626,7 @@ function BookmarkNavigationView({
   const { gridWindow, setGridElement } = useBookmarkGridWindow({
     dragging:
       dragUi.bookmarkDragging ||
-      dragUi.folderOrderDragging ||
-      dragUi.widgetDragging,
+      dragUi.folderOrderDragging,
     fixedLayout,
     initialWindowSize: folderCardCount + initialVisibleCount,
     metricsKey,

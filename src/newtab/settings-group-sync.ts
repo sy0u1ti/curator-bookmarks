@@ -1,4 +1,4 @@
-export type SettingsDrawerSection = 'source' | 'appearance' | 'glass' | 'search' | 'modules' | 'advanced'
+export type SettingsDrawerSection = 'source' | 'appearance' | 'search' | 'advanced'
 
 export type SettingsGroupControlSyncAction =
   | 'folder'
@@ -11,12 +11,10 @@ export type SettingsGroupControlSyncAction =
 
 export function normalizeSettingsDrawerSection(value: unknown): SettingsDrawerSection {
   const section = String(value || '')
+  if (section === 'glass') return 'appearance'
   return section === 'appearance' ||
-    section === 'glass' ||
     section === 'search' ||
-    section === 'modules' ||
     section === 'advanced'
     ? section
     : 'source'
 }
-

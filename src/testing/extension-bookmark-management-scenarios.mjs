@@ -501,7 +501,7 @@ export async function runExtensionBookmarkManagementChecks(task, config) {
     report.newtabDeleteFolderAndUndo = true
 
     // SettingsDrawer -> Sources tab stays focused on folder sources without redundant full-manager button
-    await page.click('.settings-trigger')
+    await page.click('#newtab-settings-trigger')
     await page.waitForSelector('#folder-candidates-toggle', { state: 'visible', timeout: TIMEOUT })
     const hasRedundantDrawerManagerButton = await page.evaluate(() => Boolean(document.getElementById('settings-open-bookmark-manager')))
     assert.equal(hasRedundantDrawerManagerButton, false, 'New Tab SettingsDrawer must not show redundant open-bookmark-manager button')

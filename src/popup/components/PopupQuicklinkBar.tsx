@@ -15,7 +15,7 @@ import {
   expandParameterizedBookmarkUrl,
   formatParameterizedUrlPreview
 } from '../../shared/parameterized-bookmark'
-import { buildParameterizedUrlSegments } from '../../shared/url-diff-segments'
+import { buildParameterizedUrlSegments } from '../../shared/parameterized-bookmark'
 import {
   getPopupQuicklinkView,
   usePopupQuicklinkView,

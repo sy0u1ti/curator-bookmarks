@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { AiProviderCard } from '../../ui/ai/AiProviderCard'
 import { Button } from '../../ui/base/Button'
 import { StatusButton } from '../../ui/actions/StatusButton'
@@ -20,32 +20,11 @@ import {
   AI_SETTINGS_TITLE_CLASS
 } from './ai-settings-card-classes.js'
 import { BACKUP_CARD_COPY_CLASS } from './BackupRow.js'
-import {
-  BULK_LINK_IMPORT_DESCRIPTION,
-  BULK_LINK_IMPORT_TITLE,
-  DeferredBackupToolCard,
-  STARTPAGE_EXPORT_DESCRIPTION,
-  STARTPAGE_EXPORT_TITLE,
-  TAB_SESSIONS_DESCRIPTION,
-  TAB_SESSIONS_EMPTY_BODY_CLASS,
-  TAB_SESSIONS_TITLE,
-  TabSessionsLoadingPlaceholder
-} from './BackupToolPlaceholders.js'
 import { OptionActionsMenu } from './OptionActionsMenu.js'
 import { AutoBackupPoints } from './AutoBackupPoints.js'
 import { BackupRestoreDialog } from './BackupRestoreDialog.js'
 import { StorageManagement } from './StorageManagement.js'
 import { SyncCard } from './SyncCard.js'
-
-const LazyStartpageExportCard = lazy(() =>
-  import('./StartpageExportCard.js').then((module) => ({ default: module.StartpageExportCard }))
-)
-const LazyBulkLinkImportCard = lazy(() =>
-  import('./BulkLinkImportCard.js').then((module) => ({ default: module.BulkLinkImportCard }))
-)
-const LazyTabSessionsCard = lazy(() =>
-  import('./TabSessionsCard.js').then((module) => ({ default: module.TabSessionsCard }))
-)
 
 const BACKUP_SCOPE = '书签、标签、规则和设置'
 const BACKUP_LABELS = { idle: '备份到文件', pending: '正在备份', success: '已备份', error: '重试备份' }
@@ -83,41 +62,6 @@ export function BackupControls({ active }: BackupControlsProps = {}) {
     <>
       <SyncCard />
       <BackupCard state={state} />
-      <Suspense fallback={
-        <DeferredBackupToolCard
-          title={STARTPAGE_EXPORT_TITLE}
-          description={STARTPAGE_EXPORT_DESCRIPTION}
-          actions={[{ icon: 'Globe', label: '配置并导出' }]}
-          compactActions
-        />
-      }>
-        <LazyStartpageExportCard active={isActive} />
-      </Suspense>
-      <Suspense fallback={
-        <DeferredBackupToolCard
-          title={BULK_LINK_IMPORT_TITLE}
-          description={BULK_LINK_IMPORT_DESCRIPTION}
-          actions={[{ icon: 'BookmarkPlus', label: '展开提取' }]}
-          compactActions
-        />
-      }>
-        <LazyBulkLinkImportCard active={isActive} />
-      </Suspense>
-      <Suspense fallback={
-        <DeferredBackupToolCard
-          title={TAB_SESSIONS_TITLE}
-          description={TAB_SESSIONS_DESCRIPTION}
-          actions={[
-            { icon: 'Save', label: '保存当前窗口', reserve: ['保存当前窗口', '正在保存…'] },
-            { icon: 'RefreshCw', label: '刷新', reserve: ['刷新', '重试'], variant: 'ghost' }
-          ]}
-          bodyClassName={TAB_SESSIONS_EMPTY_BODY_CLASS}
-        >
-          <TabSessionsLoadingPlaceholder />
-        </DeferredBackupToolCard>
-      }>
-        <LazyTabSessionsCard active={isActive} />
-      </Suspense>
       <StorageManagement active={isActive} onRequestConfirmation={requestOptionsConfirmation} />
     </>
   )

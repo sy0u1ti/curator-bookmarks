@@ -14,7 +14,7 @@ import {
   type ReadLaterItem
 } from '../shared/read-later.js'
 import { createUiViewStoreSlice, useUiViewStoreSlice } from '../shared/ui-view-store.js'
-import { isSafeHttpUrl } from '../shared/url-bulk-replace.js'
+import { isSafeHttpUrl } from '../shared/safe-url.js'
 import { setPopupInboxOpen } from './popup-inbox-state.js'
 import type { PopupLiveBookmarkLike, PopupLiveBookmarksSnapshot } from './popup-live-bookmarks-store.js'
 import { setPopupOpenTabsOpen } from './popup-open-tabs-state.js'

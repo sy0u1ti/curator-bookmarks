@@ -32,23 +32,23 @@ test('formatInboxMoveSuccessToast formats destination labels cleanly', () => {
   assert.equal(formatInboxMoveSuccessToast('  '), '已移入目标目录')
 })
 
-test('NewtabDigestModule and newtab-controller open #inbox instead of #bookmark-history', () => {
-  const digestSrc = readFileSync('src/newtab/components/NewtabDigestModule.tsx', 'utf8')
+test('NewtabBookmarkInboxPanel and newtab-controller open #inbox instead of #bookmark-history', () => {
+  const inboxPanelSrc = readFileSync('src/newtab/components/NewtabBookmarkInboxPanel.tsx', 'utf8')
   const controllerSrc = readFileSync('src/newtab/newtab-controller.ts', 'utf8')
   const optionsAppSrc = readFileSync('src/options/OptionsApp.tsx', 'utf8')
-  assert.equal(digestSrc.includes('#bookmark-history'), false)
-  assert.equal(digestSrc.includes('getOptionsInboxUrl'), true)
+  assert.equal(inboxPanelSrc.includes('#bookmark-history'), false)
+  assert.equal(inboxPanelSrc.includes('actions.onOpenInboxPage()'), true)
   const handlerIdx = controllerSrc.indexOf('function handleOpenInboxFromWidget')
   assert.ok(handlerIdx >= 0)
-  const handlerBody = controllerSrc.slice(handlerIdx, handlerIdx + 120)
+  const handlerBody = controllerSrc.slice(handlerIdx, handlerIdx + 160)
   assert.equal(handlerBody.includes("openOptionsHash('#inbox')"), true)
 
   const cmdStart = controllerSrc.indexOf("id: 'open-inbox'")
   assert.ok(cmdStart >= 0)
   const cmdBlock = controllerSrc.slice(cmdStart, controllerSrc.indexOf('},', cmdStart) + 2)
   assert.equal(cmdBlock.includes('#bookmark-history'), false)
-  assert.equal(cmdBlock.includes('handleOpenInboxFromWidget()'), true)
-  assert.match(cmdBlock, /待整理队列/)
+  assert.equal(cmdBlock.includes("openNewtabBookmarkInbox('inbox')"), true)
+  assert.match(cmdBlock, /待整理/)
   assert.doesNotMatch(cmdBlock, /自动分析记录/)
 
   const openFnStart = controllerSrc.indexOf('function openOptionsHash(')
@@ -67,7 +67,7 @@ test('NewtabDigestModule and newtab-controller open #inbox instead of #bookmark-
   assert.equal(createTabBody.includes('onCreated'), true)
   assert.equal(createTabBody.includes('chrome.runtime?.lastError'), true)
 
-  // Existing AI bookmark history route stays intact in OptionsApp
-  assert.equal(optionsAppSrc.includes("sectionKey === 'bookmark-history'"), true)
+  // AI bookmark history is now integrated under #ai with legacy #bookmark-history alias
+  assert.equal(optionsAppSrc.includes("sectionKey === 'ai'"), true)
   assert.equal(optionsAppSrc.includes("sectionKey === 'inbox'"), true)
 })

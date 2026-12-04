@@ -22,25 +22,24 @@ import {
 import { NEWTAB_BACKUP_FIELDS, normalizeNewTabBackup } from './backup-newtab.js'
 import { BACKUP_PREFERENCE_FIELDS, normalizeBackupPreferences } from './backup-preferences.js'
 import { CUSTOM_BANGS_STORAGE_KEY } from '../newtab/custom-bangs.js'
-import { AMBIENT_SOUND_PREFS_STORAGE_KEY } from '../newtab/ambient-sound.js'
-import { NEWTAB_COUNTDOWN_STORAGE_KEY } from '../newtab/newtab-countdown.js'
-import { NEWTAB_CALCULATOR_STORAGE_KEY } from '../newtab/newtab-calculator.js'
-import { NEWTAB_FREQUENT_SITES_STORAGE_KEY } from '../newtab/newtab-frequent-sites.js'
-import { NEWTAB_HABITS_STORAGE_KEY } from '../newtab/newtab-habits.js'
+import { NEWTAB_CALCULATOR_STORAGE_KEY } from './newtab-calculator-core.js'
 import { NEWTAB_PRIVACY_MODE_STORAGE_KEY } from '../newtab/newtab-privacy.js'
-import { NEWTAB_QUOTE_STORAGE_KEY } from '../newtab/newtab-quote.js'
+import { NEWTAB_QUOTE_STORAGE_KEY } from './newtab-quote-core.js'
 import { NEWTAB_SNIPPETS_STORAGE_KEY } from './newtab-snippets-core.js'
-import { NEWTAB_SPACES_STORAGE_KEY } from '../newtab/newtab-spaces.js'
-import { NEWTAB_WEATHER_PREFS_STORAGE_KEY } from '../newtab/newtab-weather.js'
-import { NEWTAB_WORLD_CLOCK_STORAGE_KEY } from '../newtab/newtab-world-clock.js'
 import { BOOKMARK_REMINDERS_STORAGE_KEY } from './bookmark-reminders.js'
 import { READ_LATER_STORAGE_KEY } from './read-later.js'
 import { RSS_CACHE_STORAGE_KEY, RSS_FEEDS_STORAGE_KEY } from './rss-feed.js'
-import {
-  NEWTAB_CLOCK_PREFS_STORAGE_KEY,
-  NEWTAB_FOCUS_STORAGE_KEY,
-  NEWTAB_NOTES_STORAGE_KEY
-} from '../newtab/newtab-widgets-data.js'
+import { NEWTAB_CLOCK_PREFS_STORAGE_KEY } from '../newtab/newtab-widgets-data.js'
+
+const AMBIENT_SOUND_PREFS_STORAGE_KEY = NEWTAB_BACKUP_FIELDS.ambientSoundPrefs
+const NEWTAB_COUNTDOWN_STORAGE_KEY = NEWTAB_BACKUP_FIELDS.countdown
+const NEWTAB_FREQUENT_SITES_STORAGE_KEY = NEWTAB_BACKUP_FIELDS.frequentSitesPrefs
+const NEWTAB_HABITS_STORAGE_KEY = NEWTAB_BACKUP_FIELDS.habits
+const NEWTAB_SPACES_STORAGE_KEY = NEWTAB_BACKUP_FIELDS.spaces
+const NEWTAB_WEATHER_PREFS_STORAGE_KEY = NEWTAB_BACKUP_FIELDS.weatherPrefs
+const NEWTAB_WORLD_CLOCK_STORAGE_KEY = NEWTAB_BACKUP_FIELDS.worldClock
+const NEWTAB_FOCUS_STORAGE_KEY = NEWTAB_BACKUP_FIELDS.focus
+const NEWTAB_NOTES_STORAGE_KEY = NEWTAB_BACKUP_FIELDS.notes
 import {
   WALLPAPER_DAILY_STORAGE_KEY,
   WALLPAPER_FAVORITES_STORAGE_KEY

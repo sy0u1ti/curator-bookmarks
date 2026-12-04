@@ -10,7 +10,6 @@ import {
   type ContentSnapshotIndex,
   type ContentSnapshotSettings
 } from '../../shared/content-snapshots.js'
-import type { FolderCleanupSplitUndo } from '../../shared/folder-cleanup.js'
 
 export function createEmptyIgnoreRules() {
   return {
@@ -189,18 +188,6 @@ export const contentSnapshotState = {
   aiRunError: '',
   aiRunSavedCount: 0,
   aiRunFailedCount: 0
-}
-
-export const folderCleanupState = {
-  rootNode: null as chrome.bookmarks.BookmarkTreeNode | null,
-  suggestions: [] as any[],
-  selectedSuggestionId: '',
-  statusMessage: '',
-  lastAnalyzedAt: 0,
-  running: false,
-  executing: false,
-  executedSuggestionIds: new Set<string>(),
-  lastSplitUndo: null as FolderCleanupSplitUndo | null
 }
 
 export const aiNamingState = {

@@ -5,7 +5,7 @@ import {
   isEarlyMorningReminderWindow,
   type BookmarkReminderItem
 } from '../../../shared/bookmark-reminders'
-import { isSafeHttpUrl } from '../../../shared/url-bulk-replace'
+import { isSafeHttpUrl } from '../../../shared/safe-url'
 import { cx } from '../../../ui/base/utils'
 import { Icon } from '../../../ui/icons/Icon'
 import type { NewTabRecordOpenHandler } from './types'

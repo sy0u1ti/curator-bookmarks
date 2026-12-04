@@ -120,24 +120,17 @@ try {
 
   await page.goto(origin + '/src/newtab/newtab.html')
   await page.getByRole('button', { name: '打开设置', exact: true }).click()
-  await page.getByRole('tab', { name: '玻璃', exact: true }).click()
-  const custom = await page.evaluate(async () => (await chrome.storage.local.get('curatorBookmarkNewTabGlassSettings')).curatorBookmarkNewTabGlassSettings)
-  const blur = page.getByRole('slider', { name: '玻璃模糊', exact: true })
-  await blur.waitFor()
-  await blur.press('Home')
-  await page.waitForFunction(async () => (await chrome.storage.local.get('curatorBookmarkNewTabGlassSettings')).curatorBookmarkNewTabGlassSettings?.blur === 0)
-  await page.getByRole('button', { name: '撤销本次调整', exact: true }).click()
-  await page.waitForFunction(async expected => {
-    const settings = (await chrome.storage.local.get('curatorBookmarkNewTabGlassSettings')).curatorBookmarkNewTabGlassSettings
-    return settings?.blur === expected.blur && settings.tint === expected.tint
-  }, custom)
-  await page.getByRole('slider', { name: '底色深浅', exact: true }).press('End')
-  await page.waitForFunction(async () => (await chrome.storage.local.get('curatorBookmarkNewTabGlassSettings')).curatorBookmarkNewTabGlassSettings?.tint === 60)
+  await page.getByRole('tab', { name: '外观', exact: true }).click()
+  await page.locator('#glass-style-preset').waitFor()
+  await page.locator('[data-glass-preset="clear"]').click()
+  await page.waitForFunction(async () => (await chrome.storage.local.get('curatorBookmarkNewTabGlassSettings')).curatorBookmarkNewTabGlassSettings?.tint === 8)
+  await page.locator('[data-glass-preset="dark"]').click()
+  await page.waitForFunction(async () => (await chrome.storage.local.get('curatorBookmarkNewTabGlassSettings')).curatorBookmarkNewTabGlassSettings?.tint === 36)
   await page.screenshot({ path: path.join(output, 'glass-controls.png') })
   await page.reload()
-  assert.equal(await page.evaluate(() => JSON.parse(localStorage.getItem('curator-newtab-glass-v1')).tint), 60)
+  assert.equal(await page.evaluate(() => JSON.parse(localStorage.getItem('curator-newtab-glass-v1')).tint), 36)
 
-  // R4-5: New Tab command palette & Digest widget both open #inbox, triage same item, show empty state, and retry failed opens
+  // R4-5: New Tab command palette & Inbox popover both open #inbox, triage same item, show empty state, and retry failed opens
   const r45Item = await worker.evaluate(async () => {
     const r45Folder = await chrome.bookmarks.create({ parentId: '1', title: 'R4-5 待整理夹' })
     const bm = await chrome.bookmarks.create({ parentId: r45Folder.id, title: 'R4-5 队列验证书签', url: 'https://r4-5.invalid/triage-single' })
@@ -154,8 +147,7 @@ try {
     }
     await chrome.storage.local.set({
       curatorBookmarkInboxState: { version: 1, folderId: r45Folder.id, items: [item] },
-      curatorBookmarkAddHistory: [],
-      curatorBookmarkNewTabModuleSettings: { digest: true }
+      curatorBookmarkAddHistory: []
     })
     return item
   })
@@ -164,16 +156,19 @@ try {
   await searchBox.waitFor()
   await searchBox.click()
   await searchBox.fill('>待整理')
-  const openInboxOption = page.locator('#newtab-search-suggestions [role="option"]').filter({ hasText: '打开待整理' }).first()
+  const openInboxOption = page.locator('#newtab-search-suggestions [role="option"]').filter({ hasText: '打开书签收件箱 · 待整理' }).first()
   await openInboxOption.waitFor()
   const optionText = await openInboxOption.innerText()
-  assert.match(optionText, /待整理队列/)
+  assert.match(optionText, /待整理/)
   assert.doesNotMatch(optionText, /自动分析记录/)
   await searchBox.press('ArrowDown')
-  await page.waitForFunction(() => document.querySelector('#newtab-search-suggestions [role="option"][aria-selected="true"]')?.textContent?.includes('打开待整理'))
+  await page.waitForFunction(() => document.querySelector('#newtab-search-suggestions [role="option"][aria-selected="true"]')?.textContent?.includes('打开书签收件箱 · 待整理'))
+  await searchBox.press('Enter')
+  await page.locator('#newtab-inbox-popover-content').waitFor()
+  await page.locator('#newtab-inbox-popover-content').getByText(r45Item.title, { exact: true }).waitFor()
   const [cmdInboxPage] = await Promise.all([
     context.waitForEvent('page'),
-    searchBox.press('Enter')
+    page.getByRole('button', { name: '在管理页打开待整理', exact: true }).click()
   ])
   await cmdInboxPage.waitForLoadState('domcontentloaded')
   assert.equal(cmdInboxPage.url(), origin + '/src/options/options.html#inbox')
@@ -229,11 +224,9 @@ try {
   await page.waitForFunction(() => Boolean(window.__r45TabsState?.otherPending))
 
   // Trigger #inbox which fails with string rejection '策略限制'
-  await searchBox.click()
-  await searchBox.fill('>待整理')
-  await openInboxOption.waitFor()
-  await searchBox.press('ArrowDown')
-  await searchBox.press('Enter')
+  await page.locator('#newtab-inbox-trigger').click()
+  await page.locator('#newtab-inbox-popover-content').waitFor()
+  await page.getByRole('button', { name: '在管理页打开待整理', exact: true }).click()
   const noticeToast = page.locator('[data-toast-id="newtab-notice-toast"]')
   await noticeToast.waitFor()
   assert.match(await noticeToast.innerText(), /无法打开待整理/)
@@ -277,13 +270,12 @@ try {
   await page.keyboard.press('Escape')
   await page.locator('#background-status').waitFor({ state: 'hidden' })
 
-  // Digest widget entry opens the same #inbox queue, completes triage, and shows empty state
-  const inboxWidgetTab = page.locator('#newtab-digest-tab-inbox')
-  await inboxWidgetTab.waitFor()
-  await inboxWidgetTab.click()
+  // Inbox popover entry opens the same #inbox queue, completes triage, and shows empty state
+  await page.locator('#newtab-inbox-trigger').click()
+  await page.locator('#newtab-inbox-tab-inbox').waitFor()
   const [widgetInboxPage] = await Promise.all([
     context.waitForEvent('page'),
-    page.getByRole('button', { name: '前往整理', exact: true }).click()
+    page.getByRole('button', { name: '在管理页打开待整理', exact: true }).click()
   ])
   await widgetInboxPage.waitForLoadState('domcontentloaded')
   assert.equal(widgetInboxPage.url(), origin + '/src/options/options.html#inbox')
@@ -294,14 +286,16 @@ try {
   await widgetInboxPage.getByText('没有待整理的书签', { exact: true }).waitFor()
   await widgetInboxPage.close()
 
-  // Re-opening via command palette when queue is empty shows the inbox empty state
+  // Re-opening via command palette when queue is empty shows the inbox empty state inside popover & options #inbox
   await searchBox.click()
   await searchBox.fill('>待整理')
   await openInboxOption.waitFor()
   await searchBox.press('ArrowDown')
+  await searchBox.press('Enter')
+  await page.locator('#newtab-inbox-popover-content').waitFor()
   const [emptyInboxPage] = await Promise.all([
     context.waitForEvent('page'),
-    searchBox.press('Enter')
+    page.getByRole('button', { name: '在管理页打开待整理', exact: true }).click()
   ])
   await emptyInboxPage.waitForLoadState('domcontentloaded')
   assert.equal(emptyInboxPage.url(), origin + '/src/options/options.html#inbox')

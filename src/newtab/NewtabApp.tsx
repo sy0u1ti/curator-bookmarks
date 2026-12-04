@@ -7,6 +7,7 @@ import { SurfaceMaterialProvider } from '../ui/base/SurfaceMaterial'
 import { NewtabFloatingSurface, NewtabGlassSurface } from './components/NewtabGlassSurface'
 import { runIdle } from '../shared/idle'
 import { NewtabBackgroundLayer } from './components/NewtabBackgroundLayer'
+import { NewtabBookmarkInboxButton } from './components/NewtabBookmarkInboxButton'
 import { useNewtabAppChromeAttributes } from './components/NewtabBodyClassesHost'
 import { NewtabContentHost } from './components/NewtabContentHost'
 import { NewtabInstantWallpaperHost } from './components/NewtabInstantWallpaperHost'
@@ -49,14 +50,7 @@ import {
   dispatchNewtabRevertGalleryWallpaper,
   useNewtabBackgroundSettingsView
 } from './newtab-background-settings-store'
-import {
-  useNewtabDeleteToastView,
-  useNewtabNoticeToastView
-} from './newtab-delete-toast-store'
-import {
-  requestMuteNewtabFocusAudio,
-  useNewtabFocusAudio
-} from './focus-audio-store'
+import { closeNewtabBookmarkInbox } from './newtab-inbox-popover-store'
 import { useNewtabInstantWallpaperView } from './newtab-instant-wallpaper-store'
 import { useNewtabFolderSourceView } from './newtab-folder-source-store'
 import { setNewtabZenMode, useNewtabZenMode } from './newtab-zen-store'
@@ -89,7 +83,7 @@ const LOADING_VISIBILITY_CLASS = 'opacity-100 visible [transition:opacity_var(--
 const SETTINGS_TRIGGER_ZONE_BASE_CLASS = `settings-trigger-zone group/settings-trigger-zone fixed top-0 right-0 z-30 h-24 w-[min(360px,calc(100vw-18px))] ${LOADING_VISIBILITY_CLASS} ${NEWTAB_REDUCED_MOTION_SELF_CLASS}`
 const SETTINGS_TRIGGER_ZONE_VISIBLE_CLASS = 'pointer-events-none'
 const SETTINGS_TRIGGER_ZONE_AUTO_HIDE_CLASS = 'pointer-events-auto'
-const SETTINGS_TRIGGER_BUTTON_BASE_CLASS = `settings-trigger absolute top-[18px] right-[18px] inline-flex h-10 min-h-[34px] w-10 min-w-10 cursor-pointer items-center justify-center rounded-[var(--ui-radius-control)] border border-[var(--newtab-glass-stroke)] [border-width:var(--newtab-glass-stroke-width)] bg-[var(--newtab-glass-bg-fill)] p-0 text-center leading-none text-[var(--ui-text-secondary)] shadow-none outline-none pointer-events-auto [filter:var(--newtab-glass-drop)] [transition:opacity_var(--ui-motion-standard)_var(--ui-ease-standard),background-color_var(--ui-motion-standard)_var(--ui-ease-standard),border-color_var(--ui-motion-standard)_var(--ui-ease-standard),color_var(--ui-motion-standard)_var(--ui-ease-standard),transform_var(--ui-motion-standard)_var(--ui-ease-standard)] [-webkit-backdrop-filter:var(--newtab-glass-backdrop-filter)] [backdrop-filter:var(--newtab-glass-backdrop-filter)] hover:border-[var(--newtab-glass-slider-fill)] hover:text-[var(--ui-text-primary)] focus-visible:border-[var(--newtab-glass-slider-fill)] focus-visible:text-[var(--ui-text-primary)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-[3px] focus-visible:outline-[rgba(245,245,247,0.34)] aria-expanded:border-[var(--newtab-glass-slider-fill)] aria-expanded:text-[var(--ui-text-primary)] active:[transform:scale(var(--ui-press-scale))] motion-reduce:transition-none motion-reduce:transform-none [&_svg]:h-5 [&_svg]:w-5 [&_svg]:flex-none [&_svg]:fill-none [&_svg]:stroke-current [&_svg]:stroke-[1.8] [&_svg]:[stroke-linecap:round] [&_svg]:[stroke-linejoin:round] ${NEWTAB_REDUCED_MOTION_SELF_CLASS}`
+const SETTINGS_TRIGGER_BUTTON_BASE_CLASS = `settings-trigger relative inline-flex h-10 min-h-[34px] w-10 min-w-10 cursor-pointer items-center justify-center rounded-[var(--ui-radius-control)] border border-[var(--newtab-glass-stroke)] [border-width:var(--newtab-glass-stroke-width)] bg-[var(--newtab-glass-bg-fill)] p-0 text-center leading-none text-[var(--ui-text-secondary)] shadow-none outline-none pointer-events-auto [filter:var(--newtab-glass-drop)] [transition:opacity_var(--ui-motion-standard)_var(--ui-ease-standard),background-color_var(--ui-motion-standard)_var(--ui-ease-standard),border-color_var(--ui-motion-standard)_var(--ui-ease-standard),color_var(--ui-motion-standard)_var(--ui-ease-standard),transform_var(--ui-motion-standard)_var(--ui-ease-standard)] [-webkit-backdrop-filter:var(--newtab-glass-backdrop-filter)] [backdrop-filter:var(--newtab-glass-backdrop-filter)] hover:border-[var(--newtab-glass-slider-fill)] hover:text-[var(--ui-text-primary)] focus-visible:border-[var(--newtab-glass-slider-fill)] focus-visible:text-[var(--ui-text-primary)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-[3px] focus-visible:outline-[rgba(245,245,247,0.34)] aria-expanded:border-[var(--newtab-glass-slider-fill)] aria-expanded:text-[var(--ui-text-primary)] active:[transform:scale(var(--ui-press-scale))] motion-reduce:transition-none motion-reduce:transform-none [&_svg]:h-5 [&_svg]:w-5 [&_svg]:flex-none [&_svg]:fill-none [&_svg]:stroke-current [&_svg]:stroke-[1.8] [&_svg]:[stroke-linecap:round] [&_svg]:[stroke-linejoin:round] ${NEWTAB_REDUCED_MOTION_SELF_CLASS}`
 const SETTINGS_TRIGGER_BUTTON_VISIBLE_CLASS = 'opacity-100'
 const SETTINGS_TRIGGER_BUTTON_AUTO_HIDE_CLASS = 'translate-x-2 -translate-y-2 scale-[0.98] opacity-0 group-hover/settings-trigger-zone:translate-x-0 group-hover/settings-trigger-zone:translate-y-0 group-hover/settings-trigger-zone:scale-100 group-hover/settings-trigger-zone:opacity-100 group-focus-within/settings-trigger-zone:translate-x-0 group-focus-within/settings-trigger-zone:translate-y-0 group-focus-within/settings-trigger-zone:scale-100 group-focus-within/settings-trigger-zone:opacity-100 aria-expanded:translate-x-0 aria-expanded:translate-y-0 aria-expanded:scale-100 aria-expanded:opacity-100 [@media(hover:none)]:translate-x-0 [@media(hover:none)]:translate-y-0 [@media(hover:none)]:scale-100 [@media(hover:none)]:opacity-100'
 const SETTINGS_BACKDROP_BASE_CLASS = 'settings-backdrop fixed inset-0 z-[10015] bg-transparent pointer-events-none'
@@ -210,9 +204,6 @@ function NewtabShell({ onOpenSettings }: { onOpenSettings: () => void }) {
   const appChromeAttributes = useNewtabAppChromeAttributes()
   const zenMode = useNewtabZenMode()
   const privacyMode = useNewtabPrivacyMode()
-  const focusAudio = useNewtabFocusAudio()
-  const deleteToast = useNewtabDeleteToastView()
-  const noticeToast = useNewtabNoticeToastView()
   const wallpaperGalleryView = useWallpaperGalleryModalView()
   const shortcutsOpen = useNewtabShortcutsOpen()
   const autoHideSettingsTrigger = folderSource.general.hideSettingsTrigger
@@ -229,34 +220,12 @@ function NewtabShell({ onOpenSettings }: { onOpenSettings: () => void }) {
   const [wallpaperGalleryRequested, setWallpaperGalleryRequested] = useState(false)
   const [shortcutsRequested, setShortcutsRequested] = useState(false)
   const hideMainShell = zenMode || (settingsDrawerOpen && settingsDrawerModal)
-  const activeFocusAudioLabel = focusAudio.soundLabel || '专注声场'
-  const focusAudioMuteAriaLabel = `暂停背景音（${activeFocusAudioLabel}）`
-  const showCornerFocusAudioPill =
-    focusAudio.playing &&
-    !zenMode &&
-    !settingsDrawerOpen &&
-    !deleteToast &&
-    !noticeToast
   const settingsBackgroundProps = settingsDrawerOpen && settingsDrawerModal
     ? {
         'aria-hidden': true,
         inert: true
       }
     : {}
-
-  const handleMuteFocusAudio = (
-    restoreZenExitFocus: boolean,
-    triggerButton: HTMLButtonElement
-  ) => {
-    const shouldRestoreFocus =
-      restoreZenExitFocus &&
-      document.activeElement === triggerButton &&
-      triggerButton.matches(':focus-visible')
-    requestMuteNewtabFocusAudio()
-    if (shouldRestoreFocus) {
-      zenExitButtonRef.current?.focus()
-    }
-  }
 
   useEffect(() => {
     void hydrateNewtabPrivacyMode()
@@ -414,25 +383,40 @@ function NewtabShell({ onOpenSettings }: { onOpenSettings: () => void }) {
         )}
         aria-hidden={zenMode || undefined}
       >
-        <NewtabGlassSurface as={Button}
-          id="newtab-settings-trigger"
-          className={getSettingsTriggerButtonClass(autoHideSettingsTrigger)}
-          ref={settingsTriggerRef}
-          type="button"
-          aria-label="打开设置"
-          aria-controls="newtab-settings-drawer"
-          aria-expanded={settingsDrawerOpen ? 'true' : 'false'}
-          aria-hidden={settingsDrawerOpen || zenMode || undefined}
-          tabIndex={settingsDrawerOpen || zenMode ? -1 : 0}
-          {...settingsBackgroundProps}
-          onClick={() => {
-            setSettingsDrawerHostRequested(true)
-            onOpenSettings()
-          }}
-          unstyled
-        >
-          <Icon name="Settings" size={18} aria-hidden="true" />
-        </NewtabGlassSurface>
+        <div className="pointer-events-none absolute top-[18px] right-[18px] flex items-center gap-2">
+          {!privacyMode ? (
+            <NewtabBookmarkInboxButton
+              buttonClassName={getSettingsTriggerButtonClass(autoHideSettingsTrigger)}
+              backgroundProps={settingsBackgroundProps}
+              hidden={settingsDrawerOpen || zenMode || privacyMode}
+              onBeforeOpen={() => {
+                if (settingsDrawerOpen) {
+                  dispatchNewtabSettingsDrawerOpenChange(false)
+                }
+              }}
+            />
+          ) : null}
+          <NewtabGlassSurface as={Button}
+            id="newtab-settings-trigger"
+            className={getSettingsTriggerButtonClass(autoHideSettingsTrigger)}
+            ref={settingsTriggerRef}
+            type="button"
+            aria-label="打开设置"
+            aria-controls="newtab-settings-drawer"
+            aria-expanded={settingsDrawerOpen ? 'true' : 'false'}
+            aria-hidden={settingsDrawerOpen || zenMode || undefined}
+            tabIndex={settingsDrawerOpen || zenMode ? -1 : 0}
+            {...settingsBackgroundProps}
+            onClick={() => {
+              closeNewtabBookmarkInbox()
+              setSettingsDrawerHostRequested(true)
+              onOpenSettings()
+            }}
+            unstyled
+          >
+            <Icon name="Settings" size={18} aria-hidden="true" />
+          </NewtabGlassSurface>
+        </div>
       </div>
 
       <Button
@@ -476,22 +460,6 @@ function NewtabShell({ onOpenSettings }: { onOpenSettings: () => void }) {
             <Icon name="Eye" size={14} aria-hidden="true" />
             <span>退出专注壁纸模式 · Alt+Z</span>
           </NewtabGlassSurface>
-          {focusAudio.playing ? (
-            <NewtabGlassSurface
-              as={Button}
-              id="newtab-zen-audio-mute"
-              tone="chip"
-              type="button"
-              className={ZEN_PILL_BUTTON_CLASS}
-              onClick={(event) => handleMuteFocusAudio(true, event.currentTarget)}
-              aria-label={focusAudioMuteAriaLabel}
-              title={focusAudioMuteAriaLabel}
-              unstyled
-            >
-              <Icon name="Volume2" size={14} className="shrink-0 text-ds-accent-text" aria-hidden="true" />
-              <span>{activeFocusAudioLabel}</span>
-            </NewtabGlassSurface>
-          ) : null}
         </div>
       ) : null}
       {privacyMode && !zenMode && !settingsDrawerOpen ? (
@@ -511,24 +479,6 @@ function NewtabShell({ onOpenSettings }: { onOpenSettings: () => void }) {
           >
             <Icon name="EyeOff" size={14} className="text-ds-accent-text" aria-hidden="true" />
             <span>退出隐私护盾 · Alt+P</span>
-          </NewtabGlassSurface>
-        </div>
-      ) : null}
-      {showCornerFocusAudioPill ? (
-        <div className="fixed bottom-[18px] left-[18px] z-30">
-          <NewtabGlassSurface
-            as={Button}
-            id="newtab-focus-audio-pill"
-            tone="chip"
-            type="button"
-            className={CORNER_PILL_BUTTON_CLASS}
-            onClick={(event) => handleMuteFocusAudio(false, event.currentTarget)}
-            aria-label={focusAudioMuteAriaLabel}
-            title={focusAudioMuteAriaLabel}
-            unstyled
-          >
-            <Icon name="Volume2" size={14} className="shrink-0 text-ds-accent-text" aria-hidden="true" />
-            <span>{activeFocusAudioLabel}</span>
           </NewtabGlassSurface>
         </div>
       ) : null}

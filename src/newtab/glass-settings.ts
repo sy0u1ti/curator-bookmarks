@@ -8,11 +8,34 @@ export interface NewtabGlassSettings {
   highlight: number
 }
 export type NewtabGlassSettingKey = keyof NewtabGlassSettings
+export type NewtabGlassPresetKey = 'clear' | 'frosted' | 'dark'
 export const GLASS_SETTINGS_CACHE_KEY = NEWTAB_GLASS_SETTINGS_LOCAL_CACHE_KEY
 
 // GlassSurface's Frosted path is controlled entirely by CSS.
 export const DEFAULT_GLASS_SETTINGS: Readonly<NewtabGlassSettings> = {
   tint: 13, blur: 12, saturation: 140, brightness: 100, highlight: 0
+}
+
+export const GLASS_STYLE_PRESETS: Readonly<Record<NewtabGlassPresetKey, Readonly<NewtabGlassSettings>>> = {
+  clear: { tint: 8, blur: 6, saturation: 120, brightness: 105, highlight: 20 },
+  frosted: { ...DEFAULT_GLASS_SETTINGS },
+  dark: { tint: 36, blur: 12, saturation: 110, brightness: 92, highlight: 0 }
+}
+
+export function resolveGlassStylePreset(settings: NewtabGlassSettings): NewtabGlassPresetKey | 'custom' {
+  for (const key of ['clear', 'frosted', 'dark'] as const) {
+    const preset = GLASS_STYLE_PRESETS[key]
+    if (
+      settings.tint === preset.tint &&
+      settings.blur === preset.blur &&
+      settings.saturation === preset.saturation &&
+      settings.brightness === preset.brightness &&
+      settings.highlight === preset.highlight
+    ) {
+      return key
+    }
+  }
+  return 'custom'
 }
 
 export const GLASS_SETTING_LIMITS: Record<NewtabGlassSettingKey, readonly [number, number, number]> = {

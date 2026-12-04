@@ -25,7 +25,6 @@ const settingsDrawerMode = read('src/newtab/settings-drawer-mode.ts')
 const bookmarkClasses = read('src/newtab/components/bookmarkTileClasses.ts')
 const folderClasses = read('src/newtab/components/folderSectionClasses.ts')
 const bookmarkContent = read('src/newtab/components/NewtabBookmarkContent.tsx')
-const spacesPinnedTab = read('src/newtab/components/widgets/SpacesPinnedTab.tsx')
 const newtabController = read('src/newtab/newtab-controller.ts')
 const popupChips = read('src/popup/components/PopupSearchChips.tsx')
 const popupActivity = read('src/popup/components/PopupActivityHost.tsx')
@@ -268,10 +267,9 @@ assert.ok(
 assert.ok(
   bookmarkClasses.includes('touch-pan-y') &&
     bookmarkClasses.includes('h-10 w-10') &&
-    spacesPinnedTab.includes('touch-pan-y') &&
     folderClasses.includes('curator-compact-hit-target') &&
     bookmarkContent.includes('data-bookmark-drag-handle'),
-  'Coarse pointers need dedicated 40px drag affordances while bookmark and pinned tiles retain vertical panning.'
+  'Coarse pointers need dedicated 40px drag affordances while bookmark tiles retain vertical panning.'
 )
 
 assert.ok(
@@ -285,8 +283,6 @@ assert.ok(
 assert.ok(
   bookmarkContent.includes('aria-keyshortcuts') &&
     bookmarkContent.includes('aria-live="polite"') &&
-    spacesPinnedTab.includes('aria-keyshortcuts') &&
-    spacesPinnedTab.includes('handleTileKeyDown') &&
     newtabController.includes('reorderBookmarkByKeyboard') &&
     newtabController.includes('reorderFolderByKeyboard'),
   'Every New Tab reorder path must have keyboard commands, focus follow-through, and announcements.'

@@ -77,7 +77,7 @@ try {
   const guideCard = () => page.locator('#availability article').filter({ hasText: seeded.guide.title }).first()
   const baselineCard = await guideCard().boundingBox()
   const baselineCopy = await guideCard().innerText()
-  const sections = ['bookmarks','general','inbox','backup','availability','history','redirects','ignore','duplicates','recycle','ai-settings','ai','bookmark-history']
+  const sections = ['bookmarks','general','inbox','backup','availability','history','redirects','ignore','tags','url-cleaner','rules','duplicates','recycle','ai-settings','ai']
   const pages = []
   for (const width of [1440, 1100, 390]) {
     await page.setViewportSize({ width, height: width === 390 ? 844 : 1000 })

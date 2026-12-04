@@ -200,9 +200,11 @@ try {
 
   const newtabInbox = await openSurface('newtab')
   await newtabInbox.page.evaluate(() => window.__releaseStartupTree())
-  await newtabInbox.page.locator('#newtab-digest-module').waitFor({ state: 'visible', timeout: 10_000 })
+  await newtabInbox.page.locator('#newtab-inbox-trigger').waitFor({ state: 'visible', timeout: 10_000 })
+  await newtabInbox.page.locator('#newtab-inbox-trigger').click()
+  await newtabInbox.page.locator('#newtab-inbox-popover').waitFor({ state: 'visible', timeout: 10_000 })
   await newtabInbox.page.waitForTimeout(300)
-  assert.equal(await newtabInbox.page.evaluate(() => window.__startup.treeReads), 1, 'New Tab with Digest + pending inbox items must keep treeReads === 1')
+  assert.equal(await newtabInbox.page.evaluate(() => window.__startup.treeReads), 1, 'New Tab with Bookmark Inbox + pending inbox items must keep treeReads === 1')
   assert.deepEqual(newtabInbox.errors, [])
   await newtabInbox.page.close()
 

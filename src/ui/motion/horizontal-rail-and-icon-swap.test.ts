@@ -67,19 +67,9 @@ test('four high-frequency action buttons adopt .t-icon-swap with tokenized blur 
 
   const smart = readFileSync('src/popup/components/PopupSmartClassifier.tsx', 'utf8')
   const rl = readFileSync('src/newtab/components/widgets/ReadLaterRow.tsx', 'utf8')
-  const snip = readFileSync('src/newtab/components/widgets/NotesSnippetsTab.tsx', 'utf8')
-  const hl = readFileSync('src/options/components/HighlightsLibraryPanel.tsx', 'utf8')
 
   assert.match(smart, /t-icon-swap[\s\S]*?name="Clock"[\s\S]*?name="Check"/)
   assert.match(rl, /t-icon-swap[\s\S]*?name="BookmarkPlus"[\s\S]*?name="Bookmark"/)
-  assert.match(snip, /t-icon-swap[\s\S]*?name="Copy"[\s\S]*?name="Check"/)
-  assert.ok((hl.match(/className="t-icon-swap/g) ?? []).length >= 3, 'HighlightsLibraryPanel copy buttons must use .t-icon-swap')
-  assert.match(hl, /copiedKey === 'all'/)
-  assert.match(hl, /copiedKey === `entry:\$\{entry\.bookmarkId\}`/)
-  assert.match(hl, /copiedKey === `clip:\$\{entry\.bookmarkId\}:\$\{clip\.blockIndex\}`/)
-  assert.match(snip, /isCopied \? ROW_ACTION_COPIED_BUTTON_CLASS : ROW_ACTION_BUTTON_CLASS/)
-  assert.match(hl, /data-\[copied=true\]:bg-ds-success-soft/)
-  assert.match(hl, /data-\[copied=true\]:text-ds-success-text/)
 
   const ctrl = readFileSync('src/newtab/newtab-controller.ts', 'utf8')
   assert.ok(

@@ -3,7 +3,6 @@ import { mkdtemp, mkdir } from 'node:fs/promises'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { extensionCommand } from '../testing/ego-extension-command.mjs'
-import { checkBulkDiffReuse, prepareBulkDiffFixture } from '../testing/bulk-replace-diff-scenario.mjs'
 
 async function ready(page) {
   await page.evaluate(async () => {
@@ -161,13 +160,6 @@ export async function checkEditingPreviews(task, { extension, output }) {
     await target.goto(base + surface)
     await ready(target)
   }
-  const status = value => target.waitForFunction(expected => document.querySelector('[data-inline-regex-status]')?.dataset.inlineRegexStatus === expected, value)
-  const geometry = () => target.evaluate(() => {
-    const result = document.querySelector('[aria-labelledby="bulk-replace-preview-title"]')
-    const action = document.querySelector('#bulk-replace-regex-feedback').parentElement.nextElementSibling
-    const top = node => { let value = node.getBoundingClientRect().top; for (let parent = node.parentElement; parent; parent = parent.parentElement) value += parent.scrollTop; return value }
-    return [top(action), top(result), document.querySelector('#bulk-replace-regex-feedback').clientHeight]
-  })
   const media = value => target.cdp('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value }] })
   try {
     await open('options/options.html#general')
@@ -183,37 +175,6 @@ export async function checkEditingPreviews(task, { extension, output }) {
       await target.cdp('Emulation.setDeviceMetricsOverride', { width, height: 900, deviceScaleFactor: 1, mobile: false })
       await target.cdp('Emulation.setFocusEmulationEnabled', { enabled: true })
       await media('no-preference')
-      await open('options/options.html#url-cleaner:replace')
-      await target.waitForSelector('#bulk-replace-find', { state: 'visible' })
-      await target.waitForFunction(() => document.querySelector('#bulk-replace-regex-toggle')?.disabled === false)
-      await target.click('loc=role:switch[name="正则表达式"]')
-      await target.fill('#bulk-replace-find', '^http://(docs[.]example[.]com)/v1/(.*)$')
-      await target.fill('#bulk-replace-target', 'https://$1/v2/$2')
-      await target.click('loc=role:button[name="预览替换"]')
-      await target.waitForSelector('#bulk-replace-preview-title', { state: 'visible' })
-      const row = await target.evaluate(() => {
-        const section = document.querySelector('[aria-labelledby="bulk-replace-preview-title"]'), item = section.querySelector('li')
-        const parts = kind => Array.from(item.querySelectorAll('[data-diff-segment="' + kind + '"]'), node => node.textContent)
-        return { removed: parts('removed'), added: parts('added'), padding: [section.firstElementChild, item].map(node => getComputedStyle(node).paddingTop), overflow: document.documentElement.scrollWidth - innerWidth }
-      })
-      assert.deepEqual(row.removed, ['1']); assert.deepEqual(row.added, ['s', '2']); assert.deepEqual(row.padding, ['12px', '12px']); assert.ok(row.overflow <= 0)
-      await target.fill('#bulk-replace-regex-sample', 'https://x.test/abc')
-      await target.fill('#bulk-replace-target', '$1-x')
-      await target.fill('#bulk-replace-find', '(abc)')
-      await status('matched'); await ready(target)
-      assert.match(await target.evaluate(() => document.querySelector('[data-inline-regex-output]').textContent), /abc-x$/)
-      const baseline = await geometry()
-      await target.fill('#bulk-replace-find', '['); await status('invalid'); await ready(target)
-      assert.match(await target.evaluate(() => document.querySelector('#bulk-replace-regex-feedback [role="alert"]').textContent), /语法/)
-      assert.deepEqual(await geometry(), baseline)
-      await target.fill('#bulk-replace-find', '(a)'); await target.fill('#bulk-replace-regex-sample', 'https://x.test/' + 'a'.repeat(400)); await status('matched'); await ready(target)
-      const long = await target.evaluate(() => { const slot = document.querySelector('#bulk-replace-regex-feedback'); return [document.querySelector('[data-inline-regex-status]').textContent, slot.textContent.includes('前 64 处'), slot.scrollHeight > slot.clientHeight] })
-      assert.deepEqual(long, ['命中 400 处', true, true]); assert.deepEqual(await geometry(), baseline)
-      await target.screenshot({ path: path.join(output, 'regex-' + width + '.png') })
-      await open('options/options.html#url-cleaner:titles')
-      await target.waitForSelector('#url-title-cleaner-panel [data-diff-segment="removed"]', { state: 'visible' })
-      const title = await target.evaluate(() => { const parts = [...document.querySelector('#url-title-cleaner-panel li').querySelectorAll('[data-diff-segment]')]; return { removed: parts.filter(node => node.dataset.diffSegment === 'removed').map(node => node.textContent), colors: parts.filter(node => node.dataset.diffSegment === 'unchanged').map(node => getComputedStyle(node).color), neutral: getComputedStyle(document.querySelector('#url-title-cleaner-panel .text-ds-text-secondary')).color } })
-      assert.deepEqual(title.removed, ['(3) ', ' - 知乎']); assert.equal(title.colors.at(-1), title.neutral)
       await open(width === 390 ? 'sidepanel/sidepanel.html' : 'popup/popup.html')
       const input = '[data-quicklink-input="ticket"]'
       const show = async () => {
@@ -261,9 +222,9 @@ export async function checkEditingPreviews(task, { extension, output }) {
         newtabMotion.push(await checkEscapeExit(target, newtabInput, '.newtab-search-input', reduced))
       }
       if (width === 390) { await media('no-preference'); await checkPairQuicklink(target, 'newtab', output) }
-      report.push({ width, row, feedbackHeight: baseline[2], anchorShift: 0, motion, newtabMotion, shortcuts: ['Ctrl+Alt', 'Meta+Alt'] })
+      report.push({ width, anchorShift: 0, motion, newtabMotion, shortcuts: ['Ctrl+Alt', 'Meta+Alt'] })
     }
-    return { viewports: report, resultDiffCalls: await checkBulkDiffReuse(target, id) }
+    return { viewports: report }
   } finally {
     await extensionCommand(task, management, 'Extensions.uninstall', { id })
   }
@@ -274,6 +235,5 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   const temp = path.resolve('.tmp'); await mkdir(temp, { recursive: true })
   const root = await mkdtemp(path.join(temp, 'editing-previews-'))
   const extension = await prepareIsolatedQaExtension({ name: 'Curator QA Editing Previews', root })
-  await prepareBulkDiffFixture(extension)
   await runEgoScenario({ root, title: 'Curator editing previews ' + Date.now(), scenarioFile: fileURLToPath(import.meta.url), exportName: 'checkEditingPreviews', config: { extension, output: root } })
 }

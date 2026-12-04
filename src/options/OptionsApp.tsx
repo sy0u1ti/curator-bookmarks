@@ -81,7 +81,6 @@ import { InputCaretHost } from '../ui/input-caret/InputCaretHost'
 import { SettingsSearch } from './components/SettingsSearch'
 import { useSettingsSearchTarget } from './useSettingsSearchTarget'
 import { useOptionsReadingPosition } from './useOptionsReadingPosition'
-import { captureOptionsNavigationSource } from './options-title-continuity'
 
 // A native promise suspends once even after it has settled, and React holds the
 // retried commit back for its 300ms fallback throttle, landing it mid-slide. A
@@ -110,11 +109,10 @@ const bookmarksPanel = preloadablePanel(() => import('./components/BookmarksMana
 const inboxPanel = preloadablePanel(() => import('./components/InboxPanel').then((module) => module.InboxPanel))
 const availabilityPanel = preloadablePanel(() => import('./components/AvailabilityPanel').then((module) => module.AvailabilityPanel))
 const aiAnalysisPanel = preloadablePanel(() => import('./components/AiAnalysisPanel').then((module) => module.AiAnalysisPanel))
-const bookmarkHistoryPanel = preloadablePanel(() => import('./components/BookmarkHistoryPanel').then((module) => module.BookmarkHistoryPanel))
 // These panels share one chunk. Reuse its resolved lazy boundary so moving to
 // another task panel does not suspend again after that chunk has loaded.
 const taskPanel = preloadablePanel(() => import('./components/TaskPanels').then((module) => module.TaskPanel))
-const insightsPanel = preloadablePanel(() => import('./components/BookmarkInsightsSection').then((module) => module.BookmarkInsightsPanel))
+const tagManagerPanel = preloadablePanel(() => import('./components/TagManagerPanel').then((module) => module.TagManagerSectionPanel))
 const urlCleanerPanel = preloadablePanel(() => import('./components/UrlCleanerSection').then((module) => module.UrlCleanerPanel))
 const domainRulesPanel = preloadablePanel(() => import('./components/DomainRulesSection').then((module) => module.DomainRulesPanel))
 const AiSettingsPanel = aiSettingsPanel.Panel
@@ -122,14 +120,13 @@ const BookmarksManagerPanel = bookmarksPanel.Panel
 const InboxPanel = inboxPanel.Panel
 const AvailabilityPanel = availabilityPanel.Panel
 const AiAnalysisPanel = aiAnalysisPanel.Panel
-const BookmarkHistoryPanel = bookmarkHistoryPanel.Panel
 const TaskPanel = taskPanel.Panel
-const BookmarkInsightsPanel = insightsPanel.Panel
+const TagManagerSectionPanel = tagManagerPanel.Panel
 const UrlCleanerPanel = urlCleanerPanel.Panel
 const DomainRulesPanel = domainRulesPanel.Panel
 
 const deferredToolboxPanels: Partial<Record<string, { preload: () => Promise<unknown> }>> = {
-  insights: insightsPanel,
+  tags: tagManagerPanel,
   'url-cleaner': urlCleanerPanel,
   rules: domainRulesPanel
 }
@@ -142,7 +139,7 @@ function preloadSectionOnIntent(section: string) {
 }
 
 function preloadOptionsPanels() {
-  for (const panel of [bookmarksPanel, aiSettingsPanel, inboxPanel, availabilityPanel, aiAnalysisPanel, bookmarkHistoryPanel, taskPanel]) {
+  for (const panel of [bookmarksPanel, aiSettingsPanel, inboxPanel, availabilityPanel, aiAnalysisPanel, taskPanel]) {
     // A failed preload stays retryable: navigating loads it again and reports the error.
     void panel.preload().catch(() => undefined)
   }
@@ -204,8 +201,8 @@ const bookmarkPrimaryLinks: NavLink[] = [
 
 const bookmarkLinks: NavLink[] = [
   { section: 'inbox', href: '#inbox', icon: 'Inbox', label: '待整理' },
-  { section: 'insights', href: '#insights', icon: 'Gauge', label: '书签库洞察' },
-  { section: 'url-cleaner', href: '#url-cleaner', icon: 'Sparkles', label: '整理与净化工具' },
+  { section: 'tags', href: '#tags', icon: 'Tag', label: '标签管理' },
+  { section: 'url-cleaner', href: '#url-cleaner', icon: 'Sparkles', label: '链接与目录净化' },
   { section: 'rules', href: '#rules', icon: 'ListChecks', label: '自动归类规则' },
   { section: 'duplicates', href: '#duplicates', icon: 'Copy', label: '重复书签检测' },
   { section: 'recycle', href: '#recycle', icon: 'Trash2', label: '回收站' }
@@ -213,8 +210,7 @@ const bookmarkLinks: NavLink[] = [
 
 const aiLinks: NavLink[] = [
   { section: 'ai-settings', href: '#ai-settings', icon: 'Settings', label: 'AI 服务配置' },
-  { section: 'ai', href: '#ai', icon: 'Bot', label: '书签智能分析' },
-  { section: 'bookmark-history', href: '#bookmark-history', icon: 'Clock', label: 'AI 整理记录' }
+  { section: 'ai', href: '#ai', icon: 'Bot', label: '书签智能分析' }
 ]
 
 const availabilitySectionKeys = new Set(availabilityLinks.map((link) => link.section))
@@ -721,18 +717,8 @@ export function OptionsApp() {
 
     event.preventDefault()
     if (navigation.key === sectionKey) {
-      const behavior = getMotionAwareScrollBehavior('smooth')
-      const main = optionsMainRef.current
-      const shell = optionsShellRef.current
-      if (main && main.scrollTop > 0) {
-        main.scrollTo({ top: 0, behavior })
-      } else if (shell && shell.scrollTop > 0) {
-        shell.scrollTo({ top: 0, behavior })
-      }
       return
     }
-    const labelEl = event.currentTarget.querySelector<HTMLElement>('.options-nav-label') ?? event.currentTarget
-    captureOptionsNavigationSource(labelEl)
     navigateToSectionHash(navigation.hash)
   }
 
@@ -811,8 +797,7 @@ function ActiveOptionsPanel({
   if (sectionKey === 'inbox') return <InboxPanel />
   if (sectionKey === 'availability') return <AvailabilityPanel hidden={false} />
   if (sectionKey === 'ai') return <AiAnalysisPanel hidden={false} />
-  if (sectionKey === 'bookmark-history') return <BookmarkHistoryPanel hidden={false} />
-  if (sectionKey === 'insights') return <BookmarkInsightsPanel hidden={false} />
+  if (sectionKey === 'tags') return <TagManagerSectionPanel hidden={false} />
   if (sectionKey === 'url-cleaner') return <UrlCleanerPanel hidden={false} />
   if (sectionKey === 'rules') return <DomainRulesPanel hidden={false} />
   return <TaskPanel hidden={false} sectionKey={sectionKey} />

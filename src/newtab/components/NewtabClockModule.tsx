@@ -26,7 +26,6 @@ import {
 } from '../newtab-widgets-data'
 import { useNewtabZenMode } from '../newtab-zen-store'
 import { NewtabGlassSurface } from './NewtabGlassSurface'
-import { NewtabTodayFocusPill } from './NewtabTodayFocusPill'
 
 const CLOCK_TICK_MS = 1000
 const GREETING_SAVE_DEBOUNCE_MS = 300
@@ -245,10 +244,6 @@ export function NewtabClockModule() {
     updatePrefs({ showLunar: !prefs.showLunar })
   }, [prefs.showLunar, updatePrefs])
 
-  const toggleTodayFocus = useCallback(() => {
-    updatePrefs({ showTodayFocus: !prefs.showTodayFocus })
-  }, [prefs.showTodayFocus, updatePrefs])
-
   const handleGreetingNameChange = useCallback(
     (event: ChangeEvent<HTMLInputElement>) => {
       const rawValue = event.target.value
@@ -409,8 +404,6 @@ export function NewtabClockModule() {
         </span>
       </p>
 
-      <NewtabTodayFocusPill enabled={prefs.showTodayFocus} />
-
       <div
         onContextMenu={stopControlContextMenu}
         className={cx(
@@ -461,19 +454,6 @@ export function NewtabClockModule() {
           className={PILL_BUTTON_CLASS}
         >
           农历
-        </NewtabGlassSurface>
-
-        <NewtabGlassSurface
-          as="button"
-          tone="chip"
-          type="button"
-          disabled={!isInteractive}
-          aria-pressed={prefs.showTodayFocus}
-          aria-label={prefs.showTodayFocus ? '隐藏今日焦点胶囊' : '显示今日焦点胶囊'}
-          onClick={toggleTodayFocus}
-          className={PILL_BUTTON_CLASS}
-        >
-          焦点
         </NewtabGlassSurface>
 
         <Popover

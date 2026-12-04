@@ -3,65 +3,14 @@ import {
   type PointerEvent as ReactPointerEvent
 } from 'react'
 import { createUiViewStoreSlice, useUiViewStoreSlice } from '../shared/ui-view-store.js'
-import type { NewTabWorkspaceSettings } from '../shared/newtab-workspace-settings.js'
-import type {
-  NewTabBookmarkItem,
-  NewTabRecordOpenHandler
-} from './components/widgets/types.js'
 import type { NewTabContentView } from './content-state.js'
-import type {
-  NewTabConsolidatedModuleKey,
-  NewTabMigratedSubTabHints,
-  NewTabModuleSettingKey,
-  NewTabWidgetPlacementMap,
-  NewTabWidgetSizeMap
-} from './module-settings.js'
 
 export interface NewtabContentLayoutNodes {
-  aboveZoneRef: HTMLElement | null
-  belowZoneRef: HTMLElement | null
-  footerZoneRef: HTMLElement | null
   page: HTMLElement | null
   primaryContent: HTMLElement | null
   primarySlot: HTMLElement | null
   shell: HTMLElement | null
   utilityStack: HTMLElement | null
-}
-
-export interface NewtabContentHostProps {
-  clock?: boolean
-  spaces: boolean
-  digest: boolean
-  reminders: boolean
-  rss: boolean
-  focus: boolean
-  countdown: boolean
-  worldClock: boolean
-  weather: boolean
-  notes: boolean
-  calculator: boolean
-  quote: boolean
-  order?: readonly NewTabModuleSettingKey[]
-  placement?: Partial<NewTabWidgetPlacementMap>
-  size?: Partial<NewTabWidgetSizeMap>
-  initialSubTabHints?: NewTabMigratedSubTabHints
-  onConsumeInitialTabHint?: (module: NewTabConsolidatedModuleKey) => void
-  sharedBookmarks?: readonly NewTabBookmarkItem[]
-  spaceBookmarks?: readonly NewTabBookmarkItem[]
-  digestBookmarks?: readonly NewTabBookmarkItem[]
-  openInNewTab?: boolean
-  openSpaceInNewTab?: boolean
-  openDigestInNewTab?: boolean
-  openRssInNewTab?: boolean
-  openRemindersInNewTab?: boolean
-  workspaceSettings?: NewTabWorkspaceSettings
-  onOpenBookmarkMenu?: (
-    bookmark: NewTabBookmarkItem,
-    event: ReactMouseEvent<HTMLElement>
-  ) => void
-  onRecordOpen?: NewTabRecordOpenHandler
-  onBookmarkCreated?: () => void
-  onOpenInbox?: () => void
 }
 
 export interface NewtabContentShellActions {
@@ -77,11 +26,6 @@ const EMPTY_SHELL_ACTIONS: NewtabContentShellActions = {
 const newtabContentStore = createUiViewStoreSlice<NewTabContentView | null>(
   'newtab',
   'content',
-  null
-)
-const newtabWidgetsDockStore = createUiViewStoreSlice<NewtabContentHostProps | null>(
-  'newtab',
-  'widgets-dock',
   null
 )
 let newtabContentLayoutNodes: NewtabContentLayoutNodes = createEmptyNewtabContentLayoutNodes()
@@ -116,18 +60,6 @@ export function getNewtabContentView(): NewTabContentView | null {
   return newtabContentStore.getState()
 }
 
-export function dispatchNewtabWidgetsDockProps(props: NewtabContentHostProps | null): void {
-  newtabWidgetsDockStore.setState(props)
-}
-
-export function getNewtabWidgetsDockProps(): NewtabContentHostProps | null {
-  return newtabWidgetsDockStore.getState()
-}
-
-export function useNewtabWidgetsDockProps(): NewtabContentHostProps | null {
-  return useUiViewStoreSlice(newtabWidgetsDockStore)
-}
-
 export function registerNewtabContentShellActions(actions: NewtabContentShellActions): () => void {
   newtabContentShellActions = actions
   return () => {
@@ -151,9 +83,6 @@ export function dispatchNewtabContentShellPointerDownCapture(
 
 export function createEmptyNewtabContentLayoutNodes(): NewtabContentLayoutNodes {
   return {
-    aboveZoneRef: null,
-    belowZoneRef: null,
-    footerZoneRef: null,
     page: null,
     primaryContent: null,
     primarySlot: null,

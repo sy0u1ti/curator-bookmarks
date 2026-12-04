@@ -7,7 +7,7 @@ import {
   expandParameterizedBookmarkUrl,
   formatParameterizedUrlPreview
 } from '../../shared/parameterized-bookmark'
-import { buildParameterizedUrlSegments } from '../../shared/url-diff-segments'
+import { buildParameterizedUrlSegments } from '../../shared/parameterized-bookmark'
 import { NewtabGlassSurface } from './NewtabGlassSurface'
 import type { NewtabBookmarkQuicklinkTarget } from '../newtab-bookmark-menu-store'
 

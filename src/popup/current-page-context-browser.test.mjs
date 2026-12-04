@@ -155,13 +155,15 @@ try {
   assert.equal(storedItems.length, 1)
   assert.equal(storedItems[0].url, 'https://qa-target8.test/post?id=2', 'Read-later enqueue must strip tracking query params')
 
-  // Verify live sync in New Tab SpacesReadLaterTab
+  // Verify live sync in New Tab Bookmark Inbox Read-Later tab
   const newtabPage = await context.newPage()
   await newtabPage.setViewportSize({ width: 1440, height: 900 })
   await newtabPage.goto('chrome://newtab/', { waitUntil: 'domcontentloaded' })
-  await newtabPage.locator('#newtab-spaces-module').waitFor({ state: 'visible', timeout: 10_000 })
-  await newtabPage.getByRole('tab', { name: /稍后阅读/ }).click()
-  await newtabPage.locator('#newtab-spaces-module', { hasText: 'Distinct Business Param Article 2' }).waitFor({ state: 'visible', timeout: 5_000 })
+  await newtabPage.locator('#newtab-inbox-trigger').waitFor({ state: 'visible', timeout: 10_000 })
+  await newtabPage.locator('#newtab-inbox-trigger').click()
+  await newtabPage.locator('#newtab-inbox-tab-read-later').waitFor({ state: 'visible', timeout: 10_000 })
+  await newtabPage.locator('#newtab-inbox-tab-read-later').click()
+  await newtabPage.locator('#newtab-inbox-popover', { hasText: 'Distinct Business Param Article 2' }).waitFor({ state: 'visible', timeout: 5_000 })
   await newtabPage.close()
 
   // External removal in storage flips Popup button reactively back to aria-pressed="false"

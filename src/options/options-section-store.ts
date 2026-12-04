@@ -18,6 +18,12 @@ export function normalizeOptionsSectionKey(key: string): OptionsSectionKey {
   if (key === 'ai-tag-data') {
     return 'backup'
   }
+  if (key === 'insights') {
+    return 'tags'
+  }
+  if (key === 'bookmark-history') {
+    return 'ai'
+  }
 
   return key in SECTION_META ? (key as OptionsSectionKey) : 'general'
 }
@@ -35,7 +41,13 @@ export function readOptionsSectionKey(): OptionsSectionKey {
 export function readOptionsSectionAnchor(): string {
   const raw = window.location.hash.replace(/^#/, '')
   const separatorIndex = raw.indexOf(':')
-  return separatorIndex >= 0 ? raw.slice(separatorIndex + 1) : ''
+  if (separatorIndex >= 0) {
+    return raw.slice(separatorIndex + 1)
+  }
+  if (raw === 'bookmark-history') {
+    return 'history'
+  }
+  return ''
 }
 
 export function getOptionsSectionNavigationFromLink(
@@ -73,7 +85,8 @@ const OPTIONS_EMPTY_STATE_CTA_NAVIGATION: Record<string, string> = {
   'redirect-info': '#redirects',
   'availability-info': '#availability',
   'recycle-info': '#recycle',
-  'open-insights': '#insights',
+  'open-tags': '#tags',
+  'open-insights': '#tags',
   'open-url-cleaner': '#url-cleaner',
   'open-rules': '#rules'
 }

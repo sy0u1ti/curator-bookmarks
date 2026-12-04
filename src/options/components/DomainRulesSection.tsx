@@ -1,6 +1,4 @@
 import {
-  lazy,
-  Suspense,
   useCallback,
   useEffect,
   useLayoutEffect,
@@ -28,7 +26,6 @@ import {
   getBookmarkTree,
   moveBookmark
 } from '../../shared/bookmarks-api.js'
-import { removeEmptyBookmarkFolderIfUnused } from '../../shared/domain-organizer.js'
 import { extractErrorMessage } from '../../shared/error-utils.js'
 import {
   areAllRoutingRulesEqual,
@@ -68,6 +65,7 @@ import {
   loadPowerToolboxLibrarySnapshot,
   normalizeRoutingRulePatternInput,
   parseRuleTagsInput,
+  removeEmptyBookmarkFolderIfUnused,
   reorderRoutingRules,
   resolveRulesForPlanning,
   resolveRuleTargetFolder,
@@ -83,11 +81,6 @@ import { showOptionsUndoToast } from './options-undo-toast-store.js'
 import { OptionActionsMenu, type OptionMenuAction } from './OptionActionsMenu.js'
 import { OptionPanelHeader } from './OptionPanelHeader.js'
 import {
-  OptionsSegmentedTabs,
-  OptionsSubPanelLoading,
-  type OptionsSegmentedTabItem
-} from './OptionsSegmentedTabs.js'
-import {
   createEmptyRoutingRuleDraft,
   createPresetRoutingRuleDraft,
   createRoutingRuleDraft,
@@ -96,32 +89,7 @@ import {
   type RoutingRuleDraftError
 } from './RoutingRuleEditor'
 
-const LazyDomainOrganizerPanel = lazy(() =>
-  import('./DomainOrganizerPanel.js').then((module) => ({ default: module.DomainOrganizerPanel }))
-)
-import {
-  navigateToOptionsSectionHash,
-  readOptionsSectionAnchor,
-  readOptionsSectionKey,
-  subscribeToOptionsSectionChanges
-} from '../options-section-store.js'
-
 type StatusTone = 'neutral' | 'success' | 'warning' | 'error'
-type RulesSectionTab = 'rules' | 'batch'
-const RULES_TAB_ITEMS: readonly OptionsSegmentedTabItem<RulesSectionTab>[] = [
-  {
-    value: 'rules',
-    label: '自动归类规则',
-    tabId: 'rules-tab-rules',
-    panelId: 'rules-rules-panel'
-  },
-  {
-    value: 'batch',
-    label: '按域名批量整理',
-    tabId: 'rules-tab-batch',
-    panelId: 'rules-batch-panel'
-  }
-]
 
 interface PreviewMatchItem extends RoutingRuleMatch {
   folderWillBeCreated: boolean
@@ -265,11 +233,6 @@ function buildBookmarkTreeUndoIndex(roots: readonly chrome.bookmarks.BookmarkTre
 }
 
 export function DomainRulesSection({ active = true }: DomainRulesSectionProps = {}) {
-  const initialAnchor = readOptionsSectionKey() === 'rules' ? readOptionsSectionAnchor() : ''
-  const [activeTab, setActiveTab] = useState<RulesSectionTab>(() =>
-    initialAnchor === 'batch' ? 'batch' : 'rules'
-  )
-  const [hasVisitedBatch, setHasVisitedBatch] = useState<boolean>(() => initialAnchor === 'batch')
   const [rules, setRules] = useState<BookmarkRoutingRule[]>([])
   const [loadingRules, setLoadingRules] = useState(true)
   const [savingRules, setSavingRules] = useState(false)
@@ -307,39 +270,6 @@ export function DomainRulesSection({ active = true }: DomainRulesSectionProps = 
   const loadRulesVersionRef = useRef(0)
   const previewVersionRef = useRef(0)
   const previewSnapshotRef = useRef<PreviewSnapshot | null>(null)
-
-  useEffect(() => {
-    const syncTabFromHash = () => {
-      if (readOptionsSectionKey() !== 'rules') {
-        return
-      }
-      const anchor = readOptionsSectionAnchor()
-      if (anchor === 'batch') {
-        setActiveTab('batch')
-        setHasVisitedBatch(true)
-      } else if (!anchor || anchor === 'rules') {
-        setActiveTab('rules')
-      }
-    }
-    const unsubscribe = subscribeToOptionsSectionChanges(syncTabFromHash)
-    window.addEventListener('popstate', syncTabFromHash)
-    window.addEventListener('hashchange', syncTabFromHash)
-    return () => {
-      unsubscribe()
-      window.removeEventListener('popstate', syncTabFromHash)
-      window.removeEventListener('hashchange', syncTabFromHash)
-    }
-  }, [])
-
-  const handleSelectTab = useCallback((nextTab: RulesSectionTab) => {
-    setActiveTab(nextTab)
-    if (nextTab === 'batch') {
-      setHasVisitedBatch(true)
-    }
-    navigateToOptionsSectionHash(nextTab === 'batch' ? '#rules:batch' : '#rules', {
-      revealTarget: false
-    })
-  }, [])
 
   const updatePreviewSnapshot = useCallback((nextSnapshot: PreviewSnapshot | null) => {
     previewSnapshotRef.current = nextSnapshot
@@ -1678,36 +1608,7 @@ export function DomainRulesSection({ active = true }: DomainRulesSectionProps = 
   }
 
   return (
-    <div>
-      <OptionsSegmentedTabs
-        ariaLabel="规则与整理视图"
-        value={activeTab}
-        items={RULES_TAB_ITEMS}
-        className="!p-1 [&_[role=tab]]:gap-2"
-        onValueChange={handleSelectTab}
-      />
-
-      <div
-        id="rules-batch-panel"
-        role="tabpanel"
-        aria-labelledby="rules-tab-batch"
-        className="flow-root outline-none"
-        hidden={activeTab !== 'batch'}
-      >
-        {hasVisitedBatch ? (
-          <Suspense fallback={<OptionsSubPanelLoading />}>
-            <LazyDomainOrganizerPanel active={active && activeTab === 'batch'} />
-          </Suspense>
-        ) : null}
-      </div>
-
-      <div
-        id="rules-rules-panel"
-        role="tabpanel"
-        aria-labelledby="rules-tab-rules"
-        className="flow-root outline-none"
-        hidden={activeTab !== 'rules'}
-      >
+    <div id="rules-rules-panel" className="flow-root outline-none">
         <section ref={rulesCardRef} className={RULES_CARD_CLASS} aria-labelledby="rules-list-title">
           <div className={RULES_CARD_HEADER_CLASS}>
             <div className="min-w-0">
@@ -1928,7 +1829,7 @@ export function DomainRulesSection({ active = true }: DomainRulesSectionProps = 
 
             <MotionDisclosure open={previewMatches.length > 0}>
               <ul
-                className="m-0 max-h-[420px] list-none overflow-y-auto overscroll-contain border-t border-ds-border-subtle p-0"
+                className="ds-scrollbar m-0 max-h-[420px] list-none overflow-y-auto overscroll-contain border-t border-ds-border-subtle p-0"
                 aria-label="匹配预览"
               >
                 {listedPreviewMatches.slice(0, visibleLimit).map((match) => (
@@ -1980,7 +1881,6 @@ export function DomainRulesSection({ active = true }: DomainRulesSectionProps = 
             </MotionDisclosure>
           </section>
         ) : null}
-      </div>
     </div>
   )
 }

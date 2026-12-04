@@ -4,7 +4,7 @@ export async function runModelsDevBrowserChecks(page, origin, directory) {
   const report = { checks: [], screenshots: [] }
   const details = 'loc=role:button[name="查看模型资料"]'
   const refresh = 'loc=role:button[name="从 models.dev 更新模型资料"]'
-  const toggle = 'loc=role:switch[name="每日从 models.dev 自动更新"]'
+  const toggle = 'loc=role:switch[name="每日自动更新"]'
   const shot = async name => {
     await settle()
     const file = `${directory}/${name}.png`

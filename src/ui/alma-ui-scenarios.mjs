@@ -301,23 +301,8 @@ export async function runAlmaUiChecks(page, origin, directory) {
     console.log((await page.snapshot()).slice(0, 1500))
     await page.fill('.newtab-search-input', '项目')
     await page.waitForFunction(() => document.querySelector('.newtab-search-shell')?.dataset.panelOpen === 'true')
-    await page.click('.newtab-search-engine', { label: 'Keep live search active' })
-    await page.waitForSelector('.newtab-search-engine-menu', { state: 'visible' })
-    // A lazy portal can temporarily put focus on the document body. Its open
-    // state still owns the input session until dismissal actually happens.
-    await page.evaluate(() => {
-      const input = document.querySelector('.newtab-search-input')
-      input.focus()
-      input.blur()
-    })
-    await frame()
-    check('production-newtab/portal-blur-keeps-session', await page.evaluate(() =>
-      document.querySelector('.newtab-search-shell').dataset.panelOpen === 'true' &&
-      document.querySelector('.newtab-search-shell').dataset.engineOpen === 'true' &&
-      document.querySelector('.newtab-search-input').value === '项目'
-    ))
-    await page.click('.newtab-search-engine-item >> nth=0', { label: 'Select fixture engine' })
-    await page.waitForFunction(() => !document.querySelector('.newtab-search-shell').dataset.engineOpen)
+    // Search engine selector was removed in favor of unified local + web search.
+    // Focus stability during IME composition must keep the live search session active.
     await page.focus('.newtab-search-input')
     await page.evaluate(() => document.querySelector('.newtab-search-input').dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true })))
     await page.evaluate(() => document.querySelector('.newtab-search-input').blur())

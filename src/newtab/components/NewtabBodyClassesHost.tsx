@@ -1,4 +1,4 @@
-import { useEffect, type CSSProperties } from 'react'
+import { type CSSProperties } from 'react'
 import { useNewtabBackgroundSettingsView } from '../newtab-background-settings-store'
 import { useNewtabDragUiView } from '../newtab-drag-ui-store'
 import { useNewtabFolderSourceView } from '../newtab-folder-source-store'
@@ -18,16 +18,6 @@ export function useNewtabAppChromeAttributes() {
   const settingsDrawerOpen = useNewtabSettingsDrawerOpen()
   const dragActive = dragUi.bookmarkDragging || dragUi.folderOrderDragging
 
-  useEffect(() => {
-    if (typeof document === 'undefined' || !document.body) {
-      return
-    }
-    document.body.classList.toggle('newtab-widget-dragging', dragUi.widgetDragging)
-    return () => {
-      document.body.classList.remove('newtab-widget-dragging')
-    }
-  }, [dragUi.widgetDragging])
-
   const className = [
     'newtab-app',
     instantWallpaper.loading ? 'loading-wallpaper' : '',
@@ -40,7 +30,6 @@ export function useNewtabAppChromeAttributes() {
     dragUi.bookmarkDragging ? 'bookmark-dragging' : '',
     dragUi.previewInitializing ? 'bookmark-drag-preview-initializing' : '',
     dragUi.folderOrderDragging ? 'folder-order-dragging' : '',
-    dragUi.widgetDragging ? 'newtab-widget-dragging' : '',
     dragActive ? DRAG_ACTIVE_CLASS : ''
   ].filter(Boolean).join(' ')
   const style = {

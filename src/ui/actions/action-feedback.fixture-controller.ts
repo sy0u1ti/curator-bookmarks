@@ -4,3 +4,4 @@ export const handleAiProviderSettingsAction = (detail: any) => fixtureActions.ai
 export const handleBackupAction = (detail: any) => fixtureActions.backup?.(detail)
 export const handleOptionsModalAction = (detail: any) => fixtureActions.modal?.(detail)
 export const handleFolderPickerAction = () => {}
+export const requestOptionsConfirmation = async () => true

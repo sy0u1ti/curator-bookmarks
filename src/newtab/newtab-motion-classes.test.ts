@@ -5,20 +5,12 @@ const bookmarkTileClasses = readFileSync('src/newtab/components/bookmarkTileClas
 const bookmarkContent = readFileSync('src/newtab/components/NewtabBookmarkContent.tsx', 'utf8')
 const bookmarkMenusHost = readFileSync('src/newtab/components/BookmarkMenusHost.tsx', 'utf8')
 const folderSectionClasses = readFileSync('src/newtab/components/folderSectionClasses.ts', 'utf8')
-const spacesPinnedTab = readFileSync('src/newtab/components/widgets/SpacesPinnedTab.tsx', 'utf8')
 
 assert.ok(
   bookmarkTileClasses.includes('bookmark-tile') &&
     bookmarkTileClasses.includes('curator-motion-disabled') &&
     !bookmarkTileClasses.includes('curator-motion-card'),
   'Newtab bookmark tiles should keep drag staging support without the shared card lift motion.'
-)
-assert.ok(
-  spacesPinnedTab.includes('data-pinned-tile-id') &&
-    !spacesPinnedTab.includes('curator-motion-surface') &&
-    !spacesPinnedTab.includes('curator-motion-card') &&
-    spacesPinnedTab.includes('motion-reduce:transition-none'),
-  'Newtab pinned-entry tiles inside Spaces should avoid shared surface/card lift motion and respect reduced motion.'
 )
 assert.ok(
   bookmarkContent.includes('newtab-portal') &&

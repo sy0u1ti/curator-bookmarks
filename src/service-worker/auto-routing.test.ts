@@ -613,11 +613,10 @@ test('service-worker enforces cold-wake suppression, reminder removal cleanup, s
   assert.match(onTabRemovedHead, /tabBookmarkBadgeRefreshByTabId\.delete\(tabId\)/)
 })
 
-test('Options batch panels wrap bookmark mutations in suppression and BulkLinkImportCard creates an external-import backup', () => {
+test('Options batch panels wrap bookmark mutations in suppression', () => {
   const panelFiles = [
-    'src/options/components/UrlBulkReplacePanel.tsx',
-    'src/options/components/DormantBookmarksPanel.tsx',
-    'src/options/components/FolderSortPanel.tsx',
+    'src/options/components/UrlCleanerSection.tsx',
+    'src/options/components/DomainRulesSection.tsx',
     'src/options/components/FolderStructureCleanerPanel.tsx'
   ]
 
@@ -634,22 +633,6 @@ test('Options batch panels wrap bookmark mutations in suppression and BulkLinkIm
       `${relativePath} must wrap both apply and undo flows with withSuppressedAutoBookmarkMutations`
     )
   }
-
-  const bulkImportSource = readFileSync(
-    resolve(process.cwd(), 'src/options/components/BulkLinkImportCard.tsx'),
-    'utf8'
-  )
-  const backupIndex = bulkImportSource.indexOf('createAutoBackupBeforeDangerousOperation({')
-  const suppressIndex = bulkImportSource.indexOf('withSuppressedAutoBookmarkMutations(')
-  assert.ok(
-    backupIndex > 0 && suppressIndex > backupIndex,
-    'BulkLinkImportCard must create an automatic backup before suppressed bookmark writes'
-  )
-  assert.match(
-    bulkImportSource.slice(backupIndex, suppressIndex),
-    /kind:\s*'external-import'[\s\S]*source:\s*'options'/,
-    'BulkLinkImportCard auto backup must record kind external-import and source options'
-  )
 })
 
 test('applyAutoRoutingForBookmark re-verifies live rules before writing tags so in-flight routing cannot resurrect deleted or renamed tags', async () => {

@@ -108,12 +108,12 @@ export async function runClipHashRouteChecks(task, { extension, baseUrl }) {
   const management = task.page('p1')
   await management.goto('chrome://extensions/')
   const { id } = await extensionCommand(task, management, 'Extensions.loadUnpacked', { path: extension })
-  const optionsUrl = `chrome-extension://${id}/src/options/options.html#insights:highlights`
+  const optionsUrl = `chrome-extension://${id}/src/options/options.html#tags`
   const optionsPage = await task.newPage()
   const routePage = await task.newPage()
   try {
     await optionsPage.goto(optionsUrl)
-    await optionsPage.waitForSelector('#insights-highlights-panel')
+    await optionsPage.waitForSelector('#insights-tags-panel')
 
     const urlA = `${baseUrl}#/docs/a`
     const urlB = `${baseUrl}#/docs/b`
@@ -185,19 +185,12 @@ export async function runClipHashRouteChecks(task, { extension, baseUrl }) {
     assert.ok(records1[seeded.idB].notes.includes(`> ${realSelection.selectionText}`))
     assert.ok(records1[seeded.idB].notes.includes('#/docs/b:~:text='), 'fragmentUrl must preserve #/docs/b')
 
-    // Click "定位原文" in HighlightsLibraryPanel and actually open the URL on a real page to verify Doc B renders
-    await optionsPage.reload()
-    await optionsPage.waitForSelector('#insights-highlights-panel blockquote')
-    await optionsPage.evaluate(() => {
-      window.__curatorQa.createdTabs.length = 0
-      const items = [...document.querySelectorAll('#insights-highlights-panel li')]
-      const rowB = items.find(li => li.textContent.includes('Doc B'))
-      const jumpBtn = [...rowB.querySelectorAll('button')].find(btn => btn.textContent.includes('定位原文'))
-      jumpBtn.click()
-    })
-    await optionsPage.waitForFunction(() => window.__curatorQa.createdTabs.length === 1)
-    const openedJumpUrl = await optionsPage.evaluate(() => window.__curatorQa.createdTabs[0].url)
-    assert.ok(openedJumpUrl.includes('#/docs/b:~:text='), 'Jump URL must preserve #/docs/b route')
+    // Extract the persisted fragment URL from Doc B's saved clip note and open it on a real page to verify Doc B renders
+    const openedJumpUrl = records1[seeded.idB].notes
+      .split(/\r?\n/)
+      .map(line => line.trim())
+      .find(line => line.startsWith('http') && line.includes('#/docs/b:~:text='))
+    assert.ok(openedJumpUrl, 'Saved clip note must contain jump URL preserving #/docs/b route')
 
     const destPage = await task.newPage()
     await destPage.goto(openedJumpUrl)

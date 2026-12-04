@@ -111,7 +111,7 @@ async function seed(page, label) {
   }, label)
 }
 
-const activityRoot = surface => surface === 'options' ? '[data-toast-id^="options-undo-"]:not([data-ending-style])' : surface === 'newtab' ? '#newtab-digest-module' : '#popup-activity'
+const activityRoot = surface => surface === 'options' ? '[data-toast-id^="options-undo-"]:not([data-ending-style])' : surface === 'newtab' ? '#newtab-inbox-popover' : '#popup-activity'
 const undoButton = (surface, retry = false) => {
   const label = retry && surface !== 'options' ? '重试撤销' : '撤销'
   return activityRoot(surface) + (['popup', 'sidepanel'].includes(surface) ? ' #popup-activity-action' : ' button') + ':text-is("' + label + '")'
@@ -124,7 +124,12 @@ async function openSurface(page, base, surface, tag) {
   const width = { options: 1100, popup: 800, sidepanel: 390, newtab: 1440 }[surface]
   await page.cdp('Emulation.setDeviceMetricsOverride', { width, height: surface === 'popup' ? 600 : 900, deviceScaleFactor: 1, mobile: false })
   await page.goto(base + '/src/' + surface + '/' + surface + '.html?qa=' + tag + (surface === 'options' ? '#inbox' : ''))
-  if (surface === 'newtab') { await page.waitForSelector('#newtab-digest-tab-inbox'); await page.click('#newtab-digest-tab-inbox') }
+  if (surface === 'newtab') {
+    await page.waitForSelector('#newtab-inbox-trigger')
+    await page.click('#newtab-inbox-trigger')
+    await page.waitForSelector('#newtab-inbox-tab-inbox')
+    await page.click('#newtab-inbox-tab-inbox')
+  }
   if (surface === 'popup' || surface === 'sidepanel') { await page.waitForSelector('#popup-inbox-toggle'); await page.click('#popup-inbox-toggle') }
 }
 
@@ -152,7 +157,7 @@ async function review(page, surface, item, held = false) {
 async function undo(page, surface, moveId, options = {}) {
   const before = await page.evaluate(() => window.qaInbox.traffic.length)
   const button = options.latest ? 'loc=role:button[name="撤销最近一次移动"]' : undoButton(surface, options.retry)
-  if (surface === 'newtab') await page.evaluate(() => document.querySelector('#newtab-digest-module').scrollIntoView({ block: 'center', behavior: 'instant' }))
+  if (surface === 'newtab') await page.evaluate(() => document.querySelector('#newtab-inbox-popover')?.scrollIntoView({ block: 'center', behavior: 'instant' }))
   await page.waitForSelector(button)
   await page.click(button)
   await page.waitForFunction(before => window.qaInbox.traffic.slice(before).some(entry => entry.message.type.startsWith('inbox:undo-') && entry.reply), before)

@@ -3,8 +3,7 @@ import type { CSSProperties } from 'react'
 import {
   useNewtabDragLayerView,
   type BookmarkDragGhostView,
-  type FolderDragGhostView,
-  type WidgetDragGhostView
+  type FolderDragGhostView
 } from '../newtab-drag-layer-store'
 import { Icon } from '../../ui/icons/Icon'
 import { NumberPop } from '../../ui/motion/NumberPop'
@@ -18,12 +17,6 @@ import {
 } from './bookmarkTileClasses'
 
 const DRAG_LAYER_CLASS = 'newtab-drag-layer fixed inset-0 z-[120] pointer-events-none'
-const WIDGET_GHOST_CLASS =
-  'widget-drag-ghost fixed top-0 left-0 flex items-center justify-between gap-2.5 overflow-hidden rounded-ds-lg border border-ds-accent-line px-3.5 text-ds-text-primary pointer-events-none select-none'
-const WIDGET_GHOST_TITLE_GROUP_CLASS = 'flex min-w-0 items-center gap-2'
-const WIDGET_GHOST_TITLE_CLASS = 'min-w-0 truncate text-sm font-semibold leading-5 text-ds-text-primary'
-const WIDGET_GHOST_ZONE_BADGE_CLASS =
-  'inline-flex h-6 shrink-0 items-center rounded-ds-sm border border-ds-accent-line bg-ds-accent-soft px-2 text-xs font-medium leading-none text-ds-accent-text whitespace-nowrap'
 
 export function NewtabDragLayerHost() {
   const view = useNewtabDragLayerView()
@@ -32,7 +25,6 @@ export function NewtabDragLayerHost() {
     <div id="newtab-drag-layer" className={DRAG_LAYER_CLASS} aria-hidden="true">
       {view.bookmarkGhost ? <BookmarkDragGhost view={view.bookmarkGhost} /> : null}
       {view.folderGhost ? <FolderDragGhost view={view.folderGhost} /> : null}
-      {view.widgetGhost ? <WidgetDragGhost view={view.widgetGhost} /> : null}
     </div>
   )
 }
@@ -82,34 +74,6 @@ function FolderDragGhost({ view }: { view: FolderDragGhostView }) {
       <span className={BOOKMARK_FOLDER_CARD_COUNT_CLASS} aria-hidden="true">
         <NumberPop text={view.bookmarkCount} />
       </span>
-    </NewtabGlassSurface>
-  )
-}
-
-function WidgetDragGhost({ view }: { view: WidgetDragGhostView }) {
-  const style = {
-    ...view.style,
-    width: `${view.width}px`,
-    height: `${view.height}px`,
-    transform: view.transform,
-    visibility: view.visible ? 'visible' : 'hidden'
-  } as CSSProperties
-
-  return (
-    <NewtabGlassSurface
-      as="div"
-      tone="panel"
-      className={WIDGET_GHOST_CLASS}
-      data-widget-drag-ghost={view.moduleKey}
-      data-widget-target-zone={view.targetZone}
-      style={style}
-      aria-hidden="true"
-    >
-      <span className={WIDGET_GHOST_TITLE_GROUP_CLASS}>
-        <Icon name="GripVertical" size={15} className="shrink-0 text-ds-text-secondary" aria-hidden="true" />
-        <span className={WIDGET_GHOST_TITLE_CLASS}>{view.label}</span>
-      </span>
-      <span className={WIDGET_GHOST_ZONE_BADGE_CLASS}>{view.targetZoneLabel}</span>
     </NewtabGlassSurface>
   )
 }

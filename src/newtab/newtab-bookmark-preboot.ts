@@ -508,7 +508,8 @@ function transferNewtabBookmarkPrebootTitles(root: HTMLElement): (() => void) | 
     'text-spacing-trim',
     'text-transform',
     'white-space',
-    'word-break'
+    'word-break',
+    'word-spacing'
   ]
   const clones: HTMLElement[] = []
   const guardedSources: Array<{
@@ -1320,6 +1321,7 @@ const NEWTAB_BOOKMARK_PREBOOT_CSS = `
   hanging-punctuation: allow-end;
   text-spacing-trim: trim-start;
   text-autospace: normal;
+  word-spacing: -0.26em;
   opacity: 1;
   pointer-events: none;
   transition: none;

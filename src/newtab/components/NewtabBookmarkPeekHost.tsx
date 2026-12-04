@@ -71,7 +71,7 @@ export function NewtabBookmarkPeekHost() {
   const suppressed = shouldSuppressBookmarkPeek({
     enabled: !bookmarkPeekState.loading && bookmarkPeekState.enabled,
     scrolling: false,
-    dragging: Boolean(dragUi.bookmarkDragging || dragUi.folderOrderDragging || dragUi.widgetDragging),
+    dragging: Boolean(dragUi.bookmarkDragging || dragUi.folderOrderDragging),
     selectionMode: false,
     contextMenuOpen: Boolean(menus.add || menus.edit || menus.folder),
     modalOpen: Boolean(

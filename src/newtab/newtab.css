@@ -47,7 +47,6 @@ html[data-newtab-search-layout-pending] .newtab-search-slot {
 }
 
 .newtab-app {
-  --newtab-widget-card-height: 264px;
   --newtab-bookmark-shadow: 0 1px 2px rgba(0, 0, 0, 0.16);
   --newtab-bookmark-hover-lift: -2px;
   --newtab-bookmark-hover-shadow:
@@ -164,7 +163,7 @@ body {
 
 .folder-section-header.newtab-glass:not(:hover):not(:focus-visible):not(.dragging) {
   border-color: transparent;
-  background: transparent;
+  background-color: transparent;
   box-shadow: none;
   filter: none;
   -webkit-backdrop-filter: none;
@@ -173,7 +172,7 @@ body {
 
 .folder-section-add.newtab-glass:not(:hover):not(:focus-visible) {
   border-color: transparent;
-  background: transparent;
+  background-color: transparent;
   box-shadow: none;
   filter: none;
   -webkit-backdrop-filter: none;
@@ -1030,22 +1029,22 @@ body {
   outline-offset: 2px;
 }
 
-.settings-trigger svg {
+#newtab-settings-trigger svg {
   transition: transform var(--ds-motion-state) var(--ds-ease-settle);
 }
 
 @media (hover: hover) and (pointer: fine) {
-  .settings-trigger:hover svg {
+  #newtab-settings-trigger:hover svg {
     transform: rotate(24deg);
   }
 }
 
-.settings-trigger[aria-expanded="true"] svg {
+#newtab-settings-trigger[aria-expanded="true"] svg {
   transform: rotate(45deg);
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .settings-trigger svg {
+  #newtab-settings-trigger svg {
     transform: none !important;
     transition: none !important;
   }
@@ -1259,105 +1258,6 @@ body {
 .bookmark-drag-ghost,
 .folder-drag-ghost {
   transition: none !important;
-}
-
-.widget-drag-ghost {
-  transition: none !important;
-  will-change: transform;
-}
-
-body.newtab-widget-dragging,
-.newtab-app.newtab-widget-dragging {
-  cursor: grabbing !important;
-  user-select: none !important;
-  -webkit-user-select: none !important;
-}
-
-body.newtab-widget-dragging *,
-.newtab-app.newtab-widget-dragging * {
-  cursor: grabbing !important;
-}
-
-@keyframes newtab-widget-drag-charge {
-  from {
-    transform: scaleX(0);
-  }
-
-  to {
-    transform: scaleX(1);
-  }
-}
-
-.newtab-widget-grid-item {
-  transition: transform var(--ds-motion-fast, 120ms) var(--ds-ease-standard, ease);
-}
-
-.newtab-widget-grid-item:focus-visible {
-  outline: 2px solid var(--ds-accent);
-  outline-offset: 2px;
-}
-
-.newtab-widget-grid-item[data-widget-drag-pending="true"] {
-  transform: scale(0.985);
-}
-
-.newtab-widget-grid-item[data-widget-drag-pending="true"]::after {
-  content: "";
-  position: absolute;
-  top: 0;
-  left: 12px;
-  right: 12px;
-  height: 2px;
-  z-index: 4;
-  pointer-events: none;
-  border-radius: var(--ds-radius-full);
-  background: var(--ds-accent-text);
-  transform-origin: left center;
-  animation: newtab-widget-drag-charge 180ms linear forwards;
-}
-
-.newtab-widget-grid-item[data-widget-dragging-away="true"] {
-  pointer-events: none;
-}
-
-.newtab-widget-grid-item[data-widget-dragging-away="true"] .newtab-widget-card {
-  opacity: 0.32;
-  border-style: dashed;
-  border-color: var(--ds-accent-line);
-}
-
-.newtab-widget-zone-drop-guide,
-.newtab-widget-drop-placeholder {
-  border-style: dashed;
-  border-color: var(--newtab-glass-stroke);
-  color: var(--ds-text-secondary);
-  transition:
-    border-color var(--ds-motion-fast) var(--ds-ease-standard),
-    background-color var(--ds-motion-fast) var(--ds-ease-standard),
-    color var(--ds-motion-fast) var(--ds-ease-standard);
-}
-
-.newtab-widget-zone-drop-guide[data-drop-active="true"],
-.newtab-widget-drop-placeholder[data-drop-active="true"] {
-  border-color: var(--ds-accent-line);
-  background-color: color-mix(in srgb, var(--ds-accent-soft) 72%, var(--newtab-glass-bg-fill));
-  color: var(--ds-accent-text);
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .newtab-widget-grid-item {
-    transition: none !important;
-  }
-
-  .newtab-widget-grid-item[data-widget-drag-pending="true"] {
-    transform: none;
-  }
-
-  .newtab-widget-grid-item[data-widget-drag-pending="true"]::after {
-    animation: none;
-    transform: scaleX(1);
-    opacity: 0.75;
-  }
 }
 
 .source-navigation-label,
@@ -1756,10 +1656,6 @@ body.newtab-widget-dragging *,
 }
 
 @media (max-height: 800px) {
-  .newtab-app {
-    --newtab-widget-card-height: 236px;
-  }
-
   .newtab-shell {
     padding-top: 22px;
     padding-bottom: 28px;
@@ -1787,9 +1683,13 @@ body.newtab-widget-dragging *,
 }
 
 @media (max-width: 640px) {
+  .newtab-shell {
+    /* Clear the fixed top-right inbox/settings buttons (bottom at 58px) on narrow screens. */
+    padding-top: 68px;
+  }
+
   .newtab-onboarding-strip {
-    /* The fixed settings control ends at 58px; keep the first-run copy below it. */
-    margin-top: 48px;
+    margin-top: 0;
   }
 }
 

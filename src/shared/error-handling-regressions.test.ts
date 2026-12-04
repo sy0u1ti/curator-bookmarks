@@ -7,14 +7,11 @@ import { validateSmartAiSettings } from '../popup/smart-classifier.js'
 import { normalizeSmartError } from '../popup/smart-text.js'
 
 const TARGET_COMPONENTS = [
-  'src/newtab/components/NewtabRemindersModule.tsx',
+  'src/newtab/components/NewtabBookmarkInboxPanel.tsx',
   'src/newtab/components/widgets/SpacesReadLaterTab.tsx',
-  'src/newtab/components/widgets/NotesSnippetsTab.tsx',
   'src/options/components/DomainRulesSection.tsx',
-  'src/options/components/HighlightsLibraryPanel.tsx',
   'src/ui/components/BookmarkReminderDialog.tsx',
-  'src/newtab/components/CustomBangsSection.tsx',
-  'src/newtab/components/NewtabRssModule.tsx'
+  'src/newtab/components/CustomBangsSection.tsx'
 ] as const
 
 test('extractErrorMessage extracts meaningful detail from Error, object, and string inputs', () => {
@@ -66,30 +63,12 @@ test('R1-3 target components contain zero bare catch blocks or silent promise ca
   }
 })
 
-test('NewtabRemindersModule guards unhydrated writes and surfaces bookmark tree failures', () => {
-  const source = readFileSync('src/newtab/components/NewtabRemindersModule.tsx', 'utf8')
+test('NewtabBookmarkInboxPanel stays under 1000 lines and guards unhydrated reminder writes', () => {
+  const source = readFileSync('src/newtab/components/NewtabBookmarkInboxPanel.tsx', 'utf8')
   const lineCount = source.split(/\r?\n/).length
-  assert.ok(lineCount < 1000, `NewtabRemindersModule.tsx must stay under 1000 lines, got ${lineCount}`)
-  assert.match(source, /setHydrated\(false\)/)
-  assert.match(source, /setLoadError\(message\)/)
-  assert.match(source, /id="newtab-reminders-retry-load"/)
-  assert.match(source, /id="newtab-reminders-bookmark-retry"/)
-  assert.match(source, /if \(!hydratedRef\.current \|\| Boolean\(loadErrorRef\.current\)\)/)
-  assert.match(source, /console\.warn\('\[Curator\] 读取书签提醒失败', error\)/)
-  assert.match(source, /console\.warn\('\[Curator\] 读取提醒书签选择器列表失败', error\)/)
-  const pickerErrorMatch = source.match(
-    /bookmarks === undefined && bookmarksLoadError && !bookmarksErrorDismissed[\s\S]*?newtab-reminders-bookmark-retry/
-  )
-  assert.ok(pickerErrorMatch, 'Expected floating bookmark picker error overlay with retry button')
-  assert.match(pickerErrorMatch[0], /\babsolute\b/, 'Bookmark picker error must be positioned out of document flow to prevent reflow')
-  assert.doesNotMatch(pickerErrorMatch[0], /\bpy-1\.5\b/, 'Bookmark picker error must obey 4px spacing grid')
-  assert.doesNotMatch(pickerErrorMatch[0], /\bborder-ds-border-subtle\b/, 'Bookmark picker error must not add a nested card border inside popover')
-  const promoteStart = source.indexOf('const promoteReminderBookmark = useCallback(')
-  const promoteEnd = source.indexOf('const handleOpenSnapshot = useCallback(', promoteStart)
-  assert.ok(promoteStart > 0 && promoteEnd > promoteStart, 'Expected promoteReminderBookmark handler')
-  const promoteBody = source.slice(promoteStart, promoteEnd)
-  assert.match(promoteBody, /const mutationOutcome = await runRemindersMutation\(/)
-  assert.match(promoteBody, /if \(!mutationOutcome\) return createdId/)
+  assert.ok(lineCount < 1000, `NewtabBookmarkInboxPanel.tsx must stay under 1000 lines, got ${lineCount}`)
+  assert.match(source, /if \(!remindersHydrated \|\| Boolean\(remindersError\)\)/)
+  assert.match(source, /console\.warn\('\[Curator\] 读取书签收件箱定时回看失败', error\)/)
 })
 
 test('SpacesReadLaterTab aborts promotion when live bookmark deduplication fails', () => {
@@ -102,40 +81,6 @@ test('SpacesReadLaterTab aborts promotion when live bookmark deduplication fails
   const dedupSection = source.slice(dedupStart, createIdx)
   assert.match(dedupSection, /console\.warn\('\[Curator\] 稍后阅读转存前书签查重失败', error\)/)
   assert.match(dedupSection, /return null/)
-})
-
-test('NotesSnippetsTab preserves error notice when copy-count persistence fails', () => {
-  const source = readFileSync('src/newtab/components/widgets/NotesSnippetsTab.tsx', 'utf8')
-  const lineCount = source.split(/\r?\n/).length
-  assert.ok(lineCount < 1000, `NotesSnippetsTab.tsx must stay under 1000 lines, got ${lineCount}`)
-  const copyHandlerMatch = source.match(/const handleCopySnippet = useCallback\(([\s\S]*?)\n  \)/)
-  assert.ok(copyHandlerMatch, 'Expected handleCopySnippet callback')
-  const body = copyHandlerMatch[1]
-  const mutationIdx = body.indexOf('runStorageMutation(')
-  const successIdx = body.indexOf('showNotice(`已复制「')
-  assert.ok(mutationIdx > 0 && successIdx > mutationIdx, 'Success notice must only run after copy-count persistence succeeds')
-  assert.match(body, /if \(!result\) \{\s*return\s*\}/)
-  assert.match(body, /console\.warn\('\[Curator\] 更新常用片段使用次数失败', result\.error\)/)
-})
-
-test('NewtabRssModule enforces unhydrated write lock, retry UI, and aborts save when bookmark dedup fails', () => {
-  const source = readFileSync('src/newtab/components/NewtabRssModule.tsx', 'utf8')
-  assert.match(source, /setHydrated\(false\)/)
-  assert.match(source, /setLoadError\(message\)/)
-  assert.match(source, /id="newtab-rss-retry-load"/)
-  assert.match(source, /console\.warn\('\[Curator\] 读取 RSS 订阅设置失败', error\)/)
-  assert.match(source, /console\.warn\('\[Curator\] RSS 订阅未完成初始化，已拦截写入', guardMessage\)/)
-  assert.match(source, /console\.warn\('\[Curator\] 更新 RSS 订阅源元信息失败', error\)/)
-  assert.match(source, /console\.warn\('\[Curator\] 保存 RSS 订阅状态失败', error\)/)
-  assert.match(source, /console\.warn\('\[Curator\] RSS 文章加入稍后阅读失败', error\)/)
-  assert.match(source, /console\.warn\('\[Curator\] RSS 文章收藏到书签失败'/)
-
-  const dedupStart = source.indexOf('const tree = await getBookmarkTree()')
-  const sendIdx = source.indexOf("type: 'inbox:capture'", dedupStart)
-  assert.ok(dedupStart > 0 && sendIdx > dedupStart, 'Expected live bookmark dedup check before inbox:capture')
-  const dedupSlice = source.slice(dedupStart, sendIdx)
-  assert.match(dedupSlice, /console\.warn\('\[Curator\] RSS 收藏前书签查重失败', error\)/)
-  assert.match(dedupSlice, /\breturn\b/)
 })
 
 test('AI provider guidance copy and hash routes point consistently to AI 服务配置 (#ai-settings)', () => {

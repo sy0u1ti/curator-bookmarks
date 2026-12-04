@@ -193,7 +193,7 @@ try {
 
   // Audit all settings sections and each new-tab settings group.
   await page.setViewportSize({ width: 1440, height: 1000 })
-  for (const section of ['general','inbox','backup','availability','history','redirects','ignore','duplicates','recycle','ai-settings','ai','bookmark-history']) {
+  for (const section of ['general','inbox','backup','availability','history','redirects','ignore','tags','url-cleaner','rules','duplicates','recycle','ai-settings','ai']) {
     await page.goto(base + '/src/options/options.html#' + section)
     const panel = page.locator('section#' + section)
     await panel.waitFor({ state: 'visible' })

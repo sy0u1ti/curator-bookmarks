@@ -25,12 +25,13 @@ import { ThemeModeSegmented } from '../../ui/theme/ThemeModeSegmented'
 import { Input } from '../../ui/base/Input'
 import { Select } from '../../ui/base/Select'
 import { SliderControl } from '../../ui/base/Slider'
-import { DEFAULT_GLASS_SETTINGS, GLASS_SETTING_LIMITS, type NewtabGlassSettingKey } from '../glass-settings'
-import { beginNewtabGlassEditSession, undoNewtabGlassEditSession, changeNewtabGlassSetting, resetNewtabGlassSettings, useNewtabGlassSettings } from '../newtab-glass-settings-store'
+import { resolveGlassStylePreset, type NewtabGlassPresetKey } from '../glass-settings'
+import { applyNewtabGlassPreset, useNewtabGlassSettings } from '../newtab-glass-settings-store'
 import { NewtabGlassSurface } from './NewtabGlassSurface'
 import { Surface } from '../../ui/base/Surface'
 import { SwitchControl } from '../../ui/base/Switch'
 import { TabsIndicator, TabsList, TabsPanel, TabsRoot, TabsTab } from '../../ui/base/Tabs'
+import { useDirectionalPanelEntrance } from '../../ui/motion/useTabSlideDirection'
 import { ToggleGroup } from '../../ui/base/ToggleGroup'
 import {
   OPTION_SWITCH_CONTROL_CLASS,
@@ -97,26 +98,8 @@ import {
 } from '../newtab-settings-drawer-store'
 import {
   dispatchNewtabModuleSettingToggle,
-  useNewtabModuleSettingsView,
-  type NewtabModuleSettingRowView
+  useNewtabModuleSettingsView
 } from '../newtab-module-settings-store'
-import {
-  DEFAULT_NEW_TAB_MODULE_PLACEMENT,
-  DEFAULT_NEW_TAB_MODULE_SIZE,
-  NEW_TAB_WIDGET_SIZES,
-  NEW_TAB_WIDGET_ZONES,
-  dispatchNewtabModuleSizeChange,
-  dispatchNewtabModuleZoneChange,
-  type NewTabDockModuleSettingKey,
-  type NewTabWidgetSize,
-  type NewTabWidgetZone
-} from '../module-settings'
-import {
-  NEW_TAB_WIDGET_SIZE_LABELS,
-  NEW_TAB_WIDGET_SIZE_LAYOUTS,
-  NEW_TAB_WIDGET_ZONE_LABELS,
-  NEW_TAB_WIDGET_ZONE_SHORT_LABELS
-} from '../newtab-widget-layout'
 import {
   dispatchNewtabFolderCandidateFocus,
   dispatchNewtabFolderCandidateKeyDown,
@@ -140,11 +123,10 @@ import {
 const settingsTabs = [
   ['source', '来源', true],
   ['appearance', '外观', false],
-  ['glass', '玻璃', false],
   ['search', '搜索', false],
-  ['modules', '组件', false],
   ['advanced', '高级设置', false]
 ] as const
+const SETTINGS_TAB_ORDER: readonly SettingsDrawerSection[] = settingsTabs.map(([group]) => group)
 
 const DRAWER_PORTALED_CONTENT_ATTRIBUTES = { 'data-drawer-content': '' } as const
 const SETTINGS_DRAWER_CLASS = 'fixed inset-0 z-[10020] overflow-hidden bg-transparent'
@@ -156,7 +138,7 @@ const SETTINGS_CHROME_CLASS = 'settings-drawer-chrome grid gap-3 border-b border
 const SETTINGS_HEADER_CLASS = 'grid min-h-10 grid-cols-[minmax(0,1fr)_96px_auto] items-center gap-x-3'
 const SETTINGS_TITLE_CLASS = 'm-0 text-xl font-semibold leading-tight text-ds-text-primary'
 const SETTINGS_SAVE_STATUS_CLASS = 'm-0 text-right text-xs font-medium leading-8 text-ds-text-secondary [align-content:safe_center]'
-const SETTINGS_TABS_LIST_CLASS = 't-tabs grid grid-cols-[repeat(5,minmax(0,1fr))_minmax(0,1.45fr)] gap-1 rounded-ds-md border-0 bg-[var(--tabs-bar-bg)] p-1'
+const SETTINGS_TABS_LIST_CLASS = 't-tabs grid grid-cols-[repeat(3,minmax(0,1fr))_minmax(0,1.25fr)] gap-1 rounded-ds-md border-0 bg-[var(--tabs-bar-bg)] p-1'
 const SETTINGS_TAB_CLASS = 't-tab min-h-8 min-w-0 whitespace-nowrap rounded-ds-sm bg-transparent px-2 text-xs font-semibold outline-none hover:text-ds-text-primary data-[active]:text-ds-text-primary data-[selected]:text-ds-text-primary data-[state=active]:text-ds-text-primary focus-visible:shadow-ds-focus @max-[380px]/settings:px-0'
 const SETTINGS_TABS_INDICATOR_CLASS = 't-tabs-pill !rounded-ds-sm shadow-[inset_0_1px_0_rgba(255,255,255,0.08),0_1px_2px_rgba(0,0,0,0.3)]'
 const SETTINGS_TAB_PANELS_CLASS = 'settings-tab-panels grid min-w-0 items-start'
@@ -175,6 +157,7 @@ const SETTINGS_TEXT_INPUT_INTERACTION_CLASS = 'hover:border-ds-border-hover hove
 const SETTINGS_TEXT_INPUT_CLASS = cx('h-9 min-h-9 w-full min-w-0 px-3 text-xs font-semibold', SETTINGS_INPUT_SURFACE_CLASS, SETTINGS_TEXT_INPUT_INTERACTION_CLASS)
 const SETTINGS_ROW_BASE_CLASS = 'settings-control-row grid min-h-12 min-w-0 items-center gap-3 rounded-ds-lg border-0 bg-ds-surface-2 p-2 @max-[440px]/settings:grid-cols-1 @max-[440px]/settings:justify-items-stretch'
 const SETTINGS_ROW_CLASS = cx(SETTINGS_ROW_BASE_CLASS, 'grid-cols-[minmax(0,1fr)_auto]')
+const SETTINGS_ROW_STACKED_CLASS = cx(SETTINGS_ROW_BASE_CLASS, 'grid-cols-1 items-start gap-2.5', SETTINGS_PSEUDO_SHADOW_RESET_CLASS)
 const SETTINGS_ROW_TEXT_INPUT_CLASS = cx(SETTINGS_ROW_BASE_CLASS, 'grid-cols-[auto_minmax(0,1fr)]', SETTINGS_PSEUDO_SHADOW_RESET_CLASS)
 const SETTINGS_ROW_DISABLED_CLASS = 'opacity-60'
 // Switch rows keep label and control side by side at every drawer width.
@@ -202,11 +185,6 @@ const FOLDER_STACK_CLASS = 'grid min-w-0 gap-2'
 const FOLDER_SUMMARY_CLASS = 'grid grid-cols-[minmax(0,1fr)_auto] items-center gap-2 rounded-ds-lg border-0 bg-ds-surface-2 p-2'
 const FOLDER_SELECTED_COPY_CLASS = 'grid min-w-0 gap-0.5 p-1 text-xs leading-[18px] text-ds-text-secondary'
 const FOLDER_REMOVE_BUTTON_CLASS = 'curator-compact-hit-target group/folder-remove inline-flex size-8 min-h-8 min-w-8 items-center justify-center rounded-ds-sm border border-ds-border-subtle bg-ds-surface-2 p-0 text-ds-text-secondary outline-none transition-[background-color,border-color,color,scale] duration-ds-fast ease-ds-standard hover:border-ds-danger/45 hover:bg-ds-danger-soft hover:text-ds-danger-text focus-visible:border-ds-danger/55 focus-visible:bg-ds-danger-soft focus-visible:text-ds-danger-text focus-visible:shadow-ds-focus active:scale-[var(--ds-press-scale)] motion-reduce:transition-colors motion-reduce:active:scale-100 [&_svg]:size-[15px] [&_svg]:stroke-[1.9]'
-const MODULE_ROW_CONTROLS_CLASS = 'inline-flex shrink-0 items-center gap-2'
-const MODULE_LAYOUT_ROW_CLASS = 'col-span-full flex flex-wrap items-center justify-between gap-2 border-t border-ds-border-subtle/70 pt-2'
-const MODULE_ZONE_GROUP_CLASS = 'inline-flex shrink-0 items-center gap-0.5 rounded-ds-sm border border-ds-border-subtle bg-ds-surface-2 p-0.5'
-const MODULE_ZONE_BUTTON_CLASS = 'curator-compact-hit-target inline-flex h-6 min-h-6 min-w-6 cursor-pointer items-center justify-center rounded-ds-xs border border-transparent bg-transparent px-1.5 text-[11px] font-medium leading-none text-ds-text-secondary outline-none transition-[background-color,border-color,color] duration-ds-fast ease-ds-standard hover:bg-ds-hover hover:text-ds-text-primary focus-visible:shadow-ds-focus aria-pressed:border-transparent aria-pressed:bg-ds-surface-3 aria-pressed:text-ds-text-primary aria-pressed:shadow-[inset_0_1px_0_rgba(255,255,255,0.08)] motion-reduce:transition-none'
-const MODULE_SIZE_BUTTON_CLASS = 'curator-compact-hit-target inline-flex h-6 min-h-6 w-8 cursor-pointer items-center justify-center rounded-ds-xs border border-transparent bg-transparent px-1.5 outline-none transition-[background-color,border-color] duration-ds-fast ease-ds-standard hover:bg-ds-hover focus-visible:shadow-ds-focus aria-pressed:border-transparent aria-pressed:bg-ds-surface-3 aria-pressed:shadow-[inset_0_1px_0_rgba(255,255,255,0.08)] motion-reduce:transition-none'
 const FOLDER_EMPTY_CLASS = SETTINGS_NOTE_CLASS
 const FOLDER_CANDIDATES_PANEL_CLASS = cx('grid gap-2 p-2', SETTINGS_NESTED_SURFACE_CLASS)
 const FOLDER_CANDIDATE_LIST_CLASS = 'ds-scrollbar grid max-h-56 gap-1 overflow-y-auto'
@@ -215,7 +193,6 @@ const FOLDER_CANDIDATE_COPY_CLASS = 'grid min-w-0 gap-0.5'
 const FOLDER_CANDIDATE_TITLE_CLASS = 'min-w-0 overflow-hidden text-ellipsis whitespace-nowrap text-xs font-semibold leading-snug text-ds-text-primary'
 const FOLDER_CANDIDATE_META_CLASS = 'min-w-0 overflow-hidden text-ellipsis whitespace-nowrap text-xs leading-snug text-ds-text-secondary'
 const FOLDER_CANDIDATE_BADGE_CLASS = 'inline-flex min-h-5 items-center justify-center rounded-full bg-ds-surface-1 px-2 text-xs font-semibold text-ds-text-secondary whitespace-nowrap'
-const MODULE_SWITCH_LABEL_CLASS = SETTINGS_SWITCH_WRAP_CLASS
 const SETTING_COLOR_CLASS = 'inline-grid min-h-9 min-w-40 grid-cols-[minmax(0,1fr)_34px] items-center gap-2 overflow-hidden rounded-ds-menu border border-ds-border bg-ds-surface-2 ds-inset-menu pl-3'
 const SETTING_COLOR_VALUE_CLASS = 'text-xs font-semibold text-ds-text-primary'
 const SETTING_COLOR_INPUT_CLASS = 'h-7 min-h-7 w-8 min-w-8 overflow-hidden rounded-ds-sm border-0 bg-transparent p-0'
@@ -819,7 +796,7 @@ const AdvancedSettingsSection = memo(function AdvancedSettingsSection({
         <SwitchRow
           id="general-privacy-mode"
           title="演示隐私护盾"
-          description="共享屏幕时一键遮蔽书签、私人组件与本地建议（Alt+P）。"
+          description="共享屏幕时一键遮蔽书签、书签收件箱与本地建议（Alt+P）。"
           checked={privacyMode}
           onCheckedChange={(checked) => {
             void setNewtabPrivacyMode(checked)
@@ -852,78 +829,39 @@ const AdvancedSettingsSection = memo(function AdvancedSettingsSection({
   )
 })
 
-const MODULE_SETTING_GROUPS: readonly {
-  id: string
-  title: string
-  keys: readonly NewtabModuleSettingRowView['key'][]
-}[] = [
-  {
-    id: 'bookmarks-workspace',
-    title: '书签与工作区',
-    keys: ['spaces', 'digest', 'reminders', 'rss']
-  },
-  {
-    id: 'time-focus',
-    title: '时间与专注',
-    keys: ['clock', 'focus', 'countdown', 'worldClock']
-  },
-  {
-    id: 'info-notes',
-    title: '信息与随记',
-    keys: ['weather', 'notes', 'calculator', 'quote']
-  }
-]
-
-const ModulesSettingsSection = memo(function ModulesSettingsSection({
-  firstControlRef,
-  sectionRef
-}: {
-  firstControlRef?: Ref<HTMLElement>
-  sectionRef?: SettingsSectionRef
-}) {
+const ClockSettingsSection = memo(function ClockSettingsSection() {
   const moduleSettings = useNewtabModuleSettingsView()
-  const rowByKey = new Map(moduleSettings.rows.map((row) => [row.key, row]))
-  const groupedKeys = new Set<NewtabModuleSettingRowView['key']>()
-  const groups = MODULE_SETTING_GROUPS.map((group) => {
-    const rows = group.keys
-      .map((key) => {
-        groupedKeys.add(key)
-        return rowByKey.get(key)
-      })
-      .filter((row): row is NewtabModuleSettingRowView => Boolean(row))
-    return { ...group, rows }
-  }).filter((group) => group.rows.length > 0)
-
-  const remainingRows = moduleSettings.rows.filter((row) => !groupedKeys.has(row.key))
-  if (remainingRows.length > 0) {
-    groups.push({
-      id: 'other',
-      title: '其他组件',
-      keys: remainingRows.map((row) => row.key),
-      rows: remainingRows
-    })
-  }
-
-  let assignedFirstControl = false
+  const clockRow = moduleSettings.rows.find((row) => row.key === 'clock')
+  const clockEnabled = clockRow?.enabled ?? false
 
   return (
-    <section ref={sectionRef} className={SETTINGS_SECTION_CLASS} data-settings-group="modules" aria-labelledby="settings-modules-title">
-      <h2 id="settings-modules-title" className="sr-only">新标签页组件</h2>
-      <div className="grid gap-4">
-        <p className={SETTINGS_NOTE_CLASS}>长按卡片拖拽位置 · 拖卡片右边缘调宽</p>
-        {groups.map((group) => (
-          <div key={group.id} className="grid gap-2">
-            <h3 className={SETTINGS_SECTION_TITLE_CLASS}>{group.title}</h3>
-            <Surface className={SETTINGS_MODULE_GROUP_CLASS} variant="plain">
-              {group.rows.map((row) => {
-                const controlRef = !assignedFirstControl ? firstControlRef : undefined
-                assignedFirstControl = true
-                return <ModuleSettingRow controlRef={controlRef} row={row} key={row.key} />
-              })}
-            </Surface>
-          </div>
-        ))}
-      </div>
+    <section className={SETTINGS_SECTION_CLASS} data-settings-group="appearance" aria-labelledby="settings-clock-title">
+      <h2 id="settings-clock-title" className={SETTINGS_SECTION_TITLE_CLASS}>极简时钟</h2>
+      <Surface className={SETTINGS_MODULE_GROUP_CLASS} variant="plain">
+        <div className={settingRowClassName(SETTINGS_SWITCH_ROW_CLASS)} data-module-row="clock">
+          <SettingLabelStack
+            title="显示顶部时钟"
+            description="在搜索栏上方显示时间与问候，悬停可切 12/24 小时制、秒数与农历。"
+            descriptionId="settings-clock-toggle-description"
+          />
+          <span className={SETTINGS_SWITCH_WRAP_CLASS}>
+            <SwitchControl
+              id="appearance-clock-toggle"
+              aria-label={clockEnabled ? '隐藏极简时钟' : '显示极简时钟'}
+              aria-describedby="settings-clock-toggle-description"
+              checked={clockEnabled}
+              className={SETTINGS_SWITCH_CLASS}
+              data-module-setting-toggle="clock"
+              onCheckedChange={(checked) => {
+                dispatchNewtabModuleSettingToggle('clock', checked)
+              }}
+              syncInputState
+              thumbClassName={SETTINGS_SWITCH_THUMB_CLASS}
+              unstyled
+            />
+          </span>
+        </div>
+      </Surface>
     </section>
   )
 })
@@ -957,7 +895,7 @@ const SourceSettingsSection = memo(function SourceSettingsSection({
       </div>
       <Surface className={SETTINGS_LIST_CLASS} variant="plain">
         <div className={FOLDER_STACK_CLASS}>
-          <div id="folder-selected-list" className={FOLDER_STACK_CLASS}>
+          <div id="folder-selected-list" className={cx(FOLDER_STACK_CLASS, 'min-h-[64px] content-center')}>
             <SelectedFolderSourceList state={folderSource.selected} />
           </div>
           <CollapsibleRoot
@@ -1187,118 +1125,6 @@ function FolderCandidateItem({
   )
 }
 
-function ModuleSettingRow({
-  controlRef,
-  row
-}: {
-  controlRef?: Ref<HTMLElement>
-  row: NewtabModuleSettingRowView
-}) {
-  const dockKey: NewTabDockModuleSettingKey | null = row.key === 'clock' ? null : row.key
-  const activeZone: NewTabWidgetZone | null = dockKey
-    ? row.zone ?? DEFAULT_NEW_TAB_MODULE_PLACEMENT[dockKey]
-    : null
-  const activeSize: NewTabWidgetSize | null = dockKey
-    ? row.size ?? DEFAULT_NEW_TAB_MODULE_SIZE[dockKey]
-    : null
-
-  return (
-    <div className={settingRowClassName(SETTINGS_SWITCH_ROW_CLASS)} data-module-row={row.key}>
-      <SettingLabelStack title={row.label} />
-      <div className={MODULE_ROW_CONTROLS_CLASS}>
-        <span className={MODULE_SWITCH_LABEL_CLASS}>
-          <SwitchControl
-            aria-label={`${row.enabled ? '隐藏' : '显示'}模块：${row.label}`}
-            checked={row.enabled}
-            className={SETTINGS_SWITCH_CLASS}
-            data-module-setting-toggle={row.key}
-            onCheckedChange={(checked) => {
-              dispatchNewtabModuleSettingToggle(row.key, checked)
-            }}
-            rootRef={controlRef}
-            syncInputState
-            thumbClassName={SETTINGS_SWITCH_THUMB_CLASS}
-            unstyled
-          />
-        </span>
-      </div>
-      {dockKey && row.enabled && activeZone && activeSize ? (
-        <div className={MODULE_LAYOUT_ROW_CLASS}>
-          <div
-            className={MODULE_ZONE_GROUP_CLASS}
-            role="group"
-            aria-label={`${row.label}显示位置`}
-            data-module-zone-group={dockKey}
-          >
-            {NEW_TAB_WIDGET_ZONES.map((zone) => (
-              <Button
-                key={zone}
-                type="button"
-                unstyled
-                className={MODULE_ZONE_BUTTON_CLASS}
-                aria-pressed={activeZone === zone}
-                aria-label={`${row.label}放到${NEW_TAB_WIDGET_ZONE_LABELS[zone]}`}
-                title={`放到${NEW_TAB_WIDGET_ZONE_LABELS[zone]}`}
-                data-module-zone-key={dockKey}
-                data-module-zone-value={zone}
-                onClick={() => {
-                  if (activeZone !== zone) {
-                    dispatchNewtabModuleZoneChange(dockKey, zone)
-                  }
-                }}
-              >
-                {NEW_TAB_WIDGET_ZONE_SHORT_LABELS[zone]}
-              </Button>
-            ))}
-          </div>
-          <div
-            className={MODULE_ZONE_GROUP_CLASS}
-            role="group"
-            aria-label={`${row.label}模块宽度`}
-            data-module-size-group={dockKey}
-          >
-            {NEW_TAB_WIDGET_SIZES.map((size) => {
-              const barPercent = NEW_TAB_WIDGET_SIZE_LAYOUTS[size].barPercent
-              const selected = activeSize === size
-              return (
-                <Button
-                  key={size}
-                  type="button"
-                  unstyled
-                  className={MODULE_SIZE_BUTTON_CLASS}
-                  aria-pressed={selected}
-                  aria-label={`${row.label}宽度设为${NEW_TAB_WIDGET_SIZE_LABELS[size]}`}
-                  title={NEW_TAB_WIDGET_SIZE_LABELS[size]}
-                  data-module-size-key={dockKey}
-                  data-module-size-value={size}
-                  onClick={() => {
-                    if (!selected) {
-                      dispatchNewtabModuleSizeChange(dockKey, size)
-                    }
-                  }}
-                >
-                  <span
-                    aria-hidden="true"
-                    className="block h-1.5 w-full overflow-hidden rounded-full bg-ds-surface-3"
-                  >
-                    <span
-                      className={cx(
-                        'block h-full rounded-full transition-colors duration-ds-fast',
-                        selected ? 'bg-ds-accent-text' : 'bg-ds-text-muted/75'
-                      )}
-                      style={{ width: `${barPercent}%` }}
-                    />
-                  </span>
-                </Button>
-              )
-            })}
-          </div>
-        </div>
-      ) : null}
-    </div>
-  )
-}
-
 function handleBackgroundFileChange(mediaType: 'image' | 'video', file: File | null): void {
   if (!file) return
   dispatchNewtabBackgroundFileSelect(mediaType, file)
@@ -1332,7 +1158,7 @@ const BackgroundSettingsSection = memo(function BackgroundSettingsSection({
         </StatusMessage>
       </div>
       <Surface className={SETTINGS_MODULE_GROUP_CLASS} variant="plain">
-        <div className={settingRowClassName()}>
+        <div className={SETTINGS_ROW_STACKED_CLASS}>
           <SettingLabelStack
             title="界面主题"
             description="仅作用于弹窗、侧边栏与设置页"
@@ -1340,6 +1166,7 @@ const BackgroundSettingsSection = memo(function BackgroundSettingsSection({
           />
           <ThemeModeSegmented compact describedBy="settings-theme-mode-description" />
         </div>
+        <GlassStylePresetRow />
         <SettingsSelect
           id="background-type"
           label="背景类型"
@@ -1480,52 +1307,43 @@ const WallpaperAdjustmentSettings = memo(function WallpaperAdjustmentSettings({ 
 // Stable scalar props let React retain the Base UI controls and their observers.
 const IconSettingSwitchRow = memo(SwitchRow)
 
-const GLASS_CONTROLS: Array<{ key: NewtabGlassSettingKey; label: string; description: string; unit?: string }> = [
-  { key: 'blur', label: '玻璃模糊', description: '', unit: 'px' },
-  { key: 'tint', label: '底色深浅', description: '', unit: '%' },
-  { key: 'saturation', label: '背景饱和度', description: '', unit: '%' },
-  { key: 'brightness', label: '背景亮度', description: '', unit: '%' },
-  { key: 'highlight', label: '边缘高光', description: '', unit: '%' }
+const GLASS_PRESET_ITEMS = [
+  { value: 'clear', label: '通透', attributes: { 'data-glass-preset': 'clear' } },
+  { value: 'frosted', label: '磨砂', attributes: { 'data-glass-preset': 'frosted' } },
+  { value: 'dark', label: '深色', attributes: { 'data-glass-preset': 'dark' } }
 ]
 
-const GlassSettingsSection = memo(function GlassSettingsSection({
-  firstControlRef,
-  sectionRef
-}: {
-  firstControlRef?: Ref<HTMLButtonElement>
-  sectionRef?: SettingsSectionRef
-}) {
+const GlassStylePresetRow = memo(function GlassStylePresetRow() {
   const view = useNewtabGlassSettings()
-  const settings = view.settings
-  const drawer = useNewtabSettingsDrawerView()
-  useEffect(() => {
-    if (view.ready && drawer.open) beginNewtabGlassEditSession()
-  }, [view.ready, drawer.open])
+  const activePreset = resolveGlassStylePreset(view.settings)
+
   return (
-    <section ref={sectionRef} className={SETTINGS_SECTION_CLASS} data-settings-group="glass" aria-labelledby="settings-glass-title">
-      <SettingsSectionHeader id="settings-glass-title" title="液态玻璃">
-        <Button size="sm" variant="ghost" disabled={!view.ready || !view.canUndo} onClick={undoNewtabGlassEditSession}>撤销本次调整</Button>
-        <Button id="glass-reset-defaults" ref={firstControlRef} size="sm" variant="ghost" aria-label="恢复玻璃默认值" onClick={resetNewtabGlassSettings} disabled={!view.ready}>恢复默认值</Button>
-      </SettingsSectionHeader>
-      <div className="newtab-glass-controls grid gap-2.5">
-        <div className="newtab-glass-preview-scene" aria-label="玻璃效果实时预览">
-          <NewtabGlassSurface className="newtab-glass-preview">
-            <strong className="block text-sm font-semibold">实时预览</strong>
-          </NewtabGlassSurface>
-        </div>
-        <Surface className={SETTINGS_MODULE_GROUP_CLASS} variant="plain">
-          {GLASS_CONTROLS.map(control => {
-          const [min, max, step] = GLASS_SETTING_LIMITS[control.key]
-          return <SliderRow key={control.key} id={'glass-' + control.key} label={control.label}
-            description={control.description} valueId={'glass-' + control.key + '-value'}
-            value={settings[control.key] + (control.unit || '')} min={String(min)} max={String(max)}
-            step={step} defaultValue={String(DEFAULT_GLASS_SETTINGS[control.key])}
-            ariaLabel={control.label} sliderValue={settings[control.key]} disabled={!view.ready}
-            onValueChange={value => changeNewtabGlassSetting(control.key, value)} />
-        })}
-        </Surface>
-      </div>
-    </section>
+    <div id="glass-preset-row" className={settingRowClassName(ICON_CONTROL_ROW_CLASS)}>
+      <SettingLabelStack title="毛玻璃风格" />
+      <ToggleGroup
+        id="glass-style-preset"
+        slidingIndicator
+        aria-label="毛玻璃风格"
+        className={SETTINGS_SEGMENTED_CLASS}
+        itemClassName={settingsControlClassName(SETTINGS_SEGMENTED_BUTTON_CLASS)}
+        value={activePreset === 'custom' ? undefined : activePreset}
+        disabled={!view.ready}
+        items={GLASS_PRESET_ITEMS}
+        onValueChange={(values) => {
+          const next = values[0]
+          if (next === 'clear' || next === 'frosted' || next === 'dark') {
+            applyNewtabGlassPreset(next as NewtabGlassPresetKey)
+          } else if (
+            values.length === 0 &&
+            view.saveState === 'error' &&
+            activePreset !== 'custom'
+          ) {
+            applyNewtabGlassPreset(activePreset)
+          }
+        }}
+        unstyled
+      />
+    </div>
   )
 })
 
@@ -1774,6 +1592,7 @@ const SearchSettingsSection = memo(function SearchSettingsSection({
           <SwitchRow
             id="search-web-enabled"
             title="网页搜索"
+            description="仅影响 Curator 内的搜索，不会修改浏览器的默认搜索引擎。"
             checked={searchSettings.webSearchEnabled}
             onCheckedChange={(checked) => dispatchNewtabSearchSettingToggle('webSearchEnabled', checked)}
           />
@@ -1848,6 +1667,7 @@ const SearchSettingsSection = memo(function SearchSettingsSection({
                   className={SETTINGS_TEXT_INPUT_CLASS}
                   type="text"
                   maxLength={40}
+                  placeholder="搜索书签、网页，或输入 / 执行命令"
                   aria-label="搜索栏占位符文本"
                   onChange={(event) => dispatchNewtabSearchSettingFieldChange('placeholder', event.currentTarget.value)}
                   value={searchSettings.placeholder}
@@ -1855,7 +1675,6 @@ const SearchSettingsSection = memo(function SearchSettingsSection({
                 />
               </span>
             </div>
-            <p className={SETTINGS_NOTE_CLASS}>仅影响 Curator 内的搜索，不会修改浏览器的默认搜索引擎。</p>
           </div>
         </> : null}
       </Surface>
@@ -1891,18 +1710,15 @@ function SettingsDrawer({ open, activeGroup, onActiveGroupChange, onOpenChange }
   const firstControlRefs = useRef<Record<SettingsDrawerSection, HTMLElement | null>>({
     advanced: null,
     appearance: null,
-    glass: null,
-    modules: null,
     search: null,
     source: null
   })
   const scrollHostRef = useRef<HTMLDivElement | null>(null)
+  const tabPanelsRef = useRef<HTMLDivElement | null>(null)
   const folderCandidateSearchRef = useRef<HTMLInputElement | null>(null)
   const sectionRefs = useRef<Record<SettingsDrawerSection, HTMLElement | null>>({
     advanced: null,
     appearance: null,
-    glass: null,
-    modules: null,
     search: null,
     source: null
   })
@@ -1980,20 +1796,11 @@ function SettingsDrawer({ open, activeGroup, onActiveGroupChange, onOpenChange }
   const setAdvancedSectionRef = useCallback<SettingsSectionRef>((element) => {
     sectionRefs.current.advanced = element
   }, [])
-  const setModulesSectionRef = useCallback<SettingsSectionRef>((element) => {
-    sectionRefs.current.modules = element
-  }, [])
   const setAppearanceSectionRef = useCallback<SettingsSectionRef>((element) => {
     sectionRefs.current.appearance = element
   }, [])
   const setSearchSectionRef = useCallback<SettingsSectionRef>((element) => {
     sectionRefs.current.search = element
-  }, [])
-  const setGlassSectionRef = useCallback<SettingsSectionRef>((element) => {
-    sectionRefs.current.glass = element
-  }, [])
-  const setGlassFirstControlRef = useCallback((element: HTMLButtonElement | null) => {
-    firstControlRefs.current.glass = element
   }, [])
   const setSourceSectionRef = useCallback<SettingsSectionRef>((element) => {
     sectionRefs.current.source = element
@@ -2003,9 +1810,6 @@ function SettingsDrawer({ open, activeGroup, onActiveGroupChange, onOpenChange }
   }, [])
   const setAdvancedFirstControlRef = useCallback((element: HTMLElement | null) => {
     firstControlRefs.current.advanced = element
-  }, [])
-  const setModulesFirstControlRef = useCallback((element: HTMLElement | null) => {
-    firstControlRefs.current.modules = element
   }, [])
   const setAppearanceFirstControlRef = useCallback((element: HTMLElement | null) => {
     firstControlRefs.current.appearance = element
@@ -2019,6 +1823,10 @@ function SettingsDrawer({ open, activeGroup, onActiveGroupChange, onOpenChange }
     setVisitedGroups(previous => previous.has(group) ? previous : new Set(previous).add(group))
     onActiveGroupChange(group)
   }, [onActiveGroupChange])
+
+  useDirectionalPanelEntrance(tabPanelsRef, activeGroup, SETTINGS_TAB_ORDER, {
+    disabled: !open
+  })
 
   return (
     <DrawerOverlay
@@ -2057,17 +1865,11 @@ function SettingsDrawer({ open, activeGroup, onActiveGroupChange, onOpenChange }
           </div>
           <div className="relative min-h-0 overflow-hidden">
             <div className={SETTINGS_DRAWER_SCROLL_CLASS} ref={scrollHostRef}>
-              <div className={SETTINGS_TAB_PANELS_CLASS}>
+              <div className={SETTINGS_TAB_PANELS_CLASS} ref={tabPanelsRef}>
                 <SettingsTabPanel value="advanced" active={activeGroup === 'advanced'} visited={visitedGroups.has('advanced')}>
                   <AdvancedSettingsSection
                     firstControlRef={setAdvancedFirstControlRef}
                     sectionRef={setAdvancedSectionRef}
-                  />
-                </SettingsTabPanel>
-                <SettingsTabPanel value="modules" active={activeGroup === 'modules'} visited={visitedGroups.has('modules')}>
-                  <ModulesSettingsSection
-                    firstControlRef={setModulesFirstControlRef}
-                    sectionRef={setModulesSectionRef}
                   />
                 </SettingsTabPanel>
                 <SettingsTabPanel value="source" active={activeGroup === 'source'} visited={visitedGroups.has('source')}>
@@ -2078,17 +1880,12 @@ function SettingsDrawer({ open, activeGroup, onActiveGroupChange, onOpenChange }
                   />
                 </SettingsTabPanel>
                 <SettingsTabPanel value="appearance" active={activeGroup === 'appearance'} visited={visitedGroups.has('appearance')}>
+                  <ClockSettingsSection />
                   <IconSettingsSection
                     firstControlRef={setAppearanceFirstControlRef}
                     sectionRef={setAppearanceSectionRef}
                   />
                   <BackgroundSettingsSection panelElement={panelElement} />
-                </SettingsTabPanel>
-                <SettingsTabPanel value="glass" active={activeGroup === 'glass'} visited={visitedGroups.has('glass')}>
-                  <GlassSettingsSection
-                    firstControlRef={setGlassFirstControlRef}
-                    sectionRef={setGlassSectionRef}
-                  />
                 </SettingsTabPanel>
                 <SettingsTabPanel value="search" active={activeGroup === 'search'} visited={visitedGroups.has('search')}>
                   <SearchSettingsSection

@@ -1,17 +1,11 @@
 import { createUiViewStoreSlice, useUiViewStoreSlice } from '../shared/ui-view-store.js'
-import type {
-  NewTabModuleSettingKey,
-  NewTabWidgetSize,
-  NewTabWidgetZone
-} from './module-settings.js'
+import type { NewTabModuleSettingKey } from './module-settings.js'
 
 export interface NewtabModuleSettingRowView {
   description: string
   enabled: boolean
   key: NewTabModuleSettingKey
   label: string
-  zone?: NewTabWidgetZone
-  size?: NewTabWidgetSize
 }
 
 export interface NewtabModuleSettingsView {

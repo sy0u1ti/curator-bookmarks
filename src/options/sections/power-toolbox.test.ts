@@ -74,24 +74,20 @@ function makeBookmark(
   }
 }
 
-test('registers insights, url-cleaner, and rules sections for navigation and search', () => {
-  assert.equal(normalizeOptionsSectionKey('insights'), 'insights')
+test('registers tags, url-cleaner, rules, and ai:history sections for navigation and search', () => {
+  assert.equal(normalizeOptionsSectionKey('tags'), 'tags')
+  assert.equal(normalizeOptionsSectionKey('insights'), 'tags')
+  assert.equal(normalizeOptionsSectionKey('bookmark-history'), 'ai')
   assert.equal(normalizeOptionsSectionKey('url-cleaner'), 'url-cleaner')
   assert.equal(normalizeOptionsSectionKey('rules'), 'rules')
 
-  assert.ok(searchSettings('书签库洞察').some((item) => item.section === 'insights'))
+  assert.ok(searchSettings('标签管理').some((item) => item.section === 'tags'))
   assert.ok(searchSettings('utm 追踪参数').some((item) => item.section === 'url-cleaner'))
   assert.ok(searchSettings('自动归类规则').some((item) => item.section === 'rules'))
+  assert.ok(searchSettings('AI 整理记录').some((item) => item.section === 'ai' && item.anchor === 'history'))
 
-  assert.equal(resolveSettingsSearchTarget('insights', 'tags')?.targetId, 'insights-tab-tags')
-  assert.equal(resolveSettingsSearchTarget('insights', 'highlights')?.targetId, 'insights-tab-highlights')
-  assert.equal(resolveSettingsSearchTarget('url-cleaner', 'replace')?.targetId, 'url-cleaner-tab-replace')
-  assert.equal(resolveSettingsSearchTarget('url-cleaner', 'titles')?.targetId, 'url-cleaner-tab-titles')
-  assert.equal(resolveSettingsSearchTarget('url-cleaner', 'sort')?.targetId, 'url-cleaner-tab-sort')
-  assert.equal(resolveSettingsSearchTarget('url-cleaner', 'compare')?.targetId, 'url-cleaner-tab-compare')
-  assert.equal(resolveSettingsSearchTarget('url-cleaner', 'dormant')?.targetId, 'url-cleaner-tab-dormant')
+  assert.equal(resolveSettingsSearchTarget('ai', 'history')?.targetId, 'ai-tab-history')
   assert.equal(resolveSettingsSearchTarget('url-cleaner', 'structure')?.targetId, 'url-cleaner-tab-structure')
-  assert.equal(resolveSettingsSearchTarget('rules', 'batch')?.targetId, 'rules-tab-batch')
 })
 
 test('navigateToOptionsSectionHash defaults revealTarget to true and allows suppressing target reveal for sub-tab switches', () => {
@@ -637,27 +633,16 @@ test('options power-toolbox panels enforce P1/P2 performance, batch control, und
     readFile(path.resolve(process.cwd(), relativePath), 'utf8')
 
   const [
-    bulkImportSource,
     urlCleanerSource,
-    titleCleanerSource,
     domainRulesSource,
-    domainOrganizerSource,
-    insightsSource,
-    highlightsSource,
-    folderSortSource
+    folderStructureSource
   ] = await Promise.all([
-    readSource('src/options/components/BulkLinkImportCard.tsx'),
     readSource('src/options/components/UrlCleanerSection.tsx'),
-    readSource('src/options/components/TitleCleanerPanel.tsx'),
     readSource('src/options/components/DomainRulesSection.tsx'),
-    readSource('src/options/components/DomainOrganizerPanel.tsx'),
-    readSource('src/options/components/BookmarkInsightsSection.tsx'),
-    readSource('src/options/components/HighlightsLibraryPanel.tsx'),
-    readSource('src/options/components/FolderSortPanel.tsx')
+    readSource('src/options/components/FolderStructureCleanerPanel.tsx')
   ])
 
   for (const [label, source] of [
-    ['BulkLinkImportCard', bulkImportSource],
     ['UrlCleanerSection', urlCleanerSource],
     ['DomainRulesSection', domainRulesSource]
   ] as const) {
@@ -668,19 +653,6 @@ test('options power-toolbox panels enforce P1/P2 performance, batch control, und
     )
   }
 
-  for (const [item, collection, expectedTitle] of [
-    ['target', 'chunk', 'originalTitle'], ['entry', 'batchToUndo', 'cleanedTitle']
-  ]) {
-    const loop = titleCleanerSource.indexOf(`for (const ${item} of ${collection})`)
-    const write = titleCleanerSource.indexOf(`await updateBookmark(${item}.bookmarkId`, loop)
-    assert.ok(loop >= 0 && write > loop, `Missing title mutation loop for ${collection}`)
-    const beforeWrite = titleCleanerSource.slice(loop, write)
-    const read = beforeWrite.indexOf(`await getBookmarkById(${item}.bookmarkId)`)
-    assert.ok(read >= 0 && beforeWrite.indexOf(`.title !== ${item}.${expectedTitle}`) > read,
-      `TitleCleanerPanel must check the current title before writing each ${item}`)
-    assert.doesNotMatch(beforeWrite, /\bgetBookmarkTree\s*\(/)
-  }
-
   const readChunkSize = (source: string, constantName: string) => {
     const match = source.match(new RegExp(`const\\s+${constantName}\\s*=\\s*(\\d+)`))
     return match ? Number(match[1]) : NaN
@@ -688,7 +660,6 @@ test('options power-toolbox panels enforce P1/P2 performance, batch control, und
 
   for (const [label, size] of [
     ['UrlCleanerSection', readChunkSize(urlCleanerSource, 'CLEAN_BATCH_CHUNK_SIZE')],
-    ['TitleCleanerPanel', readChunkSize(titleCleanerSource, 'CLEAN_BATCH_CHUNK_SIZE')],
     ['DomainRulesSection', readChunkSize(domainRulesSource, 'ROUTING_APPLY_CHUNK_SIZE')]
   ] as const) {
     assert.ok(
@@ -697,43 +668,21 @@ test('options power-toolbox panels enforce P1/P2 performance, batch control, und
     )
   }
 
-  assert.match(bulkImportSource, /const\s+PREVIEW_PAGE_SIZE\s*=\s*60/)
-  assert.match(bulkImportSource, /subscribeToBookmarkLibraryChanges/)
-  assert.match(bulkImportSource, /workspaceActiveRef/)
-  assert.match(bulkImportSource, /撤销本次导入/)
-
-  assert.match(urlCleanerSource, /anchor === 'auto-clean'/)
   assert.match(urlCleanerSource, /id="url-cleaner-auto-clean-toggle"/)
-  assert.match(urlCleanerSource, /active=\{active && activeTab === 'replace'\}/)
-  assert.match(urlCleanerSource, /active=\{active && activeTab === 'titles'\}/)
+  assert.match(urlCleanerSource, /active=\{active && activeTab === 'structure'\}/)
   assert.match(urlCleanerSource, /handleStopClean/)
 
   assert.match(domainRulesSource, /removeEmptyBookmarkFolderIfUnused/)
   assert.match(domainRulesSource, /disabled=\{isBusy \|\| !lastAppliedUndo\}/)
   assert.match(domainRulesSource, /handleStopRouting/)
 
-  assert.match(domainOrganizerSource, /const\s+EXPANDED_CLUSTER_PAGE_SIZE\s*=\s*60/)
-  assert.equal((domainOrganizerSource.match(/已选 \{selectedClusters\.length\} 个域名/g) ?? []).length, 1)
-
-  assert.match(insightsSource, /const\s+TAG_STORAGE_DEBOUNCE_MS\s*=\s*180/)
-  assert.match(insightsSource, /InsightsOverviewSkeleton/)
-  assert.match(insightsSource, /computeBookmarkLibraryOverview/)
-
   for (const [label, source] of [
-    ['BulkLinkImportCard', bulkImportSource],
     ['UrlCleanerSection', urlCleanerSource],
-    ['TitleCleanerPanel', titleCleanerSource],
     ['DomainRulesSection', domainRulesSource],
-    ['DomainOrganizerPanel', domainOrganizerSource],
-    ['BookmarkInsightsSection', insightsSource],
-    ['HighlightsLibraryPanel', highlightsSource],
-    ['FolderSortPanel', folderSortSource]
+    ['FolderStructureCleanerPanel', folderStructureSource]
   ] as const) {
     assert.doesNotMatch(source, /\bbg-ds-bg-page\b/, `${label} must use bg-ds-page instead of bg-ds-bg-page`)
   }
-
-  assert.match(folderSortSource, /animate-spin motion-reduce:animate-none/)
-  assert.match(titleCleanerSource, /animate-spin motion-reduce:animate-none/)
 })
 
 test('R5-4: resolveTagMergeCandidateState and IME guard enforce canonical behavior', () => {
@@ -804,12 +753,11 @@ test('R5-4: resolveTagMergeCandidateState and IME guard enforce canonical behavi
   assert.equal(isImeComposingKeyEvent({ nativeEvent: { isComposing: false }, keyCode: 13 }), false)
 })
 
-test('R5-4: TagManagerPanel, HighlightsLibraryPanel, and DomainRulesSection enforce no datalist, fixed candidate slot, no nested borders, and control-level 4px grid', async () => {
+test('R5-4: TagManagerPanel and DomainRulesSection enforce no datalist, fixed candidate slot, no nested borders, and control-level 4px grid', async () => {
   const readSource = (relativePath: string) =>
     readFile(path.resolve(process.cwd(), relativePath), 'utf8')
-  const [tagSource, highlightsSource, rulesSource, ruleEditorSource, folderPickerSource] = await Promise.all([
+  const [tagSource, rulesSource, ruleEditorSource, folderPickerSource] = await Promise.all([
     readSource('src/options/components/TagManagerPanel.tsx'),
-    readSource('src/options/components/HighlightsLibraryPanel.tsx'),
     readSource('src/options/components/DomainRulesSection.tsx'),
     readSource('src/options/components/RoutingRuleEditor.tsx'),
     readSource('src/options/components/RoutingFolderPicker.tsx')
@@ -824,20 +772,11 @@ test('R5-4: TagManagerPanel, HighlightsLibraryPanel, and DomainRulesSection enfo
   assert.ok(tagSource.includes('[scrollbar-width:none]'))
   assert.match(tagSource, /inline-flex h-6 shrink-0 cursor-pointer/)
 
-  // 2. Borderless nested editors / notes / clips
+  // 2. Borderless nested editors
   const inlineEditorMatch = tagSource.match(/const INLINE_EDITOR_CLASS =\s*([\s\S]*?\n)/)
   assert.ok(inlineEditorMatch)
   assert.match(inlineEditorMatch[0], /border-t\b/)
   assert.doesNotMatch(inlineEditorMatch[0], /(?:^|['"\s])border(?:['"\s])/)
-
-  const clipCardMatch = highlightsSource.match(/const CLIP_CARD_CLASS =\s*([\s\S]*?\n)/)
-  assert.ok(clipCardMatch)
-  assert.match(clipCardMatch[0], /border-l-2\b/)
-  assert.doesNotMatch(clipCardMatch[0], /(?:^|['"\s])border(?:['"\s])/)
-
-  const plainNotesMatch = highlightsSource.match(/const PLAIN_NOTES_CLASS =\s*([\s\S]*?\n)/)
-  assert.ok(plainNotesMatch)
-  assert.doesNotMatch(plainNotesMatch[0], /\bborder\b|\bbg-ds-/)
 
   // 3. Rule targets are picked from existing folders instead of typed as a path
   assert.match(rulesSource, /<RoutingRuleEditor\b/)
@@ -879,7 +818,6 @@ test('R5-4: TagManagerPanel, HighlightsLibraryPanel, and DomainRulesSection enfo
 
   for (const [name, src] of [
     ['TagManagerPanel', tagSource],
-    ['HighlightsLibraryPanel', highlightsSource],
     ['DomainRulesSection', rulesSource],
     ['RoutingRuleEditor', ruleEditorSource],
     ['RoutingFolderPicker', folderPickerSource]

@@ -1,5 +1,5 @@
 import type { MouseEvent as ReactMouseEvent } from 'react'
-import { isSafeHttpUrl } from '../../../shared/url-bulk-replace'
+import { isSafeHttpUrl } from '../../../shared/safe-url'
 import { buildChromeFaviconUrl } from '../../favicon-cache'
 import { getSpeedDialFaviconLoadAttributes } from '../../speed-dial-load-attributes'
 import type { BookmarkIconShellFavicon } from '../BookmarkIconShell'

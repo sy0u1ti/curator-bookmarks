@@ -29,7 +29,7 @@ import {
   openBookmarksInTabGroup
 } from '../../../shared/tab-session-bookmarks'
 import { formatActionError } from '../../../shared/error-utils'
-import { isSafeHttpUrl } from '../../../shared/url-bulk-replace'
+import { isSafeHttpUrl } from '../../../shared/safe-url'
 import { Button } from '../../../ui/base/Button'
 import { cx } from '../../../ui/base/utils'
 import { Icon } from '../../../ui/icons/Icon'

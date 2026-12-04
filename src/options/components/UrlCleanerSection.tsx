@@ -21,6 +21,7 @@ import { CheckboxControl } from '../../ui/base/Checkbox'
 import { StableLabel, StatusMessage } from '../../ui/base/StatusMessage'
 import { SwitchControl } from '../../ui/base/Switch'
 import { Icon } from '../../ui/icons/Icon'
+import { useDirectionalPanelEntrance } from '../../ui/motion/useTabSlideDirection'
 import {
   loadPowerToolboxBookmarksOnlySnapshot,
   reconcileUrlCleanerSelection,
@@ -50,21 +51,6 @@ import {
   type OptionsSegmentedTabItem
 } from './OptionsSegmentedTabs.js'
 
-const LazyUrlBulkReplacePanel = lazy(() =>
-  import('./UrlBulkReplacePanel.js').then((module) => ({ default: module.UrlBulkReplacePanel }))
-)
-const LazyTitleCleanerPanel = lazy(() =>
-  import('./TitleCleanerPanel.js').then((module) => ({ default: module.TitleCleanerPanel }))
-)
-const LazyFolderSortPanel = lazy(() =>
-  import('./FolderSortPanel.js').then((module) => ({ default: module.FolderSortPanel }))
-)
-const LazyFolderComparePanel = lazy(() =>
-  import('./FolderComparePanel.js').then((module) => ({ default: module.FolderComparePanel }))
-)
-const LazyDormantBookmarksPanel = lazy(() =>
-  import('./DormantBookmarksPanel.js').then((module) => ({ default: module.DormantBookmarksPanel }))
-)
 const LazyFolderStructureCleanerPanel = lazy(() =>
   import('./FolderStructureCleanerPanel.js').then((module) => ({
     default: module.FolderStructureCleanerPanel
@@ -79,14 +65,7 @@ interface CleanedUndoEntry {
 }
 
 type StatusTone = 'neutral' | 'success' | 'warning' | 'error'
-type UrlCleanerTab =
-  | 'tracking'
-  | 'replace'
-  | 'titles'
-  | 'sort'
-  | 'compare'
-  | 'dormant'
-  | 'structure'
+type UrlCleanerTab = 'tracking' | 'structure'
 
 const URL_CLEANER_TAB_ITEMS: readonly OptionsSegmentedTabItem<UrlCleanerTab>[] = [
   {
@@ -96,51 +75,16 @@ const URL_CLEANER_TAB_ITEMS: readonly OptionsSegmentedTabItem<UrlCleanerTab>[] =
     panelId: 'url-cleaner-tracking-panel'
   },
   {
-    value: 'replace',
-    label: '批量查找替换',
-    tabId: 'url-cleaner-tab-replace',
-    panelId: 'url-bulk-replace-panel'
-  },
-  {
-    value: 'titles',
-    label: '标题噪音净化',
-    tabId: 'url-cleaner-tab-titles',
-    panelId: 'url-title-cleaner-panel'
-  },
-  {
-    value: 'sort',
-    label: '文件夹排序',
-    tabId: 'url-cleaner-tab-sort',
-    panelId: 'url-folder-sort-panel'
-  },
-  {
-    value: 'compare',
-    label: '文件夹对比',
-    tabId: 'url-cleaner-tab-compare',
-    panelId: 'url-folder-compare-panel'
-  },
-  {
-    value: 'dormant',
-    label: '陈年书签',
-    tabId: 'url-cleaner-tab-dormant',
-    panelId: 'url-dormant-bookmarks-panel'
-  },
-  {
     value: 'structure',
     label: '目录结构瘦身',
     tabId: 'url-cleaner-tab-structure',
     panelId: 'url-folder-structure-panel'
   }
 ]
+const URL_CLEANER_TAB_ORDER: readonly UrlCleanerTab[] = ['tracking', 'structure']
 
 function resolveUrlCleanerTabFromAnchor(anchor: string): UrlCleanerTab {
-  if (anchor === 'replace') return 'replace'
-  if (anchor === 'titles') return 'titles'
-  if (anchor === 'sort') return 'sort'
-  if (anchor === 'compare') return 'compare'
-  if (anchor === 'dormant') return 'dormant'
   if (anchor === 'structure') return 'structure'
-  if (anchor === 'tracking' || anchor === 'auto-clean') return 'tracking'
   return 'tracking'
 }
 
@@ -193,21 +137,6 @@ export function UrlCleanerSection({ active = true }: { active?: boolean } = {}) 
   const [hasVisitedTracking, setHasVisitedTracking] = useState<boolean>(
     () => initialTab === 'tracking'
   )
-  const [hasVisitedReplace, setHasVisitedReplace] = useState<boolean>(
-    () => initialTab === 'replace'
-  )
-  const [hasVisitedTitles, setHasVisitedTitles] = useState<boolean>(
-    () => initialTab === 'titles'
-  )
-  const [hasVisitedSort, setHasVisitedSort] = useState<boolean>(
-    () => initialTab === 'sort'
-  )
-  const [hasVisitedCompare, setHasVisitedCompare] = useState<boolean>(
-    () => initialTab === 'compare'
-  )
-  const [hasVisitedDormant, setHasVisitedDormant] = useState<boolean>(
-    () => initialTab === 'dormant'
-  )
   const [hasVisitedStructure, setHasVisitedStructure] = useState<boolean>(
     () => initialTab === 'structure'
   )
@@ -232,8 +161,13 @@ export function UrlCleanerSection({ active = true }: { active?: boolean } = {}) 
   const mountedRef = useRef(true)
   const sectionActiveRef = useRef(active)
   const activeTabRef = useRef<UrlCleanerTab>(activeTab)
+  const tabContentRef = useRef<HTMLDivElement | null>(null)
   const needsTrackingRefreshRef = useRef(true)
   const hasScannedOnceRef = useRef(false)
+
+  useDirectionalPanelEntrance(tabContentRef, activeTab, URL_CLEANER_TAB_ORDER, {
+    disabled: !active
+  })
 
   useEffect(() => {
     const syncTabFromHash = () => {
@@ -241,25 +175,10 @@ export function UrlCleanerSection({ active = true }: { active?: boolean } = {}) 
         return
       }
       const anchor = readOptionsSectionAnchor()
-      if (anchor === 'replace') {
-        setActiveTab('replace')
-        setHasVisitedReplace(true)
-      } else if (anchor === 'titles') {
-        setActiveTab('titles')
-        setHasVisitedTitles(true)
-      } else if (anchor === 'sort') {
-        setActiveTab('sort')
-        setHasVisitedSort(true)
-      } else if (anchor === 'compare') {
-        setActiveTab('compare')
-        setHasVisitedCompare(true)
-      } else if (anchor === 'dormant') {
-        setActiveTab('dormant')
-        setHasVisitedDormant(true)
-      } else if (anchor === 'structure') {
+      if (anchor === 'structure') {
         setActiveTab('structure')
         setHasVisitedStructure(true)
-      } else if (!anchor || anchor === 'tracking' || anchor === 'auto-clean') {
+      } else {
         setActiveTab('tracking')
         setHasVisitedTracking(true)
       }
@@ -276,35 +195,13 @@ export function UrlCleanerSection({ active = true }: { active?: boolean } = {}) 
 
   const handleSelectTab = useCallback((nextTab: UrlCleanerTab) => {
     setActiveTab(nextTab)
-    if (nextTab === 'replace') {
-      setHasVisitedReplace(true)
-    } else if (nextTab === 'titles') {
-      setHasVisitedTitles(true)
-    } else if (nextTab === 'sort') {
-      setHasVisitedSort(true)
-    } else if (nextTab === 'compare') {
-      setHasVisitedCompare(true)
-    } else if (nextTab === 'dormant') {
-      setHasVisitedDormant(true)
-    } else if (nextTab === 'structure') {
+    if (nextTab === 'structure') {
       setHasVisitedStructure(true)
     } else {
       setHasVisitedTracking(true)
     }
     navigateToOptionsSectionHash(
-      nextTab === 'replace'
-        ? '#url-cleaner:replace'
-        : nextTab === 'titles'
-          ? '#url-cleaner:titles'
-          : nextTab === 'sort'
-            ? '#url-cleaner:sort'
-            : nextTab === 'compare'
-              ? '#url-cleaner:compare'
-              : nextTab === 'dormant'
-                ? '#url-cleaner:dormant'
-                : nextTab === 'structure'
-                  ? '#url-cleaner:structure'
-                  : '#url-cleaner',
+      nextTab === 'structure' ? '#url-cleaner:structure' : '#url-cleaner',
       { revealTarget: false }
     )
   }, [])
@@ -384,16 +281,6 @@ export function UrlCleanerSection({ active = true }: { active?: boolean } = {}) 
       if (active && needsTrackingRefreshRef.current && !mutatingRef.current) {
         void scanLibrary({ preserveStatus: hasScannedOnceRef.current })
       }
-    } else if (activeTab === 'replace') {
-      setHasVisitedReplace(true)
-    } else if (activeTab === 'titles') {
-      setHasVisitedTitles(true)
-    } else if (activeTab === 'sort') {
-      setHasVisitedSort(true)
-    } else if (activeTab === 'compare') {
-      setHasVisitedCompare(true)
-    } else if (activeTab === 'dormant') {
-      setHasVisitedDormant(true)
     } else if (activeTab === 'structure') {
       setHasVisitedStructure(true)
     }
@@ -857,82 +744,13 @@ export function UrlCleanerSection({ active = true }: { active?: boolean } = {}) 
   return (
     <div>
       <OptionsSegmentedTabs
-        ariaLabel="整理与净化工具模式"
+        ariaLabel="链接与目录净化模式"
         value={activeTab}
         items={URL_CLEANER_TAB_ITEMS}
         onValueChange={handleSelectTab}
       />
 
-      <div
-        id="url-bulk-replace-panel"
-        role="tabpanel"
-        aria-labelledby="url-cleaner-tab-replace"
-        className="flow-root outline-none"
-        hidden={activeTab !== 'replace'}
-      >
-        {hasVisitedReplace ? (
-          <Suspense fallback={<OptionsSubPanelLoading />}>
-            <LazyUrlBulkReplacePanel active={active && activeTab === 'replace'} />
-          </Suspense>
-        ) : null}
-      </div>
-
-      <div
-        id="url-title-cleaner-panel"
-        role="tabpanel"
-        aria-labelledby="url-cleaner-tab-titles"
-        className="flow-root outline-none"
-        hidden={activeTab !== 'titles'}
-      >
-        {hasVisitedTitles ? (
-          <Suspense fallback={<OptionsSubPanelLoading />}>
-            <LazyTitleCleanerPanel active={active && activeTab === 'titles'} />
-          </Suspense>
-        ) : null}
-      </div>
-
-      <div
-        id="url-folder-sort-panel"
-        role="tabpanel"
-        aria-labelledby="url-cleaner-tab-sort"
-        className="flow-root outline-none"
-        hidden={activeTab !== 'sort'}
-      >
-        {hasVisitedSort ? (
-          <Suspense fallback={<OptionsSubPanelLoading />}>
-            <LazyFolderSortPanel active={active && activeTab === 'sort'} />
-          </Suspense>
-        ) : null}
-      </div>
-
-      <div
-        id="url-folder-compare-panel"
-        role="tabpanel"
-        aria-labelledby="url-cleaner-tab-compare"
-        className="flow-root outline-none"
-        hidden={activeTab !== 'compare'}
-      >
-        {hasVisitedCompare ? (
-          <Suspense fallback={<OptionsSubPanelLoading />}>
-            <LazyFolderComparePanel active={active && activeTab === 'compare'} />
-          </Suspense>
-        ) : null}
-      </div>
-
-      <div
-        id="url-dormant-bookmarks-panel"
-        role="tabpanel"
-        aria-labelledby="url-cleaner-tab-dormant"
-        className="flow-root outline-none"
-        hidden={activeTab !== 'dormant'}
-      >
-        {hasVisitedDormant ? (
-          <Suspense fallback={<OptionsSubPanelLoading />}>
-            <LazyDormantBookmarksPanel active={active && activeTab === 'dormant'} />
-          </Suspense>
-        ) : null}
-      </div>
-
+      <div ref={tabContentRef} className="overflow-x-clip">
       <div
         id="url-folder-structure-panel"
         role="tabpanel"
@@ -990,6 +808,8 @@ export function UrlCleanerSection({ active = true }: { active?: boolean } = {}) 
           </div>
           <SwitchControl
             id="url-cleaner-auto-clean-toggle"
+            nativeButton
+            render={<button type="button" />}
             aria-label="收藏新书签时自动净化追踪参数"
             aria-describedby="url-cleaner-auto-clean-desc"
             checked={autoCleanOnCreate}
@@ -1023,8 +843,11 @@ export function UrlCleanerSection({ active = true }: { active?: boolean } = {}) 
               disabled={stoppingClean}
               onClick={handleStopClean}
             >
-              <Icon name="X" size={14} aria-hidden="true" />
-              <StableLabel reserve={['停止', '正在停止…']} text={stoppingClean ? '正在停止…' : '停止'} />
+              <StableLabel
+                leadingIcon={<Icon name="X" size={14} aria-hidden="true" />}
+                reserve={['停止', '正在停止…']}
+                text={stoppingClean ? '正在停止…' : '停止'}
+              />
             </Button>
           ) : null}
           {lastCleanedBatch.length > 0 ? (
@@ -1075,8 +898,11 @@ export function UrlCleanerSection({ active = true }: { active?: boolean } = {}) 
             disabled={isBusy}
             onClick={() => void scanLibrary()}
           >
-            <Icon name="RefreshCw" size={14} aria-hidden="true" />
-            <StableLabel reserve={['重新扫描', '扫描中…']} text={loading ? '扫描中…' : '重新扫描'} />
+            <StableLabel
+              leadingIcon={<Icon name="RefreshCw" size={14} aria-hidden="true" />}
+              reserve={['重新扫描', '扫描中…']}
+              text={loading ? '扫描中…' : '重新扫描'}
+            />
           </Button>
         </div>
       </div>
@@ -1219,6 +1045,7 @@ export function UrlCleanerSection({ active = true }: { active?: boolean } = {}) 
           </>
         ) : null}
       </div>
+      </div>
     </div>
   )
 }
@@ -1226,7 +1053,7 @@ export function UrlCleanerSection({ active = true }: { active?: boolean } = {}) 
 export function UrlCleanerPanel({ hidden }: { hidden: boolean }) {
   return (
     <section id="url-cleaner" className={OPTION_PANEL_CLASS} aria-labelledby="url-cleaner-title" hidden={hidden}>
-      <OptionPanelHeader titleId="url-cleaner-title" title="整理与净化工具" />
+      <OptionPanelHeader titleId="url-cleaner-title" title="链接与目录净化" />
       <UrlCleanerSection active={!hidden} />
     </section>
   )

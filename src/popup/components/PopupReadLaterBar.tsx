@@ -53,7 +53,6 @@ const FILTER_TAB_CLASS = [
 const READ_LATER_TAB_ORDER: readonly PopupReadLaterFilterMode[] = ['unread', 'all']
 
 const HERO_TRIGGER_OPEN_CLASS = 'bg-ds-accent-soft text-ds-accent-text hover:bg-ds-accent-soft hover:text-ds-accent-text'
-const HERO_COUNT_TRIGGER_CLASS = 'relative gap-1 !px-2'
 
 function isVisibleElement(el: HTMLElement | null): el is HTMLElement {
   if (!el || !el.isConnected || el.closest('[hidden]')) return false
@@ -128,24 +127,28 @@ export function PopupReadLaterPill() {
 export function PopupReadLaterTrigger() {
   const unreadCount = usePopupReadLaterUnreadCount()
   const open = usePopupReadLaterOpen()
-
-  if (unreadCount === 0 && !open) {
-    return null
-  }
+  const badgeText = unreadCount > 99 ? '99+' : String(unreadCount)
 
   return (
     <Button
       id="popup-read-later-toggle"
-      size="sm"
+      size="icon-sm"
       variant="ghost"
-      aria-label={open ? '返回书签列表' : `查看稍后阅读，共 ${unreadCount} 条待读`}
+      aria-label={open ? '返回书签列表' : unreadCount > 0 ? `查看稍后阅读，共 ${unreadCount} 条待读` : '查看稍后阅读'}
       aria-pressed={open}
-      title={open ? '返回书签列表' : `稍后阅读（${unreadCount} 条待读）`}
-      className={cx(HERO_COUNT_TRIGGER_CLASS, open && HERO_TRIGGER_OPEN_CLASS)}
+      title={open ? '返回书签列表' : unreadCount > 0 ? `稍后阅读（${unreadCount} 条待读）` : '稍后阅读'}
+      className={cx('relative shrink-0', open && HERO_TRIGGER_OPEN_CLASS)}
       onClick={() => setPopupReadLaterOpen(!open)}
     >
       <Icon name="Clock" size={16} aria-hidden="true" />
-      {unreadCount > 0 ? <NumberPop text={unreadCount} /> : null}
+      {unreadCount > 0 ? (
+        <span
+          aria-hidden="true"
+          className="pointer-events-none absolute top-0 right-0 inline-flex h-[15px] min-w-[15px] items-center justify-center rounded-full bg-ds-accent px-1 text-[10px] font-semibold leading-none tabular-nums text-ds-accent-contrast"
+        >
+          {badgeText}
+        </span>
+      ) : null}
     </Button>
   )
 }

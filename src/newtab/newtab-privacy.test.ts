@@ -83,9 +83,8 @@ test('normalizeNewtabPrivacyMode handles booleans, objects, and invalid values s
   assert.equal(normalizeNewtabPrivacyMode([]), false)
 })
 
-test('isPrivacySensitiveNewTabModule keeps public clocks visible and masks personal modules', () => {
+test('isPrivacySensitiveNewTabModule keeps public clock visible and masks personal modules', () => {
   assert.equal(isPrivacySensitiveNewTabModule('clock'), false)
-  assert.equal(isPrivacySensitiveNewTabModule('worldClock'), false)
 
   for (const sensitiveKey of [
     'speedDial',
@@ -104,6 +103,7 @@ test('isPrivacySensitiveNewTabModule keeps public clocks visible and masks perso
     'snippets',
     'quote',
     'calculator',
+    'bookmarkInbox',
     'unknownFutureWidget',
     ''
   ]) {
@@ -111,12 +111,7 @@ test('isPrivacySensitiveNewTabModule keeps public clocks visible and masks perso
   }
 
   assert.equal(PRIVACY_SENSITIVE_MODULES.has('clock'), false)
-  assert.equal(PRIVACY_SENSITIVE_MODULES.has('worldClock'), false)
-  assert.equal(PRIVACY_SENSITIVE_MODULES.has('spaces'), true)
-  assert.equal(PRIVACY_SENSITIVE_MODULES.has('digest'), true)
-  assert.equal(PRIVACY_SENSITIVE_MODULES.has('focus'), true)
-  assert.equal(PRIVACY_SENSITIVE_MODULES.has('notes'), true)
-  assert.equal(PRIVACY_SENSITIVE_MODULES.has('reminders'), true)
+  assert.equal(PRIVACY_SENSITIVE_MODULES.size, 0)
 })
 
 test('loadNewtabPrivacyModeDetailed and saveNewtabPrivacyMode round-trip cleanly', async () => {

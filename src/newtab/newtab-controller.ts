@@ -136,7 +136,6 @@ import {
   getNaturalSearchBookmarkSuggestionsFromIndex,
   getNewTabSourceAnchorId,
   getAutoCenteredSearchOffsetY,
-  getBlockCenteredSearchOffsetY,
   getFlowCenteredSearchOffsetY,
   getPopupSearchBookmarkSuggestionsFromIndex,
   prepareNewTabSearchIndex,
@@ -199,34 +198,11 @@ import {
 import {
   buildNewTabModuleSettingRows,
   DEFAULT_NEW_TAB_MODULE_SETTINGS,
-  deriveInitialSubTabHintsFromRawModuleSettings,
   getNewTabUtilityModulesSignature,
-  getVisibleNewTabDockKeysByZone,
-  hasVisibleNewTabDockModules,
-  moveEnabledNewTabDockModule,
-  moveNewTabDockModuleAcrossZone,
-  moveNewTabDockModuleToZone,
   normalizeNewTabModuleSettings,
-  readPersistedModuleSubTab,
-  registerNewtabModuleOrderMoveAction,
-  registerNewtabModuleSizeChangeAction,
-  registerNewtabModuleZoneChangeAction,
-  setNewTabModuleSize,
-  writePersistedModuleSubTab,
-  type NewTabConsolidatedModuleKey,
-  type NewTabDockModuleSettingKey,
-  type NewTabMigratedSubTabHints,
-  type NewTabModuleMoveDirection,
   type NewTabModuleSettingKey,
-  type NewTabModuleSettings,
-  type NewTabWidgetSize,
-  type NewTabWidgetZone
+  type NewTabModuleSettings
 } from './module-settings.js'
-import {
-  disposeSharedFocusAmbientAudio,
-  requestMuteNewtabFocusAudio,
-  resetNewtabFocusAudioState
-} from './focus-audio-store.js'
 import { buildSpeedDialItems } from './speed-dial.js'
 import type { NewtabInstantSearchItem, NewtabSearchBang } from './search-instant.js'
 import {
@@ -242,22 +218,15 @@ import {
   resolveManagedBangSubmission
 } from './custom-bangs-runtime.js'
 import { getNewtabZenMode, setNewtabZenMode, toggleNewtabZenMode } from './newtab-zen-store.js'
-import {
-  isPrivacySensitiveNewTabModule,
-  NEWTAB_PRIVACY_MODE_STORAGE_KEY
-} from './newtab-privacy.js'
-import {
-  cancelWidgetDrag,
-  configureNewtabWidgetDragHost,
-  isWidgetDragActive,
-  shouldSuppressWidgetDragClick
-} from './newtab-widget-drag.js'
+import { NEWTAB_PRIVACY_MODE_STORAGE_KEY } from './newtab-privacy.js'
 import { requestNewtabDeferredHosts } from './NewtabApp.js'
+import type { NewTabRecordOpenPayload } from './components/widgets/types.js'
 import {
-  NEWTAB_FOCUS_MODULE_TAB_EVENT,
-  type NewTabBookmarkItem,
-  type NewTabRecordOpenPayload
-} from './components/widgets/types.js'
+  closeNewtabBookmarkInbox,
+  dispatchNewtabBookmarkInboxContext,
+  openNewtabBookmarkInbox,
+  registerNewtabBookmarkInboxActions
+} from './newtab-inbox-popover-store.js'
 import {
   applyNewtabPrivacyModeFromStartup,
   getNewtabPrivacyMode,
@@ -388,16 +357,13 @@ import {
 } from './newtab-settings-drawer-store.js'
 import { isSettingsDrawerModalViewport } from './settings-drawer-mode.js'
 import {
-  dispatchNewtabWidgetsDockProps,
   getNewtabContentLayoutNodes,
   getNewtabContentView,
-  getNewtabWidgetsDockProps,
   dispatchNewtabContentView,
   patchNewtabContentView,
   registerNewtabContentShellActions,
   subscribeNewtabContentLayoutNodes,
-  subscribeNewtabContentLayoutResize,
-  type NewtabContentHostProps
+  subscribeNewtabContentLayoutResize
 } from './newtab-content-store.js'
 import { registerNewtabKeyboardActions } from './newtab-keyboard-store.js'
 import { registerNewtabLifecycleActions } from './newtab-lifecycle-store.js'
@@ -500,7 +466,7 @@ import {
   createOptimizedBackgroundImageBlob,
   waitForBackgroundVideoSourceReady
 } from './background-media-capabilities.js'
-import { dispatchNewtabDragUiView, getNewtabDragUiView } from './newtab-drag-ui-store.js'
+import { dispatchNewtabDragUiView } from './newtab-drag-ui-store.js'
 import {
   dispatchBookmarkDragGhostView,
   dispatchFolderDragGhostView,
@@ -887,7 +853,6 @@ const state = {
   generalSettings: { ...DEFAULT_GENERAL_SETTINGS },
   folderSettings: { ...DEFAULT_FOLDER_SETTINGS } as NewTabFolderSettings,
   moduleSettings: { ...DEFAULT_NEW_TAB_MODULE_SETTINGS } as NewTabModuleSettings,
-  initialSubTabHints: {} as NewTabMigratedSubTabHints,
   workspaceSettings: normalizeNewTabWorkspaceSettings(null) as NewTabWorkspaceSettings,
   customSearchBangs: [] as NewtabSearchBang[],
   utilitySettingsHydrated: false,
@@ -985,10 +950,7 @@ let unregisterNewtabLifecycleActions: () => void = () => {}
 let unregisterNewtabSettingsDrawerNodes: () => void = () => {}
 let unregisterNewtabWindowActions: () => void = () => {}
 let unregisterNewtabBookmarkEventActions: () => void = () => {}
-let unregisterNewtabModuleOrderMoveAction: () => void = () => {}
-let unregisterNewtabModuleZoneChangeAction: () => void = () => {}
-let unregisterNewtabModuleSizeChangeAction: () => void = () => {}
-let unregisterNewtabWidgetDragHost: () => void = () => {}
+let unregisterNewtabBookmarkInboxActions: () => void = () => {}
 let wallpaperGalleryReturnFocusElement: HTMLElement | null = null
 let shortcutsModalReturnFocusElement: HTMLElement | null = null
 
@@ -1202,9 +1164,9 @@ export function startNewTabController(): void {
     if (!newTabControllerStarted) {
       return
     }
-    cancelWidgetDrag()
     cancelBookmarkDrag({ keepSuppressClick: true })
     if (enabled) {
+      closeNewtabBookmarkInbox()
       closeBookmarkMenu({ animate: false })
       closeAddBookmarkMenu({ animate: false })
       closeFolderMenu({ animate: false })
@@ -1258,11 +1220,6 @@ function handleNewTabStorageChanged(
       void refreshNewTab({ showLoading: false })
     }
   }
-  if (areaName === 'local' && Object.prototype.hasOwnProperty.call(changes, STORAGE_KEYS.newTabModuleSettings)) {
-    seedMigratedSubTabHints(
-      deriveInitialSubTabHintsFromRawModuleSettings(changes[STORAGE_KEYS.newTabModuleSettings].newValue)
-    )
-  }
   settingsPersistence.handleStorageChanges(changes, areaName)
   if (areaName === 'local' && [
     STORAGE_KEYS.contentSnapshotIndex,
@@ -1292,7 +1249,6 @@ function handleNewTabStorageChanged(
   }
   if (areaName === 'local' && changes[STORAGE_KEYS.newTabWorkspaceSettings]) {
     state.workspaceSettings = normalizeNewTabWorkspaceSettings(changes[STORAGE_KEYS.newTabWorkspaceSettings].newValue)
-    syncRenderedWidgetsDockProps()
   }
   if (areaName === 'local' && Object.prototype.hasOwnProperty.call(changes, CUSTOM_BANGS_STORAGE_KEY)) {
     const rawValue = changes[CUSTOM_BANGS_STORAGE_KEY].newValue
@@ -1389,16 +1345,9 @@ function applySyncedNewtabSetting(key: string, value: Record<string, unknown>): 
       break
     }
     case STORAGE_KEYS.newTabModuleSettings:
-      {
-        const wasFocusEnabled = state.moduleSettings.focus
-        state.moduleSettings = normalizeNewTabModuleSettings(value)
-        if (wasFocusEnabled && !state.moduleSettings.focus) {
-          requestMuteNewtabFocusAudio()
-        }
-      }
+      state.moduleSettings = normalizeNewTabModuleSettings(value)
       invalidateNewTabLayoutStartupCaches()
       syncModuleSettingsControls()
-      syncRenderedWidgetsDockProps()
       scheduleRender()
       scheduleAdaptiveNewTabLayoutUpdate()
       break
@@ -1517,34 +1466,11 @@ function bindEvents(): void {
   registerNewtabModuleSettingsActions({
     onToggle: handleModuleSettingToggle
   })
-  unregisterNewtabModuleOrderMoveAction()
-  unregisterNewtabModuleOrderMoveAction = registerNewtabModuleOrderMoveAction(handleModuleOrderMove)
-  unregisterNewtabModuleZoneChangeAction()
-  unregisterNewtabModuleZoneChangeAction = registerNewtabModuleZoneChangeAction(handleModuleZoneChange)
-  unregisterNewtabModuleSizeChangeAction()
-  unregisterNewtabModuleSizeChangeAction = registerNewtabModuleSizeChangeAction(handleModuleSizeChange)
-  unregisterNewtabWidgetDragHost()
-  unregisterNewtabWidgetDragHost = configureNewtabWidgetDragHost({
-    commitMove: handleWidgetDragCommitMove,
-    reorderInZone: handleModuleOrderMove,
-    moveAcrossZone: handleModuleZoneMoveAcross,
-    isInteractionBlocked: () =>
-      Boolean(
-        (isSettingsDrawerOpen() && isSettingsDrawerModalViewport()) ||
-        hasBlockingNewtabOverlay({ ignoreNonModalSettingsDrawer: true }) ||
-        state.activeMenuBookmarkId ||
-        state.addMenuOpen ||
-        state.activeMenuFolderId ||
-        state.draggingBookmarkId ||
-        state.draggingFolderId
-      ),
-    requestDeferredHosts: requestNewtabDeferredHosts,
-    getZoneModuleKeys: (zone) => {
-      const privacyMode = getNewtabPrivacyMode()
-      return getVisibleNewTabDockKeysByZone(state.moduleSettings)[zone].filter(
-        (key) => !privacyMode || !isPrivacySensitiveNewTabModule(key)
-      )
-    }
+  unregisterNewtabBookmarkInboxActions()
+  unregisterNewtabBookmarkInboxActions = registerNewtabBookmarkInboxActions({
+    onOpenInboxPage: handleOpenInboxFromWidget,
+    onRecordOpen: handleWidgetBookmarkOpen,
+    onBookmarkCreated: handleWidgetBookmarkCreated
   })
   registerNewtabFolderSourceActions({
     onCandidateFocus: handleFolderCandidateFocus,
@@ -1643,9 +1569,7 @@ function handleNewtabShellContextMenu(event: ReactMouseEvent<HTMLDivElement>): v
     state.draggingBookmarkId ||
     state.dragSuppressClick ||
     state.draggingFolderId ||
-    state.folderDragSuppressClick ||
-    isWidgetDragActive() ||
-    shouldSuppressWidgetDragClick()
+    state.folderDragSuppressClick
   ) {
     event.preventDefault()
     return
@@ -1712,7 +1636,6 @@ function handleNewtabWindowResize(): void {
   closeFolderMenu()
   cancelBookmarkDrag()
   cancelFolderDrag()
-  cancelWidgetDrag()
   if (!resizeLayoutFrame) {
     resizeLayoutFrame = window.requestAnimationFrame(() => {
       resizeLayoutFrame = 0
@@ -1755,7 +1678,6 @@ function handleNewtabWindowPointerUp(event: PointerEvent): void {
 function handleNewtabWindowPointerCancel(): void {
   cancelBookmarkDrag({ keepSuppressClick: true })
   cancelFolderDrag({ keepSuppressClick: true })
-  cancelWidgetDrag()
 }
 
 function handleBookmarkContextMenu(
@@ -1810,10 +1732,6 @@ function handleDocumentKeydown(event: KeyboardEvent): void {
   }
 
   if (event.key === 'Escape') {
-    if (cancelWidgetDrag()) {
-      event.preventDefault()
-      return
-    }
     if (state.draggingBookmarkId || state.dragLongPressTimer) {
       cancelBookmarkDrag({ keepSuppressClick: true })
       event.preventDefault()
@@ -1923,7 +1841,7 @@ function handleDocumentKeydown(event: KeyboardEvent): void {
       dispatchNewtabBookmarkQuicklinkTarget(null)
       dispatchNewtabBookmarkQuickTagTarget(null)
       dispatchNewtabBookmarkSnapshotTarget(null)
-      cancelWidgetDrag()
+      closeNewtabBookmarkInbox()
       cancelBookmarkDrag({ keepSuppressClick: true })
       setNewtabZenMode(true)
     }
@@ -2108,7 +2026,7 @@ function getDocumentSearchFocusIntent(event: KeyboardEvent): NewtabSearchFocusIn
   if (!canUseNewtabSearchFocus({
     draggingBookmark: Boolean(state.draggingBookmarkId),
     draggingFolder: Boolean(state.draggingFolderId),
-    draggingSpeedDial: isWidgetDragActive(),
+    draggingSpeedDial: false,
     editableTarget: isEditableEventTarget(event.target),
     enabled: state.searchSettings.enabled && !getNewtabZenMode() && !hasBlockingNewtabOverlay(),
     menuOpen: Boolean(
@@ -2172,7 +2090,6 @@ function shouldToggleSearchFocusFromPointerDown(
     !state.searchSettings.enabled ||
     state.draggingBookmarkId ||
     state.draggingFolderId ||
-    isWidgetDragActive() ||
     isSettingsDrawerOpen()
   ) {
     return false
@@ -2189,9 +2106,7 @@ function shouldToggleSearchFocusFromPointerDown(
     '[role="combobox"]',
     '[role="menuitem"]',
     '[role="option"]',
-    '[data-newtab-bookmark-menu-surface]',
-    '[data-widget-module]',
-    '[data-widget-zone]'
+    '[data-newtab-bookmark-menu-surface]'
   ].join(','))
 }
 
@@ -2952,7 +2867,7 @@ function openSettingsDrawer(options?: { focusFirstControl?: boolean; section?: S
 
 function runOpenSettingsDrawer(options?: { focusFirstControl?: boolean; section?: SettingsDrawerSection }): void {
   measureNow('newtab.openSettingsDrawer', () => {
-    cancelWidgetDrag()
+    closeNewtabBookmarkInbox()
     dispatchNewtabSettingsDrawerOpen(true)
     const focusFirstControl = options?.focusFirstControl !== false
     setActiveSettingsGroup(options?.section || state.activeSettingsGroup || 'source', { scrollToTop: false })
@@ -5174,7 +5089,7 @@ function patchBookmarkInPlace(
     renderBookmarkSections()
   }
 
-  syncRenderedWidgetsDockProps()
+  syncBookmarkInboxPopoverContext()
 
   return true
 }
@@ -5225,7 +5140,7 @@ function removeBookmarkFromLocalState(bookmarkId: string): boolean {
   if (removedAny) {
     markSearchIndexDirty({ force: true })
     renderBookmarkSections()
-    syncRenderedWidgetsDockProps()
+    syncBookmarkInboxPopoverContext()
   }
   return removedAny
 }
@@ -6797,9 +6712,6 @@ async function refreshNewTab({ showLoading = true }: RefreshNewTabOptions = {}):
     settingsRecoveryError = startup.settingsRecoveryError || ''
     const tree = startup.tree
     state.rootNode = tree[0] || null
-    const rawStoredModuleSettings = STORAGE_KEYS.newTabModuleSettings in newTabRefreshStorageChanges
-      ? newTabRefreshStorageChanges[STORAGE_KEYS.newTabModuleSettings]
-      : startup.stored[STORAGE_KEYS.newTabModuleSettings]
     const backupRestoredAt = startup.stored[STORAGE_KEYS.backupRestoredAt]
     if (typeof backupRestoredAt === 'number' && Number.isFinite(backupRestoredAt) && backupRestoredAt > 0) {
       let prebootUpdatedAt: unknown = undefined
@@ -6844,9 +6756,6 @@ async function refreshNewTab({ showLoading = true }: RefreshNewTabOptions = {}):
     state.workspaceSettings = normalizeNewTabWorkspaceSettings(stored[STORAGE_KEYS.newTabWorkspaceSettings], {
       validBookmarkIds: state.allBookmarkMap.keys()
     })
-    seedMigratedSubTabHints(
-      deriveInitialSubTabHintsFromRawModuleSettings(rawStoredModuleSettings)
-    )
     state.moduleSettings = normalizeNewTabModuleSettings(stored[STORAGE_KEYS.newTabModuleSettings])
     if (backgroundMutationVersionAtStart === backgroundSettingsMutationVersion) {
       state.backgroundSettings = preloadedBackgroundSettings || state.backgroundSettings
@@ -7078,7 +6987,7 @@ function render(): void {
     lastRenderedShellKey === shellKey &&
     renderBookmarkSections()
   ) {
-    syncRenderedWidgetsDockProps()
+    syncBookmarkInboxPopoverContext()
     scheduleAdaptiveNewTabLayoutUpdate()
     recordNewTabFirstBookmarksRendered()
     return
@@ -7100,7 +7009,7 @@ function render(): void {
         }
       : nextView
   dispatchNewtabContentView(viewToDispatch)
-  syncRenderedWidgetsDockProps()
+  syncBookmarkInboxPopoverContext()
   lastRenderedContentKey = contentKey
   lastRenderedShellKey = shellKey
   scheduleAdaptiveNewTabLayoutUpdate()
@@ -7177,65 +7086,11 @@ function getNewTabShellSignature(): string {
   ].join('|')
 }
 
-function hasBookmarkAwareDockModule(settings: NewTabModuleSettings): boolean {
-  return Boolean(
-    settings.spaces ||
-      settings.digest ||
-      settings.rss ||
-      settings.reminders
-  )
-}
-
 function handleWidgetBookmarkOpen(payload: NewTabRecordOpenPayload): void {
   const bookmark = getBookmarkById(payload.id)
   if (bookmark) {
     void recordBookmarkOpen(bookmark)
   }
-}
-
-function handleWidgetBookmarkOpenById(bookmarkId: string): void {
-  const bookmark = getBookmarkById(bookmarkId)
-  if (bookmark) {
-    void recordBookmarkOpen(bookmark)
-  }
-}
-
-function seedMigratedSubTabHints(migratedHints: NewTabMigratedSubTabHints): void {
-  const entries = Object.entries(migratedHints) as Array<[NewTabConsolidatedModuleKey, string | undefined]>
-  if (entries.length === 0) {
-    return
-  }
-  let nextHints: NewTabMigratedSubTabHints | null = null
-  for (const [moduleKey, hint] of entries) {
-    if (!hint || readPersistedModuleSubTab(moduleKey) !== null) {
-      continue
-    }
-    writePersistedModuleSubTab(moduleKey, hint)
-    if (!nextHints) {
-      nextHints = { ...state.initialSubTabHints }
-    }
-    ;(nextHints as Record<string, string>)[moduleKey] = hint
-  }
-  if (nextHints) {
-    state.initialSubTabHints = nextHints
-  }
-}
-
-function handleConsumeInitialSubTabHint(module: NewTabConsolidatedModuleKey): void {
-  if (!(module in state.initialSubTabHints)) {
-    return
-  }
-  const nextHints: NewTabMigratedSubTabHints = { ...state.initialSubTabHints }
-  delete nextHints[module]
-  state.initialSubTabHints = nextHints
-  syncRenderedWidgetsDockProps()
-}
-
-function handleWidgetBookmarkMenuOpen(
-  bookmark: NewTabBookmarkItem,
-  event: ReactMouseEvent<HTMLElement>
-): void {
-  handleBookmarkContextMenu(bookmark.id, event)
 }
 
 function handleWidgetBookmarkCreated(): void {
@@ -7244,156 +7099,14 @@ function handleWidgetBookmarkCreated(): void {
 }
 
 function handleOpenInboxFromWidget(): void {
+  closeNewtabBookmarkInbox()
   openOptionsHash('#inbox')
 }
 
-function buildNewtabWidgetsDockProps(): NewtabContentHostProps | null {
-  if (!hasVisibleNewTabDockModules(state.moduleSettings)) {
-    return null
-  }
-  const openInNewTab = state.generalSettings.openBookmarksInNewTab
-  const sharedBookmarks = hasBookmarkAwareDockModule(state.moduleSettings)
-    ? state.allBookmarks
-    : undefined
-  return {
-    clock: state.moduleSettings.clock,
-    spaces: state.moduleSettings.spaces,
-    digest: state.moduleSettings.digest,
-    reminders: state.moduleSettings.reminders,
-    rss: state.moduleSettings.rss,
-    focus: state.moduleSettings.focus,
-    countdown: state.moduleSettings.countdown,
-    worldClock: state.moduleSettings.worldClock,
-    weather: state.moduleSettings.weather,
-    notes: state.moduleSettings.notes,
-    calculator: state.moduleSettings.calculator,
-    quote: state.moduleSettings.quote,
-    order: state.moduleSettings.order,
-    placement: state.moduleSettings.placement,
-    size: state.moduleSettings.size,
-    initialSubTabHints: state.initialSubTabHints,
-    onConsumeInitialTabHint: handleConsumeInitialSubTabHint,
-    sharedBookmarks,
-    spaceBookmarks: state.moduleSettings.spaces ? state.allBookmarks : undefined,
-    digestBookmarks: state.moduleSettings.digest ? state.allBookmarks : undefined,
-    openInNewTab,
-    openSpaceInNewTab: openInNewTab,
-    openDigestInNewTab: openInNewTab,
-    openRssInNewTab: openInNewTab,
-    openRemindersInNewTab: openInNewTab,
-    workspaceSettings: state.workspaceSettings,
-    onOpenBookmarkMenu: handleWidgetBookmarkMenuOpen,
-    onRecordOpen: handleWidgetBookmarkOpen,
-    onBookmarkCreated: handleWidgetBookmarkCreated,
-    onOpenInbox: handleOpenInboxFromWidget
-  }
-}
-
-function areWidgetsDockPropsEqual(
-  left: NewtabContentHostProps | null,
-  right: NewtabContentHostProps | null
-): boolean {
-  if (left === right) {
-    return true
-  }
-  if (!left || !right) {
-    return false
-  }
-  return (
-    left.clock === right.clock &&
-    left.spaces === right.spaces &&
-    left.digest === right.digest &&
-    left.reminders === right.reminders &&
-    left.rss === right.rss &&
-    left.focus === right.focus &&
-    left.countdown === right.countdown &&
-    left.worldClock === right.worldClock &&
-    left.weather === right.weather &&
-    left.notes === right.notes &&
-    left.calculator === right.calculator &&
-    left.quote === right.quote &&
-    left.order === right.order &&
-    left.placement === right.placement &&
-    left.size === right.size &&
-    left.initialSubTabHints === right.initialSubTabHints &&
-    left.onConsumeInitialTabHint === right.onConsumeInitialTabHint &&
-    left.sharedBookmarks === right.sharedBookmarks &&
-    left.spaceBookmarks === right.spaceBookmarks &&
-    left.digestBookmarks === right.digestBookmarks &&
-    left.openInNewTab === right.openInNewTab &&
-    left.openSpaceInNewTab === right.openSpaceInNewTab &&
-    left.openDigestInNewTab === right.openDigestInNewTab &&
-    left.openRssInNewTab === right.openRssInNewTab &&
-    left.openRemindersInNewTab === right.openRemindersInNewTab &&
-    left.workspaceSettings === right.workspaceSettings &&
-    left.onOpenBookmarkMenu === right.onOpenBookmarkMenu &&
-    left.onRecordOpen === right.onRecordOpen &&
-    left.onBookmarkCreated === right.onBookmarkCreated &&
-    left.onOpenInbox === right.onOpenInbox
-  )
-}
-
-function syncRenderedWidgetsDockProps(): void {
-  const nextDockProps = buildNewtabWidgetsDockProps()
-  if (!areWidgetsDockPropsEqual(getNewtabWidgetsDockProps(), nextDockProps)) {
-    dispatchNewtabWidgetsDockProps(nextDockProps)
-  }
-  if (!hasVisibleNewTabDockModules(state.moduleSettings)) {
-    return
-  }
-  const openInNewTab = state.generalSettings.openBookmarksInNewTab
-  const nextSharedBookmarks = hasBookmarkAwareDockModule(state.moduleSettings)
-    ? state.allBookmarks
-    : undefined
-  const nextSpaceBookmarks = state.moduleSettings.spaces ? state.allBookmarks : undefined
-  const nextDigestBookmarks = state.moduleSettings.digest ? state.allBookmarks : undefined
-  patchNewtabContentView((view) => {
-    if (view.type !== 'page') {
-      return view
-    }
-    let changed = false
-    const nextModules = view.modules.map((module) => {
-      if (module.kind !== 'widgets-dock') {
-        return module
-      }
-      if (
-        module.sharedBookmarks === nextSharedBookmarks &&
-        module.spaceBookmarks === nextSpaceBookmarks &&
-        module.digestBookmarks === nextDigestBookmarks &&
-        module.openInNewTab === openInNewTab &&
-        module.openSpaceInNewTab === openInNewTab &&
-        module.openRssInNewTab === openInNewTab &&
-        module.openRemindersInNewTab === openInNewTab &&
-        module.openDigestInNewTab === openInNewTab &&
-        module.workspaceSettings === state.workspaceSettings &&
-        module.widgetPlacement === state.moduleSettings.placement &&
-        module.widgetSize === state.moduleSettings.size &&
-        module.moduleOrder === state.moduleSettings.order &&
-        module.initialSubTabHints === state.initialSubTabHints &&
-        module.onConsumeInitialTabHint === handleConsumeInitialSubTabHint
-      ) {
-        return module
-      }
-      changed = true
-      return {
-        ...module,
-        moduleOrder: state.moduleSettings.order,
-        widgetPlacement: state.moduleSettings.placement,
-        widgetSize: state.moduleSettings.size,
-        initialSubTabHints: state.initialSubTabHints,
-        onConsumeInitialTabHint: handleConsumeInitialSubTabHint,
-        sharedBookmarks: nextSharedBookmarks,
-        spaceBookmarks: nextSpaceBookmarks,
-        digestBookmarks: nextDigestBookmarks,
-        openInNewTab,
-        openSpaceInNewTab: openInNewTab,
-        openRssInNewTab: openInNewTab,
-        openRemindersInNewTab: openInNewTab,
-        openDigestInNewTab: openInNewTab,
-        workspaceSettings: state.workspaceSettings
-      }
-    })
-    return changed ? { ...view, modules: nextModules } : view
+function syncBookmarkInboxPopoverContext(): void {
+  dispatchNewtabBookmarkInboxContext({
+    bookmarks: state.allBookmarks,
+    openInNewTab: state.generalSettings.openBookmarksInNewTab
   })
 }
 
@@ -7562,9 +7275,7 @@ function scheduleAutoSearchLayoutReveal(): void {
       scheduleAutoSearchLayoutReveal()
       return
     }
-    if (!getNewtabDragUiView().widgetDragging) {
-      writeCachedAutoSearchOffsetY(view.shell.offsetY)
-    }
+    writeCachedAutoSearchOffsetY(view.shell.offsetY)
     setAutoSearchLayoutPending(false)
   })
 }
@@ -7583,10 +7294,6 @@ function scheduleVerticalCenterContentSettle(primaryContent: HTMLElement): void 
 }
 
 function runBatchedAdaptiveLayoutUpdate(): void {
-  if (getNewtabDragUiView().widgetDragging) {
-    return
-  }
-
   const layoutNodes = getNewtabContentLayoutNodes()
   const contentView = getNewtabContentView()
   const page = layoutNodes.page
@@ -7654,22 +7361,6 @@ function runBatchedAdaptiveLayoutUpdate(): void {
   const slotBottom = slotRect.bottom + shellScrollTop
   const previousModuleRect = previousModule?.getBoundingClientRect()
   const previousModuleBottom = previousModuleRect ? previousModuleRect.bottom + shellScrollTop : undefined
-  const aboveZone =
-    layoutNodes.aboveZoneRef &&
-    layoutNodes.utilityStack?.contains(layoutNodes.aboveZoneRef) &&
-    layoutNodes.aboveZoneRef.dataset.widgetZoneEmpty !== 'true'
-      ? layoutNodes.aboveZoneRef
-      : null
-  const belowZone =
-    layoutNodes.belowZoneRef &&
-    layoutNodes.belowZoneRef.dataset.widgetZoneEmpty !== 'true'
-      ? layoutNodes.belowZoneRef
-      : null
-  const footerZone =
-    layoutNodes.footerZoneRef &&
-    layoutNodes.footerZoneRef.dataset.widgetZoneEmpty !== 'true'
-      ? layoutNodes.footerZoneRef
-      : null
   const primaryContentRect = primaryContent?.getBoundingClientRect()
   const primaryBaseTop = primaryContentRect
     ? primaryContentRect.top + shellScrollTop - currentCollisionOffset
@@ -7717,10 +7408,6 @@ function runBatchedAdaptiveLayoutUpdate(): void {
     const utilityStackRect = layoutNodes.utilityStack?.getBoundingClientRect()
     const utilityStackBottom = utilityStackRect ? utilityStackRect.bottom + shellScrollTop : undefined
     const primarySlotRect = layoutNodes.primarySlot?.getBoundingClientRect()
-    const primarySlotBottom = primarySlotRect ? primarySlotRect.bottom + shellScrollTop : undefined
-    const belowZoneRect = belowZone?.getBoundingClientRect()
-    const belowZoneBottom = belowZoneRect ? belowZoneRect.bottom + shellScrollTop : undefined
-    const footerZoneRect = footerZone?.getBoundingClientRect()
     const baseSearchTop = slotTop - currentOffsetY
     const aboveSlotInUtility = Math.max(0, baseSearchTop - pageContentTop)
     const belowSlotInUtility = utilityStackBottom !== undefined
@@ -7728,15 +7415,9 @@ function runBatchedAdaptiveLayoutUpdate(): void {
       : slotRect.height
     const baseUtilityHeight = aboveSlotInUtility + belowSlotInUtility
     const primaryHeight = primarySlotRect ? primarySlotRect.height : 0
-    const belowHeight = belowZoneRect
-      ? (primarySlotBottom !== undefined && belowZoneBottom !== undefined
-          ? Math.max(belowZoneRect.height, belowZoneBottom - primarySlotBottom)
-          : belowZoneRect.height)
-      : 0
-    const footerHeight = footerZoneRect ? footerZoneRect.height : 0
     const baseFreeSpace = Math.max(
       0,
-      visiblePageHeight - baseUtilityHeight - primaryHeight - belowHeight - footerHeight
+      visiblePageHeight - baseUtilityHeight - primaryHeight
     )
     const availableTop = previousModuleBottom !== undefined
       ? Math.max(pageContentTop, previousModuleBottom + NEWTAB_LAYOUT_SAFE_GAP)
@@ -7748,26 +7429,7 @@ function runBatchedAdaptiveLayoutUpdate(): void {
       minOffsetY: bounds.min,
       maxOffsetY: bounds.max
     })
-  } else if (iconVerticalCenter && aboveZone) {
-    const pageContentTop = viewportTop + shellPadTop
-    const baseSearchTop = slotTop - currentOffsetY
-    const aboveZoneBottom = aboveZone.getBoundingClientRect().bottom + shellScrollTop
-    const blockHeight = Math.max(slotRect.height, aboveZoneBottom - slotTop)
-    const availableTop = previousModuleBottom !== undefined
-      ? Math.max(pageContentTop, previousModuleBottom + NEWTAB_LAYOUT_SAFE_GAP)
-      : pageContentTop
-    const availableBottom = Number.isFinite(primaryBaseTop)
-      ? Number(primaryBaseTop) - NEWTAB_LAYOUT_SAFE_GAP
-      : viewportBottom - NEWTAB_LAYOUT_SAFE_GAP
-    nextSearchOffsetY = getBlockCenteredSearchOffsetY({
-      baseSearchTop,
-      blockHeight,
-      availableTop,
-      availableBottom,
-      minOffsetY: bounds.min,
-      maxOffsetY: bounds.max
-    })
-  } else if (!hasIconVerticalCenter && (contentView?.type === 'page' && (contentView.contentState === 'bookmarks' || Boolean(aboveZone) || Boolean(belowZone) || Boolean(footerZone)))) {
+  } else if (!hasIconVerticalCenter && contentView?.type === 'page' && contentView.contentState === 'bookmarks') {
     nextSearchOffsetY = clampNumber(0, bounds.min, bounds.max, 0)
   } else {
     const fallbackNextModule = iconVerticalCenter
@@ -7933,46 +7595,6 @@ function createNewTabLayout(primaryContent: NewTabPageModule): NewTabContentView
       id: 'search',
       kind: 'search',
       placement: 'utility'
-    })
-  }
-
-  if (hasVisibleNewTabDockModules(state.moduleSettings)) {
-    const sharedBookmarks = hasBookmarkAwareDockModule(state.moduleSettings)
-      ? state.allBookmarks
-      : undefined
-    modules.push({
-      id: 'widgets-dock',
-      kind: 'widgets-dock',
-      placement: 'utility',
-      moduleOrder: state.moduleSettings.order,
-      widgetPlacement: state.moduleSettings.placement,
-      widgetSize: state.moduleSettings.size,
-      initialSubTabHints: state.initialSubTabHints,
-      onConsumeInitialTabHint: handleConsumeInitialSubTabHint,
-      showClock: state.moduleSettings.clock,
-      showWorldClock: state.moduleSettings.worldClock,
-      showWeather: state.moduleSettings.weather,
-      showSpaces: state.moduleSettings.spaces,
-      showNotes: state.moduleSettings.notes,
-      showFocus: state.moduleSettings.focus,
-      showCountdown: state.moduleSettings.countdown,
-      showDigest: state.moduleSettings.digest,
-      showRss: state.moduleSettings.rss,
-      showReminders: state.moduleSettings.reminders,
-      showQuote: state.moduleSettings.quote,
-      showCalculator: state.moduleSettings.calculator,
-      sharedBookmarks,
-      spaceBookmarks: state.moduleSettings.spaces ? state.allBookmarks : undefined,
-      digestBookmarks: state.moduleSettings.digest ? state.allBookmarks : undefined,
-      openInNewTab: state.generalSettings.openBookmarksInNewTab,
-      openSpaceInNewTab: state.generalSettings.openBookmarksInNewTab,
-      openRssInNewTab: state.generalSettings.openBookmarksInNewTab,
-      openRemindersInNewTab: state.generalSettings.openBookmarksInNewTab,
-      openDigestInNewTab: state.generalSettings.openBookmarksInNewTab,
-      workspaceSettings: state.workspaceSettings,
-      onRecordDigestOpen: handleWidgetBookmarkOpenById,
-      onBookmarkCreated: handleWidgetBookmarkCreated,
-      onOpenInbox: handleOpenInboxFromWidget
     })
   }
 
@@ -9759,12 +9381,10 @@ function launchNewtabQuickSlotBookmark(slotIndex: number): boolean {
     return true
   }
   const activeWorkspace = getActiveNewTabWorkspace(state.workspaceSettings)
-  const pinnedItems = state.moduleSettings.spaces
-    ? buildSpeedDialItems({
-        pinnedIds: activeWorkspace.pinnedIds,
-        bookmarks: state.allBookmarkMap
-      })
-    : []
+  const pinnedItems = buildSpeedDialItems({
+    pinnedIds: activeWorkspace.pinnedIds,
+    bookmarks: state.allBookmarkMap
+  })
   const pinnedId = pinnedItems[slotIndex]?.id
   const pinnedBookmark = pinnedId ? state.allBookmarkMap.get(pinnedId) : undefined
   if (pinnedBookmark?.url) {
@@ -9878,17 +9498,10 @@ const NEWTAB_COMMAND_SUGGESTIONS: NewTabCommandSuggestion[] = [
     }
   },
   {
-    id: 'open-insights',
-    title: '打开书签库洞察',
-    subtitle: '查看书签健康度、高频域名与月度增长统计',
-    keywords: ['insights', 'stats', '洞察', '统计', '健康度', '分析'],
-    run: () => openOptionsHash('#insights')
-  },
-  {
     id: 'open-url-cleaner',
-    title: '打开链接参数净化',
-    subtitle: '扫描并清理书签里的 utm 等追踪参数',
-    keywords: ['clean', 'utm', 'tracking', '净化', '追踪参数', '链接清理'],
+    title: '打开链接与目录净化',
+    subtitle: '清理书签里的 utm 等追踪参数，或整理空文件夹与套娃目录',
+    keywords: ['clean', 'utm', 'tracking', '净化', '追踪参数', '链接清理', '目录瘦身'],
     run: () => openOptionsHash('#url-cleaner')
   },
   {
@@ -9907,116 +9520,44 @@ const NEWTAB_COMMAND_SUGGESTIONS: NewTabCommandSuggestion[] = [
   },
   {
     id: 'open-inbox',
-    title: '打开待整理',
-    subtitle: '进入待整理队列，审核并分拣待处理书签',
+    title: '打开书签收件箱 · 待整理',
+    subtitle: '打开右上角书签收件箱，快速分拣待整理书签',
     keywords: ['inbox', '收件箱', '待整理', '未分类', '临时收藏', '稍后整理'],
-    run: () => handleOpenInboxFromWidget()
+    privacySensitive: true,
+    run: () => {
+      closeSettingsDrawer()
+      openNewtabBookmarkInbox('inbox')
+    }
+  },
+  {
+    id: 'open-read-later',
+    title: '打开书签收件箱 · 稍后阅读',
+    subtitle: '查看和管理稍后阅读队列，支持暂存与转存为书签',
+    keywords: ['readlater', 'read-later', 'reading', 'queue', '稍后阅读', '待读', '阅读队列'],
+    privacySensitive: true,
+    run: () => {
+      closeSettingsDrawer()
+      openNewtabBookmarkInbox('read-later')
+    }
+  },
+  {
+    id: 'open-reminders',
+    title: '打开书签收件箱 · 定时回看提醒',
+    subtitle: '查看和管理定时回看提醒，支持新建、推迟与标记完成',
+    keywords: ['reminder', 'reminders', 'alarm', 'schedule', '提醒', '定时', '回看', '闹钟'],
+    privacySensitive: true,
+    run: () => {
+      closeSettingsDrawer()
+      openNewtabBookmarkInbox('reminders')
+    }
   },
   {
     id: 'toggle-clock-widget',
-    title: '切换时钟与问候显示',
-    subtitle: '开启或隐藏新标签页顶部的极简玻璃时钟',
+    title: '切换极简时钟显示',
+    subtitle: '开启或隐藏新标签页顶部的极简时间与问候',
     keywords: ['clock', 'time', '时钟', '时间', '问候'],
     mark: '⏱',
     run: () => handleModuleSettingToggle('clock', !state.moduleSettings.clock)
-  },
-  {
-    id: 'toggle-notes-widget',
-    title: '切换便签与片段',
-    subtitle: '开启或隐藏本地自动保存便签与常用代码指令片段',
-    keywords: ['notes', 'memo', 'snippet', 'snippets', 'code', 'prompt', 'template', '便签', '随手记', '笔记', '片段', '代码', '指令', '模板', '提示词'],
-    mark: '✎',
-    privacySensitive: true,
-    run: () => handleModuleSettingToggle('notes', !state.moduleSettings.notes)
-  },
-  {
-    id: 'toggle-focus-widget',
-    title: '切换专注与习惯',
-    subtitle: '开启或隐藏今日待办清单、25/5 番茄钟计时器与每日习惯打卡',
-    keywords: ['focus', 'todo', 'pomodoro', 'habits', 'habit', 'streak', 'checkin', '番茄', '待办', '专注', '计时', '习惯', '打卡', '坚持', '连击'],
-    mark: '◎',
-    privacySensitive: true,
-    run: () => handleModuleSettingToggle('focus', !state.moduleSettings.focus)
-  },
-  {
-    id: 'toggle-countdown-widget',
-    title: '切换倒计时与时间进度',
-    subtitle: '开启或隐藏今日/本月/今年进度条与重要日程倒计时',
-    keywords: ['countdown', 'progress', 'days', '倒计时', '进度', '纪念日', '日程', '今年'],
-    mark: '◷',
-    privacySensitive: true,
-    run: () => handleModuleSettingToggle('countdown', !state.moduleSettings.countdown)
-  },
-  {
-    id: 'toggle-world-clock-widget',
-    title: '切换世界时钟',
-    subtitle: '开启或隐藏离线全球城市时钟、本地时差与工作时段提示',
-    keywords: ['world', 'worldclock', 'timezone', 'utc', 'city', '世界时钟', '时区', '跨时区', '城市'],
-    mark: '◔',
-    run: () => handleModuleSettingToggle('worldClock', !state.moduleSettings.worldClock)
-  },
-  {
-    id: 'toggle-rss-widget',
-    title: '切换本地 RSS 订阅',
-    subtitle: '开启或隐藏纯本地 RSS / Atom 订阅聚合，按需刷新并可转存稍后阅读或书签',
-    keywords: ['rss', 'atom', 'feed', 'blog', 'subscribe', '订阅', '聚合', '博客', '资讯'],
-    mark: '◉',
-    privacySensitive: true,
-    run: () => handleModuleSettingToggle('rss', !state.moduleSettings.rss)
-  },
-  {
-    id: 'toggle-reminders-widget',
-    title: '切换定时回看提醒',
-    subtitle: '开启或隐藏书签定时回看卡片，支持到期系统通知与一键推迟',
-    keywords: ['reminder', 'reminders', 'alarm', 'schedule', '提醒', '定时', '回看', '闹钟'],
-    mark: '⏰',
-    privacySensitive: true,
-    run: () => handleModuleSettingToggle('reminders', !state.moduleSettings.reminders)
-  },
-  {
-    id: 'toggle-quote-widget',
-    title: '切换每日一言与座右铭',
-    subtitle: '开启或隐藏离线精选语录与个人座右铭玻璃卡片',
-    keywords: ['quote', 'motto', 'daily', 'inspiration', '一言', '每日一言', '语录', '座右铭', '名言'],
-    mark: '❝',
-    privacySensitive: true,
-    run: () => handleModuleSettingToggle('quote', !state.moduleSettings.quote)
-  },
-  {
-    id: 'toggle-calculator-widget',
-    title: '切换快捷计算与换算',
-    subtitle: '开启或隐藏离线表达式计算、单位、色值与时间戳换算玻璃卡片',
-    keywords: ['calc', 'calculator', 'convert', 'unit', 'px', 'rem', 'hex', 'rgb', 'timestamp', '计算器', '计算', '换算', '单位', '色值', '时间戳'],
-    mark: '≡',
-    privacySensitive: true,
-    run: () => handleModuleSettingToggle('calculator', !state.moduleSettings.calculator)
-  },
-  {
-    id: 'toggle-digest-widget',
-    title: '切换书签动态',
-    subtitle: '开启或隐藏每日重温与近期收藏、待整理速览和常访站点',
-    keywords: ['digest', 'rediscover', 'recent', 'inbox', 'glance', 'frequent', 'history', 'unbookmarked', 'discover', '书签动态', '每日重温', '近期收藏', '待整理速览', '常访', '未收藏', '高频', '重温', '回顾'],
-    mark: '↻',
-    privacySensitive: true,
-    run: () => handleModuleSettingToggle('digest', !state.moduleSettings.digest)
-  },
-  {
-    id: 'toggle-spaces-widget',
-    title: '切换场景工作区',
-    subtitle: '开启或隐藏固定入口、多场景工作区与稍后阅读，支持整组打开与 Alt+Shift+1~6 切换',
-    keywords: ['spaces', 'scene', 'workspace', 'speeddial', 'pinned', 'readlater', 'read-later', 'reading', 'queue', '场景', '工作区', '场景工作区', '固定入口', '稍后阅读', '待读', '整组打开'],
-    mark: '⧉',
-    privacySensitive: true,
-    run: () => handleModuleSettingToggle('spaces', !state.moduleSettings.spaces)
-  },
-  {
-    id: 'toggle-weather-widget',
-    title: '切换天气与预报显示',
-    subtitle: '开启或隐藏当前城市的实时天气与未来 3 天预报玻璃卡片',
-    keywords: ['weather', 'tianqi', 'forecast', '天气', '预报', '温度', '气象'],
-    mark: '☀',
-    privacySensitive: true,
-    run: () => handleModuleSettingToggle('weather', !state.moduleSettings.weather)
   },
   {
     id: 'open-shortcuts-modal',
@@ -10036,15 +9577,7 @@ const NEWTAB_COMMAND_SUGGESTIONS: NewTabCommandSuggestion[] = [
     subtitle: '查看全库手动与 AI 标签，支持一键重命名、合并与批量删除',
     keywords: ['tags', 'tag-manager', 'rename', 'merge', '标签管理', '重命名标签', '合并标签'],
     mark: '#',
-    run: () => openOptionsHash('#insights:tags')
-  },
-  {
-    id: 'open-url-bulk-replace',
-    title: '打开书签网址批量查找替换',
-    subtitle: '批量替换旧域名或协议，支持正则表达式、预览差异与一键撤销',
-    keywords: ['replace', 'regex', 'migrate', '批量替换', '查找替换', '域名迁移'],
-    mark: '⇄',
-    run: () => openOptionsHash('#url-cleaner:replace')
+    run: () => openOptionsHash('#tags')
   },
   {
     id: 'open-speed-dial-tab-group',
@@ -11329,8 +10862,6 @@ function cleanupNewTabController(): void {
     try { window.localStorage.removeItem(getAutoSearchOffsetCacheKey()) } catch { /* Startup caches are optional. */ }
   }
   settingsPersistence.flushOnExit()
-  disposeSharedFocusAmbientAudio()
-  resetNewtabFocusAudioState()
   newTabControllerStarted = false
   newTabControllerGeneration += 1
   searchIndexBuildVersion += 1
@@ -11402,16 +10933,9 @@ function cleanupNewTabController(): void {
   syncDragWindowListeners()
   unregisterNewtabBookmarkEventActions()
   unregisterNewtabBookmarkEventActions = () => {}
-  unregisterNewtabModuleOrderMoveAction()
-  unregisterNewtabModuleOrderMoveAction = () => {}
-  unregisterNewtabModuleZoneChangeAction()
-  unregisterNewtabModuleZoneChangeAction = () => {}
-  unregisterNewtabModuleSizeChangeAction()
-  unregisterNewtabModuleSizeChangeAction = () => {}
-  unregisterNewtabWidgetDragHost()
-  unregisterNewtabWidgetDragHost = () => {}
-  cancelWidgetDrag()
-  dispatchNewtabWidgetsDockProps(null)
+  unregisterNewtabBookmarkInboxActions()
+  unregisterNewtabBookmarkInboxActions = () => {}
+  closeNewtabBookmarkInbox()
   wallpaperGalleryReturnFocusElement = null
   shortcutsModalReturnFocusElement = null
   window.clearTimeout(backgroundStartupCacheTimer)
@@ -11753,7 +11277,6 @@ async function removeBookmarkFromWorkspacePins(bookmarkId: string): Promise<void
   }
 
   state.workspaceSettings = await persistNewtabWorkspaceMutation({ type: 'pin', bookmarkId: normalizedId, pinned: false })
-  syncRenderedWidgetsDockProps()
 }
 
 async function saveNewTabActivityRecord(record: NewTabActivityRecord): Promise<void> {
@@ -11931,31 +11454,18 @@ function renderBookmarkMenu({ focusFirst = true, focusAction = '' } = {}): void 
                   publishNewTabNotice('加入稍后阅读失败', result.error || '无法保存稍后阅读记录。', 'error')
                   return
                 }
-                const enableAction = {
-                  label: state.moduleSettings.spaces ? '查看队列' : '显示队列',
+                const viewQueueAction = {
+                  label: '查看队列',
                   onAction: () => {
-                    writePersistedModuleSubTab('spaces', '__read_later__')
-                    state.initialSubTabHints = {
-                      ...state.initialSubTabHints,
-                      spaces: '__read_later__'
-                    }
-                    if (!state.moduleSettings.spaces) {
-                      handleModuleSettingToggle('spaces', true)
-                    } else {
-                      syncRenderedWidgetsDockProps()
-                    }
-                    window.dispatchEvent(
-                      new CustomEvent(NEWTAB_FOCUS_MODULE_TAB_EVENT, {
-                        detail: { module: 'spaces', tab: '__read_later__' }
-                      })
-                    )
+                    closeSettingsDrawer()
+                    openNewtabBookmarkInbox('read-later')
                   }
                 }
                 publishNewTabNotice(
                   result.duplicate ? '已在稍后阅读队列' : '已加入稍后阅读',
                   targetTitle,
                   'success',
-                  enableAction
+                  viewQueueAction
                 )
               }, {
                 actionId: 'add-read-later',
@@ -11972,19 +11482,17 @@ function renderBookmarkMenu({ focusFirst = true, focusAction = '' } = {}): void 
                   url: targetUrl,
                   returnFocusElement,
                   onScheduled: (scheduledTitle, updatedExisting) => {
-                    const enableAction = !state.moduleSettings.reminders
-                      ? {
-                          label: '显示提醒',
-                          onAction: () => {
-                            void handleModuleSettingToggle('reminders', true)
-                          }
-                        }
-                      : undefined
                     publishNewTabNotice(
                       updatedExisting ? '已更新回看提醒' : '已设定回看提醒',
                       scheduledTitle,
                       'success',
-                      enableAction
+                      {
+                        label: '查看提醒',
+                        onAction: () => {
+                          closeSettingsDrawer()
+                          openNewtabBookmarkInbox('reminders')
+                        }
+                      }
                     )
                   }
                 })
@@ -13757,9 +13265,7 @@ function createModuleSettingRowViewModel(
     description: setting.description,
     enabled: setting.enabled,
     key: setting.key,
-    label: setting.label,
-    ...(setting.zone ? { zone: setting.zone } : {}),
-    ...(setting.size ? { size: setting.size } : {})
+    label: setting.label
   }
 }
 
@@ -13768,133 +13274,14 @@ function handleModuleSettingToggle(key: NewTabModuleSettingKey, enabled: boolean
     return
   }
 
-  const wasFocusEnabled = state.moduleSettings.focus
   state.moduleSettings = normalizeNewTabModuleSettings({
     ...state.moduleSettings,
     [key]: enabled
   })
-  if (wasFocusEnabled && !state.moduleSettings.focus) {
-    requestMuteNewtabFocusAudio()
-  }
   void saveNewTabModuleSettings().catch((error) => {
     console.warn('新标签页模块设置保存失败。', error)
   })
   syncNewTabModernSettingsControls()
-  syncRenderedWidgetsDockProps()
-  scheduleRender()
-  scheduleAdaptiveNewTabLayoutUpdate()
-}
-
-function handleModuleOrderMove(
-  key: NewTabDockModuleSettingKey,
-  direction: NewTabModuleMoveDirection
-): void {
-  const nextOrder = moveEnabledNewTabDockModule(state.moduleSettings, key, direction)
-  const orderUnchanged =
-    nextOrder.length === state.moduleSettings.order.length &&
-    nextOrder.every((item, index) => item === state.moduleSettings.order[index])
-  if (orderUnchanged) {
-    return
-  }
-  state.moduleSettings = normalizeNewTabModuleSettings({
-    ...state.moduleSettings,
-    order: nextOrder
-  })
-  invalidateNewTabLayoutStartupCaches()
-  void saveNewTabModuleSettings().catch((error) => {
-    console.warn('新标签页模块排序保存失败。', error)
-  })
-  syncNewTabModernSettingsControls()
-  syncRenderedWidgetsDockProps()
-  scheduleRender()
-  scheduleAdaptiveNewTabLayoutUpdate()
-}
-
-function handleWidgetDragCommitMove(
-  draggedKey: NewTabDockModuleSettingKey,
-  targetZone: NewTabWidgetZone,
-  targetIndex: number
-): void {
-  const { order, placement } = moveNewTabDockModuleToZone(
-    state.moduleSettings,
-    draggedKey,
-    targetZone,
-    targetIndex
-  )
-  const unchanged =
-    placement[draggedKey] === state.moduleSettings.placement[draggedKey] &&
-    order.length === state.moduleSettings.order.length &&
-    order.every((item, index) => item === state.moduleSettings.order[index])
-  if (unchanged) {
-    return
-  }
-  state.moduleSettings = normalizeNewTabModuleSettings({
-    ...state.moduleSettings,
-    order,
-    placement
-  })
-  invalidateNewTabLayoutStartupCaches()
-  void saveNewTabModuleSettings().catch((error) => {
-    console.warn('新标签页模块分区与排序保存失败。', error)
-  })
-  syncNewTabModernSettingsControls()
-  syncRenderedWidgetsDockProps()
-  scheduleRender()
-  scheduleAdaptiveNewTabLayoutUpdate()
-}
-
-function handleModuleZoneChange(
-  key: NewTabDockModuleSettingKey,
-  targetZone: NewTabWidgetZone
-): void {
-  if (state.moduleSettings.placement[key] === targetZone) {
-    return
-  }
-  const targetSiblingsCount = getVisibleNewTabDockKeysByZone(state.moduleSettings)[targetZone]
-    .filter((item) => item !== key).length
-  handleWidgetDragCommitMove(key, targetZone, targetSiblingsCount)
-}
-
-function handleModuleSizeChange(
-  key: NewTabDockModuleSettingKey,
-  nextSize: NewTabWidgetSize
-): void {
-  if (state.moduleSettings.size[key] === nextSize) {
-    return
-  }
-  state.moduleSettings = normalizeNewTabModuleSettings({
-    ...state.moduleSettings,
-    size: setNewTabModuleSize(state.moduleSettings, key, nextSize)
-  })
-  invalidateNewTabLayoutStartupCaches()
-  void saveNewTabModuleSettings().catch((error) => {
-    console.warn('新标签页模块尺寸保存失败。', error)
-  })
-  syncNewTabModernSettingsControls()
-  syncRenderedWidgetsDockProps()
-  scheduleRender()
-  scheduleAdaptiveNewTabLayoutUpdate()
-}
-
-function handleModuleZoneMoveAcross(
-  key: NewTabDockModuleSettingKey,
-  direction: 'up' | 'down'
-): void {
-  const moved = moveNewTabDockModuleAcrossZone(state.moduleSettings, key, direction)
-  if (!moved.changed) {
-    return
-  }
-  state.moduleSettings = normalizeNewTabModuleSettings({
-    ...state.moduleSettings,
-    order: moved.order,
-    placement: moved.placement
-  })
-  invalidateNewTabLayoutStartupCaches()
-  void saveNewTabModuleSettings().catch((error) => {
-    console.warn('新标签页模块跨区移动保存失败。', error)
-  })
-  syncNewTabModernSettingsControls()
-  syncRenderedWidgetsDockProps()
   scheduleRender()
   scheduleAdaptiveNewTabLayoutUpdate()
 }

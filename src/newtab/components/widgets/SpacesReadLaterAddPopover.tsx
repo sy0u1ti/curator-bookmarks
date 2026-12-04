@@ -6,7 +6,6 @@ import { Button } from '../../../ui/base/Button'
 import { Input } from '../../../ui/base/Input'
 import { Popover } from '../../../ui/base/Popover'
 import { Icon } from '../../../ui/icons/Icon'
-import { useNewtabWidgetZone } from '../../newtab-widget-layout'
 import { NewtabWidgetHeaderButton } from '../NewtabWidgetHeaderButton'
 import type { SpacesReadLaterController } from './SpacesReadLaterTab'
 
@@ -15,7 +14,6 @@ export function SpacesReadLaterAddPopover({
 }: {
   controller: SpacesReadLaterController
 }) {
-  const widgetZone = useNewtabWidgetZone()
   return (
     <Popover
       open={controller.composerOpen && controller.canMutate}
@@ -30,7 +28,7 @@ export function SpacesReadLaterAddPopover({
         }
       }}
       align="end"
-      side={widgetZone === 'footer' ? 'top' : 'bottom'}
+      side="bottom"
       collisionPadding={12}
       sideOffset={8}
       keepMounted={false}

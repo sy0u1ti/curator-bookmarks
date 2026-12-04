@@ -7,7 +7,7 @@ export function readGlassSurfaceInventory() {
     '.newtab-search-surface', '.bookmark-tile',
     '.settings-trigger', '.folder-section-header',
     '.bookmark-menu-surface', '.settings-drawer-panel',
-    '[data-drawer-content]', '.custom-select-list', '.newtab-glass-preview'
+    '[data-drawer-content]', '.custom-select-list'
   ]
   const visible = element => element.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true })
   const surfaces = selectors.flatMap(selector => [...document.querySelectorAll(selector)].filter(visible).map(element => {
@@ -132,36 +132,23 @@ export async function runGlassSurfaceChecks(page, origin, directory) {
     })
     await page.keyboard.press('Escape')
     await page.waitForFunction(() => !document.querySelector('.base-select-popup[data-drawer-content]')?.checkVisibility())
-    await page.click("loc=role:tab[name='玻璃']")
-    await page.waitForSelector('.newtab-glass-preview')
+    await page.waitForSelector('#glass-style-preset')
     await inspect('glass-settings')
     const top = await page.evaluate(() => document.querySelector('.settings-drawer-panel').getBoundingClientRect().top)
-    await page.press("loc=role:slider[name='背景饱和度']", 'ArrowLeft')
-    await page.waitForFunction(() => window.__glassFixture.data.curatorBookmarkNewTabGlassSettings?.saturation === 139)
+    await page.click('[data-glass-preset="clear"]')
+    await page.waitForFunction(() => window.__glassFixture.data.curatorBookmarkNewTabGlassSettings?.tint === 8)
     await page.evaluate(() => { window.__glassFixture.failGlassSaves = true })
-    await page.press("loc=role:slider[name='背景饱和度']", 'ArrowLeft')
+    await page.click('[data-glass-preset="dark"]')
     await page.waitForFunction(() => document.body.textContent.includes('设置保存失败'))
     assert.equal(await page.evaluate(() => document.querySelector('.settings-drawer-panel').getBoundingClientRect().top), top)
     await page.evaluate(() => { window.__glassFixture.failGlassSaves = false })
-    await page.press("loc=role:slider[name='背景饱和度']", 'ArrowRight')
-    await page.waitForFunction(() => !document.body.textContent.includes('设置保存失败'))
-    await page.press("loc=role:slider[name='边缘高光']", 'Home')
-    await page.waitForFunction(() => window.__glassFixture.data.curatorBookmarkNewTabGlassSettings?.highlight === 0)
-    assert.ok(await page.evaluate(() => {
-      const css = getComputedStyle(document.querySelector('.newtab-glass-preview'))
-      return css.getPropertyValue('--glass-highlight').trim() === '0' &&
-        !css.backgroundImage.includes('rgb(') &&
-        [...css.backgroundImage.matchAll(/rgba\([^)]+,\s*([.\d]+)\)/g)].every(([, alpha]) => Number(alpha) === 0)
-    }), 'Zero highlight must remove the sheen without changing the contour')
-    await page.press("loc=role:slider[name='边缘高光']", 'End')
-    await page.waitForFunction(() => window.__glassFixture.data.curatorBookmarkNewTabGlassSettings?.highlight === 150)
-    await page.press("loc=role:slider[name='底色深浅']", 'End')
-    await page.waitForFunction(() => window.__glassFixture.data.curatorBookmarkNewTabGlassSettings?.tint === 60)
+    await page.click('[data-glass-preset="dark"]')
+    await page.waitForFunction(() => window.__glassFixture.data.curatorBookmarkNewTabGlassSettings?.tint === 36)
     await page.screenshot({ path: `${directory}/settings-glass.png` })
     await page.keyboard.press('Escape')
     await page.reload()
     await ready()
-    assert.equal(await page.evaluate(() => getComputedStyle(document.querySelector('.newtab-search-surface')).backgroundColor), 'rgba(0, 0, 0, 0.6)')
+    assert.equal(await page.evaluate(() => getComputedStyle(document.querySelector('.newtab-search-surface')).backgroundColor), 'rgba(0, 0, 0, 0.36)')
     await inspect('preferences-after-refresh')
 
     for (const deviceScaleFactor of [1.25, 1.5, 2]) {

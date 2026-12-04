@@ -192,7 +192,11 @@ import {
   AI_NAMING_FETCHED_MODELS_LIMIT,
   AI_NAMING_RESPONSE_SCHEMA
 } from './shared-options/constants.js'
-import { normalizeOptionsSectionKey, type OptionsSectionKey } from './options-section-store.js'
+import {
+  normalizeOptionsSectionKey,
+  readOptionsSectionAnchor,
+  type OptionsSectionKey
+} from './options-section-store.js'
 import {
   availabilityState,
   managerState,
@@ -269,12 +273,6 @@ import {
   deleteAllRedirects
 } from './sections/redirects.js'
 import {
-  rescanFolderCleanupSuggestions,
-  executeFolderCleanupAction,
-  toggleFolderCleanupPreview,
-  undoFolderCleanupSplitAction
-} from './sections/folder-cleanup.js'
-import {
   hydrateDetectionHistory,
   getHistoricalAbnormalStreak,
   hasMatchingPreviousHistoryEntry,
@@ -309,10 +307,6 @@ import type {
   RecycleActionDetail
 } from './components/recycle-bin-types.js'
 import type { RedirectActionDetail } from './components/redirect-controls-types.js'
-import type {
-  FolderCleanupAction,
-  FolderCleanupActionDetail
-} from './components/folder-cleanup-controls-types.js'
 import type { DuplicateActionDetail } from './components/duplicate-controls-types.js'
 import type { IgnoreRuleActionDetail } from './components/ignore-rules-types.js'
 import type { BackupActionDetail } from './components/backup-controls-types.js'
@@ -502,13 +496,6 @@ const historyCallbacks = {
   getCurrentAvailabilityScopeMeta,
   confirm: requestConfirmation,
   claimAvailabilityMutationLock
-}
-
-const folderCleanupCallbacks = {
-  renderAvailabilitySection,
-  hydrateAvailabilityCatalog,
-  claimAvailabilityMutationLock,
-  confirm: requestConfirmation
 }
 
 const ignoreCallbacks = {
@@ -959,7 +946,8 @@ function syncPageSection() {
   const key = normalizeSectionKey(rawKey)
 
   if (rawKey !== key) {
-    window.history.replaceState(null, '', `#${key}`)
+    const anchor = readOptionsSectionAnchor()
+    window.history.replaceState(null, '', anchor ? `#${key}:${anchor}` : `#${key}`)
   }
 
   activeSectionKey = key
@@ -3133,11 +3121,6 @@ function renderActiveOptionsSection() {
     return
   }
 
-  if (activeSection === 'bookmark-history') {
-    renderBookmarkAddHistory()
-    return
-  }
-
   if (activeSection === 'general' || activeSection === 'ai-settings') {
     renderAiNamingSection()
     renderShortcutSettingsSection()
@@ -3146,6 +3129,7 @@ function renderActiveOptionsSection() {
 
   if (activeSection === 'ai') {
     renderAiNamingSection()
+    renderBookmarkAddHistory()
     return
   }
 
@@ -5008,25 +4992,6 @@ export function handleBookmarkAddHistoryClear(): void {
     renderAvailabilitySection,
     confirm: requestConfirmation
   })
-}
-
-export function handleFolderCleanupAction(action: FolderCleanupAction | FolderCleanupActionDetail): void {
-  const detail = typeof action === 'string' ? { action } : action
-  if (detail?.action === 'rescan') {
-    void rescanFolderCleanupSuggestions(folderCleanupCallbacks)
-    return
-  }
-  if (detail?.action === 'preview') {
-    toggleFolderCleanupPreview(detail.suggestionId, folderCleanupCallbacks)
-    return
-  }
-  if (detail?.action === 'execute') {
-    void executeFolderCleanupAction(detail.suggestionId, folderCleanupCallbacks)
-    return
-  }
-  if (detail?.action === 'undo-split') {
-    void undoFolderCleanupSplitAction(folderCleanupCallbacks)
-  }
 }
 
 function renderBackupRestoreSection() {
