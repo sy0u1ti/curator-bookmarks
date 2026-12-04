@@ -3,6 +3,7 @@ import { useEffect, useMemo, type CSSProperties } from 'react'
 import { createPortal } from 'react-dom'
 import { UNDO_WINDOW_MS } from '../../shared/constants.js'
 import { Button } from '../../ui/base/Button'
+import { StableLabel } from '../../ui/base/StatusMessage'
 import { ToastList, type ToastItem } from '../../ui/base/Toast'
 import {
   dispatchOptionsUndo,
@@ -27,7 +28,7 @@ export function OptionsUndoToast() {
           <div className="flex shrink-0 items-center gap-2">
             {view.undoable ? (
               <Button size="sm" type="button" variant="secondary" disabled={view.busy} onClick={() => void dispatchOptionsUndo(view.id)}>
-                {view.busy ? '恢复中…' : '撤销'}
+                <StableLabel text={view.busy ? '恢复中…' : '撤销'} reserve={['恢复中…', '撤销']} />
               </Button>
             ) : null}
             <BaseToast.Close render={<Button size="sm" type="button" variant="ghost" />} aria-label="关闭通知">

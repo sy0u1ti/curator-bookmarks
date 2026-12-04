@@ -69,6 +69,12 @@
   .curator-stable-label-reserve {
     visibility: hidden;
     pointer-events: none;
+    user-select: none;
+  }
+
+  .curator-stable-label-reserve[data-reserve]::after {
+    content: attr(data-reserve);
+    content: attr(data-reserve) / "";
   }
 }
 

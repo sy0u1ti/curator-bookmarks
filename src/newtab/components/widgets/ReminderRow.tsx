@@ -103,8 +103,8 @@ export function ReminderRow({
         <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs leading-4">
           <span
             className={cx(
-              'tabular-nums',
-              isOverdue ? 'font-medium text-ds-danger-text' : 'text-ds-text-secondary'
+              'font-medium tabular-nums',
+              isOverdue ? 'text-ds-danger-text' : 'text-ds-text-secondary'
             )}
           >
             {formatReminderRelativeLabel(item.remindAt, nowDate)}

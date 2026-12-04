@@ -163,10 +163,10 @@ function AiNamingResultCard({ result }: { result: AiNamingResultCardViewModel })
     result.statusLabel
   ])
   const confidence = useMemo(() => (
-    <>
+    <span className="tabular-nums">
       {result.confidenceLabel}
       {result.confidenceScorePercent !== null ? ` · ${result.confidenceScorePercent}%` : ''}
-    </>
+    </span>
   ), [result.confidenceLabel, result.confidenceScorePercent])
   const actions = useMemo(() => (
     <div className={AI_RESULT_ACTIONS_CLASS}>

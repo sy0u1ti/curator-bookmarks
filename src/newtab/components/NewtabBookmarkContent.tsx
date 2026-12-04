@@ -296,15 +296,17 @@ function BookmarkContent({
         </>
       )}
       {state.reorderStatus ? (
-        <p
-          className={getBookmarkReorderStatusClass(state.reorderStatus.tone)}
-          data-tone={state.reorderStatus.tone}
-          role="status"
-          aria-live="polite"
-          aria-atomic="true"
-        >
-          {state.reorderStatus.message}
-        </p>
+        <div className="pointer-events-none fixed inset-x-4 bottom-6 z-[170] flex justify-center">
+          <p
+            className={`${getBookmarkReorderStatusClass(state.reorderStatus.tone)} mt-0 rounded-full border border-[var(--newtab-glass-stroke)] bg-[var(--newtab-glass-bg-popup)] px-3.5 py-1.5 shadow-ds-popover [backdrop-filter:var(--newtab-glass-filter-popup)]`}
+            data-tone={state.reorderStatus.tone}
+            role="status"
+            aria-live="polite"
+            aria-atomic="true"
+          >
+            {state.reorderStatus.message}
+          </p>
+        </div>
       ) : null}
     </section>
   )

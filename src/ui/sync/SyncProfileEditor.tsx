@@ -601,7 +601,7 @@ export function SyncProfileEditor({ profile, onClose, onSaved, embedded = false,
         <StatusMessage
           className={embedded
             ? 'text-xs leading-[1.5] text-ds-text-secondary [align-content:safe_center]'
-            : 'text-[13px] leading-[1.5] text-ds-text-secondary [align-content:safe_center] @max-[560px]/sync-editor:data-[empty=true]:hidden'}
+            : 'text-[13px] leading-[1.5] text-ds-text-secondary [align-content:safe_center]'}
           lines={embedded ? 1 : 2}
           tone={status.tone}
         >

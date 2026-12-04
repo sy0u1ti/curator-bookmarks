@@ -20,7 +20,7 @@ import { writeClipboardText } from '../../shared/clipboard'
 import { getSnapshotFaviconSrc, isSafeSnapshotExternalUrl } from '../../shared/content-snapshot-reader'
 import type { WaybackSnapshotMatch } from '../../shared/wayback-recovery'
 import { Button } from '../base/Button'
-import { StatusMessage } from '../base/StatusMessage'
+import { StableLabel, StatusMessage } from '../base/StatusMessage'
 import { SurfaceMaterialProvider } from '../base/SurfaceMaterial'
 import { cx } from '../base/utils'
 import { Icon } from '../icons/Icon'
@@ -511,7 +511,7 @@ function BookmarkPeekBody({
                     unstyled
                   >
                     <Icon name={waybackState.phase === 'loading' ? 'LoaderCircle' : 'ArchiveRestore'} size={11} className={waybackState.phase === 'loading' ? 'animate-spin motion-reduce:animate-none' : undefined} aria-hidden="true" />
-                    <span>{waybackState.phase === 'loading' ? '查询中…' : '查时光机'}</span>
+                    <StableLabel text={waybackState.phase === 'loading' ? '查询中…' : '查时光机'} reserve={['查询中…', '查时光机']} />
                   </Button>
                 ) : null}
               </div>
@@ -534,11 +534,17 @@ function BookmarkPeekBody({
                         unstyled
                       >
                         <Icon name={waybackState.applying ? 'LoaderCircle' : 'ArchiveRestore'} size={11} className={waybackState.applying ? 'animate-spin motion-reduce:animate-none' : undefined} aria-hidden="true" />
-                        <span>{waybackState.applying ? '替换中…' : '替换链接'}</span>
+                        <StableLabel text={waybackState.applying ? '替换中…' : '替换链接'} reserve={['替换中…', '替换链接']} />
                       </Button>
                     </div>
                   </div>
-                  {waybackState.error ? <StatusMessage tone="error" lines={2}>{waybackState.error}</StatusMessage> : null}
+                  <StatusMessage
+                    tone={waybackState.error ? 'error' : 'neutral'}
+                    lines={1}
+                    className="text-[11px] leading-4 text-ds-text-muted"
+                  >
+                    {waybackState.error || '替换后原链接将保留在书签笔记中'}
+                  </StatusMessage>
                 </div>
               ) : null}
 
@@ -566,7 +572,7 @@ function BookmarkPeekBody({
         <div className="grid gap-1 border-l-2 border-ds-accent-line pl-2.5" data-peek-highlights="true">
           <div className="flex items-center gap-1 text-[11px] font-medium text-ds-text-muted">
             <Icon name="StickyNote" size={11} className="shrink-0" aria-hidden="true" />
-            <span>摘录 {snapshot.highlights.count}</span>
+            <span className="tabular-nums">摘录 {snapshot.highlights.count}</span>
           </div>
           <p className="m-0 line-clamp-2 text-xs leading-relaxed text-ds-text-primary">{snapshot.highlights.firstQuote}</p>
         </div>
@@ -589,11 +595,13 @@ function BookmarkPeekBody({
             }}
             onKeyDown={handleTextareaKeyDown}
           />
-          {saveError ? <StatusMessage tone="error" lines={2}>{saveError}</StatusMessage> : null}
+          <StatusMessage tone={saveError ? 'error' : 'neutral'} lines={1} className="text-xs leading-4">
+            {saveError}
+          </StatusMessage>
           <div className="flex items-center justify-end gap-1.5">
             <Button type="button" className={EDITOR_CANCEL_BTN_CLASS} disabled={savingNotes} onClick={() => exitNotesEditing(true)} unstyled>取消</Button>
             <Button type="button" id="bookmark-peek-notes-save" className={PRIMARY_BTN_CLASS} disabled={savingNotes} onClick={() => void handleSaveNotes()} unstyled>
-              {savingNotes ? '保存中…' : '保存'}
+              <StableLabel text={savingNotes ? '保存中…' : '保存'} reserve={['保存中…', '保存']} />
             </Button>
           </div>
         </div>
@@ -603,7 +611,9 @@ function BookmarkPeekBody({
         <div className="h-4 w-2/3 animate-pulse rounded-ds-xs bg-ds-surface-3/60 motion-reduce:animate-none" aria-hidden="true" />
       ) : null}
 
-      {copyState === 'error' && copyError ? <StatusMessage tone="error" lines={1}>{copyError}</StatusMessage> : null}
+      <StatusMessage tone={copyState === 'error' && copyError ? 'error' : 'neutral'} lines={1} className="text-xs leading-4">
+        {copyState === 'error' ? copyError : ''}
+      </StatusMessage>
 
       <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
         <div className="flex flex-wrap items-center gap-1">
@@ -615,7 +625,7 @@ function BookmarkPeekBody({
             unstyled
           >
             {copyState === 'copied' ? <span className="peek-action-check-morph" aria-hidden="true"><Icon name="Check" size={12} /></span> : <Icon name="Copy" size={12} aria-hidden="true" />}
-            <span>{copyState === 'copied' ? '已复制' : '复制'}</span>
+            <StableLabel text={copyState === 'copied' ? '已复制' : '复制'} reserve={['已复制', '复制']} />
           </Button>
           <Button
             type="button"
@@ -629,7 +639,7 @@ function BookmarkPeekBody({
             unstyled
           >
             {notesSavedMorph ? <span className="peek-action-check-morph" aria-hidden="true"><Icon name="Check" size={12} /></span> : <Icon name="Pencil" size={12} aria-hidden="true" />}
-            <span>{notesSavedMorph ? '已保存' : snapshot.plainNotes ? '编辑笔记' : '记笔记'}</span>
+            <StableLabel text={notesSavedMorph ? '已保存' : snapshot.plainNotes ? '编辑笔记' : '记笔记'} reserve={['已保存', '编辑笔记', '记笔记']} />
           </Button>
           {onOpenQuickTag ? (
             <Button

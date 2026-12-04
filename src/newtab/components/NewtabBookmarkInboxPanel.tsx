@@ -508,7 +508,7 @@ export function NewtabBookmarkInboxPanel() {
               <span
                 aria-hidden={inboxState.pendingCount === 0}
                 className={cx(
-                  'inline-flex min-w-[1.5ch] justify-center text-[11px] font-semibold tabular-nums leading-none text-ds-text-muted',
+                  'inline-flex min-w-[2.5ch] justify-center text-[11px] font-semibold tabular-nums leading-none text-ds-text-muted',
                   inboxState.pendingCount === 0 && 'invisible opacity-0'
                 )}
               >
@@ -520,7 +520,7 @@ export function NewtabBookmarkInboxPanel() {
               <span
                 aria-hidden={readLaterController.counts.unreadCount === 0}
                 className={cx(
-                  'inline-flex min-w-[1.5ch] justify-center text-[11px] font-semibold tabular-nums leading-none text-ds-text-muted',
+                  'inline-flex min-w-[2.5ch] justify-center text-[11px] font-semibold tabular-nums leading-none text-ds-text-muted',
                   readLaterController.counts.unreadCount === 0 && 'invisible opacity-0'
                 )}
               >
@@ -532,7 +532,7 @@ export function NewtabBookmarkInboxPanel() {
               <span
                 aria-hidden={pendingReminders.length === 0}
                 className={cx(
-                  'inline-flex min-w-[1.5ch] justify-center text-[11px] font-semibold tabular-nums leading-none',
+                  'inline-flex min-w-[2.5ch] justify-center text-[11px] font-semibold tabular-nums leading-none',
                   overdueCount > 0 ? 'text-ds-warning-text' : 'text-ds-text-muted',
                   pendingReminders.length === 0 && 'invisible opacity-0'
                 )}
@@ -704,7 +704,7 @@ export function NewtabBookmarkInboxPanel() {
         </div>
       </header>
 
-      <div className="ds-scrollbar flex min-h-0 flex-1 flex-col overflow-x-hidden overflow-y-auto pr-0.5">
+      <div className="ds-scrollbar flex min-h-0 flex-1 flex-col overflow-x-hidden overflow-y-auto pr-0.5 [scrollbar-gutter:stable]">
         <div
           key={mainTabSlide.key}
           data-tab-direction={mainTabSlide.direction}
@@ -756,7 +756,8 @@ export function NewtabBookmarkInboxPanel() {
                         : 'text-ds-text-secondary hover:bg-ds-hover hover:text-ds-text-primary'
                     )}
                   >
-                    待回看 {pendingReminders.length}
+                    <span>待回看</span>
+                    <span className="inline-block min-w-[2ch] text-center tabular-nums">{pendingReminders.length}</span>
                   </Button>
                   <Button
                     type="button"
@@ -770,7 +771,8 @@ export function NewtabBookmarkInboxPanel() {
                         : 'text-ds-text-secondary hover:bg-ds-hover hover:text-ds-text-primary'
                     )}
                   >
-                    已完成 {doneReminders.length}
+                    <span>已完成</span>
+                    <span className="inline-block min-w-[2ch] text-center tabular-nums">{doneReminders.length}</span>
                   </Button>
                 </div>
               </div>

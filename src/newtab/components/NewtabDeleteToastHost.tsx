@@ -1,4 +1,5 @@
 import { Button } from '../../ui/base/Button'
+import { StableLabel } from '../../ui/base/StatusMessage'
 import { ToastList, type ToastItem } from '../../ui/base/Toast'
 import {
   dismissNewtabNoticeToast,
@@ -68,7 +69,7 @@ export function NewtabDeleteToastHost() {
               onClick={dispatchNewtabDeleteToastUndo}
               unstyled
             >
-              {toast.busy ? '恢复中' : '撤销'}
+              <StableLabel text={toast.busy ? '恢复中' : '撤销'} reserve={['恢复中', '撤销']} />
             </Button>
           ) : null}
           {showRecycleAction ? (

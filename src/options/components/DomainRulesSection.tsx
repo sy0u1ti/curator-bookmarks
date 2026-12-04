@@ -1829,7 +1829,7 @@ export function DomainRulesSection({ active = true }: DomainRulesSectionProps = 
 
             <MotionDisclosure open={previewMatches.length > 0}>
               <ul
-                className="ds-scrollbar m-0 max-h-[420px] list-none overflow-y-auto overscroll-contain border-t border-ds-border-subtle p-0"
+                className="ds-scrollbar m-0 max-h-[420px] list-none overflow-y-auto overscroll-contain border-t border-ds-border-subtle p-0 [scrollbar-gutter:stable]"
                 aria-label="匹配预览"
               >
                 {listedPreviewMatches.slice(0, visibleLimit).map((match) => (

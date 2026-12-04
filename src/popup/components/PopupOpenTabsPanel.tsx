@@ -17,7 +17,7 @@ import { Button } from '../../ui/base/Button'
 import { EmptyState } from '../../ui/base/EmptyState'
 import { Input } from '../../ui/base/Input'
 import { Popover } from '../../ui/base/Popover'
-import { StatusMessage } from '../../ui/base/StatusMessage'
+import { StableLabel, StatusMessage } from '../../ui/base/StatusMessage'
 import { cx } from '../../ui/base/utils'
 import { Icon } from '../../ui/icons/Icon'
 import { NumberPop } from '../../ui/motion/NumberPop'
@@ -525,7 +525,7 @@ export function PopupOpenTabsPanel({ className }: { className?: string }) {
           />
         </div>
       ) : (
-        <div role="listbox" aria-label="当前窗口标签页列表" className="ds-scrollbar min-h-0 flex-1 overflow-y-auto p-1.5">
+        <div role="listbox" aria-label="当前窗口标签页列表" className="ds-scrollbar min-h-0 flex-1 overflow-y-auto p-1.5 [scrollbar-gutter:stable]">
           <div className="grid">
             {tabEntries.map((entry, idx) => {
               const tab = entry.item
@@ -672,10 +672,10 @@ export function PopupOpenTabsPanel({ className }: { className?: string }) {
                 }
               }}
             >
-              {allVisibleSelected ? '取消全选' : '全选'}
+              <StableLabel text={allVisibleSelected ? '取消全选' : '全选'} reserve={['取消全选', '全选']} />
             </Button>
             <span className="text-xs tabular-nums text-ds-text-secondary">
-              已选 <strong className="font-semibold text-ds-text-primary">{selectedIds.size}</strong>
+              已选 <strong className="inline-block min-w-[2ch] text-right font-semibold text-ds-text-primary">{selectedIds.size}</strong>
             </span>
           </div>
 
@@ -719,7 +719,7 @@ export function PopupOpenTabsPanel({ className }: { className?: string }) {
                   disabled={!selectedTabs.length || archiving}
                 >
                   <Icon name="Folder" size={13} aria-hidden="true" />
-                  <span>{archiving ? '归档中…' : '存入文件夹…'}</span>
+                  <StableLabel text={archiving ? '归档中…' : '存入文件夹…'} reserve={['归档中…', '存入文件夹…']} />
                 </Button>
               }
             >
@@ -741,7 +741,7 @@ export function PopupOpenTabsPanel({ className }: { className?: string }) {
                 aria-label="搜索目标文件夹"
                 className="h-7 text-xs"
               />
-              <div role="tree" aria-label="选择目标文件夹" className="ds-scrollbar max-h-[180px] overflow-y-auto">
+              <div role="tree" aria-label="选择目标文件夹" className="ds-scrollbar max-h-[180px] overflow-y-auto [scrollbar-gutter:stable]">
                 <PopupFolderPicker
                   state={pickerState}
                   onFolderToggle={(folderId) => {

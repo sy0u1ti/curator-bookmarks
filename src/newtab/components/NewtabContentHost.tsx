@@ -14,6 +14,7 @@ import {
 } from 'react'
 import { Button } from '../../ui/base/Button'
 import { ErrorState } from '../../ui/base/ErrorState'
+import { StableLabel } from '../../ui/base/StatusMessage'
 import { cx } from '../../ui/base/utils'
 import {
   type NewTabContentView,
@@ -498,7 +499,7 @@ function MissingFolderState({ hasSearch, module }: { hasSearch: boolean; module:
           onClick={module.onCreateFolder}
           unstyled
         >
-          {module.creatingFolder ? '正在创建' : '新建专用文件夹'}
+          <StableLabel text={module.creatingFolder ? '正在创建' : '新建专用文件夹'} reserve={['正在创建', '新建专用文件夹']} />
         </Button>
       </div>
     </NewtabGlassSurface>

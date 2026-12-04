@@ -636,7 +636,7 @@ export function DigestInboxTab({
                         className="h-7 text-xs"
                         autoFocus
                       />
-                      <div className="ds-scrollbar flex max-h-[168px] flex-col gap-0.5 overflow-y-auto">
+                      <div className="ds-scrollbar flex max-h-[168px] flex-col gap-0.5 overflow-y-auto [scrollbar-gutter:stable]">
                         {foldersLoading ? (
                           <div className="px-2 py-3 text-center text-xs text-ds-text-muted">读取目录…</div>
                         ) : foldersError ? (

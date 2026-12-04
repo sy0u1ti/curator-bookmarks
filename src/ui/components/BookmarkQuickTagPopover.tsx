@@ -51,12 +51,12 @@ const NEWTAB_SURFACE_CLASS =
 const HEADER_CLASS = 'flex min-w-0 items-center justify-between gap-1.5'
 const HEADER_COPY_CLASS = 'flex min-w-0 flex-1 items-center gap-1.5'
 const TITLE_CLASS = 'truncate text-xs font-semibold leading-tight text-current'
-const COUNT_CLASS = 'shrink-0 font-mono text-[10px] leading-none tabular-nums text-ds-text-muted'
+const COUNT_CLASS = 'min-w-[4.5ch] shrink-0 text-right font-mono text-[10px] leading-none tabular-nums text-ds-text-muted'
 const CLOSE_BTN_CLASS =
   'inline-flex h-6 w-6 shrink-0 cursor-pointer items-center justify-center rounded-ds-sm border-0 bg-transparent p-0 text-ds-text-muted outline-none transition-colors duration-ds-fast hover:bg-ds-hover hover:text-ds-text-primary focus-visible:outline focus-visible:outline-2 focus-visible:outline-ds-focus'
 const INPUT_CLASS =
   'h-7 w-full min-w-0 rounded-ds-sm border border-ds-border bg-ds-page px-2 text-xs text-ds-text-primary placeholder:text-ds-text-muted outline-none focus:border-ds-accent focus:shadow-[inset_0_0_0_2px_var(--ds-accent-soft)]'
-const LIST_CLASS = 'ds-scrollbar grid max-h-[192px] gap-0.5 overflow-y-auto'
+const LIST_CLASS = 'ds-scrollbar grid max-h-[192px] gap-0.5 overflow-y-auto [scrollbar-gutter:stable]'
 const OPTION_CLASS =
   'flex h-7 w-full min-w-0 cursor-pointer items-center gap-2 rounded-ds-sm border-0 bg-transparent px-1.5 text-left text-xs text-ds-text-primary outline-none transition-colors duration-ds-fast hover:bg-ds-hover data-[highlighted=true]:bg-ds-hover disabled:cursor-default disabled:opacity-50'
 const CHECKBOX_CLASS =
@@ -403,11 +403,13 @@ function BookmarkQuickTagBody({
         ) : null}
       </div>
 
-      {error || (createCandidate && !createCandidate.canCreate) ? (
-        <StatusMessage tone="error" className="text-[11px] leading-snug">
-          {error || createCandidate?.error}
-        </StatusMessage>
-      ) : null}
+      <StatusMessage
+        lines={1}
+        tone={error || (createCandidate && !createCandidate.canCreate) ? 'error' : 'neutral'}
+        className="text-[11px] leading-4 text-ds-text-muted"
+      >
+        {error || (createCandidate && !createCandidate.canCreate ? createCandidate.error : '回车切换或新建标签')}
+      </StatusMessage>
     </>
   )
 

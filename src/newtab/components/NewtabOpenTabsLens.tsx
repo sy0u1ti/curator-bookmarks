@@ -1,6 +1,6 @@
 import { useMemo, useState, type MouseEvent as ReactMouseEvent } from 'react'
 import { getSnapshotFaviconSrc } from '../../shared/content-snapshot-reader'
-import { StatusMessage } from '../../ui/base/StatusMessage'
+import { StableLabel, StatusMessage } from '../../ui/base/StatusMessage'
 import { cx } from '../../ui/base/utils'
 import { EmptyState } from '../../ui/base/EmptyState'
 import { Icon } from '../../ui/icons/Icon'
@@ -36,7 +36,7 @@ export function NewtabOpenTabsLens({ view }: { view: NewtabOpenTabsLensView }) {
   }
 
   return (
-    <div id="newtab-open-tabs-lens" className="grid min-w-0 gap-1.5 px-1 pb-1">
+    <div id="newtab-open-tabs-lens" className="relative grid min-w-0 gap-1.5 px-1 pb-1">
       <div className="flex min-w-0 items-center justify-between gap-2 px-1.5 py-0.5">
         <span className="inline-flex min-w-0 items-center gap-1.5 text-xs font-semibold text-[rgba(245,245,247,0.88)]">
           <Icon name="Layers" size={13} className="shrink-0 text-[var(--ui-accent-text)]" aria-hidden="true" />
@@ -57,14 +57,21 @@ export function NewtabOpenTabsLens({ view }: { view: NewtabOpenTabsLensView }) {
             className="inline-flex h-6 shrink-0 cursor-pointer items-center gap-1 rounded-full border border-[var(--newtab-glass-stroke)] px-2.5 text-[11px] font-medium text-[var(--ui-text-primary)] outline-none transition-colors duration-[var(--ui-motion-fast)] hover:border-[var(--newtab-glass-slider-fill)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--ui-focus-ring)] disabled:cursor-default disabled:opacity-50"
           >
             <Icon name="FolderPlus" size={12} aria-hidden="true" />
-            <span>{view.archiving ? '归档中…' : `归档窗口标签（${view.tabs.length}）`}</span>
+            <StableLabel
+              text={view.archiving ? '归档中…' : `归档窗口标签（${view.tabs.length}）`}
+              reserve={['归档中…', `归档窗口标签（${view.tabs.length}）`]}
+            />
           </NewtabGlassSurface>
         ) : null}
       </div>
 
       {view.error ? (
-        <div className="px-1.5">
-          <StatusMessage tone="error" className="text-xs">
+        <div className="pointer-events-none absolute inset-x-1.5 top-8 z-10">
+          <StatusMessage
+            tone="error"
+            lines={1}
+            className="pointer-events-auto rounded-ds-sm border border-ds-danger/35 bg-ds-surface-2 px-2.5 py-1 text-xs shadow-ds-popover"
+          >
             {view.error}
           </StatusMessage>
         </div>
@@ -100,7 +107,7 @@ export function NewtabOpenTabsLens({ view }: { view: NewtabOpenTabsLensView }) {
           id="newtab-open-tabs-list"
           role="listbox"
           aria-label="当前窗口标签页"
-          className="ds-scrollbar grid max-h-[280px] gap-0.5 overflow-y-auto"
+          className="ds-scrollbar grid max-h-[280px] gap-0.5 overflow-y-auto [scrollbar-gutter:stable]"
         >
           {view.tabs.map((tab, idx) => {
             const active = idx === view.activeIndex

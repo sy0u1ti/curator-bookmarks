@@ -646,7 +646,7 @@ export function PopupInboxTriagePanel({
         <div className="flex min-w-0 items-center gap-1.5">
           <Icon name="Inbox" size={14} className="shrink-0 text-ds-warning-text" aria-hidden="true" />
           <span className="truncate text-xs font-semibold text-ds-text-primary">待整理</span>
-          <span className="inline-flex h-5 items-center rounded-full bg-ds-warning-soft px-1.5 text-[11px] font-medium tabular-nums text-ds-warning-text">
+          <span className="inline-flex h-5 min-w-[2.5ch] items-center justify-center rounded-full bg-ds-warning-soft px-1.5 text-[11px] font-medium tabular-nums text-ds-warning-text">
             <NumberPop text={pendingItems.length} />
           </span>
         </div>
@@ -675,7 +675,7 @@ export function PopupInboxTriagePanel({
         </div>
       </header>
 
-      <div ref={listRef} role="list" className="ds-scrollbar flex min-h-0 flex-1 flex-col gap-1 overflow-y-auto p-1.5">
+      <div ref={listRef} role="list" className="ds-scrollbar flex min-h-0 flex-1 flex-col gap-1 overflow-y-auto p-1.5 [scrollbar-gutter:stable]">
         {!snapshot.loaded ? (
           <div role="status" className="flex flex-1 items-center justify-center py-8 text-xs text-ds-text-secondary">
             正在读取待整理…
@@ -901,7 +901,7 @@ export function PopupInboxTriagePanel({
                           className="h-7 text-xs"
                           autoFocus
                         />
-                        <div role="tree" aria-label="选择目标目录" className="ds-scrollbar max-h-[188px] overflow-y-auto">
+                        <div role="tree" aria-label="选择目标目录" className="ds-scrollbar max-h-[188px] overflow-y-auto [scrollbar-gutter:stable]">
                           <PopupFolderPicker
                             state={pickerState}
                             onFolderToggle={(folderId) => {

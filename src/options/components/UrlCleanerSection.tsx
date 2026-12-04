@@ -859,11 +859,11 @@ export function UrlCleanerSection({ active = true }: { active?: boolean } = {}) 
               onClick={() => void handleUndoLastClean()}
             >
               <Icon name="RotateCcw" size={14} aria-hidden="true" />
-              <span>
-                {busyAction === 'undoing'
-                  ? '正在撤销…'
-                  : `撤销本次净化 (${lastCleanedBatch.length})`}
-              </span>
+              <StableLabel
+                className="tabular-nums"
+                text={busyAction === 'undoing' ? '正在撤销…' : `撤销本次净化 (${lastCleanedBatch.length})`}
+                reserve={['正在撤销…', `撤销本次净化 (${lastCleanedBatch.length})`]}
+              />
             </Button>
           ) : null}
         </div>
@@ -951,7 +951,7 @@ export function UrlCleanerSection({ active = true }: { active?: boolean } = {}) 
             </Badge>
           </div>
 
-          <ul className="m-0 flex max-h-[540px] list-none flex-col divide-y divide-ds-border-subtle overflow-y-auto p-0">
+          <ul className="ds-scrollbar m-0 flex max-h-[540px] list-none flex-col divide-y divide-ds-border-subtle overflow-y-auto p-0 [scrollbar-gutter:stable]">
             {candidates.slice(0, visibleLimit).map((candidate) => {
               const isDuplicateConflict = Boolean(candidate.duplicateConflict)
               const isSelected = !isDuplicateConflict && selectedIds.has(candidate.bookmarkId)

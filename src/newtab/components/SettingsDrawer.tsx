@@ -187,7 +187,7 @@ const FOLDER_SELECTED_COPY_CLASS = 'grid min-w-0 gap-0.5 p-1 text-xs leading-[18
 const FOLDER_REMOVE_BUTTON_CLASS = 'curator-compact-hit-target group/folder-remove inline-flex size-8 min-h-8 min-w-8 items-center justify-center rounded-ds-sm border border-ds-border-subtle bg-ds-surface-2 p-0 text-ds-text-secondary outline-none transition-[background-color,border-color,color,scale] duration-ds-fast ease-ds-standard hover:border-ds-danger/45 hover:bg-ds-danger-soft hover:text-ds-danger-text focus-visible:border-ds-danger/55 focus-visible:bg-ds-danger-soft focus-visible:text-ds-danger-text focus-visible:shadow-ds-focus active:scale-[var(--ds-press-scale)] motion-reduce:transition-colors motion-reduce:active:scale-100 [&_svg]:size-[15px] [&_svg]:stroke-[1.9]'
 const FOLDER_EMPTY_CLASS = SETTINGS_NOTE_CLASS
 const FOLDER_CANDIDATES_PANEL_CLASS = cx('grid gap-2 p-2', SETTINGS_NESTED_SURFACE_CLASS)
-const FOLDER_CANDIDATE_LIST_CLASS = 'ds-scrollbar grid max-h-56 gap-1 overflow-y-auto'
+const FOLDER_CANDIDATE_LIST_CLASS = 'ds-scrollbar grid max-h-56 gap-1 overflow-y-auto [scrollbar-gutter:stable]'
 const FOLDER_CANDIDATE_CARD_CLASS = 'folder-candidate-card grid min-h-14 w-full grid-cols-[minmax(0,1fr)_auto] items-center gap-2.5 overflow-hidden rounded-ds-sm border border-transparent bg-transparent px-2.5 py-2 text-left text-ds-text-primary outline-none transition-colors duration-ds-fast ease-ds-standard hover:border-ds-border-hover hover:bg-ds-hover active:bg-ds-active aria-pressed:border-ds-border-hover aria-pressed:bg-ds-selected aria-pressed:text-ds-text-primary focus-visible:border-ds-border-hover focus-visible:bg-ds-hover focus-visible:shadow-ds-focus'
 const FOLDER_CANDIDATE_COPY_CLASS = 'grid min-w-0 gap-0.5'
 const FOLDER_CANDIDATE_TITLE_CLASS = 'min-w-0 overflow-hidden text-ellipsis whitespace-nowrap text-xs font-semibold leading-snug text-ds-text-primary'
@@ -814,9 +814,20 @@ const AdvancedSettingsSection = memo(function AdvancedSettingsSection({
           id="general-bookmark-peek"
           title="书签速览卡"
           description={
-            bookmarkPeekState.error
-              ? <span className="text-ds-danger-text" role="alert">{bookmarkPeekState.error}</span>
-              : '悬停书签或按 Alt+I 时显示信息预览卡片。'
+            <span className="relative grid">
+              <span aria-hidden="true" className="invisible pointer-events-none col-start-1 row-start-1">
+                悬停书签或按 Alt+I 时显示信息预览卡片。
+              </span>
+              <span
+                role={bookmarkPeekState.error ? 'alert' : undefined}
+                className={cx(
+                  'absolute inset-0 overflow-auto [overflow-wrap:anywhere]',
+                  bookmarkPeekState.error && 'text-ds-danger-text'
+                )}
+              >
+                {bookmarkPeekState.error || '悬停书签或按 Alt+I 时显示信息预览卡片。'}
+              </span>
+            </span>
           }
           checked={bookmarkPeekState.enabled}
           disabled={bookmarkPeekState.loading || bookmarkPeekState.saving}

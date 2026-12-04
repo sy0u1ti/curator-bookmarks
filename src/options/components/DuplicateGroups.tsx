@@ -8,7 +8,7 @@ import { Button } from '../../ui/base/Button'
 import { Checkbox } from '../../ui/base/Checkbox'
 import { TextSwap } from '../../ui/motion/TextSwap'
 import { SelectionDock } from './SelectionDock'
-import { StatusMessage } from '../../ui/base/StatusMessage'
+import { StableLabel, StatusMessage } from '../../ui/base/StatusMessage'
 import { handleDuplicateAction } from '../options-controller'
 import { navigateToOptionsSectionHash } from '../options-section-store.js'
 import { useDuplicateGroupsState } from './duplicate-groups-store.js'
@@ -253,7 +253,13 @@ const DuplicateGroupCard = memo(function DuplicateGroupCard({
           选择其余副本
         </Button>
       </div>
-      {reviewNote ? <p className={RECOMMENDATION_TEXT_CLASS}>{reviewNote}，请确认是否需要分别保留。</p> : null}
+      <StatusMessage
+        className={RECOMMENDATION_TEXT_CLASS}
+        lines={1}
+        reserve={[`${group.folders.length > 1 ? '这些副本分布在多个文件夹' : '这些副本来自同一文件夹'}，请确认是否需要分别保留。`]}
+      >
+        {reviewNote ? `${reviewNote}，请确认是否需要分别保留。` : ''}
+      </StatusMessage>
       <div className={ITEM_LIST_CLASS}>
         {orderedItems.map((item) => (
           <DuplicateItemRow context={context} group={group} item={item} key={item.id} />
@@ -311,7 +317,10 @@ function DuplicateItemRow({
         <div className={ITEM_META_CLASS}>
           <strong className={ITEM_TITLE_CLASS} title={`${item.title || '未命名书签'}\n${item.url}`}>{item.title || '未命名书签'}</strong>
           <span className={`inline-flex h-5 w-fit items-center justify-center justify-self-end rounded-full border px-2 text-[11px] font-medium leading-none ${selected ? 'border-ds-danger/35 bg-ds-danger-soft text-ds-danger-text' : recommended ? 'border-ds-success/30 bg-ds-success-soft text-ds-success-text' : 'border-ds-border-subtle bg-ds-surface-2 text-ds-text-muted'}`}>
-            {selected ? '待删除' : recommended ? '推荐保留' : '保留'}
+            <StableLabel
+              text={selected ? '待删除' : recommended ? '推荐保留' : '保留'}
+              reserve={['推荐保留', '待删除', '保留']}
+            />
           </span>
           <a
             className={`${ITEM_PATH_CLASS} no-underline hover:text-ds-text-primary hover:underline focus-visible:rounded-ds-xs focus-visible:text-ds-text-primary focus-visible:outline focus-visible:outline-2 focus-visible:outline-ds-focus`}

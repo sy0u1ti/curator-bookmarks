@@ -27,6 +27,7 @@ import { CloseButton } from '../base/CloseButton'
 import { DialogBackdrop, DialogBody, DialogHeader, DialogOverlay, DialogPanel, DialogTitle } from '../base/Dialog'
 import { useHasSurfaceMaterial } from '../base/SurfaceMaterial'
 import { ErrorState } from '../base/ErrorState'
+import { StableLabel } from '../base/StatusMessage'
 import { cx } from '../base/utils'
 import { Icon } from '../icons/Icon'
 import { useHorizontalRailOverflow } from '../motion/useHorizontalRailOverflow'
@@ -136,7 +137,7 @@ function CaptureActionButton({ capturing, label, busyLabel, onClick }: {
   return (
     <Button id="snapshot-reader-capture-btn" type="button" size="sm" variant="primary" disabled={capturing} onClick={onClick}>
       <Icon name={capturing ? 'LoaderCircle' : 'RefreshCw'} size={13} className={capturing ? 'animate-spin motion-reduce:animate-none' : undefined} aria-hidden="true" />
-      <span>{capturing ? busyLabel : label}</span>
+      <StableLabel text={capturing ? busyLabel : label} reserve={[label, busyLabel]} />
     </Button>
   )
 }
@@ -147,6 +148,7 @@ function SnapshotHeadingNav({
   visibleIndexSet,
   primaryIndex,
   navRef,
+  placeholder = null,
   onSelectAnchor
 }: {
   anchors: readonly SnapshotHeadingAnchor[]
@@ -154,6 +156,8 @@ function SnapshotHeadingNav({
   visibleIndexSet: ReadonlySet<number>
   primaryIndex: number | null
   navRef: RefObject<HTMLElement | null>
+  /** Filler pills that keep the rail's row height identical before anchors exist. */
+  placeholder?: 'skeleton' | 'invisible' | null
   onSelectAnchor: (paragraphId: string | null) => void
 }) {
   const railContentKey = useMemo(
@@ -161,13 +165,29 @@ function SnapshotHeadingNav({
     [anchors, compact]
   )
   useHorizontalRailOverflow(navRef, railContentKey)
+  const fillers = anchors.length === 0 && placeholder
+    ? (placeholder === 'skeleton' ? [0, 1, 2] : [0])
+    : []
 
   return (
     <nav
       ref={navRef}
       aria-label="快照章节锚点"
+      aria-hidden={anchors.length === 0 || undefined}
       className="curator-scroll-rail-fade flex shrink-0 items-center gap-2 overflow-x-auto py-2 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
     >
+      {fillers.map((index) => (
+        <span
+          key={`filler-${index}`}
+          aria-hidden="true"
+          className={cx(
+            'h-6 shrink-0 rounded-full',
+            placeholder === 'skeleton'
+              ? cx('curator-skeleton-shimmer bg-ds-surface-3/55', index === 0 ? 'w-16' : index === 1 ? 'w-24' : 'w-20')
+              : 'invisible w-16'
+          )}
+        />
+      ))}
       {anchors.map((anchor) => {
         const isVisible = Boolean(anchor.paragraphId) && visibleIndexSet.has(anchor.index)
         const isPrimary = Boolean(anchor.paragraphId) && primaryIndex === anchor.index
@@ -660,11 +680,13 @@ export function BookmarkSnapshotDialog({
               <DialogTitle ref={titleRef} as="h2" title={displayTitle} className="m-0 min-w-0 truncate text-sm font-semibold leading-snug text-ds-text-primary">
                 {displayTitle}
               </DialogTitle>
-              {subtitleParts.length > 0 ? (
-                <span data-snapshot-meta="true" className="min-w-0 truncate text-[11px] tabular-nums leading-4 text-ds-text-muted" title={subtitleParts.join(' · ')}>
-                  {subtitleParts.join(' · ')}
-                </span>
-              ) : null}
+              <span
+                data-snapshot-meta="true"
+                className="min-h-4 min-w-0 truncate text-[11px] tabular-nums leading-4 text-ds-text-muted"
+                title={subtitleParts.length > 0 ? subtitleParts.join(' · ') : undefined}
+              >
+                {subtitleParts.join(' · ')}
+              </span>
             </div>
           </div>
 
@@ -738,35 +760,42 @@ export function BookmarkSnapshotDialog({
           </div>
         ) : null}
 
-        {statusNotice ? (
-          <div
-            role={statusNotice.tone === 'error' ? 'alert' : 'status'}
-            aria-live="polite"
-            data-snapshot-status-notice={statusNotice.tone}
-            className={cx(
-              'flex shrink-0 items-center justify-between gap-2 border-b border-ds-border-subtle py-1.5 text-xs',
-              statusNotice.tone === 'error' ? 'text-ds-danger-text' : 'text-ds-success-text'
-            )}
-          >
-            <span className="min-w-0 flex-1 leading-snug [overflow-wrap:anywhere]">{statusNotice.message}</span>
-            {statusNotice.tone === 'error' && canOpenExternal ? (
-              <Button type="button" size="sm" variant="ghost" onClick={handleOpenExternal} className="h-6 shrink-0 px-2 text-xs">
-                打开原网页
-              </Button>
-            ) : null}
-          </div>
-        ) : null}
+        {/* The rail only has content once the snapshot paragraphs load. It stays mounted
+            in every state and renders same-size filler pills, so its row height is
+            identical from the first frame and late chrome cannot push the article. */}
+        <SnapshotHeadingNav
+          anchors={anchorHeadings}
+          compact={compact}
+          visibleIndexSet={visibleSectionIndexSet}
+          primaryIndex={primarySectionIndex}
+          navRef={tocNavRef}
+          onSelectAnchor={(paragraphId) => scrollToParagraph(paragraphId, 'start')}
+          placeholder={loadState.phase === 'loading' ? 'skeleton' : 'invisible'}
+        />
 
-        {anchorHeadings.length > 0 ? (
-          <SnapshotHeadingNav
-            anchors={anchorHeadings}
-            compact={compact}
-            visibleIndexSet={visibleSectionIndexSet}
-            primaryIndex={primarySectionIndex}
-            navRef={tocNavRef}
-            onSelectAnchor={(paragraphId) => scrollToParagraph(paragraphId, 'start')}
-          />
-        ) : null}
+        <div className="relative flex min-h-0 flex-1 flex-col">
+          {statusNotice ? (
+            <div className="pointer-events-none absolute inset-x-2.5 top-2 z-20 flex justify-center">
+              <div
+                role={statusNotice.tone === 'error' ? 'alert' : 'status'}
+                aria-live="polite"
+                data-snapshot-status-notice={statusNotice.tone}
+                className={cx(
+                  'pointer-events-auto flex max-w-full items-center justify-between gap-2 rounded-ds-sm border bg-[var(--newtab-panel-bg-raised,var(--ds-surface-2))] px-3 py-1.5 text-xs shadow-ds-popover',
+                  statusNotice.tone === 'error'
+                    ? 'border-ds-danger/40 text-ds-danger-text'
+                    : 'border-ds-border text-ds-success-text'
+                )}
+              >
+                <span className="min-w-0 flex-1 leading-snug [overflow-wrap:anywhere]">{statusNotice.message}</span>
+                {statusNotice.tone === 'error' && canOpenExternal ? (
+                  <Button type="button" size="sm" variant="ghost" onClick={handleOpenExternal} className="h-6 shrink-0 px-2 text-xs">
+                    打开原网页
+                  </Button>
+                ) : null}
+              </div>
+            </div>
+          ) : null}
 
         <DialogBody
           ref={bodyRef}
@@ -940,6 +969,7 @@ export function BookmarkSnapshotDialog({
               </div>
             ) : null}
         </DialogBody>
+        </div>
 
         {selectionPill ? (
           <button
@@ -952,7 +982,7 @@ export function BookmarkSnapshotDialog({
             className="absolute z-20 inline-flex h-7 cursor-pointer items-center gap-1 rounded-full border border-ds-border bg-[var(--newtab-panel-bg-raised,var(--ds-surface-2))] px-2.5 text-xs font-medium leading-none text-ds-text-primary shadow-ds-popover outline-none transition-colors duration-ds-fast hover:border-ds-accent-line hover:bg-ds-surface-3 focus-visible:shadow-ds-focus disabled:opacity-60"
           >
             <Icon name={savingHighlight ? 'LoaderCircle' : 'StickyNote'} size={13} className={savingHighlight ? 'animate-spin motion-reduce:animate-none' : undefined} aria-hidden="true" />
-            <span>{savingHighlight ? '保存中' : '摘录'}</span>
+            <StableLabel text={savingHighlight ? '保存中' : '摘录'} reserve={['保存中', '摘录']} />
           </button>
         ) : null}
       </DialogPanel>

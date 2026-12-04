@@ -546,7 +546,7 @@ export function SyncCard() {
         </DialogBody>
         <DialogFooter className={OPTIONS_MODAL_ACTIONS_CLASS}>
           <Button variant="secondary" onClick={() => setExportSelection(current => ({ ...current, open: false }))}>取消</Button>
-          <Button variant="primary" disabled={!exportSelection.ids.length} onClick={() => {
+          <Button variant="primary" className="tabular-nums" disabled={!exportSelection.ids.length} onClick={() => {
             exportProfiles(profiles.filter(profile => exportSelection.ids.includes(profile.id)))
             setExportSelection(current => ({ ...current, open: false }))
           }}>导出 {exportSelection.ids.length} 项</Button>

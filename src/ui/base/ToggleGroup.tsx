@@ -98,7 +98,7 @@ function ToggleGroupButton({
   return (
     <BaseToggle
       className={unstyled ? cx('base-toggle-group-item', itemClassName) : cx(
-        'base-toggle-group-item touch-manipulation select-none rounded-ds-sm px-3 py-1.5 text-sm text-ds-text-secondary outline-none transition-[background-color,color,box-shadow,transform] duration-ds-fast ease-ds-standard hover:text-ds-text-primary data-[pressed]:bg-ds-surface-3 data-[pressed]:font-medium data-[pressed]:text-ds-text-primary data-[pressed]:shadow-[inset_0_1px_0_rgba(255,255,255,0.08),0_1px_2px_rgba(0,0,0,0.38)] focus-visible:shadow-ds-focus active:scale-[var(--ds-press-scale)] disabled:opacity-45 motion-reduce:transition-none motion-reduce:active:scale-100',
+        'base-toggle-group-item touch-manipulation select-none rounded-ds-sm px-3 py-1.5 text-sm font-medium text-ds-text-secondary outline-none transition-[background-color,color,box-shadow,transform] duration-ds-fast ease-ds-standard hover:text-ds-text-primary data-[pressed]:bg-ds-surface-3 data-[pressed]:text-ds-text-primary data-[pressed]:shadow-[inset_0_1px_0_rgba(255,255,255,0.08),0_1px_2px_rgba(0,0,0,0.38)] focus-visible:shadow-ds-focus active:scale-[var(--ds-press-scale)] disabled:opacity-45 motion-reduce:transition-none motion-reduce:active:scale-100',
         itemClassName
       )}
       disabled={disabled}

@@ -470,7 +470,7 @@ export function PopupReadLaterPanel({ className }: { className?: string }) {
         <div className="flex min-w-0 items-center gap-2 @max-[420px]/popup:gap-1">
           <Icon name="Clock" size={14} className="shrink-0 text-ds-text-secondary" aria-hidden="true" />
           <span className="truncate text-xs font-semibold text-ds-text-primary">稍后阅读</span>
-          <span className="inline-flex h-5 shrink-0 items-center rounded-full bg-ds-surface-2 px-2 text-[11px] font-medium tabular-nums text-ds-text-secondary">
+          <span className="inline-flex h-5 min-w-[2.5ch] shrink-0 items-center justify-center rounded-full bg-ds-surface-2 px-2 text-[11px] font-medium tabular-nums text-ds-text-secondary">
             <NumberPop text={counts.unreadCount} />
           </span>
         </div>
@@ -551,7 +551,7 @@ export function PopupReadLaterPanel({ className }: { className?: string }) {
           ref={listRef}
           role="list"
           data-tab-direction={tabSlide.direction}
-          className="curator-tab-content-directional ds-scrollbar flex min-h-0 flex-1 flex-col overflow-y-auto p-2 @max-[420px]/popup:p-1"
+          className="curator-tab-content-directional ds-scrollbar flex min-h-0 flex-1 flex-col overflow-y-auto p-2 [scrollbar-gutter:stable] @max-[420px]/popup:p-1"
         >
         {!snapshot.loaded ? (
           <div role="status" className="flex flex-1 items-center justify-center py-8 text-xs text-ds-text-secondary">

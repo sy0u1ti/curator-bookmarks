@@ -172,7 +172,7 @@ const loadingLoaderClass = 'opacity-90'
 const loadingContentClass = 'min-w-0'
 const loadingCopyClass =
   'mb-2.5 mt-0 flex items-center justify-between gap-3 text-[13px] font-[650] text-ds-text-primary'
-const loadingStepClass = 'text-xs font-medium text-ds-text-secondary'
+const loadingStepClass = 'min-w-[4ch] text-right text-xs font-medium tabular-nums text-ds-text-secondary'
 const progressTrackClass = cx('smart-progress-track', SHEEN_PROGRESS_TRACK_CLASS)
 const progressBarClass = SHEEN_PROGRESS_BAR_CLASS
 
@@ -644,15 +644,13 @@ function PopupSmartPermission({
             {state.permissionOrigins.map((origin) => <span className={permissionOriginClass} key={origin}>{origin}</span>)}
           </div>
         ) : null}
-        {state.error ? (
-          <StatusMessage
-            className={permissionErrorClass}
-            style={{ blockSize: 'auto', maxBlockSize: 'calc(3 * 1lh)' }}
-            tone="error"
-          >
-            {state.error}
-          </StatusMessage>
-        ) : null}
+        <StatusMessage
+          className={permissionErrorClass}
+          lines={2}
+          tone={state.error ? 'error' : 'neutral'}
+        >
+          {state.error}
+        </StatusMessage>
       </div>
       <Toolbar className={actionsClass} unstyled>
         <Button
@@ -798,8 +796,12 @@ function PopupSmartResult({
               </span>
               <span className={folderMetaClass}>
                 {recommendation.isNew ? <span className={newBadgeClass}>新建</span> : null}
-                {recommendation.selected ? <Icon name="Check" className={checkIconClass} aria-hidden="true" /> : null}
-                <span>{recommendation.confidence}%</span>
+                <Icon
+                  name="Check"
+                  className={cx(checkIconClass, 'transition-opacity duration-ds-fast ease-ds-standard', !recommendation.selected && 'opacity-0')}
+                  aria-hidden="true"
+                />
+                <span className="min-w-[4ch] text-right tabular-nums">{recommendation.confidence}%</span>
               </span>
             </Button>
           ))
@@ -828,18 +830,38 @@ function PopupSmartResult({
           onClick={() => handlers?.onAction?.('save')}
           unstyled
         >
-          {state.saving ? (
-            <PopupButtonLoadingLabel label="保存中…" />
-          ) : (
-            <span className="popup-save-action-label">
-              {state.saved ? (
+          <span className="inline-grid items-center justify-items-center">
+            <span className="col-start-1 row-start-1 invisible pointer-events-none" aria-hidden="true">
+              <PopupButtonLoadingLabel label="保存中…" />
+            </span>
+            <span className="col-start-1 row-start-1 invisible pointer-events-none" aria-hidden="true">
+              <span className="popup-save-action-label">
                 <svg className="popup-saved-check" viewBox="0 0 16 16" aria-hidden="true">
                   <path d="M3.5 8.5 L6.5 11.5 L12.5 4.5" />
                 </svg>
-              ) : null}
-              <span>{state.saved ? '已保存' : '确认保存'}</span>
+                <span>已保存</span>
+              </span>
             </span>
-          )}
+            <span className="col-start-1 row-start-1 invisible pointer-events-none" aria-hidden="true">
+              <span className="popup-save-action-label">
+                <span>确认保存</span>
+              </span>
+            </span>
+            <span className="col-start-1 row-start-1 inline-flex items-center justify-center">
+              {state.saving ? (
+                <PopupButtonLoadingLabel label="保存中…" />
+              ) : (
+                <span className="popup-save-action-label">
+                  {state.saved ? (
+                    <svg className="popup-saved-check" viewBox="0 0 16 16" aria-hidden="true">
+                      <path d="M3.5 8.5 L6.5 11.5 L12.5 4.5" />
+                    </svg>
+                  ) : null}
+                  <span>{state.saved ? '已保存' : '确认保存'}</span>
+                </span>
+              )}
+            </span>
+          </span>
         </Button>
       </Toolbar>
     </article>

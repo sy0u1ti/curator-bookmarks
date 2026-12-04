@@ -842,7 +842,8 @@ export function SpacesReadLaterTab({
                 : 'text-ds-text-secondary hover:bg-ds-hover hover:text-ds-text-primary'
             )}
           >
-            {`待读 ${counts.unreadCount}`}
+            <span>待读</span>
+            <span className="inline-block min-w-[2ch] text-center tabular-nums">{counts.unreadCount}</span>
           </Button>
           <Button
             type="button"
@@ -856,7 +857,8 @@ export function SpacesReadLaterTab({
                 : 'text-ds-text-secondary hover:bg-ds-hover hover:text-ds-text-primary'
             )}
           >
-            {`全部 ${totalCount}`}
+            <span>全部</span>
+            <span className="inline-block min-w-[2ch] text-center tabular-nums">{totalCount}</span>
           </Button>
         </div>
 

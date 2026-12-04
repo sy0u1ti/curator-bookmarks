@@ -806,7 +806,11 @@ export function PopupSyncWorkspace({ active, onBackToBookmarks, onHeaderModeChan
           title={loadFailure?.text || message.text} onClick={errorDetail} disabled={!loadFailure && !message.text}>
           {loadFailure ? (pendingImportReceipt ? `已导入 ${pendingImportReceipt.ids.length} 项，列表未刷新` : importUnconfirmed ? '未收到回执，请刷新核对' : '刷新失败，查看详情') : message.text}
         </button>
-        {loadFailure ? <Button size="sm" variant="secondary" disabled={!loadFailure.needsReload && Boolean(pending)} onClick={() => loadFailure.needsReload ? void openExtensionManager() : void refresh()}>{loadFailure.needsReload ? '扩展管理' : '重试'}</Button>
+        {loadFailure ? (
+          <Button size="sm" variant="secondary" disabled={!loadFailure.needsReload && Boolean(pending)} onClick={() => loadFailure.needsReload ? void openExtensionManager() : void refresh()}>
+            <StableLabel text={loadFailure.needsReload ? '扩展管理' : '重试'} reserve={['扩展管理', '重试']} />
+          </Button>
+        )
           : profiles.length > 1 ? <Button className="popup-sync-run" data-primary="true" disabled={Boolean(pending) || anyRunning} onClick={runAll} unstyled>
             <Icon name="RefreshCw" size={14} aria-hidden="true" />同步全部
           </Button> : null}
@@ -899,7 +903,7 @@ export function PopupSyncWorkspace({ active, onBackToBookmarks, onHeaderModeChan
                 ? <Button size="sm" variant="primary" disabled={Boolean(pending)} onClick={retryImportRefresh}>刷新列表</Button>
                 : <Button size="sm" variant="primary" disabled={!imported || Boolean(pending)} onClick={commitImport}>导入配置</Button>
             ) : null}
-            {activeSubview.kind === 'export' ? <Button size="sm" variant="primary" disabled={!exportIds.length || Boolean(pending)} onClick={commitExport}>导出 {exportIds.length} 项</Button> : null}
+            {activeSubview.kind === 'export' ? <Button size="sm" variant="primary" className="tabular-nums" disabled={!exportIds.length || Boolean(pending)} onClick={commitExport}>导出 {exportIds.length} 项</Button> : null}
             {activeSubview.kind === 'logs' ? <>
               <OptionActionsMenu label="日志操作" triggerLabel="更多" side="top" disabled={Boolean(pending)} actions={[
                 { id: 'refresh', label: '重新读取日志', onSelect: () => readLogs(!fullLogs) },
@@ -912,7 +916,11 @@ export function PopupSyncWorkspace({ active, onBackToBookmarks, onHeaderModeChan
             </> : null}
             {activeSubview.kind === 'detail' ? <>
               <Button size="sm" variant="secondary" onClick={() => readLogs()}>查看日志</Button>
-              {loadFailure ? <Button size="sm" variant="primary" disabled={!loadFailure.needsReload && Boolean(pending)} onClick={() => loadFailure.needsReload ? void openExtensionManager() : void refresh()}>{loadFailure.needsReload ? '扩展管理' : '重试'}</Button> : null}
+              {loadFailure ? (
+                <Button size="sm" variant="primary" disabled={!loadFailure.needsReload && Boolean(pending)} onClick={() => loadFailure.needsReload ? void openExtensionManager() : void refresh()}>
+                  <StableLabel text={loadFailure.needsReload ? '扩展管理' : '重试'} reserve={['扩展管理', '重试']} />
+                </Button>
+              ) : null}
             </> : null}
           </footer> : null}
         </section>}

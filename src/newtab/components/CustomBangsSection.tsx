@@ -67,7 +67,7 @@ const INPUT_CLASS =
   'h-9 w-full min-w-0 rounded-ds-sm border border-ds-border bg-ds-app px-2.5 shadow-[var(--ds-shadow-trough)] text-xs font-medium text-ds-text-primary outline-none transition-[border-color,box-shadow] duration-ds-fast ease-ds-standard placeholder:text-ds-text-muted focus-visible:border-ds-accent-line focus-visible:shadow-ds-focus disabled:opacity-50'
 const STATUS_CLASS =
   'text-xs leading-5 text-ds-text-secondary data-[tone=error]:text-ds-danger-text data-[tone=success]:text-ds-success-text'
-const LIST_CLASS = 'ds-scrollbar m-0 grid max-h-[210px] list-none gap-1.5 overflow-y-auto p-0 pr-0.5'
+const LIST_CLASS = 'ds-scrollbar m-0 grid max-h-[210px] list-none gap-1.5 overflow-y-auto p-0 pr-0.5 [scrollbar-gutter:stable]'
 const ROW_CLASS =
   'grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-2 rounded-ds-xs border border-ds-border-subtle bg-ds-surface-1 px-2.5 py-2'
 const TRIGGER_BADGE_CLASS =

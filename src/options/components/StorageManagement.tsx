@@ -225,6 +225,8 @@ export function StorageManagement({ active = true, onRequestConfirmation }: Stor
     ? `配置与搜索索引约 ${size(usage.localBytes)}${usage.originBytes !== null ? `，站点存储约 ${size(usage.originBytes)}` : ''}`
     : busy ? '正在读取用量…' : '用量暂不可用'
 
+  const showSkeletonRows = !usage && busy && !failed
+
   return (
     <AiProviderCard
       as="section"
@@ -244,7 +246,7 @@ export function StorageManagement({ active = true, onRequestConfirmation }: Stor
           <StableLabel reserve={['刷新', '扩展管理']} text={needsReload ? '扩展管理' : '刷新'} />
         </Button>
       }
-      headerClassName={usage || storageIssue ? AI_SETTINGS_HEADER_CLASS : AI_SETTINGS_HEADER_BORDERLESS_CLASS}
+      headerClassName={usage || storageIssue || showSkeletonRows ? AI_SETTINGS_HEADER_CLASS : AI_SETTINGS_HEADER_BORDERLESS_CLASS}
       copyClassName={BACKUP_CARD_COPY_CLASS}
       iconName={false}
       bodyClassName={AI_SETTINGS_BODY_CLASS}
@@ -254,6 +256,22 @@ export function StorageManagement({ active = true, onRequestConfirmation }: Stor
           <Icon name="AlertTriangle" size={15} aria-hidden="true" className="mt-0.5 shrink-0" />
           <p className="m-0 min-w-0 [overflow-wrap:anywhere]">{storageIssue}</p>
         </div>
+      ) : null}
+      {showSkeletonRows ? (
+        <>
+          <BackupRow
+            title={<span aria-hidden="true" className="curator-skeleton-shimmer inline-block h-[1em] w-20 rounded-ds-xs bg-ds-surface-3 align-middle" />}
+            detail={<p className={BACKUP_ROW_DETAIL_CLASS} aria-hidden="true"><span className="curator-skeleton-shimmer inline-block h-[1em] w-40 rounded-ds-xs bg-ds-surface-2 align-middle" /></p>}
+          >
+            <span aria-hidden="true" className="curator-skeleton-shimmer block h-8 w-14 rounded-ds-sm bg-ds-surface-2" />
+          </BackupRow>
+          <BackupRow
+            title={<span aria-hidden="true" className="curator-skeleton-shimmer inline-block h-[1em] w-16 rounded-ds-xs bg-ds-surface-3 align-middle" />}
+            detail={<p className={BACKUP_ROW_DETAIL_CLASS} aria-hidden="true"><span className="curator-skeleton-shimmer inline-block h-[1em] w-56 rounded-ds-xs bg-ds-surface-2 align-middle" /></p>}
+          >
+            <span aria-hidden="true" className="curator-skeleton-shimmer block h-8 w-14 rounded-ds-sm bg-ds-surface-2" />
+          </BackupRow>
+        </>
       ) : null}
       {usage ? <>
         {usage.sync?.profiles || usage.sync?.logLines ? <BackupRow title="同步数据"

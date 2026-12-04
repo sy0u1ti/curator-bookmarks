@@ -31,7 +31,7 @@ export function BackupBookmarkPreview({ bookmarks }: { bookmarks: BackupRestoreP
         <Button size="sm" variant="secondary" aria-pressed={missingOnly} onClick={() => { setMissingOnly(!missingOnly); setPage(0) }}>只看当前缺失</Button>
       </div>
       {filtered.length ? (
-        <ul className="ds-scrollbar mt-3 grid max-h-96 list-none gap-2 overflow-y-auto p-0" aria-label="备份书签预览列表">
+        <ul className="ds-scrollbar mt-3 grid max-h-96 list-none gap-2 overflow-y-auto p-0 [scrollbar-gutter:stable]" aria-label="备份书签预览列表">
           {filtered.slice(currentPage * PAGE_SIZE, (currentPage + 1) * PAGE_SIZE).map(bookmark => (
             <li key={bookmark.id} className={`min-w-0 ${OPTION_INSET_CLASS} p-3`}>
               <div className="flex flex-wrap items-start justify-between gap-2">

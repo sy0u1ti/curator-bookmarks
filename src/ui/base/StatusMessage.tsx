@@ -77,8 +77,13 @@ export function StableLabel({ text, reserve, className, leadingIcon, align = 'ce
       data-align={align === 'start' ? 'start' : undefined}
     >
       {reserve.map((label) => (
-        <span key={label} aria-hidden="true" className="curator-stable-label-reserve">
-          {leadingIcon ? <>{leadingIcon}<span>{label}</span></> : label}
+        <span
+          key={label}
+          aria-hidden="true"
+          className="curator-stable-label-reserve"
+          data-reserve={label}
+        >
+          {leadingIcon ?? null}
         </span>
       ))}
       <span>{leadingIcon ? <>{leadingIcon}<span>{text}</span></> : text}</span>

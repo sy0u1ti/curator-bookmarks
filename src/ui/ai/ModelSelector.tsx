@@ -27,7 +27,7 @@ const MODEL_SELECTOR_GROUP_CLASS = 'model-selector-group'
 const MODEL_SELECTOR_GROUP_HEADING_CLASS = 'px-2 pb-1.5 pt-2 text-[11px] font-medium tracking-[0.02em] leading-[1.2] text-ds-text-muted'
 const MODEL_SELECTOR_GROUP_ITEMS_CLASS = 'grid list-none gap-px p-0'
 const MODEL_SELECTOR_ITEM_CLASS =
-  'grid min-h-8 w-full touch-manipulation select-none grid-cols-[16px_minmax(0,1fr)_auto_16px] items-center gap-2 rounded-ds-sm border-0 bg-transparent px-2 text-left text-sm font-medium text-ds-text-secondary outline-none transition-[background-color,color] duration-[105ms] ease-ds-standard active:bg-ds-active data-[highlighted]:bg-ds-hover data-[highlighted]:text-ds-text-primary data-[selected]:bg-white/[0.03] data-[selected]:font-semibold data-[selected]:text-ds-text-primary data-[selected]:data-[highlighted]:bg-ds-hover motion-reduce:transition-colors motion-reduce:duration-[80ms]'
+  'grid min-h-8 w-full touch-manipulation select-none grid-cols-[16px_minmax(0,1fr)_auto_16px] items-center gap-2 rounded-ds-sm border-0 bg-transparent px-2 text-left text-sm font-medium text-ds-text-secondary outline-none transition-[background-color,color] duration-[105ms] ease-ds-standard active:bg-ds-active data-[highlighted]:bg-ds-hover data-[highlighted]:text-ds-text-primary data-[selected]:bg-white/[0.03] data-[selected]:text-ds-text-primary data-[selected]:data-[highlighted]:bg-ds-hover motion-reduce:transition-colors motion-reduce:duration-[80ms]'
 const MODEL_SELECTOR_ITEM_INDICATOR_CLASS =
   'model-selector-selection-indicator inline-grid size-4 place-items-center opacity-0 data-[selected]:opacity-100'
 const MODEL_SELECTOR_LOGO_CLASS = 'size-3 flex-none object-contain invert'

@@ -699,7 +699,7 @@ export function TagManagerPanel({ active = true, onOpenTagFilter }: TagManagerPa
               className="!px-3"
             >
               <Icon name="RotateCcw" size={14} aria-hidden="true" />
-              <span>{busyAction === 'undoing' ? '正在撤销…' : '撤销上次操作'}</span>
+              <StableLabel text={busyAction === 'undoing' ? '正在撤销…' : '撤销上次操作'} reserve={['正在撤销…', '撤销上次操作']} />
             </Button>
           ) : null}
           <Button
@@ -773,7 +773,7 @@ export function TagManagerPanel({ active = true, onOpenTagFilter }: TagManagerPa
             </div>
           ) : (
             <>
-            <ul className="ds-scrollbar m-0 flex max-h-[460px] list-none flex-col overflow-y-auto p-0">
+            <ul className="ds-scrollbar m-0 flex max-h-[460px] list-none flex-col overflow-y-auto p-0 [scrollbar-gutter:stable]">
               {visibleEntries.map((entry) => {
                 const item = entry.item
                 const isCurrentRowActive = !entry.exiting && activeAction?.tag === item.tag

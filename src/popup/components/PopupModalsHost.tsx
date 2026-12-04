@@ -7,6 +7,7 @@ import { StableLabel, StatusMessage } from '../../ui/base/StatusMessage'
 import { CollapsiblePanel, CollapsibleRoot, CollapsibleTrigger } from '../../ui/base/Collapsible'
 import { Input } from '../../ui/base/Input'
 import { cx } from '../../ui/base/utils'
+import { MotionDisclosure } from '../../ui/motion/MotionDisclosure'
 import {
   animateContainerMorph,
   animateVerticalCardResize,
@@ -812,13 +813,30 @@ function MoveBookmarkModal({
                 <Icon name="X" size={15} aria-hidden="true" />
               </Button>
             </div>
-            <div className="flex min-w-0 items-center gap-1.5 text-xs text-ds-text-secondary">
-              <Icon name="FolderOpen" size={13} className="shrink-0 text-ds-text-muted" aria-hidden="true" />
-              <span id="move-inline-create-parent-path" className="min-w-0 truncate">{view.createParentPath}</span>
+            <div className="grid min-w-0 items-center">
+              <div
+                className={cx(
+                  'col-start-1 row-start-1 flex min-w-0 items-center gap-1.5 text-xs text-ds-text-secondary',
+                  view.createError && 'invisible pointer-events-none'
+                )}
+                aria-hidden={Boolean(view.createError) || undefined}
+              >
+                <Icon name="FolderOpen" size={13} className="shrink-0 text-ds-text-muted" aria-hidden="true" />
+                <span id="move-inline-create-parent-path" className="min-w-0 truncate">{view.createParentPath}</span>
+              </div>
+              {view.createError ? (
+                <div className="col-start-1 row-start-1 min-w-0">
+                  <StatusMessage
+                    id="move-inline-create-error"
+                    tone="error"
+                    lines={1}
+                    className="m-0 min-w-0 text-xs leading-4"
+                  >
+                    {view.createError}
+                  </StatusMessage>
+                </div>
+              ) : null}
             </div>
-            {view.createError ? (
-              <PopupModalFeedback id="move-inline-create-error" message={view.createError} />
-            ) : null}
           </div>
           <FolderSearch
             inputRef={searchRef}
@@ -1146,31 +1164,36 @@ function FolderDialogModal({
   )
 
   const footerBlock = (
-    <footer className={modalActionsClass}>
-      <Button
-        ref={cancelRef}
-        id="cancel-folder-modal"
-        className={modalSecondaryButtonClass}
-        type="button"
-        disabled={view.saving}
-        onClick={() => dispatchPopupModalAction('close')}
-        unstyled
-      >
-        取消
-      </Button>
-      <Button
-        id="confirm-folder-modal"
-        className={isDelete ? modalDangerButtonClass : modalPrimaryButtonClass}
-        type="button"
-        disabled={view.saveDisabled}
-        onClick={() => dispatchPopupModalAction('save-folder-dialog')}
-        unstyled
-      >
-        <StableLabel
-          text={view.saveLabel}
-          reserve={isDelete ? ['确认删除', '删除中…'] : isCreate ? ['创建', '创建中…'] : ['保存', '保存中…']}
-        />
-      </Button>
+    <footer className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-2.5">
+      <div className="min-w-0">
+        <PopupModalFeedback id="folder-modal-error" message={view.error} inline />
+      </div>
+      <div className="flex items-center justify-end gap-2">
+        <Button
+          ref={cancelRef}
+          id="cancel-folder-modal"
+          className={modalSecondaryButtonClass}
+          type="button"
+          disabled={view.saving}
+          onClick={() => dispatchPopupModalAction('close')}
+          unstyled
+        >
+          取消
+        </Button>
+        <Button
+          id="confirm-folder-modal"
+          className={isDelete ? modalDangerButtonClass : modalPrimaryButtonClass}
+          type="button"
+          disabled={view.saveDisabled}
+          onClick={() => dispatchPopupModalAction('save-folder-dialog')}
+          unstyled
+        >
+          <StableLabel
+            text={view.saveLabel}
+            reserve={isDelete ? ['确认删除', '删除中…'] : isCreate ? ['创建', '创建中…'] : ['保存', '保存中…']}
+          />
+        </Button>
+      </div>
     </footer>
   )
 
@@ -1270,7 +1293,6 @@ function FolderDialogModal({
               unstyled
             />
           </div>
-          <PopupModalFeedback id="folder-modal-error" message={view.error} />
           {footerBlock}
         </div>
       </section>
@@ -1333,7 +1355,6 @@ function FolderDialogModal({
           </div>
         </div>
       )}
-      <PopupModalFeedback id="folder-modal-error" message={view.error} />
       {footerBlock}
     </section>
   )
@@ -1579,7 +1600,7 @@ function EditBookmarkModal({
         </label>
         <div className={modalEditTopFieldClass}>
           <label className={cx(modalLabelClass, 'pt-2')} htmlFor="edit-tags-input">标签</label>
-          <div className="flex min-w-0 flex-col gap-1.5">
+          <div className="flex min-w-0 flex-col">
             <div className={modalTagFieldBoxClass}>
               {view.manualTags.map((tag) => (
                 <span key={tag} className={modalTagChipClass}>
@@ -1617,9 +1638,10 @@ function EditBookmarkModal({
                 unstyled
               />
             </div>
-            {view.suggestedTags.length > 0 || metadataLoadFailed || !view.metadataLoaded ? (
+            <MotionDisclosure open={view.suggestedTags.length > 0 || metadataLoadFailed || !view.metadataLoaded}>
               <div
-                className="flex h-6 min-h-6 items-center gap-1 overflow-x-auto overflow-y-hidden whitespace-nowrap [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+                className="flex h-6 min-h-6 items-center gap-1 overflow-x-auto overflow-y-hidden whitespace-nowrap pt-1.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+                style={{ boxSizing: 'content-box' }}
                 aria-label="可选已有标签"
               >
                 {view.suggestedTags.length ? (
@@ -1641,7 +1663,7 @@ function EditBookmarkModal({
                   </span>
                 )}
               </div>
-            ) : null}
+            </MotionDisclosure>
           </div>
         </div>
         <label className={modalEditInlineFieldClass} htmlFor="edit-notes-input">
@@ -1673,7 +1695,9 @@ function EditBookmarkModal({
           </div>
           <div className="flex items-center justify-end gap-2">
             <Button id="cancel-edit" className={modalSecondaryButtonClass} type="button" disabled={view.cancelDisabled} onClick={() => dispatchPopupModalAction('close')} unstyled>取消</Button>
-            <Button id="save-edit" className={modalPrimaryButtonClass} type="button" disabled={view.saveDisabled} onClick={() => dispatchPopupModalAction('save-edit')} unstyled>{view.saveLabel}</Button>
+            <Button id="save-edit" className={modalPrimaryButtonClass} type="button" disabled={view.saveDisabled} onClick={() => dispatchPopupModalAction('save-edit')} unstyled>
+              <StableLabel text={view.saveLabel} reserve={['保存', '未修改', '保存中…']} />
+            </Button>
           </div>
         </footer>
       </div>
@@ -1986,7 +2010,7 @@ function BatchTagModal({
           <div className={modalFieldClass}>
             <span className={modalLabelClass}>从已有标签选择</span>
             <div
-              className="ds-scrollbar flex max-h-[124px] flex-wrap gap-1.5 overflow-y-auto"
+              className="ds-scrollbar flex max-h-[124px] flex-wrap gap-1.5 overflow-y-auto [scrollbar-gutter:stable]"
               role="group"
               aria-label="已有标签"
             >

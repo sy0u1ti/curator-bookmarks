@@ -42,7 +42,7 @@ import {
   DialogTitle
 } from '../../ui/base/Dialog'
 import { Input } from '../../ui/base/Input'
-import { StatusMessage } from '../../ui/base/StatusMessage'
+import { StableLabel, StatusMessage } from '../../ui/base/StatusMessage'
 import { ToggleGroup, type ToggleGroupItem } from '../../ui/base/ToggleGroup'
 import { Icon } from '../../ui/icons/Icon'
 import { subscribeToBookmarkLibraryChanges } from '../sections/power-toolbox.js'
@@ -812,7 +812,11 @@ export function FolderStructureCleanerPanel({
               onClick={() => setCleanConfirmOpen(true)}
             >
               <Icon name="Sparkles" size={14} aria-hidden="true" />
-              <span>{cleanButtonLabel}</span>
+              <StableLabel
+                className="tabular-nums"
+                text={cleanButtonLabel}
+                reserve={['正在瘦身结构…', `一键瘦身选中项 (${effectiveSelectedIds.size})`]}
+              />
             </Button>
 
             <Button
@@ -823,7 +827,10 @@ export function FolderStructureCleanerPanel({
               onClick={() => void handleUndoClean()}
             >
               <Icon name="RotateCcw" size={14} aria-hidden="true" />
-              <span>{busyAction === 'undoing' ? '正在撤销瘦身…' : '撤销上次瘦身'}</span>
+              <StableLabel
+                text={busyAction === 'undoing' ? '正在撤销瘦身…' : '撤销上次瘦身'}
+                reserve={['正在撤销瘦身…', '撤销上次瘦身']}
+              />
             </Button>
           </div>
 
@@ -836,7 +843,10 @@ export function FolderStructureCleanerPanel({
               onClick={() => void handleRescan()}
             >
               <Icon name="RefreshCw" size={14} aria-hidden="true" />
-              <span>{loading ? '扫描中…' : '重新扫描'}</span>
+              <StableLabel
+                text={loading ? '扫描中…' : '重新扫描'}
+                reserve={['扫描中…', '重新扫描']}
+              />
             </Button>
           </div>
         </div>
@@ -908,20 +918,22 @@ export function FolderStructureCleanerPanel({
                 size="sm"
                 type="button"
                 variant="ghost"
+                className="tabular-nums"
                 disabled={isBusy || filteredItems.length === 0 || allFilteredSelected}
                 onClick={handleSelectAllFiltered}
               >
-                全选 ({filteredItems.length})
+                全选 (<span className="inline-block min-w-[2ch] text-center">{filteredItems.length}</span>)
               </Button>
 
               <Button
                 size="sm"
                 type="button"
                 variant="ghost"
+                className="tabular-nums"
                 disabled={isBusy || effectiveSelectedIds.size === 0}
                 onClick={handleClearSelection}
               >
-                取消全选 ({effectiveSelectedIds.size})
+                取消全选 (<span className="inline-block min-w-[2ch] text-center">{effectiveSelectedIds.size}</span>)
               </Button>
 
               <span className="tabular-nums text-ds-text-muted">

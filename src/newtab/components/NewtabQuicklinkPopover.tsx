@@ -22,10 +22,10 @@ const POPOVER_CLOSE_CLASS = 'inline-flex h-6 w-6 shrink-0 cursor-pointer items-c
 const POPOVER_FORM_CLASS = 'flex min-w-0 items-center gap-2'
 const POPOVER_INPUT_CLASS = 'h-9 min-w-0 flex-1 rounded-ds-md border border-[rgba(245,245,247,0.16)] bg-[rgba(0,0,0,0.28)] px-3 text-[13px] text-[var(--ui-text-primary)] placeholder:text-[rgba(245,245,247,0.52)] outline-none transition-colors duration-[var(--ui-motion-fast)] focus:border-[var(--ds-accent-line)] focus:shadow-[inset_0_0_0_2px_var(--ds-accent-soft)]'
 const POPOVER_SUBMIT_CLASS = 'inline-flex h-9 w-9 shrink-0 cursor-pointer items-center justify-center rounded-ds-md border border-[var(--ds-accent-line)] bg-[var(--ds-accent-soft)] p-0 text-[var(--ds-accent-text)] outline-none transition-colors duration-[var(--ui-motion-fast)] hover:bg-[var(--ds-accent)] hover:text-[var(--ds-accent-contrast)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--ui-focus-ring)]'
-const POPOVER_PREVIEW_CLASS = 'flex min-h-4 min-w-0 items-center overflow-hidden font-mono text-[11px] leading-4 text-[var(--ui-text-secondary)]'
+const POPOVER_PREVIEW_CLASS = 'flex h-5 min-w-0 items-center overflow-hidden font-mono text-[11px] leading-5 text-[var(--ui-text-secondary)]'
 const POPOVER_PLACEHOLDER_PILL_CLASS = 'shrink-0 truncate rounded-ds-xs border border-[var(--ui-divider)] bg-[var(--ui-surface-raised)] px-1 text-[var(--ui-text-secondary)]'
 const POPOVER_VALUE_TOKEN_CLASS = 'shrink-0 truncate rounded-ds-xs bg-[var(--ds-accent-soft)] px-1 font-medium text-[var(--ds-accent-text)]'
-const POPOVER_ERROR_CLASS = 'min-h-[16px] truncate text-xs font-medium leading-4 text-[var(--ui-danger)]'
+const POPOVER_ERROR_CLASS = 'h-5 truncate text-xs font-medium leading-5 text-[var(--ui-danger)]'
 
 function QuicklinkPopoverBody({
   target,

@@ -12,6 +12,7 @@ import {
 import { Button } from '../../ui/base/Button'
 import { CheckboxControl } from '../../ui/base/Checkbox'
 import { Popover } from '../../ui/base/Popover'
+import { StableLabel } from '../../ui/base/StatusMessage'
 import { Icon } from '../../ui/icons/Icon'
 import type { IconName } from '../../ui/icons/icon-map'
 import { cx } from '../../ui/base/utils'
@@ -377,11 +378,10 @@ function AvailabilityResultCard({ kind, result, hasSnapshot, onOpenSnapshot }: {
                   aria-label={'查找时光机存档：' + result.title}
                 >
                   <Icon name="ArchiveRestore" size={14} aria-hidden="true" />
-                  {waybackState.phase === 'loading'
-                    ? '查询中…'
-                    : waybackReplacing
-                      ? '替换中…'
-                      : '时光机'}
+                  <StableLabel
+                    text={waybackState.phase === 'loading' ? '查询中…' : waybackReplacing ? '替换中…' : '时光机'}
+                    reserve={['查询中…', '替换中…', '时光机']}
+                  />
                 </Button>
               }
             >
@@ -439,7 +439,10 @@ function AvailabilityResultCard({ kind, result, hasSnapshot, onOpenSnapshot }: {
                         onClick={() => void handleReplaceWithWayback()}
                       >
                         <Icon name="ArchiveRestore" size={13} aria-hidden="true" />
-                        {waybackReplacing ? '替换中…' : '替换为存档'}
+                        <StableLabel
+                          text={waybackReplacing ? '替换中…' : '替换为存档'}
+                          reserve={['替换中…', '替换为存档']}
+                        />
                       </Button>
                     </div>
                   </>

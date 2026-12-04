@@ -28,9 +28,11 @@ import {
   DialogTitle
 } from '../base/Dialog'
 import { Input } from '../base/Input'
+import { StableLabel } from '../base/StatusMessage'
 import { useHasSurfaceMaterial } from '../base/SurfaceMaterial'
 import { cx } from '../base/utils'
 import { Icon } from '../icons/Icon'
+import { MotionDisclosure } from '../motion/MotionDisclosure'
 
 export interface BookmarkReminderDialogProps {
   open: boolean
@@ -356,9 +358,9 @@ export function BookmarkReminderDialog({
                             setTimeChoice(preset.key)
                           }}
                           className={cx(
-                            'inline-flex h-7 cursor-pointer items-center rounded-full border px-2.5 text-xs transition-colors',
+                            'inline-flex h-7 cursor-pointer items-center rounded-full border px-2.5 text-xs font-medium transition-colors',
                             selected
-                              ? 'border-ds-accent-line bg-ds-accent-soft font-medium text-ds-accent-text'
+                              ? 'border-ds-accent-line bg-ds-accent-soft text-ds-accent-text'
                               : 'border-ds-border-subtle bg-ds-surface-1 text-ds-text-secondary hover:border-ds-border-hover hover:text-ds-text-primary'
                           )}
                         >
@@ -375,9 +377,9 @@ export function BookmarkReminderDialog({
                         setTimeChoice('custom')
                       }}
                       className={cx(
-                        'inline-flex h-7 cursor-pointer items-center rounded-full border px-2.5 text-xs transition-colors',
+                        'inline-flex h-7 cursor-pointer items-center rounded-full border px-2.5 text-xs font-medium transition-colors',
                         timeChoice === 'custom'
-                          ? 'border-ds-accent-line bg-ds-accent-soft font-medium text-ds-accent-text'
+                          ? 'border-ds-accent-line bg-ds-accent-soft text-ds-accent-text'
                           : 'border-ds-border-subtle bg-ds-surface-1 text-ds-text-secondary hover:border-ds-border-hover hover:text-ds-text-primary'
                       )}
                     >
@@ -386,7 +388,7 @@ export function BookmarkReminderDialog({
                   </div>
                 </div>
 
-                {timeChoice === 'custom' ? (
+                <MotionDisclosure open={timeChoice === 'custom'}>
                   <Input
                     id="bookmark-reminder-custom-time"
                     type="datetime-local"
@@ -400,7 +402,7 @@ export function BookmarkReminderDialog({
                     }}
                     className="bg-ds-surface-1 text-xs"
                   />
-                ) : null}
+                </MotionDisclosure>
 
                 <div className="flex flex-col gap-1">
                   <label
@@ -443,7 +445,10 @@ export function BookmarkReminderDialog({
                 取消
               </Button>
               <Button type="submit" size="sm" variant="primary" disabled={!safeUrl || saving}>
-                {saving ? '正在保存…' : editingExisting ? '更新提醒' : '设定提醒'}
+                <StableLabel
+                  text={saving ? '正在保存…' : editingExisting ? '更新提醒' : '设定提醒'}
+                  reserve={['正在保存…', editingExisting ? '更新提醒' : '设定提醒']}
+                />
               </Button>
             </div>
             <p

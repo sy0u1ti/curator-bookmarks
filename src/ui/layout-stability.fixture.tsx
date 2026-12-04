@@ -78,7 +78,7 @@ function phase(name: string) {
       loading: name === 'loading',
       switches: FEATURE_SWITCH_CONTENT.map(entry => ({
         ...entry, checked: !error, disabled: busy,
-        status: error ? '待授权' : '',
+        status: error ? '待授权' : busy ? '保存中…' : '',
         statusTone: error ? 'warning' : 'muted'
       })),
       inboxWorkflow: { value: 'move', disabled: busy, status: message, statusTone: error ? 'error' : 'neutral' }
