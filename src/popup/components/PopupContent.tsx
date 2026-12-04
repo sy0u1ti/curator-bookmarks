@@ -20,6 +20,7 @@ import {
 } from 'react'
 import { createPortal } from 'react-dom'
 import { PopupSelectionDock } from './PopupSelectionDock'
+import { PopupRowSelectSlot } from './PopupRowSelectSlot'
 import { formatOpenCountBadge } from '../../shared/search/frecency'
 import { Button } from '../../ui/base/Button'
 import { CloseButton } from '../../ui/base/CloseButton'
@@ -2100,6 +2101,7 @@ export function PopupContent({
                 type="button"
                 size="sm"
                 variant="primary"
+                className="tabular-nums"
                 onClick={() => {
                   const targetFolderId = tabGroupConfirm.folderId
                   setTabGroupConfirm(null)
@@ -2752,13 +2754,11 @@ function PopupBookmarkRow({
         }}
         unstyled
       >
-        {selectionMode ? (
-          <span className="popup-row-checkbox" data-checked={selected ? 'true' : undefined} aria-hidden="true">
-            <Icon name="Check" size={12} aria-hidden="true" />
-          </span>
-        ) : optionsSurface ? (
-          <PopupBookmarkFavicon url={row.url} />
-        ) : null}
+        <PopupRowSelectSlot
+          leading={optionsSurface ? <PopupBookmarkFavicon url={row.url} /> : null}
+          selected={selected}
+          selectionMode={selectionMode}
+        />
         <span className={rowMainClass}>
           <span className="flex min-w-0 items-center">
             <span className={rowTitleClass} title={row.title}>{row.title}</span>
@@ -2919,13 +2919,11 @@ function PopupSearchResultRow({
         }}
         unstyled
       >
-        {selectionMode ? (
-          <span className="popup-row-checkbox" data-checked={selected ? 'true' : undefined} aria-hidden="true">
-            <Icon name="Check" size={12} aria-hidden="true" />
-          </span>
-        ) : optionsSurface ? (
-          <PopupBookmarkFavicon url={row.url} />
-        ) : null}
+        <PopupRowSelectSlot
+          leading={optionsSurface ? <PopupBookmarkFavicon url={row.url} /> : null}
+          selected={selected}
+          selectionMode={selectionMode}
+        />
         <span className={resultCopyClass}>
           <span className="flex min-w-0 items-center">
             <span className={rowTitleClass} title={row.title}>

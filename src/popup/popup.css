@@ -1135,22 +1135,118 @@ html:not([data-curator-surface="options"]) body::after {
   pointer-events: none;
 }
 
+/* Multi-select reveals a checkbox column. The slot is always mounted and grows
+   from 0 to the box so the row's text is pushed aside instead of snapping; the
+   negative margin cancels the row gap while it is closed, so an idle row keeps
+   the exact geometry it had before. The checkbox turns in just after the slot
+   starts moving, on a curve that overshoots a little and settles. */
+.popup-row-select-slot {
+  --popup-select-gap: 10px;
+  --popup-select-box: 16px;
+  --popup-select-leading: 26px;
+  --popup-select-open-dur: 340ms;
+  --popup-select-close-dur: var(--ds-motion-fast);
+  --popup-select-flip-dur: 300ms;
+  --popup-select-flip-ease: cubic-bezier(0.2, 1.45, 0.35, 1);
+  position: relative;
+  display: inline-grid;
+  flex: none;
+  place-items: center;
+  inline-size: 0;
+  margin-inline-end: calc(-1 * var(--popup-select-gap));
+  overflow: hidden;
+  perspective: 140px;
+  transition:
+    inline-size var(--popup-select-close-dur) var(--ds-ease-standard),
+    margin-inline-end var(--popup-select-close-dur) var(--ds-ease-standard);
+}
+
+/* The settings manager shows a 26px favicon per row; keeping it inside the slot
+   means opening multi-select shrinks one column instead of swapping two. */
+.popup-row-select-slot[data-slot-leading="true"] {
+  inline-size: var(--popup-select-leading);
+  margin-inline-end: 0;
+}
+
+.popup-row-select-slot[data-slot-open="true"] {
+  inline-size: var(--popup-select-box);
+  margin-inline-end: 0;
+  transition:
+    inline-size var(--popup-select-open-dur) var(--ds-ease-spring),
+    margin-inline-end var(--popup-select-open-dur) var(--ds-ease-spring);
+}
+
+.popup-row-select-leading {
+  position: absolute;
+  inset-block: 0;
+  left: 50%;
+  inline-size: var(--popup-select-leading);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  translate: -50% 0;
+  transform-origin: center;
+  transition:
+    opacity var(--ds-motion-exit-opacity) var(--ds-ease-standard),
+    transform var(--ds-motion-exit-opacity) var(--ds-ease-standard);
+}
+
+.popup-row-select-slot[data-slot-open="true"] .popup-row-select-leading {
+  opacity: 0;
+  transform: scale(0.62);
+  transition:
+    opacity var(--ds-motion-fast) var(--ds-ease-standard),
+    transform var(--ds-motion-fast) var(--ds-ease-standard);
+}
+
 .popup-row-checkbox {
+  grid-area: 1 / 1;
   display: inline-flex;
   flex: none;
   align-items: center;
   justify-content: center;
-  inline-size: 16px;
-  block-size: 16px;
+  inline-size: var(--popup-select-box);
+  block-size: var(--popup-select-box);
   touch-action: none;
   border-radius: var(--ds-radius-xs);
   border: 1px solid var(--ds-border-hover);
   background: var(--ds-surface-2);
   color: transparent;
+  transform-origin: left center;
+  opacity: 0;
+  transform: rotateY(-84deg) scale(0.86);
   transition:
+    opacity var(--ds-motion-exit-opacity) var(--ds-ease-standard),
+    transform var(--ds-motion-exit-opacity) var(--ds-ease-standard),
     border-color var(--ds-motion-fast) var(--ds-ease-standard),
     background-color var(--ds-motion-fast) var(--ds-ease-standard),
     color var(--ds-motion-fast) var(--ds-ease-standard);
+}
+
+.popup-row-select-slot[data-slot-open="true"] .popup-row-checkbox {
+  opacity: 1;
+  transform: none;
+  transition:
+    opacity var(--ds-motion-enter-opacity) var(--ds-ease-standard) 40ms,
+    transform var(--popup-select-flip-dur) var(--popup-select-flip-ease) 40ms,
+    border-color var(--ds-motion-fast) var(--ds-ease-standard),
+    background-color var(--ds-motion-fast) var(--ds-ease-standard),
+    color var(--ds-motion-fast) var(--ds-ease-standard);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .popup-row-select-slot,
+  .popup-row-select-slot[data-slot-open="true"],
+  .popup-row-checkbox,
+  .popup-row-select-slot[data-slot-open="true"] .popup-row-checkbox {
+    transition-duration: 0ms;
+    transition-delay: 0ms;
+  }
+
+  .popup-row-checkbox,
+  .popup-row-select-slot[data-slot-open="true"] .popup-row-select-leading {
+    transform: none;
+  }
 }
 
 .popup-row-checkbox svg {
