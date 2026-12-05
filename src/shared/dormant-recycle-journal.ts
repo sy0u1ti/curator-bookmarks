@@ -110,7 +110,7 @@ export function keepUnresolvedRecyclePreparations(stored: Record<string, unknown
   const replaced = new Set(recycleReplacementIds(stored))
   const urls = new Map(bookmarks.map(bookmark => [bookmark.id, bookmark.url]))
   return prepared.flatMap(batch => {
-    const entries = batch.entries.filter(entry => !replaced.has(entry.recycleId.trim()) && urls.get(entry.bookmarkId) !== entry.url)
+    const entries = batch.entries.filter(entry => !replaced.has(entry.recycleId.trim()) && (!entry.bookmarkId || urls.get(entry.bookmarkId) !== entry.url))
     return entries.length ? [{ ...batch, entries }] : []
   })
 }

@@ -12977,17 +12977,44 @@ async function getBackgroundUrlCache(imageUrl: string): Promise<{
   }
 }
 
+const MAX_BACKGROUND_URL_CACHE_ENTRIES = 12
+
 async function saveBackgroundUrlCache(imageUrl: string, blob: Blob): Promise<void> {
   const db = await openBackgroundMediaDb()
+  const currentKey = getBackgroundUrlCacheKey(imageUrl)
   try {
     await new Promise<void>((resolve, reject) => {
       const transaction = db.transaction(BACKGROUND_MEDIA_STORE, 'readwrite')
-      transaction.objectStore(BACKGROUND_MEDIA_STORE).put({
+      const store = transaction.objectStore(BACKGROUND_MEDIA_STORE)
+      store.put({
         blob,
         url: imageUrl,
         type: blob.type,
         updatedAt: Date.now()
-      }, getBackgroundUrlCacheKey(imageUrl))
+      }, currentKey)
+      // Cap cached remote wallpaper URLs to prevent unbounded IndexedDB growth.
+      const cachedEntries: Array<{ key: string; updatedAt: number }> = []
+      const cursorReq = store.openCursor()
+      cursorReq.onsuccess = () => {
+        const cursor = cursorReq.result
+        if (!cursor) {
+          if (cachedEntries.length > MAX_BACKGROUND_URL_CACHE_ENTRIES) {
+            cachedEntries.sort((left, right) => right.updatedAt - left.updatedAt)
+            for (const stale of cachedEntries.slice(MAX_BACKGROUND_URL_CACHE_ENTRIES)) {
+              if (stale.key !== currentKey) {
+                store.delete(stale.key)
+              }
+            }
+          }
+          return
+        }
+        const key = String(cursor.key || '')
+        if (key.startsWith(BACKGROUND_URL_CACHE_KEY_PREFIX)) {
+          const value = cursor.value as { updatedAt?: number } | undefined
+          cachedEntries.push({ key, updatedAt: Number(value?.updatedAt || 0) || 0 })
+        }
+        cursor.continue()
+      }
       transaction.oncomplete = () => {
         resolve()
       }

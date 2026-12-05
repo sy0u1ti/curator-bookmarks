@@ -772,7 +772,8 @@ async function applyCuratorBackupRestore(
     const restoreScope = tagStrategy === 'restore'
       ? buildAutoBackupTagRestoreScope(backup.chromeBookmarks?.tree, copiedIds, tagImportBookmarks)
       : undefined
-    const tagImport = mergeBookmarkTagImport(snapshot.previousTagIndex, {
+    const previousTagIndex = snapshot.previousTagIndex ?? normalizeBookmarkTagIndex({})
+    const tagImport = mergeBookmarkTagImport(previousTagIndex, {
       records: tagImportRecords
     }, tagImportBookmarks, {
       strategy: tagStrategy,
@@ -780,7 +781,7 @@ async function applyCuratorBackupRestore(
     })
     const tagUpdatedAt = Math.max(
       Date.now(),
-      Number(snapshot.previousTagIndex.updatedAt || 0) + 1,
+      Number(previousTagIndex.updatedAt || 0) + 1,
       Number(tagImport.index.updatedAt || 0)
     )
     const tagTargetIndex = normalizeBookmarkTagIndex({
@@ -1829,6 +1830,8 @@ async function getBackupRestoreReceipt(
   return normalizeBackupRestoreReceipt(rawReceipt)
 }
 
+const MAX_RESTORE_RECEIPTS = 10
+
 async function replaceActiveJournalWithReceipt(
   receipt: BackupRestoreReceipt
 ): Promise<void> {
@@ -1838,6 +1841,41 @@ async function replaceActiveJournalWithReceipt(
       store.delete(BACKUP_RESTORE_JOURNAL_KEY)
       return store.put(receipt)
     })
+    // Prune older restore receipts so the autoBackups store stays bounded.
+    const receiptRows = await new Promise<Array<{ backupId: string; timestamp: number }>>((resolve, reject) => {
+      const tx = db.transaction(AUTO_BACKUP_STORE, 'readonly')
+      const cursor = tx.objectStore(AUTO_BACKUP_STORE).openCursor()
+      const rows: Array<{ backupId: string; timestamp: number }> = []
+      cursor.onsuccess = () => {
+        if (!cursor.result) return
+        const key = String(cursor.result.key || '')
+        if (key.startsWith(BACKUP_RESTORE_RECEIPT_PREFIX)) {
+          const value = cursor.result.value as { completedAt?: number; updatedAt?: number; createdAt?: number } | undefined
+          const timestamp = Number(value?.completedAt ?? value?.updatedAt ?? value?.createdAt ?? 0) || 0
+          rows.push({ backupId: key, timestamp })
+        }
+        cursor.result.continue()
+      }
+      tx.addEventListener('complete', () => resolve(rows))
+      tx.addEventListener('error', () => reject(tx.error || new Error('自动备份读取失败。')))
+      tx.addEventListener('abort', () => reject(tx.error || new Error('自动备份读取中断。')))
+    })
+    if (receiptRows.length > MAX_RESTORE_RECEIPTS) {
+      receiptRows.sort((left, right) => right.timestamp - left.timestamp)
+      const toDelete = receiptRows
+        .slice(MAX_RESTORE_RECEIPTS)
+        .map((row) => row.backupId)
+        .filter((id) => id !== receipt.backupId)
+      if (toDelete.length) {
+        await runAutoBackupStoreRequest(db, 'readwrite', (store) => {
+          let lastReq: IDBRequest | null = null
+          for (const id of toDelete) {
+            lastReq = store.delete(id)
+          }
+          return lastReq!
+        })
+      }
+    }
   } finally {
     db.close()
   }

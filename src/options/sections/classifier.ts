@@ -301,7 +301,7 @@ export function buildFailureClassification(
       detail: joinEvidenceDetail(
         navigationSummary,
         formatNavigationNetworkEvidence(unverifiedAttempt?.networkEvidence),
-        probe?.detail,
+        probe?.detail || '',
         getUnverifiedAvailabilityDetail(errorCode)
       )
     }

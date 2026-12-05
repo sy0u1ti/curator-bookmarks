@@ -85,6 +85,76 @@ export interface ContentFullTextRecord {
   savedAt: number
 }
 
+interface StoredContentFullTextRecord {
+  snapshotId: string
+  bookmarkId: string
+  text?: string
+  encoding?: 'gzip'
+  compressed?: Uint8Array
+  bytes: number
+  compressedBytes?: number
+  savedAt: number
+}
+
+const FULL_TEXT_COMPRESSION_MIN_CHARS = 512
+
+async function compressUtf8Gzip(text: string): Promise<Uint8Array | null> {
+  if (typeof CompressionStream !== 'function' || text.length < FULL_TEXT_COMPRESSION_MIN_CHARS) {
+    return null
+  }
+  try {
+    const raw = new TextEncoder().encode(text)
+    const stream = new Blob([raw]).stream().pipeThrough(new CompressionStream('gzip'))
+    const buffer = await new Response(stream).arrayBuffer()
+    const compressed = new Uint8Array(buffer)
+    return compressed.byteLength < raw.byteLength ? compressed : null
+  } catch {
+    return null
+  }
+}
+
+async function decompressUtf8Gzip(compressed: Uint8Array): Promise<string> {
+  if (typeof DecompressionStream !== 'function') {
+    return ''
+  }
+  const bytes = new Uint8Array(compressed.byteLength)
+  bytes.set(compressed)
+  const stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'))
+  return await new Response(stream).text()
+}
+
+async function encodeStoredFullText(record: ContentFullTextRecord): Promise<StoredContentFullTextRecord> {
+  const text = String(record.text || '')
+  const rawBytes = Number.isFinite(record.bytes) && record.bytes > 0 ? record.bytes : estimateTextBytes(text)
+  const compressed = await compressUtf8Gzip(text)
+  if (compressed) {
+    return {
+      snapshotId: record.snapshotId,
+      bookmarkId: record.bookmarkId,
+      encoding: 'gzip',
+      compressed,
+      bytes: rawBytes,
+      compressedBytes: compressed.byteLength,
+      savedAt: record.savedAt
+    }
+  }
+  return {
+    snapshotId: record.snapshotId,
+    bookmarkId: record.bookmarkId,
+    text,
+    bytes: rawBytes,
+    savedAt: record.savedAt
+  }
+}
+
+async function decodeStoredFullText(record: StoredContentFullTextRecord | undefined): Promise<string> {
+  if (!record) return ''
+  if (record.encoding === 'gzip' && record.compressed instanceof Uint8Array) {
+    return cleanText(await decompressUtf8Gzip(record.compressed))
+  }
+  return cleanText(record.text || '')
+}
+
 export interface ContentSnapshotSaveInput {
   bookmark: Pick<BookmarkRecord, 'id' | 'url' | 'title'>
   context: ContentSnapshotSourceContext
@@ -386,10 +456,12 @@ export async function putContentFullTexts(records: ContentFullTextRecord[]): Pro
   if (!normalizedRecords.length) {
     return
   }
+  // Compress outside the IDB transaction so async streams never auto-commit it.
+  const encodedRecords = await Promise.all(normalizedRecords.map(encodeStoredFullText))
   const db = await openHeavyUserDb()
   try {
     await runStoreMutation(db, CONTENT_FULL_TEXT_STORE, (store) => {
-      for (const record of normalizedRecords) {
+      for (const record of encodedRecords) {
         store.put(record)
       }
     })
@@ -425,17 +497,18 @@ export async function getContentFullText(snapshotId: string): Promise<string> {
     return ''
   }
   const db = await openHeavyUserDb()
+  let record: StoredContentFullTextRecord | undefined
   try {
-    const record = await runStoreValueRequest<ContentFullTextRecord | undefined>(
+    record = await runStoreValueRequest<StoredContentFullTextRecord | undefined>(
       db,
       CONTENT_FULL_TEXT_STORE,
       'readonly',
       (store) => store.get(snapshotId)
     )
-    return cleanText(record?.text || '')
   } finally {
     db.close()
   }
+  return await decodeStoredFullText(record)
 }
 
 export async function getContentFullTexts(snapshotIds: string[]): Promise<Map<string, string>> {
@@ -447,24 +520,32 @@ export async function getContentFullTexts(snapshotIds: string[]): Promise<Map<st
     return fullTexts
   }
 
+  const rawRecords: Array<[string, StoredContentFullTextRecord]> = []
   const db = await openHeavyUserDb()
   try {
-    await runStoreValueBatchRequest<ContentFullTextRecord | undefined>(
+    await runStoreValueBatchRequest<StoredContentFullTextRecord | undefined>(
       db,
       CONTENT_FULL_TEXT_STORE,
       uniqueSnapshotIds,
       (store, snapshotId) => store.get(snapshotId),
       (snapshotId, record) => {
-        const text = cleanText(record?.text || '')
-        if (text) {
-          fullTexts.set(snapshotId, text)
+        if (record) {
+          rawRecords.push([snapshotId, record])
         }
       }
     )
-    return fullTexts
   } finally {
     db.close()
   }
+  const decoded = await Promise.all(
+    rawRecords.map(async ([snapshotId, record]) => [snapshotId, await decodeStoredFullText(record)] as const)
+  )
+  for (const [snapshotId, text] of decoded) {
+    if (text) {
+      fullTexts.set(snapshotId, text)
+    }
+  }
+  return fullTexts
 }
 
 export async function deleteContentFullText(snapshotId: string): Promise<void> {
@@ -481,7 +562,10 @@ export async function getContentFullTextStorageUsage(): Promise<{ count: number;
       cursor.onsuccess = () => {
         if (!cursor.result) return
         usage.count++
-        usage.bytes += estimateTextBytes(cursor.result.value.text)
+        const value = cursor.result.value as StoredContentFullTextRecord
+        usage.bytes += typeof value?.compressedBytes === 'number'
+          ? value.compressedBytes
+          : (typeof value?.bytes === 'number' && value.bytes > 0 ? value.bytes : estimateTextBytes(value?.text || ''))
         cursor.result.continue()
       }
       tx.oncomplete = () => resolve(usage)

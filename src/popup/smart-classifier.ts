@@ -526,12 +526,45 @@ async function fetchSmartTextWithTimeout(
     if (!response.ok) {
       return { response, text: '' }
     }
-    const text = await response.text()
+    const text = await readBoundedResponseText(response, POPUP_SMART_MAX_RESPONSE_BYTES)
     return { response, text }
   } finally {
     clearTimeout(timeoutId)
     externalSignal?.removeEventListener('abort', abortCurrentFetch)
   }
+}
+
+const POPUP_SMART_MAX_RESPONSE_BYTES = 512 * 1024
+
+async function readBoundedResponseText(response: Response, maxBytes: number): Promise<string> {
+  const reader = response.body?.getReader?.()
+  if (!reader) {
+    const text = await response.text()
+    return text.length > maxBytes ? text.slice(0, maxBytes) : text
+  }
+  const decoder = new TextDecoder()
+  let received = 0
+  let text = ''
+  try {
+    while (received < maxBytes) {
+      const { done, value } = await reader.read()
+      if (done) break
+      if (!value || !value.byteLength) continue
+      const remaining = maxBytes - received
+      if (value.byteLength <= remaining) {
+        text += decoder.decode(value, { stream: true })
+        received += value.byteLength
+      } else {
+        text += decoder.decode(value.subarray(0, remaining), { stream: true })
+        received += remaining
+        break
+      }
+    }
+    text += decoder.decode()
+  } finally {
+    void reader.cancel().catch(() => {})
+  }
+  return text
 }
 
 function throwIfSmartAborted(signal?: AbortSignal | null): void {

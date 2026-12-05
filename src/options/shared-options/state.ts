@@ -49,7 +49,9 @@ export function createDefaultAiNamingSettings() {
   }
 }
 
-export function normalizeHistoryRunScope(scope = null) {
+export function normalizeHistoryRunScope(
+  scope: { type?: unknown; folderId?: unknown; label?: unknown } | null = null
+) {
   if (!scope || typeof scope !== 'object') {
     return {
       key: 'all',

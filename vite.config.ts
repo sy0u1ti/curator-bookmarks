@@ -356,6 +356,20 @@ export default defineConfig(({ mode }) => {
           codeSplitting: {
             groups: [
               {
+                priority: 50,
+                name(id) {
+                  const normalizedId = id.replaceAll('\\', '/')
+                  if (
+                    normalizedId.includes('/node_modules/react/') ||
+                    normalizedId.includes('/node_modules/react-dom/') ||
+                    normalizedId.includes('/node_modules/scheduler/')
+                  ) {
+                    return 'vendor-react'
+                  }
+                  return undefined
+                }
+              },
+              {
                 priority: 40,
                 name(id) {
                   return sharedCoreChunks(id)
