@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState, type RefCallback } from 'react'
 import { shouldSkipMotion } from '../../shared/motion'
+import { CONTINUITY_EASE_REORDER, CONTINUITY_EASE_SETTLE, readBoxRect, type BoxRect } from './continuity'
 import { reconcileListExit, type ListExitEntry } from './list-exit-state'
 
 export type { ListExitEntry } from './list-exit-state'
@@ -18,6 +19,9 @@ export function useListExit<T>(
   const nodes = useRef(new Map<string, HTMLDivElement>())
   const callbacks = useRef(new Map<string, RefCallback<HTMLDivElement>>())
   const work = useRef(new Map<string, ExitWork<T>>())
+  const layout = useRef(new Map<string, { rect: BoxRect }>())
+  const resizeGuard = useRef(0)
+  const widthRef = useRef(typeof window !== 'undefined' ? window.innerWidth : 0)
   const retain = !shouldSkipMotion()
   const changed = state.input.length !== current.length ||
     state.input.some((entry, index) => entry.key !== current[index].key || entry.item !== current[index].item)
@@ -63,6 +67,72 @@ export function useListExit<T>(
         })
       }
       wait()
+    }
+  }, [state.entries])
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return
+    // A responsive breakpoint or window resize is not a transition.
+    const onResize = () => {
+      resizeGuard.current = performance.now() + 220
+      widthRef.current = window.innerWidth
+    }
+    window.addEventListener('resize', onResize, { passive: true })
+    return () => window.removeEventListener('resize', onResize)
+  }, [])
+
+  // Rows keep their identity: survivors glide from their old anchor to the new
+  // one, rows that arrive after the first paint fade in once the move is mostly
+  // done, and a row whose box changes shape is handed over without stretching.
+  useLayoutEffect(() => {
+    const now = performance.now()
+    if (typeof window !== 'undefined' && window.innerWidth !== widthRef.current) {
+      widthRef.current = window.innerWidth
+      resizeGuard.current = now + 220
+    }
+    const next = new Map<string, { rect: BoxRect }>()
+    for (const entry of state.entries) {
+      if (entry.exiting) continue
+      const node = nodes.current.get(entry.key)
+      const rect = node ? readBoxRect(node) : null
+      if (rect) next.set(entry.key, { rect })
+    }
+    const previous = layout.current
+    layout.current = next
+    if (!previous.size || now < resizeGuard.current || shouldSkipMotion()) return
+
+    const keyboard = typeof document !== 'undefined' && document.documentElement.dataset.motionInput === 'keyboard'
+    const duration = keyboard ? 140 : 220
+    for (const [key, entry] of next) {
+      const node = nodes.current.get(key)
+      if (!node) continue
+      const before = previous.get(key)
+      if (!before) {
+        node.animate(
+          [{ opacity: 0 }, { opacity: 1 }],
+          {
+            duration: Math.round(duration * 0.55),
+            delay: Math.round(duration * 0.45),
+            easing: CONTINUITY_EASE_SETTLE,
+            fill: 'backwards'
+          }
+        )
+        continue
+      }
+      const dx = before.rect.left - entry.rect.left
+      const dy = before.rect.top - entry.rect.top
+      if (Math.abs(dx) < 0.5 && Math.abs(dy) < 0.5) continue
+      const sizeChanged =
+        Math.abs(before.rect.width - entry.rect.width) > 8 ||
+        Math.abs(before.rect.height - entry.rect.height) > 8
+      if (sizeChanged) continue
+      node.animate(
+        [
+          { transform: `translate3d(${dx.toFixed(2)}px, ${dy.toFixed(2)}px, 0)` },
+          { transform: 'translate3d(0, 0, 0)' }
+        ],
+        { duration, easing: CONTINUITY_EASE_REORDER }
+      )
     }
   }, [state.entries])
 

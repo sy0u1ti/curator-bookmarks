@@ -1,4 +1,9 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { prefersReducedMotion } from '../../shared/motion'
+import {
+  CONTINUITY_EASE_SETTLE,
+  isKeyboardMotionInput
+} from '../../ui/motion/continuity'
 import { useDirectionalPanelEntrance } from '../../ui/motion/useTabSlideDirection'
 import { AiAnalysisActions } from './AiAnalysisActions.js'
 import { AiAnalysisDecisionMetrics } from './AiAnalysisDecisionMetrics.js'
@@ -168,10 +173,33 @@ export function AiAnalysisPanel({ hidden }: OptionsPanelVisibilityProps) {
 
 function AiAnalysisResultGroup() {
   const { visible } = useAiAnalysisResultsHeader()
+  const groupRef = useRef<HTMLDivElement | null>(null)
+
+  // A run finishing mounts this group in place of nothing: the results arrive
+  // after the progress block has been read, instead of appearing instantly.
+  useLayoutEffect(() => {
+    if (!visible) return
+    const node = groupRef.current
+    if (!node || typeof node.animate !== 'function' || prefersReducedMotion()) return
+    const duration = isKeyboardMotionInput() ? 140 : 260
+    node.animate(
+      [
+        { opacity: 0, transform: 'translate3d(0, 8px, 0)' },
+        { opacity: 1, transform: 'translate3d(0, 0, 0)' }
+      ],
+      {
+        duration,
+        delay: isKeyboardMotionInput() ? 0 : Math.round(duration * 0.45),
+        easing: CONTINUITY_EASE_SETTLE,
+        fill: 'backwards'
+      }
+    )
+  }, [visible])
+
   if (!visible) return null
 
   return (
-    <div className={AI_ANALYSIS_RESULTS_GROUP_CLASS}>
+    <div ref={groupRef} className={AI_ANALYSIS_RESULTS_GROUP_CLASS}>
       <AiAnalysisResultsHeader />
       <AiAnalysisResultsFilter />
       <AiAnalysisResults />

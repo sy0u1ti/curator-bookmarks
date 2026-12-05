@@ -18,6 +18,7 @@ import { Input } from '../../ui/base/Input'
 import { NewtabGlassSurface } from './NewtabGlassSurface'
 import { NewtabOpenTabsLens } from './NewtabOpenTabsLens'
 import { useModifierHoldReveal } from '../../ui/motion/useModifierHoldReveal'
+import { useListFlip } from '../../ui/motion/useListFlip'
 import { getNewtabPrivacyMode } from '../newtab-privacy-store'
 import { getNewtabZenMode } from '../newtab-zen-store'
 import { normalizeSearchHeight, SEARCH_WIDTH_MIN_PX } from '../search-layout'
@@ -315,6 +316,19 @@ function SearchWidgetSuggestionsPanel({ view }: { view: NewtabSearchWidgetView }
 // Keep the outgoing rows intact during the presence exit. The panel itself is
 // already inert/aria-hidden, so query and keyboard semantics still update now.
 const SearchWidgetSuggestionContent = memo(function SearchWidgetSuggestionContent({ view }: { view: NewtabSearchWidgetView }) {
+  const suggestionsRef = useRef<HTMLDivElement | null>(null)
+  const suggestionSignature = (view.suggestions ?? []).map((suggestion) => suggestion.id).join('|')
+  // Typing narrows or reorders the suggestions in place. Rows that survive
+  // travel to their new slot and removed rows leave as fading snapshots.
+  useListFlip(suggestionsRef, {
+    idAttribute: 'data-suggestion-key',
+    itemSelector: '[data-suggestion-key]',
+    signature: suggestionSignature,
+    disabled: !view.panel.panelVisible,
+    duration: 200,
+    keyboardDuration: 120,
+    exitDuration: 100
+  })
   if (view.openTabsLens) {
     return (
       <div className="newtab-search-panel-content">
@@ -336,6 +350,7 @@ const SearchWidgetSuggestionContent = memo(function SearchWidgetSuggestionConten
         className={SEARCH_SUGGESTIONS_CLASS}
         aria-label="匹配的书签"
         hidden={!view.panel.suggestionsVisible}
+        ref={suggestionsRef}
       >
         <SearchSuggestions suggestions={view.suggestions} />
       </div>
@@ -417,6 +432,7 @@ function SearchSuggestions({ suggestions }: { suggestions: SearchSuggestionViewM
               tabIndex={-1}
               aria-selected={suggestion.active}
               aria-label={suggestion.ariaLabel}
+              data-suggestion-key={suggestion.id}
               data-syntax-autocomplete="true"
               onPointerDown={(event) => {
                 event.preventDefault()
@@ -458,6 +474,7 @@ function SearchSuggestions({ suggestions }: { suggestions: SearchSuggestionViewM
             tabIndex={-1}
             aria-selected={suggestion.active}
             aria-label={suggestion.ariaLabel}
+            data-suggestion-key={suggestion.id}
             onPointerDown={(event) => {
               event.preventDefault()
             }}

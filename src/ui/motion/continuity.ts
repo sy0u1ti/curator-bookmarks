@@ -438,66 +438,27 @@ export interface ContainerMorphOptions {
  *   and reveals its inner content only after 45% displacement (fades out within
  *   the first 32% on close), so text never squashes or distorts.
  */
-export function animateContainerMorph({
-  card,
-  mountContainer,
-  from,
-  to,
-  direction,
-  duration,
-  sourceElement = null,
-  onFinish
-}: ContainerMorphOptions): ContainerMorphHandle {
-  const cardRect = readBoxRect(card)
-  const containerRect = readBoxRect(mountContainer)
-  if (
-    !card.isConnected ||
-    !mountContainer.isConnected ||
-    !cardRect ||
-    !containerRect ||
-    cardRect.width <= 0 ||
-    cardRect.height <= 0 ||
-    typeof card.animate !== 'function' ||
-    duration <= 0
-  ) {
-    onFinish?.()
-    return {
-      getCurrentSnapshot: () => null,
-      restoreSource: () => {},
-      cancel: () => {}
-    }
-  }
+interface ContainerMorphFrames {
+  shellFrames: Keyframe[]
+  cardFrames: Keyframe[]
+  iconFrames: Keyframe[]
+}
 
-  // Read live surface styles before marking the card as morph-animating so
-  // the shell carries the exact opaque surface & 1px border with zero doubling.
-  const cardStyle = getComputedStyle(card)
-  const shell = document.createElement('div')
-  shell.className = 'popup-modal-morph-shell'
-  shell.setAttribute('aria-hidden', 'true')
-  shell.style.left = `${(cardRect.left - containerRect.left).toFixed(2)}px`
-  shell.style.top = `${(cardRect.top - containerRect.top).toFixed(2)}px`
-  shell.style.width = `${cardRect.width.toFixed(2)}px`
-  shell.style.height = `${cardRect.height.toFixed(2)}px`
-  shell.style.backgroundColor = cardStyle.backgroundColor
-  shell.style.borderColor = cardStyle.borderColor
-  shell.style.borderStyle = cardStyle.borderTopStyle || 'solid'
-  shell.style.borderWidth = cardStyle.borderTopWidth || '1px'
-  shell.style.boxShadow = cardStyle.boxShadow
-  mountContainer.appendChild(shell)
-
-  const iconOverlay = createMorphIconOverlay(sourceElement, from.rect, to.rect)
-  if (iconOverlay) {
-    const iconW = Number.parseFloat(iconOverlay.style.width) || 16
-    const iconH = Number.parseFloat(iconOverlay.style.height) || 16
-    iconOverlay.style.left = `${(cardRect.left - containerRect.left + (cardRect.width - iconW) / 2).toFixed(2)}px`
-    iconOverlay.style.top = `${(cardRect.top - containerRect.top + (cardRect.height - iconH) / 2).toFixed(2)}px`
-    mountContainer.appendChild(iconOverlay)
-  }
-
-  const previousCardZIndex = card.style.zIndex
-  card.setAttribute('data-morph-animating', 'true')
-  card.style.zIndex = '2'
-
+/**
+ * Samples the whole move once so shell, content clip and source icon stay
+ * mathematically locked to the same curve. `cardRect` is the card's current
+ * layout box, which may differ from the destination box while the modal is
+ * still measuring itself.
+ */
+function buildContainerMorphFrames(
+  cardRect: BoxRect,
+  from: ContainerMorphSnapshot,
+  to: ContainerMorphSnapshot,
+  direction: 'open' | 'close',
+  drawIcon: boolean,
+  contentFloor = 0,
+  iconFloor = 1
+): ContainerMorphFrames {
   const cardCenterX = cardRect.left + cardRect.width / 2
   const cardCenterY = cardRect.top + cardRect.height / 2
   const fromCenterX = from.rect.left + from.rect.width / 2
@@ -559,7 +520,9 @@ export function animateContainerMorph({
       // Reveal destination content smoothly once displacement passes 66%
       // (where the shell is already >=70% full size), so text enters cleanly
       // with full concentric inner padding and zero edge chopping.
-      contentOpacity = smoothstep(0.66, 0.97, e)
+      // A take-over continues from whatever the content already showed instead
+      // of blinking back to invisible and revealing twice.
+      contentOpacity = contentFloor + (1 - contentFloor) * smoothstep(0.66, 0.97, e)
     } else {
       // Fade destination content cleanly within the first 28% before the
       // shell shrinks down toward the anchor.
@@ -573,12 +536,12 @@ export function animateContainerMorph({
       opacity: Number(contentOpacity.toFixed(4))
     })
 
-    if (iconOverlay) {
+    if (drawIcon) {
       let iconOpacity: number
       let iconScale: number
       if (direction === 'open') {
         // Source-only icon fades out within the first 28% as the container lifts off.
-        iconOpacity = 1 - smoothstep(0, 0.28, u)
+        iconOpacity = iconFloor * (1 - smoothstep(0, 0.28, u))
         iconScale = 1 - 0.14 * smoothstep(0, 0.28, u)
       } else {
         // Re-materialize the trigger icon cleanly during the final 28% as it lands.
@@ -594,16 +557,131 @@ export function animateContainerMorph({
     }
   }
 
-  const timing: KeyframeAnimationOptions = {
-    duration,
-    easing: 'linear',
-    fill: direction === 'close' ? 'forwards' : 'none',
-    composite: 'replace'
+  return { shellFrames, cardFrames, iconFrames }
+}
+
+export function animateContainerMorph({
+  card,
+  mountContainer,
+  from,
+  to,
+  direction,
+  duration,
+  sourceElement = null,
+  onFinish
+}: ContainerMorphOptions): ContainerMorphHandle {
+  const cardRect = readBoxRect(card)
+  const containerRect = readBoxRect(mountContainer)
+  if (
+    !card.isConnected ||
+    !mountContainer.isConnected ||
+    !cardRect ||
+    !containerRect ||
+    cardRect.width <= 0 ||
+    cardRect.height <= 0 ||
+    typeof card.animate !== 'function' ||
+    duration <= 0
+  ) {
+    onFinish?.()
+    return {
+      getCurrentSnapshot: () => null,
+      restoreSource: () => {},
+      cancel: () => {}
+    }
   }
 
-  const shellAnim = shell.animate(shellFrames, timing)
-  const cardAnim = card.animate(cardFrames, timing)
-  const iconAnim = iconOverlay ? iconOverlay.animate(iconFrames, timing) : null
+  // Read live surface styles before marking the card as morph-animating so
+  // the shell carries the exact opaque surface & 1px border with zero doubling.
+  const cardStyle = getComputedStyle(card)
+  const shell = document.createElement('div')
+  shell.className = 'popup-modal-morph-shell'
+  shell.setAttribute('aria-hidden', 'true')
+  shell.style.backgroundColor = cardStyle.backgroundColor
+  shell.style.borderColor = cardStyle.borderColor
+  shell.style.borderStyle = cardStyle.borderTopStyle || 'solid'
+  shell.style.borderWidth = cardStyle.borderTopWidth || '1px'
+  shell.style.borderRadius = cardStyle.borderRadius
+  shell.style.boxShadow = cardStyle.boxShadow
+  mountContainer.appendChild(shell)
+
+  const iconOverlay = createMorphIconOverlay(sourceElement, from.rect, to.rect)
+  if (iconOverlay) mountContainer.appendChild(iconOverlay)
+  const iconWidth = iconOverlay ? (Number.parseFloat(iconOverlay.style.width) || 16) : 0
+  const iconHeight = iconOverlay ? (Number.parseFloat(iconOverlay.style.height) || 16) : 0
+
+  const previousCardZIndex = card.style.zIndex
+  card.setAttribute('data-morph-animating', 'true')
+  card.style.zIndex = '2'
+
+  let currentFrom = from
+  let currentTo = to
+  let activeDuration = duration
+  let startedAt = typeof performance !== 'undefined' ? performance.now() : Date.now()
+  let shellAnim: Animation | null = null
+  let cardAnim: Animation | null = null
+  let iconAnim: Animation | null = null
+  let retargetFrame = 0
+  let retargetCount = 0
+  let finished = false
+
+  // The shell always carries the card's own layout box; the sampled keyframes
+  // scale and translate it onto the trigger (and back). Sizing it to the
+  // trigger here would scale an already-small box down twice.
+  const placeShell = (layoutRect: BoxRect) => {
+    shell.style.left = `${(layoutRect.left - containerRect.left).toFixed(2)}px`
+    shell.style.top = `${(layoutRect.top - containerRect.top).toFixed(2)}px`
+    shell.style.width = `${layoutRect.width.toFixed(2)}px`
+    shell.style.height = `${layoutRect.height.toFixed(2)}px`
+    if (iconOverlay) {
+      iconOverlay.style.left = `${(layoutRect.left - containerRect.left + (layoutRect.width - iconWidth) / 2).toFixed(2)}px`
+      iconOverlay.style.top = `${(layoutRect.top - containerRect.top + (layoutRect.height - iconHeight) / 2).toFixed(2)}px`
+    }
+  }
+
+  const play = (
+    nextFrom: ContainerMorphSnapshot,
+    nextDuration: number,
+    retarget: boolean,
+    contentFloor = 0,
+    iconFloor = 1
+  ): boolean => {
+    // A retargeting move must measure the card's layout box without its own
+    // outgoing transform, otherwise every take-over would compound the scale.
+    if (retarget) cardAnim?.cancel()
+    const layoutRect = readBoxRect(card)
+    if (!layoutRect || layoutRect.width <= 0 || layoutRect.height <= 0) return false
+    const nextTo: ContainerMorphSnapshot = retarget
+      ? { rect: layoutRect, radius: parseBorderRadiusPx(getComputedStyle(card).borderRadius, 16) }
+      : to
+    const { shellFrames, cardFrames, iconFrames } = buildContainerMorphFrames(
+      layoutRect,
+      nextFrom,
+      nextTo,
+      direction,
+      Boolean(iconOverlay),
+      retarget ? contentFloor : 0,
+      retarget ? iconFloor : 1
+    )
+    placeShell(layoutRect)
+    const timing: KeyframeAnimationOptions = {
+      duration: Math.max(1, Math.round(nextDuration)),
+      easing: 'linear',
+      fill: direction === 'close' ? 'forwards' : 'none',
+      composite: 'replace'
+    }
+    shellAnim?.cancel()
+    cardAnim?.cancel()
+    iconAnim?.cancel()
+    shellAnim = shell.animate(shellFrames, timing)
+    cardAnim = card.animate(cardFrames, timing)
+    iconAnim = iconOverlay ? iconOverlay.animate(iconFrames, timing) : null
+    cardAnim.onfinish = handleComplete
+    currentFrom = nextFrom
+    currentTo = nextTo
+    activeDuration = Math.max(1, nextDuration)
+    startedAt = typeof performance !== 'undefined' ? performance.now() : Date.now()
+    return true
+  }
 
   let sourceAnim: Animation | null = null
   if (sourceElement && sourceElement.isConnected && typeof sourceElement.animate === 'function') {
@@ -634,19 +712,18 @@ export function animateContainerMorph({
     sourceAnim = null
   }
 
-  let finished = false
   const cleanup = (shouldRestoreSource: boolean, hideCardAfterClose = false) => {
     if (finished) return
     finished = true
-    shellAnim.onfinish = null
-    shellAnim.oncancel = null
-    cardAnim.onfinish = null
-    cardAnim.oncancel = null
+    observer?.disconnect()
+    if (retargetFrame) window.cancelAnimationFrame(retargetFrame)
+    if (shellAnim) { shellAnim.onfinish = null; shellAnim.oncancel = null }
+    if (cardAnim) { cardAnim.onfinish = null; cardAnim.oncancel = null }
     if (hideCardAfterClose && card.isConnected) {
       card.style.visibility = 'hidden'
     }
-    shellAnim.cancel()
-    cardAnim.cancel()
+    shellAnim?.cancel()
+    cardAnim?.cancel()
     iconAnim?.cancel()
     if (shouldRestoreSource) {
       restoreSource()
@@ -659,27 +736,137 @@ export function animateContainerMorph({
     }
   }
 
-  const handleComplete = () => {
+  // The card finished measuring after the move ended: grow the opaque shell the
+  // last few pixels behind the content. The content itself never moves, so the
+  // handover to the real card has nothing left to jump.
+  function settleShell(): boolean {
+    const liveRect = readBoxRect(card)
+    const liveShell = readBoxRect(shell)
+    if (!liveRect || !liveShell) return false
+    const dw = Math.abs(liveRect.width - liveShell.width)
+    const dh = Math.abs(liveRect.height - liveShell.height)
+    if (dw < 0.5 && dh < 0.5) return false
+    shellAnim?.cancel()
+    cardAnim?.cancel()
+    iconAnim?.cancel()
+    shellAnim = null
+    cardAnim = null
+    iconAnim = null
+    iconOverlay?.remove()
+    placeShell(liveRect)
+    const dx = (liveShell.left + liveShell.width / 2) - (liveRect.left + liveRect.width / 2)
+    const dy = (liveShell.top + liveShell.height / 2) - (liveRect.top + liveRect.height / 2)
+    const sx = Math.max(0.02, liveShell.width / Math.max(1, liveRect.width))
+    const sy = Math.max(0.02, liveShell.height / Math.max(1, liveRect.height))
+    const radius = parseBorderRadiusPx(getComputedStyle(card).borderRadius, 16)
+    shell.style.borderRadius = `${radius.toFixed(2)}px`
+    const anim = shell.animate(
+      [
+        {
+          transform: `translate3d(${dx.toFixed(2)}px, ${dy.toFixed(2)}px, 0) scale(${sx.toFixed(4)}, ${sy.toFixed(4)})`,
+          borderRadius: `${(radius / sx).toFixed(2)}px / ${(radius / sy).toFixed(2)}px`
+        },
+        {
+          transform: 'translate3d(0, 0, 0) scale(1, 1)',
+          borderRadius: `${radius.toFixed(2)}px / ${radius.toFixed(2)}px`
+        }
+      ],
+      { duration: 120, easing: CONTINUITY_EASE_SETTLE }
+    )
+    shellAnim = anim
+    anim.onfinish = () => {
+      cleanup(false)
+      onFinish?.()
+    }
+    return true
+  }
+
+  function handleComplete() {
     // Keep source hidden while the modal remains open; on close restore source
     // and keep the card hidden until Base UI applies [hidden] so the final frame
     // can never flash back to full size.
     const isClose = direction === 'close'
+    if (!isClose && !finished) {
+      const liveRect = readBoxRect(card)
+      const liveShell = readBoxRect(shell)
+      if (liveRect && liveShell) {
+        const dw = Math.abs(liveRect.width - liveShell.width)
+        const dh = Math.abs(liveRect.height - liveShell.height)
+        if ((dw > 0.5 || dh > 0.5) && dw <= 12 && dh <= 12 && settleShell()) return
+        if ((dw > 12 || dh > 12) && retargetCount < 8) {
+          retargetCount += 1
+          if (play({ rect: liveShell, radius: currentTo.radius }, 140, true, 1, 0)) return
+        }
+      }
+    }
     cleanup(isClose, isClose)
     onFinish?.()
   }
 
-  cardAnim.onfinish = handleComplete
+  // A modal that is still measuring itself (tag chips wrapping, a notes field
+  // appearing, a form clamp recalculating) changes its own box mid-flight. The
+  // move takes over from the current frame and lands on the real destination
+  // instead of a stale one, so nothing jumps when the animation hands back.
+  let observer: ResizeObserver | null = null
+  if (direction === 'open' && typeof ResizeObserver === 'function') {
+    observer = new ResizeObserver(() => {
+      if (finished || retargetFrame) return
+      retargetFrame = window.requestAnimationFrame(() => {
+        retargetFrame = 0
+        if (finished || !card.isConnected || retargetCount >= 8) return
+        // Offset sizes are layout sizes: a running transform cannot fake a
+        // difference here, so only real re-measuring triggers a take-over.
+        // Small per-frame creep is ignored; the landing dock below settles it,
+        // otherwise every 1px re-measure would restart the curve and stall it.
+        if (
+          Math.abs(card.offsetWidth - currentTo.rect.width) < 8 &&
+          Math.abs(card.offsetHeight - currentTo.rect.height) < 8
+        ) {
+          return
+        }
+        const contentFloor = Math.max(0, Math.min(1, Number.parseFloat(getComputedStyle(card).opacity) || 0))
+        const iconFloor = iconOverlay && iconOverlay.isConnected
+          ? Math.max(0, Math.min(1, Number.parseFloat(getComputedStyle(iconOverlay).opacity) || 0))
+          : 0
+        cardAnim?.cancel()
+        const liveRect = readBoxRect(card)
+        if (!liveRect) return
+        const liveShell = readBoxRect(shell)
+        if (!liveShell) return
+        const elapsed = (typeof performance !== 'undefined' ? performance.now() : Date.now()) - startedAt
+        const remaining = Math.max(90, activeDuration - elapsed)
+        const radius = Math.min(
+          Math.min(liveShell.width, liveShell.height) / 2,
+          Math.max(0, currentFrom.radius + (currentTo.radius - currentFrom.radius) *
+            evaluateCubicBezier(0.32, 0.72, 0, 1, Math.min(1, elapsed / Math.max(1, activeDuration))))
+        )
+        retargetCount += 1
+        play({ rect: liveShell, radius }, remaining, true, contentFloor, iconFloor)
+      })
+    })
+    observer.observe(card)
+  }
+
+  if (!play(from, duration, false)) {
+    cleanup(true)
+    onFinish?.()
+    return {
+      getCurrentSnapshot: () => null,
+      restoreSource: () => {},
+      cancel: () => {}
+    }
+  }
 
   const getCurrentSnapshot = (): ContainerMorphSnapshot | null => {
-    if (!shell.isConnected) return null
+    if (finished || !shell.isConnected) return null
     const liveRect = readBoxRect(shell)
     if (!liveRect) return null
-    const currentTime = typeof shellAnim.currentTime === 'number' ? shellAnim.currentTime : 0
-    const u = Math.min(1, Math.max(0, currentTime / Math.max(1, duration)))
+    const currentTime = shellAnim && typeof shellAnim.currentTime === 'number' ? shellAnim.currentTime : 0
+    const u = Math.min(1, Math.max(0, currentTime / Math.max(1, activeDuration)))
     const e = evaluateCubicBezier(0.32, 0.72, 0, 1, u)
     const liveRadius = Math.min(
       Math.min(liveRect.width, liveRect.height) / 2,
-      Math.max(0, from.radius + (to.radius - from.radius) * e)
+      Math.max(0, currentFrom.radius + (currentTo.radius - currentFrom.radius) * e)
     )
     return { rect: liveRect, radius: liveRadius }
   }

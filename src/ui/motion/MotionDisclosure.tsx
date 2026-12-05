@@ -1,5 +1,5 @@
 import { Collapsible } from '@base-ui/react/collapsible'
-import type { ReactNode } from 'react'
+import { useState, type ReactNode } from 'react'
 import { cx } from '../base/utils'
 
 /** Base UI retains the closing content until its grid transition finishes. */
@@ -8,10 +8,15 @@ export function MotionDisclosure({ open, children, className }: {
   children: ReactNode
   className?: string
 }) {
+  const [initialOpen] = useState(open)
+  const [changed, setChanged] = useState(false)
+  if (!changed && open !== initialOpen) setChanged(true)
+
   return (
     <Collapsible.Root open={open} className="contents">
       <Collapsible.Panel
         className={cx('t-acc-panel', className)}
+        data-motion-initial={!changed || undefined}
         inert={!open}
         aria-hidden={!open || undefined}
       >

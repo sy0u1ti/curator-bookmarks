@@ -44,6 +44,7 @@ import { Input } from '../../ui/base/Input'
 import { Icon, type IconName } from '../../ui/icons/Icon'
 import { cx } from '../../ui/base/utils'
 import { getMotionDurationMs, prefersReducedMotion } from '../../shared/motion'
+import { useListFlip } from '../../ui/motion/useListFlip'
 import { HighlightedText } from '../../ui/base/HighlightedText'
 import { isShareableQrUrl } from '../../shared/qr-url'
 import { isParameterizedBookmarkUrl } from '../../shared/parameterized-bookmark'
@@ -1601,6 +1602,20 @@ export function PopupContent({
     navigation || Boolean(row.active) === (row.index === activeMainIndex) ? row : { ...row, active: row.index === activeMainIndex }),
   [activeMainIndex, mainRows, mainWindow.end, mainWindow.start, navigation])
 
+  // Saving, deleting, undoing and searching all replace rows in place. Keys are
+  // the bookmark itself, so a row that survives keeps its identity and travels
+  // to its new slot, while a removed row leaves as a fading snapshot.
+  const rowSignature = useMemo(
+    () => mainRows.map(row => row.bookmarkId).join('|'),
+    [mainRows]
+  )
+  useListFlip(mainListRef, {
+    idAttribute: 'data-popup-row-key',
+    itemSelector: '[data-popup-row-key]',
+    signature: rowSignature,
+    disabled: isLoading || Boolean(state.mainState) || reorderActive
+  })
+
   useLayoutEffect(() => {
     // Scroll listeners run before a virtual window commits. Reconnect the
     // indicator to a selected row that has just returned to the mounted window.
@@ -2695,6 +2710,7 @@ function PopupBookmarkRow({
       className={cx(mainRowClass, row.index === 0 && 'border-t-0')}
       data-active={active ? 'true' : undefined}
       data-bookmark-id={row.bookmarkId}
+      data-popup-row-key={row.bookmarkId}
       data-popup-row-index={row.index}
       data-reorder-source={reorder?.dragging ? 'true' : undefined}
       data-reorder-shift={reorder?.shiftY ? 'true' : undefined}
@@ -2866,6 +2882,7 @@ function PopupSearchResultRow({
       aria-description={row.reasonTitle || undefined}
       data-active={active ? 'true' : undefined}
       data-bookmark-id={row.bookmarkId}
+      data-popup-row-key={row.bookmarkId}
       data-popup-row-index={row.index}
       data-selected={selected ? 'true' : undefined}
       onFocusCapture={() => setActionsMounted(true)}

@@ -1,4 +1,5 @@
 import { useLayoutEffect, type RefObject } from 'react'
+import { getMotionAwareScrollBehavior } from '../shared/motion'
 import type { OptionsSectionKey } from './options-section-store'
 import { resolveSettingsSearchTarget } from './settings-search'
 
@@ -46,8 +47,12 @@ export function useSettingsSearchTarget(
         stopListening()
         if (!node.isConnected || interrupted) return
         // Navigation is a direct request to see this control. Wait for a lazy
-        // panel's DOM, then position and focus it without scrolling past it.
-        node.scrollIntoView({ block: 'center', inline: 'nearest', behavior: 'instant' })
+        // panel's DOM, then travel to it and focus it without scrolling past it.
+        node.scrollIntoView({
+          block: 'center',
+          inline: 'nearest',
+          behavior: getMotionAwareScrollBehavior('smooth')
+        })
         const isDisabled = node.matches(':disabled') || node.getAttribute('aria-disabled') === 'true'
         const focusNode = isDisabled ? node.closest<HTMLElement>('label') ?? node.parentElement ?? node : node
         focusTarget = focusNode

@@ -71,13 +71,15 @@ html:not([data-curator-surface="options"]) {
 }
 
 .popup-activity-transition[data-phase="out"] {
-  opacity: 0;
-  transform: translateY(calc(-1 * var(--distance-micro)));
+  /* The island never empties out: the swap happens at a partial dip so the
+     acknowledgement reads as one continuous exchange, not a blank frame. */
+  opacity: 0.62;
+  transform: translateY(calc(-0.5 * var(--distance-micro)));
 }
 
 .popup-activity-transition[data-phase="in"] {
-  opacity: 0;
-  transform: translateY(var(--distance-micro));
+  opacity: 0.62;
+  transform: translateY(calc(0.5 * var(--distance-micro)));
   transition: none;
 }
 

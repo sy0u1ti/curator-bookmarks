@@ -81,6 +81,7 @@ import { InputCaretHost } from '../ui/input-caret/InputCaretHost'
 import { SettingsSearch } from './components/SettingsSearch'
 import { useSettingsSearchTarget } from './useSettingsSearchTarget'
 import { useOptionsReadingPosition } from './useOptionsReadingPosition'
+import { captureOptionsSectionSource } from './options-section-transition'
 
 // A native promise suspends once even after it has settled, and React holds the
 // retried commit back for its 300ms fallback throttle, landing it mid-slide. A
@@ -719,6 +720,9 @@ export function OptionsApp() {
     if (navigation.key === sectionKey) {
       return
     }
+    captureOptionsSectionSource(
+      event.currentTarget.querySelector<HTMLElement>('.options-nav-label') ?? event.currentTarget
+    )
     navigateToSectionHash(navigation.hash)
   }
 

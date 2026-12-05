@@ -1,5 +1,6 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { SECTION_META } from './shared-options/constants.js'
+import { runOptionsSectionUpdate } from './options-section-transition.js'
 import {
   navigateToOptionsSectionHash,
   readOptionsSectionAnchor,
@@ -26,15 +27,26 @@ export function useOptionsSectionChrome({
     sectionRevision: 0,
     revealTarget: true
   }))
+  const sectionKeyRef = useRef(sectionState.sectionKey)
   useEffect(() => {
     const syncSection = (revealTarget: boolean) => {
-      setSectionState((current) => ({
-        sectionKey: readOptionsSectionKey(),
-        sectionAnchor: readOptionsSectionAnchor(),
-        sectionRevision: current.sectionRevision + 1,
-        revealTarget
-      }))
-      onSectionChange?.()
+      const sectionKey = readOptionsSectionKey()
+      const sectionAnchor = readOptionsSectionAnchor()
+      const applySection = () => {
+        setSectionState((current) => ({
+          sectionKey,
+          sectionAnchor,
+          sectionRevision: current.sectionRevision + 1,
+          revealTarget
+        }))
+        onSectionChange?.()
+      }
+      if (sectionKey === sectionKeyRef.current) {
+        applySection()
+        return
+      }
+      sectionKeyRef.current = sectionKey
+      runOptionsSectionUpdate(applySection)
     }
     const syncHistorySection = () => syncSection(false)
     const syncStoreSection = ({ revealTarget }: { revealTarget: boolean }) => syncSection(revealTarget)

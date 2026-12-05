@@ -313,4 +313,104 @@ assert.ok(
   'Shared and high-frequency motion must not transition layout properties.'
 )
 
+
+// Options section changes are one continuous move: the pressed sidebar label
+// becomes the panel heading, the outgoing pane leaves inside the first third,
+// the arriving content waits past halfway, and reduced motion only fades.
+const sectionTransition = read('src/options/options-section-transition.ts')
+const optionPanelHeader = read('src/options/components/OptionPanelHeader.tsx')
+assert.ok(
+  sectionTransition.includes('createPaneGhost') &&
+    sectionTransition.includes('ghost.inert = true') &&
+    sectionTransition.includes("clone.querySelectorAll('[id]')") &&
+    sectionTransition.includes('duration * 0.3') &&
+    sectionTransition.includes('duration * 0.45') &&
+    sectionTransition.includes('flushSync') &&
+    sectionTransition.includes('prefersReducedMotion()') &&
+    sectionTransition.includes('fadePaneIn') &&
+    !sectionTransition.includes('startViewTransition') &&
+    optionPanelHeader.includes('consumeOptionsSectionSource') &&
+    optionPanelHeader.includes('animateElementFlip') &&
+    optionsCss.includes('.options-section-ghost') &&
+    optionsCss.includes('html[data-section-swap]'),
+  'Section changes must carry the pressed label into the panel heading and keep the old pane fading instead of cutting it.'
+)
+assert.ok(
+  !/animate\(\s*\[[^\]]*\b(?:width|height|top|margin|left)\b/.test(sectionTransition) &&
+    !/transition:\s*[^;\n]*(?:width|height|margin|top|left)/i.test(sectionTransition),
+  'Section swaps must not animate layout properties; only opacity and transforms move.'
+)
+
+
+// Row-level continuity: inserts, deletes and search replacements move the same
+// rows, and nothing here may animate layout or leave an interactive snapshot.
+const listFlip = read('src/ui/motion/useListFlip.ts')
+const listExit = read('src/ui/motion/useListExit.ts')
+const popupContent = read('src/popup/components/PopupContent.tsx')
+const newtabSearchWidget = read('src/newtab/components/NewtabSearchWidget.tsx')
+const settingsTarget = read('src/options/useSettingsSearchTarget.ts')
+const aiAnalysisPanel = read('src/options/components/AiAnalysisPanel.tsx')
+assert.ok(
+  listFlip.includes('translate3d(') &&
+    listFlip.includes('entry.node.cloneNode(true)') &&
+    listFlip.includes("ghost.setAttribute('aria-hidden', 'true')") &&
+    listFlip.includes('shouldSkipMotion()') &&
+    listFlip.includes('scrolledAway') &&
+    listFlip.includes('window.setTimeout(remove') &&
+    popupContent.includes('useListFlip(mainListRef') &&
+    popupContent.includes('data-popup-row-key={row.bookmarkId}') &&
+    newtabSearchWidget.includes('data-suggestion-key={suggestion.id}') &&
+    listExit.includes('CONTINUITY_EASE_REORDER') &&
+    listExit.includes('const dx = before.rect.left - entry.rect.left'),
+  'Inserted, removed and replaced rows must keep their identity and never jump.'
+)
+assert.ok(
+  !/animate\(\s*\[\s*\{[^\]]*\b(?:width|height|top|margin)\s*:/.test(listFlip) &&
+    !listExit.includes('setTimeout'),
+  'Row continuity must stay on transform and opacity, with no timeout-driven exits.'
+)
+assert.ok(
+  popupCss.includes('.popup-activity-transition[data-phase="out"]') &&
+    popupCss.includes('.popup-activity-transition[data-phase="in"]') &&
+    (popupCss.match(/opacity: 0\.62/g) ?? []).length >= 2,
+  'The activity island must exchange states at a partial dip instead of emptying out.'
+)
+assert.ok(
+  settingsTarget.includes("getMotionAwareScrollBehavior('smooth')") &&
+    optionsCss.includes('options-target-arrive') &&
+    aiAnalysisPanel.includes('AiAnalysisResultGroup') &&
+    aiAnalysisPanel.includes('duration * 0.45'),
+  'Revealed settings and finished analysis runs must arrive with motion, not a hard cut.'
+)
+
+
+// A modal that is still measuring itself grows while its open morph runs. The
+// move must take over from the current frame and land on the real box; the
+// close must stay painted long enough to travel back into the row.
+const continuity = read('src/ui/motion/continuity.ts')
+const modalLayer = read('src/popup/components/PopupModalLayer.tsx')
+assert.ok(
+  continuity.includes('new ResizeObserver') &&
+    continuity.includes('card.offsetWidth') &&
+    continuity.includes('card.offsetHeight') &&
+    continuity.includes('retargetCount') &&
+    continuity.includes('function settleShell') &&
+    continuity.includes('parseBorderRadiusPx(getComputedStyle(card).borderRadius, 16)') &&
+    continuity.includes('contentFloor'),
+  'Container morphs must follow the modal as it finishes measuring instead of landing on a stale box.'
+)
+assert.ok(
+  !/animate\(\s*\[[^\]]*\b(?:width|height|top|margin)\s*:/i.test(
+    continuity.slice(continuity.indexOf('function buildContainerMorphFrames'), continuity.indexOf('export function animateVerticalCardResize'))
+  ),
+  'Container morphs must only animate transforms, clip and opacity.'
+)
+assert.ok(
+  modalLayer.includes('CLOSE_VISIBLE_MS') &&
+    modalLayer.includes('prefersReducedMotion()') &&
+    modalLayer.includes('pointer-events-none') &&
+    modalLayer.includes('inert='),
+  'The modal layer must stay painted for the close move, remain inert while it leaves, and skip the delay under reduced motion.'
+)
+
 console.log('Interface quality and motion remediation contract tests passed.')

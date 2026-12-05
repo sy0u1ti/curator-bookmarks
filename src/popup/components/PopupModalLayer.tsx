@@ -1,5 +1,12 @@
+import { useLayoutEffect, useRef, useState } from 'react'
+import { prefersReducedMotion } from '../../shared/motion'
 import { DialogBackdrop, DialogOverlay, DialogPanel } from '../../ui/base/Dialog'
 import { PopupModalsHost } from './PopupModalsHost'
+
+// Longest close move the host runs (phone 260ms, desktop 240ms) plus its frame
+// budget. The layer stays painted this long so the card can travel back into
+// the row it came from instead of the dialog being cut away.
+const CLOSE_VISIBLE_MS = 300
 
 // Chrome can briefly report a popup host taller than its visible 800 × 600
 // surface (for example while restoring or reparenting the action popup). Keep
@@ -8,6 +15,10 @@ import { PopupModalsHost } from './PopupModalsHost'
 const modalPortalClass =
   'absolute inset-x-0 top-0 z-20 grid h-dvh max-h-full min-h-0 w-full place-items-center overflow-hidden pointer-events-none'
 const modalBackdropClass = 'absolute inset-0 bg-ds-overlay'
+// The backdrop leaves with the card instead of blinking out when the panel is
+// finally unmounted.
+const modalBackdropClosingClass =
+  'absolute inset-0 bg-ds-overlay opacity-0 transition-opacity duration-[240ms] ease-linear pointer-events-none'
 const modalPanelClass =
   'popup-modal-host-panel pointer-events-auto h-full max-h-full min-h-0 w-full overflow-hidden bg-transparent outline-none'
 
@@ -22,11 +33,45 @@ export function PopupModalLayer({
   portalContainer?: HTMLElement
   sourceElement?: HTMLElement | null
 }) {
+  const [layerOpen, setLayerOpen] = useState(open)
+  const closeTimerRef = useRef(0)
+
+  // Opening must be visible in the same commit as the store change, so the
+  // morph can measure the card; closing is delayed by one move instead.
+  if (open && !layerOpen) {
+    setLayerOpen(true)
+  }
+
+  useLayoutEffect(() => {
+    if (closeTimerRef.current) {
+      window.clearTimeout(closeTimerRef.current)
+      closeTimerRef.current = 0
+    }
+    if (open || !layerOpen) return
+    if (prefersReducedMotion()) {
+      setLayerOpen(false)
+      return
+    }
+    // Base UI hides the panel the moment it closes, which would erase the
+    // return move. Keep the panel mounted for the length of the move and let
+    // the host's close morph play while it is still painted.
+    closeTimerRef.current = window.setTimeout(() => {
+      closeTimerRef.current = 0
+      setLayerOpen(false)
+    }, CLOSE_VISIBLE_MS)
+    return () => {
+      if (closeTimerRef.current) {
+        window.clearTimeout(closeTimerRef.current)
+        closeTimerRef.current = 0
+      }
+    }
+  }, [open, layerOpen])
+
   return (
     <DialogOverlay
       id="modal-backdrop"
       className={modalPortalClass}
-      open={open}
+      open={layerOpen}
       onOpenChange={(nextOpen) => {
         if (!nextOpen && open) {
           onDismiss()
@@ -36,12 +81,13 @@ export function PopupModalLayer({
       disablePointerDismissal
       portalContainer={portalContainer}
     >
-      <DialogBackdrop className={modalBackdropClass} />
+      <DialogBackdrop className={open ? modalBackdropClass : modalBackdropClosingClass} />
       <DialogPanel
-        className={modalPanelClass}
+        className={open ? modalPanelClass : `${modalPanelClass} pointer-events-none`}
         aria-label="书签操作弹窗"
         initialFocus={false}
         finalFocus={false}
+        inert={!open || undefined}
       >
         <PopupModalsHost sourceElement={sourceElement} />
       </DialogPanel>

@@ -953,7 +953,21 @@ body {
   outline: 2px solid var(--ds-accent-line);
   outline-offset: 3px;
   scroll-margin: 24px;
-  animation: options-target-ring 1.05s var(--ds-ease-settle) 1 both;
+  animation:
+    options-target-ring 1.05s var(--ds-ease-settle) 1 both,
+    options-target-arrive 220ms var(--ds-ease-settle) both;
+}
+
+@keyframes options-target-arrive {
+  from {
+    opacity: 0.35;
+    transform: translate3d(0, 6px, 0);
+  }
+
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
 }
 
 .options-insights-bar {
@@ -984,16 +998,18 @@ body {
 @keyframes tag-inline-editor-in {
   from {
     opacity: 0;
-    transform: translate3d(0, -6px, 0);
+    clip-path: inset(0 0 100% 0 round var(--ds-radius-md, 10px));
+    transform: translate3d(0, -4px, 0);
   }
   to {
     opacity: 1;
+    clip-path: inset(0 0 0 0 round var(--ds-radius-md, 10px));
     transform: translate3d(0, 0, 0);
   }
 }
 
 .tag-inline-editor-enter {
-  animation: tag-inline-editor-in 180ms var(--ds-ease-settle) both;
+  animation: tag-inline-editor-in 220ms var(--ds-ease-settle) both;
 }
 
 :root[data-motion-input="keyboard"] .tag-inline-editor-enter {
@@ -1072,6 +1088,24 @@ body {
       transform: translate3d(0, 6px, 0);
     }
   }
+}
+
+/*
+  Section change as one continuous move. The outgoing pane is kept as an inert
+  snapshot that fades during the first third, and the arriving content is moved
+  in by options-section-transition.ts after the move is half done, so the mount
+  entrance below must stay out of the way while a swap runs.
+*/
+.options-section-ghost {
+  position: fixed;
+  z-index: 40;
+  overflow: hidden;
+  pointer-events: none;
+  contain: paint;
+}
+
+html[data-section-swap] .options-motion-ready .options-main-scroll > section:not([hidden]) > :is(.options-interactive-surface, dl.options-interactive-surface, .curator-ai-card, form) {
+  transition: none;
 }
 
 .options-main-scroll::before {
