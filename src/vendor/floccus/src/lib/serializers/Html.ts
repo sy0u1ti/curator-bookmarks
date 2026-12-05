@@ -1,6 +1,5 @@
 import Serializer, { IDeserializedFile } from '../interfaces/Serializer'
 import { Bookmark, Folder, ItemLocation, TItem } from '../Tree'
-import * as cheerio from 'cheerio'
 import { assignDerivedIds, mustPersistDerivedIds } from './DerivedIds'
 
 class HtmlSerializer implements Serializer {
@@ -50,80 +49,129 @@ class HtmlSerializer implements Serializer {
 
 export default new HtmlSerializer()
 
-// The following code is based on https://github.com/hold-baby/bookmark-file-parser
-// Copyright (c) 2019 hold-baby
-// MIT License
+const NAMED_HTML_ENTITIES: Record<string, string> = {
+  amp: '&',
+  lt: '<',
+  gt: '>',
+  quot: '"',
+  apos: "'",
+  nbsp: '\u00a0'
+}
 
-export const getRootFolder = (body: cheerio.Cheerio<any>) => {
-  const h3 = body.find('h3').first()
+function decodeHtmlEntities(input: string): string {
+  if (!input || !input.includes('&')) return input
+  return input.replace(/&(?:#x([0-9a-fA-F]+)|#([0-9]+)|([a-zA-Z]+));/g, (match, hex, dec, named) => {
+    if (hex) {
+      const code = Number.parseInt(hex, 16)
+      return Number.isFinite(code) ? String.fromCodePoint(code) : match
+    }
+    if (dec) {
+      const code = Number.parseInt(dec, 10)
+      return Number.isFinite(code) ? String.fromCodePoint(code) : match
+    }
+    if (named) {
+      const decoded = NAMED_HTML_ENTITIES[named.toLowerCase()]
+      return decoded !== undefined ? decoded : match
+    }
+    return match
+  })
+}
 
-  const isChrome = typeof h3.attr('personal_toolbar_folder') === 'string'
-
-  if (isChrome) {
-    return body.children('dl').first()
+function parseHtmlAttributes(raw: string): Record<string, string> {
+  const attrs: Record<string, string> = {}
+  if (!raw) return attrs
+  const attrPattern = /([a-zA-Z_:][-a-zA-Z0-9_:.]*)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+)))?/g
+  let match: RegExpExecArray | null
+  while ((match = attrPattern.exec(raw)) !== null) {
+    const name = match[1].toLowerCase()
+    const value = match[2] ?? match[3] ?? match[4] ?? ''
+    attrs[name] = decodeHtmlEntities(value)
   }
+  return attrs
+}
 
-  const isSafari = typeof h3.attr('folded') === 'string'
-
-  if (isSafari) {
-    return body
-  }
-
-  const isIE = typeof h3.attr('item_id') === 'string'
-
-  if (isIE) {
-    return body.children('dl').first()
-  }
-
-  const isFireFox = h3.text() === 'Mozilla Firefox'
-
-  if (isFireFox) {
-    return body.children('dl').first()
-  }
-
-  return body.children('dl').first()
+function stripInnerTags(raw: string): string {
+  return decodeHtmlEntities(raw.replace(/<[^>]*>/g, ''))
 }
 
 export const parseByString = (content: string) => {
-  const $ = cheerio.load(content)
-
-  const body = $('body')
   const root: TItem<typeof ItemLocation.SERVER>[] = []
-  const rdt = getRootFolder(body).children('dt')
+  const stack: Array<{ children: TItem<typeof ItemLocation.SERVER>[]; parentId?: string | number }> = [
+    { children: root, parentId: undefined }
+  ]
+  let pendingFolder: Folder<typeof ItemLocation.SERVER> | null = null
 
-  const parseNode = (node: cheerio.Cheerio<any>, parentId?: string|number) => {
-    const eq0 = node.children().eq(0)
-    const title = typeof eq0.text() !== 'undefined' ? eq0.text() : ''
-    let url = ''
-    // Items without an id get one from assignDerivedIds once the tree is complete
-    const id = eq0.attr('id') || undefined
-    let children: TItem<typeof ItemLocation.SERVER>[] = []
+  // Strip HTML comments before scanning tags so commented-out tags never interfere.
+  const cleaned = content.replace(/<!--[\s\S]*?-->/g, '')
+  const tokenPattern = /<(\/)?(dl|h3|a)\b([^>]*)>/gi
+  let match: RegExpExecArray | null
 
-    switch (eq0[0].name) {
-      case 'h3':
-        // folder
-        const dl = node.children('dl').first()
-        const dts = dl.children()
+  while ((match = tokenPattern.exec(cleaned)) !== null) {
+    const isClosing = Boolean(match[1])
+    const tag = match[2].toLowerCase()
+    const rawAttrs = match[3] || ''
 
-        const ls = dts.toArray().map((ele) => {
-          if (ele.name !== 'dt') return null
-          return parseNode($(ele), id)
-        })
-        children = ls.filter((item) => item !== null) as TItem<typeof ItemLocation.SERVER>[]
-        return new Folder({id, title, parentId, children, location: ItemLocation.SERVER})
-      case 'a':
-        // site
-        url = eq0.attr('href') || ''
-        return new Bookmark({id, title, url, parentId, location: ItemLocation.SERVER})
+    if (tag === 'dl') {
+      if (isClosing) {
+        pendingFolder = null
+        if (stack.length > 1) {
+          stack.pop()
+        }
+      } else if (pendingFolder) {
+        stack.push({ children: pendingFolder.children, parentId: pendingFolder.id })
+        pendingFolder = null
+      } else {
+        const top = stack[stack.length - 1]
+        stack.push({ children: top.children, parentId: top.parentId })
+      }
+      continue
     }
-    throw new Error('Failed to parse')
-  }
 
-  rdt.each((_, item) => {
-    const node = $(item)
-    const child = parseNode(node)
-    root.push(child)
-  })
+    if (isClosing) continue
+
+    if (tag === 'h3' || tag === 'a') {
+      const contentStart = tokenPattern.lastIndex
+      const closeTag = tag === 'h3' ? /<\/h3\s*>/i : /<\/a\s*>/i
+      const rest = cleaned.slice(contentStart)
+      const closeMatch = closeTag.exec(rest)
+      const rawText = closeMatch ? rest.slice(0, closeMatch.index) : ''
+      if (closeMatch) {
+        tokenPattern.lastIndex = contentStart + closeMatch.index + closeMatch[0].length
+      }
+      const attrs = parseHtmlAttributes(rawAttrs)
+      const id = attrs.id || undefined
+      const title = stripInnerTags(rawText)
+      const parent = stack[stack.length - 1]
+
+      if (tag === 'h3') {
+        const folder = new Folder({
+          id,
+          title,
+          parentId: parent.parentId,
+          children: [],
+          location: ItemLocation.SERVER
+        })
+        parent.children.push(folder)
+        pendingFolder = folder
+      } else {
+        pendingFolder = null
+        const url = attrs.href || ''
+        // A file has nothing to hide: a bookmark without TAGS has no tags, so
+        // this is never undefined ("unknown"), or removing the last tag of a
+        // bookmark could never reach the other clients
+        parent.children.push(
+          new Bookmark({
+            id,
+            title,
+            url,
+            parentId: parent.parentId,
+            tags: (attrs.tags || '').split(','),
+            location: ItemLocation.SERVER
+          })
+        )
+      }
+    }
+  }
 
   return root
 }

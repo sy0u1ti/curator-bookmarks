@@ -127,6 +127,28 @@ export default class SyncProcess {
   // Test-only: when set, the sync self-cancels deterministically once this many
   // actions have been executed, instead of relying on a wall-clock timer.
   protected interruptAfterActions: number | null = null
+  // Test-only: cancel right after the server plan has been committed, before
+  // any local action, to exercise the resume path between the two.
+  protected interruptAfterCommit = false
+
+  /** Whether the server plan has been made durable (see #commitServer) */
+  protected serverCommitted = false
+  /**
+   * Whether server reorderings have been executed but not yet committed.
+   *
+   * The reorders leave their diff as each one is executed, but a staged file
+   * backend only makes them durable in the second commit (see
+   * #executeServerReorders). Persisting in between would record them as done
+   * although the server never got them -- a resume would then lose them.
+   * Account#canPersistProgress consults this for such a backend.
+   */
+  protected serverReordersPending = false
+  /**
+   * What the adapter said the committed server state is (the Git oid, a tree
+   * hash, ...). Opaque here; a continuation carries it so that a resumed sync
+   * knows the server plan does not have to be executed again.
+   */
+  protected committedRevision: string | null = null
 
   protected isFirefox: boolean
 
@@ -148,6 +170,8 @@ export default class SyncProcess {
   // A check for pending changes (#2403) stops as soon as it knows what the
   // sync would do -- see setPlanOnly
   protected planOnly = false
+  /** How many local bookmarks the server refused this run; undefined if the local tree was restored from a continuation */
+  protected ignoredBookmarksCount: number | undefined = undefined
 
   constructor(
     mappings:Mappings,
@@ -448,6 +472,25 @@ export default class SyncProcess {
     return this.actionsDone || 0
   }
 
+  /** Whether the server plan has been committed and need not be executed again */
+  hasCommittedServer(): boolean {
+    return this.serverCommitted
+  }
+
+  /**
+   * Whether server reorderings have been executed but not committed yet.
+   * A backend that stages its changes may not persist anything while this
+   * holds (see Account#canPersistProgress).
+   */
+  hasPendingServerReorders(): boolean {
+    return this.serverReordersPending
+  }
+
+  /** What the adapter reported after the commit, if anything */
+  getCommittedRevision(): string | null {
+    return this.committedRevision
+  }
+
   getMappingsInstance(): Mappings {
     return this.mappings
   }
@@ -550,6 +593,11 @@ export default class SyncProcess {
     this.interruptAfterActions = actions
   }
 
+  /** Test-only: stop right after the server plan has been committed */
+  setInterruptAfterCommit(interrupt = true): void {
+    this.interruptAfterCommit = interrupt
+  }
+
   async updateProgress():Promise<void> {
     if (typeof this.actionsDone === 'undefined' || this.actionsDone === null) {
       this.actionsDone = 0
@@ -578,6 +626,73 @@ export default class SyncProcess {
       this.actionsDone
     )
     Logger.log(`Executed ${this.actionsDone} actions from ${this.actionsPlanned} actions`)
+  }
+
+  /**
+   * Make the server side of the sync durable before the local plan runs.
+   *
+   * File-snapshot backends stage their changes in memory and only upload them
+   * when asked, so the strategies call this once the server stages have been
+   * executed. Until this returns, no local action may run: a failed upload
+   * would otherwise leave the local tree carrying changes the server never got
+   * (and, for an adapter whose changes are already durable, a continuation
+   * that skips the server work would lose them for good).
+   *
+   * A failed commit leaves the mappings this run added pointing at server
+   * items that never came into existence. Nothing persisted them, though --
+   * Account#canPersistProgress writes nothing before the commit -- so the next
+   * sync loads the mappings the last successful sync stored. The adapter's own
+   * state (id counter, initial tree hash, upload flag, cached tree) needs no
+   * rollback either: the failed sync ends, and the next one's onSyncStart
+   * reads it all from the server file again.
+   *
+   * Adapters that write every action straight to the server (no onSyncCommit)
+   * have nothing to commit: their server plan is durable once its actions ran.
+   */
+  protected async commitServer(): Promise<void> {
+    const firstCommit = !this.serverCommitted
+    const commit = this.server.onSyncCommit
+    if (typeof commit !== 'function') {
+      // Every action already went to the server as it was executed
+      this.serverCommitted = true
+      this.serverReordersPending = false
+      if (!this.committedRevision) {
+        this.committedRevision = 'per-action'
+      }
+      return
+    }
+
+    const revision: string | null = (await commit.call(this.server)) ?? null
+
+    this.serverCommitted = true
+    this.serverReordersPending = false
+    if (revision) {
+      this.committedRevision = revision
+    } else if (!this.committedRevision) {
+      // The adapter has nothing that identifies the state; all a continuation
+      // needs to know is that the server plan no longer has to run
+      this.committedRevision = 'committed'
+    }
+    Logger.log(`Committed the server plan${revision ? ' at ' + revision : ''}`)
+
+    // Persist the boundary right away (only when the server plan did
+    // something): an interrupt before the first local action then resumes at
+    // the local plan, and a continuation written before the commit -- had one
+    // been allowed -- can't claim the server plan is still pending.
+    if (this.actionsDone) {
+      const progress = Math.min(1, 0.5 + (this.actionsDone / (this.actionsPlanned + 1)) * 0.5)
+      await this.progressCb(progress, this.actionsDone)
+    }
+
+    if (firstCommit && this.interruptAfterCommit) {
+      this.interruptAfterCommit = false
+      Logger.log('INTERRUPT! (after committing the server plan)')
+      this.canceled = true
+      this.throttledProgressCb.cancel()
+      this.server.cancel()
+      this.localTree.cancel()
+      throw new CancelledSyncError()
+    }
   }
 
   async setProgress(json: any) {
@@ -616,6 +731,9 @@ export default class SyncProcess {
         this[member] = json[member]
       }
     }
+    // A continuation written at or after the commit boundary: the server plan
+    // it holds has already been made durable and must not run again.
+    this.serverCommitted = Boolean(this.committedRevision)
   }
 
   setDirection(direction:TItemLocation):void {
@@ -688,13 +806,14 @@ export default class SyncProcess {
       return
     }
 
-    Logger.log({localTreeRoot: this.localTreeRoot, serverTreeRoot: this.serverTreeRoot, cacheTreeRoot: this.cacheTreeRoot})
+    this.logTrees()
 
     if (!this.localScanResult && !this.serverScanResult && !this.localPlanStage1 && !this.serverPlanStage1 && !this.localPlanStage2 && !this.serverPlanStage2 && !this.planStage3Local && !this.planStage3Server) {
       await this.dropDeadMappings()
       await this.repairServerMappings()
       const { localScanResult, serverScanResult } = await this.getDiffs()
-      Logger.log({ localScanResult, serverScanResult })
+      this.logPlan('localScanResult', localScanResult)
+      this.logPlan('serverScanResult', serverScanResult)
       this.localScanResult = localScanResult
       this.serverScanResult = serverScanResult
       this.queueProgressUpdate(0.45, 0)
@@ -743,7 +862,8 @@ export default class SyncProcess {
       throw new CancelledSyncError()
     }
 
-    Logger.log({localPlan: this.localPlanStage2, serverPlan: this.serverPlanStage2})
+    this.logPlan('localPlan', this.localPlanStage2)
+    this.logPlan('serverPlan', this.serverPlanStage2)
 
     if (this.planOnly) {
       Logger.log('Only checking for changes, stopping before executing anything')
@@ -793,12 +913,12 @@ export default class SyncProcess {
         Object.values(this.localPlanStage2 || this.planStage3Local).reduce((acc, diff) => diff.peekActions().length + acc, 0)
     }
 
-    if (this.serverPlanStage2) {
+    if (this.serverPlanStage2 && !this.serverCommitted) {
       Logger.log('Executing server stage2 plan')
       await this.executeStage2(this.server, this.serverPlanStage2, ItemLocation.SERVER, this.serverDonePlan, this.prelimServerReorders)
     }
 
-    if (!this.planStage3Server) {
+    if (!this.planStage3Server && this.serverPlanStage2) {
       if (this.canceled) {
         throw new CancelledSyncError()
       }
@@ -821,9 +941,20 @@ export default class SyncProcess {
       }
     }
 
-    if (this.planStage3Server) {
+    if (this.planStage3Server && !this.serverCommitted) {
       Logger.log('Executing server stage 3 plan')
       await this.executeStage3(this.server, this.planStage3Server, ItemLocation.SERVER, this.serverDonePlan)
+    }
+
+    if (this.canceled) {
+      throw new CancelledSyncError()
+    }
+
+    // The server takes the changes before the local tree does: a failed upload
+    // then leaves the local side as it was, instead of carrying a merged state
+    // the server never accepted.
+    if (!this.serverCommitted) {
+      await this.commitServer()
     }
 
     if (this.canceled) {
@@ -943,20 +1074,59 @@ export default class SyncProcess {
 
     if ('orderFolder' in this.server) {
       Logger.log('Executing reorderings')
-      if (isTest) {
-        // Sequential under test so the two trees' mutations don't interleave
-        // through microtask order.
-        await this.executeReorderings(this.server, this.serverReorders)
-        await this.executeReorderings(this.localTree, this.localReorders)
-      } else {
-        await Promise.all([
-          this.executeReorderings(this.server, this.serverReorders),
-          this.executeReorderings(this.localTree, this.localReorders),
-        ])
+      // The server's order is committed before the local one is touched, for
+      // the same reason as the rest of the server plan: a failed upload must
+      // not leave the local tree ordered differently from the server.
+      await this.executeServerReorders(this.serverReorders)
+      if (this.canceled) {
+        throw new CancelledSyncError()
       }
+      await this.executeReorderings(this.localTree, this.localReorders)
     }
 
     this.throttledProgressCb.cancel()
+  }
+
+  /**
+   * Apply the reorders that change the server's order, then commit them.
+   *
+   * A staged backend only makes them durable in the commit. While they are
+   * being drained, persistence is suspended (see #serverReordersPending), so
+   * a continuation cannot record a reorder the server never got; a resume then
+   * replays it from the diff instead. No commit is made when nothing reached
+   * the server -- an order-preserving backend would otherwise hash and upload
+   * its unchanged tree on every sync -- unless the server plan itself is still
+   * uncommitted.
+   */
+  protected async executeServerReorders(
+    reorderings: Diff<TItemLocation, TItemLocation, ReorderAction<TItemLocation, TItemLocation>>
+  ): Promise<void> {
+    if (!('orderFolder' in this.server)) {
+      return
+    }
+    if (!reorderings || reorderings.peekActions().length === 0) {
+      if (!this.serverCommitted) {
+        await this.commitServer()
+      }
+      return
+    }
+
+    // Close the gap left by the throttled progress callback before persistence
+    // is suspended. Local CREATEs may have finished since the first commit and
+    // a failure of the reorder commit must resume after them, not repeat them.
+    if (this.actionsDone) {
+      const progress = Math.min(1, 0.5 + (this.actionsDone / (this.actionsPlanned + 1)) * 0.5)
+      await this.progressCb(progress, this.actionsDone)
+    }
+    this.serverReordersPending = true
+    const applied = await this.executeReorderings(this.server, reorderings)
+    if (this.canceled) {
+      throw new CancelledSyncError()
+    }
+    if (applied > 0 || !this.serverCommitted) {
+      await this.commitServer()
+    }
+    this.serverReordersPending = false
   }
 
   protected async prepareSync() {
@@ -986,7 +1156,21 @@ export default class SyncProcess {
       Logger.log('Retrieving local tree')
       const localTreeRoot = await this.localTree.getBookmarksTree()
       Logger.log('Filtering out unaccepted local bookmarks')
-      this.filterOutUnacceptedBookmarks(localTreeRoot)
+      const ignored: Bookmark<typeof ItemLocation.LOCAL>[] = []
+      filterUnacceptedBookmarks(localTreeRoot, (bm) => {
+        const accepted = this.server.acceptsBookmark(bm)
+        if (!accepted) {
+          ignored.push(bm as Bookmark<typeof ItemLocation.LOCAL>)
+        }
+        return accepted
+      })
+      this.ignoredBookmarksCount = ignored.length
+      if (ignored.length) {
+        Logger.log(
+          `Ignoring ${ignored.length} local bookmarks the server does not accept:`,
+          ignored.map((bm) => ({ id: bm.id, title: bm.title, url: bm.url }))
+        )
+      }
       if (this.server instanceof NextcloudBookmarksAdapter) {
         Logger.log('Filtering out duplicate bookmarks')
         await this.filterOutDuplicatesInTheSameFolder(localTreeRoot)
@@ -1097,6 +1281,15 @@ export default class SyncProcess {
    * hashes of the folders above can be dropped -- these trees carry their
    * hashes with them now (see CachingAdapter#invalidateHashes).
    */
+  /**
+   * How many local bookmarks this run left out because the server doesn't
+   * accept them; undefined if this run didn't read the local tree itself
+   * (resumed from a continuation)
+   */
+  getIgnoredBookmarksCount(): number | undefined {
+    return this.ignoredBookmarksCount
+  }
+
   filterOutUnacceptedBookmarks(tree: Folder<TItemLocation>): boolean {
     return filterUnacceptedBookmarks(tree, (bm) => this.server.acceptsBookmark(bm))
   }
@@ -1170,6 +1363,39 @@ export default class SyncProcess {
         duplicates
       )
     return changed
+  }
+
+  /**
+   * The three trees in full, once per sync: Logger.log only gets a summary of a
+   * folder (see Folder#inspect), and these are what a debug log is read against.
+   */
+  protected logTrees(): void {
+    const trees = {
+      localTreeRoot: this.localTreeRoot,
+      serverTreeRoot: this.serverTreeRoot,
+      cacheTreeRoot: this.cacheTreeRoot,
+    }
+    for (const [name, tree] of Object.entries(trees)) {
+      Logger.logLines(name, tree ? tree.inspect() : String(tree))
+    }
+  }
+
+  /**
+   * Every action of a plan (or scan result, or a single Diff), one entry per
+   * action without the payloads' subtrees -- Logger.log would cut a plan of a
+   * few thousand actions off at MAX_LINE_LENGTH.
+   */
+  protected logPlan(name: string, plan: object | null): void {
+    if (!plan) {
+      Logger.log(`${name}: ${plan}`)
+      return
+    }
+    const diffs = (plan instanceof Diff ? { actions: plan } : plan) as Record<string, Diff<TItemLocation, TItemLocation, Action<TItemLocation, TItemLocation>> | null>
+    const text = Object.entries(diffs)
+      .filter(([, diff]) => diff && diff.peekActions().length)
+      .map(([type, diff]) => `${type} (${diff.peekActions().length}): ${diff.inspect()}`)
+      .join('\n')
+    Logger.logLines(name, text || '(no actions)')
   }
 
   async getDiffs():Promise<{localScanResult:ScanResult<typeof ItemLocation.LOCAL, TItemLocation>, serverScanResult:ScanResult<typeof ItemLocation.SERVER, TItemLocation>}> {
@@ -2267,13 +2493,23 @@ export default class SyncProcess {
     return newReorders
   }
 
-  async executeReorderings(resource:OrderFolderResource<TItemLocation>, reorderings:Diff<TItemLocation, TItemLocation, ReorderAction<TItemLocation, TItemLocation>>):Promise<void> {
+  /**
+   * Execute the given reorders on a resource.
+   *
+   * @returns how many actions actually changed the resource's order -- a
+   *   reorder can turn out to be a no-op (the resource says so, see
+   *   OrderFolderResource#orderFolder), and a staged backend must not commit a
+   *   second time for one. An action with nothing to order is retracted without
+   *   a write either.
+   */
+  async executeReorderings(resource:OrderFolderResource<TItemLocation>, reorderings:Diff<TItemLocation, TItemLocation, ReorderAction<TItemLocation, TItemLocation>>):Promise<number> {
     Logger.log('Executing reorderings')
-    Logger.log({ reorderings })
+    this.logPlan('reorderings', reorderings)
 
     const isUsingTabs = await this.localTree.isUsingBrowserTabs?.()
 
     let iterations = 0
+    let applied = 0
     await Parallel.each(reorderings.getActions(), async(action) => {
       if (++iterations % 1000 === 0) {
         await yieldToEventLoop()
@@ -2292,10 +2528,10 @@ export default class SyncProcess {
 
       const items = {}
       try {
-        await Promise.race([
+        const changed = await Promise.race([
           resource.orderFolder(item.id, action.order
             // in rare situations the diff generates a REMOVE for an item that is still in the tree,
-            // make sure to sort out those failed mapings (value: undefined)
+            // make sure to sort out those failed mappings (value: undefined)
             // also make sure that items are unique
             .filter(item => {
               if (items[item.type + '' + item.id]) {
@@ -2307,13 +2543,21 @@ export default class SyncProcess {
           ),
           this.cancelPromise,
         ])
+        if (changed !== false) {
+          applied++
+        }
       } catch (e) {
         Logger.log('Failed to execute REORDER: ' + e.message + '\nMoving on.')
         Logger.log(e)
+        // Whether the order changed is unknown, so a staged backend has to
+        // commit: skipping it because nothing was counted could leave a
+        // partially applied reorder unpersisted.
+        applied++
       }
       reorderings.retract(action)
       await this.updateProgress()
     }, isUsingTabs ? 1 : ACTION_CONCURRENCY)
+    return applied
   }
 
   async addMapping(resource:TResource<TItemLocation>, item:TItem<TItemLocation>, newId:string|number):Promise<void> {
@@ -2467,6 +2711,7 @@ export default class SyncProcess {
     let iterations = 0
     return {
       strategy: 'default',
+      committedRevision: this.committedRevision,
       ...this.staticContinuation,
       ...(Object.fromEntries(
         await Parallel.map(
@@ -2589,7 +2834,7 @@ export default class SyncProcess {
 
     return {
       strategy: this.getStrategyName(),
-      meta: { ...this.staticContinuation },
+      meta: { ...this.staticContinuation, committedRevision: this.committedRevision },
       members,
       diffs: diffs.filter(diff => diff.replace || diff.added.length || diff.removed.length),
       diffIds: [...this.continuationDiffs.keys()],

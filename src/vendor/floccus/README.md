@@ -4,10 +4,9 @@ Bookmark sync in Curator is the sync engine of [floccus](https://github.com/floc
 by Marcel Klehr and contributors, licensed under the Mozilla Public License 2.0 (`LICENSE.txt`).
 
 - Upstream: `https://github.com/floccusaddon/floccus`, branch `develop`
-- Base version: 5.13.0, commit `638b3dc7c4e18834c64f2c8dd41ea6dd7b44d626` (2026-11-08)
-- Linkwarden adapter: `efa8ec4ae3828ec2f0cbfc30cec9ad9adb57c56a`, verified 2026-11-15.
-  Includes optional link/collection ordering for Linkwarden 2.17+. New Curator
-  profiles enable it; existing or imported profiles retain their previous setting.
+- Base version: 5.14.0, commit `8a0b409713e0373ae0a1378606779949b422a217` (2026-12-04)
+- Includes Linkwarden 2.17+ link/collection ordering, PR #2430 (caching-adapter tag sync), PR #2439 (file-backend sync reliability, Git conditional writes/conflict retry/lease, server-before-local commit, continuation preservation), PR #2442 (Karakeep scope check), PR #2444 (LocalTabs reload avoidance), Edge URL normalization, and Logger truncation.
+- Local size trims: `serializers/Html.ts` uses a lightweight native Netscape HTML parser (same tag/attribute semantics without bundling `cheerio`), and `LocalTabs.ts` / `adapters/NextcloudBookmarks.ts` use native `Set` / `flatMap` instead of `lodash`.
 
 Every file in this directory is covered by the MPL 2.0, including the ones written for Curator.
 The rest of Curator stays under its own licence; the MPL applies per file.

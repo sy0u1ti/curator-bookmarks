@@ -8,7 +8,6 @@ import { Base64 } from 'js-base64'
 import AsyncLock from 'async-lock'
 import * as Parallel from 'async-parallel'
 import PQueue from 'p-queue'
-import flatten from 'lodash/flatten'
 import {
   BulkImportResource,
   ClickCountResource, ICapabilities, IHashSettings,
@@ -292,24 +291,22 @@ export default class NextcloudBookmarksAdapter implements Adapter, BulkImportRes
         i++
       } while (json.data.length === PAGE_SIZE)
 
-      const bookmarks = flatten(
-        data.map((bm) => {
-          const bookmark = {
-            id: bm.id as number | string,
-            url: (bm.target || bm.url) as string,
-            title: bm.title as string,
-            tags: bm.tags as string[],
-            parentId: null,
-            location: ItemLocation.SERVER,
-          }
+      const bookmarks = data.flatMap((bm) => {
+        const bookmark = {
+          id: bm.id as number | string,
+          url: (bm.target || bm.url) as string,
+          title: bm.title as string,
+          tags: bm.tags as string[],
+          parentId: null,
+          location: ItemLocation.SERVER,
+        }
 
-          return bm.folders.map((parentId) => {
-            const b = { ...bookmark }
-            b.parentId = parentId
-            return new Bookmark(b)
-          })
+        return bm.folders.map((parentId) => {
+          const b = { ...bookmark }
+          b.parentId = parentId
+          return new Bookmark(b)
         })
-      )
+      })
 
       Logger.log('Received bookmarks from server', bookmarks)
       this.list = bookmarks
@@ -791,7 +788,7 @@ export default class NextcloudBookmarksAdapter implements Adapter, BulkImportRes
   async createBookmark(bm:Bookmark<typeof ItemLocation.SERVER>):Promise<string|number> {
     Logger.log('(nextcloud-folders)CREATE', bm)
 
-    // We need this lock to avoid creating two boomarks with the same url
+    // We need this lock to avoid creating two bookmarks with the same url
     // in parallel
     return this.bookmarkLock.acquire(bm.url, async() => {
       let newParentFolder
