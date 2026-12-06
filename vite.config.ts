@@ -299,7 +299,7 @@ function sharedCoreChunks(id: string): string | undefined {
   if (normalizedId.includes('/src/shared/text.ts')) {
     return 'shared-text'
   }
-  if (normalizedId.includes('/src/shared/constants.ts')) {
+  if (normalizedId.includes('/src/shared/constants.ts') || normalizedId.includes('vite/preload-helper')) {
     return 'shared-constants'
   }
   if (normalizedId.includes('/src/shared/format.ts')) {
@@ -309,9 +309,31 @@ function sharedCoreChunks(id: string): string | undefined {
     normalizedId.includes('/src/shared/storage.ts') ||
     normalizedId.includes('/src/shared/bookmark-tags.ts') ||
     normalizedId.includes('/src/shared/content-snapshots.ts') ||
+    normalizedId.includes('/src/shared/content-snapshot-search.ts') ||
+    normalizedId.includes('/src/shared/gzip-codec.ts') ||
+    normalizedId.includes('/src/shared/url-cleaner.ts') ||
+    normalizedId.includes('/src/shared/bookmark-highlights.ts') ||
+    normalizedId.includes('/src/shared/bookmark-reminders.ts') ||
+    normalizedId.includes('/src/shared/read-later.ts') ||
+    normalizedId.includes('/src/shared/bookmark-availability-read.ts') ||
+    normalizedId.includes('/src/shared/bookmark-broken-evidence.ts') ||
     normalizedId.includes('/src/shared/repositories/')
   ) {
     return 'shared-core'
+  }
+  return undefined
+}
+
+function sharedSearchUtilsChunks(id: string): string | undefined {
+  const normalizedId = id.replaceAll('\\', '/')
+  if (
+    normalizedId.includes('/src/shared/search-query.ts') ||
+    normalizedId.includes('/src/shared/search/date.ts') ||
+    normalizedId.includes('/src/shared/search/content-identity.ts') ||
+    normalizedId.includes('/src/shared/search/frecency.ts') ||
+    normalizedId.includes('/src/shared/search/pinyin-match.ts')
+  ) {
+    return 'shared-search-utils'
   }
   return undefined
 }
@@ -373,6 +395,12 @@ export default defineConfig(({ mode }) => {
                 priority: 40,
                 name(id) {
                   return sharedCoreChunks(id)
+                }
+              },
+              {
+                priority: 35,
+                name(id) {
+                  return sharedSearchUtilsChunks(id)
                 }
               },
               {
