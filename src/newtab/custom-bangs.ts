@@ -514,7 +514,8 @@ async function executeCommittedBangWrite<T>(
       })
       return outcome
     } catch (error) {
-      if (!handoffEmitted && ticket && (ticket.sawMatchingEcho || ticket.sawOtherNotice || sawTemporaryListenerNotice)) {
+      const observedTicket = ticket as NonNullable<typeof activeWriteTicket> | null
+      if (!handoffEmitted && observedTicket && (observedTicket.sawMatchingEcho || observedTicket.sawOtherNotice || sawTemporaryListenerNotice)) {
         handoffOnce({ kind: 'needs-revalidation', originEpoch })
       }
       throw error

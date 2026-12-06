@@ -2,14 +2,36 @@ import { STORAGE_KEYS } from '../../shared/constants.js'
 import { getLocalStorage, setLocalStorage, withLocalStorageTransaction } from '../../shared/storage.js'
 import {
   managerState,
-  createEmptyIgnoreRules
+  createEmptyIgnoreRules,
+  type IgnoreRulesStateData,
+  type OptionsConfirmHandler,
+  type OptionsMutationLockClaim
 } from '../shared-options/state.js'
 import { publishIgnoreRules } from '../components/ignore-rules-store.js'
+import type {
+  BookmarkIgnoreRuleViewModel,
+  DomainIgnoreRuleViewModel,
+  FolderIgnoreRuleViewModel,
+  IgnoreRuleKind
+} from '../components/ignore-rules-types.js'
 import { isInteractionLocked } from '../shared-options/utils.js'
 
-export function normalizeIgnoreRules(rawRules) {
+export interface IgnoreRuleCallbacks {
+  claimAvailabilityMutationLock?: OptionsMutationLockClaim
+  confirm?: OptionsConfirmHandler
+  onIgnoreRulesChanged?: () => void
+  onIgnoreRulesError?: (error: unknown) => void
+}
+
+interface IgnoreMatchTarget {
+  id?: string | number
+  domain?: string
+  ancestorIds?: ReadonlyArray<string | number>
+}
+
+export function normalizeIgnoreRules(rawRules: unknown): IgnoreRulesStateData {
   const normalized = createEmptyIgnoreRules()
-  const source = rawRules && typeof rawRules === 'object' ? rawRules : {}
+  const source = rawRules && typeof rawRules === 'object' ? rawRules as Record<string, unknown> : {}
 
   normalized.bookmarks = normalizeBookmarkIgnoreRules(source.bookmarks)
   normalized.domains = normalizeDomainIgnoreRules(source.domains)
@@ -21,50 +43,62 @@ export function normalizeIgnoreRules(rawRules) {
   return normalized
 }
 
-function normalizeBookmarkIgnoreRules(rules) {
+function normalizeBookmarkIgnoreRules(rules: unknown): BookmarkIgnoreRuleViewModel[] {
   if (!Array.isArray(rules)) {
     return []
   }
 
-  return rules.flatMap((combineValue, combineIndex, combineArray) => { const combinedResult = ((rule) => {
-      return {
-        bookmarkId: String(rule?.bookmarkId || '').trim(),
-        title: String(rule?.title || '未命名书签').trim() || '未命名书签',
-        url: String(rule?.url || '').trim(),
-        createdAt: Number(rule?.createdAt) || Date.now()
-      }
-    })(combineValue); return ((rule) => rule.bookmarkId)(combinedResult) ? [combinedResult] : [] })
+  return rules.flatMap((combineValue) => {
+    const rule = combineValue && typeof combineValue === 'object'
+      ? combineValue as Record<string, unknown>
+      : null
+    const combinedResult: BookmarkIgnoreRuleViewModel = {
+      bookmarkId: String(rule?.bookmarkId || '').trim(),
+      title: String(rule?.title || '未命名书签').trim() || '未命名书签',
+      url: String(rule?.url || '').trim(),
+      createdAt: Number(rule?.createdAt) || Date.now()
+    }
+    return combinedResult.bookmarkId ? [combinedResult] : []
+  })
 }
 
-function normalizeDomainIgnoreRules(rules) {
+function normalizeDomainIgnoreRules(rules: unknown): DomainIgnoreRuleViewModel[] {
   if (!Array.isArray(rules)) {
     return []
   }
 
-  return rules.flatMap((combineValue, combineIndex, combineArray) => { const combinedResult = ((rule) => {
-      return {
-        domain: String(rule?.domain || '').trim().toLowerCase(),
-        createdAt: Number(rule?.createdAt) || Date.now()
-      }
-    })(combineValue); return ((rule) => rule.domain)(combinedResult) ? [combinedResult] : [] })
+  return rules.flatMap((combineValue) => {
+    const rule = combineValue && typeof combineValue === 'object'
+      ? combineValue as Record<string, unknown>
+      : null
+    const combinedResult: DomainIgnoreRuleViewModel = {
+      domain: String(rule?.domain || '').trim().toLowerCase(),
+      createdAt: Number(rule?.createdAt) || Date.now()
+    }
+    return combinedResult.domain ? [combinedResult] : []
+  })
 }
 
-function normalizeFolderIgnoreRules(rules) {
+function normalizeFolderIgnoreRules(rules: unknown): FolderIgnoreRuleViewModel[] {
   if (!Array.isArray(rules)) {
     return []
   }
 
-  return rules.flatMap((combineValue, combineIndex, combineArray) => { const combinedResult = ((rule) => {
-      return {
-        folderId: String(rule?.folderId || '').trim(),
-        title: String(rule?.title || '未命名文件夹').trim() || '未命名文件夹',
-        path: String(rule?.path || '').trim(),
-        createdAt: Number(rule?.createdAt) || Date.now()
-      }
-    })(combineValue); return ((rule) => rule.folderId)(combinedResult) ? [combinedResult] : [] })
+  return rules.flatMap((combineValue) => {
+    const rule = combineValue && typeof combineValue === 'object'
+      ? combineValue as Record<string, unknown>
+      : null
+    const combinedResult: FolderIgnoreRuleViewModel = {
+      folderId: String(rule?.folderId || '').trim(),
+      title: String(rule?.title || '未命名文件夹').trim() || '未命名文件夹',
+      path: String(rule?.path || '').trim(),
+      createdAt: Number(rule?.createdAt) || Date.now()
+    }
+    return combinedResult.folderId ? [combinedResult] : []
+  })
 }
 
-function serializeIgnoreRules(ignoreRules) {
+function serializeIgnoreRules(ignoreRules: IgnoreRulesStateData) {
   return {
     bookmarks: ignoreRules.bookmarks.map((rule) => ({
       bookmarkId: rule.bookmarkId,
@@ -115,7 +149,7 @@ function mergeIgnoreRuleChanges<T>(current: T[], previous: T[], next: T[], key: 
   return [...merged.values()]
 }
 
-export function matchesIgnoreRules(result) {
+export function matchesIgnoreRules(result: IgnoreMatchTarget | null | undefined): boolean {
   if (!result) {
     return false
   }
@@ -142,7 +176,11 @@ export function renderIgnoreSection() {
   })
 }
 
-export async function removeIgnoreRule(kind, ruleId, callbacks) {
+export async function removeIgnoreRule(
+  kind: IgnoreRuleKind,
+  ruleId: string,
+  callbacks?: IgnoreRuleCallbacks
+) {
   const releaseMutationLock = await callbacks?.claimAvailabilityMutationLock?.()
   if (!releaseMutationLock) {
     return
@@ -180,7 +218,7 @@ export async function removeIgnoreRule(kind, ruleId, callbacks) {
   }
 }
 
-export async function clearIgnoreRules(kind, callbacks) {
+export async function clearIgnoreRules(kind: IgnoreRuleKind, callbacks?: IgnoreRuleCallbacks) {
   const confirmedRules = normalizeIgnoreRules(managerState.ignoreRules)
   const meta = {
     bookmark: {

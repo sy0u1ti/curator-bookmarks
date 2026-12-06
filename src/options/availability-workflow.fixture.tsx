@@ -31,7 +31,7 @@ const qa = {
           networkEvidence: { requestSent: true, requestedUrl: bookmark.url, method: 'GET', statusCode,
             finalResponseObserved: !permission, redirects: [], timing: {} }
         }], null, false),
-        historyStatus: bookmark.id === 'persistent' ? 'persistent' : 'new',
+        historyStatus: (bookmark.id === 'persistent' ? 'persistent' : 'new') as 'persistent' | 'new',
         abnormalStreak: bookmark.id === 'persistent' ? 2 : 1
       }
     })
@@ -50,7 +50,7 @@ const qa = {
   seedLoginReviews() {
     const results = availabilityState.allBookmarks.filter(bookmark => bookmark.id.startsWith('login-')).map(bookmark => ({
       ...bookmark, status: 'review' as const, finalUrl: bookmark.url, badgeText: '需要登录',
-      detail: '旧版登录误报', errorCode: 'login-required', historyStatus: 'persistent', abnormalStreak: 2
+      detail: '旧版登录误报', errorCode: 'login-required', historyStatus: 'persistent' as const, abnormalStreak: 2
     }))
     availabilityState.reviewResults = results
     availabilityState.failedResults = []

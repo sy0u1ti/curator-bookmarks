@@ -71,6 +71,7 @@ export function buildLightPopupSearchIndex({
     const previous = lightEntriesByRecord.get(bookmark)
     const previousInputs = previous ? entryInputs.get(previous) : null
     if (
+      previous &&
       previousInputs?.bookmark === bookmark &&
       previousInputs.tagRecord === tagRecord &&
       previousInputs.snapshotRecord === snapshotRecord &&

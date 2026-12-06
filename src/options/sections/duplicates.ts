@@ -6,16 +6,26 @@ import {
   rollbackDuplicateMetadataMerge,
   type DuplicateMetadataMergeGroup
 } from '../../shared/duplicate-metadata-merge.js'
-import { availabilityState, aiNamingState, contentSnapshotState, managerState } from '../shared-options/state.js'
+import {
+  availabilityState,
+  aiNamingState,
+  contentSnapshotState,
+  managerState,
+  type DuplicateBookmarkItem,
+  type DuplicateFolderSummary,
+  type DuplicateGroupModel,
+  type DuplicateRecommendationModel
+} from '../shared-options/state.js'
 import {
   isInteractionLocked,
   compareByPathTitle,
   syncSelectionSet
 } from '../shared-options/utils.js'
 import { isBookmarkInFolderSet } from '../../shared/duplicate-scope.js'
-import { deleteBookmarksToRecycle } from './recycle.js'
+import { deleteBookmarksToRecycle, type RecycleSectionCallbacks } from './recycle.js'
 import { publishDuplicateControls } from '../components/duplicate-controls-store.js'
 import { publishDuplicateGroups } from '../components/duplicate-groups-store.js'
+import type { DuplicateSelectionStatsViewModel } from '../components/duplicate-groups-types.js'
 
 const DUPLICATE_STRATEGY_LABELS = {
   recommended: '按推荐选择',
@@ -27,14 +37,41 @@ const DUPLICATE_STRATEGY_LABELS = {
   recent: '保留最近访问',
   'scope-or-shorter': '保留当前范围',
   folder: '保留指定文件夹'
+} as const
+
+type DuplicateStrategyKey = keyof typeof DUPLICATE_STRATEGY_LABELS
+
+export interface DuplicateSectionCallbacks {
+  renderAvailabilitySection: () => void
+  recycleCallbacks: RecycleSectionCallbacks
+}
+
+interface DuplicateSummary {
+  totalGroups: number
+  deleteCandidates: number
+  crossFolderGroups: number
+  sameFolderGroups: number
+  titleVariantGroups: number
+  highRiskGroups: number
+  lowRiskGroups: number
+  selectedItems: number
+}
+
+interface DuplicateStrategySelectionResult {
+  groupCount: number
+  deleteCount: number
+  keepCount: number
 }
 
 export interface BuildDuplicateGroupsOptions {
   excludedFolderIds?: Iterable<string>
 }
 
-export function buildDuplicateGroups(bookmarks, options: BuildDuplicateGroupsOptions = {}) {
-  const groupMap = new Map()
+export function buildDuplicateGroups(
+  bookmarks: ReadonlyArray<DuplicateBookmarkItem>,
+  options: BuildDuplicateGroupsOptions = {}
+): DuplicateGroupModel[] {
+  const groupMap = new Map<string, DuplicateBookmarkItem[]>()
   const excludedFolderIds = new Set(
     [...(options.excludedFolderIds || [])].flatMap(folderId => { const mappedResult = String(folderId || '').trim(); return mappedResult ? [mappedResult] : [] })
   )
@@ -53,14 +90,17 @@ export function buildDuplicateGroups(bookmarks, options: BuildDuplicateGroupsOpt
       continue
     }
 
-    if (!groupMap.has(duplicateKey)) {
-      groupMap.set(duplicateKey, [])
+    let groupItems = groupMap.get(duplicateKey)
+    if (!groupItems) {
+      groupItems = []
+      groupMap.set(duplicateKey, groupItems)
     }
 
-    groupMap.get(duplicateKey).push(bookmark)
+    groupItems.push(bookmark)
   }
 
-  return [...groupMap.entries()].flatMap((combineValue, combineIndex, combineArray) => { if (!(([, items]) => items.length > 1)(combineValue)) return []; const combinedResult = (([key, items]) => buildDuplicateGroupModel(key, items))(combineValue); return [combinedResult] })
+  return [...groupMap.entries()]
+    .flatMap(([key, items]) => items.length > 1 ? [buildDuplicateGroupModel(key, items)] : [])
     .sort((left, right) => {
       return (
         right.riskWeight - left.riskWeight ||
@@ -78,7 +118,7 @@ export function refreshDuplicateRecommendations(): void {
   )
 }
 
-function buildDuplicateGroupModel(key, items) {
+function buildDuplicateGroupModel(key: string, items: DuplicateBookmarkItem[]): DuplicateGroupModel {
   const sortedItems = items.slice().sort(compareDuplicateItemsByNewest)
   const rankedItems = rankDuplicateGroupItems(sortedItems)
   const folders = collectDuplicateFolders(sortedItems)
@@ -119,9 +159,17 @@ function buildDuplicateGroupModel(key, items) {
   }
 }
 
-function rankDuplicateGroupItems(sortedItems) {
+function rankDuplicateGroupItems(sortedItems: DuplicateBookmarkItem[]) {
   const [firstItem] = sortedItems
-  const ranked = {
+  const ranked: {
+    latestItem: DuplicateBookmarkItem | null
+    oldestItem: DuplicateBookmarkItem | null
+    shorterPathItem: DuplicateBookmarkItem | null
+    fullerTitleItem: DuplicateBookmarkItem | null
+    taggedItem: DuplicateBookmarkItem | null
+    newTabSourceItem: DuplicateBookmarkItem | null
+    recentItem: DuplicateBookmarkItem | null
+  } = {
     latestItem: firstItem || null,
     oldestItem: firstItem || null,
     shorterPathItem: firstItem || null,
@@ -132,22 +180,22 @@ function rankDuplicateGroupItems(sortedItems) {
   }
 
   for (const item of sortedItems) {
-    if (compareDuplicateItemsByOldest(item, ranked.oldestItem) < 0) {
+    if (!ranked.oldestItem || compareDuplicateItemsByOldest(item, ranked.oldestItem) < 0) {
       ranked.oldestItem = item
     }
-    if (compareDuplicateItemsByShorterPath(item, ranked.shorterPathItem) < 0) {
+    if (!ranked.shorterPathItem || compareDuplicateItemsByShorterPath(item, ranked.shorterPathItem) < 0) {
       ranked.shorterPathItem = item
     }
-    if (compareDuplicateItemsByFullerTitle(item, ranked.fullerTitleItem) < 0) {
+    if (!ranked.fullerTitleItem || compareDuplicateItemsByFullerTitle(item, ranked.fullerTitleItem) < 0) {
       ranked.fullerTitleItem = item
     }
-    if (compareDuplicateItemsByTagSignal(item, ranked.taggedItem) < 0) {
+    if (!ranked.taggedItem || compareDuplicateItemsByTagSignal(item, ranked.taggedItem) < 0) {
       ranked.taggedItem = item
     }
-    if (compareDuplicateItemsByNewTabSource(item, ranked.newTabSourceItem) < 0) {
+    if (!ranked.newTabSourceItem || compareDuplicateItemsByNewTabSource(item, ranked.newTabSourceItem) < 0) {
       ranked.newTabSourceItem = item
     }
-    if (compareDuplicateItemsByRecentActivity(item, ranked.recentItem) < 0) {
+    if (!ranked.recentItem || compareDuplicateItemsByRecentActivity(item, ranked.recentItem) < 0) {
       ranked.recentItem = item
     }
   }
@@ -155,9 +203,9 @@ function rankDuplicateGroupItems(sortedItems) {
   return ranked
 }
 
-function collectDuplicateFolders(items) {
-  const seenFolders = new Set()
-  const folders = []
+function collectDuplicateFolders(items: DuplicateBookmarkItem[]): DuplicateFolderSummary[] {
+  const seenFolders = new Set<string>()
+  const folders: DuplicateFolderSummary[] = []
 
   for (const item of items) {
     const folderId = String(item.parentId || '')
@@ -188,7 +236,17 @@ function buildDuplicateRecommendation({
   recentItem,
   isCrossFolder,
   hasTitleVariants
-}) {
+}: {
+  latestItem: DuplicateBookmarkItem | null
+  oldestItem: DuplicateBookmarkItem | null
+  shorterPathItem: DuplicateBookmarkItem | null
+  fullerTitleItem: DuplicateBookmarkItem | null
+  taggedItem: DuplicateBookmarkItem | null
+  newTabSourceItem: DuplicateBookmarkItem | null
+  recentItem: DuplicateBookmarkItem | null
+  isCrossFolder: boolean
+  hasTitleVariants: boolean
+}): DuplicateRecommendationModel {
   if (hasDuplicateTagSignal(taggedItem)) {
     const tagReason = getDuplicateTagRecommendationReason(taggedItem)
     return {
@@ -267,7 +325,11 @@ export function renderDuplicateSection() {
   })
 }
 
-function buildDuplicateControlsState(summary, selectionStats, visibleGroups) {
+function buildDuplicateControlsState(
+  summary: DuplicateSummary,
+  selectionStats: DuplicateSelectionStatsViewModel,
+  visibleGroups: DuplicateGroupModel[]
+) {
   const candidateCount = visibleGroups.reduce((count, group) => count + Math.max(0, group.items.length - 1), 0)
 
   return {
@@ -283,7 +345,11 @@ function buildDuplicateControlsState(summary, selectionStats, visibleGroups) {
   }
 }
 
-export function toggleDuplicateItemSelection(bookmarkId, checked, callbacks) {
+export function toggleDuplicateItemSelection(
+  bookmarkId: unknown,
+  checked: boolean | undefined,
+  callbacks: Pick<DuplicateSectionCallbacks, 'renderAvailabilitySection'>
+) {
   const normalizedBookmarkId = String(bookmarkId || '').trim()
   if (isInteractionLocked() || !normalizedBookmarkId) {
     return
@@ -302,7 +368,11 @@ export function toggleDuplicateItemSelection(bookmarkId, checked, callbacks) {
   callbacks.renderAvailabilitySection()
 }
 
-export function applyDuplicateGroupStrategy(groupId, strategy, callbacks) {
+export function applyDuplicateGroupStrategy(
+  groupId: unknown,
+  strategy: unknown,
+  callbacks: Pick<DuplicateSectionCallbacks, 'renderAvailabilitySection'>
+) {
   if (isInteractionLocked()) {
     return
   }
@@ -313,7 +383,10 @@ export function applyDuplicateGroupStrategy(groupId, strategy, callbacks) {
   callbacks.renderAvailabilitySection()
 }
 
-export function applyDuplicateStrategy(strategy, callbacks) {
+export function applyDuplicateStrategy(
+  strategy: unknown,
+  callbacks: Pick<DuplicateSectionCallbacks, 'renderAvailabilitySection'>
+) {
   if (isInteractionLocked()) {
     return
   }
@@ -324,13 +397,13 @@ export function applyDuplicateStrategy(strategy, callbacks) {
   callbacks.renderAvailabilitySection()
 }
 
-export function clearDuplicateSelection(callbacks) {
+export function clearDuplicateSelection(callbacks: Pick<DuplicateSectionCallbacks, 'renderAvailabilitySection'>) {
   managerState.selectedDuplicateIds.clear()
   managerState.duplicateStrategyStatus = ''
   callbacks.renderAvailabilitySection()
 }
 
-export async function deleteSelectedDuplicates(callbacks) {
+export async function deleteSelectedDuplicates(callbacks: DuplicateSectionCallbacks) {
   const selectionStats = getDuplicateSelectionStats()
   if (isInteractionLocked() || !selectionStats.deleteCount) {
     return
@@ -469,8 +542,8 @@ function getDuplicateSelectionStats(groups = managerState.duplicateGroups) {
   }
 }
 
-function buildDuplicateTagBadgeLabels(groups) {
-  const labels = {}
+function buildDuplicateTagBadgeLabels(groups: DuplicateGroupModel[]): Record<string, string> {
+  const labels: Record<string, string> = {}
   for (const group of groups) {
     for (const item of group.items || []) {
       if (String(item.id) === String(group.taggedItemId)) {
@@ -481,7 +554,10 @@ function buildDuplicateTagBadgeLabels(groups) {
   return labels
 }
 
-function selectDuplicateGroupsByStrategy(strategy, groups) {
+function selectDuplicateGroupsByStrategy(
+  strategy: DuplicateStrategyKey,
+  groups: DuplicateGroupModel[]
+): DuplicateStrategySelectionResult {
   const result = {
     groupCount: 0,
     deleteCount: 0,
@@ -505,7 +581,10 @@ function selectDuplicateGroupsByStrategy(strategy, groups) {
   return result
 }
 
-function selectDuplicateGroupByStrategy(groupId, strategy) {
+function selectDuplicateGroupByStrategy(
+  groupId: string,
+  strategy: DuplicateStrategyKey
+): DuplicateStrategySelectionResult {
   const group = managerState.duplicateGroups.find((entry) => entry.id === groupId)
   if (!group || group.items.length <= 1) {
     return { groupCount: 0, deleteCount: 0, keepCount: 0 }
@@ -515,7 +594,10 @@ function selectDuplicateGroupByStrategy(groupId, strategy) {
   return selectDuplicateGroupKeepItem(group, keepItem)
 }
 
-function selectDuplicateGroupKeepItem(group, keepItem) {
+function selectDuplicateGroupKeepItem(
+  group: DuplicateGroupModel,
+  keepItem: DuplicateBookmarkItem | null | undefined
+): DuplicateStrategySelectionResult {
   const keepId = String(keepItem?.id || '')
   if (!keepId) {
     return { groupCount: 0, deleteCount: 0, keepCount: 0 }
@@ -543,7 +625,7 @@ function selectDuplicateGroupKeepItem(group, keepItem) {
   }
 }
 
-function getDuplicateKeepItem(group, strategy) {
+function getDuplicateKeepItem(group: DuplicateGroupModel, strategy: unknown): DuplicateBookmarkItem | undefined {
   const normalizedStrategy = normalizeDuplicateStrategy(strategy)
 
   if (normalizedStrategy === 'newest') {
@@ -588,7 +670,7 @@ function getDuplicateKeepItem(group, strategy) {
   return getDuplicateGroupItem(group, group.recommendedKeepId) || group.items[0]
 }
 
-function getCurrentScopeDuplicateItem(group) {
+function getCurrentScopeDuplicateItem(group: DuplicateGroupModel): DuplicateBookmarkItem | null {
   const scopedItems = group.items
     .filter((item) => isBookmarkInCurrentDuplicateScope(item))
     .sort(compareDuplicateItemsByNewest)
@@ -596,12 +678,12 @@ function getCurrentScopeDuplicateItem(group) {
   return scopedItems[0] || null
 }
 
-function getDuplicateGroupItem(group, bookmarkId) {
+function getDuplicateGroupItem(group: DuplicateGroupModel, bookmarkId: unknown): DuplicateBookmarkItem | null {
   const normalizedId = String(bookmarkId || '')
   return group.items.find((item) => String(item.id) === normalizedId) || null
 }
 
-function setDuplicateStrategyStatus(result, strategyLabel) {
+function setDuplicateStrategyStatus(result: DuplicateStrategySelectionResult, strategyLabel: string) {
   if (!result.groupCount) {
     managerState.duplicateStrategyStatus = '当前范围没有可应用的重复分组。'
     return
@@ -649,28 +731,28 @@ function collectSelectedDuplicateDeletionPlan(): {
   return { candidates, mergeGroups }
 }
 
-function normalizeDuplicateStrategy(strategy) {
+function normalizeDuplicateStrategy(strategy: unknown): DuplicateStrategyKey {
   const normalized = String(strategy || 'recommended').trim()
   return Object.prototype.hasOwnProperty.call(DUPLICATE_STRATEGY_LABELS, normalized)
-    ? normalized
+    ? normalized as DuplicateStrategyKey
     : 'recommended'
 }
 
-function compareDuplicateItemsByNewest(left, right) {
+function compareDuplicateItemsByNewest(left: DuplicateBookmarkItem, right: DuplicateBookmarkItem): number {
   return (
     (Number(right.dateAdded) || 0) - (Number(left.dateAdded) || 0) ||
     compareByPathTitle(left, right)
   )
 }
 
-function compareDuplicateItemsByOldest(left, right) {
+function compareDuplicateItemsByOldest(left: DuplicateBookmarkItem, right: DuplicateBookmarkItem): number {
   return (
     (Number(left.dateAdded) || 0) - (Number(right.dateAdded) || 0) ||
     compareByPathTitle(left, right)
   )
 }
 
-function compareDuplicateItemsByShorterPath(left, right) {
+function compareDuplicateItemsByShorterPath(left: DuplicateBookmarkItem, right: DuplicateBookmarkItem): number {
   return (
     getDuplicatePathDepth(left) - getDuplicatePathDepth(right) ||
     getDuplicatePathLength(left) - getDuplicatePathLength(right) ||
@@ -678,44 +760,44 @@ function compareDuplicateItemsByShorterPath(left, right) {
   )
 }
 
-function compareDuplicateItemsByFullerTitle(left, right) {
+function compareDuplicateItemsByFullerTitle(left: DuplicateBookmarkItem, right: DuplicateBookmarkItem): number {
   return (
     getDuplicateTitleScore(right) - getDuplicateTitleScore(left) ||
     compareDuplicateItemsByNewest(left, right)
   )
 }
 
-function compareDuplicateItemsByTagSignal(left, right) {
+function compareDuplicateItemsByTagSignal(left: DuplicateBookmarkItem, right: DuplicateBookmarkItem): number {
   return (
     getDuplicateTagSignalScore(right) - getDuplicateTagSignalScore(left) ||
     compareDuplicateItemsByNewest(left, right)
   )
 }
 
-function compareDuplicateItemsByNewTabSource(left, right) {
+function compareDuplicateItemsByNewTabSource(left: DuplicateBookmarkItem, right: DuplicateBookmarkItem): number {
   return (
     Number(hasNewTabSourceSignal(right)) - Number(hasNewTabSourceSignal(left)) ||
     compareDuplicateItemsByNewest(left, right)
   )
 }
 
-function compareDuplicateItemsByRecentActivity(left, right) {
+function compareDuplicateItemsByRecentActivity(left: DuplicateBookmarkItem, right: DuplicateBookmarkItem): number {
   return (
     getDuplicateLastOpenedAt(right) - getDuplicateLastOpenedAt(left) ||
     compareDuplicateItemsByNewest(left, right)
   )
 }
 
-function getDuplicatePathDepth(item) {
+function getDuplicatePathDepth(item: DuplicateBookmarkItem): number {
   return String(item.path || '')
     .split('/').flatMap(part => { const mappedResult = part.trim(); return mappedResult ? [mappedResult] : [] }).length
 }
 
-function getDuplicatePathLength(item) {
+function getDuplicatePathLength(item: DuplicateBookmarkItem): number {
   return String(item.path || '').trim().length || Number.MAX_SAFE_INTEGER
 }
 
-function getDuplicateTitleScore(item) {
+function getDuplicateTitleScore(item: DuplicateBookmarkItem | null | undefined): number {
   const title = String(item?.title || '').trim()
   if (!title || /^untitled$/i.test(title) || title === '未命名书签') {
     return 0
@@ -724,12 +806,12 @@ function getDuplicateTitleScore(item) {
   return title.replace(/\s+/g, '').length
 }
 
-function normalizeDuplicateTitle(title) {
+function normalizeDuplicateTitle(title: unknown): string {
   const normalized = String(title || '').trim().replace(/\s+/g, ' ').toLowerCase()
   return normalized || '(empty)'
 }
 
-function isBookmarkInCurrentDuplicateScope(item) {
+function isBookmarkInCurrentDuplicateScope(item: DuplicateBookmarkItem): boolean {
   const scopeFolderId = String(availabilityState.scopeFolderId || '').trim()
   if (!scopeFolderId) {
     return false
@@ -739,11 +821,11 @@ function isBookmarkInCurrentDuplicateScope(item) {
   return String(item.parentId || '') === scopeFolderId || ancestorIds.includes(scopeFolderId)
 }
 
-function hasDuplicateTagSignal(item) {
+function hasDuplicateTagSignal(item: DuplicateBookmarkItem | null | undefined): boolean {
   return getDuplicateTagSignalScore(item) > 0
 }
 
-function getDuplicateTagSignalScore(item) {
+function getDuplicateTagSignalScore(item: DuplicateBookmarkItem | null | undefined): number {
   const bookmarkId = String(item?.id || '')
   if (!bookmarkId) {
     return 0
@@ -767,7 +849,7 @@ function getDuplicateTagSignalScore(item) {
   return score
 }
 
-function getDuplicateTagRecommendationReason(item) {
+function getDuplicateTagRecommendationReason(item: DuplicateBookmarkItem | null | undefined) {
   const bookmarkId = String(item?.id || '')
   const tagRecord = aiNamingState.tagIndex?.records?.[bookmarkId] || null
   const snapshotRecord = contentSnapshotState.index?.records?.[bookmarkId] || null
@@ -800,32 +882,32 @@ function getDuplicateTagRecommendationReason(item) {
   }
 }
 
-function getDuplicateTagBadgeLabel(item) {
+function getDuplicateTagBadgeLabel(item: DuplicateBookmarkItem | null | undefined): string {
   return getDuplicateTagRecommendationReason(item).label
 }
 
-function hasNewTabSourceSignal(item) {
+function hasNewTabSourceSignal(item: DuplicateBookmarkItem | null | undefined): boolean {
   return isBookmarkInNewTabSource(item)
 }
 
-function isBookmarkInNewTabSource(item) {
+function isBookmarkInNewTabSource(item: DuplicateBookmarkItem | null | undefined): boolean {
   const path = String(item?.path || '')
   const folder = availabilityState.folderMap.get(String(item?.parentId || ''))
   return isNewTabSourcePath(path) || isNewTabSourcePath(folder?.path || folder?.title || '')
 }
 
-function isNewTabSourcePath(path) {
+function isNewTabSourcePath(path: unknown): boolean {
   return String(path || '')
     .split('/')
     .map((part) => part.trim())
     .some((part) => part === '标签页')
 }
 
-function hasRecentActivitySignal(item) {
+function hasRecentActivitySignal(item: DuplicateBookmarkItem | null | undefined): boolean {
   return getDuplicateLastOpenedAt(item) > 0
 }
 
-function getDuplicateLastOpenedAt(item) {
+function getDuplicateLastOpenedAt(item: DuplicateBookmarkItem | null | undefined): number {
   const activity = item && typeof item === 'object'
     ? (item.activity || item.newTabActivity || item.activityRecord)
     : null
@@ -834,8 +916,8 @@ function getDuplicateLastOpenedAt(item) {
   }
 
   const bookmarkId = String(item?.id || '')
-  const activityRecords = (availabilityState as any).newTabActivity?.records ||
-    (managerState as any).newTabActivity?.records ||
+  const activityRecords = (availabilityState as { newTabActivity?: { records?: Record<string, { lastOpenedAt?: number }> } }).newTabActivity?.records ||
+    (managerState as { newTabActivity?: { records?: Record<string, { lastOpenedAt?: number }> } }).newTabActivity?.records ||
     null
   if (activityRecords && typeof activityRecords === 'object') {
     return Number(activityRecords[bookmarkId]?.lastOpenedAt) || 0
@@ -844,7 +926,7 @@ function getDuplicateLastOpenedAt(item) {
   return 0
 }
 
-function hashDuplicateKey(value) {
+function hashDuplicateKey(value: unknown): string {
   let hash = 0
   const input = String(value || '')
   for (let index = 0; index < input.length; index += 1) {

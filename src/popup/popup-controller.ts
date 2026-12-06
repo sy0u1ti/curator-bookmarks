@@ -178,10 +178,12 @@ import {
   enrichExistingPopupSearchIndexWithSnapshotFullTextFromCatalog,
   loadPopupSearchIndexSnapshotState,
   patchLightPopupSearchIndexFromCatalog,
-  shouldWarmPopupSnapshotFullText
+  shouldWarmPopupSnapshotFullText,
+  type PopupSearchIndexSnapshotState
 } from './search-index.js'
 import { requiresPinyinTokens } from '../shared/search/pinyin-query.js'
-import { state } from './state.js'
+import type { FolderRecord } from '../shared/types.js'
+import { state, type PopupAutoAnalyzeStatus, type PopupSmartRecommendation } from './state.js'
 import { sendInboxUndoMove } from '../shared/inbox-client.js'
 import { InboxUndoUnavailableError } from '../shared/inbox.js'
 import { popupActivities } from './popup-activity-store.js'
@@ -194,6 +196,7 @@ import {
   type PopupContentRowViewModel,
   type PopupContentSearchResultViewModel,
   type PopupContentViewModel,
+  type PopupEmptyActionViewModel,
   type PopupEmptyStateViewModel,
   type PopupFolderPickerState,
   type PopupFolderTreeOptionViewModel,
@@ -1429,7 +1432,7 @@ function getAutoAnalyzeStatusViewModel(): PopupAutoAnalyzeStatusView {
     title: view.title
   }
 }
-function getAutoAnalyzeStatusView(status) {
+function getAutoAnalyzeStatusView(status: PopupAutoAnalyzeStatus) {
   const title = cleanSmartText(status.title || '新增书签', 44) || '新增书签'
   const folderPath = cleanSmartText(status.folderPath || '', 48)
   const error = cleanSmartText(status.error || '', 80)
@@ -1463,47 +1466,56 @@ function getAutoAnalyzeStatusView(status) {
     detail: detail || (folderPath ? `结果已保存到 ${folderPath}：${title}` : `结果已保存：${title}`)
   }
 }
-function normalizeAutoAnalyzeStatus(rawStatus) {
+function normalizeAutoAnalyzeStatus(rawStatus: unknown): PopupAutoAnalyzeStatus | null {
   if (!rawStatus || typeof rawStatus !== 'object') {
     return null
   }
-  const status = String(rawStatus.status || '').trim()
+  const raw = rawStatus as Record<string, unknown>
+  const status = String(raw.status || '').trim()
   if (!['queued', 'processing', 'completed', 'failed'].includes(status)) {
     return null
   }
-  const bookmarkId = String(rawStatus.bookmarkId || '').trim()
+  const bookmarkId = String(raw.bookmarkId || '').trim()
   if (!bookmarkId) {
     return null
   }
-  const updatedAt = Number(rawStatus.updatedAt) || Date.now()
-  const createdAt = Number(rawStatus.createdAt) || updatedAt
-  const expiresAt = Number(rawStatus.expiresAt) || updatedAt + getAutoAnalyzeStatusTtl(status)
+  const updatedAt = Number(raw.updatedAt) || Date.now()
+  const createdAt = Number(raw.createdAt) || updatedAt
+  const expiresAt = Number(raw.expiresAt) || updatedAt + getAutoAnalyzeStatusTtl(status)
   if (expiresAt <= Date.now()) {
     return null
   }
   return {
     status,
     bookmarkId,
-    title: cleanSmartText(rawStatus.title || '新增书签', 80) || '新增书签',
-    url: String(rawStatus.url || '').trim(),
-    folderPath: cleanSmartText(rawStatus.folderPath || '', 120),
-    confidence: normalizeSmartConfidence(rawStatus.confidence),
-    error: cleanSmartText(rawStatus.error || '', 160),
-    detail: cleanSmartText(rawStatus.detail || '', 160),
-    attempts: Math.max(0, Math.round(Number(rawStatus.attempts) || 0)),
-    maxAttempts: Math.max(0, Math.round(Number(rawStatus.maxAttempts) || 0)),
-    badgeVisible: rawStatus.badgeVisible !== false,
+    title: cleanSmartText(raw.title || '新增书签', 80) || '新增书签',
+    url: String(raw.url || '').trim(),
+    folderPath: cleanSmartText(raw.folderPath || '', 120),
+    confidence: normalizeSmartConfidence(raw.confidence),
+    error: cleanSmartText(raw.error || '', 160),
+    detail: cleanSmartText(raw.detail || '', 160),
+    attempts: Math.max(0, Math.round(Number(raw.attempts) || 0)),
+    maxAttempts: Math.max(0, Math.round(Number(raw.maxAttempts) || 0)),
+    badgeVisible: raw.badgeVisible !== false,
     createdAt,
     updatedAt,
     expiresAt
   }
 }
-function getAutoAnalyzeStatusTtl(status) {
+function getAutoAnalyzeStatusTtl(status: string): number {
   return status === 'queued' || status === 'processing'
     ? AUTO_ANALYZE_STATUS_ACTIVE_EXPIRE_MS
     : AUTO_ANALYZE_STATUS_FINAL_EXPIRE_MS
 }
-async function consumePopupCommandIntent(rawIntent = undefined): Promise<boolean> {
+interface PopupCommandIntent {
+  action: 'search' | 'smart-classifier' | 'feedback'
+  sourceCommand: string
+  message: string
+  tone: 'success' | 'warning' | 'danger' | 'info'
+  createdAt: number
+  expiresAt: number
+}
+async function consumePopupCommandIntent(rawIntent?: unknown): Promise<boolean> {
   const session = popupSessionId
   const intent = await withLocalStorageTransaction(async transaction => {
     const stored = await getLocalStorage(STORAGE_KEYS.popupCommandIntent)
@@ -1525,30 +1537,31 @@ async function consumePopupCommandIntent(rawIntent = undefined): Promise<boolean
   focusSearchFromCommand(intent)
   return true
 }
-function normalizePopupCommandIntent(rawIntent) {
+function normalizePopupCommandIntent(rawIntent: unknown): PopupCommandIntent | null {
   if (!rawIntent || typeof rawIntent !== 'object') {
     return null
   }
-  const action = String(rawIntent.action || '').trim()
-  if (!['search', 'smart-classifier', 'feedback'].includes(action)) {
+  const raw = rawIntent as Record<string, unknown>
+  const action = String(raw.action || '').trim()
+  if (action !== 'search' && action !== 'smart-classifier' && action !== 'feedback') {
     return null
   }
-  const tone = String(rawIntent.tone || '').trim()
-  const createdAt = Number(rawIntent.createdAt) || Date.now()
-  const expiresAt = Number(rawIntent.expiresAt) || createdAt + POPUP_COMMAND_INTENT_TTL_MS
+  const tone = String(raw.tone || '').trim()
+  const createdAt = Number(raw.createdAt) || Date.now()
+  const expiresAt = Number(raw.expiresAt) || createdAt + POPUP_COMMAND_INTENT_TTL_MS
   if (expiresAt <= Date.now()) {
     return null
   }
   return {
     action,
-    sourceCommand: String(rawIntent.sourceCommand || '').trim(),
-    message: cleanSmartText(rawIntent.message || '', 120),
-    tone: ['success', 'warning', 'danger', 'info'].includes(tone) ? tone : 'info',
+    sourceCommand: String(raw.sourceCommand || '').trim(),
+    message: cleanSmartText(raw.message || '', 120),
+    tone: tone === 'success' || tone === 'warning' || tone === 'danger' || tone === 'info' ? tone : 'info',
     createdAt,
     expiresAt
   }
 }
-function showCommandFeedbackIntent(intent) {
+function showCommandFeedbackIntent(intent: PopupCommandIntent) {
   const message = intent.message || '快捷键操作已完成。'
   showViewNotice(message)
   showActivity({
@@ -1556,7 +1569,7 @@ function showCommandFeedbackIntent(intent) {
     message
   })
 }
-function focusSearchFromCommand(intent) {
+function focusSearchFromCommand(intent: PopupCommandIntent) {
   if (hasOpenModal()) {
     closeDialogs()
   }
@@ -1569,7 +1582,7 @@ function focusSearchFromCommand(intent) {
     showViewNotice(intent.message || (state.searchQuery ? '已聚焦搜索框，可继续编辑查询' : '已聚焦搜索框，可直接输入'))
   })
 }
-async function runSmartClassifierFromCommand(intent) {
+async function runSmartClassifierFromCommand(intent: PopupCommandIntent) {
   await ensureCurrentTabStateHydrated()
   if (hasOpenModal()) {
     closeDialogs()
@@ -2100,8 +2113,8 @@ async function hydrateNewTabPinnedState(refreshRunId = popupRefreshRunId) {
     // A transient read failure must not erase a previously synchronized pin set.
   }
 }
-function buildPopupBookmarkDuplicateKeyMap(bookmarks) {
-  const map = new Map()
+function buildPopupBookmarkDuplicateKeyMap(bookmarks: PopupSearchBookmark[]): Map<string, PopupSearchBookmark> {
+  const map = new Map<string, PopupSearchBookmark>()
   for (const bookmark of bookmarks) {
     const duplicateKey = String(bookmark.duplicateKey || '').trim()
     if (duplicateKey && !map.has(duplicateKey)) {
@@ -2160,7 +2173,7 @@ function cleanupPopupController() {
   abortSmartClassificationRequest()
   stopSmartProgressTicker()
   clearQueuedKeyboardNavigation()
-  clearTimeout(state.searchTimer)
+  clearTimeout(state.searchTimer ?? undefined)
   state.searchTimer = null
   clearViewNotice()
   clearEditDiscardGuard()
@@ -2274,7 +2287,10 @@ function maybeWarmPopupSnapshotFullTextForSearch() {
         render()
   })
 }
-async function warmPopupSnapshotFullTextIndex(snapshotState, warmupRunId) {
+async function warmPopupSnapshotFullTextIndex(
+  snapshotState: PopupSearchIndexSnapshotState | null | undefined,
+  warmupRunId: number
+) {
   if (state.searchSnapshotFullTextRunId !== warmupRunId || !snapshotState?.index) {
     return
   }
@@ -2319,7 +2335,7 @@ function getActiveTab(): Promise<chrome.tabs.Tab | null> {
     })
   })
 }
-function setSearchQuery(value, { immediate = false } = {}) {
+function setSearchQuery(value: string, { immediate = false } = {}) {
   cancelPendingSearchActivation()
   if (String(value || '').trim() && isPopupOpenTabsOpen()) {
     setPopupOpenTabsOpen(false)
@@ -2351,7 +2367,7 @@ function setSearchQuery(value, { immediate = false } = {}) {
   state.searchPreparationError = ''
   state.naturalSearchSetupRequired = false
   clearViewNotice()
-  clearTimeout(state.searchTimer)
+  clearTimeout(state.searchTimer ?? undefined)
   state.searchTimer = null
   ensurePinyinEnrichmentForQuery(value)
   if (immediate || !state.naturalSearchEnabled || !String(value || '').trim()) {
@@ -2610,7 +2626,7 @@ function runSearch() {
     state.loadError = error instanceof Error ? error.message : '查询失败，请重试。'
   }
 }
-async function runNaturalSearch(query, normalizedQuery, runId) {
+async function runNaturalSearch(query: string, normalizedQuery: string, runId: number) {
   abortNaturalSearchRequest()
   const controller = new AbortController()
   state.naturalSearchAbortController = controller
@@ -2730,8 +2746,8 @@ async function runNaturalSearch(query, normalizedQuery, runId) {
   }
 }
 async function resolveCachedNaturalSearchPlan(
-  query,
-  planCacheKey,
+  query: string,
+  planCacheKey: string,
   naturalSearch: typeof import('./natural-search.js'),
   runId: number
 ): Promise<{ plan: NaturalSearchPlan; canReuseResults: boolean }> {
@@ -2765,8 +2781,8 @@ async function resolveCachedNaturalSearchPlan(
   return { plan: localPlan, canReuseResults: false }
 }
 async function resolveNaturalSearchPlan(
-  query,
-  normalizedQuery,
+  query: string,
+  normalizedQuery: string,
   naturalSearch: typeof import('./natural-search.js'),
   options: { signal?: AbortSignal | null; runId: number }
 ): Promise<NaturalSearchPlan> {
@@ -3041,7 +3057,7 @@ function formatNaturalTermsFallback(terms: string[], limit: number): string {
   const suffix = uniqueTerms.length > visibleTerms.length ? ` 等 ${uniqueTerms.length} 个` : ''
   return `${visibleTerms.join(' / ')}${suffix}`
 }
-function showViewNotice(message, { durationMs = VIEW_NOTICE_MS } = {}) {
+function showViewNotice(message: unknown, { durationMs = VIEW_NOTICE_MS } = {}) {
   const normalizedMessage = cleanViewNotice(message)
   if (!normalizedMessage) {
     return
@@ -3088,22 +3104,22 @@ function showMutationNoticeWithUndo({
     actionLabel: '撤销'
   })
 }
-function cleanViewNotice(value) {
+function cleanViewNotice(value: unknown): string {
   const text = String(value || '').replace(/\s+/g, ' ').trim()
   if (text.length <= 72) {
     return text
   }
   return `${text.slice(0, 71).trim()}…`
 }
-function getPopupActionKey(action, targetId = '') {
+function getPopupActionKey(action: string, targetId: unknown = ''): string {
   return `${String(action || 'action')}:${String(targetId || 'global')}`
 }
-function isPopupActionPending(action, targetId = '') {
+function isPopupActionPending(action: string, targetId: unknown = ''): boolean {
   // Rows ask for every action of every bookmark; skip building keys when idle.
   if (!state.pendingActionIds.size) return false
   return state.pendingActionIds.has(getPopupActionKey(action, targetId))
 }
-function setPopupActionPending(action, targetId, pending) {
+function setPopupActionPending(action: string, targetId: unknown, pending: boolean) {
   const key = getPopupActionKey(action, targetId)
   if (state.pendingActionIds.has(key) === Boolean(pending)) return
   if (pending) {
@@ -3377,7 +3393,7 @@ function getPopupEmptyStateViewModel({
   const hint = naturalSearchActive
     ? '可以清除筛选、查看全部，或关闭 AI 语义搜索改用普通搜索。'
     : '可以清除筛选、查看全部，或试试 site:github.com、folder:"前端资料"、最近 2 周、-视频 等高级语法。'
-  const actions = [
+  const rawActions: Array<PopupEmptyActionViewModel | null> = [
     {
       action: 'clear-query',
       label: '清空搜索',
@@ -3397,7 +3413,8 @@ function getPopupEmptyStateViewModel({
       action: 'toggle-natural',
       label: naturalSearchActive ? '关闭 AI 语义' : 'AI 语义搜索'
     }
-  ].filter(Boolean)
+  ]
+  const actions = rawActions.filter((item): item is PopupEmptyActionViewModel => item !== null)
 
   return {
     actions,
@@ -3811,7 +3828,7 @@ function getFolderFilterVisibility(): (PopupFolderFilterVisibility & { query: st
   return folderFilterVisibility
 }
 
-function getFolderFilterPinyinTokens(folder): PopupFolderFilterTokens | null {
+function getFolderFilterPinyinTokens(folder: FolderRecord | null | undefined): PopupFolderFilterTokens | null {
   if (!folder || !folderFilterPinyinModule) {
     return null
   }
@@ -3843,7 +3860,11 @@ function loadFolderFilterPinyin(): Promise<void> {
   return folderFilterPinyinPromise
 }
 
-function buildSidebarFolderRows(node, depth, visibility: (PopupFolderFilterVisibility & { query: string }) | null): PopupContentFolderRowViewModel[] {
+function buildSidebarFolderRows(
+  node: chrome.bookmarks.BookmarkTreeNode,
+  depth: number,
+  visibility: (PopupFolderFilterVisibility & { query: string }) | null
+): PopupContentFolderRowViewModel[] {
   const children = Array.isArray(node.children) ? node.children : []
   const isExpanded = true
   const folderInfo = state.folderMap.get(node.id)
@@ -3887,7 +3908,11 @@ function buildSidebarFolderRows(node, depth, visibility: (PopupFolderFilterVisib
   return [currentRow, ...childRows]
 }
 
-function getSidebarFolderCountLabel(node, folderInfo, isPinnedRoot): string {
+function getSidebarFolderCountLabel(
+  node: chrome.bookmarks.BookmarkTreeNode | null | undefined,
+  _folderInfo: FolderRecord | undefined,
+  isPinnedRoot: boolean
+): string {
   const folderId = String(node?.id || '')
   const count = isPinnedRoot
     ? state.allBookmarks.length
@@ -3979,7 +4004,12 @@ function getBookmarkRowTagsPreview(bookmarkId: unknown): readonly string[] {
   const tags = getEffectiveBookmarkTags(state.searchTagIndex.records?.[id])
   return tags.length ? tags : EMPTY_ROW_TAGS
 }
-function buildBookmarkRowViewModel(bookmark, depth, active = false, index = -1): PopupContentBookmarkRowViewModel {
+function buildBookmarkRowViewModel(
+  bookmark: PopupSearchBookmark,
+  depth: number,
+  active = false,
+  index = -1
+): PopupContentBookmarkRowViewModel {
   const labelSource = state.bookmarkMap.get(String(bookmark.id || ''))
   const selected = Boolean(state.selectionMode && state.selectedBookmarkIds.has(String(bookmark.id || '')))
   const notes = getBookmarkRowNotesPreview(bookmark.id)
@@ -4050,7 +4080,7 @@ function buildBookmarkRowViewModel(bookmark, depth, active = false, index = -1):
   return row
 }
 
-function getFormattedBookmarkPath(path): string {
+function getFormattedBookmarkPath(path: unknown): string {
   const key = String(path || '')
   let formatted = formattedBookmarkPathCache.get(key)
   if (formatted === undefined) {
@@ -4117,22 +4147,22 @@ function getSearchResultRows(): PopupContentSearchResultViewModel[] {
     -1
   )
 }
-function getBookmarkActionMenuLabel(bookmark) {
+function getBookmarkActionMenuLabel(bookmark: { title?: string } | null | undefined) {
   const title = cleanSmartText(bookmark?.title || '未命名书签', 48)
   return `打开 ${title} 的操作菜单`
 }
-function getBookmarkActionTitle(bookmarkId) {
+function getBookmarkActionTitle(bookmarkId: unknown) {
   const bookmark = state.bookmarkMap.get(String(bookmarkId || ''))
   return cleanSmartText(bookmark?.title || bookmark?.displayUrl || bookmarkId || '未命名书签', 48)
 }
-function formatBookmarkActionLabel(action, title) {
+function formatBookmarkActionLabel(action: string, title: string) {
   return `${action}：${title || '未命名书签'}`
 }
-function getPopupFolderToggleLabel(action, folderPath) {
+function getPopupFolderToggleLabel(action: string, folderPath: unknown) {
   const target = cleanSmartText(folderPath || '未命名文件夹', 72)
   return `${action}：${target || '未命名文件夹'}`
 }
-function buildActionMenuViewModel(bookmarkId): PopupActionMenuViewModel {
+function buildActionMenuViewModel(bookmarkId: string): PopupActionMenuViewModel {
   const menuBusy = hasBlockingPopupActionPending()
   const copyBusy = isPopupActionPending('copy-url', bookmarkId)
   const openBusy = isPopupActionPending('open-current-tab', bookmarkId)
@@ -4639,7 +4669,7 @@ function applyUpdatedBookmarkTagIndexLocally(nextTagIndex: BookmarkTagIndex): vo
   }
 }
 
-function resetEditDraft(bookmark) {
+function resetEditDraft(bookmark: PopupSearchBookmark | null | undefined) {
   clearEditDiscardGuard()
   const metadataLoaded = state.searchTagIndex !== null
   const tagRecord = metadataLoaded ? getEditBookmarkTagRecord(bookmark?.id) : null
@@ -4978,7 +5008,7 @@ function isCurrentEditDraftDirty() {
     }).dirty
   )
 }
-function getMoveFolderPickerState(bookmark): PopupFolderPickerState {
+function getMoveFolderPickerState(bookmark: PopupSearchBookmark): PopupFolderPickerState {
   const roots = (state.rawTreeRoot?.children || []).filter((node) => !node.url)
   const query = normalizeText(state.moveSearchQuery)
   const createParentId = state.moveCreateOpen ? state.moveCreateParentId : ''
@@ -5169,7 +5199,7 @@ function buildCreateFolderParentNodeViewModels(
   ]
 }
 
-function getEditFolderPickerState(bookmark): PopupFolderPickerState {
+function getEditFolderPickerState(bookmark: PopupSearchBookmark): PopupFolderPickerState {
   const dependencies = [
     state.rawTreeRoot, state.folderMap, state.moveExpandedFolders,
     state.editFolderSearchQuery, state.editDraftParentId, state.editSaving,
@@ -5205,7 +5235,11 @@ function getSmartFolderPickerState(): PopupFolderPickerState {
   }
 }
 
-function buildSmartFolderNodeViewModels(node, depth, query): PopupFolderTreeOptionViewModel[] {
+function buildSmartFolderNodeViewModels(
+  node: chrome.bookmarks.BookmarkTreeNode,
+  depth: number,
+  query: string
+): PopupFolderTreeOptionViewModel[] {
   if (node.id === ROOT_ID) {
     return []
   }
@@ -5253,10 +5287,10 @@ function buildSmartFolderNodeViewModels(node, depth, query): PopupFolderTreeOpti
 }
 
 function buildMoveFolderNodeViewModels(
-  node,
-  depth,
-  query,
-  bookmark,
+  node: chrome.bookmarks.BookmarkTreeNode,
+  depth: number,
+  query: string,
+  bookmark: PopupSearchBookmark,
   createParentId = ''
 ): PopupFolderTreeOptionViewModel[] {
   if (node.id === ROOT_ID) {
@@ -5316,7 +5350,12 @@ function buildMoveFolderNodeViewModels(
   ]
 }
 
-function buildEditFolderNodeViewModels(node, depth, query, bookmark): PopupFolderTreeOptionViewModel[] {
+function buildEditFolderNodeViewModels(
+  node: chrome.bookmarks.BookmarkTreeNode,
+  depth: number,
+  query: string,
+  bookmark: PopupSearchBookmark
+): PopupFolderTreeOptionViewModel[] {
   if (node.id === ROOT_ID) {
     return []
   }
@@ -5348,9 +5387,7 @@ function buildEditFolderNodeViewModels(node, depth, query, bookmark): PopupFolde
 
   return [
     {
-      badges: [
-        !isSelectedFolder && isOriginalFolder ? { label: '原位置', muted: true } : null
-      ].filter(Boolean),
+      badges: !isSelectedFolder && isOriginalFolder ? [{ label: '原位置', muted: true }] : [],
       depth,
       disabled: saving,
       expanded: isExpanded,
@@ -5462,7 +5499,7 @@ async function toggleCurrentPageReadLater() {
     }
   }
 }
-function handleCurrentPageQuickAction(action, returnFocusElement: HTMLElement | null = null) {
+function handleCurrentPageQuickAction(action: string, returnFocusElement: HTMLElement | null = null) {
   if (action === 'filter-site') {
     const currentUrl = String(state.currentTab?.url || '').trim()
     const { domain, count } = countSameDomainBookmarks(currentUrl, state.allBookmarks)
@@ -5688,7 +5725,7 @@ function handleContentAction(detail: PopupContentActionDetail) {
     return
   }
   if (detail.action === 'toggle-folder') {
-    toggleFolder(detail.folderId)
+    toggleFolder(detail.folderId || '')
     return
   }
   if (detail.action === 'expand-folder-for-drop') {
@@ -5786,7 +5823,7 @@ function handleContentAction(detail: PopupContentActionDetail) {
     handleEmptySearchAction(detail.emptyAction || '')
   }
 }
-function handleEmptySearchAction(action) {
+function handleEmptySearchAction(action: string) {
   if (action === 'retry-load') {
     void refreshData({ preserveSearch: true })
     return
@@ -6130,7 +6167,7 @@ function setEditFolderPickerOpen(open: boolean) {
     dispatchPopupFolderPickerChange('edit', getEditFolderPickerState(bookmark))
   }
 }
-function selectEditDraftFolder(folderId) {
+function selectEditDraftFolder(folderId: string) {
   const bookmark = state.editTargetBookmarkId
     ? state.bookmarkMap.get(state.editTargetBookmarkId)
     : null
@@ -6265,7 +6302,7 @@ function focusEmbeddedBookmarkShell(previousTarget: EventTarget | null): void {
   blurKeyboardEventTarget(previousTarget)
 }
 
-function handleDocumentKeydown(event) {
+function handleDocumentKeydown(event: KeyboardEvent) {
   const targetInfo = getPopupKeyboardTargetInfo(event.target)
   let optionsScope: OptionsDocumentKeydownScope = 'allow'
   if (isOptionsSurface()) {
@@ -6426,12 +6463,12 @@ function handleDocumentKeydown(event) {
       const folderRow = sidebarRows[queuedActiveFolderIndex ?? state.activeFolderKeyboardIndex]
       if (folderRow?.canManage) {
         event.preventDefault()
-        openRenameFolderDialog(folderRow.folderId, event.target)
+        openRenameFolderDialog(folderRow.folderId, event.target instanceof HTMLElement ? event.target : null)
         return
       }
     }
     const bookmark = getKeyboardNavigationBookmarks()[queuedActiveResultIndex ?? state.activeResultIndex]
-    if (bookmark) { event.preventDefault(); openEditDialog(bookmark.id, event.target) }
+    if (bookmark) { event.preventDefault(); openEditDialog(bookmark.id, event.target instanceof HTMLElement ? event.target : null) }
     return
   }
   if (
@@ -6617,7 +6654,7 @@ function handleEscapeAction() {
   }
   return false
 }
-function handleSearchFocusShortcut(event) {
+function handleSearchFocusShortcut(event: KeyboardEvent) {
   const key = String(event.key || '')
   const isCommandSearch = (event.ctrlKey || event.metaKey) && key.toLowerCase() === 'k'
   const isSlashSearch = key === '/' && !event.ctrlKey && !event.metaKey && !event.altKey
@@ -6647,7 +6684,7 @@ function handleSearchFocusShortcut(event) {
  * Ctrl/⌘+F focuses the folder filter, mirroring the browser's find shortcut.
  * The main search owns Ctrl/⌘+K, so the two never compete.
  */
-function handleFolderFilterFocusShortcut(event): boolean {
+function handleFolderFilterFocusShortcut(event: KeyboardEvent): boolean {
   if (!(event.ctrlKey || event.metaKey) || String(event.key || '').toLowerCase() !== 'f') {
     return false
   }
@@ -6659,13 +6696,13 @@ function handleFolderFilterFocusShortcut(event): boolean {
   showViewNotice('已聚焦文件夹筛选，可直接输入')
   return true
 }
-function isEditableTarget(target) {
+function isEditableTarget(target: EventTarget | null): boolean {
   if (!(target instanceof HTMLElement)) {
     return false
   }
   return Boolean(target.closest('input, textarea, [contenteditable="true"]'))
 }
-function getPopupKeyboardTargetInfo(target): PopupKeyboardTargetInfo {
+function getPopupKeyboardTargetInfo(target: EventTarget | null): PopupKeyboardTargetInfo {
   if (!(target instanceof HTMLElement)) {
     return {
       editable: false,
@@ -6686,7 +6723,7 @@ function getPopupKeyboardTargetInfo(target): PopupKeyboardTargetInfo {
     mainSearchInput
   }
 }
-function blurKeyboardEventTarget(target): void {
+function blurKeyboardEventTarget(target: EventTarget | null): void {
   if (target instanceof HTMLElement) {
     target.blur()
   }
@@ -6908,7 +6945,7 @@ function handleActivityAction(detail: PopupActivityActionDetail) {
     })
   }
 }
-function toggleFolder(folderId) {
+function toggleFolder(folderId: string) {
   if (!folderId) {
     return
   }
@@ -6921,11 +6958,11 @@ function toggleFolder(folderId) {
   renderMainContent()
   showViewNotice(`${wasExpanded ? '已折叠' : '已展开'}：${getFolderNoticeLabel(folderId)}`)
 }
-function getFolderNoticeLabel(folderId) {
+function getFolderNoticeLabel(folderId: string) {
   const folder = state.folderMap.get(folderId)
   return folder?.path || folder?.title || '文件夹'
 }
-function toggleMoveFolder(folderId) {
+function toggleMoveFolder(folderId: string) {
   if (!folderId) {
     return
   }
@@ -6938,7 +6975,7 @@ function toggleMoveFolder(folderId) {
   state.moveExpandedFolders = expanded
   renderModals()
 }
-function toggleEditFolder(folderId) {
+function toggleEditFolder(folderId: string) {
   if (!folderId) {
     return
   }
@@ -6956,7 +6993,7 @@ function toggleEditFolder(folderId) {
     dispatchPopupFolderPickerChange('edit', getEditFolderPickerState(bookmark))
   }
 }
-function openMoveDialog(bookmarkId, returnFocusElement = null) {
+function openMoveDialog(bookmarkId: string, returnFocusElement: HTMLElement | null = null) {
   closePopupQuicklinkBar({ restoreFocus: false })
   if (hasBlockingPopupActionPending()) {
     return
@@ -7035,7 +7072,7 @@ function loadEditModalMetadata(): void {
       renderModals()
     })
 }
-function openEditDialog(bookmarkId, returnFocusElement = null) {
+function openEditDialog(bookmarkId: string, returnFocusElement: HTMLElement | null = null) {
   closePopupQuicklinkBar({ restoreFocus: false })
   if (hasBlockingPopupActionPending()) {
     return
@@ -7224,7 +7261,7 @@ async function reorderBookmarkWithinCurrentFolder(bookmarkId: string, requestedI
   }
 }
 
-function applyFolderFilter(folderId, { focusSearch = true } = {}) {
+function applyFolderFilter(folderId: string | null, { focusSearch = true } = {}) {
   cancelPendingSearchActivation()
   resetBookmarkReorderModeState()
   state.selectedFolderFilterId = folderId
@@ -7688,16 +7725,16 @@ async function saveSmartRecommendation() {
   }
   await saveCurrentPageToSmartRecommendation(recommendation)
 }
-async function saveCurrentPageToSmartRecommendation(recommendation) {
+async function saveCurrentPageToSmartRecommendation(recommendation: PopupSmartRecommendation) {
   if (recommendation.kind === 'new') {
     await saveCurrentPageViaWorker({
       folderPath: recommendation.path
     }, { closeModal: false })
     return
   }
-  await saveCurrentPageToFolder(recommendation.folderId, { closeModal: false })
+  await saveCurrentPageToFolder(recommendation.folderId || '', { closeModal: false })
 }
-async function saveCurrentPageToFolder(folderId, { closeModal = true } = {}) {
+async function saveCurrentPageToFolder(folderId: string, { closeModal = true } = {}) {
   await saveCurrentPageViaWorker({ parentId: folderId }, { closeModal })
 }
 async function saveCurrentPageViaWorker(
@@ -7789,7 +7826,7 @@ function renderSmartSaveSurfaces() {
   renderSmartClassifier()
   renderModals()
 }
-async function pinCurrentPageToNewTab(bookmarkId) {
+async function pinCurrentPageToNewTab(bookmarkId: string) {
   const bookmark = state.bookmarkMap.get(String(bookmarkId || ''))
   if (!bookmark?.url || isPopupActionPending('pin-newtab', bookmark.id)) {
     return
@@ -7829,7 +7866,15 @@ async function pinCurrentPageToNewTab(bookmarkId) {
     }
   }
 }
-async function finishSmartSave({ message, closeModal = true, isCurrent = () => true }) {
+async function finishSmartSave({
+  message,
+  closeModal = true,
+  isCurrent = () => true
+}: {
+  message: string
+  closeModal?: boolean
+  isCurrent?: () => boolean
+}) {
   state.smartRunId += 1
   stopSmartProgressTicker()
   state.smartSaving = false
@@ -7864,7 +7909,10 @@ async function finishSmartSave({ message, closeModal = true, isCurrent = () => t
     }
   })
 }
-function getSmartSaveSuccessMessage(savedBookmark, { parentId = '', folderPath = '' } = {}) {
+function getSmartSaveSuccessMessage(
+  savedBookmark: { metadataWarning?: string; parentId?: string } | null | undefined,
+  { parentId = '', folderPath = '' } = {}
+) {
   if (savedBookmark?.metadataWarning) return savedBookmark.metadataWarning
   const folderLabel = cleanSmartText(
     folderPath ||
@@ -7875,7 +7923,7 @@ function getSmartSaveSuccessMessage(savedBookmark, { parentId = '', folderPath =
   )
   return folderLabel ? `已保存到 ${folderLabel}` : '保存成功'
 }
-async function moveBookmarkToFolder(folderId) {
+async function moveBookmarkToFolder(folderId: string) {
   const bookmark = state.moveTargetBookmarkId
     ? state.bookmarkMap.get(state.moveTargetBookmarkId)
     : null
@@ -8311,7 +8359,7 @@ function activateBookmark(bookmarkId: string, disposition: BookmarkOpenDispositi
   if (disposition === 'current-tab') void openBookmarkInCurrentTab(bookmarkId)
   else void openBookmark(bookmarkId, disposition === 'background')
 }
-async function openBookmark(bookmarkId, background = false, resolvedUrl?: string) {
+async function openBookmark(bookmarkId: string, background = false, resolvedUrl?: string) {
   cancelPendingSearchActivation()
   const bookmark = state.bookmarkMap.get(bookmarkId)
   if (!bookmark?.url || hasBlockingPopupActionPending()) {
@@ -8351,7 +8399,7 @@ async function openBookmark(bookmarkId, background = false, resolvedUrl?: string
     })
   }
 }
-async function openBookmarkInCurrentTab(bookmarkId, resolvedUrl?: string) {
+async function openBookmarkInCurrentTab(bookmarkId: string, resolvedUrl?: string) {
   cancelPendingSearchActivation()
   const bookmark = state.bookmarkMap.get(bookmarkId)
   if (!bookmark?.url || hasBlockingPopupActionPending() || isPopupActionPending('open-current-tab', bookmarkId)) {
@@ -10114,14 +10162,17 @@ async function undoFolderSort(activity: PopupActivity): Promise<void> {
     }
   }
 }
-async function updateCurrentTabUrl(url) {
+async function updateCurrentTabUrl(url: string): Promise<chrome.tabs.Tab | undefined> {
   // Resolve the active tab at the action boundary: the side panel may have
   // stayed open while the user switched tabs since the last hydration.
   const currentTab = await getActiveTab()
-  if (!Number.isInteger(currentTab?.id)) throw new Error('当前标签页不可用，请切换网页后重试。')
+  const tabId = currentTab?.id
+  if (typeof tabId !== 'number' || !Number.isInteger(tabId)) {
+    throw new Error('当前标签页不可用，请切换网页后重试。')
+  }
   return new Promise((resolve, reject) => {
     const updateProperties = { url }
-    const callback = (tab) => {
+    const callback = (tab?: chrome.tabs.Tab) => {
       const error = chrome.runtime.lastError
       if (error) {
         reject(new Error(error.message))
@@ -10129,10 +10180,10 @@ async function updateCurrentTabUrl(url) {
       }
       resolve(tab)
     }
-    chrome.tabs.update(currentTab.id!, updateProperties, callback)
+    chrome.tabs.update(tabId, updateProperties, callback)
   })
 }
-async function copyBookmarkUrl(bookmarkId) {
+async function copyBookmarkUrl(bookmarkId: string) {
   const bookmark = state.bookmarkMap.get(bookmarkId)
   if (isPopupActionPending('copy-url', bookmarkId)) {
     return
@@ -10560,8 +10611,20 @@ async function loadAiProviderSettings() {
   ])
   return normalizeAiNamingSettings(stored[STORAGE_KEYS.aiProviderSettings])
 }
-function buildSmartRecommendations(aiResult) {
-  const byFolderId = new Map()
+interface SmartAiSuggestionFolder {
+  folderId?: string
+  folderPath?: string
+  confidence?: number | string
+  reason?: string
+}
+
+interface SmartAiResultInput {
+  existingFolders: SmartAiSuggestionFolder[]
+  newFolder?: { folderPath?: string; confidence?: number | string; reason?: string } | null
+}
+
+function buildSmartRecommendations(aiResult: SmartAiResultInput): PopupSmartRecommendation[] {
+  const byFolderId = new Map<string, PopupSmartRecommendation>()
   for (const suggestion of aiResult.existingFolders) {
     const folder = findBestExistingFolder(suggestion)
     if (!folder) {
@@ -10583,8 +10646,8 @@ function buildSmartRecommendations(aiResult) {
   }
   const existingRecommendations = [...byFolderId.values()]
     .sort((left, right) => {
-      const leftFolder = state.folderMap.get(left.folderId)
-      const rightFolder = state.folderMap.get(right.folderId)
+      const leftFolder = state.folderMap.get(left.folderId || '')
+      const rightFolder = state.folderMap.get(right.folderId || '')
       return (
         Number(right.confidence) - Number(left.confidence) ||
         Number(rightFolder?.depth || 0) - Number(leftFolder?.depth || 0) ||
@@ -10656,7 +10719,7 @@ function buildLocalSmartFolderMatches() {
       )
     })
 }
-function findBestExistingFolder(suggestion) {
+function findBestExistingFolder(suggestion: string | SmartAiSuggestionFolder | null | undefined): FolderRecord | null {
   const folderId = typeof suggestion === 'string'
     ? ''
     : String(suggestion?.folderId || '').trim()
@@ -10692,8 +10755,8 @@ function findBestExistingFolder(suggestion) {
   })
   return containsMatches.length ? pickDeepestFolder(containsMatches) : null
 }
-function pickDeepestFolder(folders) {
-  return folders.reduce((best, folder) => {
+function pickDeepestFolder(folders: FolderRecord[]): FolderRecord | null {
+  return folders.reduce<FolderRecord | null>((best, folder) => {
     if (!best) {
       return folder
     }
@@ -10701,10 +10764,17 @@ function pickDeepestFolder(folders) {
     return comparison > 0 ? folder : best
   }, null)
 }
-function isSmartPermissionRequiredError(error) {
-  return Boolean((error as { smartPermissionRequest?: { origins?: string[] } })?.smartPermissionRequest?.origins)
+function isSmartPermissionRequiredError(
+  error: unknown
+): error is Error & { smartPermissionRequest: { origins?: string[] } } {
+  return Boolean(
+    error &&
+    typeof error === 'object' &&
+    'smartPermissionRequest' in error &&
+    (error as { smartPermissionRequest?: { origins?: string[] } }).smartPermissionRequest?.origins
+  )
 }
-function formatPermissionOrigin(origin) {
+function formatPermissionOrigin(origin: unknown): string {
   return String(origin || '').replace(/\/\*$/, '')
 }
 function queueActiveResultDelta(delta: number, repeat = false) {
@@ -10849,7 +10919,7 @@ function activateFolderKeyboardIndex(nextIndex: number) {
   state.activeFolderKeyboardIndex = clampedIndex
   renderSelection({ preserveScroll: true })
 }
-function setActiveResultIndex(nextIndex, repeat = false) {
+function setActiveResultIndex(nextIndex: number, repeat = false) {
   const keyboardBookmarks = getKeyboardNavigationBookmarks()
   if (!keyboardBookmarks.length) {
     return
@@ -10898,7 +10968,7 @@ function getKeyboardNavigationBookmarks() {
   }
   return getFilteredBookmarks()
 }
-function updateActiveSearchResult(previousIndex, nextIndex) {
+function updateActiveSearchResult(previousIndex: number, nextIndex: number) {
   void previousIndex
   void nextIndex
 }
@@ -10924,21 +10994,21 @@ function getFilteredBookmarks() {
   state.filteredBookmarksCache = bookmarks
   return bookmarks
 }
-function getFilteredBookmarksForFolder(folderId) {
+function getFilteredBookmarksForFolder(folderId: string | null) {
   return folderId
     ? state.allBookmarks.filter((bookmark) => bookmark.ancestorIds.includes(folderId))
     : state.allBookmarks
 }
-function getSearchCacheKey(normalizedQuery) {
+function getSearchCacheKey(normalizedQuery: string) {
   return `${searchDateBucket()}\u0000${state.selectedFolderFilterId || 'all'}\u0000${popupOpenTabsVersion}\u0000${popupSearchStatusSetsVersion}\u0000${popupActivityVersion}\u0000${normalizedQuery}`
 }
 function getNaturalSearchDateBucket() {
   return formatLocalDate(Date.now())
 }
-function getNaturalSearchPlanCacheKey(normalizedQuery) {
+function getNaturalSearchPlanCacheKey(normalizedQuery: string) {
   return `${getNaturalSearchDateBucket()}\u0000${normalizedQuery}`
 }
-function cacheSearchResults(cacheKey, results) {
+function cacheSearchResults(cacheKey: string, results: PopupSearchResult[]) {
   if (state.searchMetadataPending || state.searchSnapshotFullTextPending || state.pinyinEnrichmentPending || state.searchPreparationError || state.naturalSearchError) return
   state.searchCache.set(cacheKey, results)
 }
@@ -10951,7 +11021,7 @@ function clearSearchCaches(clearPlans = false) {
 function yieldWork() {
   return yieldSearchTask()
 }
-function formatLocalDate(value) {
+function formatLocalDate(value: number | string | Date) {
   const date = new Date(value)
   if (Number.isNaN(date.getTime())) {
     return ''
@@ -10961,13 +11031,13 @@ function formatLocalDate(value) {
   const day = String(date.getDate()).padStart(2, '0')
   return `${year}-${month}-${day}`
 }
-function isSmartClassifiableUrl(url) {
+function isSmartClassifiableUrl(url: string) {
   return isPopupSmartClassifiableUrl(url)
 }
 function getCurrentPageTitle() {
   return String(state.currentTab?.title || '').trim() || '未命名网页'
 }
-function getSmartFallbackIconLabel(title) {
+function getSmartFallbackIconLabel(title: string) {
   const normalized = String(title || '').trim()
   return normalized ? normalized.slice(0, 1).toUpperCase() : 'C'
 }
@@ -11086,17 +11156,17 @@ function hasOpenModal() {
       state.editTargetBookmarkId
   )
 }
-function getDefaultExpandedFolders(node) {
+function getDefaultExpandedFolders(node: chrome.bookmarks.BookmarkTreeNode | null | undefined): Set<string> {
   if (!node || node.url) {
-    return new Set()
+    return new Set<string>()
   }
   return new Set([node.id])
 }
-function describeFolder(folder) {
+function describeFolder(folder: FolderRecord | null | undefined): string {
   if (!folder) {
     return '文件夹'
   }
-  const parts = []
+  const parts: string[] = []
   if (folder.folderCount) {
     parts.push(`${folder.folderCount} 个文件夹`)
   }

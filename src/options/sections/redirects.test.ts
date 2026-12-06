@@ -41,7 +41,7 @@ function redirectResult(id: string, finalUrl: string, ancestorIds = ['folder-a']
     ancestorIds,
     badgeText: 'Redirected',
     detail: '',
-    status: 'redirected'
+    status: 'redirected' as const
   }
 }
 
@@ -83,7 +83,7 @@ test('keeps the in-memory cache unchanged when persistence fails', async () => {
     savedAt: 456,
     scope: {
       key: 'folder:folder-a',
-      type: 'folder',
+      type: 'folder' as const,
       folderId: 'folder-a',
       label: 'Folder A'
     },
@@ -141,7 +141,13 @@ test('drops cached evidence when the bookmark URL changed after detection', () =
     'changed',
     {
       ...cachedResult,
-      url: 'https://changed.example/manually-edited'
+      url: 'https://changed.example/manually-edited',
+      displayUrl: 'changed.example/manually-edited',
+      normalizedTitle: 'changed',
+      normalizedUrl: 'https://changed.example/manually-edited',
+      duplicateKey: 'https://changed.example/manually-edited',
+      domain: 'changed.example',
+      dateAdded: 0
     }
   ]])
 

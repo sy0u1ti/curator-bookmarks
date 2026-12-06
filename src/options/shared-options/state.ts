@@ -5,24 +5,203 @@ import {
   AI_NAMING_DEFAULT_BATCH_SIZE
 } from './constants.js'
 import { getDefaultInboxSettings } from '../../shared/inbox.js'
+import type { BookmarkAddHistoryEntry } from '../sections/bookmark-add-history.js'
 import {
   DEFAULT_CONTENT_SNAPSHOT_SETTINGS,
   type ContentSnapshotIndex,
   type ContentSnapshotSettings
 } from '../../shared/content-snapshots.js'
+import type {
+  AvailabilityResult,
+  BookmarkRecord,
+  FolderRecord
+} from '../../shared/types.js'
+import type { BookmarkTagIndex } from '../../shared/bookmark-tags.js'
+import type { RecycleEntry } from '../../shared/recycle-bin.js'
+import type { BackupRestorePreview, CuratorBackupFileV1 } from '../../shared/backup.js'
+import type { ModelReasoningCapabilityMap, ReasoningEffortId } from '../../shared/ai-reasoning.js'
+import type { AiApiStyle } from '../../shared/ai-provider-url.js'
+import type { AiFolderDecision } from '../../shared/ai-runtime.js'
+import type {
+  BookmarkIgnoreRuleViewModel,
+  DomainIgnoreRuleViewModel,
+  FolderIgnoreRuleViewModel
+} from '../components/ignore-rules-types.js'
+import type {
+  AvailabilityHistoryResultViewModel,
+  AvailabilityHistoryRunViewModel
+} from '../components/availability-history-types.js'
+import type {
+  DuplicateBookmarkViewModel,
+  DuplicateGroupViewModel
+} from '../components/duplicate-groups-types.js'
 
-export function createEmptyIgnoreRules() {
+export interface OptionsConfirmDialogInput {
+  title: string
+  copy: string
+  confirmLabel: string
+  cancelLabel?: string
+  holdToConfirm?: boolean
+  tone?: string
+}
+
+export type OptionsConfirmHandler = (options: OptionsConfirmDialogInput) => Promise<boolean>
+
+export type OptionsMutationLockRelease = () => void
+
+export type OptionsMutationLockClaim = () => Promise<OptionsMutationLockRelease | null>
+
+export interface IgnoreRulesStateData {
+  bookmarks: BookmarkIgnoreRuleViewModel[]
+  domains: DomainIgnoreRuleViewModel[]
+  folders: FolderIgnoreRuleViewModel[]
+  bookmarkIds: Set<string>
+  domainValues: Set<string>
+  folderIds: Set<string>
+}
+
+export interface HistoryRunScope {
+  key: string
+  type: 'all' | 'folder'
+  folderId: string
+  label: string
+}
+
+export type AvailabilityHistoryEntry = AvailabilityHistoryResultViewModel
+
+export interface DetectionHistoryRunSummary {
+  totalAbnormal: number
+  newCount: number
+  persistentCount: number
+  recoveredCount: number
+  reviewCount: number
+  failedCount: number
+}
+
+export interface DetectionHistoryRun extends AvailabilityHistoryRunViewModel {
+  scope: HistoryRunScope
+  summary: DetectionHistoryRunSummary
+}
+
+export interface RedirectCacheEntry {
+  id: string
+  title: string
+  url: string
+  finalUrl: string
+  displayUrl?: string
+  path: string
+  parentId: string
+  index: number
+  ancestorIds: string[]
+  badgeText: string
+  detail: string
+  status: 'redirected'
+}
+
+export interface RedirectCacheState {
+  savedAt: number
+  scope: HistoryRunScope
+  results: RedirectCacheEntry[]
+}
+
+export interface DuplicateFolderSummary {
+  id: string
+  title: string
+  path: string
+}
+
+export interface DuplicateBookmarkItem extends BookmarkRecord {
+  activity?: { lastOpenedAt?: number } | null
+  newTabActivity?: { lastOpenedAt?: number } | null
+  activityRecord?: { lastOpenedAt?: number } | null
+}
+
+export interface DuplicateRecommendationModel {
+  kind: string
+  label: string
+  reason: string
+  item: DuplicateBookmarkItem | null
+}
+
+export interface DuplicateGroupModel extends Omit<DuplicateGroupViewModel, 'folders' | 'items' | 'recommendation'> {
+  key: string
+  riskWeight: number
+  items: DuplicateBookmarkItem[]
+  folders: DuplicateFolderSummary[]
+  recommendation: DuplicateRecommendationModel
+}
+
+export interface AiNamingSettingsState {
+  baseUrl: string
+  apiKey: string
+  model: string
+  customModels: string[]
+  fetchedModels: string[]
+  reasoningCapabilities: ModelReasoningCapabilityMap
+  apiStyle: AiApiStyle
+  timeoutMs: number
+  batchSize: number
+  reasoningEffort: ReasoningEffortId
+  autoSelectHighConfidence: boolean
+  allowRemoteParsing: boolean
+  autoAnalyzeBookmarks: boolean
+  systemPrompt: string
+}
+
+export type AiFolderDecisionModel = AiFolderDecision
+
+export interface AiNamingResultModel {
+  id: string
+  currentTitle: string
+  suggestedTitle: string
+  status: string
+  confidence: string
+  confidenceScore: number | null
+  summary: string
+  contentType: string
+  topics: string[]
+  suggestedFolder: string
+  folderDecision: AiFolderDecisionModel | null
+  tags: string[]
+  aliases: string[]
+  extractionStatus: string
+  extractionSource: string
+  extractionWarnings: string[]
+  reason: string
+  detail?: string
+  url: string
+  displayUrl: string
+  path: string
+  domain: string
+  ancestorIds: string[]
+  parentId: string
+  index: number
+}
+
+export interface AiRejectedSuggestionEntry {
+  key: string
+  bookmarkId: string
+  url: string
+  currentTitle: string
+  suggestedTitle: string
+  reason: string
+  rejectedAt: number
+}
+
+export type DuplicateBookmarkLike = DuplicateBookmarkItem | DuplicateBookmarkViewModel
+
+export function createEmptyIgnoreRules(): IgnoreRulesStateData {
   return {
     bookmarks: [],
     domains: [],
     folders: [],
-    bookmarkIds: new Set(),
-    domainValues: new Set(),
-    folderIds: new Set()
+    bookmarkIds: new Set<string>(),
+    domainValues: new Set<string>(),
+    folderIds: new Set<string>()
   }
 }
 
-export function createEmptyRedirectCache() {
+export function createEmptyRedirectCache(): RedirectCacheState {
   return {
     savedAt: 0,
     scope: normalizeHistoryRunScope(),
@@ -30,7 +209,7 @@ export function createEmptyRedirectCache() {
   }
 }
 
-export function createDefaultAiNamingSettings() {
+export function createDefaultAiNamingSettings(): AiNamingSettingsState {
   return {
     baseUrl: AI_NAMING_DEFAULT_BASE_URL,
     apiKey: '',
@@ -51,7 +230,7 @@ export function createDefaultAiNamingSettings() {
 
 export function normalizeHistoryRunScope(
   scope: { type?: unknown; folderId?: unknown; label?: unknown } | null = null
-) {
+): HistoryRunScope {
   if (!scope || typeof scope !== 'object') {
     return {
       key: 'all',
@@ -90,18 +269,18 @@ export const availabilityState = {
   stopRequested: false,
   deleting: false,
   scopeFolderId: '',
-  bookmarks: [],
-  allBookmarks: [],
-  allFolders: [],
-  bookmarkMap: new Map(),
-  folderMap: new Map(),
-  runQueue: [],
-  deletedBookmarkIds: new Set(),
+  bookmarks: [] as BookmarkRecord[],
+  allBookmarks: [] as BookmarkRecord[],
+  allFolders: [] as FolderRecord[],
+  bookmarkMap: new Map<string, BookmarkRecord>(),
+  folderMap: new Map<string, FolderRecord>(),
+  runQueue: [] as BookmarkRecord[],
+  deletedBookmarkIds: new Set<string>(),
   checkedHealthyBookmarkIds: new Set<string>(),
   checkedHealthyBookmarkUrls: new Map<string, string>(),
   abortController: null as AbortController | null,
   activeNavigationCheckIds: new Set<string>(),
-  requestOrigins: [],
+  requestOrigins: [] as string[],
   totalBookmarks: 0,
   eligibleBookmarks: 0,
   checkedBookmarks: 0,
@@ -113,11 +292,11 @@ export const availabilityState = {
   skippedCount: 0,
   runTotalBookmarks: 0,
   runStartedAt: 0,
-  reviewResults: [],
-  failedResults: [],
+  reviewResults: [] as AvailabilityResult[],
+  failedResults: [] as AvailabilityResult[],
   reviewResultsPage: 1,
   failedResultsPage: 1,
-  redirectResults: [],
+  redirectResults: [] as AvailabilityResult[],
   availabilityFilter: 'all',
   lastCompletedAt: 0,
   lastRunOutcome: '',
@@ -136,24 +315,24 @@ export const availabilityState = {
 
 export const managerState = {
   ignoreRules: createEmptyIgnoreRules(),
-  historyRuns: [],
-  bookmarkAddHistory: [],
+  historyRuns: [] as DetectionHistoryRun[],
+  bookmarkAddHistory: [] as BookmarkAddHistoryEntry[],
   redirectCache: createEmptyRedirectCache(),
-  previousHistoryMap: new Map(),
+  previousHistoryMap: new Map<string, AvailabilityHistoryEntry>(),
   historyLastRunAt: 0,
-  historyRecoveredResults: [],
+  historyRecoveredResults: [] as AvailabilityHistoryEntry[],
   historyNewCount: 0,
   historyPersistentCount: 0,
-  suppressedResults: [],
-  currentHistoryEntries: [],
-  duplicateGroups: [],
+  suppressedResults: [] as AvailabilityResult[],
+  currentHistoryEntries: [] as AvailabilityHistoryEntry[],
+  duplicateGroups: [] as DuplicateGroupModel[],
   duplicateStrategyStatus: '',
-  recycleBin: [],
-  selectedAvailabilityIds: new Set(),
-  selectedRedirectIds: new Set(),
+  recycleBin: [] as RecycleEntry[],
+  selectedAvailabilityIds: new Set<string>(),
+  selectedRedirectIds: new Set<string>(),
   redirectResultsPage: 1,
-  selectedDuplicateIds: new Set(),
-  selectedRecycleIds: new Set(),
+  selectedDuplicateIds: new Set<string>(),
+  selectedRecycleIds: new Set<string>(),
   historyLogsCollapsed: false,
   scopeModalOpen: false,
   scopeModalSource: 'availability',
@@ -194,15 +373,15 @@ export const contentSnapshotState = {
 
 export const aiNamingState = {
   scopeFolderId: '',
-  bookmarks: [],
-  requestOrigins: [],
+  bookmarks: [] as BookmarkRecord[],
+  requestOrigins: [] as string[],
   paused: false,
-  pauseResolvers: [],
+  pauseResolvers: [] as Array<() => void>,
   filterStatus: 'all',
   filterQuery: '',
   resultsPage: 1,
-  expandedTagResultIds: new Set(),
-  pendingMoveResultIds: new Set(),
+  expandedTagResultIds: new Set<string>(),
+  pendingMoveResultIds: new Set<string>(),
   settingsDirty: false,
   settingsError: '',
   featureSwitchErrors: {} as Partial<Record<'autoAnalyzeBookmarks' | 'allowRemoteParsing', string>>,
@@ -230,15 +409,15 @@ export const aiNamingState = {
   manualReviewCount: 0,
   unchangedCount: 0,
   failedCount: 0,
-  results: [],
-  rejectedSuggestions: [],
+  results: [] as AiNamingResultModel[],
+  rejectedSuggestions: [] as AiRejectedSuggestionEntry[],
   rejectedSuggestionKeys: new Set<string>(),
-  selectedResultIds: new Set(),
+  selectedResultIds: new Set<string>(),
   tagIndex: {
     version: 1,
     updatedAt: 0,
     records: {}
-  },
+  } as BookmarkTagIndex,
   tagDataStatus: '',
   tagDataStatusTone: 'neutral' as 'neutral' | 'error' | 'success',
   lastConnectivityTestAt: 0,
@@ -257,8 +436,8 @@ export const aiNamingManagerState = {
 export const backupRestoreState = {
   reading: false,
   fileName: '',
-  backup: null,
-  preview: null,
+  backup: null as CuratorBackupFileV1 | null,
+  preview: null as BackupRestorePreview | null,
   restoring: false,
   exporting: false,
   exportStatus: '',

@@ -1136,12 +1136,12 @@ function PaneCaption() {
 
 export function PopupContent({
   activeResultIndicatorRef,
-  activeResultRef,
+  activeResultRef: activeResultRefProp,
   activeFolderRef,
   folderTreeRef,
   workspaceRef,
   handlers,
-  mainListRef,
+  mainListRef: mainListRefProp,
   onRowsLayout,
   revealActiveRow = true,
   heldDirection = 0,
@@ -1159,6 +1159,10 @@ export function PopupContent({
   heldDirection?: -1 | 0 | 1
   state: PopupContentViewModel
 }) {
+  const fallbackMainListRef = useRef<HTMLDivElement | null>(null)
+  const fallbackActiveResultRef = useRef<HTMLLIElement | null>(null)
+  const mainListRef = mainListRefProp ?? fallbackMainListRef
+  const activeResultRef = activeResultRefProp ?? fallbackActiveResultRef
   const navigation = usePopupNavigationStore()
   const selection = navigation?.getSnapshot().state
   const sidebarRows = state.sidebarRows || state.rows.filter((row): row is PopupContentFolderRowViewModel => row.kind === 'folder')

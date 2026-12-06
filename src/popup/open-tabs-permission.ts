@@ -124,7 +124,8 @@ export function queryOpenTabsIfPermitted(
   chromeApi: PopupRuntimeChromeLike | undefined = typeof chrome !== 'undefined' ? chrome : undefined
 ): Promise<PopupOpenTabCandidate[]> {
   const tabsApi = chromeApi?.tabs
-  if (!tabsApi || typeof tabsApi.query !== 'function') {
+  const queryTabs = tabsApi?.query
+  if (!tabsApi || typeof queryTabs !== 'function') {
     return Promise.resolve([])
   }
   return new Promise((resolve) => {
@@ -135,7 +136,7 @@ export function queryOpenTabsIfPermitted(
       resolve(Array.isArray(tabs) ? tabs : [])
     }
     try {
-      const maybePromise: unknown = tabsApi.query({}, (tabs) => {
+      const maybePromise: unknown = queryTabs.call(tabsApi, {}, (tabs) => {
         if (chromeApi?.runtime?.lastError) {
           finish([])
           return

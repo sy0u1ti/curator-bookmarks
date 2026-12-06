@@ -12,7 +12,12 @@ import {
   availabilityState,
   managerState,
   createEmptyRedirectCache,
-  normalizeHistoryRunScope
+  normalizeHistoryRunScope,
+  type HistoryRunScope,
+  type OptionsConfirmHandler,
+  type OptionsMutationLockClaim,
+  type RedirectCacheEntry,
+  type RedirectCacheState
 } from '../shared-options/state.js'
 import {
   isInteractionLocked,
@@ -20,40 +25,64 @@ import {
   formatDateTime
 } from '../shared-options/utils.js'
 import { isRedirectedNavigation } from './classifier.js'
-import { deleteBookmarksToRecycle } from './recycle.js'
+import { deleteBookmarksToRecycle, type RecycleSectionCallbacks } from './recycle.js'
 import { publishResultsPagination } from '../components/results-pagination-store.js'
 import { publishRedirectControls } from '../components/redirect-controls-store.js'
 import { publishRedirectResults } from '../components/redirect-results-store.js'
 
 const REDIRECT_RESULTS_PAGE_SIZE = 25
 
-export function normalizeRedirectCache(rawCache) {
+export interface RedirectSectionCallbacks {
+  claimAvailabilityMutationLock?: OptionsMutationLockClaim
+  confirm?: OptionsConfirmHandler
+  getCurrentAvailabilityScopeMeta: () => Pick<HistoryRunScope, 'key' | 'type'> & Partial<Pick<HistoryRunScope, 'folderId' | 'label'>>
+  hydrateAvailabilityCatalog?: (options?: { preserveResults?: boolean; throwOnError?: boolean }) => Promise<unknown>
+  recycleCallbacks: RecycleSectionCallbacks
+  renderAvailabilitySection: () => void
+}
+
+interface RedirectSectionView {
+  useCachedResults: boolean
+  results: Array<RedirectCacheEntry | (typeof availabilityState.redirectResults)[number]>
+  scope: HistoryRunScope
+  savedAt: number
+}
+
+export function normalizeRedirectCache(rawCache: unknown): RedirectCacheState {
   if (!rawCache || typeof rawCache !== 'object') {
     return createEmptyRedirectCache()
   }
+  const source = rawCache as Record<string, unknown>
 
   return {
-    savedAt: Number(rawCache.savedAt) || 0,
-    scope: normalizeHistoryRunScope(rawCache.scope),
-    results: normalizeRedirectCacheResults(rawCache.results)
+    savedAt: Number(source.savedAt) || 0,
+    scope: normalizeHistoryRunScope(
+      source.scope && typeof source.scope === 'object'
+        ? source.scope as { type?: unknown; folderId?: unknown; label?: unknown }
+        : null
+    ),
+    results: normalizeRedirectCacheResults(source.results)
   }
 }
 
-function normalizeRedirectCacheResults(entries) {
+function normalizeRedirectCacheResults(entries: unknown): RedirectCacheEntry[] {
   if (!Array.isArray(entries)) {
     return []
   }
 
-  return entries.flatMap((flatMapValue, flatMapIndex, flatMapArray) => { const mappedResult = ((entry) => {
+  return entries.flatMap((flatMapValue) => {
+    const entry = flatMapValue && typeof flatMapValue === 'object'
+      ? flatMapValue as Record<string, unknown>
+      : null
       const bookmarkId = String(entry?.id || '').trim()
       const url = String(entry?.url || '').trim()
       const finalUrl = String(entry?.finalUrl || '').trim()
 
-      if (!bookmarkId || !url || !finalUrl) {
-        return null
+      if (!entry || !bookmarkId || !url || !finalUrl) {
+        return []
       }
 
-      return {
+      return [{
         id: bookmarkId,
         title: String(entry?.title || '未命名书签').trim() || '未命名书签',
         url,
@@ -62,16 +91,16 @@ function normalizeRedirectCacheResults(entries) {
         parentId: String(entry?.parentId || '').trim(),
         index: Number.isFinite(Number(entry?.index)) ? Number(entry.index) : 0,
         ancestorIds: Array.isArray(entry?.ancestorIds)
-          ? entry.ancestorIds.flatMap(folderId => { const mappedResult = String(folderId); return mappedResult ? [mappedResult] : [] })
+          ? entry.ancestorIds.flatMap((folderId) => { const mappedResult = String(folderId); return mappedResult ? [mappedResult] : [] })
           : [],
         badgeText: String(entry?.badgeText || '已跳转').trim() || '已跳转',
         detail: String(entry?.detail || '').trim(),
-        status: 'redirected'
-      }
-    })(flatMapValue); return mappedResult ? [mappedResult] : [] })
+        status: 'redirected' as const
+      }]
+  })
 }
 
-function serializeRedirectCache(redirectCache = managerState.redirectCache) {
+function serializeRedirectCache(redirectCache: RedirectCacheState = managerState.redirectCache) {
   return {
     version: 1,
     savedAt: Number(redirectCache?.savedAt) || 0,
@@ -140,14 +169,16 @@ function getCachedRedirectResults() {
     })(flatMapValue); return mappedResult ? [mappedResult] : [] })
 }
 
-export function getRedirectSectionState(callbacks) {
+export function getRedirectSectionState(
+  callbacks: Pick<RedirectSectionCallbacks, 'getCurrentAvailabilityScopeMeta'>
+): RedirectSectionView {
   synchronizeRedirectResults()
 
   if (availabilityState.running || availabilityState.lastCompletedAt || availabilityState.redirectResults.length) {
     return {
       useCachedResults: false,
       results: availabilityState.redirectResults,
-      scope: callbacks.getCurrentAvailabilityScopeMeta(),
+      scope: normalizeHistoryRunScope(callbacks.getCurrentAvailabilityScopeMeta()),
       savedAt: availabilityState.lastCompletedAt
     }
   }
@@ -160,19 +191,24 @@ export function getRedirectSectionState(callbacks) {
   }
 }
 
-export async function persistRedirectCacheSnapshot(callbacks, {
-  savedAt = managerState.redirectCache.savedAt || availabilityState.lastCompletedAt || Date.now(),
-  scope = managerState.redirectCache.scope?.key
-    ? managerState.redirectCache.scope
-    : callbacks.getCurrentAvailabilityScopeMeta()
-} = {}) {
+export async function persistRedirectCacheSnapshot(
+  callbacks: Pick<RedirectSectionCallbacks, 'getCurrentAvailabilityScopeMeta'>,
+  {
+    savedAt = managerState.redirectCache.savedAt || availabilityState.lastCompletedAt || Date.now(),
+    scope = managerState.redirectCache.scope?.key
+      ? managerState.redirectCache.scope
+      : callbacks.getCurrentAvailabilityScopeMeta()
+  }: { savedAt?: number; scope?: Partial<HistoryRunScope> | null } = {}
+) {
   const scopeMeta = normalizeHistoryRunScope(scope)
-  const nextRedirectCache = {
+  const nextRedirectCache: RedirectCacheState = {
     savedAt: Number(savedAt) || 0,
     scope: scopeMeta,
-    results: availabilityState.redirectResults.flatMap((combineValue, combineIndex, combineArray) => { if (!((result) => {
-        return Boolean(String(result?.id || '').trim()) && isRedirectedNavigation(result.url, result.finalUrl || result.url)
-      })(combineValue)) return []; const combinedResult = ((result) => ({
+    results: availabilityState.redirectResults.flatMap((result) => {
+      if (!String(result?.id || '').trim() || !isRedirectedNavigation(result.url, result.finalUrl || result.url)) {
+        return []
+      }
+      const combinedResult: RedirectCacheEntry = {
         id: String(result.id),
         title: String(result.title || '未命名书签'),
         url: String(result.url || ''),
@@ -180,11 +216,18 @@ export async function persistRedirectCacheSnapshot(callbacks, {
         path: String(result.path || ''),
         parentId: String(result.parentId || ''),
         index: Number.isFinite(Number(result.index)) ? Number(result.index) : 0,
-        ancestorIds: Array.isArray(result.ancestorIds) ? result.ancestorIds.flatMap(folderId => { const mappedResult = String(folderId); return mappedResult ? [mappedResult] : [] }) : [],
+        ancestorIds: Array.isArray(result.ancestorIds)
+          ? result.ancestorIds.flatMap((folderId) => {
+              const value = String(folderId)
+              return value ? [value] : []
+            })
+          : [],
         badgeText: String(result.badgeText || '已跳转'),
         detail: String(result.detail || ''),
         status: 'redirected'
-      }))(combineValue); return [combinedResult] })
+      }
+      return [combinedResult]
+    })
   }
 
   await saveRedirectCache(nextRedirectCache)
@@ -192,7 +235,19 @@ export async function persistRedirectCacheSnapshot(callbacks, {
 }
 
 export async function mergeRetestedRedirectCache(
-  retestedResults,
+  retestedResults: ReadonlyArray<{
+    id?: string | number
+    status?: string
+    url?: string
+    finalUrl?: string
+    parentId?: string
+    ancestorIds?: ReadonlyArray<string | number>
+    title?: string
+    path?: string
+    index?: number
+    badgeText?: string
+    detail?: string
+  }>,
   { savedAt = managerState.redirectCache.savedAt || Date.now() } = {}
 ) {
   const normalizedScope = normalizeHistoryRunScope(managerState.redirectCache.scope)
@@ -226,7 +281,10 @@ export async function mergeRetestedRedirectCache(
   managerState.redirectCache = nextRedirectCache
 }
 
-function isResultInsideScope(result, scope): boolean {
+function isResultInsideScope(
+  result: { parentId?: string; ancestorIds?: ReadonlyArray<string | number> } | null | undefined,
+  scope: HistoryRunScope
+): boolean {
   if (scope.type !== 'folder' || !scope.folderId) {
     return true
   }
@@ -239,7 +297,7 @@ function isResultInsideScope(result, scope): boolean {
   )
 }
 
-export function removeRedirectIdsFromState(bookmarkIds) {
+export function removeRedirectIdsFromState(bookmarkIds: ReadonlyArray<string | number>) {
   const removedIdSet = new Set(bookmarkIds.flatMap(id => { const mappedResult = String(id); return mappedResult ? [mappedResult] : [] }))
   if (!removedIdSet.size) {
     return
@@ -257,7 +315,9 @@ export function removeRedirectIdsFromState(bookmarkIds) {
   )
 }
 
-export function renderRedirectSection(callbacks) {
+export function renderRedirectSection(
+  callbacks: Pick<RedirectSectionCallbacks, 'getCurrentAvailabilityScopeMeta'>
+) {
   const redirectSection = getRedirectSectionState(callbacks)
   const redirectResults = redirectSection.results
 
@@ -299,7 +359,7 @@ export function renderRedirectSection(callbacks) {
   renderRedirectPagination(redirectResults.length)
 }
 
-function getRedirectResultsSubtitle(redirectSection, resultCount): string {
+function getRedirectResultsSubtitle(redirectSection: RedirectSectionView, resultCount: number): string {
   if (redirectSection.useCachedResults && redirectSection.savedAt && resultCount) {
     return `${redirectSection.scope.label}的缓存结果，保存于 ${formatDateTime(redirectSection.savedAt)}`
   }
@@ -309,7 +369,11 @@ function getRedirectResultsSubtitle(redirectSection, resultCount): string {
   return '本次会话的重定向结果。'
 }
 
-export function toggleRedirectResultSelection(bookmarkId, checked, callbacks) {
+export function toggleRedirectResultSelection(
+  bookmarkId: unknown,
+  checked: boolean | undefined,
+  callbacks: Pick<RedirectSectionCallbacks, 'renderAvailabilitySection'>
+) {
   const normalizedBookmarkId = String(bookmarkId || '').trim()
   if (isInteractionLocked() || !normalizedBookmarkId) {
     return
@@ -327,7 +391,7 @@ export function toggleRedirectResultSelection(bookmarkId, checked, callbacks) {
   callbacks.renderAvailabilitySection()
 }
 
-export function updateRedirectResult(bookmarkId, callbacks) {
+export function updateRedirectResult(bookmarkId: unknown, callbacks: RedirectSectionCallbacks) {
   const normalizedBookmarkId = String(bookmarkId || '').trim()
   if (isInteractionLocked()) {
     return
@@ -341,12 +405,14 @@ export function updateRedirectResult(bookmarkId, callbacks) {
   updateRedirectEntries([bookmarkIdValue], callbacks)
 }
 
-export function clearRedirectSelection(callbacks) {
+export function clearRedirectSelection(callbacks: Pick<RedirectSectionCallbacks, 'renderAvailabilitySection'>) {
   managerState.selectedRedirectIds.clear()
   callbacks.renderAvailabilitySection()
 }
 
-export function selectAllRedirects(callbacks) {
+export function selectAllRedirects(
+  callbacks: Pick<RedirectSectionCallbacks, 'getCurrentAvailabilityScopeMeta' | 'renderAvailabilitySection'>
+) {
   const { results } = getRedirectSectionState(callbacks)
   managerState.redirectResultsPage = 1
   managerState.selectedRedirectIds = new Set(
@@ -355,7 +421,7 @@ export function selectAllRedirects(callbacks) {
   callbacks.renderAvailabilitySection()
 }
 
-export async function updateSelectedRedirects(callbacks) {
+export async function updateSelectedRedirects(callbacks: RedirectSectionCallbacks) {
   if (isInteractionLocked() || !managerState.selectedRedirectIds.size) {
     return
   }
@@ -385,7 +451,7 @@ export async function updateSelectedRedirects(callbacks) {
   clearRedirectSelection(callbacks)
 }
 
-export async function deleteSelectedRedirects(callbacks) {
+export async function deleteSelectedRedirects(callbacks: RedirectSectionCallbacks) {
   if (isInteractionLocked() || !managerState.selectedRedirectIds.size) {
     return
   }
@@ -406,7 +472,7 @@ export async function deleteSelectedRedirects(callbacks) {
   clearRedirectSelection(callbacks)
 }
 
-export async function deleteAllRedirects(callbacks) {
+export async function deleteAllRedirects(callbacks: RedirectSectionCallbacks) {
   const { results } = getRedirectSectionState(callbacks)
   if (isInteractionLocked() || !results.length) {
     return
@@ -421,7 +487,7 @@ export async function deleteAllRedirects(callbacks) {
   clearRedirectSelection(callbacks)
 }
 
-async function updateRedirectEntries(bookmarkIds, callbacks) {
+async function updateRedirectEntries(bookmarkIds: string[], callbacks: RedirectSectionCallbacks) {
   const releaseMutationLock = await callbacks.claimAvailabilityMutationLock?.()
   if (!releaseMutationLock) {
     return
@@ -441,11 +507,11 @@ async function updateRedirectEntries(bookmarkIds, callbacks) {
   availabilityState.lastError = ''
   callbacks.renderAvailabilitySection()
 
-  const updatedIds = []
+  const updatedIds: string[] = []
   const updatedChanges: BookmarkUrlChangeEntry[] = []
-  const skippedEntries = []
-  let updateError = null
-  const reconciliationWarnings = []
+  const skippedEntries: Array<{ id: string; reason: string }> = []
+  let updateError: unknown = null
+  const reconciliationWarnings: string[] = []
 
   try {
     await createAutoBackupBeforeDangerousOperation({
@@ -470,7 +536,7 @@ async function updateRedirectEntries(bookmarkIds, callbacks) {
       }
       removeRedirectIdsFromState(updatedIds)
       try {
-        await callbacks.hydrateAvailabilityCatalog({ preserveResults: true, throwOnError: true })
+        await callbacks.hydrateAvailabilityCatalog?.({ preserveResults: true, throwOnError: true })
       } catch (error) {
         reconciliationWarnings.push(
           error instanceof Error ? `目录刷新失败：${error.message}` : '目录刷新失败'
@@ -512,12 +578,12 @@ async function updateRedirectEntries(bookmarkIds, callbacks) {
 }
 
 function updateRedirectResultsSequentially(
-  targetResults,
-  skippedEntries,
-  updatedIds,
+  targetResults: RedirectSectionView['results'],
+  skippedEntries: Array<{ id: string; reason: string }>,
+  updatedIds: string[],
   updatedChanges: BookmarkUrlChangeEntry[] = []
-) {
-  return targetResults.reduce((chain, result) => {
+): Promise<void> {
+  return targetResults.reduce<Promise<void>>((chain, result) => {
     return chain.then(async () => {
       const finalUrl = String(result.finalUrl || '').trim()
       if (!finalUrl || !isRedirectedNavigation(result.url, finalUrl)) {
@@ -558,20 +624,20 @@ function updateRedirectResultsSequentially(
   }, Promise.resolve())
 }
 
-function getRedirectPageResults(results) {
+function getRedirectPageResults<T>(results: T[]): T[] {
   const page = getRedirectPage(results.length)
   const start = (page - 1) * REDIRECT_RESULTS_PAGE_SIZE
   return results.slice(start, start + REDIRECT_RESULTS_PAGE_SIZE)
 }
 
-function getRedirectPage(totalCount) {
+function getRedirectPage(totalCount: number): number {
   const totalPages = Math.max(1, Math.ceil(Math.max(0, totalCount) / REDIRECT_RESULTS_PAGE_SIZE))
   const page = Math.min(Math.max(1, Number(managerState.redirectResultsPage) || 1), totalPages)
   managerState.redirectResultsPage = page
   return page
 }
 
-function renderRedirectPagination(totalCount) {
+function renderRedirectPagination(totalCount: number) {
   const totalPages = Math.max(1, Math.ceil(Math.max(0, totalCount) / REDIRECT_RESULTS_PAGE_SIZE))
   const page = getRedirectPage(totalCount)
   const start = totalCount ? (page - 1) * REDIRECT_RESULTS_PAGE_SIZE + 1 : 0
@@ -589,7 +655,7 @@ function renderRedirectPagination(totalCount) {
   })
 }
 
-function formatRedirectImpactList(results) {
+function formatRedirectImpactList(results: ReadonlyArray<{ id: string; title?: string; url: string }>): string {
   const names = results.slice(0, 3).map((result) => {
     return result.title || displayUrl(result.url) || result.id
   })

@@ -1,5 +1,18 @@
 import { Menu as BaseMenu } from '@base-ui/react/menu'
-import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react'
+import {
+  Fragment,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ComponentPropsWithoutRef,
+  type DragEvent as ReactDragEvent,
+  type MouseEvent as ReactMouseEvent,
+  type PointerEvent as ReactPointerEvent,
+  type RefObject
+} from 'react'
 import { Icon } from '../icons/Icon'
 import { MotionPanel } from '../motion/MotionPanel'
 import { MenuHighlightTracker } from '../motion/MenuHighlightTracker'
@@ -172,34 +185,34 @@ export function InlineMenuItems({
       </>
     )
     const pointerHandlers = cascade.enabled ? {
-      onPointerEnter(event) {
+      onPointerEnter(event: ReactPointerEvent<HTMLElement>) {
         if (!live || action.disabled || event.pointerType !== 'mouse' ||
-          !event.currentTarget.contains(event.target)) return
+          !(event.target instanceof Node) || !event.currentTarget.contains(event.target)) return
         intent.enterLevel(depth)
         intent.hover(row, { x: event.clientX, y: event.clientY })
       },
-      onPointerMove(event) {
+      onPointerMove(event: ReactPointerEvent<HTMLElement>) {
         if (!live || action.disabled || event.pointerType !== 'mouse' ||
-          !event.currentTarget.contains(event.target)) return
+          !(event.target instanceof Node) || !event.currentTarget.contains(event.target)) return
         intent.enterLevel(depth)
         intent.hover(row, { x: event.clientX, y: event.clientY })
       },
-      onPointerLeave(event) {
+      onPointerLeave(event: ReactPointerEvent<HTMLElement>) {
         if (event.pointerType === 'mouse') intent.leaveRow(row)
       },
-      onDragEnter(event) {
-        if (live && !action.disabled && event.currentTarget.contains(event.target)) {
+      onDragEnter(event: ReactDragEvent<HTMLElement>) {
+        if (live && !action.disabled && event.target instanceof Node && event.currentTarget.contains(event.target)) {
           intent.enterLevel(depth)
           intent.hover(row, { x: event.clientX, y: event.clientY }, true)
         }
       },
-      onDragLeave(event) {
+      onDragLeave(event: ReactDragEvent<HTMLElement>) {
         if (!(event.relatedTarget instanceof Node) || !event.currentTarget.contains(event.relatedTarget)) intent.leaveRow(row)
       },
       // Base UI still owns clicks, focus, keyboard navigation and ARIA. Only
       // pointer hover is replaced, so its sibling-close timer cannot race ours.
-      onMouseEnter(event) { event.preventBaseUIHandler() },
-      onMouseMove(event) { event.preventBaseUIHandler() }
+      onMouseEnter(event: ReactMouseEvent<HTMLElement> & { preventBaseUIHandler: () => void }) { event.preventBaseUIHandler() },
+      onMouseMove(event: ReactMouseEvent<HTMLElement> & { preventBaseUIHandler: () => void }) { event.preventBaseUIHandler() }
     } : {}
 
     const common = {
@@ -210,7 +223,7 @@ export function InlineMenuItems({
       nativeButton: true,
       ref: action.itemRef,
       className: cx(cascade.enabled && 'curator-cascade-item', action.className || (action.destructive ? 'danger' : '')),
-      render: (props, state) => (
+      render: (props: ComponentPropsWithoutRef<'button'>, state: { highlighted: boolean }) => (
         <button
           {...props}
           type="button"

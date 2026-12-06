@@ -71,7 +71,7 @@ export function registerBookmarkSync(hooks: BookmarkSyncHooks): BookmarkSync {
       await engine.start({
         notificationIcon: 'src/assets/icon128.png',
         beforeLocalOverwrite: hooks.beforeLocalOverwrite,
-        onLocalBookmarkCreate(details) {
+        onLocalBookmarkCreate(details: { parentId?: string; url?: string }) {
           if (!details.url) return
           const now = Date.now()
           if (

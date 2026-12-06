@@ -947,6 +947,7 @@ function getFallbackPopupSearchBookmarks(entries: NewTabSearchIndexEntry[]): Pop
       dateAdded: Number(entry.sourceDateAdded || entry.sourceBookmark?.dateAdded) || 0,
       normalizedPath: normalizedFolderPath,
       tagSummary: '',
+      tagNotes: '',
       tagContentType: '',
       tagTopics: [],
       tagTags: [],

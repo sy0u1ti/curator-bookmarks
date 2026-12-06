@@ -2878,9 +2878,10 @@ function runOpenSettingsDrawer(options?: { focusFirstControl?: boolean; section?
         dispatchNewtabSettingsDrawerFocusFirstControl()
       })
     }
-    if (options?.section) {
+    const targetSection = options?.section
+    if (targetSection) {
       window.requestAnimationFrame(() => {
-        dispatchNewtabSettingsDrawerFocusSection(options.section)
+        dispatchNewtabSettingsDrawerFocusSection(targetSection)
       })
     }
   })
@@ -6699,11 +6700,14 @@ async function refreshNewTab({ showLoading = true }: RefreshNewTabOptions = {}):
         }
       ),
       sharedStartupData
-        .then(data => loadCustomIcons({
-          raw: STORAGE_KEYS.newTabCustomIcons in newTabRefreshStorageChanges
-            ? newTabRefreshStorageChanges[STORAGE_KEYS.newTabCustomIcons]
-            : data.stored[STORAGE_KEYS.newTabCustomIcons]
-        }))
+        .then(data => {
+          const storageChanges = newTabRefreshStorageChanges
+          return loadCustomIcons({
+            raw: storageChanges && STORAGE_KEYS.newTabCustomIcons in storageChanges
+              ? storageChanges[STORAGE_KEYS.newTabCustomIcons]
+              : data.stored[STORAGE_KEYS.newTabCustomIcons]
+          })
+        })
         .catch(error => { console.warn('新标签页图标读取失败，保留已有图标。', error); return null }),
       loadActiveFaviconStore().catch(error => { console.warn('新标签页网站图标缓存读取失败。', error) }),
     ])
@@ -7534,7 +7538,7 @@ function getCurrentSearchOffsetY(slot: HTMLElement): number {
   const registeredSlot = getNewtabSearchWidgetNodes().slot
   if (registeredSlot === slot) {
     const value = getNewtabSearchWidgetView()?.shell.offsetY
-    if (Number.isFinite(value)) {
+    if (typeof value === 'number' && Number.isFinite(value)) {
       return value
     }
   }
@@ -11439,7 +11443,7 @@ function renderBookmarkMenu({ focusFirst = true, focusAction = '' } = {}): void 
           }),
           feedback: bookmarkCopyFeedback
         },
-        ...(isShareableQrUrl(bookmark.url)
+        ...(isShareableQrUrl(bookmark.url || '')
           ? [
               createMenuActionViewModel('加入稍后阅读', 'clock', async () => {
                 const targetUrl = String(bookmark.url || '').trim()
@@ -12044,9 +12048,10 @@ function getCurrentInstantWallpaper(mediaKey: string): ReturnType<typeof readIns
   const instantWallpaper = readInstantWallpaper()
   const wallpaperKey = instantWallpaper?.signature || ''
   return (
-    mediaKey &&
+    Boolean(instantWallpaper) &&
+    Boolean(mediaKey) &&
     wallpaperKey === mediaKey &&
-    instantWallpaper.ready !== false
+    instantWallpaper!.ready !== false
   ) ? instantWallpaper : null
 }
 
@@ -12671,13 +12676,13 @@ function buildInstantWallpaperTargetForSettings(
   const instantWallpaper = readInstantWallpaper()
   const existingTarget = readInstantWallpaperTarget()
   const existingTargetKey = existingTarget?.signature
-  const existingTargetMatches = existingTargetKey === mediaKey
+  const existingTargetMatches = Boolean(existingTarget) && existingTargetKey === mediaKey
   const resolvedImageUrl = isRemoteBackgroundType(settings.type) ? getRemoteBackgroundImageUrl(settings) : ''
-  const imageUrl = resolvedImageUrl || (existingTargetMatches ? existingTarget.imageUrl : '')
+  const imageUrl = resolvedImageUrl || (existingTarget && existingTargetMatches ? existingTarget.imageUrl : '')
   const imageDataUrlRef = instantWallpaper?.imageDataUrlRef ||
-    (existingTargetMatches ? existingTarget.imageDataUrlRef : '') ||
+    (existingTarget && existingTargetMatches ? existingTarget.imageDataUrlRef : '') ||
     ''
-  const previewUrl = existingTargetMatches ? existingTarget.previewUrl : ''
+  const previewUrl = existingTarget && existingTargetMatches ? existingTarget.previewUrl : ''
   return {
     signature: mediaKey,
     imageUrl,

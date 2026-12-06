@@ -324,7 +324,7 @@ function getMatchingImageDataUrl(
 ): string {
   const recordKey = thumbnailRecord?.signature || ''
   const targetSignature = targetRecord.signature || ''
-  if (recordKey !== targetSignature || thumbnailRecord?.ready === false) {
+  if (!thumbnailRecord || recordKey !== targetSignature || thumbnailRecord.ready === false) {
     return ''
   }
 

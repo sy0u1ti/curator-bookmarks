@@ -3,7 +3,12 @@ import { setLocalStorage } from '../../shared/storage.js'
 import {
   availabilityState,
   managerState,
-  normalizeHistoryRunScope
+  normalizeHistoryRunScope,
+  type AvailabilityHistoryEntry,
+  type DetectionHistoryRun,
+  type HistoryRunScope,
+  type OptionsConfirmHandler,
+  type OptionsMutationLockClaim
 } from '../shared-options/state.js'
 import {
   compareByPathTitle,
@@ -12,43 +17,71 @@ import {
 import { HISTORY_LOG_LIMIT } from '../shared-options/constants.js'
 import { publishAvailabilityHistory } from '../components/availability-history-store.js'
 
-function normalizeHistoryResultArray(entries) {
+export interface HistorySectionCallbacks {
+  getCurrentAvailabilityScopeMeta: () => HistoryRunScope
+  claimAvailabilityMutationLock?: OptionsMutationLockClaim
+  confirm?: OptionsConfirmHandler
+  renderAvailabilitySection?: () => void
+}
+
+interface HistoryEntryIdentityLike {
+  id?: string | number
+  url?: string
+  title?: string
+  path?: string
+  status?: string
+  abnormalStreak?: number
+}
+
+function normalizeHistoryResultArray(entries: unknown): AvailabilityHistoryEntry[] {
   if (!Array.isArray(entries)) {
     return []
   }
 
-  return entries.flatMap((flatMapValue, flatMapIndex, flatMapArray) => { const mappedResult = ((entry) => {
-      const bookmarkId = String(entry?.id || '').trim()
-      if (!bookmarkId) {
-        return null
-      }
+  return entries.flatMap((flatMapValue) => {
+    const entry = flatMapValue && typeof flatMapValue === 'object'
+      ? flatMapValue as Record<string, unknown>
+      : null
+    const bookmarkId = String(entry?.id || '').trim()
+    if (!bookmarkId) {
+      return []
+    }
 
-      return {
-        id: bookmarkId,
-        title: String(entry?.title || '未命名书签').trim() || '未命名书签',
-        url: String(entry?.url || '').trim(),
-        path: String(entry?.path || '').trim(),
-        status: String(entry?.status || '').trim() === 'failed' ? 'failed' : 'review',
-        streak: Math.max(1, Number(entry?.streak) || 1)
-      }
-    })(flatMapValue); return mappedResult ? [mappedResult] : [] })
+    const mappedResult: AvailabilityHistoryEntry = {
+      id: bookmarkId,
+      title: String(entry?.title || '未命名书签').trim() || '未命名书签',
+      url: String(entry?.url || '').trim(),
+      path: String(entry?.path || '').trim(),
+      status: String(entry?.status || '').trim() === 'failed' ? 'failed' : 'review',
+      streak: Math.max(1, Number(entry?.streak) || 1)
+    }
+    return [mappedResult]
+  })
 }
 
-function normalizeDetectionHistoryRun(run) {
+function normalizeDetectionHistoryRun(run: unknown): DetectionHistoryRun | null {
   if (!run || typeof run !== 'object') {
     return null
   }
+  const source = run as Record<string, unknown>
+  const summarySource = source.summary && typeof source.summary === 'object'
+    ? source.summary as Record<string, unknown>
+    : null
 
-  const normalizedResults = normalizeHistoryResultArray(run.results)
-  const normalizedNewResults = normalizeHistoryResultArray(run.newResults)
-  const normalizedRecoveredResults = normalizeHistoryResultArray(run.recoveredResults)
+  const normalizedResults = normalizeHistoryResultArray(source.results)
+  const normalizedNewResults = normalizeHistoryResultArray(source.newResults)
+  const normalizedRecoveredResults = normalizeHistoryResultArray(source.recoveredResults)
   const reviewCount = normalizedResults.filter((entry) => entry.status === 'review').length
   const failedCount = normalizedResults.filter((entry) => entry.status === 'failed').length
 
   return {
-    runId: String(run.runId || `run-${Number(run.completedAt) || Date.now()}`).trim(),
-    completedAt: Number(run.completedAt) || 0,
-    scope: normalizeHistoryRunScope(run.scope),
+    runId: String(source.runId || `run-${Number(source.completedAt) || Date.now()}`).trim(),
+    completedAt: Number(source.completedAt) || 0,
+    scope: normalizeHistoryRunScope(
+      source.scope && typeof source.scope === 'object'
+        ? source.scope as { type?: unknown; folderId?: unknown; label?: unknown }
+        : null
+    ),
     results: normalizedResults.map((entry) => ({
       ...entry,
       streak: Math.max(1, Number(entry.streak) || 1)
@@ -57,28 +90,28 @@ function normalizeDetectionHistoryRun(run) {
     recoveredResults: normalizedRecoveredResults,
     summary: {
       totalAbnormal:
-        Number(run?.summary?.totalAbnormal) ||
+        Number(summarySource?.totalAbnormal) ||
         normalizedResults.length,
       newCount:
-        Number(run?.summary?.newCount) ||
+        Number(summarySource?.newCount) ||
         normalizedNewResults.length,
       persistentCount:
-        Number(run?.summary?.persistentCount) ||
+        Number(summarySource?.persistentCount) ||
         Math.max(normalizedResults.length - normalizedNewResults.length, 0),
       recoveredCount:
-        Number(run?.summary?.recoveredCount) ||
+        Number(summarySource?.recoveredCount) ||
         normalizedRecoveredResults.length,
       reviewCount:
-        Number(run?.summary?.reviewCount) ||
+        Number(summarySource?.reviewCount) ||
         reviewCount,
       failedCount:
-        Number(run?.summary?.failedCount) ||
+        Number(summarySource?.failedCount) ||
         failedCount
     }
   }
 }
 
-function normalizeHistoryEntrySource(entries) {
+function normalizeHistoryEntrySource(entries: unknown): unknown[] {
   if (entries instanceof Map) {
     return [...entries.values()]
   }
@@ -86,7 +119,7 @@ function normalizeHistoryEntrySource(entries) {
   return Array.isArray(entries) ? entries : []
 }
 
-function normalizeHistoryBookmarkIdSet(bookmarkIds) {
+function normalizeHistoryBookmarkIdSet(bookmarkIds: unknown): Set<string> {
   const source = bookmarkIds instanceof Set
     ? [...bookmarkIds]
     : Array.isArray(bookmarkIds)
@@ -99,16 +132,17 @@ function normalizeHistoryBookmarkIdSet(bookmarkIds) {
   }))
 }
 
-function normalizeHealthyBookmarkEvidence(evidence) {
-  const normalizedEvidence = new Map()
-  const sourceEntries = evidence instanceof Map
+function normalizeHealthyBookmarkEvidence(evidence: unknown): Map<string, string> {
+  const normalizedEvidence = new Map<string, string>()
+  const sourceEntries: Array<[unknown, unknown]> = evidence instanceof Map
     ? [...evidence.entries()]
     : evidence instanceof Set
-      ? [...evidence].map((bookmarkId) => [bookmarkId, ''])
+      ? [...evidence].map((bookmarkId): [unknown, unknown] => [bookmarkId, ''])
       : Array.isArray(evidence)
-        ? evidence.map((entry) => {
+        ? evidence.map((entry): [unknown, unknown] => {
             if (entry && typeof entry === 'object') {
-              return [entry.id, entry.url]
+              const item = entry as { id?: unknown; url?: unknown }
+              return [item.id, item.url]
             }
             return [entry, '']
           })
@@ -124,7 +158,10 @@ function normalizeHealthyBookmarkEvidence(evidence) {
   return normalizedEvidence
 }
 
-export function isSameHistoryEntryIdentity(left, right) {
+export function isSameHistoryEntryIdentity(
+  left: HistoryEntryIdentityLike | null | undefined,
+  right: HistoryEntryIdentityLike | null | undefined
+): boolean {
   const leftId = String(left?.id || '').trim()
   const rightId = String(right?.id || '').trim()
   const leftUrl = String(left?.url || '').trim()
@@ -132,7 +169,7 @@ export function isSameHistoryEntryIdentity(left, right) {
   return Boolean(leftId && leftId === rightId && leftUrl && leftUrl === rightUrl)
 }
 
-export function hasMatchingPreviousHistoryEntry(result) {
+export function hasMatchingPreviousHistoryEntry(result: HistoryEntryIdentityLike | null | undefined): boolean {
   const bookmarkId = String(result?.id || '').trim()
   return isSameHistoryEntryIdentity(
     managerState.previousHistoryMap.get(bookmarkId),
@@ -193,7 +230,11 @@ export function finalizeAvailabilityHistoryRun({
   return {
     runId: `run-${normalizedCompletedAt}`,
     completedAt: normalizedCompletedAt,
-    scope: normalizeHistoryRunScope(scope),
+    scope: normalizeHistoryRunScope(
+      scope && typeof scope === 'object'
+        ? scope as { type?: unknown; folderId?: unknown; label?: unknown }
+        : null
+    ),
     results: nextEntries,
     newResults,
     recoveredResults,
@@ -208,9 +249,12 @@ export function finalizeAvailabilityHistoryRun({
   }
 }
 
-function normalizeDetectionHistoryRuns(rawHistory) {
+function normalizeDetectionHistoryRuns(rawHistory: Record<string, unknown>): DetectionHistoryRun[] {
   if (Array.isArray(rawHistory.runs)) {
-    return rawHistory.runs.flatMap(run => { const mappedResult = normalizeDetectionHistoryRun(run); return mappedResult ? [mappedResult] : [] })
+    return rawHistory.runs.flatMap((run) => {
+      const mappedResult = normalizeDetectionHistoryRun(run)
+      return mappedResult ? [mappedResult] : []
+    })
       .sort((left, right) => right.completedAt - left.completedAt)
   }
 
@@ -220,32 +264,31 @@ function normalizeDetectionHistoryRuns(rawHistory) {
     const reviewCount = legacyResults.filter((entry) => entry.status === 'review').length
     const failedCount = legacyResults.filter((entry) => entry.status === 'failed').length
 
-    return [
-      normalizeDetectionHistoryRun({
-        runId: completedAt ? `legacy-${completedAt}` : 'legacy-run',
-        completedAt,
-        results: legacyResults.map((entry) => ({
-          ...entry,
-          streak: 1
-        })),
-        newResults: legacyResults,
-        recoveredResults: [],
-        summary: {
-          totalAbnormal: legacyResults.length,
-          newCount: legacyResults.length,
-          persistentCount: 0,
-          recoveredCount: 0,
-          reviewCount,
-          failedCount
-        }
-      })
-    ].filter(Boolean)
+    const normalized = normalizeDetectionHistoryRun({
+      runId: completedAt ? `legacy-${completedAt}` : 'legacy-run',
+      completedAt,
+      results: legacyResults.map((entry) => ({
+        ...entry,
+        streak: 1
+      })),
+      newResults: legacyResults,
+      recoveredResults: [],
+      summary: {
+        totalAbnormal: legacyResults.length,
+        newCount: legacyResults.length,
+        persistentCount: 0,
+        recoveredCount: 0,
+        reviewCount,
+        failedCount
+      }
+    })
+    return normalized ? [normalized] : []
   }
 
   return []
 }
 
-function serializeDetectionHistory(runs) {
+function serializeDetectionHistory(runs: DetectionHistoryRun[]) {
   return {
     version: 2,
     runs: runs.slice(0, HISTORY_LOG_LIMIT).map((run) => ({
@@ -281,13 +324,13 @@ function serializeDetectionHistory(runs) {
   }
 }
 
-async function saveDetectionHistory(runs = managerState.historyRuns) {
+async function saveDetectionHistory(runs: DetectionHistoryRun[] = managerState.historyRuns) {
   await setLocalStorage({
     [STORAGE_KEYS.detectionHistory]: serializeDetectionHistory(runs)
   })
 }
 
-export function hydrateDetectionHistory(rawHistory, callbacks) {
+export function hydrateDetectionHistory(rawHistory: unknown, callbacks: HistorySectionCallbacks) {
   managerState.historyRuns = []
   managerState.previousHistoryMap = new Map()
   managerState.historyRecoveredResults = []
@@ -299,38 +342,48 @@ export function hydrateDetectionHistory(rawHistory, callbacks) {
     return
   }
 
-  const normalizedRuns = normalizeDetectionHistoryRuns(rawHistory)
+  const normalizedRuns = normalizeDetectionHistoryRuns(rawHistory as Record<string, unknown>)
   managerState.historyRuns = normalizedRuns.slice(0, HISTORY_LOG_LIMIT)
   syncHistoryComparisonScope(callbacks)
 }
 
-function getLatestHistoryRunForScope(callbacks, scopeKey = callbacks.getCurrentAvailabilityScopeMeta().key) {
+function getLatestHistoryRunForScope(
+  callbacks: Pick<HistorySectionCallbacks, 'getCurrentAvailabilityScopeMeta'>,
+  scopeKey = callbacks.getCurrentAvailabilityScopeMeta().key
+): DetectionHistoryRun | null {
   return managerState.historyRuns.find((run) => {
     return String(run?.scope?.key || 'all') === String(scopeKey || 'all')
   }) || null
 }
 
-export function getHistoryRunsForScope(callbacks, scopeKey = callbacks.getCurrentAvailabilityScopeMeta().key) {
+export function getHistoryRunsForScope(
+  callbacks: Pick<HistorySectionCallbacks, 'getCurrentAvailabilityScopeMeta'>,
+  scopeKey = callbacks.getCurrentAvailabilityScopeMeta().key
+): DetectionHistoryRun[] {
   return managerState.historyRuns.filter((run) => {
     return String(run?.scope?.key || 'all') === String(scopeKey || 'all')
   })
 }
 
-const historyRunResultMapCache = new WeakMap<object, Map<string, any>>()
+const historyRunResultMapCache = new WeakMap<DetectionHistoryRun, Map<string, AvailabilityHistoryEntry>>()
 
-function getHistoryRunResultMap(run: any): Map<string, any> {
+function getHistoryRunResultMap(run: DetectionHistoryRun): Map<string, AvailabilityHistoryEntry> {
   const cached = historyRunResultMapCache.get(run)
   if (cached) {
     return cached
   }
-  const resultById = new Map<string, any>(
-    (run.results || []).map((result: any): [string, any] => [String(result.id), result])
+  const resultById = new Map<string, AvailabilityHistoryEntry>(
+    (run.results || []).map((result): [string, AvailabilityHistoryEntry] => [String(result.id), result])
   )
   historyRunResultMapCache.set(run, resultById)
   return resultById
 }
 
-export function getHistoricalAbnormalStreak(bookmarkId, bookmarkUrl, callbacks) {
+export function getHistoricalAbnormalStreak(
+  bookmarkId: unknown,
+  bookmarkUrl: unknown,
+  callbacks: Pick<HistorySectionCallbacks, 'getCurrentAvailabilityScopeMeta'>
+): number {
   const normalizedId = String(bookmarkId || '').trim()
   const normalizedUrl = String(bookmarkUrl || '').trim()
   if (!normalizedId || !normalizedUrl) {
@@ -360,7 +413,9 @@ export function getHistoricalAbnormalStreak(bookmarkId, bookmarkUrl, callbacks) 
   return streak
 }
 
-export function syncHistoryComparisonScope(callbacks) {
+export function syncHistoryComparisonScope(
+  callbacks: Pick<HistorySectionCallbacks, 'getCurrentAvailabilityScopeMeta'>
+) {
   managerState.previousHistoryMap = new Map()
 
   const latestScopeRun = getLatestHistoryRunForScope(callbacks)
@@ -382,7 +437,7 @@ export function syncHistoryComparisonScope(callbacks) {
 }
 
 export async function finalizeDetectionHistory(
-  callbacks,
+  callbacks: Pick<HistorySectionCallbacks, 'getCurrentAvailabilityScopeMeta'>,
   {
     checkedHealthyBookmarks = [],
     checkedHealthyBookmarkIds = []
@@ -409,7 +464,7 @@ export async function finalizeDetectionHistory(
   syncHistoryComparisonScope(callbacks)
 }
 
-export function syncHistoryEntryStatus(bookmarkId, status) {
+export function syncHistoryEntryStatus(bookmarkId: unknown, status: string) {
   managerState.currentHistoryEntries = managerState.currentHistoryEntries.map((entry) => {
     if (String(entry.id) !== String(bookmarkId)) {
       return entry
@@ -422,13 +477,13 @@ export function syncHistoryEntryStatus(bookmarkId, status) {
   })
 }
 
-export function upsertAvailabilityHistoryEntry(result) {
+export function upsertAvailabilityHistoryEntry(result: HistoryEntryIdentityLike | null | undefined) {
   const bookmarkId = String(result?.id || '').trim()
-  if (!bookmarkId) {
+  if (!bookmarkId || !result) {
     return
   }
 
-  const nextEntry = {
+  const nextEntry: AvailabilityHistoryEntry = {
     id: bookmarkId,
     title: String(result.title || '未命名书签'),
     url: String(result.url || ''),
@@ -448,7 +503,7 @@ export function upsertAvailabilityHistoryEntry(result) {
   managerState.currentHistoryEntries[existingIndex] = nextEntry
 }
 
-function getAvailabilityHistoryLogState(callbacks) {
+function getAvailabilityHistoryLogState(callbacks: Pick<HistorySectionCallbacks, 'getCurrentAvailabilityScopeMeta'>) {
   const scopeRuns = getHistoryRunsForScope(callbacks)
 
   if (!scopeRuns.length) {
@@ -475,7 +530,7 @@ function getAvailabilityHistoryLogState(callbacks) {
   }
 }
 
-export function renderAvailabilityHistory(callbacks) {
+export function renderAvailabilityHistory(callbacks: Pick<HistorySectionCallbacks, 'getCurrentAvailabilityScopeMeta'>) {
   const scopeMeta = callbacks.getCurrentAvailabilityScopeMeta()
   const scopeRuns = getHistoryRunsForScope(callbacks)
   const latestRun = scopeRuns[0] || null
@@ -510,7 +565,11 @@ export function renderAvailabilityHistory(callbacks) {
   })
 }
 
-function getAvailabilityHistorySubtitle(scopeMeta, scopeRuns, latestRun): string {
+function getAvailabilityHistorySubtitle(
+  _scopeMeta: HistoryRunScope,
+  scopeRuns: DetectionHistoryRun[],
+  latestRun: DetectionHistoryRun | null
+): string {
   // The scope picker already names the current scope.
   if (scopeRuns.length) {
     return `${scopeRuns.length} 次记录，最近一次 ${formatDateTime(latestRun?.completedAt || 0)}`
@@ -521,7 +580,7 @@ function getAvailabilityHistorySubtitle(scopeMeta, scopeRuns, latestRun): string
   return '完成检测后保留日志和趋势。'
 }
 
-export async function clearDetectionHistoryLogs(callbacks) {
+export async function clearDetectionHistoryLogs(callbacks: HistorySectionCallbacks) {
   if (
     availabilityState.deleting ||
     availabilityState.runSessionActive ||
@@ -567,13 +626,13 @@ export async function clearDetectionHistoryLogs(callbacks) {
       abnormalStreak: 0
     }))
     availabilityState.lastError = '已清空历史日志。'
-    callbacks.renderAvailabilitySection()
+    callbacks.renderAvailabilitySection?.()
   } finally {
     releaseMutationLock()
   }
 }
 
-export function toggleHistoryLogsCollapsed(callbacks) {
+export function toggleHistoryLogsCollapsed(callbacks: Pick<HistorySectionCallbacks, 'getCurrentAvailabilityScopeMeta'>) {
   if (!getHistoryRunsForScope(callbacks).length) {
     return
   }

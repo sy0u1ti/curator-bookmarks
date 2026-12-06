@@ -224,7 +224,7 @@ export function attachSidebarMotion(sidebar: HTMLElement, indicator: HTMLElement
     frame = 0
     const currentRow = row
     const liveRect = currentRow?.isConnected ? geometry(currentRow) : null
-    if (!liveRect) {
+    if (!currentRow || !liveRect) {
       cancelGlide()
       indicator.hidden = true
       placed = false
@@ -302,7 +302,7 @@ export function attachSidebarMotion(sidebar: HTMLElement, indicator: HTMLElement
     const changed = next !== row
     row = next
     const rect = next ? geometry(next) : null
-    if (!rect) {
+    if (!next || !rect) {
       cancelGlide()
       indicator.hidden = true
       placed = false

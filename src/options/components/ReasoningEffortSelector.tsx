@@ -264,7 +264,7 @@ export function ReasoningEffortSelector({
     trackMetricsRef.current = readTrackMetrics()
     const knob = knobRef.current
     const knobBounds = knob?.getBoundingClientRect()
-    grabOffsetRef.current = knobBounds && event.target instanceof Node && knob.contains(event.target)
+    grabOffsetRef.current = knob && knobBounds && event.target instanceof Node && knob.contains(event.target)
       ? event.clientX - (knobBounds.left + knobBounds.width / 2)
       : 0
     event.currentTarget.setPointerCapture(event.pointerId)

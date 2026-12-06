@@ -468,7 +468,7 @@ function placeDataCodewords(
       rightCol = 5
     }
     for (let verticalStep = 0; verticalStep < size; verticalStep += 1) {
-      const row = upward ? size - 1 - verticalStep : verticalStep
+      const row: number = upward ? size - 1 - verticalStep : verticalStep
       for (let colDelta = 0; colDelta < 2; colDelta += 1) {
         const col = rightCol - colDelta
         const offset = row * size + col

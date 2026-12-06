@@ -11,16 +11,37 @@ function duplicateFixture(groupCount: number) {
     const item = (offset: number) => ({
       get id() { bookmarkReads++; return `bookmark-${index * 2 + offset}` },
       url: `https://example.test/${index}`,
+      displayUrl: `example.test/${index}`,
+      normalizedTitle: `bookmark ${index}`,
+      normalizedUrl: `https://example.test/${index}`,
+      duplicateKey: `https://example.test/${index}`,
+      domain: 'example.test',
+      ancestorIds: [] as string[],
+      parentId: '1',
+      index: offset,
       dateAdded: offset,
       path: 'Bookmarks',
       title: `Bookmark ${index}`
     })
     return {
       get id() { groupReads++; return `group-${index}` },
+      key: `https://example.test/${index}`,
+      displayUrl: `example.test/${index}`,
       items: [item(1), item(0)],
+      folders: [{ id: '1', title: 'Bookmarks', path: 'Bookmarks' }],
+      isCrossFolder: false,
+      hasTitleVariants: false,
+      risk: 'low',
+      riskWeight: 0,
       latestItemId: `bookmark-${index * 2 + 1}`,
       oldestItemId: `bookmark-${index * 2}`,
-      recommendedKeepId: `bookmark-${index * 2 + 1}`
+      shorterPathItemId: `bookmark-${index * 2 + 1}`,
+      fullerTitleItemId: `bookmark-${index * 2 + 1}`,
+      taggedItemId: '',
+      newTabSourceItemId: '',
+      recentItemId: '',
+      recommendedKeepId: `bookmark-${index * 2 + 1}`,
+      recommendation: { kind: 'latest', label: '最新', reason: '', item: null }
     }
   })
   managerState.duplicateGroups = groups
@@ -51,7 +72,10 @@ test('duplicate deletion visits each selected bookmark without rescanning every 
   managerState.selectedDuplicateIds = new Set(Array.from({ length: count }, (_, index) => `bookmark-${index * 2}`))
   let lockRequests = 0
   await deleteSelectedDuplicates({
-    recycleCallbacks: { claimAvailabilityMutationLock: async () => { lockRequests++; return null } },
+    recycleCallbacks: {
+      claimAvailabilityMutationLock: async () => { lockRequests++; return null },
+      renderAvailabilitySection() {}
+    },
     renderAvailabilitySection() {}
   })
   assert.equal(lockRequests, 1, 'A recoverable deletion starts without a confirmation step')
@@ -63,7 +87,10 @@ test('duplicate deletion still blocks a selection that would empty a group', asy
   managerState.selectedDuplicateIds = new Set(['bookmark-0', 'bookmark-1'])
   let lockRequests = 0
   await deleteSelectedDuplicates({
-    recycleCallbacks: { claimAvailabilityMutationLock: async () => { lockRequests++; return null } },
+    recycleCallbacks: {
+      claimAvailabilityMutationLock: async () => { lockRequests++; return null },
+      renderAvailabilitySection() {}
+    },
     renderAvailabilitySection() {}
   })
   assert.equal(lockRequests, 0)
@@ -76,16 +103,31 @@ test('redirect previews retain selected current results and ignore stale selecti
     id: `redirect-${index}`,
     title: `Redirect ${index}`,
     url: `https://example.test/${index}`,
+    displayUrl: `example.test/${index}`,
+    normalizedTitle: `redirect ${index}`,
+    normalizedUrl: `https://example.test/${index}`,
+    duplicateKey: `https://example.test/${index}`,
+    domain: 'example.test',
+    path: 'Bookmarks',
+    ancestorIds: [] as string[],
+    parentId: '1',
+    index,
+    dateAdded: 0,
+    badgeText: '已跳转',
+    detail: '',
     finalUrl: `https://example.test/${index}/updated`,
-    status: 'redirected'
+    status: 'redirected' as const
   }))
   managerState.selectedRedirectIds = new Set(['redirect-0', 'redirect-1999', 'stale-id'])
   const confirmations: string[] = []
   let lockRequests = 0
   const callbacks = {
-    getCurrentAvailabilityScopeMeta: () => ({ key: 'all', type: 'all' }),
-    confirm: async ({ title }) => { confirmations.push(title); return false },
-    recycleCallbacks: { claimAvailabilityMutationLock: async () => { lockRequests++; return null } },
+    getCurrentAvailabilityScopeMeta: () => ({ key: 'all', type: 'all' as const }),
+    confirm: async ({ title }: { title: string }) => { confirmations.push(title); return false },
+    recycleCallbacks: {
+      claimAvailabilityMutationLock: async () => { lockRequests++; return null },
+      renderAvailabilitySection() {}
+    },
     renderAvailabilitySection() {}
   }
   await updateSelectedRedirects(callbacks)

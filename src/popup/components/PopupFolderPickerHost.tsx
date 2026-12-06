@@ -162,7 +162,7 @@ function handleFolderPickerTreeKeyDown(
     const options = treeOptions.filter(option => !option.disabled)
     const currentIndex = options.findIndex(option => option.id === currentId)
     const nextIndex = getNextFolderPickerFocusIndex(currentIndex, options.length, key)
-    const nextOption = nextIndex >= 0 ? options[nextIndex] : null
+    const nextOption = nextIndex >= 0 ? options[nextIndex] : undefined
     if (!focusOption(nextOption)) {
       return
     }

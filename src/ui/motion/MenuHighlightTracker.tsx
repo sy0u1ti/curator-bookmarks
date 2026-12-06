@@ -49,7 +49,7 @@ export function MenuHighlightTracker({
       while (node && node !== container) {
         x += node.offsetLeft
         y += node.offsetTop
-        const parent = node.offsetParent
+        const parent: Element | null = node.offsetParent
         if (!(parent instanceof HTMLElement)) break
         if (parent === container) {
           reachedContainer = true

@@ -404,7 +404,7 @@ export async function handleBookmarkReminderNotificationAction(
       const newTabRemindersEnabled = Boolean(await resolved.isNewTabRemindersEnabled())
       const targetUrl = newTabRemindersEnabled
         ? chrome.runtime?.getURL?.('src/newtab/newtab.html')
-        : chrome.runtime?.getURL
+        : typeof chrome.runtime?.getURL === 'function'
           ? buildBookmarkManagerUrl({ query: 'has:reminder' })
           : undefined
       if (targetUrl) {

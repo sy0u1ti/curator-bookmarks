@@ -19,42 +19,64 @@ import {
   type RecycleEntry
 } from '../../shared/recycle-bin.js'
 import { createAutoBackupBeforeDangerousOperation, type DangerousOperationKind } from '../../shared/backup.js'
-import { availabilityState, managerState } from '../shared-options/state.js'
+import {
+  availabilityState,
+  managerState,
+  type OptionsConfirmHandler,
+  type OptionsMutationLockClaim
+} from '../shared-options/state.js'
 import { isInteractionLocked, syncSelectionSet } from '../shared-options/utils.js'
 import { publishRecycleBin } from '../components/recycle-bin-store.js'
 import type { RecycleBinState } from '../components/recycle-bin-types.js'
 import { publishRecycleControls } from '../components/recycle-controls-store.js'
 import { dismissOptionsUndoToast, showOptionsUndoToast } from '../components/options-undo-toast-store.js'
+import type { BookmarkTagRecord } from '../../shared/bookmark-tags.js'
 
-export function normalizeRecycleBin(rawEntries) {
+export interface RecycleSectionCallbacks {
+  claimAvailabilityMutationLock?: OptionsMutationLockClaim
+  confirm?: OptionsConfirmHandler
+  hydrateAvailabilityCatalog?: (options?: { preserveResults?: boolean; throwOnError?: boolean }) => Promise<unknown>
+  removeDeletedResultsFromState?: (bookmarkIds: string[]) => void
+  renderAvailabilitySection: () => void
+  saveRedirectCache?: () => Promise<void>
+}
+
+export function normalizeRecycleBin(rawEntries: unknown): RecycleEntry[] {
   if (!Array.isArray(rawEntries)) {
     return []
   }
 
-  return rawEntries.flatMap((combineValue, combineIndex, combineArray) => { const combinedResult = ((entry) => {
-      return {
-        recycleId: String(entry?.recycleId || '').trim(),
-        bookmarkId: String(entry?.bookmarkId || '').trim(),
-        title: String(entry?.title || '未命名书签').trim() || '未命名书签',
-        url: String(entry?.url || '').trim(),
-        parentId: String(entry?.parentId || '').trim(),
-        index: Number.isFinite(Number(entry?.index)) ? Number(entry.index) : 0,
-        path: String(entry?.path || '').trim(),
-        ...(entry?.tagRecord ? { tagRecord: entry.tagRecord } : {}),
-        ...(typeof entry?.customIcon === 'string' ? { customIcon: entry.customIcon } : {}),
-        source: String(entry?.source || '删除').trim() || '删除',
-        deletedAt: Number(entry?.deletedAt) || Date.now()
-      }
-    })(combineValue); return ((entry) => entry.recycleId && entry.url)(combinedResult) ? [combinedResult] : [] })
+  return rawEntries.flatMap((combineValue) => {
+    const entry = combineValue && typeof combineValue === 'object'
+      ? combineValue as Record<string, unknown>
+      : null
+    const combinedResult: RecycleEntry = {
+      recycleId: String(entry?.recycleId || '').trim(),
+      bookmarkId: String(entry?.bookmarkId || '').trim(),
+      title: String(entry?.title || '未命名书签').trim() || '未命名书签',
+      url: String(entry?.url || '').trim(),
+      parentId: String(entry?.parentId || '').trim(),
+      index: Number.isFinite(Number(entry?.index)) ? Number(entry?.index) : 0,
+      path: String(entry?.path || '').trim(),
+      ...(entry?.tagRecord && typeof entry.tagRecord === 'object' ? { tagRecord: entry.tagRecord as BookmarkTagRecord } : {}),
+      ...(typeof entry?.customIcon === 'string' ? { customIcon: entry.customIcon } : {}),
+      source: String(entry?.source || '删除').trim() || '删除',
+      deletedAt: Number(entry?.deletedAt) || Date.now()
+    }
+    return combinedResult.recycleId && combinedResult.url ? [combinedResult] : []
+  })
     .sort((left, right) => right.deletedAt - left.deletedAt)
 }
 
-function buildRecycleEntry(bookmark, source) {
+function buildRecycleEntry(
+  bookmark: { id: string | number; title?: string; url?: string; parentId?: string; index?: number; path?: string },
+  source: string
+): RecycleEntry {
   return {
     recycleId: `recycle-${bookmark.id}-${Date.now()}-${Math.random().toString(16).slice(2, 8)}`,
     bookmarkId: String(bookmark.id),
     title: bookmark.title || '未命名书签',
-    url: bookmark.url,
+    url: bookmark.url || '',
     parentId: String(bookmark.parentId || ''),
     index: Number.isFinite(Number(bookmark.index)) ? Number(bookmark.index) : 0,
     path: bookmark.path || '',
@@ -82,19 +104,33 @@ export function renderRecycleSection() {
   })
 
   publishRecycleBin({
-    entries: managerState.recycleBin,
+    entries: managerState.recycleBin.map((entry) => ({
+      bookmarkId: String(entry.bookmarkId || ''),
+      deletedAt: Number(entry.deletedAt) || 0,
+      index: typeof entry.index === 'number' && Number.isFinite(entry.index) ? entry.index : 0,
+      parentId: String(entry.parentId || ''),
+      path: String(entry.path || ''),
+      recycleId: String(entry.recycleId || ''),
+      source: typeof entry.source === 'string' && entry.source ? entry.source : '删除',
+      title: String(entry.title || '未命名书签'),
+      url: String(entry.url || '')
+    })),
     selectedIds: new Set(managerState.selectedRecycleIds),
     status: recycleStatus,
     disabled: isInteractionLocked()
   })
 }
 
-export function clearRecycleSelection(callbacks) {
+export function clearRecycleSelection(callbacks: Pick<RecycleSectionCallbacks, 'renderAvailabilitySection'>) {
   managerState.selectedRecycleIds.clear()
   callbacks.renderAvailabilitySection()
 }
 
-export function toggleRecycleEntrySelection(recycleId, checked, callbacks) {
+export function toggleRecycleEntrySelection(
+  recycleId: unknown,
+  checked: boolean | undefined,
+  callbacks: Pick<RecycleSectionCallbacks, 'renderAvailabilitySection'>
+) {
   const normalizedRecycleId = String(recycleId || '').trim()
   if (isInteractionLocked() || !normalizedRecycleId) {
     return
@@ -112,7 +148,7 @@ export function toggleRecycleEntrySelection(recycleId, checked, callbacks) {
   callbacks.renderAvailabilitySection()
 }
 
-export function clearRecycleEntry(recycleId, callbacks) {
+export function clearRecycleEntry(recycleId: unknown, callbacks: RecycleSectionCallbacks) {
   const normalizedRecycleId = String(recycleId || '').trim()
   if (isInteractionLocked() || !normalizedRecycleId) {
     return
@@ -121,7 +157,7 @@ export function clearRecycleEntry(recycleId, callbacks) {
   void clearRecycleEntriesByIds([normalizedRecycleId], callbacks)
 }
 
-export function restoreRecycleEntry(recycleId, callbacks) {
+export function restoreRecycleEntry(recycleId: unknown, callbacks: RecycleSectionCallbacks) {
   const normalizedRecycleId = String(recycleId || '').trim()
   if (isInteractionLocked() || !normalizedRecycleId) {
     return
@@ -130,7 +166,7 @@ export function restoreRecycleEntry(recycleId, callbacks) {
   restoreRecycleEntriesByIds([normalizedRecycleId], callbacks)
 }
 
-async function clearRecycleEntriesByIds(recycleIds, callbacks) {
+async function clearRecycleEntriesByIds(recycleIds: unknown[], callbacks: RecycleSectionCallbacks) {
   const targetSet = new Set<string>(recycleIds.flatMap(id => { const mappedResult = String(id); return mappedResult ? [mappedResult] : [] }))
   const targetEntries = managerState.recycleBin.filter((entry) => {
     return targetSet.has(String(entry.recycleId))
@@ -200,7 +236,7 @@ async function clearRecycleEntriesByIds(recycleIds, callbacks) {
   }
 }
 
-export function selectAllRecycleEntries(callbacks) {
+export function selectAllRecycleEntries(callbacks: Pick<RecycleSectionCallbacks, 'renderAvailabilitySection'>) {
   if (isInteractionLocked()) {
     return
   }
@@ -211,7 +247,7 @@ export function selectAllRecycleEntries(callbacks) {
   callbacks.renderAvailabilitySection()
 }
 
-export async function restoreSelectedRecycleEntries(callbacks) {
+export async function restoreSelectedRecycleEntries(callbacks: RecycleSectionCallbacks) {
   if (!managerState.selectedRecycleIds.size || isInteractionLocked()) {
     return
   }
@@ -219,7 +255,7 @@ export async function restoreSelectedRecycleEntries(callbacks) {
   await restoreRecycleEntriesByIds([...managerState.selectedRecycleIds], callbacks)
 }
 
-export async function clearSelectedRecycleEntries(callbacks) {
+export async function clearSelectedRecycleEntries(callbacks: RecycleSectionCallbacks) {
   if (!managerState.selectedRecycleIds.size || isInteractionLocked()) {
     return
   }
@@ -254,8 +290,8 @@ export interface DeleteBookmarksToRecycleResult {
 }
 
 async function restoreRecycleEntriesByIds(
-  recycleIds,
-  callbacks,
+  recycleIds: unknown[],
+  callbacks: RecycleSectionCallbacks,
   {
     fromUndo = false,
     onAfterRestore
@@ -264,7 +300,7 @@ async function restoreRecycleEntriesByIds(
     onAfterRestore?: (restoredEntries: RestoredRecycleEntryInfo[]) => Promise<void>
   } = {}
 ) {
-  const targetSet = new Set(recycleIds.flatMap(id => { const mappedResult = String(id); return mappedResult ? [mappedResult] : [] }))
+  const targetSet = new Set<string>(recycleIds.flatMap(id => { const mappedResult = String(id); return mappedResult ? [mappedResult] : [] }))
   if (isInteractionLocked()) {
     if (fromUndo) {
       availabilityState.lastError = '有任务正在运行，暂时无法撤销；可稍后在回收站恢复。'
@@ -320,7 +356,7 @@ async function restoreRecycleEntriesByIds(
         String(entry.recycleId),
         () => createBookmark({
           parentId: fallbackParentId,
-          index: Number.isFinite(entry.index) ? Math.max(0, Math.min(entry.index, childCount)) : undefined,
+          index: typeof entry.index === 'number' && Number.isFinite(entry.index) ? Math.max(0, Math.min(entry.index, childCount)) : undefined,
           title: entry.title,
           url: entry.url
         })
@@ -360,7 +396,7 @@ async function restoreRecycleEntriesByIds(
     try {
       await Promise.all([
         refreshRecycleBinState(),
-        callbacks.hydrateAvailabilityCatalog({ preserveResults: true, throwOnError: true })
+        callbacks.hydrateAvailabilityCatalog?.({ preserveResults: true, throwOnError: true })
       ])
     } catch (error) {
       reconciliationWarnings.push(
@@ -417,7 +453,7 @@ function runRecycleEntriesSequentially<T>(items: T[], task: (item: T, index: num
   }, Promise.resolve())
 }
 
-export async function clearRecycleBin(callbacks) {
+export async function clearRecycleBin(callbacks: RecycleSectionCallbacks) {
   if (!managerState.recycleBin.length || isInteractionLocked()) {
     return
   }
@@ -475,7 +511,7 @@ export async function clearRecycleBin(callbacks) {
 export async function deleteBookmarksToRecycle(
   bookmarkCandidates: unknown[],
   source: string,
-  callbacks: any,
+  callbacks: RecycleSectionCallbacks,
   { notice = '', beforeDelete }: DeleteBookmarksToRecycleOptions = {}
 ): Promise<DeleteBookmarksToRecycleResult> {
   const candidateMap = new Map<string, { id: string; expectedUrl: string }>()
@@ -585,15 +621,15 @@ export async function deleteBookmarksToRecycle(
         )
       }
       try {
-        callbacks.removeDeletedResultsFromState(removedIds)
-        await callbacks.hydrateAvailabilityCatalog({ preserveResults: true })
+        callbacks.removeDeletedResultsFromState?.(removedIds)
+        await callbacks.hydrateAvailabilityCatalog?.({ preserveResults: true })
       } catch (error) {
         reconciliationWarnings.push(
           error instanceof Error ? `目录刷新失败：${error.message}` : '目录刷新失败'
         )
       }
       try {
-        await callbacks.saveRedirectCache()
+        await callbacks.saveRedirectCache?.()
       } catch (error) {
         reconciliationWarnings.push(
           error instanceof Error ? `缓存保存失败：${error.message}` : '缓存保存失败'

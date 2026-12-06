@@ -202,7 +202,7 @@ export function useDigestInboxState(bookmarks?: readonly NewTabBookmarkItem[]) {
         return {
           ...item,
           title: item.title.trim() || matched.title || item.url,
-          url: item.url.trim() || matched.url
+          url: item.url.trim() || matched.url || ''
         }
       })
       .sort((left, right) => right.updatedAt - left.updatedAt || right.createdAt - left.createdAt)

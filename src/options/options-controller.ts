@@ -17,6 +17,7 @@ import { collectNewTabShortcutFolderIds } from '../shared/duplicate-scope.js'
 import type {
   AvailabilityResult,
   BookmarkRecord,
+  FolderRecord,
   ProbeResult,
   NavigationAttempt
 } from '../shared/types.js'
@@ -203,7 +204,12 @@ import {
   aiNamingState,
   aiNamingManagerState,
   contentSnapshotState,
-  backupRestoreState
+  backupRestoreState,
+  type AiFolderDecisionModel,
+  type AiNamingResultModel,
+  type AiNamingSettingsState,
+  type HistoryRunScope,
+  type IgnoreRulesStateData
 } from './shared-options/state.js'
 import {
   isInteractionLocked,
@@ -301,14 +307,17 @@ import type {
   FolderPickerTreeOptionViewModel
 } from './components/folder-picker-results-types.js'
 import { publishAvailabilityResults } from './components/availability-results-store.js'
-import type { AvailabilityResultActionDetail } from './components/availability-results-types.js'
+import type {
+  AvailabilityQuickActionViewModel,
+  AvailabilityResultActionDetail
+} from './components/availability-results-types.js'
 import type {
   RecycleAction,
   RecycleActionDetail
 } from './components/recycle-bin-types.js'
 import type { RedirectActionDetail } from './components/redirect-controls-types.js'
 import type { DuplicateActionDetail } from './components/duplicate-controls-types.js'
-import type { IgnoreRuleActionDetail } from './components/ignore-rules-types.js'
+import type { IgnoreRuleActionDetail, IgnoreRuleKind } from './components/ignore-rules-types.js'
 import type { BackupActionDetail } from './components/backup-controls-types.js'
 import { publishShortcutControls } from './components/shortcut-store.js'
 import type { ShortcutAction } from './components/shortcut-types.js'
@@ -375,7 +384,7 @@ let availabilityRenderFrame = 0
 let availabilityDurationTimer = 0
 let aiNamingDurationTimer = 0
 let aiAnalysisCheckpointSaveHandle = 0
-let pendingAiAnalysisCheckpoint: any = null
+let pendingAiAnalysisCheckpoint: AiAnalysisCheckpointData | null = null
 let aiAnalysisCheckpointHydrated = false
 let availabilityPauseResolvers: Array<() => void> = []
 let availabilitySettingsDraft: AvailabilitySettingsDraft | null = null
@@ -505,7 +514,7 @@ const ignoreCallbacks = {
     repartitionAvailabilityResultsByIgnoreRules()
     renderAvailabilitySection()
   },
-  onIgnoreRulesError(error) {
+  onIgnoreRulesError(error: unknown) {
     setAvailabilityNotice(
       error instanceof Error ? `忽略规则保存失败：${error.message}` : '忽略规则保存失败。',
       'error'
@@ -802,19 +811,34 @@ async function saveAiNamingSettings(settings = aiNamingManagerState.settings) {
   })
 }
 
-function normalizeAiAnalysisCheckpoint(value) {
+interface AiAnalysisCheckpointData {
+  version: number
+  updatedAt: number
+  startedAt: number
+  scopeFolderId: string
+  totalBookmarks: number
+  completedBookmarkIds: string[]
+  outcome: string
+  results: AiNamingResultModel[]
+}
+
+function normalizeAiAnalysisCheckpoint(value: unknown): AiAnalysisCheckpointData | null {
   if (!value || typeof value !== 'object' || Array.isArray(value)) {
     return null
   }
-  const source = value as Record<string, any>
+  const source = value as Record<string, unknown>
   const allowedOutcomes = new Set(['running', 'completed', 'failed', 'stopped'])
   const results = Array.isArray(source.results)
-    ? source.results.slice(0, 2000).flatMap((result) => {
-        if (!result || typeof result !== 'object' || !String(result.id || '').trim()) {
+    ? source.results.slice(0, 2000).flatMap((rawResult): AiNamingResultModel[] => {
+        if (!rawResult || typeof rawResult !== 'object') {
+          return []
+        }
+        const result = rawResult as Record<string, unknown>
+        if (!String(result.id || '').trim()) {
           return []
         }
         return [{
-          ...result,
+          ...(result as unknown as AiNamingResultModel),
           id: String(result.id),
           tags: normalizeBookmarkTags(result.tags),
           topics: normalizeAiResultTextList(result.topics, 8, 48),
@@ -841,7 +865,7 @@ function normalizeAiAnalysisCheckpoint(value) {
           })
           .slice(0, 2000)
       : [],
-    outcome: allowedOutcomes.has(source.outcome) ? source.outcome : 'stopped',
+    outcome: typeof source.outcome === 'string' && allowedOutcomes.has(source.outcome) ? source.outcome : 'stopped',
     results
   }
 }
@@ -1026,34 +1050,56 @@ function normalizeSectionKey(key: string): OptionsSectionKey {
   return normalizeOptionsSectionKey(key)
 }
 
-function getPaginationStateKey(kind) {
+type OptionsPaginationKind = 'availability-review' | 'availability-failed' | 'redirects' | 'ai-results'
+
+function getPaginationStateAccessor(kind: OptionsPaginationKind): {
+  get: () => number
+  set: (page: number) => void
+} {
   if (kind === 'availability-review') {
-    return { state: availabilityState, key: 'reviewResultsPage' }
+    return {
+      get: () => availabilityState.reviewResultsPage,
+      set: (page) => { availabilityState.reviewResultsPage = page }
+    }
   }
   if (kind === 'availability-failed') {
-    return { state: availabilityState, key: 'failedResultsPage' }
+    return {
+      get: () => availabilityState.failedResultsPage,
+      set: (page) => { availabilityState.failedResultsPage = page }
+    }
   }
   if (kind === 'ai-results') {
-    return { state: aiNamingState, key: 'resultsPage' }
+    return {
+      get: () => aiNamingState.resultsPage,
+      set: (page) => { aiNamingState.resultsPage = page }
+    }
   }
-  return { state: managerState, key: 'redirectResultsPage' }
+  return {
+    get: () => managerState.redirectResultsPage,
+    set: (page) => { managerState.redirectResultsPage = page }
+  }
 }
 
-function getClampedResultsPage(kind, totalCount, pageSize = RESULTS_PAGE_SIZE) {
-  const { state, key } = getPaginationStateKey(kind)
+function getClampedResultsPage(kind: OptionsPaginationKind, totalCount: number, pageSize = RESULTS_PAGE_SIZE): number {
+  const accessor = getPaginationStateAccessor(kind)
   const totalPages = Math.max(1, Math.ceil(Math.max(0, totalCount) / pageSize))
-  const currentPage = Math.min(Math.max(1, Number(state[key]) || 1), totalPages)
-  state[key] = currentPage
+  const currentPage = Math.min(Math.max(1, Number(accessor.get()) || 1), totalPages)
+  accessor.set(currentPage)
   return currentPage
 }
 
-function getPaginatedResults(kind, results, pageSize = RESULTS_PAGE_SIZE) {
+function getPaginatedResults<T>(kind: OptionsPaginationKind, results: T[], pageSize = RESULTS_PAGE_SIZE): T[] {
   const page = getClampedResultsPage(kind, results.length, pageSize)
   const start = (page - 1) * pageSize
   return results.slice(start, start + pageSize)
 }
 
-function renderResultsPagination(kind, totalCount, label, pageSize = RESULTS_PAGE_SIZE) {
+function renderResultsPagination(
+  kind: 'availability-review' | 'availability-failed' | 'redirects',
+  totalCount: number,
+  label: string,
+  pageSize = RESULTS_PAGE_SIZE
+) {
   const totalPages = Math.max(1, Math.ceil(Math.max(0, totalCount) / pageSize))
   const page = getClampedResultsPage(kind, totalCount, pageSize)
   const start = totalCount ? (page - 1) * pageSize + 1 : 0
@@ -1070,7 +1116,7 @@ function renderResultsPagination(kind, totalCount, label, pageSize = RESULTS_PAG
   })
 }
 
-function publishAiResultsPagination(totalCount, label = 'AI 结果', pageSize = RESULTS_PAGE_SIZE) {
+function publishAiResultsPagination(totalCount: number, label = 'AI 结果', pageSize = RESULTS_PAGE_SIZE) {
   const totalPages = Math.max(1, Math.ceil(Math.max(0, totalCount) / pageSize))
   const page = getClampedResultsPage('ai-results', totalCount, pageSize)
   const start = totalCount ? (page - 1) * pageSize + 1 : 0
@@ -1086,9 +1132,8 @@ function publishAiResultsPagination(totalCount, label = 'AI 结果', pageSize = 
   })
 }
 
-function resetResultsPage(kind) {
-  const { state, key } = getPaginationStateKey(kind)
-  state[key] = 1
+function resetResultsPage(kind: OptionsPaginationKind) {
+  getPaginationStateAccessor(kind).set(1)
 }
 
 export function handleResultsPagination(detail: ResultsPaginationActionDetail): void {
@@ -1102,8 +1147,8 @@ export function handleResultsPagination(detail: ResultsPaginationActionDetail): 
     return
   }
 
-  const { state, key } = getPaginationStateKey(kind)
-  state[key] = Math.max(1, (Number(state[key]) || 1) + (direction === 'next' ? 1 : -1))
+  const accessor = getPaginationStateAccessor(kind)
+  accessor.set(Math.max(1, (Number(accessor.get()) || 1) + (direction === 'next' ? 1 : -1)))
   renderAvailabilitySection()
 }
 
@@ -1147,7 +1192,12 @@ export function handleAvailabilityResultAction(detail: AvailabilityResultActionD
   }
 
   if (action === 'ignore-bookmark' || action === 'ignore-domain' || action === 'ignore-folder') {
-    void ignoreSingleAvailabilityResult(bookmarkId, action.replace('ignore-', ''))
+    const ignoreKind: IgnoreRuleKind = action === 'ignore-bookmark'
+      ? 'bookmark'
+      : action === 'ignore-domain'
+        ? 'domain'
+        : 'folder'
+    void ignoreSingleAvailabilityResult(bookmarkId, ignoreKind)
   }
 }
 
@@ -1684,7 +1734,7 @@ function getScopedBookmarks() {
   })
 }
 
-function getCurrentAvailabilityScopeMeta() {
+function getCurrentAvailabilityScopeMeta(): HistoryRunScope {
   const folderId = String(availabilityState.scopeFolderId || '').trim()
   if (!folderId) {
     return {
@@ -1798,30 +1848,30 @@ function syncAiNamingCatalog({ preserveResults = false } = {}) {
   }
 }
 
-function syncAiNamingResultMetadata(results) {
-  return results.flatMap((flatMapValue, flatMapIndex, flatMapArray) => { const mappedResult = ((result) => {
-      const latestBookmark = availabilityState.bookmarkMap.get(String(result.id))
-      if (!latestBookmark) {
-        return null
-      }
+function syncAiNamingResultMetadata(results: AiNamingResultModel[]): AiNamingResultModel[] {
+  return results.flatMap((result): AiNamingResultModel[] => {
+    const latestBookmark = availabilityState.bookmarkMap.get(String(result.id))
+    if (!latestBookmark) {
+      return []
+    }
 
-      return {
-        ...result,
-        status:
-          result.status === 'suggested' &&
-          normalizeText(String(result.suggestedTitle || '')) === normalizeText(latestBookmark.title)
-            ? 'unchanged'
-            : result.status,
-        currentTitle: latestBookmark.title,
-        url: latestBookmark.url,
-        displayUrl: latestBookmark.displayUrl,
-        path: latestBookmark.path,
-        domain: latestBookmark.domain,
-        ancestorIds: latestBookmark.ancestorIds,
-        parentId: latestBookmark.parentId,
-        index: latestBookmark.index
-      }
-    })(flatMapValue); return mappedResult ? [mappedResult] : [] })
+    return [{
+      ...result,
+      status:
+        result.status === 'suggested' &&
+        normalizeText(String(result.suggestedTitle || '')) === normalizeText(latestBookmark.title)
+          ? 'unchanged'
+          : result.status,
+      currentTitle: latestBookmark.title,
+      url: latestBookmark.url,
+      displayUrl: latestBookmark.displayUrl,
+      path: latestBookmark.path,
+      domain: latestBookmark.domain,
+      ancestorIds: latestBookmark.ancestorIds,
+      parentId: latestBookmark.parentId,
+      index: latestBookmark.index
+    }]
+  })
 }
 
 function hydrateAiRejectedSuggestions(rawSuggestions: unknown): void {
@@ -1883,7 +1933,10 @@ function normalizeAiRejectedSuggestions(rawSuggestions: unknown): Array<{
   return normalized.slice(0, AI_REJECTED_SUGGESTIONS_LIMIT)
 }
 
-function buildAiRejectedSuggestionEntry(result, now = Date.now()) {
+function buildAiRejectedSuggestionEntry(
+  result: Partial<AiNamingResultModel> | null | undefined,
+  now = Date.now()
+) {
   const bookmarkId = String(result?.id || '').trim()
   const url = String(result?.url || '').trim()
   const currentTitle = normalizeAiResultText(result?.currentTitle, 160)
@@ -1923,7 +1976,7 @@ function normalizeAiRejectedSuggestionKey(key: string): string {
   return normalizeText(key).slice(0, 1024)
 }
 
-function isAiNamingSuggestionRejected(result): boolean {
+function isAiNamingSuggestionRejected(result: Partial<AiNamingResultModel> | null | undefined): boolean {
   if (result?.status !== 'suggested') {
     return false
   }
@@ -2065,12 +2118,12 @@ async function ensureProbePermissionForRun({ interactive = true, origins = avail
   }
 }
 
-function normalizeOriginPermissionList(origins): string[] {
+function normalizeOriginPermissionList(origins: unknown): string[] {
   return [...new Set(Array.isArray(origins) ? origins : [])].flatMap(origin => { const mappedResult = String(origin || '').trim(); return mappedResult ? [mappedResult] : [] })
     .sort((left, right) => left.localeCompare(right))
 }
 
-function hasSameOriginPermissions(left, right): boolean {
+function hasSameOriginPermissions(left: unknown, right: unknown): boolean {
   const normalizedLeft = normalizeOriginPermissionList(left)
   const normalizedRight = normalizeOriginPermissionList(right)
   return (
@@ -2272,7 +2325,7 @@ async function handleAvailabilityAction() {
   }
 }
 
-async function handleAvailabilityScopeChange(nextScopeFolderId) {
+async function handleAvailabilityScopeChange(nextScopeFolderId: unknown) {
   setAvailabilityNotice('')
   availabilityState.scopeFolderId = String(nextScopeFolderId || '').trim()
   applyAvailabilityScope({ preserveResults: false })
@@ -2617,7 +2670,7 @@ function releaseAvailabilityPauseResolvers() {
   })
 }
 
-function isBookmarkRemovedDuringRun(bookmarkId) {
+function isBookmarkRemovedDuringRun(bookmarkId: unknown) {
   return availabilityState.deletedBookmarkIds.has(String(bookmarkId || '').trim())
 }
 
@@ -2689,7 +2742,7 @@ function isRuntimeMessagePortUnavailable(error: unknown): boolean {
     /message port closed|receiving end does not exist|could not establish connection/i.test(message)
 }
 
-async function probeBookmarkUrl(url, { timeoutMs = FETCH_TIMEOUT_MS } = {}): Promise<ProbeResult> {
+async function probeBookmarkUrl(url: string, { timeoutMs = FETCH_TIMEOUT_MS } = {}): Promise<ProbeResult> {
   const deadlineAtMs = Date.now() + timeoutMs
   const allowGetFallback = isGetFallbackSafeForUrl(url)
   const runProbeWithinDeadline = async (
@@ -2724,7 +2777,7 @@ async function probeBookmarkUrl(url, { timeoutMs = FETCH_TIMEOUT_MS } = {}): Pro
     }
   } catch (error) {
     if (isRuntimeMessagePortUnavailable(error)) throw error
-    if (error?.name === 'AbortError') {
+    if (isAbortError(error)) {
       return {
         kind: 'unknown',
         method: 'HEAD',
@@ -2746,7 +2799,7 @@ async function probeBookmarkUrl(url, { timeoutMs = FETCH_TIMEOUT_MS } = {}): Pro
     return classifyAvailabilityProbeResult(getResponse, 'GET')
   } catch (error) {
     if (isRuntimeMessagePortUnavailable(error)) throw error
-    if (error?.name === 'AbortError') {
+    if (isAbortError(error)) {
       return {
         kind: 'unknown',
         method: 'GET',
@@ -2848,7 +2901,7 @@ function getNavigationAttemptRunOutcome(
   }
 }
 
-function getProbeRunOutcome(probe): AvailabilityRunOutcome {
+function getProbeRunOutcome(probe: ProbeResult | null | undefined): AvailabilityRunOutcome {
   const statusCode = extractStatusCodeFromText(probe?.label) || extractStatusCodeFromText(probe?.detail)
   const detail = String(probe?.detail || '').trim()
 
@@ -2871,7 +2924,7 @@ function getProbeRunOutcome(probe): AvailabilityRunOutcome {
   }
 }
 
-function extractStatusCodeFromText(value): number {
+function extractStatusCodeFromText(value: unknown): number {
   return extractAvailabilityHttpStatus(value)
 }
 
@@ -2888,7 +2941,7 @@ const AI_PAGE_RESPONSE_MAX_BYTES = 3 * 1024 * 1024
 const AI_AUXILIARY_RESPONSE_MAX_BYTES = 2 * 1024 * 1024
 
 async function fetchTextWithRequestTimeout(
-  url,
+  url: string,
   options: RequestInit = {},
   timeoutMs = AI_NAMING_DEFAULT_TIMEOUT_MS,
   maxBytes = AI_AUXILIARY_RESPONSE_MAX_BYTES
@@ -2992,7 +3045,7 @@ function throwIfAborted(signal?: AbortSignal | null) {
   }
 }
 
-function isAbortError(error) {
+function isAbortError(error: unknown): boolean {
   return Boolean(
     error &&
     typeof error === 'object' &&
@@ -3001,7 +3054,7 @@ function isAbortError(error) {
   )
 }
 
-function applyAvailabilityResult(result) {
+function applyAvailabilityResult(result: AvailabilityResult) {
   availabilityState.checkedBookmarks += 1
 
   if (result.status === 'available') {
@@ -3041,7 +3094,7 @@ function applyAvailabilityResult(result) {
   }
 
   const hasPreviousHistory = hasMatchingPreviousHistoryEntry(result)
-  const historyStatus = hasPreviousHistory ? 'persistent' : 'new'
+  const historyStatus: 'new' | 'persistent' = hasPreviousHistory ? 'persistent' : 'new'
   const qualifiedResult = requireRepeatedFailureEvidence(result, hasPreviousHistory)
   availabilityState.checkedHealthyBookmarkIds.delete(String(result.id))
   availabilityState.checkedHealthyBookmarkUrls.delete(String(result.id))
@@ -3165,7 +3218,25 @@ function recordPrivacyAudit(input: PrivacyAuditInput): void {
   })
 }
 
-function getAiPreparedItemAuditFields(preparedItems): string[] {
+interface AiPreparedPageContext {
+  description?: string
+  headings?: unknown[]
+  main_text_excerpt?: string
+  source_contexts?: unknown[]
+  content_type?: string
+  extraction?: { status?: string; source?: string; warnings?: string[] }
+  [key: string]: unknown
+}
+
+interface AiPreparedItemLike {
+  bookmark: BookmarkRecord
+  pageContext?: AiPreparedPageContext | null
+  requestItem?: { page_context?: AiPreparedPageContext | null; [key: string]: unknown }
+  folderCandidates?: AiFolderCandidate[]
+  [key: string]: unknown
+}
+
+function getAiPreparedItemAuditFields(preparedItems: ReadonlyArray<AiPreparedItemLike>): string[] {
   const fields = new Set(['标题', 'URL', '文件夹路径', '目标域名', '已有文件夹候选'])
   for (const item of Array.isArray(preparedItems) ? preparedItems : []) {
     const pageContext = item?.requestItem?.page_context || item?.pageContext || {}
@@ -3185,7 +3256,7 @@ function getAiPreparedItemAuditFields(preparedItems): string[] {
   return [...fields]
 }
 
-function aiPreparedItemsIncludeBody(preparedItems): boolean {
+function aiPreparedItemsIncludeBody(preparedItems: ReadonlyArray<AiPreparedItemLike>): boolean {
   return (Array.isArray(preparedItems) ? preparedItems : []).some((item) => {
     const pageContext = item?.requestItem?.page_context || item?.pageContext || {}
     return Boolean(pageContext.main_text_excerpt)
@@ -3201,22 +3272,26 @@ function getSafeAuditTarget(url: unknown): string {
   }
 }
 
-function getAvailabilityFilter() {
-  const filter = String(availabilityState.availabilityFilter || 'all').trim()
-  return AVAILABILITY_FILTERS.has(filter) ? filter : 'all'
+type AvailabilityFilterKey = 'all' | 'failed' | 'review' | 'redirected' | 'new' | 'persistent' | 'recovered' | 'ignored'
+
+const AVAILABILITY_FILTER_LABELS: Record<AvailabilityFilterKey, string> = {
+  all: '全部',
+  failed: '无法访问',
+  review: '待确认',
+  redirected: '重定向',
+  new: '新增',
+  persistent: '持续',
+  recovered: '已恢复',
+  ignored: '已忽略过滤'
 }
 
-function getAvailabilityFilterLabel(filter) {
-  return {
-    all: '全部',
-    failed: '无法访问',
-    review: '待确认',
-    redirected: '重定向',
-    new: '新增',
-    persistent: '持续',
-    recovered: '已恢复',
-    ignored: '已忽略过滤'
-  }[filter] || '全部'
+function getAvailabilityFilter(): AvailabilityFilterKey {
+  const filter = String(availabilityState.availabilityFilter || 'all').trim()
+  return AVAILABILITY_FILTERS.has(filter) ? filter as AvailabilityFilterKey : 'all'
+}
+
+function getAvailabilityFilterLabel(filter: AvailabilityFilterKey): string {
+  return AVAILABILITY_FILTER_LABELS[filter] || '全部'
 }
 
 function getAvailabilityFilterCounts() {
@@ -3298,7 +3373,7 @@ function getAvailabilityDecisionMetricsState() {
 function getAvailabilityFiltersState() {
   const activeFilter = getAvailabilityFilter()
   const counts = getAvailabilityFilterCounts()
-  const filters = [
+  const allFilters: AvailabilityFilterKey[] = [
     'all',
     'failed',
     'review',
@@ -3307,7 +3382,10 @@ function getAvailabilityFiltersState() {
     'persistent',
     'recovered',
     'ignored'
-  ].filter(filter => ['all', 'failed', 'review', 'redirected'].includes(filter) || filter === activeFilter || counts[filter] > 0)
+  ]
+  const filters = allFilters.filter(
+    (filter) => ['all', 'failed', 'review', 'redirected'].includes(filter) || filter === activeFilter || counts[filter] > 0
+  )
 
   return {
     filters: filters.map((filter) => ({
@@ -3716,7 +3794,7 @@ function getAvailabilityPanelCounts() {
   }
 }
 
-function getAvailabilityPanelCountLabel(panel) {
+function getAvailabilityPanelCountLabel(panel: 'review' | 'failed') {
   const filter = getAvailabilityFilter()
   if (filter === 'redirected') {
     return '重定向'
@@ -3743,7 +3821,7 @@ function getAvailabilityPanelCountLabel(panel) {
   return panel === 'review' ? '待确认' : '无法访问'
 }
 
-function getAvailabilityPanelTitle(panel) {
+function getAvailabilityPanelTitle(panel: 'review' | 'failed') {
   const filter = getAvailabilityFilter()
   if (filter === 'redirected' && panel === 'failed') {
     return '重定向'
@@ -4135,7 +4213,7 @@ async function copyShortcutsUrl() {
   }
 }
 
-function setShortcutStatus(message, tone = 'success') {
+function setShortcutStatus(message: string, tone = 'success') {
   managerState.shortcutStatus = message
   managerState.shortcutStatusTone = tone
   renderShortcutSettingsSection()
@@ -4309,7 +4387,7 @@ async function handleAiRemoteParserChange(nextEnabled: boolean) {
 }
 
 function renderFeatureSettingsControls(
-  settings,
+  settings: AiNamingSettingsState,
   {
     featureSwitchesLocked,
     featureSwitchInFlight
@@ -5319,7 +5397,9 @@ async function handleFullBackupRestore(mode: BackupRestoreMode, scopeChanged = f
       clearBackupRestoreOperationIdentity(operationId)
     }
     backupRestoreState.status = error instanceof Error ? error.message : '备份恢复失败。'
-    needsNewConfirmation = mode === 'safeFull' && error?.code === RECYCLE_RESTORE_SCOPE_CHANGED
+    needsNewConfirmation =
+      mode === 'safeFull' &&
+      Boolean(error && typeof error === 'object' && 'code' in error && (error as { code?: unknown }).code === RECYCLE_RESTORE_SCOPE_CHANGED)
     backupRestoreState.statusTone = 'error'
   } finally {
     backupRestoreState.restoring = false
@@ -5381,10 +5461,10 @@ function readTextFile(file: File, errorMessage = '文件读取失败。'): Promi
   })
 }
 
-function getAiNamingModelOptions(settings = aiNamingManagerState.settings) {
-  const options = []
-  const seen = new Set()
-  const appendOption = (value) => {
+function getAiNamingModelOptions(settings = aiNamingManagerState.settings): string[] {
+  const options: string[] = []
+  const seen = new Set<string>()
+  const appendOption = (value: unknown) => {
     const normalizedValue = String(value || '').trim()
     if (!normalizedValue) {
       return
@@ -5557,7 +5637,7 @@ function getAiFetchModelsStatus(): string {
   return ''
 }
 
-function getAiModelsEndpoint(settings) {
+function getAiModelsEndpoint(settings: AiNamingSettingsState) {
   return getAiProviderModelsEndpoint(settings)
 }
 
@@ -5792,7 +5872,7 @@ function getVisibleAiNamingResults() {
   })
 }
 
-function getAiNamingResultActionLabel(action, result) {
+function getAiNamingResultActionLabel(action: string, result: Partial<AiNamingResultModel> | null | undefined): string {
   const title = String(result?.currentTitle || result?.suggestedTitle || displayUrl(result?.url) || '未命名书签')
     .replace(/\s+/g, ' ')
     .trim()
@@ -5801,7 +5881,7 @@ function getAiNamingResultActionLabel(action, result) {
   return `${action}：${safeTitle || '未命名书签'}`
 }
 
-function buildAiNamingResultCardViewModel(result) {
+function buildAiNamingResultCardViewModel(result: AiNamingResultModel) {
   const selectable = result.status === 'suggested'
   const interactionLocked = areAiResultActionsLocked()
   const isSelected = aiNamingState.selectedResultIds.has(String(result.id))
@@ -5878,7 +5958,7 @@ function getSelectableAiNamingResults() {
   return getVisibleAiNamingResults().filter((result) => result.status === 'suggested')
 }
 
-function canMoveAiNamingResultToSuggestedFolder(result) {
+function canMoveAiNamingResultToSuggestedFolder(result: AiNamingResultModel | null | undefined): boolean {
   if (!result?.id) {
     return false
   }
@@ -5902,13 +5982,13 @@ function canMoveAiNamingResultToSuggestedFolder(result) {
   return normalizeText(suggestedFolder) !== normalizeText(currentPath)
 }
 
-function getAiExistingFolderDecisionId(result) {
+function getAiExistingFolderDecisionId(result: Partial<AiNamingResultModel> | null | undefined): string {
   return result?.folderDecision?.kind === 'existing'
     ? String(result.folderDecision.folderId || '').trim()
     : ''
 }
 
-function getAiSuggestedFolderPathForResult(result) {
+function getAiSuggestedFolderPathForResult(result: Partial<AiNamingResultModel> | null | undefined): string {
   if (result?.folderDecision?.kind === 'new' && result.folderDecision.folderPath) {
     return result.folderDecision.folderPath
   }
@@ -5918,13 +5998,13 @@ function getAiSuggestedFolderPathForResult(result) {
   return result?.suggestedFolder || ''
 }
 
-function splitAiSuggestedFolderPath(value) {
+function splitAiSuggestedFolderPath(value: unknown): string[] {
   return String(value || '')
     .split(/\s*(?:->|\/|>|›|»|\\|·|•|→|➜)\s*/g).flatMap(segment => { const mappedResult = normalizeAiResultText(segment, 60); return mappedResult ? [mappedResult] : [] })
     .slice(0, 5)
 }
 
-function normalizeAiSuggestedFolderPath(value) {
+function normalizeAiSuggestedFolderPath(value: unknown): string {
   const segments = splitAiSuggestedFolderPath(value)
   if (!segments.length) {
     return ''
@@ -5934,11 +6014,11 @@ function normalizeAiSuggestedFolderPath(value) {
   return (strippedSegments.length ? strippedSegments : segments).join(' / ')
 }
 
-function normalizeAiFolderFullPath(value) {
+function normalizeAiFolderFullPath(value: unknown): string {
   return splitAiSuggestedFolderPath(value).join(' / ')
 }
 
-function stripKnownRootFolderSegment(segments) {
+function stripKnownRootFolderSegment(segments: string[]): string[] {
   if (!segments.length || !getKnownRootFolderByTitle(segments[0])) {
     return segments.slice()
   }
@@ -5946,7 +6026,7 @@ function stripKnownRootFolderSegment(segments) {
   return segments.slice(1)
 }
 
-function getKnownRootFolderByTitle(title) {
+function getKnownRootFolderByTitle(title: unknown): FolderRecord | null {
   const normalizedTitle = normalizeText(title)
   if (!normalizedTitle) {
     return null
@@ -5986,15 +6066,15 @@ function getKnownRootFolderByTitle(title) {
   )
 }
 
-function getAiFolderComparableKey(value) {
+function getAiFolderComparableKey(value: unknown): string {
   return normalizeText(normalizeAiSuggestedFolderPath(value))
 }
 
-function getAiFolderFullKey(value) {
+function getAiFolderFullKey(value: unknown): string {
   return normalizeText(normalizeAiFolderFullPath(value))
 }
 
-function findAiSuggestedFolder(value, currentParentId = '') {
+function findAiSuggestedFolder(value: unknown, currentParentId = ''): FolderRecord | null {
   const segments = splitAiSuggestedFolderPath(value)
   if (!segments.length) {
     return null
@@ -6036,7 +6116,7 @@ function findAiSuggestedFolder(value, currentParentId = '') {
   return null
 }
 
-function compareAiSuggestedFolderCandidates(left, right) {
+function compareAiSuggestedFolderCandidates(left: FolderRecord, right: FolderRecord): number {
   const leftBookmarkCount = Number(left.bookmarkCount) || 0
   const rightBookmarkCount = Number(right.bookmarkCount) || 0
   return (
@@ -6046,11 +6126,11 @@ function compareAiSuggestedFolderCandidates(left, right) {
   )
 }
 
-function getAiFolderCacheKey(value) {
+function getAiFolderCacheKey(value: unknown): string {
   return getAiFolderFullKey(value) || getAiFolderComparableKey(value)
 }
 
-function cacheAiSuggestedFolder(folderCache, pathValue, folderId) {
+function cacheAiSuggestedFolder(folderCache: Map<string, string>, pathValue: unknown, folderId: string) {
   const fullKey = getAiFolderFullKey(pathValue)
   const comparableKey = getAiFolderComparableKey(pathValue)
   if (fullKey) {
@@ -6061,7 +6141,7 @@ function cacheAiSuggestedFolder(folderCache, pathValue, folderId) {
   }
 }
 
-function getAiFolderCreationRoot(rawSegments) {
+function getAiFolderCreationRoot(rawSegments: string[]) {
   const rootMatch = getKnownRootFolderByTitle(rawSegments[0])
   if (rootMatch) {
     return {
@@ -6079,7 +6159,10 @@ function getAiFolderCreationRoot(rawSegments) {
   }
 }
 
-async function resolveAiSuggestedFolderId(result, folderCache = new Map()) {
+async function resolveAiSuggestedFolderId(
+  result: AiNamingResultModel,
+  folderCache = new Map<string, string>()
+): Promise<string> {
   const existingFolderId = getAiExistingFolderDecisionId(result)
   if (existingFolderId) {
     const folder = availabilityState.folderMap.get(existingFolderId)
@@ -6092,15 +6175,19 @@ async function resolveAiSuggestedFolderId(result, folderCache = new Map()) {
   return ensureAiSuggestedFolderPath(getAiSuggestedFolderPathForResult(result), folderCache)
 }
 
-async function ensureAiSuggestedFolderPath(value, folderCache = new Map()) {
+async function ensureAiSuggestedFolderPath(
+  value: unknown,
+  folderCache = new Map<string, string>()
+): Promise<string> {
   const rawSegments = splitAiSuggestedFolderPath(value)
   if (!rawSegments.length) {
     throw new Error('推荐文件夹为空。')
   }
 
   const cacheKey = getAiFolderCacheKey(value)
-  if (cacheKey && folderCache.has(cacheKey)) {
-    return folderCache.get(cacheKey)
+  const cachedFolderId = cacheKey ? folderCache.get(cacheKey) : undefined
+  if (cachedFolderId) {
+    return cachedFolderId
   }
 
   const existingFolder = findAiSuggestedFolder(value)
@@ -6460,7 +6547,7 @@ async function waitForAiNamingRun(sessionId: string) {
     return !aiNamingState.stopRequested && aiAnalysisRunSessions.isOwner(sessionId)
   }
 
-  await new Promise((resolve) => {
+  await new Promise<void>((resolve) => {
     aiNamingState.pauseResolvers.push(resolve)
   })
   return waitForAiNamingRun(sessionId)
@@ -6574,7 +6661,7 @@ function getAiNamingPermissionOrigins() {
 }
 
 function getAiNamingPermissionOriginsForBookmarks(
-  bookmarks = [],
+  bookmarks: BookmarkRecord[] = [],
   settings = aiNamingManagerState.settings
 ) {
   const origins = new Set(collectRequestOrigins(bookmarks))
@@ -6622,7 +6709,7 @@ function getAiNamingProviderPermissionOrigin(baseUrl = aiNamingManagerState.sett
   return getOriginPermissionPattern(baseUrl)
 }
 
-async function handleAiScopeChange(nextScopeFolderId) {
+async function handleAiScopeChange(nextScopeFolderId: unknown) {
   if (areAiResultActionsLocked()) return
   aiNamingState.scopeFolderId = String(nextScopeFolderId || '').trim()
   aiNamingState.statusMessage = ''
@@ -6694,17 +6781,17 @@ async function handleMoveSelectedAiNamingResults() {
   await moveAiNamingResultsToSuggestedFolders(selectedMovableResults.map((result) => result.id))
 }
 
-function areAiNamingResultSnapshotsCurrent(expectedResults): boolean {
+function areAiNamingResultSnapshotsCurrent(expectedResults: AiNamingResultModel[]): boolean {
   const currentById = new Map(
     aiNamingState.results.map((result) => [String(result.id), result])
   )
   return expectedResults.every((expected) => {
     const current = currentById.get(String(expected.id))
-    return current && getAiNamingResultRevision(current) === getAiNamingResultRevision(expected)
+    return Boolean(current && getAiNamingResultRevision(current) === getAiNamingResultRevision(expected))
   })
 }
 
-function getAiNamingResultRevision(result): string {
+function getAiNamingResultRevision(result: Partial<AiNamingResultModel> | null | undefined): string {
   return JSON.stringify([
     String(result?.id || ''),
     String(result?.status || ''),
@@ -6716,9 +6803,9 @@ function getAiNamingResultRevision(result): string {
   ])
 }
 
-async function moveAiNamingResultsToSuggestedFolders(bookmarkIds) {
+async function moveAiNamingResultsToSuggestedFolders(bookmarkIds: ReadonlyArray<string | number>) {
   if (areAiResultActionsLocked()) return
-  const targetIds = new Set(bookmarkIds.flatMap(id => { const mappedResult = String(id); return mappedResult ? [mappedResult] : [] }))
+  const targetIds = new Set(bookmarkIds.flatMap((id) => { const mappedResult = String(id); return mappedResult ? [mappedResult] : [] }))
   const targetResults = aiNamingState.results.filter((result) => {
     return targetIds.has(String(result.id)) && canMoveAiNamingResultToSuggestedFolder(result)
   })
@@ -6734,10 +6821,10 @@ async function moveAiNamingResultsToSuggestedFolders(bookmarkIds) {
   aiNamingState.lastError = ''
   renderAvailabilitySection()
 
-  const movedIds = []
-  const moveErrors = []
+  const movedIds: string[] = []
+  const moveErrors: string[] = []
   let catalogRefreshError = ''
-  const folderCache = new Map()
+  const folderCache = new Map<string, string>()
   const releaseMutationLock = await claimAvailabilityMutationLock()
   if (!releaseMutationLock) {
     aiNamingState.applying = false
@@ -6815,7 +6902,7 @@ async function moveAiNamingResultsToSuggestedFolders(bookmarkIds) {
   }
 }
 
-function formatAiNamingRenameImpactList(results) {
+function formatAiNamingRenameImpactList(results: AiNamingResultModel[]) {
   return formatAiNamingImpactList(results, (result) => {
     const currentTitle = result.currentTitle || result.url || result.id
     const suggestedTitle = result.suggestedTitle || currentTitle
@@ -6823,22 +6910,22 @@ function formatAiNamingRenameImpactList(results) {
   })
 }
 
-function formatAiNamingMoveImpactList(results) {
+function formatAiNamingMoveImpactList(results: AiNamingResultModel[]) {
   return formatAiNamingImpactList(results, (result) => {
     const title = result.currentTitle || result.suggestedTitle || result.url || result.id
     return `${title} -> ${getAiSuggestedFolderPathForResult(result)}`
   })
 }
 
-function formatAiNamingImpactList(results, formatter) {
+function formatAiNamingImpactList<T>(results: T[], formatter: (result: T) => string) {
   const names = results.slice(0, 3).map(formatter)
   const remaining = Math.max(0, results.length - names.length)
   return remaining ? `${names.join('；')} 等 ${results.length} 条` : names.join('；')
 }
 
-async function applyAiNamingResultsByIds(bookmarkIds) {
+async function applyAiNamingResultsByIds(bookmarkIds: ReadonlyArray<string | number>) {
   if (areAiResultActionsLocked()) return
-  const targetIds = new Set(bookmarkIds.flatMap(id => { const mappedResult = String(id); return mappedResult ? [mappedResult] : [] }))
+  const targetIds = new Set(bookmarkIds.flatMap((id) => { const mappedResult = String(id); return mappedResult ? [mappedResult] : [] }))
   const targetResults = aiNamingState.results.filter((result) => {
     return targetIds.has(String(result.id)) && result.status === 'suggested'
   })
@@ -6852,8 +6939,8 @@ async function applyAiNamingResultsByIds(bookmarkIds) {
   aiNamingState.lastError = ''
   renderAvailabilitySection()
 
-  const appliedIds = []
-  const applyErrors = []
+  const appliedIds: string[] = []
+  const applyErrors: string[] = []
   let catalogRefreshError = ''
   const releaseMutationLock = await claimAvailabilityMutationLock()
   if (!releaseMutationLock) {
@@ -6950,7 +7037,7 @@ async function flushPendingAvailabilityCatalogRefreshAfterAiApply(
   })
 }
 
-async function requireCurrentAiNamingBookmark(result) {
+async function requireCurrentAiNamingBookmark(result: AiNamingResultModel) {
   const bookmarkId = String(result?.id || '').trim()
   const latestBookmark = bookmarkId ? await getBookmarkById(bookmarkId) : null
   if (!latestBookmark?.url) {
@@ -6968,7 +7055,7 @@ async function requireCurrentAiNamingBookmark(result) {
   return latestBookmark
 }
 
-function validateAiNamingSettings(settings) {
+function validateAiNamingSettings(settings: unknown) {
   const normalized = normalizeAiNamingSettings(settings)
   const baseUrlIssue = getAiProviderBaseUrlIssue(normalized.baseUrl)
   if (baseUrlIssue) {
@@ -7187,7 +7274,7 @@ function maskAiApiKey(apiKey: unknown): string {
   return `${prefix}••••••••${suffix}`
 }
 
-function getAiNamingStatusLabel(result) {
+function getAiNamingStatusLabel(result: Pick<AiNamingResultModel, 'status'>) {
   if (result.status === 'failed') {
     return '生成失败'
   }
@@ -7203,7 +7290,7 @@ function getAiNamingStatusLabel(result) {
   return '建议改名'
 }
 
-function getAiNamingConfidenceLabel(confidence) {
+function getAiNamingConfidenceLabel(confidence: unknown) {
   if (confidence === 'high') {
     return '高置信'
   }
@@ -7219,7 +7306,7 @@ function getAiNamingConfidenceLabel(confidence) {
   return '未分类'
 }
 
-function getAiExtractionLabel(status, source = '') {
+function getAiExtractionLabel(status: unknown, source = '') {
   const sourceLabel = source ? ` / ${source}` : ''
   if (status === 'combined') {
     return `本地 + Jina Reader 联合解析${sourceLabel}`
@@ -7244,6 +7331,11 @@ async function runAiNamingSuggestions({
   folders,
   sessionId,
   settings
+}: {
+  bookmarks: BookmarkRecord[]
+  folders: FolderRecord[]
+  sessionId: string
+  settings: AiNamingSettingsState
 }) {
   const runStartedAt = Date.now()
   let runInitialized = false
@@ -7368,12 +7460,12 @@ async function runAiNamingSuggestions({
 }
 
 async function runAiNamingSuggestionChunks(
-  bookmarks,
-  settings,
-  controller,
+  bookmarks: BookmarkRecord[],
+  settings: AiNamingSettingsState,
+  controller: AbortController,
   failureCircuit: AiFailureCircuit,
   sessionId: string,
-  folders,
+  folders: FolderRecord[],
   start = 0
 ) {
   if (
@@ -7493,7 +7585,13 @@ async function runAiNamingSuggestionChunks(
   )
 }
 
-async function prepareAiNamingChunk(chunk, settings, controller, sessionId, folders) {
+async function prepareAiNamingChunk(
+  chunk: BookmarkRecord[],
+  settings: AiNamingSettingsState,
+  controller: AbortController,
+  sessionId: string,
+  folders: FolderRecord[]
+) {
   const preparedItems: any[] = []
   const retryCandidates: any[] = []
   let shouldStopPreparing = false
@@ -7810,7 +7908,34 @@ function getAiNamingFailureAction(error: unknown): string {
   return '请检查 API Key、模型 ID、服务地址和账户额度后重试。'
 }
 
-async function commitAiNamingResult(bookmark, modelItem, settings = aiNamingManagerState.settings, preparedItem = null) {
+interface AiNamingModelResponseItem {
+  bookmarkId: string
+  action: 'rename' | 'keep' | 'manual_review'
+  summary: string
+  contentType: string
+  topics: string[]
+  suggestedTitle: string
+  suggestedFolder: string
+  folderDecision: AiFolderDecisionModel | null
+  tags: string[]
+  aliases: string[]
+  confidence: 'high' | 'medium' | 'low'
+  confidenceScore: number
+  reason: string
+}
+
+interface AiNamingCommitEntry {
+  bookmark: BookmarkRecord
+  modelItem: AiNamingModelResponseItem
+  preparedItem?: AiPreparedItemLike | null
+}
+
+async function commitAiNamingResult(
+  bookmark: BookmarkRecord,
+  modelItem: AiNamingModelResponseItem,
+  settings = aiNamingManagerState.settings,
+  preparedItem: AiPreparedItemLike | null = null
+) {
   await commitAiNamingResults([{
     bookmark,
     modelItem,
@@ -7818,7 +7943,11 @@ async function commitAiNamingResult(bookmark, modelItem, settings = aiNamingMana
   }], settings)
 }
 
-function buildAiNamingResultFromModelItem(bookmark, modelItem, preparedItem = null) {
+function buildAiNamingResultFromModelItem(
+  bookmark: BookmarkRecord,
+  modelItem: AiNamingModelResponseItem,
+  preparedItem: AiPreparedItemLike | null = null
+): AiNamingResultModel {
   const normalizedTitle = cleanAiSuggestedTitle(modelItem.suggestedTitle || bookmark.title)
   const sameAsCurrent = normalizeText(normalizedTitle) === normalizeText(bookmark.title)
   const status = modelItem.action === 'keep'
@@ -7859,7 +7988,10 @@ function buildAiNamingResultFromModelItem(bookmark, modelItem, preparedItem = nu
   }
 }
 
-async function commitAiNamingResults(entries, settings = aiNamingManagerState.settings) {
+async function commitAiNamingResults(
+  entries: AiNamingCommitEntry[],
+  settings = aiNamingManagerState.settings
+) {
   const committedEntries = entries.map((entry) => ({
     ...entry,
     result: buildAiNamingResultFromModelItem(
@@ -7903,7 +8035,7 @@ async function commitAiNamingResults(entries, settings = aiNamingManagerState.se
 }
 
 async function persistAiNamingTagRecords(
-  entries,
+  entries: Array<AiNamingCommitEntry & { result: AiNamingResultModel }>,
   settings = aiNamingManagerState.settings
 ) {
   const records = await upsertBookmarkTagsFromAnalysis(entries.map(({
@@ -7953,7 +8085,11 @@ async function persistAiNamingTagRecords(
   return records
 }
 
-function buildAiNamingRetriedFailureResult(bookmark, initialError, retryError) {
+function buildAiNamingRetriedFailureResult(
+  bookmark: BookmarkRecord,
+  initialError: unknown,
+  retryError: unknown
+): AiNamingResultModel {
   const initialMessage = getAiNamingFailureMessage(initialError)
   const retryMessage = getAiNamingFailureMessage(retryError)
   return {
@@ -7965,12 +8101,12 @@ function buildAiNamingRetriedFailureResult(bookmark, initialError, retryError) {
   }
 }
 
-function getAiNamingFailureMessage(error) {
+function getAiNamingFailureMessage(error: unknown): string {
   return error instanceof Error ? error.message : '生成建议失败。'
 }
 
 function buildAiFolderCandidates(
-  bookmark,
+  bookmark: BookmarkRecord | null | undefined,
   folders = availabilityState.allFolders
 ): AiFolderCandidate[] {
   return buildRuntimeAiFolderCandidates(
@@ -7983,11 +8119,11 @@ function buildAiFolderCandidates(
 }
 
 async function buildAiNamingPreparedItem(
-  bookmark,
-  timeoutMs,
+  bookmark: BookmarkRecord,
+  timeoutMs: number,
   options: {
     signal?: AbortSignal | null
-    folders?: any[]
+    folders?: FolderRecord[]
     settings?: ReturnType<typeof normalizeAiNamingSettings>
   } = {}
 ) {
@@ -8020,7 +8156,9 @@ async function buildAiNamingPreparedItem(
   return preparedItem
 }
 
-async function saveContentSnapshotsForAiPreparedItems(preparedItems): Promise<void> {
+async function saveContentSnapshotsForAiPreparedItems(
+  preparedItems: ReadonlyArray<{ bookmark?: BookmarkRecord; pageMetadata?: ReturnType<typeof normalizePageContentContext> }>
+): Promise<void> {
   const inputs = preparedItems.flatMap((preparedItem) => {
     if (
       !contentSnapshotState.settings.enabled ||
@@ -8071,11 +8209,11 @@ async function saveContentSnapshotsForAiPreparedItems(preparedItems): Promise<vo
 }
 
 async function getAiMetadataForBookmark(
-  bookmark,
-  timeoutMs,
+  bookmark: BookmarkRecord,
+  timeoutMs: number,
   options: {
     signal?: AbortSignal | null
-    folders?: any[]
+    folders?: FolderRecord[]
     settings?: ReturnType<typeof normalizeAiNamingSettings>
   } = {}
 ) {
@@ -8096,12 +8234,12 @@ async function getAiMetadataForBookmark(
 }
 
 async function fetchBookmarkMetadataForAi(
-  url,
-  timeoutMs,
-  bookmark = null,
+  url: string,
+  timeoutMs: number,
+  bookmark: BookmarkRecord | null = null,
   options: {
     signal?: AbortSignal | null
-    folders?: any[]
+    folders?: FolderRecord[]
     settings?: ReturnType<typeof normalizeAiNamingSettings>
   } = {}
 ) {
@@ -8195,7 +8333,7 @@ async function fetchBookmarkMetadataForAi(
   return context
 }
 
-async function hasOriginPermission(origin) {
+async function hasOriginPermission(origin: string) {
   if (!origin) {
     return false
   }
@@ -8208,9 +8346,9 @@ async function hasOriginPermission(origin) {
 }
 
 async function fetchRemoteBookmarkContentForAi(
-  url,
-  timeoutMs,
-  fallbackContext,
+  url: string,
+  timeoutMs: number,
+  fallbackContext: ReturnType<typeof normalizePageContentContext> | null | undefined,
   options: { signal?: AbortSignal | null } = {}
 ) {
   const readerUrl = buildJinaReaderUrl(url)
@@ -8306,8 +8444,8 @@ async function requestAiNamingConnectivityTest(
   }
 }
 
-function normalizeAiNamingConnectivityError(error, timeoutMs = aiNamingManagerState.settings.timeoutMs) {
-  if (error?.name === 'AbortError') {
+function normalizeAiNamingConnectivityError(error: unknown, timeoutMs = aiNamingManagerState.settings.timeoutMs) {
+  if (isAbortError(error)) {
     return `连通性测试超时，当前超时设置为 ${Math.max(1, Math.round((Number(timeoutMs) || AI_NAMING_DEFAULT_TIMEOUT_MS) / 1000))} 秒。`
   }
 
@@ -8315,7 +8453,7 @@ function normalizeAiNamingConnectivityError(error, timeoutMs = aiNamingManagerSt
 }
 
 async function requestAiNamingBatch(
-  preparedItems,
+  preparedItems: AiPreparedItemLike[],
   options: {
     deadlineAtMs?: number
     settings?: ReturnType<typeof normalizeAiNamingSettings>
@@ -8365,11 +8503,11 @@ async function requestAiNamingBatch(
   }
 }
 
-function getResolvedAiProviderEndpoint(settings) {
+function getResolvedAiProviderEndpoint(settings: AiNamingSettingsState) {
   return getAiEndpoint(settings)
 }
 
-function buildAiNamingPrompt(preparedItems, settings) {
+function buildAiNamingPrompt(preparedItems: AiPreparedItemLike[], settings: AiNamingSettingsState) {
   const systemPrompt = settings.systemPrompt || getDefaultAiNamingSystemPrompt()
   const userPrompt = buildAiNamingUserPrompt(preparedItems)
 
@@ -8410,7 +8548,7 @@ function getDefaultAiNamingSystemPrompt() {
   ].join('\n')
 }
 
-function buildAiNamingUserPrompt(preparedItems) {
+function buildAiNamingUserPrompt(preparedItems: AiPreparedItemLike[]) {
   const payload = preparedItems.map((item) => item.requestItem)
   return [
     '请逐条理解这些书签页面，先基于网页内容生成摘要、主题、标签和语义别名，再判断推荐标题和推荐文件夹，并返回结构化结果。',
@@ -8420,52 +8558,62 @@ function buildAiNamingUserPrompt(preparedItems) {
   ].join('\n\n')
 }
 
-function validateAiNamingFolderDecisions(payload, preparedItems) {
-  validateAiBatchResults(payload, preparedItems)
+function validateAiNamingFolderDecisions(payload: unknown, preparedItems: AiPreparedItemLike[]) {
+  if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
+    throw new Error('AI 返回结果不是有效对象。')
+  }
+  validateAiBatchResults(payload as Record<string, unknown>, preparedItems)
 }
 
-function normalizeAiNamingResponseItems(payload, preparedItems) {
-  if (!payload || typeof payload !== 'object' || !Array.isArray(payload.items)) {
+function normalizeAiNamingResponseItems(
+  payload: unknown,
+  preparedItems: AiPreparedItemLike[]
+): AiNamingModelResponseItem[] {
+  const source = payload && typeof payload === 'object' ? payload as { items?: unknown } : null
+  if (!source || !Array.isArray(source.items)) {
     throw new Error('AI 返回结果缺少 items 数组。')
   }
 
-  const preparedItemMap = new Map<string, any>(
+  const preparedItemMap = new Map<string, AiPreparedItemLike>(
     preparedItems.map((item) => [String(item.bookmark.id), item])
   )
-  return payload.items.flatMap((flatMapValue, flatMapIndex, flatMapArray) => { const mappedResult = ((item) => {
-      const bookmarkId = String(item?.bookmark_id || '').trim()
-      const preparedItem = preparedItemMap.get(bookmarkId)
-      if (!preparedItem) {
-        return null
-      }
+  return source.items.flatMap((flatMapValue): AiNamingModelResponseItem[] => {
+    const item = flatMapValue && typeof flatMapValue === 'object'
+      ? flatMapValue as Record<string, unknown>
+      : null
+    const bookmarkId = String(item?.bookmark_id || '').trim()
+    const preparedItem = preparedItemMap.get(bookmarkId)
+    if (!preparedItem || !item) {
+      return []
+    }
 
-      const action = String(item?.action || '').trim()
-      const suggestedFolder = normalizeAiResultText(item?.suggested_folder, 180)
-      const folderDecision = normalizeAiFolderDecision(
-        item?.folder_decision,
-        preparedItem.folderCandidates || [],
-        suggestedFolder
-      )
+    const action = String(item.action || '').trim()
+    const suggestedFolder = normalizeAiResultText(item.suggested_folder, 180)
+    const folderDecision = normalizeAiFolderDecision(
+      item.folder_decision,
+      preparedItem.folderCandidates || [],
+      suggestedFolder
+    )
 
-      return {
-        bookmarkId,
-        action:
-          action === 'rename' || action === 'keep' || action === 'manual_review'
-            ? action
-            : 'manual_review',
-        summary: normalizeAiResultText(item?.summary, 420),
-        contentType: normalizeAiResultText(item?.content_type, 80),
-        topics: normalizeAiResultTextList(item?.topics, 8, 48),
-        suggestedTitle: cleanAiSuggestedTitle(item?.suggested_title),
-        suggestedFolder: suggestedFolder || folderDecision.folderPath,
-        folderDecision,
-        tags: normalizeBookmarkTags(item?.tags),
-        aliases: normalizeAiResultTextList(item?.aliases, 20, 40),
-        confidence: normalizeAiConfidence(item?.confidence),
-        confidenceScore: normalizeAiConfidenceScore(item?.confidence),
-        reason: String(item?.reason || '').replace(/\s+/g, ' ').trim()
-      }
-    })(flatMapValue); return mappedResult ? [mappedResult] : [] })
+    return [{
+      bookmarkId,
+      action:
+        action === 'rename' || action === 'keep' || action === 'manual_review'
+          ? action
+          : 'manual_review',
+      summary: normalizeAiResultText(item.summary, 420),
+      contentType: normalizeAiResultText(item.content_type, 80),
+      topics: normalizeAiResultTextList(item.topics, 8, 48),
+      suggestedTitle: cleanAiSuggestedTitle(item.suggested_title),
+      suggestedFolder: suggestedFolder || folderDecision.folderPath,
+      folderDecision,
+      tags: normalizeBookmarkTags(item.tags),
+      aliases: normalizeAiResultTextList(item.aliases, 20, 40),
+      confidence: normalizeAiConfidence(item.confidence),
+      confidenceScore: normalizeAiConfidenceScore(item.confidence),
+      reason: String(item.reason || '').replace(/\s+/g, ' ').trim()
+    }]
+  })
 }
 
 async function mergeAiNamingBatchResults(preparedItems: any[], aiResponseItems: any[], settings = aiNamingManagerState.settings) {
@@ -8493,7 +8641,7 @@ async function mergeAiNamingBatchResults(preparedItems: any[], aiResponseItems: 
   return failedPreparedItems
 }
 
-function upsertAiNamingResult(result) {
+function upsertAiNamingResult(result: AiNamingResultModel) {
   const bookmarkId = String(result?.id || '').trim()
   if (!bookmarkId) {
     return
@@ -8515,12 +8663,12 @@ function upsertAiNamingResult(result) {
 }
 
 function sortAiNamingResults() {
-  const confidenceRank = {
+  const confidenceRank: Record<string, number> = {
     high: 0,
     medium: 1,
     low: 2
   }
-  const statusRank = {
+  const statusRank: Record<string, number> = {
     suggested: 0,
     manual_review: 1,
     failed: 2,
@@ -8545,7 +8693,7 @@ function sortAiNamingResults() {
   })
 }
 
-function buildAiNamingFailedResult(bookmark, error) {
+function buildAiNamingFailedResult(bookmark: BookmarkRecord, error: unknown): AiNamingResultModel {
   return {
     id: String(bookmark.id),
     currentTitle: bookmark.title,
@@ -8559,6 +8707,7 @@ function buildAiNamingFailedResult(bookmark, error) {
     suggestedFolder: '',
     folderDecision: null,
     tags: [],
+    aliases: [],
     extractionStatus: '',
     extractionSource: '',
     extractionWarnings: [],
@@ -8573,7 +8722,7 @@ function buildAiNamingFailedResult(bookmark, error) {
   }
 }
 
-function normalizeAiConfidence(confidence) {
+function normalizeAiConfidence(confidence: unknown): 'high' | 'medium' | 'low' {
   if (typeof confidence === 'number') {
     if (confidence >= 0.78) {
       return 'high'
@@ -8595,7 +8744,7 @@ function normalizeAiConfidence(confidence) {
   return 'low'
 }
 
-function normalizeAiConfidenceScore(confidence) {
+function normalizeAiConfidenceScore(confidence: unknown): number {
   if (typeof confidence === 'number' && Number.isFinite(confidence)) {
     return Math.max(0, Math.min(confidence, 1))
   }
@@ -8619,7 +8768,7 @@ function normalizeAiConfidenceScore(confidence) {
   return 0
 }
 
-function normalizeAiResultText(value, limit = 180) {
+function normalizeAiResultText(value: unknown, limit = 180): string {
   return truncateText(
     String(value || '')
       .replace(/\s+/g, ' ')
@@ -8628,27 +8777,35 @@ function normalizeAiResultText(value, limit = 180) {
   )
 }
 
-function normalizeAiResultTextList(values, limit = 8, itemLimit = 48) {
+function normalizeAiResultTextList(values: unknown, limit = 8, itemLimit = 48): string[] {
   const source = Array.isArray(values)
     ? values
     : typeof values === 'string'
       ? values.split(/[,，;；\n]+/g)
       : []
-  const seen = new Set()
+  const seen = new Set<string>()
+  const result: string[] = []
 
-  return source.flatMap((combineValue, combineIndex, combineArray) => { const combinedFlatValue = (value => { const mappedResult = normalizeAiResultText(value, itemLimit); return mappedResult ? [mappedResult] : [] })(combineValue); const combinedFlatItems = Array.isArray(combinedFlatValue) ? combinedFlatValue : [combinedFlatValue]; return combinedFlatItems.flatMap((combinedFlatItem) => ((value) => {
-      const key = normalizeText(value)
-      if (!key || seen.has(key)) {
-        return false
-      }
+  for (const rawValue of source) {
+    const normalizedItem = normalizeAiResultText(rawValue, itemLimit)
+    if (!normalizedItem) {
+      continue
+    }
+    const key = normalizeText(normalizedItem)
+    if (!key || seen.has(key)) {
+      continue
+    }
+    seen.add(key)
+    result.push(normalizedItem)
+    if (result.length >= limit) {
+      break
+    }
+  }
 
-      seen.add(key)
-      return true
-    })(combinedFlatItem) ? [combinedFlatItem] : []) })
-    .slice(0, limit)
+  return result
 }
 
-function cleanAiSuggestedTitle(title) {
+function cleanAiSuggestedTitle(title: unknown): string {
   return truncateText(
     String(title || '')
       .replace(/\s+/g, ' ')
@@ -9047,7 +9204,24 @@ function renderFailedResults() {
   renderResultsPagination('availability-failed', panelResults.length, emptyLabel)
 }
 
-function getAvailabilityPanelResults(panel) {
+type AvailabilityDisplayResult = Omit<AvailabilityResult, 'status' | 'displayUrl' | 'normalizedTitle' | 'normalizedUrl' | 'duplicateKey' | 'domain' | 'ancestorIds' | 'parentId' | 'index' | 'dateAdded' | 'badgeText' | 'finalUrl' | 'detail'> & {
+  status: string
+  displayUrl?: string
+  normalizedTitle?: string
+  normalizedUrl?: string
+  duplicateKey?: string
+  domain?: string
+  ancestorIds?: string[]
+  parentId?: string
+  index?: number
+  dateAdded?: number
+  badgeText?: string
+  finalUrl?: string
+  detail?: string
+  streak?: number
+}
+
+function getAvailabilityPanelResults(panel: 'review' | 'failed'): AvailabilityDisplayResult[] {
   const filter = getAvailabilityFilter()
 
   if (panel === 'review') {
@@ -9076,7 +9250,7 @@ function getAvailabilityPanelResults(panel) {
   return filterAvailabilityAbnormalResults(availabilityState.failedResults, filter)
 }
 
-function shouldShowAbnormalPanelForFilter(filter) {
+function shouldShowAbnormalPanelForFilter(filter: AvailabilityFilterKey): boolean {
   return filter === 'all' ||
     filter === 'failed' ||
     filter === 'review' ||
@@ -9084,7 +9258,10 @@ function shouldShowAbnormalPanelForFilter(filter) {
     filter === 'persistent'
 }
 
-function filterAvailabilityAbnormalResults(results, filter) {
+function filterAvailabilityAbnormalResults(
+  results: AvailabilityResult[],
+  filter: AvailabilityFilterKey
+): AvailabilityResult[] {
   if (filter === 'failed') {
     return results.filter((result) => result.status === 'failed')
   }
@@ -9101,7 +9278,7 @@ function filterAvailabilityAbnormalResults(results, filter) {
   return results.slice()
 }
 
-function isAvailabilityPanelHidden(panel) {
+function isAvailabilityPanelHidden(panel: 'review' | 'failed'): boolean {
   const filter = getAvailabilityFilter()
   if (panel === 'review') {
     return filter === 'redirected' || filter === 'ignored' || filter === 'failed'
@@ -9110,7 +9287,7 @@ function isAvailabilityPanelHidden(panel) {
   return filter === 'recovered' || filter === 'review'
 }
 
-function getAvailabilityEmptyCopy(panel, filter) {
+function getAvailabilityEmptyCopy(panel: 'review' | 'failed', filter: AvailabilityFilterKey): string {
   if (filter === 'new') {
     return '当前结果中没有相较上次新增的异常。'
   }
@@ -9193,7 +9370,7 @@ function getMoveModalFinalFocusId(): string {
   return 'availability-selection-move'
 }
 
-function buildAvailabilityResultCardViewModel(result, panel) {
+function buildAvailabilityResultCardViewModel(result: AvailabilityDisplayResult, panel: 'review' | 'failed') {
   const status = String(result?.status || '')
   const isSelectable = status === 'review' || status === 'failed'
   const selected = isSelectable && managerState.selectedAvailabilityIds.has(String(result.id))
@@ -9234,7 +9411,7 @@ function buildAvailabilityResultCardViewModel(result, panel) {
   }
 }
 
-function getAvailabilityResultTone(result, panel) {
+function getAvailabilityResultTone(result: AvailabilityDisplayResult, _panel: 'review' | 'failed') {
   const status = String(result?.status || '')
   if (status === 'failed') {
     return 'danger'
@@ -9248,7 +9425,7 @@ function getAvailabilityResultTone(result, panel) {
   return 'muted'
 }
 
-function getAvailabilityResultStatusLabel(result) {
+function getAvailabilityResultStatusLabel(result: AvailabilityDisplayResult) {
   const status = String(result?.status || '')
   if (status === 'failed') {
     return '无法访问'
@@ -9265,7 +9442,7 @@ function getAvailabilityResultStatusLabel(result) {
   return '已忽略过滤'
 }
 
-function getAvailabilityResultFallbackBadge(result) {
+function getAvailabilityResultFallbackBadge(result: AvailabilityDisplayResult) {
   const status = String(result?.status || '')
   if (status === 'failed') {
     return '多层验证异常'
@@ -9282,7 +9459,7 @@ function getAvailabilityResultFallbackBadge(result) {
   return '忽略规则命中'
 }
 
-function getAvailabilityResultActionLabel(action, result) {
+function getAvailabilityResultActionLabel(action: string, result: AvailabilityDisplayResult) {
   const title = String(result?.title || displayUrl(result?.url) || '未命名书签')
     .replace(/\s+/g, ' ')
     .trim()
@@ -9295,7 +9472,7 @@ function getAvailabilityResultActionLabel(action, result) {
   return `${action}：${safeTitle || '未命名书签'}${safePath ? `，位置：${safePath}` : ''}`
 }
 
-function getAvailabilityQuickActionViewModels(result, interactionLocked) {
+function getAvailabilityQuickActionViewModels(result: AvailabilityDisplayResult, interactionLocked: boolean): AvailabilityQuickActionViewModel[] {
   if (result.status !== 'review' && result.status !== 'failed') {
     return []
   }
@@ -9334,8 +9511,8 @@ function getAvailabilityQuickActionViewModels(result, interactionLocked) {
     ]
 }
 
-function getAvailabilityResultMetadata(result) {
-  const metadata = []
+function getAvailabilityResultMetadata(result: AvailabilityDisplayResult): string[] {
+  const metadata: string[] = []
   metadata.push(`状态：${getAvailabilityResultStatusLabel(result)}`)
 
   if (isUnverifiedAvailabilityResult(result)) {
@@ -9356,7 +9533,7 @@ function getAvailabilityResultMetadata(result) {
   return metadata
 }
 
-function getAvailabilityEvidenceSummary(result) {
+function getAvailabilityEvidenceSummary(result: AvailabilityDisplayResult): string {
   const detail = String(result?.detail || '').replace(/\s+/g, ' ').trim()
   if (detail) {
     return truncateText(detail, 1200)
@@ -9373,7 +9550,7 @@ function getAvailabilityEvidenceSummary(result) {
   return '当前结果缺少更细的检测证据。'
 }
 
-function upsertResult(collection, nextResult) {
+function upsertResult<T extends { id: string }>(collection: T[], nextResult: T) {
   const existingIndex = collection.findIndex((result) => {
     return String(result.id) === String(nextResult.id)
   })
@@ -9386,11 +9563,11 @@ function upsertResult(collection, nextResult) {
   collection[existingIndex] = nextResult
 }
 
-function sortResultsByPath(results) {
+function sortResultsByPath(results: Array<{ path?: string; title?: string }>) {
   results.sort((left, right) => compareByPathTitle(left, right))
 }
 
-function toggleAvailabilitySelection(bookmarkId, checked) {
+function toggleAvailabilitySelection(bookmarkId: unknown, checked: boolean) {
   if (isInteractionLocked()) return
   const normalizedId = String(bookmarkId || '').trim()
   if (!normalizedId) {
@@ -9422,10 +9599,10 @@ function getSelectedAvailabilityResults() {
   return [...managerState.selectedAvailabilityIds].flatMap(bookmarkId => { const mappedResult = resultMap.get(String(bookmarkId)); return mappedResult ? [mappedResult] : [] })
 }
 
-function selectAvailabilityResultsByStatus(status) {
+function selectAvailabilityResultsByStatus(status: 'review' | 'failed') {
   if (isInteractionLocked()) return
   const targetResults = getAvailabilityPanelResults(status === 'failed' ? 'failed' : 'review')
-    .filter(result => result.status === status)
+    .filter((result) => result.status === status)
     .map((result) => String(result.id))
 
   if (status === 'failed') {
@@ -9454,14 +9631,17 @@ async function retestSelectedAvailabilityResults(onlyBookmarkId?: string) {
     return
   }
 
-  const selectedResults = onlyBookmarkId
-    ? [getAvailabilityResultById(onlyBookmarkId)].filter(Boolean)
+  const selectedResults: AvailabilityResult[] = onlyBookmarkId
+    ? [getAvailabilityResultById(onlyBookmarkId)].filter((entry): entry is AvailabilityResult => Boolean(entry))
     : getSelectedAvailabilityResults()
   if (!selectedResults.length) {
     return
   }
 
-  const targetBookmarks = selectedResults.flatMap((combineValue, combineIndex, combineArray) => { const combinedResult = ((result) => availabilityState.bookmarkMap.get(String(result.id)) || result)(combineValue); return ((bookmark) => isCheckableUrl(bookmark?.url))(combinedResult) ? [combinedResult] : [] })
+  const targetBookmarks: BookmarkRecord[] = selectedResults.flatMap((result) => {
+    const resolved: BookmarkRecord = availabilityState.bookmarkMap.get(String(result.id)) || result
+    return isCheckableUrl(resolved?.url) ? [resolved] : []
+  })
 
   if (!targetBookmarks.length) {
     setAvailabilityNotice('所选书签中没有可重新测试的 http/https 链接。', 'neutral')
@@ -9629,7 +9809,7 @@ async function retestSelectedAvailabilityResults(onlyBookmarkId?: string) {
   }
 }
 
-function applyRetestedAvailabilityResult(result) {
+function applyRetestedAvailabilityResult(result: AvailabilityResult) {
   const bookmarkId = String(result?.id || '').trim()
   if (!bookmarkId) {
     return
@@ -9672,7 +9852,7 @@ function applyRetestedAvailabilityResult(result) {
   }
 
   const hasPreviousHistory = hasMatchingPreviousHistoryEntry(result)
-  const historyStatus = hasPreviousHistory ? 'persistent' : 'new'
+  const historyStatus: 'new' | 'persistent' = hasPreviousHistory ? 'persistent' : 'new'
   const qualifiedResult = requireRepeatedFailureEvidence(result, hasPreviousHistory)
   availabilityState.checkedHealthyBookmarkIds.delete(bookmarkId)
   availabilityState.checkedHealthyBookmarkUrls.delete(bookmarkId)
@@ -9708,7 +9888,7 @@ function applyRetestedAvailabilityResult(result) {
 }
 
 function removeAvailabilityResultById(
-  bookmarkId,
+  bookmarkId: unknown,
   { removeHistoryEntry = true }: { removeHistoryEntry?: boolean } = {}
 ) {
   const normalizedId = String(bookmarkId || '').trim()
@@ -9737,7 +9917,7 @@ function removeAvailabilityResultById(
   availabilityState.ignoredCount = managerState.suppressedResults.length
 }
 
-async function ignoreSelectedAvailabilityResults(kind) {
+async function ignoreSelectedAvailabilityResults(kind: IgnoreRuleKind) {
   if (isInteractionLocked()) {
     return
   }
@@ -9795,7 +9975,7 @@ async function ignoreSelectedAvailabilityResults(kind) {
   renderAvailabilitySection()
 }
 
-async function ignoreSingleAvailabilityResult(bookmarkId, kind) {
+async function ignoreSingleAvailabilityResult(bookmarkId: unknown, kind: IgnoreRuleKind) {
   if (isAvailabilityResultActionLocked()) {
     return
   }
@@ -9872,7 +10052,11 @@ function showIgnoreRulesUndoToast(title: string, previousIgnoreRules: ReturnType
   })
 }
 
-function addAvailabilityIgnoreRule(ignoreRules, result, kind) {
+function addAvailabilityIgnoreRule(
+  ignoreRules: IgnoreRulesStateData,
+  result: AvailabilityResult | null | undefined,
+  kind: IgnoreRuleKind
+): boolean {
   if (!result) {
     return false
   }
@@ -9927,7 +10111,10 @@ function addAvailabilityIgnoreRule(ignoreRules, result, kind) {
   return false
 }
 
-function hasAvailabilityIgnoreRule(result, kind) {
+function hasAvailabilityIgnoreRule(
+  result: AvailabilityResult | null | undefined,
+  kind: IgnoreRuleKind
+): boolean {
   if (!result) {
     return true
   }
@@ -9950,7 +10137,7 @@ function hasAvailabilityIgnoreRule(result, kind) {
   return true
 }
 
-function getIgnoreKindLabel(kind) {
+function getIgnoreKindLabel(kind: IgnoreRuleKind) {
   if (kind === 'domain') {
     return '域名'
   }
@@ -9960,7 +10147,7 @@ function getIgnoreKindLabel(kind) {
   return '书签'
 }
 
-function getIgnoreKindActionLabel(kind) {
+function getIgnoreKindActionLabel(kind: IgnoreRuleKind) {
   if (kind === 'domain') {
     return '忽略此域名'
   }
@@ -9970,7 +10157,7 @@ function getIgnoreKindActionLabel(kind) {
   return '忽略此书签'
 }
 
-function hideAvailabilityResultForCurrentRun(bookmarkId) {
+function hideAvailabilityResultForCurrentRun(bookmarkId: unknown) {
   if (isAvailabilityResultActionLocked()) {
     return
   }
@@ -9993,11 +10180,11 @@ function isAvailabilityResultActionLocked() {
     availabilityState.runSessionActive
 }
 
-function isUnverifiedAvailabilityResult(result): boolean {
+function isUnverifiedAvailabilityResult(result: { errorCode?: unknown } | null | undefined): boolean {
   return isUnverifiedAvailabilityErrorCode(result?.errorCode)
 }
 
-function getAvailabilityResultById(bookmarkId) {
+function getAvailabilityResultById(bookmarkId: unknown): AvailabilityResult | null {
   const normalizedId = String(bookmarkId || '').trim()
   if (!normalizedId) {
     return null
@@ -10014,8 +10201,8 @@ async function deleteSelectedAvailabilityResults(onlyBookmarkId?: string) {
     return
   }
 
-  const selectedResults = onlyBookmarkId
-    ? [getAvailabilityResultById(onlyBookmarkId)].filter(Boolean)
+  const selectedResults: AvailabilityResult[] = onlyBookmarkId
+    ? [getAvailabilityResultById(onlyBookmarkId)].filter((entry): entry is AvailabilityResult => Boolean(entry))
     : getSelectedAvailabilityResults()
   const deletion = buildAvailabilityDeletionRequest(selectedResults)
   if (!deletion) {
@@ -10046,7 +10233,7 @@ function openMoveModal() {
   renderMoveModal()
 }
 
-function openScopeModal(source) {
+function openScopeModal(source: string) {
   const locked = source === 'ai'
     ? aiNamingState.running || aiNamingState.applying || availabilityState.catalogLoading
     : hasActiveAvailabilityRunSession() || availabilityState.deleting || availabilityState.catalogLoading
@@ -10312,7 +10499,7 @@ async function handleScopeFolderSelection(folderId: string): Promise<void> {
   await handleAvailabilityScopeChange(folderId)
 }
 
-async function moveSelectedAvailabilityToFolder(folderId) {
+async function moveSelectedAvailabilityToFolder(folderId: string) {
   const selectedResults = getSelectedAvailabilityResults()
   if (!selectedResults.length) {
     closeMoveModal()
@@ -10323,8 +10510,8 @@ async function moveSelectedAvailabilityToFolder(folderId) {
   setAvailabilityNotice('')
   renderAvailabilitySection()
 
-  const movedIds = []
-  let moveError = null
+  const movedIds: string[] = []
+  let moveError: unknown = null
 
   try {
     await createAutoBackupBeforeDangerousOperation({
@@ -10378,7 +10565,11 @@ async function deleteFailedAvailabilityResults() {
     return
   }
 
-  const deletion = buildAvailabilityDeletionRequest(getAvailabilityPanelResults('failed'))
+  const deletion = buildAvailabilityDeletionRequest(
+    getAvailabilityPanelResults('failed').filter(
+      (result): result is AvailabilityResult => result.status === 'review' || result.status === 'failed'
+    )
+  )
   if (!deletion) return
 
   await deleteBookmarksToRecycle(
@@ -10389,8 +10580,8 @@ async function deleteFailedAvailabilityResults() {
   )
 }
 
-function removeDeletedResultsFromState(bookmarkIds) {
-  const removedIdSet = new Set<string>(bookmarkIds.flatMap(id => { const mappedResult = String(id); return mappedResult ? [mappedResult] : [] }))
+function removeDeletedResultsFromState(bookmarkIds: ReadonlyArray<string | number>) {
+  const removedIdSet = new Set<string>(bookmarkIds.flatMap((id) => { const mappedResult = String(id); return mappedResult ? [mappedResult] : [] }))
   if (!removedIdSet.size) {
     return
   }
@@ -10422,7 +10613,7 @@ function removeDeletedResultsFromState(bookmarkIds) {
   availabilityState.ignoredCount = managerState.suppressedResults.length
 }
 
-function getBookmarkRecord(bookmarkId) {
+function getBookmarkRecord(bookmarkId: unknown): BookmarkRecord | AvailabilityResult | null {
   const normalizedId = String(bookmarkId || '').trim()
   return (
     availabilityState.bookmarkMap.get(normalizedId) ||
@@ -10506,7 +10697,7 @@ function requestConfirmation({
   })
 }
 
-function resolveConfirmModal(confirmed) {
+function resolveConfirmModal(confirmed: boolean) {
   if (!managerState.confirmModalOpen && !confirmModalResolve) {
     return
   }
@@ -10577,28 +10768,28 @@ function reconcileCatalogAfterMutation() {
   availabilityState.redirectedCount = availabilityState.redirectResults.length
 }
 
-function syncBookmarkMetadataForResults(results) {
-  return results.flatMap((flatMapValue, flatMapIndex, flatMapArray) => { const mappedResult = ((result) => {
-      const latestBookmark = availabilityState.bookmarkMap.get(String(result.id))
-      if (!latestBookmark || String(latestBookmark.url || '') !== String(result.url || '')) {
-        return null
-      }
+function syncBookmarkMetadataForResults(results: AvailabilityResult[]): AvailabilityResult[] {
+  return results.flatMap((result): AvailabilityResult[] => {
+    const latestBookmark = availabilityState.bookmarkMap.get(String(result.id))
+    if (!latestBookmark || String(latestBookmark.url || '') !== String(result.url || '')) {
+      return []
+    }
 
-      return {
-        ...result,
-        title: latestBookmark.title,
-        url: latestBookmark.url,
-        displayUrl: latestBookmark.displayUrl,
-        path: latestBookmark.path,
-        ancestorIds: latestBookmark.ancestorIds,
-        parentId: latestBookmark.parentId,
-        index: latestBookmark.index,
-        domain: latestBookmark.domain,
-        normalizedTitle: latestBookmark.normalizedTitle,
-        normalizedUrl: latestBookmark.normalizedUrl,
-        duplicateKey: latestBookmark.duplicateKey
-      }
-    })(flatMapValue); return mappedResult ? [mappedResult] : [] })
+    return [{
+      ...result,
+      title: latestBookmark.title,
+      url: latestBookmark.url,
+      displayUrl: latestBookmark.displayUrl,
+      path: latestBookmark.path,
+      ancestorIds: latestBookmark.ancestorIds,
+      parentId: latestBookmark.parentId,
+      index: latestBookmark.index,
+      domain: latestBookmark.domain,
+      normalizedTitle: latestBookmark.normalizedTitle,
+      normalizedUrl: latestBookmark.normalizedUrl,
+      duplicateKey: latestBookmark.duplicateKey
+    }]
+  })
 }
 
 function repartitionAvailabilityResultsByIgnoreRules() {
@@ -10639,8 +10830,8 @@ function repartitionAvailabilityResultsByIgnoreRules() {
   )
 }
 
-function dedupeResultsById(results) {
-  const resultMap = new Map()
+function dedupeResultsById<T extends { id?: string | number }>(results: T[]): T[] {
+  const resultMap = new Map<string, T>()
 
   for (const result of results) {
     const bookmarkId = String(result?.id || '').trim()
