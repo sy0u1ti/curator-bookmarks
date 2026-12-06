@@ -138,6 +138,9 @@ export function useListFlip(
         ghost.setAttribute('aria-hidden', 'true')
         ghost.inert = true
         ghost.removeAttribute('id')
+        ghost.removeAttribute('role')
+        ghost.removeAttribute('aria-selected')
+        ghost.removeAttribute(idAttribute)
         ghost.querySelectorAll('[id]').forEach((node) => node.removeAttribute('id'))
         Object.assign(ghost.style, {
           position: 'fixed',

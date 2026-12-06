@@ -59,7 +59,7 @@ async function openFixture(surface, semantic = false) {
   const input = page.locator(surface === 'newtab' ? '.newtab-search-input' : '#search-input')
   await input.waitFor()
   await page.waitForFunction(surface => performance.getEntriesByName(surface === 'newtab' ? 'newtab.searchReady' : 'popup.searchIndexReady.end').length > 0, surface)
-  return { page, input, errors, rows: page.locator(surface === 'newtab' ? '.newtab-search-suggestion' : '#popup-search-results [role="row"]') }
+  return { page, input, errors, rows: page.locator(surface === 'newtab' ? '#newtab-search-suggestions .newtab-search-suggestion' : '#popup-search-results [role="row"]') }
 }
 
 let extensionId
@@ -211,7 +211,7 @@ try {
     const page = await context.newPage()
     await page.goto(`chrome-extension://${extensionId}/src/${surface}/${surface}.html`)
     const input = page.locator(surface === 'newtab' ? '.newtab-search-input' : '#search-input')
-    const rows = page.locator(surface === 'newtab' ? '.newtab-search-suggestion' : '#popup-search-results [role="row"]')
+    const rows = page.locator(surface === 'newtab' ? '#newtab-search-suggestions .newtab-search-suggestion' : '#popup-search-results [role="row"]')
     await input.fill('oldframework')
     await rows.first().waitFor()
     await worker.evaluate(id => chrome.bookmarks.update(id, { title: 'Cooking', url: 'https://recipes.invalid/' }), bookmark.id)
