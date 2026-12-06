@@ -26,8 +26,13 @@ import {
   AVAILABILITY_NAVIGATION_TIMEOUT_MIN_MS,
   parseAvailabilityProbeMessage,
   parseBackupRestoreMessage,
+  parseBookmarkSaveMessage,
+  parseInboxCaptureMessage,
+  parseInboxReviewMessage,
+  parseInboxUndoMessage,
   parseNavigationCancelMessage,
-  parseNavigationCheckMessage
+  parseNavigationCheckMessage,
+  parseRuntimeNotificationMessage
 } from '../shared/messages.js'
 import type { BookmarkRecord, FolderRecord, NavigationNetworkEvidence } from '../shared/types.js'
 import { extractBookmarkData } from '../shared/bookmark-tree.js'
@@ -880,9 +885,14 @@ chrome.runtime.onMessage.addListener((message: RuntimeMessage, sender, sendRespo
       sendResponse({ ok: false, error: '无权处理待整理书签。' })
       return undefined
     }
+    const parsedReview = parseInboxReviewMessage(message)
+    if ('error' in parsedReview) {
+      sendResponse({ ok: false, error: parsedReview.error })
+      return undefined
+    }
     void backupRestoreRecoveryReady.then(() => {
       if (backupRestoreRecoveryError) throw backupRestoreRecoveryError
-      return withAvailabilityMutationLock(() => reviewInboxItem(message, {
+      return withAvailabilityMutationLock(() => reviewInboxItem(parsedReview.value, {
         ensureFolder: ensureBookmarkFolderPath,
         retry: async item => {
           const [settings, snapshots] = await Promise.all([loadAutoAnalyzeSettings(), loadContentSnapshotSettings()])
@@ -906,6 +916,11 @@ chrome.runtime.onMessage.addListener((message: RuntimeMessage, sender, sendRespo
       sendResponse({ ok: false, error: '无权保存到待整理。' })
       return undefined
     }
+    const parsedCapture = parseInboxCaptureMessage(message)
+    if ('error' in parsedCapture) {
+      sendResponse({ ok: false, error: parsedCapture.error })
+      return undefined
+    }
     void backupRestoreRecoveryReady
       .then(() => {
         if (backupRestoreRecoveryError) throw backupRestoreRecoveryError
@@ -913,13 +928,13 @@ chrome.runtime.onMessage.addListener((message: RuntimeMessage, sender, sendRespo
           async () => {
             const captured = await captureUrlToInboxTarget(
               {
-                url: String(message.url || ''),
-                title: String(message.title || '')
+                url: parsedCapture.value.url,
+                title: parsedCapture.value.title || ''
               },
-              String(message.source || 'extension-page'),
+              parsedCapture.value.source || 'extension-page',
               {
                 respectEnabledSetting: false,
-                silent: Boolean(message.silent)
+                silent: Boolean(parsedCapture.value.silent)
               }
             )
             if (!captured) {
@@ -944,9 +959,14 @@ chrome.runtime.onMessage.addListener((message: RuntimeMessage, sender, sendRespo
       sendResponse({ ok: false, error: '无权保存书签。' })
       return undefined
     }
+    const parsedSave = parseBookmarkSaveMessage(message)
+    if ('error' in parsedSave) {
+      sendResponse({ ok: false, error: parsedSave.error })
+      return undefined
+    }
     backupRestoreRecoveryReady.then(() => {
       if (backupRestoreRecoveryError) throw backupRestoreRecoveryError
-      return withAvailabilityMutationLock(() => saveBookmarkFromMessage(message), {
+      return withAvailabilityMutationLock(() => saveBookmarkFromMessage(parsedSave.value), {
         unavailableMessage: '无法锁定书签数据，请重试。',
         busyMessage: '其他页面正在整理或恢复书签，请稍后重试保存。'
       })
@@ -969,7 +989,12 @@ chrome.runtime.onMessage.addListener((message: RuntimeMessage, sender, sendRespo
       sendResponse({ ok: false, error: '无权撤销自动移动。' })
       return undefined
     }
-    undoLastInboxAutoMove(message.type === 'inbox:undo-move' ? { moveId: message.moveId } : undefined)
+    const parsedUndo = parseInboxUndoMessage(message)
+    if ('error' in parsedUndo) {
+      sendResponse({ ok: false, error: parsedUndo.error })
+      return undefined
+    }
+    undoLastInboxAutoMove(parsedUndo.value.type === 'inbox:undo-move' ? { moveId: parsedUndo.value.moveId } : undefined)
       .then((result) => {
         sendResponse({ ok: true, result })
       })
@@ -1095,7 +1120,12 @@ chrome.runtime.onMessage.addListener((message: RuntimeMessage, sender, sendRespo
       sendResponse({ ok: false, error: '无权发送扩展通知。' })
       return undefined
     }
-    showRuntimeNotification(message)
+    const parsedNotification = parseRuntimeNotificationMessage(message)
+    if ('error' in parsedNotification) {
+      sendResponse({ ok: false, error: parsedNotification.error })
+      return undefined
+    }
+    showRuntimeNotification(parsedNotification.value)
       .then(() => {
         sendResponse({ ok: true })
       })
@@ -1621,7 +1651,7 @@ async function loadOmniboxBookmarkCandidates(): Promise<PreparedOmniboxCandidate
       }),
       loadNewTabActivityFromRepository(normalizeNewTabActivityRepositoryState).catch((error) => {
         console.warn('[Curator] Omnibox 加载访问频次失败', error)
-        return { pinnedIds: [], records: {} }
+        return { pinnedIds: [], records: {} as Record<string, import('../shared/repositories/activity-repository.js').NewTabActivityRepositoryRecord> }
       })
     ])
     if (!tree[0]) return []
@@ -2964,13 +2994,13 @@ async function runAutoAnalysisForBookmark(
     await initialPendingAutoRouting.catch(() => {})
   }
 
-  let bookmark = await getBookmarkById(bookmarkId)
-  const bookmarkUrlDecision = assessSensitiveExternalUrl(bookmark?.url)
-  if (inboxItem && bookmark?.url && inboxItem.url !== bookmark.url) {
+  let rawBookmark = await getBookmarkById(bookmarkId)
+  const bookmarkUrlDecision = assessSensitiveExternalUrl(rawBookmark?.url)
+  if (inboxItem && rawBookmark?.url && inboxItem.url !== rawBookmark.url) {
     await updateInboxItem(bookmarkId, { status: 'needs-review', lastError: '书签地址已变化，旧任务已停止；处理这条待整理后重新保存。' })
     return
   }
-  if (!bookmark?.url || bookmarkUrlDecision.sensitive) {
+  if (!rawBookmark?.url || bookmarkUrlDecision.sensitive) {
     await persistAutoAnalyzeStatus({
       status: 'failed',
       bookmarkId,
@@ -2984,6 +3014,7 @@ async function runAutoAnalysisForBookmark(
     })
     return
   }
+  let bookmark: chrome.bookmarks.BookmarkTreeNode = rawBookmark
 
   const extracted = treeContext.extracted
   const cachedBookmarkRecord = extracted.bookmarkMap.get(bookmarkId)
@@ -3303,7 +3334,7 @@ async function runAutoAnalysisForBookmark(
     await persistAutoBookmarkTagAnalysis({
       bookmarkId,
       title: finalBookmarkTitle,
-      url: currentBookmark.url || latestBookmark.url,
+      url: currentBookmark.url || latestBookmark.url || bookmark.url || entry.url,
       path: finalFolderPath,
       aiResult,
       pageContext,
@@ -3381,7 +3412,7 @@ async function runAutoAnalysisForBookmark(
     createdAt: Date.now(),
     bookmarkId,
     title: finalBookmarkTitle,
-    url: currentBookmark.url || latestBookmark.url,
+    url: currentBookmark.url || latestBookmark.url || bookmark.url || entry.url,
     originalFolderPath: bookmarkRecord.path || extracted.folderMap.get(originalParentId)?.path || '',
     targetFolderPath: finalFolderPath,
     targetFolderId: folderId,
@@ -4057,7 +4088,15 @@ async function buildAutoPageContext(
         credentials: 'omit',
         redirect: 'follow',
         referrerPolicy: 'no-referrer'
-      }, timeoutMs)
+      }, timeoutMs, AUTO_PAGE_RESPONSE_MAX_BYTES, (res) => {
+        const redirectedUrl = String(res.url || '').trim()
+        if (redirectedUrl && redirectedUrl !== bookmark.url) {
+          const redirectDecision = decideDirectPageFetch(redirectedUrl, true)
+          if (!redirectDecision.allowed) {
+            throw new Error(redirectDecision.warning || '目标网页重定向至受限或内网地址，已阻止读取。')
+          }
+        }
+      })
       const finalUrl = String(response.url || bookmark.url || '')
       const contentType = String(response.headers.get('content-type') || '').toLowerCase()
 
@@ -4088,6 +4127,12 @@ async function buildAutoPageContext(
     return normalizePageContentContext(context)
   }
 
+  const remoteTargetUrl = context.finalUrl || bookmark.url
+  const remoteSensitivity = assessSensitiveExternalUrl(remoteTargetUrl)
+  if (remoteSensitivity.sensitive) {
+    return normalizePageContentContext(appendPageContentWarnings(context, [remoteSensitivity.warning]))
+  }
+
   if (!(await containsHostPermission(AI_NAMING_JINA_READER_ORIGIN))) {
     return normalizePageContentContext({
       ...context,
@@ -4099,7 +4144,7 @@ async function buildAutoPageContext(
   }
 
   try {
-    const remoteContext = await fetchAutoRemotePageContext(context.finalUrl || bookmark.url, timeoutMs, context)
+    const remoteContext = await fetchAutoRemotePageContext(remoteTargetUrl, timeoutMs, context)
     return combinePageContentContexts(context, remoteContext)
   } catch (error) {
     return normalizePageContentContext({
@@ -4151,30 +4196,46 @@ function buildAutoPageContentFromHtml(
   })
 }
 
-function matchMeta(html: string, name: string): string {
-  const escapedName = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-  const patterns = [
-    new RegExp(`<meta[^>]+(?:name|property)=["']${escapedName}["'][^>]+content=["']([^"']*)["'][^>]*>`, 'i'),
-    new RegExp(`<meta[^>]+content=["']([^"']*)["'][^>]+(?:name|property)=["']${escapedName}["'][^>]*>`, 'i')
-  ]
+const AUTO_META_HEAD_SCAN_LIMIT = 131_072
+const AUTO_READABLE_HTML_SCAN_LIMIT = 524_288
+const AUTO_META_TAG_PATTERN = /<meta\b[^>]{1,2048}>/gi
+const AUTO_HTML_ATTR_PATTERN = /\b(name|property|content)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+))/gi
 
-  for (const pattern of patterns) {
-    const value = matchHtml(html, pattern)
-    if (value) {
-      return value
+function matchMeta(html: string, name: string): string {
+  const target = name.toLowerCase()
+  const headHtml = String(html || '').slice(0, AUTO_META_HEAD_SCAN_LIMIT)
+  AUTO_META_TAG_PATTERN.lastIndex = 0
+  let tagMatch: RegExpExecArray | null
+  while ((tagMatch = AUTO_META_TAG_PATTERN.exec(headHtml)) !== null) {
+    const tag = tagMatch[0]
+    let matchedName = false
+    let contentValue = ''
+    AUTO_HTML_ATTR_PATTERN.lastIndex = 0
+    let attrMatch: RegExpExecArray | null
+    while ((attrMatch = AUTO_HTML_ATTR_PATTERN.exec(tag)) !== null) {
+      const attrName = attrMatch[1].toLowerCase()
+      const attrVal = attrMatch[2] ?? attrMatch[3] ?? attrMatch[4] ?? ''
+      if ((attrName === 'name' || attrName === 'property') && attrVal.toLowerCase() === target) {
+        matchedName = true
+      } else if (attrName === 'content') {
+        contentValue = attrVal
+      }
+    }
+    if (matchedName && contentValue) {
+      return contentValue
     }
   }
-
   return ''
 }
 
 function matchHtml(html: string, pattern: RegExp): string {
-  return String(html || '').match(pattern)?.[1] || ''
+  return String(html || '').slice(0, AUTO_META_HEAD_SCAN_LIMIT).match(pattern)?.[1] || ''
 }
 
 function extractAutoReadableHtmlText(html: string): string {
   return cleanAutoText(
     String(html || '')
+      .slice(0, AUTO_READABLE_HTML_SCAN_LIMIT)
       .replace(/<script[\s\S]*?<\/script>/gi, ' ')
       .replace(/<style[\s\S]*?<\/style>/gi, ' ')
       .replace(/<noscript[\s\S]*?<\/noscript>/gi, ' ')
@@ -4523,7 +4584,7 @@ function normalizeAutoAiResult(payload: any): AutoClassifyResult {
     tags: normalizeBookmarkTags(payload?.tags),
     aliases: normalizeAutoTextList(payload?.aliases, 20, 40),
     confidence: normalizeAutoConfidence(payload?.confidence),
-    existingFolders: existingFolders.flatMap((combineValue, combineIndex, combineArray) => { const combinedResult = ((item: any) => ({
+    existingFolders: existingFolders.flatMap((combineValue: unknown) => { const combinedResult = ((item: any) => ({
         folderId: cleanText(item?.folder_id || ''),
         folderPath: cleanText(item?.folder_path || ''),
         reason: cleanText(item?.reason || ''),
@@ -4969,7 +5030,8 @@ async function fetchAutoTextWithTimeout(
   url: string,
   options: RequestInit = {},
   timeoutMs = AI_NAMING_DEFAULT_TIMEOUT_MS,
-  maxBytes = AUTO_PAGE_RESPONSE_MAX_BYTES
+  maxBytes = AUTO_PAGE_RESPONSE_MAX_BYTES,
+  validateResponse?: (response: Response) => void
 ): Promise<{ response: Response; text: string }> {
   const controller = new AbortController()
   let timedOut = false
@@ -4983,6 +5045,14 @@ async function fetchAutoTextWithTimeout(
       ...options,
       signal: controller.signal
     })
+    if (validateResponse) {
+      try {
+        validateResponse(response)
+      } catch (validationError) {
+        await response.body?.cancel().catch(() => {})
+        throw validationError
+      }
+    }
     const text = await readAutoResponseTextWithLimit(
       response,
       maxBytes,

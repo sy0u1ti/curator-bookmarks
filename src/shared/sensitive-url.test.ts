@@ -229,4 +229,8 @@ assert.equal(assessSensitiveExternalUrl('https://example.com/%E0%A4%A').sensitiv
 assert.equal(assessSensitiveExternalUrl('https://example.com/cached#section?token=secret').reason, 'capability-action')
 assert.equal(assessSensitiveExternalUrl('  https://example.com/cached?token=secret  ').reason, 'capability-action')
 
+assert.equal(assessSensitiveExternalUrl('http://metadata.goog/computeMetadata/v1/').reason, 'local-network')
+assert.equal(assessSensitiveExternalUrl('http://host.localdomain/status').reason, 'local-network')
+assert.equal(assessSensitiveExternalUrl('http://localhost.localdomain/').reason, 'local-network')
+
 console.log('Sensitive URL boundary and repeated-host performance tests passed.')

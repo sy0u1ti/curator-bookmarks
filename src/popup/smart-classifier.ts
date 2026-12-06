@@ -143,7 +143,15 @@ export async function buildCurrentPageContext({
         redirect: 'follow',
         referrerPolicy: 'no-referrer',
         signal
-      }, timeoutMs)
+      }, timeoutMs, (res) => {
+        const redirectedUrl = String(res.url || '').trim()
+        if (redirectedUrl && redirectedUrl !== currentUrl) {
+          const redirectDecision = contentExtraction.decideDirectPageFetch(redirectedUrl, true)
+          if (!redirectDecision.allowed) {
+            throw new Error(redirectDecision.warning || '目标网页重定向至受限或内网地址，已阻止读取。')
+          }
+        }
+      })
       reportSmartProgress(onProgress, 0.4)
       if (!response.ok) {
         throw new Error(`网页返回 HTTP ${response.status}。`)
@@ -181,6 +189,15 @@ export async function buildCurrentPageContext({
 
   if (settings.allowRemoteParsing) {
     throwIfSmartAborted(signal)
+    const remoteTargetUrl = context.finalUrl || currentUrl
+    const remoteFetchCheck = contentExtraction.decideDirectPageFetch(remoteTargetUrl, true)
+    if (!remoteFetchCheck.allowed) {
+      const normalizedContext = contentExtraction.normalizePageContentContext(
+        contentExtraction.appendPageContentWarnings(context, [remoteFetchCheck.warning])
+      )
+      reportSmartProgress(onProgress, 1)
+      return normalizedContext
+    }
     const canUseRemoteParser = await hasOptionalOriginPermission(POPUP_JINA_READER_ORIGIN)
     throwIfSmartAborted(signal)
     reportSmartProgress(onProgress, 0.72)
@@ -199,7 +216,7 @@ export async function buildCurrentPageContext({
     try {
       reportSmartProgress(onProgress, 0.78)
       const remoteContext = await fetchRemoteCurrentPageContext({
-        url: context.finalUrl || currentUrl,
+        url: remoteTargetUrl,
         timeoutMs,
         fallbackContext: context,
         currentTitle,
@@ -354,7 +371,9 @@ function buildSmartAiPrompt({
     'aliases 只输出语义别名、简称、英文名、中文名或常见叫法；不要输出拼音全拼或首字母。',
     'confidence 必须是 0 到 1 的数字。'
   ].join('\n')
-  const normalizedPageContext = contentExtraction.normalizePageContentContext(pageContext)
+  const normalizedPageContext = contentExtraction.normalizePageContentContext(
+    (pageContext && typeof pageContext === 'object' ? pageContext : {}) as Partial<import('../options/sections/content-extraction.js').PageContentContext>
+  )
   const userPrompt = JSON.stringify({
     current_page: {
       title: currentTitle,
@@ -500,7 +519,8 @@ async function hasOptionalOriginPermission(origin: string): Promise<boolean> {
 async function fetchSmartTextWithTimeout(
   url: string,
   options: RequestInit & { signal?: AbortSignal | null } = {},
-  timeoutMs = POPUP_SMART_DEFAULT_TIMEOUT_MS
+  timeoutMs = POPUP_SMART_DEFAULT_TIMEOUT_MS,
+  validateResponse?: (response: Response) => void
 ): Promise<{ response: Response; text: string }> {
   const controller = new AbortController()
   const externalSignal = options.signal
@@ -523,6 +543,14 @@ async function fetchSmartTextWithTimeout(
       ...options,
       signal: controller.signal
     })
+    if (validateResponse) {
+      try {
+        validateResponse(response)
+      } catch (validationError) {
+        await response.body?.cancel().catch(() => {})
+        throw validationError
+      }
+    }
     if (!response.ok) {
       return { response, text: '' }
     }

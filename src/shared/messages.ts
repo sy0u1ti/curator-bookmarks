@@ -1,6 +1,7 @@
 import type { NavigationNetworkEvidence, NavigationStatus } from './types.js'
 import { isRecycleReplacementScope } from './dormant-recycle-journal.js'
 import type { BookmarkTagAnalysisInput } from './bookmark-tags.js'
+import { isSafeHttpUrl } from './safe-url.js'
 import type {
   BackupRestoreMode,
   BackupRestoreResult,
@@ -92,6 +93,14 @@ export interface InboxReviewMessage {
   action: 'accept' | 'move' | 'keep' | 'retry'
   folderId?: string
   folderPath?: string
+}
+
+export interface InboxCaptureMessage {
+  type: 'inbox:capture'
+  url: string
+  title?: string
+  source?: string
+  silent?: boolean
 }
 
 export interface RuntimeNotificationMessage {
@@ -316,6 +325,145 @@ export function parseBackupRestoreMessage(
       operationId,
       mode: value.mode,
       backup: value.backup as unknown as CuratorBackupFileV1
+    }
+  }
+}
+
+export function parseBookmarkSaveMessage(
+  value: unknown
+): RuntimeMessageValidationResult<BookmarkSaveMessage> {
+  if (!isRecord(value) || value.type !== 'bookmark:save') {
+    return { ok: false, error: '保存书签消息格式无效。' }
+  }
+  const url = typeof value.url === 'string' ? value.url.trim() : ''
+  if (!url || url.length > AVAILABILITY_NAVIGATION_URL_MAX_LENGTH || !isSafeHttpUrl(url)) {
+    return { ok: false, error: '当前页面不是可保存的普通网页。' }
+  }
+  const title = typeof value.title === 'string' ? value.title.trim().slice(0, 512) : ''
+  const parentId = typeof value.parentId === 'string' ? value.parentId.trim().slice(0, 128) : undefined
+  const folderPath = typeof value.folderPath === 'string' ? value.folderPath.trim().slice(0, 512) : undefined
+  const bookmarkId = typeof value.bookmarkId === 'string' ? value.bookmarkId.trim().slice(0, 128) : undefined
+  if (value.analysis !== undefined && !isRecord(value.analysis)) {
+    return { ok: false, error: '书签分析元数据格式无效。' }
+  }
+  return {
+    ok: true,
+    value: {
+      type: 'bookmark:save',
+      url,
+      title,
+      ...(parentId ? { parentId } : {}),
+      ...(folderPath ? { folderPath } : {}),
+      ...(bookmarkId ? { bookmarkId } : {}),
+      ...(value.analysis ? { analysis: value.analysis as unknown as BookmarkTagAnalysisInput } : {})
+    }
+  }
+}
+
+export function parseInboxCaptureMessage(
+  value: unknown
+): RuntimeMessageValidationResult<InboxCaptureMessage> {
+  if (!isRecord(value) || value.type !== 'inbox:capture') {
+    return { ok: false, error: '待整理写入消息格式无效。' }
+  }
+  const url = typeof value.url === 'string' ? value.url.trim() : ''
+  if (!url || url.length > AVAILABILITY_NAVIGATION_URL_MAX_LENGTH || !isSafeHttpUrl(url)) {
+    return { ok: false, error: '仅支持收藏 http 或 https 链接。' }
+  }
+  const title = typeof value.title === 'string' ? value.title.trim().slice(0, 512) : ''
+  const source = typeof value.source === 'string' && value.source.trim()
+    ? value.source.trim().slice(0, 64)
+    : 'extension-page'
+  return {
+    ok: true,
+    value: {
+      type: 'inbox:capture',
+      url,
+      title,
+      source,
+      silent: Boolean(value.silent)
+    }
+  }
+}
+
+export function parseInboxReviewMessage(
+  value: unknown
+): RuntimeMessageValidationResult<InboxReviewMessage> {
+  if (!isRecord(value) || value.type !== 'inbox:review') {
+    return { ok: false, error: '待整理审核消息格式无效。' }
+  }
+  const bookmarkId = typeof value.bookmarkId === 'string' ? value.bookmarkId.trim().slice(0, 128) : ''
+  const captureId = typeof value.captureId === 'string' ? value.captureId.trim().slice(0, 128) : ''
+  const action = value.action
+  if (!bookmarkId || !captureId) {
+    return { ok: false, error: '待整理审核缺少书签或捕获标识。' }
+  }
+  if (action !== 'accept' && action !== 'move' && action !== 'keep' && action !== 'retry') {
+    return { ok: false, error: '待整理审核动作无效。' }
+  }
+  const folderId = typeof value.folderId === 'string' ? value.folderId.trim().slice(0, 128) : undefined
+  const folderPath = typeof value.folderPath === 'string' ? value.folderPath.trim().slice(0, 512) : undefined
+  return {
+    ok: true,
+    value: {
+      type: 'inbox:review',
+      bookmarkId,
+      captureId,
+      action,
+      ...(folderId ? { folderId } : {}),
+      ...(folderPath ? { folderPath } : {})
+    }
+  }
+}
+
+export function parseInboxUndoMessage(
+  value: unknown
+): RuntimeMessageValidationResult<InboxUndoLastMoveMessage | InboxUndoMoveMessage> {
+  if (!isRecord(value)) {
+    return { ok: false, error: '撤销消息格式无效。' }
+  }
+  if (value.type === 'inbox:undo-last-move') {
+    return { ok: true, value: { type: 'inbox:undo-last-move' } }
+  }
+  if (value.type === 'inbox:undo-move') {
+    const moveId = typeof value.moveId === 'string' ? value.moveId.trim().slice(0, 128) : ''
+    if (!moveId) {
+      return { ok: false, error: '撤销移动缺少操作标识。' }
+    }
+    return { ok: true, value: { type: 'inbox:undo-move', moveId } }
+  }
+  return { ok: false, error: '撤销消息类型无效。' }
+}
+
+export function parseRuntimeNotificationMessage(
+  value: unknown
+): RuntimeMessageValidationResult<RuntimeNotificationMessage> {
+  if (!isRecord(value) || value.type !== 'notification:create') {
+    return { ok: false, error: '扩展通知消息格式无效。' }
+  }
+  const notificationId = typeof value.notificationId === 'string'
+    ? value.notificationId.trim().slice(0, 200)
+    : ''
+  const title = typeof value.title === 'string' ? value.title.trim().slice(0, 160) : ''
+  const message = typeof value.message === 'string' ? value.message.trim().slice(0, 480) : ''
+  const contextMessage = typeof value.contextMessage === 'string'
+    ? value.contextMessage.trim().slice(0, 200)
+    : undefined
+  const rawPriority = Number(value.priority)
+  const priority = Number.isFinite(rawPriority)
+    ? Math.max(-2, Math.min(2, Math.round(rawPriority)))
+    : 1
+  return {
+    ok: true,
+    value: {
+      type: 'notification:create',
+      notificationId,
+      title,
+      message,
+      ...(contextMessage ? { contextMessage } : {}),
+      priority,
+      requireInteraction: Boolean(value.requireInteraction),
+      silent: Boolean(value.silent)
     }
   }
 }

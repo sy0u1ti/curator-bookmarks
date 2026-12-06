@@ -7,8 +7,13 @@ import {
   assertAvailabilityEngineReady,
   parseAvailabilityProbeMessage,
   parseBackupRestoreMessage,
+  parseBookmarkSaveMessage,
+  parseInboxCaptureMessage,
+  parseInboxReviewMessage,
+  parseInboxUndoMessage,
   parseNavigationCancelMessage,
   parseNavigationCheckMessage,
+  parseRuntimeNotificationMessage,
   requestAvailabilityProbe
 } from './messages.js'
 
@@ -200,6 +205,68 @@ for (const invalidRestoreMessage of [
     false,
     'malformed restore messages must be rejected before reaching the backup engine'
   )
+}
+
+// Runtime message boundary parsers for bookmark:save, inbox:*, and notification:create.
+assert.equal(
+  parseBookmarkSaveMessage({
+    type: 'bookmark:save',
+    url: 'https://example.com/docs',
+    title: 'Docs',
+    parentId: '1'
+  }).ok,
+  true
+)
+for (const invalidSave of [
+  { type: 'bookmark:save', url: 'javascript:alert(1)', title: 'x' },
+  { type: 'bookmark:save', url: 'file:///etc/passwd', title: 'x' },
+  { type: 'bookmark:save', url: 'https://example.com/a b', title: 'x' },
+  { type: 'bookmark:save', url: 'https://example.com/', analysis: 'not-an-object' }
+]) {
+  assert.equal(parseBookmarkSaveMessage(invalidSave).ok, false)
+}
+
+assert.equal(
+  parseInboxCaptureMessage({ type: 'inbox:capture', url: 'https://example.com/article', title: 'Article', silent: true }).ok,
+  true
+)
+assert.equal(parseInboxCaptureMessage({ type: 'inbox:capture', url: 'chrome://settings' }).ok, false)
+
+assert.equal(
+  parseInboxReviewMessage({ type: 'inbox:review', bookmarkId: '10', captureId: 'cap-1', action: 'accept' }).ok,
+  true
+)
+assert.equal(
+  parseInboxReviewMessage({ type: 'inbox:review', bookmarkId: '10', captureId: 'cap-1', action: 'delete-all' }).ok,
+  false
+)
+assert.equal(parseInboxReviewMessage({ type: 'inbox:review', bookmarkId: '', captureId: 'cap-1', action: 'keep' }).ok, false)
+
+assert.equal(parseInboxUndoMessage({ type: 'inbox:undo-last-move' }).ok, true)
+assert.equal(parseInboxUndoMessage({ type: 'inbox:undo-move', moveId: 'mv-1' }).ok, true)
+assert.equal(parseInboxUndoMessage({ type: 'inbox:undo-move', moveId: '   ' }).ok, false)
+
+const parsedNotice = parseRuntimeNotificationMessage({
+  type: 'notification:create',
+  notificationId: 'note-1',
+  title: 'Curator',
+  message: 'Saved',
+  priority: 99
+})
+assert.equal(parsedNotice.ok, true)
+if (parsedNotice.ok) {
+  assert.equal(parsedNotice.value.priority, 2)
+}
+const lowNotice = parseRuntimeNotificationMessage({
+  type: 'notification:create',
+  notificationId: 'note-2',
+  title: 'Curator',
+  message: 'Low',
+  priority: -99
+})
+assert.equal(lowNotice.ok, true)
+if (lowNotice.ok) {
+  assert.equal(lowNotice.value.priority, -2)
 }
 
 Object.defineProperty(globalThis, 'chrome', {

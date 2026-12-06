@@ -26,32 +26,84 @@ export async function runNextcloudLogin(
   signal: AbortSignal
 ): Promise<{ username: string; password: string }> {
   const failure = new Error('无法开始 Nextcloud 登录，请检查地址。')
+  let serverOrigin: string
+  let normalizedServerUrl: string
+  try {
+    const parsedServer = new URL(serverUrl)
+    if (
+      (parsedServer.protocol !== 'http:' && parsedServer.protocol !== 'https:') ||
+      parsedServer.username ||
+      parsedServer.password
+    ) {
+      throw failure
+    }
+    serverOrigin = parsedServer.origin
+    normalizedServerUrl = parsedServer.href.replace(/\/+$/, '')
+  } catch {
+    throw failure
+  }
+
   let flow: { login?: string; poll?: { token?: string; endpoint?: string } }
   try {
-    const response = await fetch(`${serverUrl.replace(/\/+$/, '')}/index.php/login/v2`, { method: 'POST', signal })
+    const response = await fetch(`${normalizedServerUrl}/index.php/login/v2`, {
+      method: 'POST',
+      credentials: 'omit',
+      cache: 'no-store',
+      referrerPolicy: 'no-referrer',
+      signal
+    })
     if (response.status !== 200) throw failure
     flow = await response.json()
   } catch (error) {
     if (signal.aborted) throw error
     throw failure
   }
-  const { login, poll } = flow
-  if (!login || !poll?.token || !poll.endpoint || !/^https?:\/\//i.test(login) || !/^https?:\/\//i.test(poll.endpoint)) {
+  const { login, poll } = flow || {}
+  if (
+    typeof login !== 'string' ||
+    typeof poll?.token !== 'string' ||
+    !poll.token.trim() ||
+    typeof poll.endpoint !== 'string'
+  ) {
     throw failure
   }
-  // The app-password exchange belongs to the server the user authorized.
-  // Never send its one-time token to a different origin returned in JSON.
-  const origin = new URL(serverUrl).origin
-  if (new URL(poll.endpoint).origin !== origin) throw failure
 
-  await chrome.tabs.create({ url: login })
+  // Both the interactive login page and the app-password poll endpoint must
+  // belong to the exact server origin the user authorized (no phishing redirects
+  // and no credential-bearing URLs).
+  let loginUrl: URL
+  let pollUrl: URL
+  try {
+    loginUrl = new URL(login)
+    pollUrl = new URL(poll.endpoint)
+  } catch {
+    throw failure
+  }
+  if (
+    (loginUrl.protocol !== 'http:' && loginUrl.protocol !== 'https:') ||
+    (pollUrl.protocol !== 'http:' && pollUrl.protocol !== 'https:') ||
+    loginUrl.username ||
+    loginUrl.password ||
+    pollUrl.username ||
+    pollUrl.password ||
+    loginUrl.origin !== serverOrigin ||
+    pollUrl.origin !== serverOrigin
+  ) {
+    throw failure
+  }
+
+  await chrome.tabs.create({ url: loginUrl.href })
   const deadline = Date.now() + LOGIN_TIMEOUT_MS
   while (Date.now() < deadline) {
     await waitForPoll(signal)
-    const response = await fetch(poll.endpoint, {
+    const response = await fetch(pollUrl.href, {
       method: 'POST',
       body: `token=${encodeURIComponent(poll.token)}`,
       headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      credentials: 'omit',
+      cache: 'no-store',
+      redirect: 'error',
+      referrerPolicy: 'no-referrer',
       signal
     })
     // 404 until the user has signed in

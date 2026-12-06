@@ -63,12 +63,17 @@ export function normalizeContentSnapshotSettings(raw: unknown): ContentSnapshotS
   }
 }
 
+const DANGEROUS_RECORD_KEYS = new Set(['__proto__', 'constructor', 'prototype'])
+
 export function normalizeContentSnapshotIndex(raw: unknown): ContentSnapshotIndex {
   const source = normalizeContentSnapshotObject(raw)
   const rawRecords = normalizeContentSnapshotObject(source.records)
-  const records: Record<string, ContentSnapshotRecord> = {}
+  const records: Record<string, ContentSnapshotRecord> = Object.create(null)
 
   for (const [bookmarkId, value] of Object.entries(rawRecords)) {
+    if (DANGEROUS_RECORD_KEYS.has(bookmarkId)) {
+      continue
+    }
     const record = normalizeContentSnapshotRecord(value)
     if (record.bookmarkId && record.snapshotId) {
       records[String(bookmarkId)] = record
@@ -78,7 +83,7 @@ export function normalizeContentSnapshotIndex(raw: unknown): ContentSnapshotInde
   return {
     version: 1,
     updatedAt: Number(source.updatedAt) || 0,
-    records
+    records: { ...records }
   }
 }
 

@@ -70,11 +70,24 @@ export function buildWidgetBookmarkFavicon(
   }
 }
 
+function isSafeWidgetTabUrl(targetUrl: string): boolean {
+  if (isSafeHttpUrl(targetUrl)) {
+    return true
+  }
+  if (typeof chrome !== 'undefined' && typeof chrome.runtime?.getURL === 'function') {
+    const extensionBase = chrome.runtime.getURL('')
+    if (extensionBase && targetUrl.startsWith(extensionBase)) {
+      return true
+    }
+  }
+  return false
+}
+
 export function createChromeTab(
   options: chrome.tabs.CreateProperties
 ): Promise<chrome.tabs.Tab | undefined> {
   const targetUrl = String(options.url || '').trim()
-  if (!targetUrl) {
+  if (!targetUrl || !isSafeWidgetTabUrl(targetUrl)) {
     return Promise.resolve(undefined)
   }
   if (typeof chrome !== 'undefined' && typeof chrome.tabs?.create === 'function') {

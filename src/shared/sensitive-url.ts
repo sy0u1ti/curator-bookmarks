@@ -30,9 +30,11 @@ const CAPABILITY_ACTION_QUERY_VALUE_RE = /^(?:accept[-_]?(?:invite|invitation)|a
 const PRIVATE_DNS_ALIAS_HOSTS = [
   'home.arpa',
   'local.gd',
+  'localhost.localdomain',
   'localtest.me',
   'localhost.direct',
   'lvh.me',
+  'metadata.goog',
   'nip.io',
   'sslip.io',
   'traefik.me',
@@ -348,6 +350,7 @@ function classifyLocalOrPrivateHostname(hostname: string): boolean {
     hostname === 'localhost' ||
     hostname.endsWith('.localhost') ||
     hostname.endsWith('.local') ||
+    hostname.endsWith('.localdomain') ||
     hostname.endsWith('.internal') ||
     hostname.endsWith('.lan') ||
     matchesHost(hostname, PRIVATE_DNS_ALIAS_HOSTS)

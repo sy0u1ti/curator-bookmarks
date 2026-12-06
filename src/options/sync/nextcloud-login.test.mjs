@@ -38,6 +38,33 @@ test('Nextcloud refuses a cross-origin token exchange before opening a login tab
   } finally { globalThis.fetch = fetch; globalThis.chrome = chrome }
 })
 
+test('Nextcloud refuses a cross-origin login URL and uses redirect:error for token polling', async () => {
+  const fetch = globalThis.fetch, chrome = globalThis.chrome
+  let opened = false
+  const pollOptions = []
+  globalThis.chrome = { tabs: { create: async () => { opened = true } } }
+  globalThis.fetch = async () => Response.json({
+    login: 'https://phishing.example/login',
+    poll: { token: 'one-time-fixture', endpoint: 'https://nextcloud.example/poll' }
+  })
+  try {
+    await assert.rejects(runNextcloudLogin('https://nextcloud.example', new AbortController().signal), /无法开始/)
+    assert.equal(opened, false)
+
+    let step = 0
+    globalThis.fetch = async (_url, options) => {
+      step++
+      if (step === 1) return Response.json(flow('https://nextcloud.example/poll'))
+      pollOptions.push(options)
+      return Response.json({ loginName: 'u', appPassword: 'p' })
+    }
+    const creds = await runNextcloudLogin('https://nextcloud.example', new AbortController().signal)
+    assert.deepEqual(creds, { username: 'u', password: 'p' })
+    assert.equal(pollOptions[0]?.redirect, 'error')
+    assert.equal(pollOptions[0]?.credentials, 'omit')
+  } finally { globalThis.fetch = fetch; globalThis.chrome = chrome }
+})
+
 test('cancelling Nextcloud login stops before another poll', async () => {
   const fetch = globalThis.fetch, chrome = globalThis.chrome, controller = new AbortController()
   let count = 0
