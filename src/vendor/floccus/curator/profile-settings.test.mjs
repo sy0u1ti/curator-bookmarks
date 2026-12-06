@@ -74,6 +74,44 @@ test('Linkwarden order defaults and explicit settings survive creation, updates,
     assert.equal((await saved(explicitlyDisabled)).data.syncOrder, false)
     await engine.updateProfile(id, { syncOrder: 'false' })
     assert.equal((await saved(id)).data.syncOrder, true)
+
+    // Tab sync profiles default ignorePinnedTabs to true on creation, preserve explicit false/updates,
+    // and leave legacy imports without the field at false so existing profiles don't drop pinned tabs.
+    const tabsSettings = {
+      type: 'webdav', url: 'https://fixture.invalid/dav/', localRoot: 'tabs',
+      username: 'qa', password: 'fixture-token', bookmark_file: 'tabs.xbel',
+      enabled: false, syncIntervalEnabled: false, syncOnStartupEnabled: false,
+    }
+    const tabsId = await engine.createProfile(tabsSettings)
+    assert.equal((await saved(tabsId)).data.ignorePinnedTabs, true)
+    await engine.updateProfile(tabsId, { ignorePinnedTabs: false })
+    assert.equal((await saved(tabsId)).data.ignorePinnedTabs, false)
+    await engine.updateProfile(tabsId, { ignorePinnedTabs: 'true' })
+    assert.equal((await saved(tabsId)).data.ignorePinnedTabs, false)
+    const exportedTabsDisabled = await engine.exportProfiles([tabsId])
+    assert.equal(exportedTabsDisabled[0].ignorePinnedTabs, false)
+    const importedTabsDisabled = await engine.importProfiles(exportedTabsDisabled)
+    assert.equal((await saved(importedTabsDisabled.ids[0])).data.ignorePinnedTabs, false)
+    await engine.updateProfile(tabsId, { ignorePinnedTabs: true })
+    const exportedTabsEnabled = await engine.exportProfiles([tabsId])
+    assert.equal(exportedTabsEnabled[0].ignorePinnedTabs, true)
+    const importedTabsEnabled = await engine.importProfiles(exportedTabsEnabled)
+    assert.equal((await saved(importedTabsEnabled.ids[0])).data.ignorePinnedTabs, true)
+    const { ignorePinnedTabs: _omitted, ...legacyTabs } = exportedTabsEnabled[0]
+    const importedTabsLegacy = await engine.importProfiles([legacyTabs])
+    assert.equal((await saved(importedTabsLegacy.ids[0])).data.ignorePinnedTabs, false)
+    const tabsExplicitFalse = await engine.createProfile({ ...tabsSettings, ignorePinnedTabs: false })
+    assert.equal((await saved(tabsExplicitFalse)).data.ignorePinnedTabs, false)
+
+    // Reset delegates to account.reset() and clears ignoredBookmarks along with continuation/cache/mappings.
+    const rawAccountsKey = 'curatorSync:accounts'
+    const accountsMap = JSON.parse(stored[rawAccountsKey])
+    accountsMap[tabsId].ignoredBookmarks = 3
+    stored[rawAccountsKey] = JSON.stringify(accountsMap)
+    stored[`curatorSync:bookmarks[${tabsId}].continuation`] = JSON.stringify({ strategy: 'default' })
+    await engine.resetProfile(tabsId)
+    assert.equal((await saved(tabsId)).data.ignoredBookmarks, 0)
+    assert.equal(stored[`curatorSync:bookmarks[${tabsId}].continuation`], null)
   } finally {
     for (const timer of timers) clearTimeout(timer)
     globalThis.setTimeout = originalTimeout

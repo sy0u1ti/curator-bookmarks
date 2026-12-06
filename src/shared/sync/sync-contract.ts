@@ -49,6 +49,7 @@ export interface SyncProfileData {
   notificationsEnabled?: boolean
   strategy?: SyncStrategy
   nestedSync?: boolean
+  ignorePinnedTabs?: boolean
   syncOrder?: boolean
   failsafe?: boolean
   url?: string
@@ -69,6 +70,7 @@ export interface SyncProfileData {
   error?: string | null
   lastSync?: number
   pendingChanges?: SyncPendingChanges | null
+  ignoredBookmarks?: number
   rootPath?: string
 }
 

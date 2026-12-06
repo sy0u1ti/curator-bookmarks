@@ -5,4 +5,4 @@
  *
  * Stands in for floccus' package.json, which its Logger reads the version from.
  */
-export default { version: '5.13.0' }
+export default { version: '5.14.0' }

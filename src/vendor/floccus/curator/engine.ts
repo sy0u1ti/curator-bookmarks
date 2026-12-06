@@ -51,7 +51,7 @@ const STRING_FIELDS = [
 ] as const
 const BOOLEAN_FIELDS = [
   'enabled', 'syncOnStartupEnabled', 'syncIntervalEnabled', 'notifyOnly', 'notificationsEnabled', 'nestedSync',
-  'failsafe', 'clickCountEnabled', 'includeCredentials', 'allowRedirects', 'pathStyle', 'syncOrder',
+  'ignorePinnedTabs', 'failsafe', 'clickCountEnabled', 'includeCredentials', 'allowRedirects', 'pathStyle', 'syncOrder',
 ] as const
 const STRATEGIES = ['default', 'slave', 'overwrite']
 const FILE_TYPES = ['xbel', 'html']
@@ -331,6 +331,7 @@ const engine: SyncEngine = {
     const data: IAccountData = {
       ...(await AdapterFactory.getDefaultValues(input.type)),
       ...(input.type === 'linkwarden' ? { syncOrder: true } : {}),
+      ...(input.localRoot === 'tabs' ? { ignorePinnedTabs: true } : {}),
       ...BLANK_CREDENTIALS,
       ...pickSettings(input),
       type: input.type,
@@ -396,11 +397,9 @@ const engine: SyncEngine = {
   },
 
   async resetProfile(id: string): Promise<void> {
-    await getController().maintainProfile(id, async (account: any) => {
-      await account.storage.setCurrentContinuation(null)
-      await account.storage.initCache()
-      await account.storage.initMappings()
-      await account.setData({ pendingChanges: null, error: null, scheduled: false, checkScheduled: false })
+    await getController().maintainProfile(id, async (account: Account) => {
+      await account.reset()
+      await account.setData({ pendingChanges: null, error: null, scheduled: false, checkScheduled: false, ignoredBookmarks: 0 })
       await getController().clearPendingNotification(id)
     })
   },

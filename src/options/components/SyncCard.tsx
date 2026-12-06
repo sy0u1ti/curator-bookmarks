@@ -21,8 +21,11 @@ import {
   SYNC_IMPORT_UNCONFIRMED_REFRESHED_TEXT,
   SYNC_IMPORT_UNCONFIRMED_TEXT,
   classifySyncImportErrorReason,
+  formatIgnoredBookmarksDetail,
+  formatIgnoredBookmarksSummary,
   formatSyncImportIncompleteMissingMessage,
   formatSyncImportRefreshFailedMessage,
+  getIgnoredBookmarksCount,
   getSyncProfileStatus,
   getSyncProfileTitle,
   getSyncRestingText,
@@ -436,6 +439,7 @@ export function SyncCard() {
               const title = getSyncProfileTitle(profile)
               const state = getSyncProfileStatus(profile, formatDateTime)
               const active = state.state === 'syncing' || state.state === 'scheduled'
+              const ignoredCount = active ? 0 : getIgnoredBookmarksCount(profile)
               const service = SYNC_ADAPTERS[profile.data.type]?.label || profile.data.type
               return (
                 <li
@@ -476,6 +480,28 @@ export function SyncCard() {
                           </Popover>
                         ) : state.text}
                       </StatusMessage>
+                      {ignoredCount > 0 ? (
+                        <div className={BACKUP_ROW_DETAIL_CLASS}>
+                          <Popover
+                            title="部分书签已跳过"
+                            align="start"
+                            sideOffset={6}
+                            collisionPadding={16}
+                            showArrow={false}
+                            popupClassName="max-h-[min(320px,var(--available-height))] overflow-auto"
+                            trigger={
+                              <button type="button" aria-label={`查看跳过的书签详情：${title}`}
+                                className="flex max-w-full cursor-pointer items-center gap-1.5 rounded-ds-xs border-0 bg-transparent p-0 text-left font-[inherit] text-[length:inherit] leading-[inherit] text-ds-warning-text outline-none hover:underline focus-visible:shadow-ds-focus">
+                                <Icon name="AlertTriangle" size={13} aria-hidden="true" className="shrink-0" />
+                                <span className="min-w-0 truncate">{formatIgnoredBookmarksSummary(ignoredCount)}</span>
+                              </button>
+                            }
+                          >
+                            <p className="m-0 text-[13px] leading-relaxed text-ds-text-primary [overflow-wrap:anywhere]">{formatIgnoredBookmarksDetail(ignoredCount)}</p>
+                            <Button size="sm" variant="secondary" className="mt-3" onClick={() => downloadLogs(false)}>下载完整日志</Button>
+                          </Popover>
+                        </div>
+                      ) : null}
                     </>}
                   >
                     <Button size="sm" variant="secondary" aria-label={`同步设置：${title}`}

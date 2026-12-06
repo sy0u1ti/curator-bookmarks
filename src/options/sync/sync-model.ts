@@ -115,7 +115,7 @@ export const SYNC_ADAPTER_ORDER: SyncAdapterType[] = [
   'webdav', 'nextcloud-bookmarks', 's3', 'git', 'linkwarden', 'karakeep', 'google-drive', 'dropbox'
 ]
 
-/** Server presets from floccus 5.13.0's NewAccount; editable after selection. */
+/** Server presets from floccus 5.14.0's NewAccount; editable after selection. */
 export const WEBDAV_PRESETS: Record<string, string> = {
   '1&1 Online-Speicher': 'https://webdav.office.1und1.de/',
   blaucloud: 'https://{username}.blaucloud.de/remote.php/webdav/',
@@ -347,6 +347,19 @@ export function sortSyncProfiles(profiles: SyncProfileView[]): SyncProfileView[]
 export function getSyncProfileTitle(profile: SyncProfileView): string {
   if (profile.data.localRoot === SYNC_TABS_ROOT) return '标签页'
   return profile.folderPath.at(-1) || (profile.localFolderExists ? '全部书签' : '未选择文件夹')
+}
+
+export function getIgnoredBookmarksCount(profile: SyncProfileView): number {
+  const count = profile.data.ignoredBookmarks
+  return typeof count === 'number' && Number.isFinite(count) && count > 0 ? Math.floor(count) : 0
+}
+
+export function formatIgnoredBookmarksSummary(count: number): string {
+  return `上次同步跳过了 ${count} 个不支持的书签`
+}
+
+export function formatIgnoredBookmarksDetail(count: number): string {
+  return `上次同步有 ${count} 个书签因网址不被当前同步方式支持而跳过。日志中会以“Ignoring … local bookmarks the server does not accept”列出这些项目，查看或下载完整日志即可看到具体网址。`
 }
 
 export function formatSyncInterval(minutes: number): string {

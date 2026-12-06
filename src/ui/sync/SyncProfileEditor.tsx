@@ -193,7 +193,7 @@ export function SyncProfileEditor({ profile, onClose, onSaved, embedded = false,
   /** The settings as they will be stored: only secrets the user entered or removed are sent. */
   const buildInput = (): SyncProfileInput => {
     const input: SyncProfileInput = { ...draft, type }
-    for (const key of ['syncing', 'scheduled', 'error', 'lastSync', 'pendingChanges', 'rootPath'] as const) delete input[key]
+    for (const key of ['syncing', 'scheduled', 'error', 'lastSync', 'pendingChanges', 'ignoredBookmarks', 'rootPath'] as const) delete input[key]
     const field = adapter.passphraseField
     if (field === 'password') {
       // The OAuth services keep their passphrase where others keep the password
@@ -392,7 +392,14 @@ export function SyncProfileEditor({ profile, onClose, onSaved, embedded = false,
           >
             {id => <Select id={id} ariaLabel="要同步的本地文件夹" searchable="auto" searchPlaceholder="搜索本地文件夹…" triggerClassName={SELECT_TRIGGER_CLASS} positionerClassName={SELECT_POSITIONER_CLASS} placeholder="选择文件夹"
               value={draft.localRoot || null} options={folderOptions}
-              onValueChange={value => { if (value) set({ localRoot: value }) }} />}
+              onValueChange={value => {
+                if (!value) return
+                if (value === SYNC_TABS_ROOT && !profile && draft.ignorePinnedTabs === undefined) {
+                  set({ localRoot: value, ignorePinnedTabs: true })
+                } else {
+                  set({ localRoot: value })
+                }
+              }} />}
           </Field>
         </div>
 
@@ -409,7 +416,17 @@ export function SyncProfileEditor({ profile, onClose, onSaved, embedded = false,
               <CloseButton label="取消新建文件夹" size="icon-sm" variant="ghost" onClick={() => setCreatingFolder(false)} />
             </div>
           ) : null
-        ) : <p className={NOTE_CLASS}>同步所有普通窗口及标签组，不含隐身窗口。只下载可能关闭本机标签页。</p>}
+        ) : (
+          <div className="grid gap-3">
+            <p className={NOTE_CLASS}>同步所有普通窗口及标签组，不含隐身窗口。只下载可能关闭本机标签页。</p>
+            <Toggle
+              label="忽略固定标签页"
+              detail="固定标签页不上传到服务器，也不会被同步关闭或移动。对已同步过固定标签页的配置开启后，会从服务器移除它们并关闭其他设备上的对应标签页。"
+              checked={Boolean(draft.ignorePinnedTabs)}
+              onChange={ignorePinnedTabs => set({ ignorePinnedTabs })}
+            />
+          </div>
+        )}
 
         <section className={SECTION_CLASS} aria-label="服务器">
           {adapter.oauth ? (
@@ -433,6 +450,9 @@ export function SyncProfileEditor({ profile, onClose, onSaved, embedded = false,
                   onValueChange={value => { if (value && value !== 'custom') set({ url: WEBDAV_PRESETS[value] }) }} />}
               </Field> : null}
               <div className={layoutGrid}>{adapter.fields.map(textField)}</div>
+              {type === 'karakeep' ? (
+                <p className={NOTE_CLASS}>API Key 需开启权限：Bookmarks（读/写）、Lists（读/写），其余权限保持关闭即可。</p>
+              ) : null}
               {type === 's3' ? (
                 <Toggle label="路径式访问" checked={draft.pathStyle !== false} onChange={pathStyle => set({ pathStyle })} />
               ) : null}
@@ -564,8 +584,12 @@ export function SyncProfileEditor({ profile, onClose, onSaved, embedded = false,
                 checked={Boolean(draft.nestedSync)} onChange={nestedSync => set({ nestedSync })} />
             ) : null}
             {type === 'linkwarden' ? (
-              <Toggle label="同步书签和文件夹顺序" checked={Boolean(draft.syncOrder)}
-                onChange={syncOrder => set({ syncOrder })} />
+              <Toggle
+                label="同步书签和文件夹顺序"
+                detail="需要 Linkwarden 2.17 或更高版本，文件夹会保持在书签上方。已有配置开启前建议先关闭并同步一次，开启后再用“上传一次”同步。"
+                checked={Boolean(draft.syncOrder)}
+                onChange={syncOrder => set({ syncOrder })}
+              />
             ) : null}
             {type === 'nextcloud-bookmarks' ? (
               <Toggle label="统计点击次数" detail="需要读取浏览历史，把书签的访问次数记到 Nextcloud"

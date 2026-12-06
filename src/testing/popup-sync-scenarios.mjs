@@ -472,7 +472,7 @@ export async function runPopupSyncChecks(task, config) {
           const retry = [...document.querySelectorAll('.popup-sync-home .popup-sync-footer button')].find(b => b.textContent?.trim() === '重试')
           return msg.includes('未收到回执，请刷新核对') && !msg.includes('列表已刷新') && !homeText.includes('还没有同步配置') && Boolean(retry) && !retry.disabled
         }))
-        await page.click('.popup-sync-home .popup-sync-footer button:text-is("重试")')
+        await page.click('.popup-sync-home .popup-sync-footer button:has-text("重试")')
         await page.waitForFunction(expectedCount =>
           (document.querySelector('.popup-sync-home .popup-sync-footer-message')?.textContent || '').includes('列表已刷新，请核对同步配置') &&
           document.querySelectorAll('.popup-sync-profile').length === expectedCount, profilesBeforeCaseB + 2)

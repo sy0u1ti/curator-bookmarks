@@ -15,8 +15,9 @@ import { requestSync } from '../../shared/sync/sync-messages'
 import { formatSyncTime } from '../../shared/sync/sync-status'
 import {
   SYNC_ADAPTERS, SYNC_DIRECTION_LABELS, SYNC_IMPORT_UNCONFIRMED_REFRESHED_TEXT, SYNC_IMPORT_UNCONFIRMED_TEXT,
-  classifySyncImportErrorReason, formatSyncImportIncompleteMissingMessage, formatSyncImportRefreshFailedMessage,
-  formatSyncInterval, getSyncProfileStatus, getSyncProfileTitle, isBackgroundOutdatedError,
+  classifySyncImportErrorReason, formatIgnoredBookmarksDetail, formatIgnoredBookmarksSummary,
+  formatSyncImportIncompleteMissingMessage, formatSyncImportRefreshFailedMessage,
+  formatSyncInterval, getIgnoredBookmarksCount, getSyncProfileStatus, getSyncProfileTitle, isBackgroundOutdatedError,
   isPreWriteSyncImportError, loadSyncProfiles,
   normalizeSyncImportReceipt, parseSyncImportFile, requestSyncPermissions, requestSyncProfilePermissions,
   type SyncProfileStatus
@@ -28,7 +29,7 @@ type View =
   | { kind: 'home' }
   | { kind: 'editor'; profile: SyncProfileView | null; key: number }
   | { kind: 'logs' }
-  | { kind: 'detail'; title: string; text: string }
+  | { kind: 'detail'; title: string; text: string; tone?: 'error' | 'warning'; fullLogs?: boolean }
   | { kind: 'import' }
   | { kind: 'export' }
 
@@ -117,17 +118,21 @@ function directionIcon(strategy: SyncProfileView['data']['strategy']): IconName 
   return 'ArrowLeftRight'
 }
 
-function ProfileStatus({ profile, presentation, onError }: {
+function ProfileStatus({ profile, presentation, onError, onIgnored }: {
   profile: SyncProfileView
   presentation: ProfilePresentation
   onError: () => void
+  onIgnored: (count: number) => void
 }) {
   const { label, icon, resting, state, title } = presentation
+  const ignoredCount = state.state === 'syncing' || state.state === 'scheduled' ? 0 : getIgnoredBookmarksCount(profile)
   const tone = state.tone !== 'neutral' ? state.tone : profile.data.lastSync && state.state !== 'syncing' && state.state !== 'scheduled' ? 'success' : 'neutral'
   return <div className="popup-sync-profile-status" data-tone={tone}>
     <span><Icon name={icon} size={13} aria-hidden="true" className={state.state === 'syncing' ? 'animate-spin motion-reduce:animate-none' : ''} />{label}</span>
     {state.tone !== 'neutral' || state.state === 'pending' ? <Button className="popup-sync-error" title={state.text}
       onClick={onError} unstyled>{state.text}</Button> : null}
+    {ignoredCount > 0 ? <Button className="popup-sync-error" data-tone="warning" title={formatIgnoredBookmarksSummary(ignoredCount)}
+      onClick={() => onIgnored(ignoredCount)} unstyled>{formatIgnoredBookmarksSummary(ignoredCount)}</Button> : null}
     {resting ? null : <p>{profile.data.lastSync ? `上次成功 ${formatSyncTime(profile.data.lastSync)}` : '尚未完成首次同步'}</p>}
     <span className="sr-only">{title}</span>
   </div>
@@ -174,7 +179,7 @@ function ProfileActions({ profile, presentation, pending, className, showRun = t
   </div>
 }
 
-function ProfileCockpit({ profile, presentation, pending, onOptions, onAutoChange, onForce, onDownload, onUpload, onRun, onError }: {
+function ProfileCockpit({ profile, presentation, pending, onOptions, onAutoChange, onForce, onDownload, onUpload, onRun, onError, onIgnored }: {
   profile: SyncProfileView
   presentation: ProfilePresentation
   pending: string | null
@@ -185,8 +190,10 @@ function ProfileCockpit({ profile, presentation, pending, onOptions, onAutoChang
   onUpload: () => void
   onRun: () => void
   onError: () => void
+  onIgnored: (count: number) => void
 }) {
   const { isBusy, service, state, title } = presentation
+  const ignoredCount = isBusy ? 0 : getIgnoredBookmarksCount(profile)
   const lastSync = profile.data.lastSync ? formatSyncTime(profile.data.lastSync) : '尚未同步'
   const remoteSummary = formatRemoteSummary(profile.label, service)
   const direction = SYNC_DIRECTION_LABELS[profile.data.strategy || 'default']
@@ -246,6 +253,13 @@ function ProfileCockpit({ profile, presentation, pending, onOptions, onAutoChang
           <div className="popup-sync-profile-status popup-sync-cockpit-alert" data-tone={state.tone}>
             {state.tone === 'neutral' ? <Icon name={presentation.icon} size={13} aria-hidden="true" /> : null}
             <Button className="popup-sync-error" title={state.text} onClick={onError} unstyled>{state.text}</Button>
+          </div>
+        ) : null}
+        {ignoredCount > 0 ? (
+          <div className="popup-sync-profile-status popup-sync-cockpit-alert" data-tone="warning">
+            <Icon name="AlertTriangle" size={13} aria-hidden="true" />
+            <Button className="popup-sync-error" title={formatIgnoredBookmarksSummary(ignoredCount)}
+              onClick={() => onIgnored(ignoredCount)} unstyled>{formatIgnoredBookmarksSummary(ignoredCount)}</Button>
           </div>
         ) : null}
       </div>
@@ -729,7 +743,8 @@ export function PopupSyncWorkspace({ active, onBackToBookmarks, onHeaderModeChan
             onDownload={() => setConfirmation({ profile: singleProfile, mode: 'download' })}
             onUpload={() => setConfirmation({ profile: singleProfile, mode: 'upload' })}
             onRun={() => runProfile(singleProfile, singlePresentation)}
-            onError={() => navigate({ kind: 'detail', title: `${singlePresentation.title} · 同步状态`, text: singlePresentation.state.text })} />
+            onError={() => navigate({ kind: 'detail', title: `${singlePresentation.title} · 同步状态`, text: singlePresentation.state.text })}
+            onIgnored={count => navigate({ kind: 'detail', title: `${singlePresentation.title} · 跳过的书签`, text: formatIgnoredBookmarksDetail(count), tone: 'warning', fullLogs: true })} />
         </ul>
       ) : (
         <ul className="popup-sync-list" aria-label="同步配置">
@@ -746,7 +761,8 @@ export function PopupSyncWorkspace({ active, onBackToBookmarks, onHeaderModeChan
                   <p title={profile.label}>{formatRemoteSummary(profile.label, presentation.service)}</p>
                 </div>
                 <ProfileStatus profile={profile} presentation={presentation}
-                  onError={() => navigate({ kind: 'detail', title: `${title} · 同步状态`, text: state.text })} />
+                  onError={() => navigate({ kind: 'detail', title: `${title} · 同步状态`, text: state.text })}
+                  onIgnored={count => navigate({ kind: 'detail', title: `${title} · 跳过的书签`, text: formatIgnoredBookmarksDetail(count), tone: 'warning', fullLogs: true })} />
               </div>
               <ProfileActions profile={profile} presentation={presentation} pending={pending}
                 onOptions={() => editor(profile)} onAutoChange={checked => changeAutomatic(profile, checked)}
@@ -844,7 +860,7 @@ export function PopupSyncWorkspace({ active, onBackToBookmarks, onHeaderModeChan
             <Icon name="ArrowLeft" size={15} aria-hidden="true" /></Button><h3>{viewHeading}</h3></header>
           <div className="popup-sync-detail">
             {activeSubview.kind === 'detail' ? (
-              <div className="popup-sync-detail-card" role="alert">
+              <div className="popup-sync-detail-card" data-tone={activeSubview.tone} role={activeSubview.tone === 'warning' ? 'status' : 'alert'}>
                 <span className="popup-sync-detail-icon" aria-hidden="true">
                   <Icon name="AlertTriangle" size={15} />
                 </span>
@@ -915,7 +931,9 @@ export function PopupSyncWorkspace({ active, onBackToBookmarks, onHeaderModeChan
               <Button size="sm" variant="secondary" disabled={!logs.length || Boolean(pending)} onClick={downloadLogs}>导出日志</Button>
             </> : null}
             {activeSubview.kind === 'detail' ? <>
-              <Button size="sm" variant="secondary" onClick={() => readLogs()}>查看日志</Button>
+              <Button size="sm" variant="secondary" onClick={() => readLogs(!activeSubview.fullLogs)}>
+                {activeSubview.fullLogs ? '查看完整日志' : '查看日志'}
+              </Button>
               {loadFailure ? (
                 <Button size="sm" variant="primary" disabled={!loadFailure.needsReload && Boolean(pending)} onClick={() => loadFailure.needsReload ? void openExtensionManager() : void refresh()}>
                   <StableLabel text={loadFailure.needsReload ? '扩展管理' : '重试'} reserve={['扩展管理', '重试']} />

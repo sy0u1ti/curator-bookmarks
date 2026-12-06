@@ -234,6 +234,9 @@ export async function runSyncInterfaceChecks(page, url, directory) {
     await click('#settings-sync li button[aria-label$="的更多同步操作"] >> nth=0')
     await click('text="本次以服务器为准"')
     await page.waitForSelector('#sync-overwrite-title', { state: 'visible' })
+    await page.evaluate(() => Promise.allSettled(
+      (document.querySelector('#sync-overwrite-title')?.closest('[role="dialog"]')?.getAnimations({ subtree: true }) || []).map(animation => animation.finished)
+    ))
     await click('[role="dialog"] button:text-is("覆盖本机")')
     await page.waitForSelector('#sync-overwrite-title', { state: 'hidden' })
     check(await page.evaluate(() => {

@@ -4,7 +4,8 @@ import { parseSyncMessage, requestSync } from './sync-messages.js'
 import { BackgroundRuntimeError, isBackgroundPageReloadSuppressed, recoverFromBackgroundRuntime, suppressBackgroundPageReload } from '../background-runtime.js'
 import { summarizeStoredSyncProfiles } from './sync-profile-summary.js'
 import {
-  SYNC_ADAPTERS, formatSyncImportRefreshFailedMessage, getSyncPermissions, getSyncProfileStatus, getSyncProfileTitle,
+  SYNC_ADAPTERS, formatIgnoredBookmarksDetail, formatIgnoredBookmarksSummary,
+  formatSyncImportRefreshFailedMessage, getIgnoredBookmarksCount, getSyncPermissions, getSyncProfileStatus, getSyncProfileTitle,
   isPreWriteSyncImportError, listSyncFolders, normalizeSyncImportReceipt, parseSyncImportFile, requestSyncProfilePermissions, sortSyncProfiles
 } from '../../options/sync/sync-model.js'
 import { SYNC_ADAPTER_TYPES, SYNC_STALE_MS, type SyncProfileView } from './sync-contract.js'
@@ -139,6 +140,12 @@ test('a profile shows the one state that needs attention first', () => {
   assert.equal(getSyncProfileStatus(profile({ lastSync: 5 }), time).text, '上次同步 昨天 · 手动')
   assert.equal(getSyncProfileStatus(profile({ lastSync: 5, enabled: true }), time, 10).text, '上次同步 昨天')
   assert.equal(getSyncProfileStatus(profile({ syncIntervalEnabled: true }), time).state, 'never')
+  assert.equal(getIgnoredBookmarksCount(profile()), 0)
+  assert.equal(getIgnoredBookmarksCount(profile({ ignoredBookmarks: 0 })), 0)
+  assert.equal(getIgnoredBookmarksCount(profile({ ignoredBookmarks: -2 })), 0)
+  assert.equal(getIgnoredBookmarksCount(profile({ ignoredBookmarks: 4 })), 4)
+  assert.match(formatIgnoredBookmarksSummary(4), /4/)
+  assert.match(formatIgnoredBookmarksDetail(4), /Ignoring … local bookmarks the server does not accept/)
 })
 
 test('stale sync requires an earlier successful run and never warns for a manual profile', () => {
