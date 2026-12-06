@@ -1,4 +1,5 @@
 import { CONTENT_SNAPSHOT_LOCAL_TEXT_LIMIT, STORAGE_KEYS } from './constants.js'
+import { compressUtf8Gzip, decompressUtf8Gzip } from './gzip-codec.js'
 import {
   setLocalStorage,
   withLocalStorageTransaction
@@ -98,35 +99,10 @@ interface StoredContentFullTextRecord {
 
 const FULL_TEXT_COMPRESSION_MIN_CHARS = 512
 
-async function compressUtf8Gzip(text: string): Promise<Uint8Array | null> {
-  if (typeof CompressionStream !== 'function' || text.length < FULL_TEXT_COMPRESSION_MIN_CHARS) {
-    return null
-  }
-  try {
-    const raw = new TextEncoder().encode(text)
-    const stream = new Blob([raw]).stream().pipeThrough(new CompressionStream('gzip'))
-    const buffer = await new Response(stream).arrayBuffer()
-    const compressed = new Uint8Array(buffer)
-    return compressed.byteLength < raw.byteLength ? compressed : null
-  } catch {
-    return null
-  }
-}
-
-async function decompressUtf8Gzip(compressed: Uint8Array): Promise<string> {
-  if (typeof DecompressionStream !== 'function') {
-    return ''
-  }
-  const bytes = new Uint8Array(compressed.byteLength)
-  bytes.set(compressed)
-  const stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'))
-  return await new Response(stream).text()
-}
-
 async function encodeStoredFullText(record: ContentFullTextRecord): Promise<StoredContentFullTextRecord> {
   const text = String(record.text || '')
   const rawBytes = Number.isFinite(record.bytes) && record.bytes > 0 ? record.bytes : estimateTextBytes(text)
-  const compressed = await compressUtf8Gzip(text)
+  const compressed = await compressUtf8Gzip(text, FULL_TEXT_COMPRESSION_MIN_CHARS)
   if (compressed) {
     return {
       snapshotId: record.snapshotId,
@@ -150,7 +126,11 @@ async function encodeStoredFullText(record: ContentFullTextRecord): Promise<Stor
 async function decodeStoredFullText(record: StoredContentFullTextRecord | undefined): Promise<string> {
   if (!record) return ''
   if (record.encoding === 'gzip' && record.compressed instanceof Uint8Array) {
-    return cleanText(await decompressUtf8Gzip(record.compressed))
+    try {
+      return cleanText(await decompressUtf8Gzip(record.compressed))
+    } catch {
+      return ''
+    }
   }
   return cleanText(record.text || '')
 }
@@ -610,6 +590,92 @@ export async function deleteContentFullTexts(snapshotIds: string[]): Promise<voi
     })
   } finally {
     db.close()
+  }
+}
+
+export interface ContentFullTextCompactionReport {
+  prunedOrphans: number
+  compactedRecords: number
+  reclaimedBytes: number
+}
+
+export async function compactContentFullTextStorage(): Promise<ContentFullTextCompactionReport> {
+  const index = await loadContentSnapshotIndexFromRepository()
+  const activeRefs = new Set<string>()
+  for (const record of Object.values(index.records)) {
+    if (record.fullTextStorage === 'idb' && record.fullTextRef) {
+      activeRefs.add(record.fullTextRef)
+    }
+  }
+
+  const orphanIds: string[] = []
+  const legacyRecords: ContentFullTextRecord[] = []
+  const db = await openHeavyUserDb()
+  try {
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction(CONTENT_FULL_TEXT_STORE, 'readonly')
+      const cursor = tx.objectStore(CONTENT_FULL_TEXT_STORE).openCursor()
+      cursor.onsuccess = () => {
+        if (!cursor.result) return
+        const value = cursor.result.value as StoredContentFullTextRecord | undefined
+        const snapshotId = String(value?.snapshotId || cursor.result.key || '').trim()
+        if (!snapshotId || !activeRefs.has(snapshotId)) {
+          if (snapshotId) orphanIds.push(snapshotId)
+        } else if (
+          value &&
+          value.encoding !== 'gzip' &&
+          typeof value.text === 'string' &&
+          value.text.length >= FULL_TEXT_COMPRESSION_MIN_CHARS
+        ) {
+          legacyRecords.push({
+            snapshotId,
+            bookmarkId: String(value.bookmarkId || ''),
+            text: value.text,
+            bytes: Number(value.bytes) > 0 ? Number(value.bytes) : estimateTextBytes(value.text),
+            savedAt: Number(value.savedAt) || Date.now()
+          })
+        }
+        cursor.result.continue()
+      }
+      tx.oncomplete = () => resolve()
+      tx.onerror = tx.onabort = () => reject(tx.error || new Error('正文存储整理失败。'))
+    })
+  } finally {
+    db.close()
+  }
+
+  let reclaimedBytes = 0
+  let compactedRecords = 0
+  const encodedReplacements: StoredContentFullTextRecord[] = []
+  for (const legacy of legacyRecords) {
+    const encoded = await encodeStoredFullText(legacy)
+    if (encoded.encoding === 'gzip' && typeof encoded.compressedBytes === 'number') {
+      encodedReplacements.push(encoded)
+      reclaimedBytes += Math.max(0, legacy.bytes - encoded.compressedBytes)
+      compactedRecords += 1
+    }
+  }
+
+  if (orphanIds.length || encodedReplacements.length) {
+    const writeDb = await openHeavyUserDb()
+    try {
+      await runStoreMutation(writeDb, CONTENT_FULL_TEXT_STORE, (store) => {
+        for (const orphanId of orphanIds) {
+          store.delete(orphanId)
+        }
+        for (const record of encodedReplacements) {
+          store.put(record)
+        }
+      })
+    } finally {
+      writeDb.close()
+    }
+  }
+
+  return {
+    prunedOrphans: orphanIds.length,
+    compactedRecords,
+    reclaimedBytes
   }
 }
 

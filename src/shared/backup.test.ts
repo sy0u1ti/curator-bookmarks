@@ -4,11 +4,14 @@ import { IDBFactory } from 'fake-indexeddb'
 import {
   BACKUP_RESTORE_ROLLED_BACK_CODE,
   buildBackupRestorePreview,
+  compactStoredAutoBackups,
   createAutoBackupBeforeDangerousOperation,
   createCuratorBackupFile,
   describeBackupRestoreMode,
   executeJournaledCuratorBackupRestore as runJournaledRestore,
+  getAutoBackupStorageUsage,
   listAutoBackupPoints,
+  loadBackupProtectedIconReferences,
   parseCuratorBackupFile,
   readAutoBackupPoint,
   recoverInterruptedCuratorBackupRestore,
@@ -2559,4 +2562,65 @@ test('stageAutoBackupBeforeDangerousOperation performs zero tag migration writes
   assert.equal(finalPoints[0], stagedCommit.result.backupId)
   assert.equal(finalPoints.includes(seedIds[0]), false)
   assert.equal((await countAutoBackupsInIdb()).includes(seedIds[0]), false)
+})
+
+test('auto-backup gzip compression shrinks stored payload, preserves protected icons, round-trips cleanly, and compacts legacy backups', async () => {
+  for (let i = 0; i < 120; i += 1) {
+    const id = String(100 + i)
+    bookmarkNodes.set(id, {
+      id,
+      parentId: '1',
+      title: `Curator Bookmark Reference Entry #${i} — Architecture & Documentation`,
+      url: `https://docs.example.org/curator/guides/section-${i % 10}/entry-${i}`,
+      syncing: false
+    })
+  }
+
+  const created = await createAutoBackupBeforeDangerousOperation({
+    kind: 'batch-delete',
+    source: 'options',
+    reason: 'gzip compression verification',
+    estimatedChangeCount: 10,
+    now: 90000
+  })
+  assert.equal(created.skipped, false)
+
+  const usage = await getAutoBackupStorageUsage()
+  assert.equal(usage.count, 1)
+  assert.ok(usage.rawBytes > 8000, `expected sizable raw payload, got ${usage.rawBytes}`)
+  assert.ok(usage.bytes < usage.rawBytes * 0.4, `expected >60% gzip compression savings, got ${usage.bytes}/${usage.rawBytes}`)
+
+  const loaded = await readAutoBackupPoint(created.backupId)
+  assert.equal(loaded.backup.source, 'auto')
+  assert.ok((loaded.backup.chromeBookmarks.tree[0]?.children?.[0]?.children?.length || 0) >= 120)
+
+  const protectedIconRef = 'curator-icon:v1:protected-gzip-ref'
+  const legacyPayload = structuredClone(loaded.backup)
+  legacyPayload.storage.newTab = {
+    ...(legacyPayload.storage.newTab || {}),
+    customIcons: { '100': protectedIconRef }
+  }
+  const legacyId = 'auto-80000-legacy01'
+  await putAutoBackupRecord({
+    backupId: legacyId,
+    createdAt: 80000,
+    fileName: 'legacy.json',
+    kind: 'batch-delete',
+    source: 'options',
+    operationReason: 'legacy uncompressed backup',
+    targetBookmarkIds: [],
+    targetFolderIds: [],
+    estimatedChangeCount: 1,
+    payload: legacyPayload
+  })
+  assert.equal((await loadBackupProtectedIconReferences()).has(protectedIconRef), true)
+
+  const compactReport = await compactStoredAutoBackups()
+  assert.equal(compactReport.compacted, 1)
+  assert.ok(compactReport.reclaimedBytes > 4000, `expected legacy compaction to reclaim bytes, got ${compactReport.reclaimedBytes}`)
+  assert.equal((await loadBackupProtectedIconReferences()).has(protectedIconRef), true)
+
+  const compactedUsage = await getAutoBackupStorageUsage()
+  assert.equal(compactedUsage.count, 2)
+  assert.ok(compactedUsage.bytes < compactedUsage.rawBytes * 0.4)
 })

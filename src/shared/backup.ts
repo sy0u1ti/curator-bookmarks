@@ -2,6 +2,7 @@ import {
   BOOKMARKS_BAR_ID,
   STORAGE_KEYS
 } from './constants.js'
+import { compressJsonGzip, decompressJsonGzip } from './gzip-codec.js'
 import {
   createBookmark,
   getFreshBookmarkTree,
@@ -65,6 +66,7 @@ import {
   type AutoBackupBeforeDangerousOperationOptions,
   type AutoBackupHookResult,
   type AutoBackupIndexEntry,
+  type AutoBackupPayloadRecord,
   type AutoBackupSettlementLedger,
   type DangerousOperationKind,
   type StagedAutoBackupHandle
@@ -947,7 +949,7 @@ function createAutoBackupStoreAdapter() {
         baseline: buildAutoBackupMutationBaseline(normalizeBookmarkTagIndex(backup.storage.bookmarkTagIndex), backup.chromeBookmarks.tree)
       }
     },
-    putPayload: putAutoBackup,
+    putPayload: putAutoBackupPayload,
     deletePayload: deleteAutoBackup,
     readSettlementLedger: readAutoBackupSettlementLedger,
     updateSettlementLedger: updateAutoBackupSettlementLedger,
@@ -1749,6 +1751,54 @@ function openAutoBackupDb(): Promise<IDBDatabase> {
   })
 }
 
+interface StoredAutoBackupPayloadRecord extends Omit<AutoBackupPayloadRecord, 'payload'> {
+  payload?: unknown
+  payloadEncoding?: 'gzip'
+  compressedPayload?: Uint8Array
+  rawSizeBytes?: number
+  compressedSizeBytes?: number
+  protectedIconReferences?: string[]
+}
+
+async function encodeAutoBackupPayloadRecord(
+  record: AutoBackupPayloadRecord
+): Promise<StoredAutoBackupPayloadRecord> {
+  const protectedIconRefs = new Set<string>()
+  collectCustomIconReferences(record.payload, protectedIconRefs)
+  const protectedIconReferences = Array.from(protectedIconRefs)
+  const compressed = await compressJsonGzip(record.payload)
+  if (compressed) {
+    const { payload: _omittedPayload, ...envelope } = record
+    return {
+      ...envelope,
+      payloadEncoding: 'gzip',
+      compressedPayload: compressed.compressed,
+      rawSizeBytes: compressed.rawBytes,
+      compressedSizeBytes: compressed.compressed.byteLength,
+      protectedIconReferences
+    }
+  }
+  return {
+    ...record,
+    protectedIconReferences
+  }
+}
+
+async function decodeAutoBackupPayload(
+  record: { payload?: unknown; payloadEncoding?: string; compressedPayload?: unknown }
+): Promise<unknown> {
+  if (record.payloadEncoding === 'gzip' && record.compressedPayload instanceof Uint8Array) {
+    return await decompressJsonGzip(record.compressedPayload)
+  }
+  return record.payload
+}
+
+async function putAutoBackupPayload(record: AutoBackupPayloadRecord): Promise<void> {
+  // Compress outside the IndexedDB transaction so async streams never auto-commit it.
+  const encoded = await encodeAutoBackupPayloadRecord(record)
+  await putAutoBackup(encoded)
+}
+
 async function putAutoBackup(record: object): Promise<void> {
   const db = await openAutoBackupDb()
   try {
@@ -1777,7 +1827,16 @@ export async function loadBackupProtectedIconReferences(): Promise<Set<string>> 
       const references = new Set<string>()
       cursor.onsuccess = () => {
         if (!cursor.result) return
-        collectCustomIconReferences(cursor.result.value, references)
+        const value = cursor.result.value as { protectedIconReferences?: unknown } | undefined
+        if (Array.isArray(value?.protectedIconReferences)) {
+          for (const entry of value.protectedIconReferences) {
+            if (typeof entry === 'string' && entry) {
+              references.add(entry)
+            }
+          }
+        } else {
+          collectCustomIconReferences(value, references)
+        }
         cursor.result.continue()
       }
       tx.oncomplete = () => resolve(references)
@@ -1786,14 +1845,132 @@ export async function loadBackupProtectedIconReferences(): Promise<Set<string>> 
   } finally { db.close() }
 }
 
+export async function getAutoBackupStorageUsage(): Promise<{ count: number; bytes: number; rawBytes: number }> {
+  const db = await openAutoBackupDb()
+  try {
+    return await new Promise((resolve, reject) => {
+      const tx = db.transaction(AUTO_BACKUP_STORE, 'readonly')
+      const cursor = tx.objectStore(AUTO_BACKUP_STORE).openCursor()
+      const usage = { count: 0, bytes: 0, rawBytes: 0 }
+      cursor.onsuccess = () => {
+        if (!cursor.result) return
+        const key = String(cursor.result.key || '')
+        if (
+          key !== BACKUP_RESTORE_JOURNAL_KEY &&
+          key !== AUTO_BACKUP_SETTLEMENT_LEDGER_KEY &&
+          !key.startsWith(BACKUP_RESTORE_RECEIPT_PREFIX)
+        ) {
+          const value = cursor.result.value as StoredAutoBackupPayloadRecord | undefined
+          usage.count += 1
+          if (value?.payloadEncoding === 'gzip' && value.compressedPayload instanceof Uint8Array) {
+            const compressedBytes = typeof value.compressedSizeBytes === 'number'
+              ? value.compressedSizeBytes
+              : value.compressedPayload.byteLength
+            const rawBytes = typeof value.rawSizeBytes === 'number' && value.rawSizeBytes > 0
+              ? value.rawSizeBytes
+              : compressedBytes
+            usage.bytes += compressedBytes
+            usage.rawBytes += rawBytes
+          } else {
+            const rawBytes = estimateJsonSizeBytes(value?.payload ?? value)
+            usage.bytes += rawBytes
+            usage.rawBytes += rawBytes
+          }
+        }
+        cursor.result.continue()
+      }
+      tx.oncomplete = () => resolve(usage)
+      tx.onerror = tx.onabort = () => reject(tx.error || new Error('自动备份用量读取失败。'))
+    })
+  } finally {
+    db.close()
+  }
+}
+
+export async function compactStoredAutoBackups(): Promise<{ compacted: number; reclaimedBytes: number }> {
+  const db = await openAutoBackupDb()
+  const candidates: AutoBackupPayloadRecord[] = []
+  try {
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction(AUTO_BACKUP_STORE, 'readonly')
+      const cursor = tx.objectStore(AUTO_BACKUP_STORE).openCursor()
+      cursor.onsuccess = () => {
+        if (!cursor.result) return
+        const key = String(cursor.result.key || '')
+        const value = cursor.result.value as StoredAutoBackupPayloadRecord | undefined
+        if (
+          value &&
+          key !== BACKUP_RESTORE_JOURNAL_KEY &&
+          key !== AUTO_BACKUP_SETTLEMENT_LEDGER_KEY &&
+          !key.startsWith(BACKUP_RESTORE_RECEIPT_PREFIX) &&
+          value.payloadEncoding !== 'gzip' &&
+          value.payload !== undefined
+        ) {
+          candidates.push(value as AutoBackupPayloadRecord)
+        }
+        cursor.result.continue()
+      }
+      tx.oncomplete = () => resolve()
+      tx.onerror = tx.onabort = () => reject(tx.error || new Error('自动备份压缩扫描失败。'))
+    })
+  } finally {
+    db.close()
+  }
+
+  let compacted = 0
+  let reclaimedBytes = 0
+  const replacements: StoredAutoBackupPayloadRecord[] = []
+  for (const candidate of candidates) {
+    const encoded = await encodeAutoBackupPayloadRecord(candidate)
+    if (
+      encoded.payloadEncoding === 'gzip' &&
+      typeof encoded.rawSizeBytes === 'number' &&
+      typeof encoded.compressedSizeBytes === 'number'
+    ) {
+      replacements.push(encoded)
+      compacted += 1
+      reclaimedBytes += Math.max(0, encoded.rawSizeBytes - encoded.compressedSizeBytes)
+    }
+  }
+
+  if (replacements.length) {
+    const writeDb = await openAutoBackupDb()
+    try {
+      await runAutoBackupStoreRequest(writeDb, 'readwrite', (store) => {
+        let lastReq: IDBRequest | null = null
+        for (const record of replacements) {
+          lastReq = store.put(record)
+        }
+        return lastReq!
+      })
+    } finally {
+      writeDb.close()
+    }
+  }
+
+  return { compacted, reclaimedBytes }
+}
+
 export async function readAutoBackupPoint(backupId: string): Promise<{ point: AutoBackupIndexEntry; backup: CuratorBackupFileV1 }> {
   // This store also contains recovery journals with private pre-restore state.
   // Only indexed automatic snapshots may be exposed to the preview/export UI.
   const point = (await listAutoBackupPoints()).find((entry) => entry.backupId === backupId)
   if (!point) throw new Error('这个恢复点已过期或不存在，请刷新列表。')
-  const record = await getAutoBackupRecord<{ kind?: string; payload?: unknown }>(backupId)
-  if (!record?.payload || record.kind !== point.kind) throw new Error('恢复点内容不可用，请选择其他恢复点。')
-  const backup = parseCuratorBackupFile(record.payload)
+  const record = await getAutoBackupRecord<{
+    kind?: string
+    payload?: unknown
+    payloadEncoding?: string
+    compressedPayload?: unknown
+  }>(backupId)
+  if (!record || record.kind !== point.kind) throw new Error('恢复点内容不可用，请选择其他恢复点。')
+  let rawPayload: unknown
+  try {
+    rawPayload = await decodeAutoBackupPayload(record)
+  } catch {
+    throw new Error('恢复点内容不可用，请选择其他恢复点。')
+  }
+  if (!rawPayload) throw new Error('恢复点内容不可用，请选择其他恢复点。')
+  const backup = parseCuratorBackupFile(rawPayload)
   if (backup.source !== 'auto') throw new Error('恢复点格式无效。')
   return { point, backup }
 }

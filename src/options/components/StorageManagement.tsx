@@ -290,6 +290,22 @@ export function StorageManagement({ active = true, onRequestConfirmation }: Stor
         <BackupRow title="本地正文" detail={<p className={`${BACKUP_ROW_DETAIL_CLASS} tabular-nums`}>{usage.fullText.count} 份 · {size(usage.fullText.bytes)} · 清除后无法按正文检索</p>}>
           <Button ref={clearFullTextButtonRef} size="sm" variant="secondary" disabled={busy || !usage.fullText.count} aria-label="清除本地正文" onClick={() => void handleClearFullText()}>清除</Button>
         </BackupRow>
+        {usage.autoBackups && (usage.autoBackups.count > 0 || usage.fullText.count > 0) ? (
+          <BackupRow
+            title="自动恢复点与无损压缩"
+            detail={
+              <p className={`${BACKUP_ROW_DETAIL_CLASS} tabular-nums`}>
+                {usage.autoBackups.count} 份恢复点 · {size(usage.autoBackups.bytes)}
+                {usage.autoBackups.rawBytes > usage.autoBackups.bytes
+                  ? `（原约 ${size(usage.autoBackups.rawBytes)}，已 gzip 压缩）`
+                  : ''}
+                {' · 无损压缩旧数据并清理孤儿正文'}
+              </p>
+            }
+          >
+            <Button size="sm" variant="secondary" disabled={busy} aria-label="无损压缩整理存储" onClick={() => void clean('compact')}>整理</Button>
+          </BackupRow>
+        ) : null}
       </> : null}
     </AiProviderCard>
   )

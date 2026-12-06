@@ -21,7 +21,14 @@ import { buildBookmarkMarkdownExport } from './bookmark-markdown.js'
 import { STORAGE_KEYS } from './constants.js'
 import {
   __resetContentSnapshotRepositoryForTest,
+  CONTENT_FULL_TEXT_STORE,
+  HEAVY_USER_DB_NAME,
+  HEAVY_USER_DB_VERSION,
+  compactContentFullTextStorage,
+  getContentFullTextStorageUsage,
   loadContentSnapshotIndex,
+  normalizeContentSnapshotIndex,
+  readContentSnapshotFullText,
   removeContentSnapshotForBookmark,
   removeContentSnapshotsForBookmarks,
   saveContentSnapshotFromContext,
@@ -1402,3 +1409,62 @@ function createSnapshotInput(bookmarkId: string, now: number) {
     now
   }
 }
+
+test('compactContentFullTextStorage prunes orphan full-text blobs, compresses legacy uncompressed blobs, and guards prototype keys', async () => {
+  resetTestStorage({ snapshots: true })
+  const saved = await saveContentSnapshotFromContext(createSnapshotInput('bm-live', 500))
+  assert.ok(saved?.fullTextRef)
+
+  // Inject an orphan blob and overwrite the live blob with a legacy uncompressed record.
+  const legacyText = 'Curator snapshot full text legacy uncompressed payload. '.repeat(600)
+  const db = await new Promise<IDBDatabase>((resolve, reject) => {
+    const req = globalThis.indexedDB.open(HEAVY_USER_DB_NAME, HEAVY_USER_DB_VERSION)
+    req.onsuccess = () => resolve(req.result)
+    req.onerror = () => reject(req.error)
+  })
+  try {
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction(CONTENT_FULL_TEXT_STORE, 'readwrite')
+      const store = tx.objectStore(CONTENT_FULL_TEXT_STORE)
+      store.put({
+        snapshotId: saved.fullTextRef,
+        bookmarkId: 'bm-live',
+        text: legacyText,
+        bytes: legacyText.length,
+        savedAt: 500
+      })
+      store.put({
+        snapshotId: 'snapshot-orphan-999',
+        bookmarkId: 'bm-deleted',
+        text: 'orphan data '.repeat(400),
+        bytes: 4800,
+        savedAt: 400
+      })
+      tx.oncomplete = () => resolve()
+      tx.onerror = () => reject(tx.error)
+    })
+  } finally {
+    db.close()
+  }
+
+  const beforeUsage = await getContentFullTextStorageUsage()
+  assert.equal(beforeUsage.count, 2)
+
+  const report = await compactContentFullTextStorage()
+  assert.equal(report.prunedOrphans, 1)
+  assert.equal(report.compactedRecords, 1)
+  assert.ok(report.reclaimedBytes > 10_000, `expected >10KB reclaimed, got ${report.reclaimedBytes}`)
+
+  const afterUsage = await getContentFullTextStorageUsage()
+  assert.equal(afterUsage.count, 1)
+  assert.ok(afterUsage.bytes < beforeUsage.bytes * 0.1, `expected >90% storage reduction, got ${afterUsage.bytes}/${beforeUsage.bytes}`)
+
+  const roundTrip = await readContentSnapshotFullText(saved.fullTextRef)
+  assert.equal(roundTrip, legacyText.trim())
+
+  const polluted = normalizeContentSnapshotIndex(
+    JSON.parse('{"version":1,"updatedAt":1,"records":{"__proto__":{"snapshotId":"x","bookmarkId":"__proto__"},"constructor":{"snapshotId":"y","bookmarkId":"constructor"}}}')
+  )
+  assert.equal(Object.keys(polluted.records).length, 0)
+  assert.equal(({} as { snapshotId?: string }).snapshotId, undefined)
+})
