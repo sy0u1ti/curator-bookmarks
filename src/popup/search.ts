@@ -149,14 +149,22 @@ interface PopupSearchBookmarkDerived {
   titleApproximateTokens: string[]
 }
 
-type PostingList = number[] | Uint32Array
+interface CompactBitsetPosting {
+  readonly isBitset: true
+  readonly words: Uint32Array
+  readonly length: number
+}
+
+type ArrayPostingList = number[] | Uint16Array | Uint32Array
+type PostingList = ArrayPostingList | CompactBitsetPosting
 
 interface SearchAccelerationIndex {
   length: number
   identity: PopupSearchBookmark[]
-  gramPostings: Map<string, PostingList>
-  shortPostings: Map<string, PostingList>
+  gramPostings: Map<number, PostingList>
+  shortPostings: Map<number, PostingList>
   termPostingCache: Map<string, PostingList>
+  lightTermPostingCache: Map<string, PostingList>
   tokenPostings: Map<string, PostingList>
   tokenGrams: Map<string, string[]>
   tokensByLength: Map<number, string[]>
@@ -164,14 +172,125 @@ interface SearchAccelerationIndex {
   recoveredTermCache: Map<string, RecoveredSearchTerm>
   recoveredPostingCount: number
   bookmarks: PopupSearchBookmark[]
-  titlePostings: Map<string, PostingList>
+  titlePostings: Map<number, PostingList>
   titlePrefixTop: Map<string, number[]>
   titlePrefixScores: Map<string, number[]>
+  titlePinyinPrefixTop: Map<string, number[]>
+  titlePinyinPrefixScores: Map<string, number[]>
+  titleAltPrefixSet: Set<string>
   exactTitles: Map<string, number | number[]>
   titleTermCache: Map<string, PostingList>
-  bodyPostings: Map<string, PostingList>
-  bodyBookmarkIds: PostingList
+  bodyPostings: Map<number, PostingList>
+  bodyCharPostings: Map<number, PostingList>
+  bodyTermPostingCache: Map<string, PostingList>
+  bodyBookmarkIds: ArrayPostingList
   initialMaxFrecencyBoost: number
+}
+
+const EMPTY_STRING_ARRAY: string[] = Object.freeze([]) as unknown as string[]
+const CJK_SOURCE_PATTERN = /[㐀-鿿]/
+const NON_ASCII_PREFIX_PATTERN = /[^\x00-\x7F]/
+const DEDUP_TABLE_MASK = 4095
+const bodyDedupStamp = new Int32Array(4096)
+const bodyDedupKey = new Float64Array(4096)
+let bodyDedupEpoch = 1
+const lightDedupStamp = new Int32Array(4096)
+const lightDedupKey = new Float64Array(4096)
+let lightDedupEpoch = 1
+const bodyAsciiCharSeen = new Uint32Array(4)
+
+function isBitsetPosting(list: PostingList): list is CompactBitsetPosting {
+  return (list as CompactBitsetPosting).isBitset === true
+}
+
+function popcount32(value: number): number {
+  let x = value - ((value >>> 1) & 0x55555555)
+  x = (x & 0x33333333) + ((x >>> 2) & 0x33333333)
+  return (((x + (x >>> 4)) & 0x0f0f0f0f) * 0x01010101) >>> 24
+}
+
+function forEachPostingId(list: PostingList, visitor: (id: number) => boolean | void): void {
+  if (isBitsetPosting(list)) {
+    const words = list.words
+    for (let wordIndex = 0; wordIndex < words.length; wordIndex += 1) {
+      let word = words[wordIndex]
+      if (!word) continue
+      const base = wordIndex << 5
+      while (word !== 0) {
+        const lsb = word & -word
+        const bit = 31 - Math.clz32(lsb)
+        if (visitor(base | bit) === false) return
+        word ^= lsb
+      }
+    }
+    return
+  }
+  for (let i = 0; i < list.length; i += 1) {
+    if (visitor(list[i]) === false) return
+  }
+}
+
+function postingContainsId(list: PostingList, targetId: number): boolean {
+  if (isBitsetPosting(list)) {
+    const wordIndex = targetId >>> 5
+    return wordIndex < list.words.length && ((list.words[wordIndex] & (1 << (targetId & 31))) !== 0)
+  }
+  let low = 0
+  let high = list.length - 1
+  while (low <= high) {
+    const mid = (low + high) >>> 1
+    const value = list[mid]
+    if (value === targetId) return true
+    if (value < targetId) low = mid + 1
+    else high = mid - 1
+  }
+  return false
+}
+
+function packTrigramKey(c0: number, c1: number, c2: number): number {
+  if ((c0 | c1 | c2) < 128) return (c0 << 14) | (c1 << 7) | c2
+  return c0 * 4294967296 + c1 * 65536 + c2 + 2097152
+}
+
+function packShort1Key(c0: number): number {
+  return c0
+}
+
+function packShort2Key(c0: number, c1: number): number {
+  if ((c0 | c1) < 128) return 65536 + ((c0 << 7) | c1)
+  return 81920 + c0 * 65536 + c1
+}
+
+function packUnified1Key(c0: number): number {
+  return c0
+}
+
+function packUnified2Key(c0: number, c1: number): number {
+  if ((c0 | c1) < 128) return 65536 + ((c0 << 7) | c1)
+  return 2179072 + c0 * 65536 + c1
+}
+
+function packUnified3Key(c0: number, c1: number, c2: number): number {
+  if ((c0 | c1 | c2) < 128) return 81920 + ((c0 << 14) | (c1 << 7) | c2)
+  return 4297146368 + c0 * 4294967296 + c1 * 65536 + c2
+}
+
+function nextBodyDedupEpoch(): number {
+  bodyDedupEpoch += 1
+  if (bodyDedupEpoch >= 0x7fffffff) {
+    bodyDedupStamp.fill(0)
+    bodyDedupEpoch = 1
+  }
+  return bodyDedupEpoch
+}
+
+function nextLightDedupEpoch(): number {
+  lightDedupEpoch += 1
+  if (lightDedupEpoch >= 0x7fffffff) {
+    lightDedupStamp.fill(0)
+    lightDedupEpoch = 1
+  }
+  return lightDedupEpoch
 }
 
 interface RecoveredSearchTerm {
@@ -184,7 +303,9 @@ interface RankedSearchBookmark {
   score: number
 }
 
-const derivedCache = new WeakMap<PopupSearchBookmark, PopupSearchBookmarkDerived>()
+const DERIVED_CACHE_LIMIT = 2048
+const TITLE_PREFIX_MAX_LENGTH = 16
+const derivedCache = new Map<PopupSearchBookmark, PopupSearchBookmarkDerived>()
 const accelerationIndexes = new WeakMap<PopupSearchBookmark[], SearchAccelerationIndex>()
 const buildingIndexes = new WeakMap<PopupSearchBookmark[], { index: SearchAccelerationIndex | null; next: number }>()
 const compactTermCache = new Map<string, string>()
@@ -373,6 +494,10 @@ function getBookmarkDerived(bookmark: PopupSearchBookmark): PopupSearchBookmarkD
     ])],
     approximateTokens: null
   }
+  if (derivedCache.size >= DERIVED_CACHE_LIMIT) {
+    const oldest = derivedCache.keys().next().value
+    if (oldest) derivedCache.delete(oldest)
+  }
   derivedCache.set(bookmark, derived)
   return derived
 }
@@ -398,23 +523,34 @@ export function indexBookmarkForSearch(
   const tagTags = normalizeSearchList(contentTags ? getEffectiveBookmarkTags(contentTags) : manualTags)
   const tagAliases = normalizeSearchList(tagRecord?.aliases)
   const snapshotSearchText = buildContentSnapshotSearchText(snapshotRecord)
-  const hasPinyinSource = /[㐀-鿿]/u.test([bookmark.title, bookmark.path, ...tagTopics, ...tagTags, ...tagAliases].join('\u0000'))
+  let hasPinyinSource = CJK_SOURCE_PATTERN.test(bookmark.title) || CJK_SOURCE_PATTERN.test(bookmark.path)
+  if (!hasPinyinSource && tagTopics.length) {
+    for (let i = 0; i < tagTopics.length; i += 1) {
+      if (CJK_SOURCE_PATTERN.test(tagTopics[i])) { hasPinyinSource = true; break }
+    }
+  }
+  if (!hasPinyinSource && tagTags.length) {
+    for (let i = 0; i < tagTags.length; i += 1) {
+      if (CJK_SOURCE_PATTERN.test(tagTags[i])) { hasPinyinSource = true; break }
+    }
+  }
+  if (!hasPinyinSource && tagAliases.length) {
+    for (let i = 0; i < tagAliases.length; i += 1) {
+      if (CJK_SOURCE_PATTERN.test(tagAliases[i])) { hasPinyinSource = true; break }
+    }
+  }
 
-  const searchText = [
-    bookmark.normalizedTitle,
-    bookmark.normalizedUrl,
-    normalizedPath,
-    normalizedDomain,
-    tagContentType,
-    ...tagTopics,
-    ...tagTags,
-    ...tagAliases,
-    tagSummary,
-    tagNotes,
-    snapshotSearchText
-  ]
-    .filter(Boolean)
-    .join('\u0000')
+  let searchText = bookmark.normalizedTitle
+  if (bookmark.normalizedUrl) searchText = searchText ? `${searchText}\u0000${bookmark.normalizedUrl}` : bookmark.normalizedUrl
+  if (normalizedPath) searchText = searchText ? `${searchText}\u0000${normalizedPath}` : normalizedPath
+  if (normalizedDomain) searchText = searchText ? `${searchText}\u0000${normalizedDomain}` : normalizedDomain
+  if (tagContentType) searchText = searchText ? `${searchText}\u0000${tagContentType}` : tagContentType
+  for (let i = 0; i < tagTopics.length; i += 1) searchText = searchText ? `${searchText}\u0000${tagTopics[i]}` : tagTopics[i]
+  for (let i = 0; i < tagTags.length; i += 1) searchText = searchText ? `${searchText}\u0000${tagTags[i]}` : tagTags[i]
+  for (let i = 0; i < tagAliases.length; i += 1) searchText = searchText ? `${searchText}\u0000${tagAliases[i]}` : tagAliases[i]
+  if (tagSummary) searchText = searchText ? `${searchText}\u0000${tagSummary}` : tagSummary
+  if (tagNotes) searchText = searchText ? `${searchText}\u0000${tagNotes}` : tagNotes
+  if (snapshotSearchText) searchText = searchText ? `${searchText}\u0000${snapshotSearchText}` : snapshotSearchText
 
   return {
     ...bookmark,
@@ -425,8 +561,8 @@ export function indexBookmarkForSearch(
     tagTopics,
     tagTags,
     tagAliases,
-    tagPinyinFull: [],
-    tagPinyinInitials: [],
+    tagPinyinFull: EMPTY_STRING_ARRAY,
+    tagPinyinInitials: EMPTY_STRING_ARRAY,
     pinyinFields: hasPinyinSource ? undefined : EMPTY_PINYIN_FIELDS,
     pinyinBaseSearchText: undefined,
     pinyinEnriched: !hasPinyinSource,
@@ -1241,26 +1377,90 @@ function rankIndexedCandidates(
   candidateIndexes: PostingList,
   parsedQuery: ParsedPopupSearchQuery,
   terms: string[],
-  limit: number
+  limit: number,
+  options?: {
+    nonExactScoreCeiling?: number
+    precheckedIds?: ReadonlySet<number>
+    excludedPostings?: PostingList[]
+    hasAltPrefix?: boolean
+  }
 ): RankedSearchBookmark[] {
   const collector = createTopKCollector<RankedSearchBookmark>(limit, rankedComparator(parsedQuery))
-  for (const bookmarkIndex of candidateIndexes) {
+  const hasExcludedTerms = parsedQuery.excludedTerms.length > 0
+  const excludedPostings = options?.excludedPostings
+  const isCustomSort = parsedQuery.sort === 'recent' || parsedQuery.sort === 'frequent'
+  const canUseUpperBound = Boolean(
+    parsedQuery.normalizedQuery && !parsedQuery.approximateTerms && !parsedQuery.groups && !isCustomSort
+  )
+  const nonExactCeiling = options?.nonExactScoreCeiling
+  const precheckedIds = options?.precheckedIds
+
+  const passesExcluded = (bookmark: PopupSearchBookmark, bookmarkIndex: number): boolean => {
+    if (!hasExcludedTerms) return true
+    if (excludedPostings) {
+      for (let i = 0; i < excludedPostings.length; i += 1) {
+        if (postingContainsId(excludedPostings[i], bookmarkIndex) &&
+          hasBookmarkLiteralTerm(bookmark, parsedQuery.excludedTerms[i])) {
+          return false
+        }
+      }
+      return true
+    }
+    return matchesExcludedTermsFilter(bookmark, parsedQuery)
+  }
+
+  forEachPostingId(candidateIndexes, (bookmarkIndex) => {
+    if (precheckedIds?.has(bookmarkIndex)) return
     // With no direct matches, every result pays at least one recovery step.
     // Postings follow the final tie order, so a full heap at that ceiling is final.
     if (parsedQuery.recoveryScoreCeiling !== undefined && collector.size >= limit &&
-      collector.worst!.score >= parsedQuery.recoveryScoreCeiling) break
+      collector.worst!.score >= parsedQuery.recoveryScoreCeiling) return false
     const bookmark = bookmarks[bookmarkIndex]
-    if (!matchesSearchCandidateFilters(bookmark, parsedQuery)) continue
-    const derived = getBookmarkDerived(bookmark)
     const worst = collector.size >= limit ? collector.worst : undefined
-    if (worst && parsedQuery.normalizedQuery && !parsedQuery.approximateTerms && !parsedQuery.groups && parsedQuery.sort !== 'recent' && parsedQuery.sort !== 'frequent') {
-      // Bound metadata by this bookmark's actual fields. Check title (including
-      // pinyin), host and URL separately, including the host's support for each term.
-      // This is a score bound, never a cap on the number of candidates.
+    if (worst && nonExactCeiling !== undefined &&
+      (worst.score > nonExactCeiling || (worst.score === nonExactCeiling && compareBookmarkOrder(bookmark, worst.bookmark) >= 0))) {
+      return false
+    }
+    if (!matchesCheapCandidateFilters(bookmark, parsedQuery)) return
+    if (worst && canUseUpperBound) {
       const query = parsedQuery.normalizedQuery
       const compactQuery = parsedQuery.phraseTerms.length ? '' : parsedQuery.compactQuery
       const compactTerm = terms.length === 1 ? parsedQuery.termCompacts[0] : ''
       const literalTerm = terms.length === 1 && parsedQuery.literalTermFlags[0]
+      // Zero-allocation fast upper bound before materializing getBookmarkDerived:
+      // if raw title + cached domain evidence already cannot beat worst, skip
+      // allocating compactFields / regexes / derivedCache entries altogether.
+      if (
+        terms.length === 1 &&
+        !derivedCache.has(bookmark) &&
+        (!bookmark.pinyinFields || bookmark.pinyinFields === EMPTY_PINYIN_FIELDS) &&
+        !bookmark.tagPinyinFull.length &&
+        !bookmark.tagPinyinInitials.length
+      ) {
+        const rawTitleScore = relevanceFieldScore(bookmark.normalizedTitle, query, 5000, 2600, 1600)
+        const maxPossibleCompactTitle = compactQuery
+          ? (options?.hasAltPrefix ? 3600 : 1340)
+          : 0
+        const maxContext = bookmark.tagAliases.length ? 1040
+          : bookmark.tagTags.length ? 960
+            : bookmark.tagTopics.length ? 800
+              : bookmark.normalizedPath ? 640
+                : bookmark.tagNotes ? 760 : 0
+        const domainKey = bookmark.domain ? bookmark.domain.toLowerCase() : ''
+        const cachedDomain = parsedQuery.domainEvidenceCache.get(domainKey)
+        const domainFieldBound = cachedDomain ? cachedDomain.score : 1500
+        const domainCorrobBound = cachedDomain ? cachedDomain.termBoosts[0] : MAX_TITLE_DOMAIN_BOOST
+        const fastFieldBound = Math.max(rawTitleScore, maxPossibleCompactTitle, domainFieldBound, maxContext, 1000)
+        const fastTermBound = rawTitleScore > 0 ? 320 : 280
+        const fastUpper = fastFieldBound + fastTermBound + domainCorrobBound +
+          (parsedQuery.recencyHint ? 120 : 0) + getBookmarkFrecencyBoost(bookmark)
+        if (fastUpper < worst.score || (fastUpper === worst.score && compareBookmarkOrder(bookmark, worst.bookmark) >= 0)) {
+          return
+        }
+      }
+      const derived = getBookmarkDerived(bookmark)
+      // Bound metadata by this bookmark's actual fields BEFORE scanning fullText
+      // for excluded terms. If the score bound already loses, skip exclusion scans too.
       const domainEvidence = getDomainQueryEvidence(derived, parsedQuery, terms)
       const termBound = terms.length === 1
         ? bookmark.normalizedTitle.includes(terms[0]) ? 320
@@ -1284,11 +1484,17 @@ function rankIndexedCandidates(
       if (fieldBound < 900) fieldBound = Math.max(fieldBound, relevanceFieldScore(derived.compactUrl, compactQuery, 900, 700, 500))
       const upperBound = fieldBound + termBound + corroborationBound +
         (terms.length > 1 ? scoreOrderedTermProximity(bookmark.normalizedTitle, terms) : 0) + (parsedQuery.recencyHint ? 120 : 0) + getBookmarkFrecencyBoost(bookmark)
-      if (upperBound < worst.score || (upperBound === worst.score && compareBookmarkOrder(bookmark, worst.bookmark) >= 0)) continue
+      if (upperBound < worst.score || (upperBound === worst.score && compareBookmarkOrder(bookmark, worst.bookmark) >= 0)) return
+      if (!passesExcluded(bookmark, bookmarkIndex)) return
+      const score = getQuickSearchScore(bookmark, parsedQuery, terms, derived, true)
+      if (score > 0) collector.add({ bookmark, score })
+      return
     }
+    if (!passesExcluded(bookmark, bookmarkIndex)) return
+    const derived = getBookmarkDerived(bookmark)
     const score = getQuickSearchScore(bookmark, parsedQuery, terms, derived, true)
     if (score > 0) collector.add({ bookmark, score })
-  }
+  })
   return collector.sortedValues()
 }
 
@@ -1594,10 +1800,19 @@ function getApproximateDistanceLimit(term: string): number {
 }
 
 function normalizeSearchList(values: unknown): string[] {
-  if (!Array.isArray(values)) {
-    return []
+  if (!Array.isArray(values) || !values.length) {
+    return EMPTY_STRING_ARRAY
   }
-  return [...new Set(values.flatMap(value => { const mappedResult = normalizeText(value); return mappedResult ? [mappedResult] : [] }))]
+  const seen = new Set<string>()
+  const output: string[] = []
+  for (let i = 0; i < values.length; i += 1) {
+    const normalized = normalizeText(values[i])
+    if (normalized && !seen.has(normalized)) {
+      seen.add(normalized)
+      output.push(normalized)
+    }
+  }
+  return output.length ? output : EMPTY_STRING_ARRAY
 }
 
 function addReason(reasons: string[], reason: string): void {
@@ -1684,6 +1899,7 @@ function createSearchAccelerationIndex(
     gramPostings: new Map(),
     shortPostings: new Map(),
     termPostingCache: new Map(),
+    lightTermPostingCache: new Map(),
     tokenPostings: new Map(),
     tokenGrams: new Map(),
     tokensByLength: new Map(),
@@ -1694,15 +1910,18 @@ function createSearchAccelerationIndex(
     titlePostings: new Map(),
     titlePrefixTop: new Map(),
     titlePrefixScores: new Map(),
+    titlePinyinPrefixTop: new Map(),
+    titlePinyinPrefixScores: new Map(),
+    titleAltPrefixSet: new Set(),
     exactTitles: new Map(),
     titleTermCache: new Map(),
     bodyPostings: new Map(),
+    bodyCharPostings: new Map(),
+    bodyTermPostingCache: new Map(),
     bodyBookmarkIds: [],
     initialMaxFrecencyBoost: ordered.reduce((max, bookmark) => Math.max(max, getBookmarkFrecencyBoost(bookmark)), 0)
   }
 }
-
-const INDEX_APPROX_TOKEN_PATTERN = /[a-z][a-z0-9]{2,}/gi
 
 function addCompactExactTitle(exactTitles: Map<string, number | number[]>, key: string, bookmarkIndex: number): void {
   if (!key) return
@@ -1722,46 +1941,197 @@ function readCompactExactTitle(exactTitles: Map<string, number | number[]>, key:
   return typeof existing === 'number' ? [existing] : existing
 }
 
-function compactPostingMap(map: Map<string, PostingList>): void {
+function compactSinglePostingList(
+  list: number[],
+  docCount: number,
+  sharedAllDocs?: ArrayPostingList
+): PostingList {
+  const len = list.length
+  if (
+    sharedAllDocs &&
+    len > 0 &&
+    len === sharedAllDocs.length &&
+    list[0] === sharedAllDocs[0] &&
+    list[len - 1] === sharedAllDocs[len - 1]
+  ) {
+    return sharedAllDocs
+  }
+  if (len < 16) return list
+  const useUint16 = docCount <= 65535
+  const wordCount = (docCount + 31) >>> 5
+  const elemBytes = useUint16 ? 2 : 4
+  if (len * elemBytes > wordCount * 4 + 32) {
+    const words = new Uint32Array(wordCount)
+    for (let i = 0; i < len; i += 1) {
+      const id = list[i]
+      words[id >>> 5] |= 1 << (id & 31)
+    }
+    return { isBitset: true, words, length: len }
+  }
+  return useUint16 ? Uint16Array.from(list) : Uint32Array.from(list)
+}
+
+function compactPostingMap<K>(
+  map: Map<K, PostingList>,
+  docCount: number,
+  sharedAllDocs?: ArrayPostingList
+): void {
   for (const [key, list] of map) {
-    if (Array.isArray(list) && list.length >= 16) {
-      map.set(key, Uint32Array.from(list))
+    if (Array.isArray(list)) {
+      const compacted = compactSinglePostingList(list, docCount, sharedAllDocs)
+      if (compacted !== list) {
+        map.set(key, compacted)
+      }
     }
   }
 }
 
 function finalizeSearchAccelerationIndex(index: SearchAccelerationIndex): void {
+  const docCount = index.bookmarks.length
   index.titlePrefixScores.clear()
-  compactPostingMap(index.gramPostings)
-  compactPostingMap(index.shortPostings)
-  compactPostingMap(index.titlePostings)
-  compactPostingMap(index.tokenPostings)
-  compactPostingMap(index.bodyPostings)
+  index.titlePinyinPrefixScores.clear()
   if (Array.isArray(index.bodyBookmarkIds) && index.bodyBookmarkIds.length >= 16) {
-    index.bodyBookmarkIds = Uint32Array.from(index.bodyBookmarkIds)
+    index.bodyBookmarkIds = docCount <= 65535
+      ? Uint16Array.from(index.bodyBookmarkIds)
+      : Uint32Array.from(index.bodyBookmarkIds)
   }
+  const sharedBodyAll = index.bodyBookmarkIds.length >= 16 ? index.bodyBookmarkIds : undefined
+  compactPostingMap(index.gramPostings, docCount)
+  compactPostingMap(index.shortPostings, docCount)
+  compactPostingMap(index.titlePostings, docCount)
+  compactPostingMap(index.tokenPostings, docCount)
+  compactPostingMap(index.bodyPostings, docCount, sharedBodyAll)
+  compactPostingMap(index.bodyCharPostings, docCount, sharedBodyAll)
 }
 
-function addUnifiedNgrams(postings: Map<string, PostingList>, text: string, bookmarkIndex: number): void {
+function addUnifiedNgrams(postings: Map<number, PostingList>, text: string, bookmarkIndex: number): void {
   const len = text.length
-  for (let start = 0; start < len; start += 1) {
-    if (start + 3 <= len) addIndexPosting(postings, text.slice(start, start + 3), bookmarkIndex)
-    if (start + 2 <= len) addIndexPosting(postings, text.slice(start, start + 2), bookmarkIndex)
-    addIndexPosting(postings, text[start], bookmarkIndex)
+  if (!len) return
+  let c0 = text.charCodeAt(0)
+  addIndexPosting(postings, packUnified1Key(c0), bookmarkIndex)
+  if (len === 1) return
+  let c1 = text.charCodeAt(1)
+  addIndexPosting(postings, packUnified2Key(c0, c1), bookmarkIndex)
+  addIndexPosting(postings, packUnified1Key(c1), bookmarkIndex)
+  for (let i = 2; i < len; i += 1) {
+    const c2 = text.charCodeAt(i)
+    addIndexPosting(postings, packUnified3Key(c0, c1, c2), bookmarkIndex)
+    addIndexPosting(postings, packUnified2Key(c1, c2), bookmarkIndex)
+    addIndexPosting(postings, packUnified1Key(c2), bookmarkIndex)
+    c0 = c1
+    c1 = c2
   }
 }
 
-function addSplitNgrams(
-  gramPostings: Map<string, PostingList>,
-  shortPostings: Map<string, PostingList>,
+function addSplitNgramsDedup(
+  gramPostings: Map<number, PostingList>,
+  shortPostings: Map<number, PostingList>,
   text: string,
-  bookmarkIndex: number
+  bookmarkIndex: number,
+  epoch: number
 ): void {
   const len = text.length
-  for (let start = 0; start < len; start += 1) {
-    if (start + 3 <= len) addIndexPosting(gramPostings, text.slice(start, start + 3), bookmarkIndex)
-    if (start + 2 <= len) addIndexPosting(shortPostings, text.slice(start, start + 2), bookmarkIndex)
-    addIndexPosting(shortPostings, text[start], bookmarkIndex)
+  if (!len) return
+  let c0 = text.charCodeAt(0)
+  addIndexPosting(shortPostings, packShort1Key(c0), bookmarkIndex)
+  if (len === 1) return
+  let c1 = text.charCodeAt(1)
+  addIndexPosting(shortPostings, packShort2Key(c0, c1), bookmarkIndex)
+  addIndexPosting(shortPostings, packShort1Key(c1), bookmarkIndex)
+  for (let i = 2; i < len; i += 1) {
+    const c2 = text.charCodeAt(i)
+    const triKey = packTrigramKey(c0, c1, c2)
+    const slot = (triKey <= 2097151
+      ? (triKey ^ (triKey >>> 11))
+      : Math.imul(triKey | 0, 2654435761) >>> 20) & DEDUP_TABLE_MASK
+    if (lightDedupStamp[slot] !== epoch || lightDedupKey[slot] !== triKey) {
+      lightDedupStamp[slot] = epoch
+      lightDedupKey[slot] = triKey
+      addIndexPosting(gramPostings, triKey, bookmarkIndex)
+    }
+    addIndexPosting(shortPostings, packShort2Key(c1, c2), bookmarkIndex)
+    addIndexPosting(shortPostings, packShort1Key(c2), bookmarkIndex)
+    c0 = c1
+    c1 = c2
+  }
+}
+
+function addBodyNgramsAndChars(
+  bodyPostings: Map<number, PostingList>,
+  bodyCharPostings: Map<number, PostingList>,
+  fullText: string,
+  bookmarkIndex: number
+): void {
+  const len = fullText.length
+  if (!len) return
+  const epoch = nextBodyDedupEpoch()
+  bodyAsciiCharSeen[0] = 0
+  bodyAsciiCharSeen[1] = 0
+  bodyAsciiCharSeen[2] = 0
+  bodyAsciiCharSeen[3] = 0
+
+  let c0 = fullText.charCodeAt(0)
+  if (c0 < 128) {
+    bodyAsciiCharSeen[c0 >>> 5] |= 1 << (c0 & 31)
+    addIndexPosting(bodyCharPostings, c0, bookmarkIndex)
+  } else {
+    const ck = c0 + 300_000_000_000_000
+    const cs = (c0 ^ (c0 >>> 7)) & DEDUP_TABLE_MASK
+    bodyDedupStamp[cs] = epoch
+    bodyDedupKey[cs] = ck
+    addIndexPosting(bodyCharPostings, c0, bookmarkIndex)
+  }
+  if (len === 1) return
+
+  let c1 = fullText.charCodeAt(1)
+  if (c1 < 128) {
+    const w = c1 >>> 5
+    const b = 1 << (c1 & 31)
+    if ((bodyAsciiCharSeen[w] & b) === 0) {
+      bodyAsciiCharSeen[w] |= b
+      addIndexPosting(bodyCharPostings, c1, bookmarkIndex)
+    }
+  } else {
+    const ck = c1 + 300_000_000_000_000
+    const cs = (c1 ^ (c1 >>> 7)) & DEDUP_TABLE_MASK
+    if (bodyDedupStamp[cs] !== epoch || bodyDedupKey[cs] !== ck) {
+      bodyDedupStamp[cs] = epoch
+      bodyDedupKey[cs] = ck
+      addIndexPosting(bodyCharPostings, c1, bookmarkIndex)
+    }
+  }
+
+  for (let i = 2; i < len; i += 1) {
+    const c2 = fullText.charCodeAt(i)
+    if (c2 < 128) {
+      const w = c2 >>> 5
+      const b = 1 << (c2 & 31)
+      if ((bodyAsciiCharSeen[w] & b) === 0) {
+        bodyAsciiCharSeen[w] |= b
+        addIndexPosting(bodyCharPostings, c2, bookmarkIndex)
+      }
+    } else {
+      const ck = c2 + 300_000_000_000_000
+      const cs = (c2 ^ (c2 >>> 7)) & DEDUP_TABLE_MASK
+      if (bodyDedupStamp[cs] !== epoch || bodyDedupKey[cs] !== ck) {
+        bodyDedupStamp[cs] = epoch
+        bodyDedupKey[cs] = ck
+        addIndexPosting(bodyCharPostings, c2, bookmarkIndex)
+      }
+    }
+    const key = (c0 | c1 | c2) < 128
+      ? ((c0 << 14) | (c1 << 7) | c2)
+      : (c0 * 4294967296 + c1 * 65536 + c2 + 2097152)
+    const slot = (key <= 2097151
+      ? (key ^ (key >>> 11))
+      : Math.imul(key | 0, 2654435761) >>> 20) & DEDUP_TABLE_MASK
+    if (bodyDedupStamp[slot] !== epoch || bodyDedupKey[slot] !== key) {
+      bodyDedupStamp[slot] = epoch
+      bodyDedupKey[slot] = key
+      addIndexPosting(bodyPostings, key, bookmarkIndex)
+    }
+    c0 = c1
+    c1 = c2
   }
 }
 
@@ -1811,13 +2181,36 @@ function registerApproxToken(index: SearchAccelerationIndex, token: string, book
 }
 
 function indexApproxTokensFromText(index: SearchAccelerationIndex, text: string, bookmarkIndex: number): void {
-  if (!text) return
-  INDEX_APPROX_TOKEN_PATTERN.lastIndex = 0
-  let match: RegExpExecArray | null
-  while ((match = INDEX_APPROX_TOKEN_PATTERN.exec(text)) !== null) {
-    const raw = match[0]
-    const token = raw.toLowerCase()
-    registerApproxToken(index, token, bookmarkIndex)
+  const len = text.length
+  if (len < 3) return
+  let i = 0
+  while (i < len) {
+    const ch = text.charCodeAt(i)
+    const isLower = ch >= 97 && ch <= 122
+    const isUpper = ch >= 65 && ch <= 90
+    if (isLower || isUpper) {
+      const start = i
+      let hasUpper = isUpper
+      i += 1
+      while (i < len) {
+        const next = text.charCodeAt(i)
+        if ((next >= 97 && next <= 122) || (next >= 48 && next <= 57)) {
+          i += 1
+        } else if (next >= 65 && next <= 90) {
+          hasUpper = true
+          i += 1
+        } else {
+          break
+        }
+      }
+      const tokenLen = i - start
+      if (tokenLen >= 3 && tokenLen <= 48) {
+        const slice = text.slice(start, i)
+        registerApproxToken(index, hasUpper ? slice.toLowerCase() : slice, bookmarkIndex)
+      }
+    } else {
+      i += 1
+    }
   }
 }
 
@@ -1827,7 +2220,7 @@ function addBookmarksToSearchAccelerationIndex(
   start: number,
   end: number
 ): void {
-  const { titlePostings, exactTitles, gramPostings, shortPostings, bodyPostings } = index
+  const { titlePostings, exactTitles, gramPostings, shortPostings, bodyPostings, bodyCharPostings } = index
   const titlePinyinValues: string[] = []
   const extraPinyinValues: string[] = []
   for (let bookmarkIndex = start; bookmarkIndex < end; bookmarkIndex += 1) {
@@ -1838,6 +2231,7 @@ function addBookmarksToSearchAccelerationIndex(
     const compactDomain = normalizedDomain ? normalizeSearchTextCompact(normalizedDomain) : ''
     const compactUrl = normalizeSearchTextCompact(bookmark.normalizedUrl)
     const compactPath = bookmark.normalizedPath ? normalizeSearchTextCompact(bookmark.normalizedPath) : ''
+    const lightEpoch = nextLightDedupEpoch()
 
     titlePinyinValues.length = 0
     if (bookmark.pinyinFields) {
@@ -1856,42 +2250,91 @@ function addBookmarksToSearchAccelerationIndex(
       const py = titlePinyinValues[i]
       if (py !== normalizedTitle && py !== compactTitle) {
         addUnifiedNgrams(titlePostings, py, bookmarkIndex)
-        addCompactExactTitle(exactTitles, py, bookmarkIndex)
+        if (py.length > TITLE_PREFIX_MAX_LENGTH) {
+          addCompactExactTitle(exactTitles, py, bookmarkIndex)
+        }
       }
     }
 
-    const maxPrefix = Math.min(12, normalizedTitle.length)
+    const maxPrefix = Math.min(TITLE_PREFIX_MAX_LENGTH, normalizedTitle.length)
+    let firstWordLen = 0
     for (let length = 1; length <= maxPrefix; length += 1) {
       const ch = normalizedTitle.charCodeAt(length - 1)
       if (ch === 32 || ch === 9 || ch === 10 || ch === 13) break
+      firstWordLen = length
       const prefix = normalizedTitle.slice(0, length)
       addTitlePrefixCandidate(index, prefix, bookmarkIndex, normalizedTitle, normalizedDomain, compactDomain)
     }
-
-    if (compactTitle) addSplitNgrams(gramPostings, shortPostings, compactTitle, bookmarkIndex)
-    if (compactUrl) addSplitNgrams(gramPostings, shortPostings, compactUrl, bookmarkIndex)
-    if (compactDomain && !compactUrl.includes(compactDomain)) {
-      addSplitNgrams(gramPostings, shortPostings, compactDomain, bookmarkIndex)
+    if (compactTitle && compactTitle !== normalizedTitle) {
+      const maxAltPrefix = Math.min(TITLE_PREFIX_MAX_LENGTH, compactTitle.length)
+      for (let length = 1; length <= maxAltPrefix; length += 1) {
+        if (length <= firstWordLen && compactTitle.charCodeAt(length - 1) === normalizedTitle.charCodeAt(length - 1) &&
+          compactTitle.slice(0, length) === normalizedTitle.slice(0, length)) {
+          continue
+        }
+        index.titleAltPrefixSet.add(compactTitle.slice(0, length))
+      }
     }
-    if (compactPath) addSplitNgrams(gramPostings, shortPostings, compactPath, bookmarkIndex)
+    if (bookmark.pinyinFields) {
+      const titlePinyin = bookmark.pinyinFields.title
+      if (titlePinyin.runs) {
+        for (let r = 0; r < titlePinyin.runs.length; r += 1) {
+          const run = titlePinyin.runs[r]
+          if (run.full) {
+            const maxPy = Math.min(TITLE_PREFIX_MAX_LENGTH, run.full.length)
+            for (let length = 1; length <= maxPy; length += 1) {
+              addTitlePinyinPrefixCandidate(index, run.full.slice(0, length), bookmarkIndex, run.full, false, normalizedDomain, compactDomain)
+            }
+          }
+          if (run.initials) {
+            const maxInit = Math.min(TITLE_PREFIX_MAX_LENGTH, run.initials.length)
+            for (let length = 1; length <= maxInit; length += 1) {
+              addTitlePinyinPrefixCandidate(index, run.initials.slice(0, length), bookmarkIndex, run.initials, true, normalizedDomain, compactDomain)
+            }
+          }
+        }
+      } else {
+        for (let i = 0; i < titlePinyin.full.length; i += 1) {
+          const full = normalizeSearchTextCompact(titlePinyin.full[i])
+          const maxPy = Math.min(TITLE_PREFIX_MAX_LENGTH, full.length)
+          for (let length = 1; length <= maxPy; length += 1) {
+            addTitlePinyinPrefixCandidate(index, full.slice(0, length), bookmarkIndex, full, false, normalizedDomain, compactDomain)
+          }
+        }
+        for (let i = 0; i < titlePinyin.initials.length; i += 1) {
+          const init = normalizeSearchTextCompact(titlePinyin.initials[i])
+          const maxInit = Math.min(TITLE_PREFIX_MAX_LENGTH, init.length)
+          for (let length = 1; length <= maxInit; length += 1) {
+            addTitlePinyinPrefixCandidate(index, init.slice(0, length), bookmarkIndex, init, true, normalizedDomain, compactDomain)
+          }
+        }
+      }
+    }
+
+    if (compactTitle) addSplitNgramsDedup(gramPostings, shortPostings, compactTitle, bookmarkIndex, lightEpoch)
+    if (compactUrl) addSplitNgramsDedup(gramPostings, shortPostings, compactUrl, bookmarkIndex, lightEpoch)
+    if (compactDomain && !compactUrl.includes(compactDomain)) {
+      addSplitNgramsDedup(gramPostings, shortPostings, compactDomain, bookmarkIndex, lightEpoch)
+    }
+    if (compactPath) addSplitNgramsDedup(gramPostings, shortPostings, compactPath, bookmarkIndex, lightEpoch)
     for (const value of bookmark.tagAliases) {
       const compact = normalizeSearchTextCompact(value)
-      if (compact) addSplitNgrams(gramPostings, shortPostings, compact, bookmarkIndex)
+      if (compact) addSplitNgramsDedup(gramPostings, shortPostings, compact, bookmarkIndex, lightEpoch)
     }
     for (const value of bookmark.tagTags) {
       const compact = normalizeSearchTextCompact(value)
-      if (compact) addSplitNgrams(gramPostings, shortPostings, compact, bookmarkIndex)
+      if (compact) addSplitNgramsDedup(gramPostings, shortPostings, compact, bookmarkIndex, lightEpoch)
     }
     for (const value of bookmark.tagTopics) {
       const compact = normalizeSearchTextCompact(value)
-      if (compact) addSplitNgrams(gramPostings, shortPostings, compact, bookmarkIndex)
+      if (compact) addSplitNgramsDedup(gramPostings, shortPostings, compact, bookmarkIndex, lightEpoch)
     }
     if (bookmark.tagNotes) {
       const compact = normalizeSearchTextCompact(bookmark.tagNotes)
-      if (compact) addSplitNgrams(gramPostings, shortPostings, compact, bookmarkIndex)
+      if (compact) addSplitNgramsDedup(gramPostings, shortPostings, compact, bookmarkIndex, lightEpoch)
     }
     for (let i = 0; i < titlePinyinValues.length; i += 1) {
-      addSplitNgrams(gramPostings, shortPostings, titlePinyinValues[i], bookmarkIndex)
+      addSplitNgramsDedup(gramPostings, shortPostings, titlePinyinValues[i], bookmarkIndex, lightEpoch)
     }
     extraPinyinValues.length = 0
     if (bookmark.pinyinFields) {
@@ -1901,21 +2344,16 @@ function addBookmarksToSearchAccelerationIndex(
       collectRawPinyinValues({ full: bookmark.tagPinyinFull, initials: bookmark.tagPinyinInitials }, extraPinyinValues)
     }
     for (let i = 0; i < extraPinyinValues.length; i += 1) {
-      addSplitNgrams(gramPostings, shortPostings, extraPinyinValues[i], bookmarkIndex)
+      addSplitNgramsDedup(gramPostings, shortPostings, extraPinyinValues[i], bookmarkIndex, lightEpoch)
     }
 
     const literalText = getBookmarkLiteralSearchText(bookmark)
     if (literalText) {
-      addSplitNgrams(gramPostings, shortPostings, literalText, bookmarkIndex)
+      addSplitNgramsDedup(gramPostings, shortPostings, literalText, bookmarkIndex, lightEpoch)
     }
     if (bookmark.fullText) {
       (index.bodyBookmarkIds as number[]).push(bookmarkIndex)
-      // Short body queries scan the body-bearing subset. Avoid two additional
-      // dense posting sets for every one/two-character body fragment.
-      const fullText = bookmark.fullText
-      for (let offset = 0; offset + 3 <= fullText.length; offset += 1) {
-        addIndexPosting(bodyPostings, fullText.slice(offset, offset + 3), bookmarkIndex)
-      }
+      addBodyNgramsAndChars(bodyPostings, bodyCharPostings, bookmark.fullText, bookmarkIndex)
     }
 
     indexApproxTokensFromText(index, normalizedTitle, bookmarkIndex)
@@ -1959,12 +2397,57 @@ function addTitlePrefixCandidate(
     index.titlePrefixTop.set(prefix, top)
     index.titlePrefixScores.set(prefix, scores)
   }
-  const compact = URL_STRUCTURE_PATTERN.test(prefix.normalize('NFKC')) ? '' : getCompactTerm(prefix)
-  const score = relevanceFieldScore(normalizedTitle, prefix, 5000, 2600, 1600) + 320 +
+  const baseTitleScore = prefix.length === normalizedTitle.length
+    ? 5000
+    : 2600 + getBoundaryMatchBonus(normalizedTitle, 0, prefix.length, 40)
+  const baseScore = baseTitleScore + 320
+  if (top.length >= MAX_POPUP_SEARCH_RESULTS && baseScore + MAX_TITLE_DOMAIN_BOOST <= scores[scores.length - 1]) {
+    return
+  }
+  const normalizedPrefix = NON_ASCII_PREFIX_PATTERN.test(prefix) ? prefix.normalize('NFKC') : prefix
+  const compact = URL_STRUCTURE_PATTERN.test(normalizedPrefix) ? '' : getCompactTerm(prefix)
+  const score = baseScore +
     getDomainCorroborationScoreRaw(normalizedDomain, compactDomain, prefix, compact)
   if (top.length >= MAX_POPUP_SEARCH_RESULTS && score <= scores[scores.length - 1]) return
   // Input IDs already follow the tie order; insert only strictly better scores.
   // Unlike posting lists, this bounded cache follows relevance, not recency.
+  let position = top.length
+  while (position > 0 && score > scores[position - 1]) position--
+  top.splice(position, 0, bookmarkIndex)
+  scores.splice(position, 0, score)
+  if (top.length > MAX_POPUP_SEARCH_RESULTS) {
+    top.pop()
+    scores.pop()
+  }
+}
+
+function addTitlePinyinPrefixCandidate(
+  index: SearchAccelerationIndex,
+  prefix: string,
+  bookmarkIndex: number,
+  fullValue: string,
+  initials: boolean,
+  normalizedDomain: string,
+  compactDomain: string
+): void {
+  let top = index.titlePinyinPrefixTop.get(prefix)
+  let scores = index.titlePinyinPrefixScores.get(prefix)
+  if (!top || !scores) {
+    top = []
+    scores = []
+    index.titlePinyinPrefixTop.set(prefix, top)
+    index.titlePinyinPrefixScores.set(prefix, scores)
+  }
+  const baseFieldScore = prefix.length === fullValue.length
+    ? (initials ? 2400 : 3600)
+    : (initials ? 2000 : 2200) + getBoundaryMatchBonus(fullValue, 0, prefix.length, 40)
+  const baseScore = baseFieldScore + 280
+  if (top.length >= MAX_POPUP_SEARCH_RESULTS && baseScore + MAX_TITLE_DOMAIN_BOOST <= scores[scores.length - 1]) {
+    return
+  }
+  const score = baseScore +
+    (normalizedDomain ? getDomainCorroborationScoreRaw(normalizedDomain, compactDomain, prefix, prefix) : 0)
+  if (top.length >= MAX_POPUP_SEARCH_RESULTS && score <= scores[scores.length - 1]) return
   let position = top.length
   while (position > 0 && score > scores[position - 1]) position--
   top.splice(position, 0, bookmarkIndex)
@@ -1987,22 +2470,9 @@ function getSearchAccelerationIndex(
   return null
 }
 
-function collectSearchNgrams(
-  value: string,
-  addGram: (gram: string) => void,
-  addShort: (short: string) => void
-): void {
-  const text = String(value || '')
-  for (let start = 0; start < text.length; start += 1) {
-    if (start + 3 <= text.length) addGram(text.slice(start, start + 3))
-    if (start + 2 <= text.length) addShort(text.slice(start, start + 2))
-    addShort(text[start])
-  }
-}
-
 function addIndexPosting(
-  postings: Map<string, PostingList>,
-  key: string,
+  postings: Map<number, PostingList>,
+  key: number,
   bookmarkIndex: number
 ): void {
   let list = postings.get(key) as number[] | undefined
@@ -2049,29 +2519,162 @@ function getIndexedSearchCandidates(
       const prefixSet = new Set<number>(prefixIds)
       for (const id of readCompactExactTitle(index.exactTitles, term)) prefixSet.add(id)
       for (const id of readCompactExactTitle(index.exactTitles, parsedQuery.compactQuery)) prefixSet.add(id)
+      const pyPrefixForLiteral = parsedQuery.compactQuery && parsedQuery.compactQuery.length <= TITLE_PREFIX_MAX_LENGTH
+        ? index.titlePinyinPrefixTop.get(parsedQuery.compactQuery)
+        : undefined
+      if (pyPrefixForLiteral) {
+        for (const id of pyPrefixForLiteral) prefixSet.add(id)
+      }
       const prefix = [...prefixSet]
       const prefixResults = rankIndexedCandidates(index.bookmarks, prefix, parsedQuery, terms, limit)
       // Prefixes retain their best title/host evidence, not just the newest IDs.
       // Exact raw/compact/pinyin titles are checked separately. The other tiers,
       // including bounded corroboration, cannot reach the raw-prefix floor.
       if (prefixResults.length >= limit && prefixResults[limit - 1].score >= 2920) return prefixResults
+    } else if (
+      term.length <= TITLE_PREFIX_MAX_LENGTH &&
+      !index.titleAltPrefixSet.has(term) &&
+      (!parsedQuery.compactQuery || !index.titleAltPrefixSet.has(parsedQuery.compactQuery))
+    ) {
+      const pyKey = parsedQuery.compactQuery || term
+      const pyPrefixIds = pyKey.length <= TITLE_PREFIX_MAX_LENGTH ? index.titlePinyinPrefixTop.get(pyKey) : undefined
+      if (pyPrefixIds?.length) {
+        const pySet = new Set<number>(pyPrefixIds)
+        for (const id of readCompactExactTitle(index.exactTitles, term)) pySet.add(id)
+        for (const id of readCompactExactTitle(index.exactTitles, pyKey)) pySet.add(id)
+        const pyResults = rankIndexedCandidates(index.bookmarks, [...pySet], parsedQuery, terms, limit)
+        // Without literal or compact title prefixes, any candidate outside
+        // exactTitles + titlePinyinPrefixTop is capped at substring + term + domain = 2280.
+        if (pyResults.length >= limit && pyResults[limit - 1].score > 2280) return pyResults
+      }
     }
   }
+  const excludedPostings = parsedQuery.excludedTerms.length
+    ? parsedQuery.excludedTerms.map(term => getTermPostings(index, term))
+    : undefined
   if (terms.length && !isCustomSort) {
     const titleLists = terms.map(term => getTitleTermPostings(index, term))
-    const titleResults = rankIndexedCandidates(index.bookmarks, intersectPostingLists(titleLists), parsedQuery, terms, limit)
+    const titleCandidates = intersectPostingLists(titleLists)
+    let titleResults: RankedSearchBookmark[]
+    if (terms.length === 1 && titleCandidates.length > limit * 2) {
+      const term = terms[0]
+      const exactSet = new Set<number>()
+      for (const id of readCompactExactTitle(index.exactTitles, term)) exactSet.add(id)
+      if (!parsedQuery.phraseTerms.length && parsedQuery.compactQuery) {
+        for (const id of readCompactExactTitle(index.exactTitles, parsedQuery.compactQuery)) exactSet.add(id)
+      }
+      const hasLiteralPrefix = term.length > TITLE_PREFIX_MAX_LENGTH || index.titlePrefixTop.has(term)
+      const compactKey = parsedQuery.phraseTerms.length ? '' : parsedQuery.compactQuery
+      const hasAltPrefix = Boolean(compactKey) && (
+        compactKey.length > TITLE_PREFIX_MAX_LENGTH ||
+        index.titleAltPrefixSet.has(compactKey)
+      )
+      const hasPinyinPrefix = Boolean(compactKey) && (
+        compactKey.length > TITLE_PREFIX_MAX_LENGTH ||
+        index.titlePinyinPrefixTop.has(compactKey)
+      )
+      const maxNonExactTitleBase = hasPinyinPrefix ? 3600 : hasLiteralPrefix ? 2640 : hasAltPrefix ? 2240 : 1640
+      const nonExactCeiling = maxNonExactTitleBase + 320 + MAX_TITLE_DOMAIN_BOOST + (parsedQuery.recencyHint ? 120 : 0) + maxFrecencyBoost
+      if (exactSet.size === 0) {
+        titleResults = rankIndexedCandidates(index.bookmarks, titleCandidates, parsedQuery, terms, limit, {
+          nonExactScoreCeiling: nonExactCeiling,
+          excludedPostings,
+          hasAltPrefix
+        })
+      } else {
+        const exactIds = [...exactSet].sort((a, b) => a - b)
+        const exactRanked = rankIndexedCandidates(index.bookmarks, exactIds, parsedQuery, terms, limit, {
+          excludedPostings
+        })
+        if (exactRanked.length >= limit && exactRanked[limit - 1].score > nonExactCeiling) {
+          titleResults = exactRanked
+        } else {
+          const restRanked = rankIndexedCandidates(index.bookmarks, titleCandidates, parsedQuery, terms, limit, {
+            nonExactScoreCeiling: nonExactCeiling,
+            precheckedIds: exactSet,
+            excludedPostings,
+            hasAltPrefix
+          })
+          const merged = createTopKCollector<RankedSearchBookmark>(limit, rankedComparator(parsedQuery))
+          for (const item of exactRanked) merged.add(item)
+          for (const item of restRanked) merged.add(item)
+          titleResults = merged.sortedValues()
+        }
+      }
+    } else {
+      titleResults = rankIndexedCandidates(index.bookmarks, titleCandidates, parsedQuery, terms, limit, {
+        excludedPostings
+      })
+    }
     const partialTitleBoost = MAX_TITLE_DOMAIN_BOOST * (terms.length - 1) / terms.length
     const otherFieldBound = 1820 + partialTitleBoost + (terms.length > 1 ? 48 : 0) + (parsedQuery.recencyHint ? 120 : 0) + maxFrecencyBoost
     if (titleResults.length >= limit && titleResults[limit - 1].score > otherFieldBound) return titleResults
   }
-  const postings = terms.map(term => getTermPostings(index, term))
-  const candidates = terms.length
-    ? intersectPostingLists(postings)
-    : bookmarks.map((_bookmark, id) => id)
-  const direct = rankIndexedCandidates(index.bookmarks, candidates, parsedQuery, terms, limit)
+  let direct: RankedSearchBookmark[]
+  if (terms.length === 1 && !isCustomSort && index.bodyBookmarkIds.length > 0) {
+    // Two-tier light-vs-body ranking: score metadata matches first, then scan
+    // body-only matches without materializing derived metadata and stop as soon
+    // as the top-K heap is saturated at the exact body-only score ceiling.
+    const term = terms[0]
+    const lightCandidates = getLightTermPostings(index, term)
+    const collector = createTopKCollector<RankedSearchBookmark>(limit, rankedComparator(parsedQuery))
+    if (lightCandidates.length > 0) {
+      const lightRanked = rankIndexedCandidates(index.bookmarks, lightCandidates, parsedQuery, terms, limit, {
+        excludedPostings
+      })
+      for (const item of lightRanked) collector.add(item)
+    }
+    const bodyOnlyCeiling = 40 + (parsedQuery.recencyHint ? 120 : 0) + maxFrecencyBoost
+    const needBody = collector.size < limit || collector.worst!.score <= bodyOnlyCeiling
+    if (needBody) {
+      const bodyCandidates = getBodyTermPostings(index, term)
+      const hasLight = lightCandidates.length > 0
+      const hasExcludedTerms = parsedQuery.excludedTerms.length > 0
+      const extraPhrases = parsedQuery.phraseTerms.filter(phrase => phrase !== term)
+      forEachPostingId(bodyCandidates, (bookmarkIndex) => {
+        const bookmark = index.bookmarks[bookmarkIndex]
+        if (collector.size >= limit) {
+          const worst = collector.worst!
+          if (worst.score > bodyOnlyCeiling ||
+            (worst.score === bodyOnlyCeiling && compareBookmarkOrder(bookmark, worst.bookmark) >= 0)) {
+            return false
+          }
+        }
+        if (hasLight && postingContainsId(lightCandidates, bookmarkIndex)) return
+        if (!matchesCheapCandidateFilters(bookmark, parsedQuery)) return
+        const fullText = bookmark.fullText
+        if (!fullText || !fullText.includes(term)) return
+        if (extraPhrases.length && !extraPhrases.every(phrase => hasBookmarkLiteralTerm(bookmark, phrase))) return
+        if (hasExcludedTerms) {
+          if (excludedPostings) {
+            for (let i = 0; i < excludedPostings.length; i += 1) {
+              if (postingContainsId(excludedPostings[i], bookmarkIndex) &&
+                hasBookmarkLiteralTerm(bookmark, parsedQuery.excludedTerms[i])) {
+                return
+              }
+            }
+          } else if (!matchesExcludedTermsFilter(bookmark, parsedQuery)) {
+            return
+          }
+        }
+        const score = 40 + (parsedQuery.recencyHint ? getBookmarkRecencyBoost(bookmark) : 0) + getBookmarkFrecencyBoost(bookmark)
+        collector.add({ bookmark, score })
+      })
+    }
+    direct = collector.sortedValues()
+  } else {
+    const postings = terms.map(term => getTermPostings(index, term))
+    const candidates = terms.length
+      ? intersectPostingLists(postings)
+      : bookmarks.map((_bookmark, id) => id)
+    direct = rankIndexedCandidates(index.bookmarks, candidates, parsedQuery, terms, limit, {
+      excludedPostings
+    })
+  }
   if (!shouldRecoverSearch(parsedQuery, direct)) return direct
   // Recover misspellings through a vocabulary index, including errors in the
   // first letters. Never weaken quoted phrases or any structured filters.
+  const postings = terms.map(term => getTermPostings(index, term))
   parsedQuery.approximateDistances = terms.map(term =>
     parsedQuery.phraseTerms.includes(term) ? new Map<string, number>() : getApproximateIndexedTerms(index, term)
   )
@@ -2097,7 +2700,12 @@ function getRecoveredTermPostings(index: SearchAccelerationIndex, term: string):
     minimumCost = Math.min(minimumCost, cost)
   }
   if (canRecoverTitleTerm(term)) {
-    const titleCandidates = intersectPostingLists([...new Set(term)].map(char => index.titlePostings.get(char) || []))
+    const titleCandidates = intersectPostingLists([...new Set(term)].map(char => {
+      const key = char.length === 1
+        ? packUnified1Key(char.charCodeAt(0))
+        : packUnified2Key(char.charCodeAt(0), char.charCodeAt(1))
+      return index.titlePostings.get(key) || []
+    }))
     if (/^[a-z]+$/.test(term)) {
       // Abbreviations use at least two words. Keep this cheap bound instead of
       // validating every possible abbreviation on a first, uncached query.
@@ -2105,16 +2713,16 @@ function getRecoveredTermPostings(index: SearchAccelerationIndex, term: string):
       if (titleCandidates.length) minimumCost = Math.min(minimumCost, 2)
     } else {
       const recoveredTitles: number[] = []
-      for (const id of titleCandidates) {
+      forEachPostingId(titleCandidates, (id) => {
         const bookmark = index.bookmarks[id]
         const derived = getBookmarkDerived(bookmark)
         // Literal titles already have postings and pay no recovery cost.
-        if (derived.compactFields[0].value.includes(term)) continue
+        if (derived.compactFields[0].value.includes(term)) return
         const cost = chineseTitleFragmentCost(derived.compactFields[0].value, term)
-        if (cost === null) continue
+        if (cost === null) return
         recoveredTitles.push(id)
         minimumCost = Math.min(minimumCost, cost)
-      }
+      })
       lists.push(recoveredTitles)
     }
   }
@@ -2138,40 +2746,117 @@ function getTitleTermPostings(index: SearchAccelerationIndex, term: string): Pos
   const cached = index.titleTermCache.get(term)
   if (cached) return cached
   const compact = getCompactTerm(term)
-  const raw = getGramPostings(index.titlePostings, index.titlePostings, term)
+  const raw = getUnifiedGramPostings(index.titlePostings, term)
   const postings = compact && compact !== term
-    ? mergePostingLists([raw, getGramPostings(index.titlePostings, index.titlePostings, compact)])
+    ? mergePostingLists([raw, getUnifiedGramPostings(index.titlePostings, compact)])
     : raw
   index.titleTermCache.set(term, postings)
   prunePostingCache(index.titleTermCache)
   return postings
 }
 
-
 function intersectPostingLists(postingLists: PostingList[]): PostingList {
   if (!postingLists.length) return []
   if (postingLists.length === 1) return postingLists[0]
-  const sorted = postingLists.slice().sort((left, right) => left.length - right.length)
-  const firstPostings = sorted[0]
-  if (!firstPostings.length) return []
-  const remainingPostings = sorted.slice(1)
+
+  const arrays: ArrayPostingList[] = []
+  const bitsets: CompactBitsetPosting[] = []
+  for (let i = 0; i < postingLists.length; i += 1) {
+    const list = postingLists[i]
+    if (!list.length) return []
+    if (isBitsetPosting(list)) bitsets.push(list)
+    else arrays.push(list)
+  }
+
+  if (arrays.length === 0) {
+    // Bitset-only intersection: tight bitwise AND loop.
+    bitsets.sort((a, b) => a.length - b.length)
+    let wordCount = bitsets[0].words.length
+    for (let i = 1; i < bitsets.length; i += 1) {
+      if (bitsets[i].words.length < wordCount) wordCount = bitsets[i].words.length
+    }
+    const out = new Uint32Array(wordCount)
+    let count = 0
+    for (let w = 0; w < wordCount; w += 1) {
+      let word = bitsets[0].words[w]
+      for (let b = 1; b < bitsets.length && word !== 0; b += 1) {
+        word &= bitsets[b].words[w]
+      }
+      out[w] = word
+      if (word !== 0) count += popcount32(word)
+    }
+    if (count === 0) return []
+    if (count <= wordCount) {
+      const sparse: number[] = []
+      for (let w = 0; w < wordCount; w += 1) {
+        let word = out[w]
+        const base = w << 5
+        while (word !== 0) {
+          const lsb = word & -word
+          sparse.push(base | (31 - Math.clz32(lsb)))
+          word ^= lsb
+        }
+      }
+      return sparse
+    }
+    return { isBitset: true, words: out, length: count }
+  }
+
+  arrays.sort((left, right) => left.length - right.length)
+  const firstPostings = arrays[0]
+  const remainingArrays = arrays.slice(1)
   const intersections: number[] = []
-  const cursors = new Int32Array(remainingPostings.length)
+  const cursors = remainingArrays.length ? new Int32Array(remainingArrays.length) : null
 
   for (let idx = 0; idx < firstPostings.length; idx += 1) {
     const bookmarkIndex = firstPostings[idx]
     let matches = true
-    for (let listIndex = 0; listIndex < remainingPostings.length; listIndex += 1) {
-      const postings = remainingPostings[listIndex]
-      let cursor = cursors[listIndex]
-      const postingsLen = postings.length
-      while (cursor < postingsLen && postings[cursor] < bookmarkIndex) {
-        cursor += 1
+    if (bitsets.length) {
+      const wordIdx = bookmarkIndex >>> 5
+      const bitMask = 1 << (bookmarkIndex & 31)
+      for (let b = 0; b < bitsets.length; b += 1) {
+        const words = bitsets[b].words
+        if (wordIdx >= words.length || (words[wordIdx] & bitMask) === 0) {
+          matches = false
+          break
+        }
       }
-      cursors[listIndex] = cursor
-      if (cursor >= postingsLen || postings[cursor] !== bookmarkIndex) {
-        matches = false
-        break
+      if (!matches) continue
+    }
+    if (cursors) {
+      for (let listIndex = 0; listIndex < remainingArrays.length; listIndex += 1) {
+        const postings = remainingArrays[listIndex]
+        let cursor = cursors[listIndex]
+        const postingsLen = postings.length
+        // Gallop / binary search when the target list is much larger than remaining scan.
+        if (cursor < postingsLen && postings[cursor] < bookmarkIndex) {
+          if (postingsLen - cursor > 32) {
+            let step = 1
+            let hi = cursor + step
+            while (hi < postingsLen && postings[hi] < bookmarkIndex) {
+              cursor = hi
+              step <<= 1
+              hi = cursor + step
+            }
+            let lo = cursor + 1
+            hi = Math.min(hi, postingsLen - 1)
+            while (lo <= hi) {
+              const mid = (lo + hi) >>> 1
+              if (postings[mid] < bookmarkIndex) lo = mid + 1
+              else hi = mid - 1
+            }
+            cursor = lo
+          } else {
+            while (cursor < postingsLen && postings[cursor] < bookmarkIndex) {
+              cursor += 1
+            }
+          }
+        }
+        cursors[listIndex] = cursor
+        if (cursor >= postingsLen || postings[cursor] !== bookmarkIndex) {
+          matches = false
+          break
+        }
       }
     }
     if (matches) {
@@ -2180,6 +2865,47 @@ function intersectPostingLists(postingLists: PostingList[]): PostingList {
   }
 
   return intersections
+}
+
+function getLightTermPostings(index: SearchAccelerationIndex, term: string): PostingList {
+  const cached = index.lightTermPostingCache.get(term)
+  if (cached) return cached
+  const compact = getCompactTerm(term)
+  const raw = getSplitGramPostings(index.gramPostings, index.shortPostings, term)
+  const postings = compact && compact !== term
+    ? mergePostingLists([raw, getSplitGramPostings(index.gramPostings, index.shortPostings, compact)])
+    : raw
+  index.lightTermPostingCache.set(term, postings)
+  prunePostingCache(index.lightTermPostingCache)
+  return postings
+}
+
+function getBodyTermPostings(index: SearchAccelerationIndex, text: string): PostingList {
+  const len = text.length
+  if (!len || !index.bodyBookmarkIds.length) return []
+  const cached = index.bodyTermPostingCache.get(text)
+  if (cached) return cached
+  let result: PostingList
+  if (len === 1) {
+    result = index.bodyCharPostings.get(text.charCodeAt(0)) || []
+  } else if (len === 2) {
+    const c0 = text.charCodeAt(0)
+    const c1 = text.charCodeAt(1)
+    const list0 = index.bodyCharPostings.get(c0)
+    if (!list0) {
+      result = []
+    } else if (c0 === c1) {
+      result = list0
+    } else {
+      const list1 = index.bodyCharPostings.get(c1)
+      result = list1 ? (list0 === list1 ? list0 : intersectPostingLists([list0, list1])) : []
+    }
+  } else {
+    result = getTrigramOnlyPostings(index.bodyPostings, text)
+  }
+  index.bodyTermPostingCache.set(text, result)
+  prunePostingCache(index.bodyTermPostingCache)
+  return result
 }
 
 function getTermPostings(index: SearchAccelerationIndex, term: string): PostingList {
@@ -2197,27 +2923,104 @@ function getTermPostings(index: SearchAccelerationIndex, term: string): PostingL
 
 function getTextPostings(index: SearchAccelerationIndex, text: string): PostingList {
   return mergePostingLists([
-    getGramPostings(index.gramPostings, index.shortPostings, text),
-    text.length < 3 ? index.bodyBookmarkIds : getGramPostings(index.bodyPostings, index.bodyPostings, text)
+    getSplitGramPostings(index.gramPostings, index.shortPostings, text),
+    getBodyTermPostings(index, text)
   ])
 }
 
-function getGramPostings(grams: Map<string, PostingList>, shorts: Map<string, PostingList>, text: string): PostingList {
-  if (text.length < 3) return shorts.get(text) || []
+function getTrigramOnlyPostings(grams: Map<number, PostingList>, text: string): PostingList {
+  const len = text.length
+  if (len < 3) return []
   const lists: PostingList[] = []
-  const seen = new Set<string>()
-  for (let offset = 0; offset + 3 <= text.length; offset++) {
-    const gram = text.slice(offset, offset + 3)
-    if (seen.has(gram)) continue
-    seen.add(gram)
-    const list = grams.get(gram)
+  const seen = new Set<number>()
+  let c0 = text.charCodeAt(0)
+  let c1 = text.charCodeAt(1)
+  for (let i = 2; i < len; i += 1) {
+    const c2 = text.charCodeAt(i)
+    const key = packTrigramKey(c0, c1, c2)
+    c0 = c1
+    c1 = c2
+    if (seen.has(key)) continue
+    seen.add(key)
+    const list = grams.get(key)
     if (!list) return []
-    lists.push(list)
+    if (lists.indexOf(list) === -1) lists.push(list)
   }
   return intersectPostingLists(lists)
 }
 
-function mergeTwoSortedPostings(a: PostingList, b: PostingList): number[] {
+function getSplitGramPostings(
+  grams: Map<number, PostingList>,
+  shorts: Map<number, PostingList>,
+  text: string
+): PostingList {
+  const len = text.length
+  if (!len) return []
+  if (len === 1) return shorts.get(packShort1Key(text.charCodeAt(0))) || []
+  if (len === 2) return shorts.get(packShort2Key(text.charCodeAt(0), text.charCodeAt(1))) || []
+  return getTrigramOnlyPostings(grams, text)
+}
+
+function getUnifiedGramPostings(postings: Map<number, PostingList>, text: string): PostingList {
+  const len = text.length
+  if (!len) return []
+  if (len === 1) return postings.get(packUnified1Key(text.charCodeAt(0))) || []
+  if (len === 2) return postings.get(packUnified2Key(text.charCodeAt(0), text.charCodeAt(1))) || []
+  const lists: PostingList[] = []
+  const seen = new Set<number>()
+  let c0 = text.charCodeAt(0)
+  let c1 = text.charCodeAt(1)
+  for (let i = 2; i < len; i += 1) {
+    const c2 = text.charCodeAt(i)
+    const key = packUnified3Key(c0, c1, c2)
+    c0 = c1
+    c1 = c2
+    if (seen.has(key)) continue
+    seen.add(key)
+    const list = postings.get(key)
+    if (!list) return []
+    if (lists.indexOf(list) === -1) lists.push(list)
+  }
+  return intersectPostingLists(lists)
+}
+
+function mergeTwoBitsets(a: CompactBitsetPosting, b: CompactBitsetPosting): CompactBitsetPosting {
+  const maxLen = Math.max(a.words.length, b.words.length)
+  const out = new Uint32Array(maxLen)
+  let count = 0
+  for (let w = 0; w < maxLen; w += 1) {
+    const word = (w < a.words.length ? a.words[w] : 0) | (w < b.words.length ? b.words[w] : 0)
+    out[w] = word
+    if (word !== 0) count += popcount32(word)
+  }
+  return { isBitset: true, words: out, length: count }
+}
+
+function mergeBitsetAndArray(bitset: CompactBitsetPosting, array: ArrayPostingList): CompactBitsetPosting {
+  const maxId = array.length ? array[array.length - 1] : 0
+  const neededWords = Math.max(bitset.words.length, (maxId >>> 5) + 1)
+  const out = new Uint32Array(neededWords)
+  out.set(bitset.words)
+  let added = 0
+  for (let i = 0; i < array.length; i += 1) {
+    const id = array[i]
+    const w = id >>> 5
+    const bit = 1 << (id & 31)
+    if ((out[w] & bit) === 0) {
+      out[w] |= bit
+      added += 1
+    }
+  }
+  return { isBitset: true, words: out, length: bitset.length + added }
+}
+
+function mergeTwoSortedPostings(a: PostingList, b: PostingList): PostingList {
+  if (isBitsetPosting(a)) {
+    return isBitsetPosting(b) ? mergeTwoBitsets(a, b) : mergeBitsetAndArray(a, b)
+  }
+  if (isBitsetPosting(b)) {
+    return mergeBitsetAndArray(b, a)
+  }
   const out: number[] = []
   let i = 0
   let j = 0
@@ -2288,7 +3091,7 @@ function prunePostingCache<T>(cache: Map<string, T>): void {
   }
 }
 
-function matchesSearchCandidateFilters(
+function matchesCheapCandidateFilters(
   bookmark: PopupSearchBookmark,
   parsedQuery: ParsedPopupSearchQuery
 ): boolean {
@@ -2356,12 +3159,26 @@ function matchesSearchCandidateFilters(
   if (excludedHasFilters.includes('duplicate') && Boolean(bookmark.isDuplicate)) return false
   if (hasFilters.includes('broken') && !bookmark.isBroken) return false
   if (excludedHasFilters.includes('broken') && Boolean(bookmark.isBroken)) return false
-  if (parsedQuery.excludedTerms.some(term => hasBookmarkLiteralTerm(bookmark, term))) return false
   if (parsedQuery.dateRange) {
     const date = Number(bookmark.dateAdded)
     if (!Number.isFinite(date) || date < parsedQuery.dateRange.from || date >= parsedQuery.dateRange.to) return false
   }
   return true
+}
+
+function matchesExcludedTermsFilter(
+  bookmark: PopupSearchBookmark,
+  parsedQuery: ParsedPopupSearchQuery
+): boolean {
+  return !parsedQuery.excludedTerms.some(term => hasBookmarkLiteralTerm(bookmark, term))
+}
+
+function matchesSearchCandidateFilters(
+  bookmark: PopupSearchBookmark,
+  parsedQuery: ParsedPopupSearchQuery
+): boolean {
+  return matchesCheapCandidateFilters(bookmark, parsedQuery) &&
+    matchesExcludedTermsFilter(bookmark, parsedQuery)
 }
 
 function getBookmarkSearchText(bookmark: PopupSearchBookmark): string {

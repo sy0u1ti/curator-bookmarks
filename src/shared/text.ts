@@ -1,12 +1,29 @@
+const NON_ASCII_PATTERN = /[^\x00-\x7F]/
+const ASCII_COMPACT_STRIP_PATTERN = /[^a-z0-9+#]+/g
+const UNICODE_COMPACT_STRIP_PATTERN = /[^\p{L}\p{N}+#]+/gu
+const WHITESPACE_COLLAPSE_PATTERN = /[\t\r\n\f\v\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000\ufeff]| {2}/
+
 export function normalizeText(value: unknown): string {
-  return String(value || '')
-    .toLowerCase()
-    .replace(/\s+/g, ' ')
-    .trim()
+  if (!value) {
+    return ''
+  }
+  const raw = typeof value === 'string' ? value : String(value)
+  const trimmed = raw.trim()
+  if (!trimmed) {
+    return ''
+  }
+  const lowered = trimmed.toLowerCase()
+  return WHITESPACE_COLLAPSE_PATTERN.test(lowered)
+    ? lowered.replace(/\s+/g, ' ')
+    : lowered
 }
 
 export function stripCommonUrlPrefix(value: unknown): string {
-  return String(value || '').replace(/^\s*(https?:\/\/)?(www\.)?/i, '')
+  if (!value) {
+    return ''
+  }
+  const raw = typeof value === 'string' ? value : String(value)
+  return raw.replace(/^\s*(https?:\/\/)?(www\.)?/i, '')
 }
 
 export function normalizeUrl(url: unknown): string {
@@ -14,8 +31,17 @@ export function normalizeUrl(url: unknown): string {
 }
 
 export function normalizeSearchTextCompact(value: unknown): string {
-  return normalizeText(stripCommonUrlPrefix(String(value || '').normalize('NFKC')))
-    .replace(/[^\p{L}\p{N}+#]+/gu, '')
+  if (!value) {
+    return ''
+  }
+  const raw = typeof value === 'string' ? value : String(value)
+  if (!NON_ASCII_PATTERN.test(raw)) {
+    return stripCommonUrlPrefix(raw)
+      .toLowerCase()
+      .replace(ASCII_COMPACT_STRIP_PATTERN, '')
+  }
+  return normalizeText(stripCommonUrlPrefix(raw.normalize('NFKC')))
+    .replace(UNICODE_COMPACT_STRIP_PATTERN, '')
     .trim()
 }
 
