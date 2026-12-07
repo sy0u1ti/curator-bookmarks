@@ -1550,6 +1550,121 @@ function testModelReasoningProfiles(): void {
     anthropicCapabilities['claude-opus-4-8']?.levels.length === 5,
     'Anthropic Models API capability flags should be detected'
   )
+
+  const bareEffortCapabilities = extractModelReasoningCapabilities({
+    data: [{
+      id: 'auto/gemini-4-neon',
+      capabilities: {
+        effort: { supported: true }
+      }
+    }]
+  })
+  assert(
+    !bareEffortCapabilities['auto/gemini-4-neon'],
+    'effort.supported=true without enumerated levels must not create an empty capability that disables effort'
+  )
+
+  for (const model of ['auto/gemini-4-neon', 'auto/gemini-4-hydrogen']) {
+    const profile = getModelReasoningProfile(model)
+    assert(profile.supported, `${model} must keep reasoning effort adjustable`)
+    assert(
+      profile.levels.join(',') === 'default,low,medium,high,xhigh',
+      `${model} should expose default plus low through xhigh`
+    )
+    const defaultBody = buildAiProviderConnectivityRequestBody({
+      baseUrl: 'https://gateway.example/v1',
+      model,
+      apiStyle: 'chat_completions',
+      reasoningEffort: 'default'
+    }) as Record<string, any>
+    assert(!('reasoning_effort' in defaultBody), `${model} default should omit reasoning_effort`)
+    const xhighBody = buildAiProviderConnectivityRequestBody({
+      baseUrl: 'https://gateway.example/v1',
+      model,
+      apiStyle: 'chat_completions',
+      reasoningEffort: 'xhigh'
+    }) as Record<string, any>
+    assert(xhighBody.reasoning_effort === 'xhigh', `${model} should send explicit xhigh reasoning_effort`)
+  }
+
+  for (const model of [
+    'auto/gemini-4-carbon',
+    'auto/gemini-4-argon',
+    'gemini-3.7-flash',
+    'gemini-3.8-flash',
+    'gemini-pro-latest',
+    'gemini-flash-latest'
+  ]) {
+    const profile = getModelReasoningProfile(model)
+    assert(profile.supported && profile.levels.join(',') === 'default,low,medium,high', `${model} should expose default plus low through high`)
+  }
+  assert(
+    getModelReasoningProfile('gemini-flash-lite-latest').levels.join(',') === 'default,minimal,low,medium,high',
+    'gemini-flash-lite-latest should expose default plus minimal through high'
+  )
+
+  assert(
+    getModelReasoningProfile('auto/claude-opus-5-5').levels.join(',') === 'low,medium,high,xhigh,max',
+    'Claude Opus 5.5 should expose low through max'
+  )
+  assert(
+    getModelReasoningProfile('claude-haiku-5-5').levels.join(',') === 'low,medium,high,xhigh,max',
+    'Claude Haiku 5.5 should expose low through max'
+  )
+  assert(
+    getModelReasoningProfile('agentrouter/gpt-6.2-sol').levels.join(',') === 'default,low,medium,high,xhigh,max',
+    'GPT-6.2 Sol should expose default plus low through max'
+  )
+  assert(
+    getModelReasoningProfile('gpt-6-sol').levels.join(',') === 'default,none,low,medium,high,xhigh,max',
+    'GPT-6 Sol should expose default, none, and low through max'
+  )
+  for (const model of ['auto/minimax-m3.1-flash', 'auto/minimax-m4']) {
+    assert(
+      getModelReasoningProfile(model).levels.join(',') === 'default,low,medium,high,xhigh,max',
+      `${model} should expose default plus low through max`
+    )
+  }
+  assert(
+    getModelReasoningProfile('MiniMax-M3.1-Flash', null, minimaxDirectContext).levels.join(',') === 'default,low,medium,high,xhigh,max',
+    'direct MiniMax M3.1 Flash should expose effort levels instead of toggle-only'
+  )
+  assert(
+    getModelReasoningProfile('MiniMax-M4', null, minimaxDirectContext).levels.join(',') === 'default,low,medium,high,xhigh,max',
+    'direct MiniMax M4 should expose effort levels instead of being disabled'
+  )
+  for (const model of ['glm-5.3', 'glm-5.3-flash', 'glm-5.4']) {
+    assert(
+      getModelReasoningProfile(model).levels.join(',') === 'default,low,high,max',
+      `${model} should expose default, low, high, and max`
+    )
+    assert(
+      getModelReasoningProfile(model, null, { baseUrl: 'https://open.bigmodel.cn/api/paas/v4', apiStyle: 'chat_completions' }).levels.join(',') === 'default,low,high,max',
+      `direct Zhipu ${model} should expose effort levels instead of being disabled`
+    )
+  }
+
+  for (const model of ['gemini-5-pro', 'deepseek-v5', 'grok-5', 'glm-6']) {
+    const profile = getModelReasoningProfile(model)
+    assert(
+      profile.supported && profile.source === 'fallback',
+      `unlisted future model ${model} should fall back to adjustable levels instead of being disabled`
+    )
+  }
+
+  for (const legacyModel of [
+    'gemini-1.5-pro',
+    'gemini-2.0-flash',
+    'google/gemini-pro',
+    'deepseek-chat',
+    'deepseek-v3',
+    'grok-3',
+    'grok-4',
+    'glm-4.7',
+    'glm-5'
+  ]) {
+    assert(!getModelReasoningProfile(legacyModel).supported, `legacy non-effort model ${legacyModel} should remain disabled`)
+  }
 }
 
 function testSchemaValidation(): void {

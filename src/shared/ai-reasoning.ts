@@ -180,6 +180,8 @@ const REASONING_RULES: ReasoningRule[] = [
   { test: /moonshot-v1/, levels: NONE, note: '该模型不支持推理强度' },
 
   // OpenAI。none 是关闭推理，不计入“推理强度”滑块。
+  { test: /gpt-6(?:\.0)?-(?:sol|luna)(?:[-._/]|$)|gpt-6\.1-terra(?:[-._/]|$)/, levels: ['default', 'none', ...LOW_TO_MAX], note: '该 GPT-6 系模型支持关闭、轻度到最高；默认时保持省略' },
+  { test: /gpt-6(?:[._-]|$)/, levels: ['default', ...LOW_TO_MAX], note: '该 GPT-6 系模型支持轻度到最高共 5 档；默认时保持省略' },
   { test: /gpt-5(?:\.0)?-pro|o[0-9]+-pro/, levels: HIGH_ONLY, defaultEffort: 'high', mandatory: true, note: '该 Pro 模型固定为高强度' },
   { test: /gpt-5\.5-pro/, levels: ['medium', 'high', 'xhigh'], defaultEffort: 'high', mandatory: true, note: 'GPT-5.5 Pro 支持中、高、极高 3 档；默认高' },
   { test: /gpt-5\.4-pro/, levels: ['medium', 'high', 'xhigh'], defaultEffort: 'medium', mandatory: true, note: 'GPT-5.4 Pro 支持中、高、极高 3 档；默认中' },
@@ -195,7 +197,7 @@ const REASONING_RULES: ReasoningRule[] = [
   { test: /(?:^|\/)o[1-9](?:[.\-]|$)|(?:^|\/)o[1-9]-(?:mini|preview)/, levels: LOW_TO_HIGH, defaultEffort: 'medium', note: 'OpenAI o 系推理模型支持轻度、中、高 3 档' },
 
   // Anthropic Claude 原生 Models API 会返回精确 capability；以下规则供兼容服务商兜底。
-  { test: /claude-(?:fable-5|mythos-5|opus-4[-.]?(?:7|8)|sonnet-5)|(?:fable|mythos)[-_. ]?5/, levels: LOW_TO_MAX, defaultEffort: 'high', note: '该 Claude 模型支持轻度到最高共 5 档' },
+  { test: /claude-(?:fable-5|mythos-5|opus-4[-.]?(?:7|8)|(?:opus|sonnet|haiku)-5)|(?:fable|mythos)[-_. ]?5/, levels: LOW_TO_MAX, defaultEffort: 'high', note: '该 Claude 模型支持轻度到最高共 5 档' },
   { test: /claude-mythos-preview|mythos[-_. ]preview/, levels: LOW_MEDIUM_HIGH_MAX, defaultEffort: 'high', note: 'Claude Mythos Preview 支持轻度、中、高、最高 4 档' },
   { test: /claude-(?:opus-4[-.]?6|sonnet-4[-.]?6)/, levels: LOW_MEDIUM_HIGH_MAX, defaultEffort: 'high', note: '该 Claude 模型支持轻度、中、高、最高 4 档' },
   { test: /claude-opus-4[-.]?5/, levels: LOW_TO_HIGH, defaultEffort: 'high', note: 'Claude Opus 4.5 支持轻度、中、高 3 档' },
@@ -203,6 +205,11 @@ const REASONING_RULES: ReasoningRule[] = [
   { test: /claude|anthropic/, levels: LOW_TO_HIGH, defaultEffort: 'high', note: 'Claude 能力元数据不可用，按兼容档位显示轻度、中、高' },
 
   // Google Gemini OpenAI 兼容层的 reasoning_effort 映射。
+  { test: /gemini-4-(?:neon|hydrogen)(?:[-._/]|$)/, levels: ['default', ...LOW_TO_XHIGH], note: '该 Gemini 4 模型支持轻度到极高共 4 档；默认时保持省略' },
+  { test: /gemini-4-(?:argon|carbon)(?:[-._/]|$)/, levels: ['default', ...LOW_TO_HIGH], note: '该 Gemini 4 模型支持轻度、中、高 3 档；默认时保持省略' },
+  { test: /gemini-3\.[78]-flash(?:[-._/]|$)/, levels: ['default', ...LOW_TO_HIGH], note: '该 Gemini Flash 模型支持轻度、中、高 3 档；默认时保持省略' },
+  { test: /gemini-flash-lite-latest(?:[-._/]|$)/, levels: ['default', ...MINIMAL_TO_HIGH], note: 'Gemini Flash-Lite Latest 支持极简到高共 4 档；默认时保持省略' },
+  { test: /gemini-(?:pro|flash)-latest(?:[-._/]|$)/, levels: ['default', ...LOW_TO_HIGH], note: '该 Gemini Latest 模型支持轻度、中、高 3 档；默认时保持省略' },
   { test: /gemini-3\.1-pro/, levels: LOW_TO_HIGH, defaultEffort: 'high', note: 'Gemini 3.1 Pro 支持轻度、中、高 3 档' },
   { test: /gemini-3\.1-flash-lite-image/, levels: ['minimal', 'high'], defaultEffort: 'minimal', note: '该 Gemini 模型支持极简、高 2 档' },
   { test: /gemini-3\.1-flash-lite(?:[-._/]|$)/, levels: MINIMAL_TO_HIGH, defaultEffort: 'minimal', note: 'Gemini 3.1 Flash-Lite 支持极简、轻度、中、高 4 档' },
@@ -213,7 +220,7 @@ const REASONING_RULES: ReasoningRule[] = [
   { test: /gemini-2\.5-flash-lite/, levels: ['none', 'low', 'medium', 'high'], defaultEffort: 'none', note: 'Gemini 2.5 Flash-Lite 支持关闭、轻度、中、高；默认关闭' },
   { test: /gemini-2\.5-pro/, levels: ['default', 'low', 'medium', 'high'], note: 'Gemini 2.5 Pro 支持轻度、中、高；默认是动态思考' },
   { test: /gemini-2\.5-flash/, levels: ['default', 'none', 'low', 'medium', 'high'], note: 'Gemini 2.5 Flash 支持关闭、轻度、中、高；默认是动态思考' },
-  { test: /gemini/, levels: NONE, note: '该 Gemini 版本不支持推理强度' },
+  { test: /gemini-(?:1(?:\.\d+)?|2\.0)(?:[-._/]|$)|(?:^|\/)gemini-(?:pro|ultra|nano)(?:[-._/](?:\d|vision)|$)/, levels: NONE, note: '该 Gemini 版本不支持推理强度' },
 
   // 其他兼容模型。
   {
@@ -224,16 +231,18 @@ const REASONING_RULES: ReasoningRule[] = [
     note: 'DeepSeek V4.1 Flash 支持轻度、高、最高 3 档；默认高'
   },
   { test: /deepseek-(?:v4|reasoner|r1)/, levels: ['high', 'max'], defaultEffort: 'high', aliases: REAL_HIGH_MAX_ALIASES, note: 'DeepSeek V4 的真实强度只有高、最高 2 档' },
-  { test: /deepseek/, levels: NONE, note: '该 DeepSeek 对话模型不支持推理强度' },
+  { test: /deepseek-(?:chat|coder|v[123](?:[-._/]|$))/, levels: NONE, note: '该 DeepSeek 对话模型不支持推理强度' },
   { test: /grok.*non[-_.]?reasoning/, levels: NONE, note: '该 Grok 型号明确为 non-reasoning，不支持推理强度' },
   { test: /grok-4[._-]20.*reasoning/, levels: HIGH_ONLY, defaultEffort: 'high', mandatory: true, optionLabels: FIXED_LABELS, note: '该 Grok 4.20 reasoning 型号固定推理，厂家不提供可调强度' },
-  { test: /grok-4\.5/, levels: LOW_TO_HIGH, defaultEffort: 'high', note: 'Grok 4.5 支持轻度、中、高 3 档' },
-  { test: /grok-4\.3/, levels: ['default', 'none', 'low', 'medium', 'high'], note: 'Grok 4.3 支持关闭、轻度、中、高；厂商未公开默认档' },
+  { test: /grok-4\.[5-9]/, levels: LOW_TO_XHIGH, defaultEffort: 'high', note: '该 Grok 推理模型支持轻度到极高共 4 档' },
+  { test: /grok-4\.3/, levels: ['default', 'none', ...LOW_TO_XHIGH], note: 'Grok 4.3 支持关闭、轻度到极高；厂商未公开默认档' },
   { test: /grok-4\.[0-9]|grok-4-(?:latest|fast)/, levels: LOW_TO_HIGH, defaultEffort: 'high', note: '该 Grok 推理模型支持轻度、中、高 3 档' },
   { test: /grok-3-mini/, levels: LOW_HIGH, defaultEffort: 'low', note: 'Grok 3 mini 仅支持轻度、高 2 档' },
-  { test: /grok/, levels: NONE, note: '该 Grok 模型不支持推理强度' },
-  { test: /glm-5\.2/, levels: ['none', 'high', 'max'], defaultEffort: 'max', aliases: OFF_HIGH_MAX_ALIASES, note: 'GLM-5.2 的真实档位为关闭、高、最高；默认最高' },
-  { test: /glm/, levels: NONE, note: '该 GLM 版本使用思考开关而非强度' },
+  { test: /grok-(?:beta|vision-beta|[123](?:[-._/]|$)|4(?![.\d]|-(?:latest|fast))(?:[-._/]|$))/, levels: NONE, note: '该 Grok 模型不支持推理强度' },
+  { test: /glm-5[._-]?[34](?:[-._/]|$)/, levels: ['default', 'low', 'high', 'max'], note: '该 GLM 型号支持轻度、高、最高 3 档；默认时保持省略' },
+  { test: /glm-5[._-]?2(?:[-._/]|$)/, levels: ['none', 'high', 'max'], defaultEffort: 'max', aliases: OFF_HIGH_MAX_ALIASES, note: 'GLM-5.2 的真实档位为关闭、高、最高；默认最高' },
+  { test: /glm-(?:3|4|5(?:[._-]?[01]|v|-turbo|-air)?)(?:[-._/]|$)/, levels: NONE, note: '该 GLM 版本使用思考开关而非强度' },
+  { test: /minimax-m(?:3[._-]1|4)(?:[-._/]|$)/, levels: ['default', ...LOW_TO_MAX], note: '该 MiniMax 模型支持轻度到最高共 5 档；默认时保持省略' },
   { test: /qwen3[._-]?8-max-preview/, levels: ['low', 'medium', 'xhigh'], defaultEffort: 'xhigh', aliases: { minimal: 'low', high: 'xhigh', max: 'xhigh' }, note: 'Qwen 3.8 Max Preview 支持轻度、中、极高 3 档' },
   { test: /kimi-k3/, levels: ['low', 'high', 'max'], defaultEffort: 'max', mandatory: true, note: 'Kimi K3 支持轻度、高、最高 3 档，且不可关闭思考' },
   { test: /mistral-(?:small-(?:latest|2603)|medium-3-5)/, levels: ['default', 'none', 'minimal', 'low', 'medium', 'high', 'xhigh'], note: '该 Mistral 模型支持关闭到极高；厂商未公开默认档' }
@@ -1246,6 +1255,16 @@ function getProviderReasoningMatch(
         { levels: NONE, note: '智谱官方 OpenAI 兼容接口当前仅声明 Chat Completions' }
       )
     }
+    if (/glm-5[._-]?[34](?:[-._/]|$)/.test(model)) {
+      return makeProviderMatch(
+        getEffortTransport(apiStyle),
+        {
+          levels: ['default', 'low', 'high', 'max'],
+          note: '智谱该 GLM 型号支持轻度、高、最高 3 档；默认时保持省略'
+        },
+        true
+      )
+    }
     if (/glm-(?:5[._-]?2|[6-9])(?:[-._/]|$)/.test(model)) {
       return makeProviderMatch(
         { kind: 'effort_with_thinking', effortField: 'flat' },
@@ -1257,7 +1276,7 @@ function getProviderReasoningMatch(
         }
       )
     }
-    if (/glm-(?:4[._-](?:5v?|6v?|7)|5(?:v(?:[-._]?turbo)?)?)(?:[-._/]|$)/.test(model)) {
+    if (/glm-(?:4[._-](?:5v?|6v?|7)|5(?:[._-]?1|v(?:[-._]?turbo)?|-turbo)?)(?:[-._/]|$)/.test(model)) {
       return makeProviderMatch(
         { kind: 'thinking_toggle' },
         {
@@ -1277,6 +1296,16 @@ function getProviderReasoningMatch(
   }
 
   if (provider === 'minimax') {
+    if (/minimax-m(?:3[._-]1|4)(?:[-._/]|$)/.test(model)) {
+      return makeProviderMatch(
+        getEffortTransport(apiStyle),
+        {
+          levels: ['default', ...LOW_TO_MAX],
+          note: '该 MiniMax 模型支持轻度到最高共 5 档；默认时保持省略'
+        },
+        true
+      )
+    }
     if (apiStyle === 'responses') {
       if (/minimax-m3/.test(model)) {
         return makeProviderMatch(
@@ -2378,7 +2407,7 @@ function extractCapabilityFromEntry(entry: Record<string, unknown>): ModelReason
       return { levels: [] }
     }
     const explicitLevels = STRENGTH_ORDER.filter((level) => parseSupportedFlag(effort[level]) === true)
-    if (explicitLevels.length || parseSupportedFlag(effort) === true) {
+    if (explicitLevels.length) {
       return normalizeModelReasoningCapability({
         levels: explicitLevels,
         defaultEffort: effort.default_effort ?? effort.default,
