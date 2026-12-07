@@ -1,6 +1,7 @@
 import { displayUrl } from '../../shared/text.js'
 import { Button } from '../../ui/base/Button'
 import { CheckboxControl } from '../../ui/base/Checkbox'
+import { useListExit } from '../../ui/motion/useListExit'
 import {
   OPTION_LIST_ROW_CLASS,
   OPTION_LIST_SECTION_CLASS,
@@ -35,8 +36,9 @@ const REDIRECT_STATUS_BADGE_CLASS =
 
 export function RedirectResults() {
   const state = useRedirectResultsState()
+  const rows = useListExit(state.results, (result) => String(result.id), 'redirects')
 
-  if (!state.results.length) {
+  if (!rows.length) {
     return (
       <div className="mt-6 max-[760px]:mt-4">
         <OptionEmptyState
@@ -50,13 +52,22 @@ export function RedirectResults() {
 
   return (
     <div className={REDIRECT_RESULTS_LIST_CLASS}>
-      {state.results.map((result) => (
-        <RedirectResultCard
-          key={result.id}
-          locked={state.locked}
-          result={result}
-          selected={state.selectedIds.has(String(result.id))}
-        />
+      {rows.map((row) => (
+        <div
+          key={row.key}
+          ref={row.ref}
+          className="t-list-exit"
+          data-exiting={row.exiting ? 'true' : 'false'}
+          inert={row.exiting || undefined}
+        >
+          <div className="t-list-exit-inner">
+            <RedirectResultCard
+              locked={state.locked}
+              result={row.item}
+              selected={state.selectedIds.has(String(row.item.id))}
+            />
+          </div>
+        </div>
       ))}
     </div>
   )

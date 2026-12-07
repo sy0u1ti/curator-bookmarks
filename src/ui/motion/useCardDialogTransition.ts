@@ -12,12 +12,16 @@ import {
 export interface UseCardDialogTransitionOptions {
   open: boolean
   bookmarkId: string
+  sourceElement?: HTMLElement | null
   panelRef: RefObject<HTMLDivElement | null>
   titleRef: RefObject<HTMLHeadingElement | null>
   bodyRef: RefObject<HTMLDivElement | null>
 }
 
-function findOriginCardElement(bookmarkId: string): HTMLElement | null {
+function findOriginCardElement(
+  bookmarkId: string,
+  sourceElement?: HTMLElement | null
+): HTMLElement | null {
   if (typeof document === 'undefined') return null
   const escapedId = bookmarkId && typeof CSS !== 'undefined' && typeof CSS.escape === 'function'
     ? CSS.escape(bookmarkId)
@@ -28,10 +32,11 @@ function findOriginCardElement(bookmarkId: string): HTMLElement | null {
   const bookmarkCard = escapedId
     ? document.querySelector<HTMLElement>(`[data-bookmark-id="${escapedId}"]`)
     : null
+  const fallbackSource = sourceElement && sourceElement.isConnected ? sourceElement : null
   const activeTrigger = document.activeElement instanceof HTMLElement && document.activeElement !== document.body
     ? document.activeElement
     : null
-  return peekCard ?? bookmarkCard ?? activeTrigger
+  return peekCard ?? bookmarkCard ?? fallbackSource ?? activeTrigger
 }
 
 /**
@@ -43,6 +48,7 @@ function findOriginCardElement(bookmarkId: string): HTMLElement | null {
 export function useCardDialogTransition({
   open,
   bookmarkId,
+  sourceElement,
   panelRef,
   titleRef,
   bodyRef
@@ -52,7 +58,7 @@ export function useCardDialogTransition({
   const wasOpenRef = useRef(false)
 
   if (open && !wasOpenRef.current) {
-    const sourceEl = findOriginCardElement(bookmarkId)
+    const sourceEl = findOriginCardElement(bookmarkId, sourceElement)
     sourceCardRef.current = sourceEl
     const rect = readBoxRect(sourceEl)
     sourceRectRef.current = sourceEl && rect

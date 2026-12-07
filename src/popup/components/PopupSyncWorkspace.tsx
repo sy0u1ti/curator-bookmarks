@@ -4,6 +4,7 @@ import { EmptyState } from '../../ui/base/EmptyState'
 import { Checkbox } from '../../ui/base/Checkbox'
 import { DialogBackdrop, DialogOverlay, DialogPanel } from '../../ui/base/Dialog'
 import { ErrorState } from '../../ui/base/ErrorState'
+import { SkeletonList } from '../../ui/base/SkeletonList'
 import { StableLabel } from '../../ui/base/StatusMessage'
 import { Icon, type IconName } from '../../ui/icons/Icon'
 import { downloadBlobFile, downloadJsonFile } from '../../shared/download'
@@ -792,15 +793,19 @@ export function PopupSyncWorkspace({ active, onBackToBookmarks, onHeaderModeChan
                   )}
                 />
               </li>
+            ) : !loaded ? (
+              <li className="list-none p-2">
+                <SkeletonList variant="compact-rows" rows={2} label="正在读取同步配置…" />
+              </li>
             ) : (
               <li className="popup-sync-notice">
                 <div className="popup-sync-empty-icon" aria-hidden="true">
                   <Icon name="RefreshCw" size={18} />
                 </div>
-                <p>{loaded ? '还没有同步配置' : '正在读取同步配置…'}</p>
-                {loaded ? <Button size="sm" variant="primary" disabled={Boolean(pending)} onClick={() => editor(null)}>
+                <p>还没有同步配置</p>
+                <Button size="sm" variant="primary" disabled={Boolean(pending)} onClick={() => editor(null)}>
                   <Icon name="Plus" size={14} aria-hidden="true" />添加配置
-                </Button> : null}
+                </Button>
               </li>
             )
           ) : null}
@@ -869,7 +874,7 @@ export function PopupSyncWorkspace({ active, onBackToBookmarks, onHeaderModeChan
             ) : null}
             {activeSubview.kind === 'logs' ? <>
               {!logsLoaded ? (
-                <div className="popup-sync-subview-state">正在读取日志…</div>
+                <SkeletonList variant="lines" rows={6} label="正在读取日志…" className="popup-sync-subview-state p-3" />
               ) : logsError ? (
                 <ErrorState
                   size="compact"

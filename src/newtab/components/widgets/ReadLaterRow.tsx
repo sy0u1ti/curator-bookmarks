@@ -1,3 +1,4 @@
+import { useMemo, useRef } from 'react'
 import { decideDirectPageFetch } from '../../../options/sections/content-extraction'
 import { normalizeSafeReminderUrl } from '../../../shared/bookmark-reminders'
 import type { ReadLaterItem } from '../../../shared/read-later'
@@ -5,6 +6,11 @@ import { isSafeHttpUrl } from '../../../shared/safe-url'
 import { Button } from '../../../ui/base/Button'
 import { cx } from '../../../ui/base/utils'
 import { Icon } from '../../../ui/icons/Icon'
+import { useListFlip } from '../../../ui/motion/useListFlip'
+import {
+  resolveLiveBookmarkIdForItem,
+  type LiveBookmarkLookup
+} from './read-later-bookmark-lookup'
 import { openHttpLinkFromWidget, type NewTabRecordOpenHandler } from './types'
 
 export interface ReadLaterRowCapabilities {
@@ -81,7 +87,10 @@ export function ReadLaterRow({
   const caps = resolveReadLaterRowCapabilities(item.url, liveBookmarkId)
 
   return (
-    <li className="group relative flex min-w-0 items-center justify-between gap-2 rounded-ds-sm px-2 py-2 transition-colors duration-ds-fast ease-ds-standard hover:bg-[rgba(245,245,247,0.08)] focus-within:bg-[rgba(245,245,247,0.08)]">
+    <li
+      data-read-later-key={item.id}
+      className="group relative flex min-w-0 items-center justify-between gap-2 rounded-ds-sm px-2 py-2 transition-colors duration-ds-fast ease-ds-standard hover:bg-[rgba(245,245,247,0.08)] focus-within:bg-[rgba(245,245,247,0.08)]"
+    >
       <div className="flex min-w-0 flex-1 items-center gap-2">
         <Button
           type="button"
@@ -217,5 +226,66 @@ export function ReadLaterRow({
         </Button>
       </div>
     </li>
+  )
+}
+
+export function ReadLaterItemsList({
+  items,
+  bookmarkLookup,
+  openInNewTab,
+  promotingIds,
+  onToggleDone,
+  onOpenSnapshot,
+  onOpenReminder,
+  onPromoteBookmark,
+  onRemoveItem,
+  onRecordOpen,
+  onOpenError
+}: {
+  items: readonly ReadLaterItem[]
+  bookmarkLookup: LiveBookmarkLookup
+  openInNewTab: boolean
+  promotingIds: readonly string[]
+  onToggleDone: (item: ReadLaterItem) => void
+  onOpenSnapshot: (item: ReadLaterItem, liveBookmarkId: string, triggerElement: HTMLElement | null) => void
+  onOpenReminder: (item: ReadLaterItem, liveBookmarkId: string, triggerElement: HTMLElement | null) => void
+  onPromoteBookmark: (item: ReadLaterItem) => void
+  onRemoveItem: (item: ReadLaterItem) => void
+  onRecordOpen?: NewTabRecordOpenHandler
+  onOpenError: (message: string) => void
+}) {
+  const listRef = useRef<HTMLUListElement | null>(null)
+  const signature = useMemo(() => items.map((item) => item.id).join('|'), [items])
+  useListFlip(listRef, {
+    idAttribute: 'data-read-later-key',
+    itemSelector: '[data-read-later-key]',
+    signature,
+    duration: 220,
+    keyboardDuration: 140,
+    exitDuration: 0
+  })
+
+  return (
+    <ul ref={listRef} className="m-0 flex list-none flex-col gap-0.5 p-0">
+      {items.map((item) => {
+        const liveBookmarkId = resolveLiveBookmarkIdForItem(item, bookmarkLookup) ?? ''
+        return (
+          <ReadLaterRow
+            key={item.id}
+            item={item}
+            liveBookmarkId={liveBookmarkId}
+            openInNewTab={openInNewTab}
+            isPromoting={promotingIds.includes(item.id)}
+            onToggleDone={onToggleDone}
+            onOpenSnapshot={onOpenSnapshot}
+            onOpenReminder={onOpenReminder}
+            onPromoteBookmark={onPromoteBookmark}
+            onRemoveItem={onRemoveItem}
+            onRecordOpen={onRecordOpen}
+            onOpenError={onOpenError}
+          />
+        )
+      })}
+    </ul>
   )
 }

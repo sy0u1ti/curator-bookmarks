@@ -68,6 +68,20 @@
   pointer-events: auto;
   transition: opacity var(--ds-motion-enter-opacity) var(--ds-ease-standard) 55ms;
 }
+.popup-sync-view .popup-sync-body {
+  opacity: 0;
+  transform: translate3d(0, 6px, 0);
+  transition:
+    opacity var(--ds-motion-exit-opacity) var(--ds-ease-standard),
+    transform var(--ds-motion-exit-opacity) var(--ds-ease-standard);
+}
+.popup-sync-stage[data-sync-open="true"] .popup-sync-view .popup-sync-body {
+  opacity: 1;
+  transform: translate3d(0, 0, 0);
+  transition:
+    opacity var(--ds-motion-enter-opacity) var(--ds-ease-standard) 150ms,
+    transform 240ms var(--ds-ease-settle) 150ms;
+}
 .popup-page-actions { display: flex; gap: 8px; min-width: 0; justify-content: flex-end; align-items: center; }
 .popup-sync-toggle {
   display: inline-flex;
@@ -793,7 +807,16 @@
   .popup-sync-cockpit-alert .popup-sync-error:hover { text-decoration: underline; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .popup-sync-stage :is(.popup-sync-bookmarks, .popup-sync-surface, .popup-sync-page, .popup-sync-view) { transition: none; }
+  .popup-sync-stage :is(.popup-sync-bookmarks, .popup-sync-surface) { transition: none; }
+  .popup-sync-stage :is(.popup-sync-page, .popup-sync-view) {
+    transform: none !important;
+    transition: opacity 150ms linear !important;
+  }
+  .popup-sync-view .popup-sync-body,
+  .popup-sync-stage[data-sync-open="true"] .popup-sync-view .popup-sync-body {
+    transform: none !important;
+    transition: opacity 150ms linear !important;
+  }
   .popup-sync-bookmarks, .popup-sync-stage[data-sync-open="true"] .popup-sync-bookmarks { transform: none; }
   .popup-sync-home,
   .popup-sync-home[data-covered="true"],

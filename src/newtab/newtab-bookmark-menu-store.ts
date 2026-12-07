@@ -35,6 +35,7 @@ export interface NewtabBookmarkFolderMenuView {
 }
 
 export interface NewtabBookmarkQrTarget {
+  bookmarkId?: string
   title: string
   url: string
   returnFocusElement?: HTMLElement | null

@@ -28,6 +28,7 @@ import { extractDomain } from '../../../shared/text'
 import { isSafeHttpUrl } from '../../../shared/safe-url'
 import { Button } from '../../../ui/base/Button'
 import { Input } from '../../../ui/base/Input'
+import { SkeletonList } from '../../../ui/base/SkeletonList'
 import { Popover } from '../../../ui/base/Popover'
 import { cx } from '../../../ui/base/utils'
 import { Icon } from '../../../ui/icons/Icon'
@@ -374,13 +375,12 @@ export function DigestInboxTab({
 
   if (!loaded) {
     return (
-      <div
-        role="status"
-        aria-live="polite"
-        className="flex h-full min-h-[84px] items-center justify-center px-3 py-4 text-xs text-ds-text-secondary"
-      >
-        正在读取待整理…
-      </div>
+      <SkeletonList
+        variant="compact-rows"
+        rows={3}
+        label="正在读取待整理…"
+        className="px-1 py-1.5"
+      />
     )
   }
 
@@ -638,7 +638,7 @@ export function DigestInboxTab({
                       />
                       <div className="ds-scrollbar flex max-h-[168px] flex-col gap-0.5 overflow-y-auto [scrollbar-gutter:stable]">
                         {foldersLoading ? (
-                          <div className="px-2 py-3 text-center text-xs text-ds-text-muted">读取目录…</div>
+                          <SkeletonList variant="tags" rows={3} label="读取目录…" className="px-1" />
                         ) : foldersError ? (
                           <div role="alert" className="px-2 py-2 text-xs text-ds-danger-text">{foldersError}</div>
                         ) : filteredFolders.length === 0 ? (

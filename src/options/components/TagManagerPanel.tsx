@@ -37,6 +37,7 @@ import {
 import { Badge } from '../../ui/base/Badge'
 import { Button } from '../../ui/base/Button'
 import { Input } from '../../ui/base/Input'
+import { SkeletonList } from '../../ui/base/SkeletonList'
 import { StableLabel, StatusMessage } from '../../ui/base/StatusMessage'
 import { Icon } from '../../ui/icons/Icon'
 import { useListExit } from '../../ui/motion/useListExit'
@@ -764,9 +765,12 @@ export function TagManagerPanel({ active = true, onOpenTagFilter }: TagManagerPa
           </div>
 
           {loading && inventory.length === 0 ? (
-            <div className="px-4 py-6 text-xs text-ds-text-muted">
-              正在加载标签清单…
-            </div>
+            <SkeletonList
+              variant="rows"
+              rows={5}
+              label="正在加载标签清单…"
+              className="p-4"
+            />
           ) : visibleEntries.length === 0 ? (
             <div className="px-4 py-6 text-xs text-ds-text-secondary">
               未找到包含「{searchQuery.trim()}」的标签。

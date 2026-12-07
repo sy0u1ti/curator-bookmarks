@@ -63,7 +63,7 @@ const HISTORY_RUN_BREAKDOWN_CLASS =
 const HISTORY_TREND_TRACK_CLASS =
   'h-1 w-28 shrink-0 overflow-hidden rounded-full bg-ds-surface-3 max-[760px]:w-full'
 const HISTORY_TREND_BAR_CLASS =
-  'block h-full rounded-[inherit] transition-[width] duration-ds-state ease-ds-settle'
+  'block h-full w-full origin-left rounded-[inherit] transition-transform duration-ds-state ease-ds-settle motion-reduce:transition-none'
 const HISTORY_RUN_DELTA_CLASS =
   'text-xs leading-[1.55] text-ds-text-muted tabular-nums'
 const HISTORY_DETAILS_WELL_CLASS =
@@ -337,7 +337,10 @@ function HistoryRunCard({
           <span className={HISTORY_RUN_BREAKDOWN_CLASS}>待确认 {reviewCount} · 无法访问 {failedCount}</span>
         </div>
         <div className={HISTORY_TREND_TRACK_CLASS} aria-hidden="true">
-          <span className={cx(HISTORY_TREND_BAR_CLASS, trendFillClass)} style={{ width: `${width}%` }} />
+          <span
+            className={cx(HISTORY_TREND_BAR_CLASS, trendFillClass)}
+            style={{ transform: `scaleX(${Math.max(0, Math.min(1, width / 100))})` }}
+          />
         </div>
       </div>
       <OptionDetails

@@ -30,8 +30,10 @@ import { createBookmark } from '../../shared/bookmarks-api'
 import { formatActionError } from '../../shared/error-utils'
 import { extractDomain } from '../../shared/text'
 import { Button } from '../../ui/base/Button'
+import { EmptyState } from '../../ui/base/EmptyState'
 import { Input } from '../../ui/base/Input'
 import { Popover } from '../../ui/base/Popover'
+import { SkeletonList } from '../../ui/base/SkeletonList'
 import { TabsIndicator, TabsList, TabsRoot, TabsTab } from '../../ui/base/Tabs'
 import { cx } from '../../ui/base/utils'
 import { Icon } from '../../ui/icons/Icon'
@@ -54,7 +56,7 @@ import {
   useDigestInboxState,
   type DigestToastOptions
 } from './widgets/DigestInboxTab'
-import { ReminderRow } from './widgets/ReminderRow'
+import { InboxRemindersList } from './widgets/ReminderRow'
 import { SpacesReadLaterAddPopover } from './widgets/SpacesReadLaterAddPopover'
 import {
   SpacesReadLaterTab,
@@ -361,17 +363,46 @@ export function NewtabBookmarkInboxPanel() {
     [runRemindersMutation, showPanelToast]
   )
 
+  const handleRestoreReminder = useCallback(
+    async (snapshot: BookmarkReminderItem) => {
+      const outcome = await runRemindersMutation((current) => {
+        if (current.items.some((entry) => entry.id === snapshot.id)) {
+          return { nextState: current, changed: false, result: false }
+        }
+        const now = Date.now()
+        const nextState = normalizeBookmarkRemindersState({
+          version: 1,
+          updatedAt: now,
+          items: [...current.items, { ...snapshot, updatedAt: now }]
+        })
+        return { nextState, changed: true, result: true }
+      })
+      if (outcome?.result) {
+        setNowMs(Date.now())
+        showPanelToast('info', `已恢复「${snapshot.title}」`, { durationMs: 2200 })
+      }
+    },
+    [runRemindersMutation, showPanelToast]
+  )
+
   const handleDeleteReminder = useCallback(
     async (item: BookmarkReminderItem) => {
+      const snapshot: BookmarkReminderItem = { ...item }
       const outcome = await runRemindersMutation((current) => {
         const nextState = deleteBookmarkReminder(current, item.id, Date.now())
         return { nextState, changed: nextState !== current, result: nextState !== current }
       })
       if (outcome?.result) {
-        showPanelToast('info', `已移除「${item.title}」`)
+        showPanelToast('info', `已移除「${item.title}」`, {
+          actionLabel: '撤销',
+          durationMs: 5500,
+          onAction: () => {
+            void handleRestoreReminder(snapshot)
+          }
+        })
       }
     },
-    [runRemindersMutation, showPanelToast]
+    [handleRestoreReminder, runRemindersMutation, showPanelToast]
   )
 
   const handleClearDoneReminders = useCallback(async () => {
@@ -783,9 +814,12 @@ export function NewtabBookmarkInboxPanel() {
                 className="curator-tab-content-directional flex min-h-0 flex-1 flex-col"
               >
                 {!remindersHydrated && !remindersError ? (
-                  <div className="flex flex-1 items-center justify-center py-8 text-xs text-ds-text-muted">
-                    正在读取定时回看…
-                  </div>
+                  <SkeletonList
+                    variant="compact-rows"
+                    rows={3}
+                    label="正在读取定时回看…"
+                    className="py-2"
+                  />
                 ) : remindersError ? (
                   <div className="flex flex-1 flex-col items-center justify-center gap-2 py-8 text-center">
                     <span className="text-xs text-ds-danger-text">{remindersError}</span>
@@ -799,35 +833,37 @@ export function NewtabBookmarkInboxPanel() {
                     </Button>
                   </div>
                 ) : visibleReminders.length === 0 ? (
-                  <div
-                    key={`empty-${reminderFilter}`}
-                    className="flex flex-1 flex-col items-center justify-center gap-1.5 py-8 text-center text-xs text-ds-text-secondary"
-                  >
-                    <span>{reminderFilter === 'pending' ? '当前没有待回看的书签提醒' : '还没有已完成的提醒'}</span>
-                    <span className="text-[11px] text-ds-text-muted">
-                      {reminderFilter === 'pending'
-                        ? '可在任意书签右键菜单中设定定时回看'
-                        : '已标记完成的书签提醒会归档在这里'}
-                    </span>
+                  <div key={`empty-${reminderFilter}`} className="flex flex-1 items-center justify-center">
+                    <EmptyState
+                      size="card"
+                      icon={reminderFilter === 'pending' ? 'Bell' : 'CheckCircle2'}
+                      title={reminderFilter === 'pending' ? '当前没有待回看的书签提醒' : '还没有已完成的提醒'}
+                      description={
+                        reminderFilter === 'pending'
+                          ? '可在任意书签右键菜单中设定定时回看。'
+                          : '已标记完成的书签提醒会归档在这里。'
+                      }
+                      actions={
+                        reminderFilter === 'done' && pendingReminders.length > 0 ? (
+                          <Button type="button" size="sm" variant="ghost" onClick={() => setReminderFilter('pending')}>
+                            查看待回看
+                          </Button>
+                        ) : undefined
+                      }
+                    />
                   </div>
                 ) : (
-                  <ul className="m-0 flex list-none flex-col gap-1 p-0">
-                    {visibleReminders.map((item) => (
-                      <ReminderRow
-                        key={item.id}
-                        item={item}
-                        nowMs={nowMs}
-                        nowDate={nowDateObj}
-                        hostLabel={extractDomain(item.url) || item.url}
-                        openInNewTab={openInNewTab}
-                        onRecordOpen={actions.onRecordOpen}
-                        onOpenSnapshot={handleOpenReminderSnapshot}
-                        onSnooze={(target, mode) => void handleSnoozeReminder(target, mode)}
-                        onComplete={(target) => void handleCompleteReminder(target)}
-                        onDelete={(target) => void handleDeleteReminder(target)}
-                      />
-                    ))}
-                  </ul>
+                  <InboxRemindersList
+                    items={visibleReminders}
+                    nowMs={nowMs}
+                    nowDate={nowDateObj}
+                    openInNewTab={openInNewTab}
+                    onRecordOpen={actions.onRecordOpen}
+                    onOpenSnapshot={handleOpenReminderSnapshot}
+                    onSnooze={(target, mode) => void handleSnoozeReminder(target, mode)}
+                    onComplete={(target) => void handleCompleteReminder(target)}
+                    onDelete={(target) => void handleDeleteReminder(target)}
+                  />
                 )}
               </div>
             </div>

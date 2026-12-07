@@ -33,6 +33,8 @@ import { isSafeHttpUrl } from '../../../shared/safe-url'
 import { Button } from '../../../ui/base/Button'
 import { cx } from '../../../ui/base/utils'
 import { Icon } from '../../../ui/icons/Icon'
+import { useSlidingPillIndicator } from '../../../ui/motion/useSlidingPillIndicator'
+import { useTabSlideDirection } from '../../../ui/motion/useTabSlideDirection'
 import {
   dispatchNewtabBookmarkReminderTarget,
   dispatchNewtabBookmarkSnapshotTarget
@@ -46,7 +48,7 @@ import {
   resolveLiveBookmarkIdForItem,
   type LiveBookmarkLookup
 } from './read-later-bookmark-lookup'
-import { ReadLaterRow } from './ReadLaterRow'
+import { ReadLaterItemsList } from './ReadLaterRow'
 import {
   createChromeTab,
   type NewTabBookmarkItem,
@@ -790,6 +792,8 @@ export function useSpacesReadLaterState(bookmarks?: readonly NewTabBookmarkItem[
 
 export type SpacesReadLaterController = ReturnType<typeof useSpacesReadLaterState>
 
+const READ_LATER_FILTER_ORDER: readonly ReadLaterFilterMode[] = ['unread', 'all']
+
 export function SpacesReadLaterTab({
   controller,
   openInNewTab,
@@ -821,24 +825,42 @@ export function SpacesReadLaterTab({
   } = controller
 
   const totalCount = readLaterState.items.length
+  const filterGroupRef = useRef<HTMLDivElement | null>(null)
+  const filterPill = useSlidingPillIndicator(filterGroupRef, filterMode, {
+    activeSelector: '[aria-pressed="true"]',
+    durationMs: 260,
+    narrowDurationMs: 400,
+    layoutKey: `${counts.unreadCount}:${totalCount}`
+  })
+  const filterSlide = useTabSlideDirection(filterMode, READ_LATER_FILTER_ORDER)
 
   return (
     <div className="flex min-h-0 flex-col gap-2">
       <div className="flex shrink-0 items-center justify-between gap-2">
         <div
+          ref={filterGroupRef}
           role="group"
           aria-label="稍后阅读筛选"
-          className="inline-flex h-6 items-center gap-0.5 rounded-ds-sm border border-ds-border-subtle bg-ds-surface-1 p-0.5"
+          className="relative isolate inline-flex h-6 items-center gap-0.5 rounded-ds-sm border border-ds-border-subtle bg-ds-surface-1 p-0.5"
         >
+          {filterPill.visible ? (
+            <span
+              ref={filterPill.pillRef}
+              aria-hidden="true"
+              data-read-later-filter-pill="true"
+              className="pointer-events-none absolute top-0 left-0 z-0 rounded-ds-xs bg-ds-accent-soft"
+              style={filterPill.pillStyle}
+            />
+          ) : null}
           <Button
             type="button"
             unstyled
             aria-pressed={filterMode === 'unread'}
             onClick={() => setFilterMode('unread')}
             className={cx(
-              'inline-flex h-5 cursor-pointer items-center gap-1 rounded-ds-xs px-2 text-xs font-medium tabular-nums leading-none transition-colors duration-ds-fast ease-ds-standard focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--ds-accent)]',
+              'relative z-[1] inline-flex h-5 cursor-pointer items-center gap-1 rounded-ds-xs px-2 text-xs font-medium tabular-nums leading-none transition-colors duration-ds-fast ease-ds-standard focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--ds-accent)]',
               filterMode === 'unread'
-                ? 'bg-ds-accent-soft text-ds-accent-text'
+                ? cx('text-ds-accent-text', !filterPill.visible && 'bg-ds-accent-soft')
                 : 'text-ds-text-secondary hover:bg-ds-hover hover:text-ds-text-primary'
             )}
           >
@@ -851,9 +873,9 @@ export function SpacesReadLaterTab({
             aria-pressed={filterMode === 'all'}
             onClick={() => setFilterMode('all')}
             className={cx(
-              'inline-flex h-5 cursor-pointer items-center gap-1 rounded-ds-xs px-2 text-xs font-medium tabular-nums leading-none transition-colors duration-ds-fast ease-ds-standard focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--ds-accent)]',
+              'relative z-[1] inline-flex h-5 cursor-pointer items-center gap-1 rounded-ds-xs px-2 text-xs font-medium tabular-nums leading-none transition-colors duration-ds-fast ease-ds-standard focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--ds-accent)]',
               filterMode === 'all'
-                ? 'bg-ds-accent-soft text-ds-accent-text'
+                ? cx('text-ds-accent-text', !filterPill.visible && 'bg-ds-accent-soft')
                 : 'text-ds-text-secondary hover:bg-ds-hover hover:text-ds-text-primary'
             )}
           >
@@ -876,71 +898,69 @@ export function SpacesReadLaterTab({
         ) : null}
       </div>
 
-      {!hydrated && !loadError ? (
-        <div
-          role="status"
-          aria-live="polite"
-          aria-label="正在读取稍后阅读清单"
-          className="flex flex-col gap-1.5"
-        >
-          {SKELETON_ROWS.map((rowKey) => (
-            <div
-              key={rowKey}
-              aria-hidden="true"
-              className="flex h-[50px] items-center gap-2.5 rounded-ds-sm px-2 opacity-60"
-            >
-              <span className="h-4 w-4 shrink-0 rounded-full bg-ds-hover" />
-              <div className="min-w-0 flex-1 space-y-1.5">
-                <div className="h-3 w-3/4 rounded-ds-xs bg-ds-hover" />
-                <div className="h-2.5 w-1/2 rounded-ds-xs bg-ds-hover" />
-              </div>
-            </div>
-          ))}
-        </div>
-      ) : loadError ? (
-        <div
-          role="alert"
-          className="flex h-full min-h-[76px] flex-col items-center justify-center gap-2 rounded-ds-md border border-ds-border-subtle bg-ds-surface-1 px-4 py-4 text-center"
-        >
-          <span className="text-xs leading-relaxed text-ds-danger-text">{loadError}</span>
-          <Button
-            type="button"
-            unstyled
-            onClick={() => void reloadReadLater()}
-            className="inline-flex h-7 cursor-pointer items-center rounded-ds-sm border border-ds-accent-line bg-ds-accent-soft px-2.5 text-xs font-medium leading-none text-ds-accent-text transition-colors duration-ds-fast ease-ds-standard hover:bg-ds-active focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--ds-accent)]"
+      <div
+        key={filterSlide.key}
+        data-tab-direction={filterSlide.direction}
+        className="curator-tab-content-directional flex min-h-0 flex-1 flex-col"
+      >
+        {!hydrated && !loadError ? (
+          <div
+            role="status"
+            aria-live="polite"
+            aria-label="正在读取稍后阅读清单"
+            className="flex flex-col gap-1.5"
           >
-            重试
-          </Button>
-        </div>
-      ) : visibleItems.length === 0 ? (
-        <div className="flex h-full min-h-[76px] items-center justify-center px-4 py-4 text-center text-xs leading-relaxed text-ds-text-secondary">
-          {filterMode === 'unread'
-            ? '待读清单已清空，点右上角 + 暂存长文。'
-            : '稍后阅读清单为空，点右上角 + 暂存想稍后看的网页。'}
-        </div>
-      ) : (
-        <ul className="m-0 flex list-none flex-col gap-0.5 p-0">
-          {visibleItems.map((item) => {
-            const liveBookmarkId = resolveLiveBookmarkIdForItem(item, bookmarkLookup) ?? ''
-            return (
-              <ReadLaterRow
-                key={item.id}
-                item={item}
-                liveBookmarkId={liveBookmarkId}
-                openInNewTab={openInNewTab}
-                isPromoting={promotingIds.includes(item.id)}
-                onToggleDone={handleToggleItemDone}
-                onOpenSnapshot={handleOpenSnapshot}
-                onOpenReminder={handleOpenReminder}
-                onPromoteBookmark={(target) => { void handlePromoteBookmark(target) }}
-                onRemoveItem={handleRemoveItem}
-                onRecordOpen={onRecordOpen}
-                onOpenError={showTransientNotice}
-              />
-            )
-          })}
-        </ul>
-      )}
+            {SKELETON_ROWS.map((rowKey) => (
+              <div
+                key={rowKey}
+                aria-hidden="true"
+                className="flex h-[50px] items-center gap-2.5 rounded-ds-sm px-2 opacity-60"
+              >
+                <span className="h-4 w-4 shrink-0 rounded-full bg-ds-hover" />
+                <div className="min-w-0 flex-1 space-y-1.5">
+                  <div className="h-3 w-3/4 rounded-ds-xs bg-ds-hover" />
+                  <div className="h-2.5 w-1/2 rounded-ds-xs bg-ds-hover" />
+                </div>
+              </div>
+            ))}
+          </div>
+        ) : loadError ? (
+          <div
+            role="alert"
+            className="flex h-full min-h-[76px] flex-col items-center justify-center gap-2 rounded-ds-md border border-ds-border-subtle bg-ds-surface-1 px-4 py-4 text-center"
+          >
+            <span className="text-xs leading-relaxed text-ds-danger-text">{loadError}</span>
+            <Button
+              type="button"
+              unstyled
+              onClick={() => void reloadReadLater()}
+              className="inline-flex h-7 cursor-pointer items-center rounded-ds-sm border border-ds-accent-line bg-ds-accent-soft px-2.5 text-xs font-medium leading-none text-ds-accent-text transition-colors duration-ds-fast ease-ds-standard hover:bg-ds-active focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--ds-accent)]"
+            >
+              重试
+            </Button>
+          </div>
+        ) : visibleItems.length === 0 ? (
+          <div className="flex h-full min-h-[76px] items-center justify-center px-4 py-4 text-center text-xs leading-relaxed text-ds-text-secondary">
+            {filterMode === 'unread'
+              ? '待读清单已清空，点右上角 + 暂存长文。'
+              : '稍后阅读清单为空，点右上角 + 暂存想稍后看的网页。'}
+          </div>
+        ) : (
+          <ReadLaterItemsList
+            items={visibleItems}
+            bookmarkLookup={bookmarkLookup}
+            openInNewTab={openInNewTab}
+            promotingIds={promotingIds}
+            onToggleDone={handleToggleItemDone}
+            onOpenSnapshot={handleOpenSnapshot}
+            onOpenReminder={handleOpenReminder}
+            onPromoteBookmark={(target) => { void handlePromoteBookmark(target) }}
+            onRemoveItem={handleRemoveItem}
+            onRecordOpen={onRecordOpen}
+            onOpenError={showTransientNotice}
+          />
+        )}
+      </div>
     </div>
   )
 }

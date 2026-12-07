@@ -129,8 +129,22 @@ export function useListFlip(
     }
 
     if (exitDuration > 0) {
+      const containerRect = readBoxRect(container)
+      let ghostCount = 0
       for (const [key, entry] of previous) {
         if (next.has(key)) continue
+        if (ghostCount >= 12) break
+        if (
+          containerRect && (
+            entry.rect.top < containerRect.top - 2 ||
+            entry.rect.top + entry.rect.height > containerRect.top + containerRect.height + 2 ||
+            entry.rect.left < containerRect.left - 2 ||
+            entry.rect.left + entry.rect.width > containerRect.left + containerRect.width + 2
+          )
+        ) {
+          continue
+        }
+        ghostCount += 1
         // The node is usually already detached by the commit that removed it;
         // its snapshot is cloned from the retained reference, not re-fetched.
         const ghost = entry.node.cloneNode(true) as HTMLElement

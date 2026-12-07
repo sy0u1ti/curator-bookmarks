@@ -7,6 +7,7 @@ import {
   useMemo,
   useRef,
   useState,
+  type CSSProperties,
   type PointerEvent as ReactPointerEvent,
   type ReactNode,
   type Ref,
@@ -32,6 +33,8 @@ import { Surface } from '../../ui/base/Surface'
 import { SwitchControl } from '../../ui/base/Switch'
 import { TabsIndicator, TabsList, TabsPanel, TabsRoot, TabsTab } from '../../ui/base/Tabs'
 import { useDirectionalPanelEntrance } from '../../ui/motion/useTabSlideDirection'
+import { useListExit } from '../../ui/motion/useListExit'
+import { useListFlip } from '../../ui/motion/useListFlip'
 import { ToggleGroup } from '../../ui/base/ToggleGroup'
 import {
   OPTION_SWITCH_CONTROL_CLASS,
@@ -889,6 +892,23 @@ const SourceSettingsSection = memo(function SourceSettingsSection({
   const folderSource = useNewtabFolderSourceView()
   const folderCandidateFocusRequest = useNewtabFolderCandidateFocusRequest()
   const candidatesExpanded = folderSource.candidatesExpanded
+  const candidateListRef = useRef<HTMLDivElement | null>(null)
+  const candidateSignature = useMemo(
+    () => (folderSource.candidates.type === 'items'
+      ? folderSource.candidates.items.map((item) => item.folderId).join('|')
+      : ''),
+    [folderSource.candidates]
+  )
+  useListFlip(candidateListRef, {
+    idAttribute: 'data-folder-candidate-key',
+    itemSelector: '[data-folder-candidate-key]',
+    signature: candidateSignature,
+    disabled: !candidatesExpanded || folderSource.candidates.type !== 'items',
+    maxItems: 80,
+    duration: 200,
+    keyboardDuration: 120,
+    exitDuration: 0
+  })
 
   useEffect(() => {
     if (folderCandidateFocusRequest.requestId === 0 ||
@@ -956,6 +976,7 @@ const SourceSettingsSection = memo(function SourceSettingsSection({
                   />
                 </label>
                 <div
+                  ref={candidateListRef}
                   id="folder-candidate-list"
                   className={FOLDER_CANDIDATE_LIST_CLASS}
                   aria-label="候选文件夹列表"
@@ -1013,37 +1034,55 @@ const SourceSettingsSection = memo(function SourceSettingsSection({
 })
 
 function SelectedFolderSourceList({ state }: { state: NewtabSelectedFolderSourceState }) {
-  if (state.type === 'empty') {
+  const items = state.type === 'empty' ? [] : state.items
+  const entries = useListExit(items, (item) => item.folderId)
+
+  if (state.type === 'empty' && entries.length === 0) {
     return <p className={FOLDER_EMPTY_CLASS}>{state.message}</p>
   }
 
   return (
-    <>
-      {state.items.map((item) => (
-        <div className={FOLDER_SUMMARY_CLASS} key={item.folderId}>
-          <span className={FOLDER_SELECTED_COPY_CLASS}>
-            <strong className={SETTINGS_LABEL_CLASS}>{item.title}</strong>
-            {getFolderSourceSecondaryPath(item.title, item.path) ? (
-              <span className="overflow-hidden text-ellipsis whitespace-nowrap">{item.path}</span>
-            ) : null}
-            <span className="overflow-hidden text-ellipsis whitespace-nowrap">{item.stats}</span>
-          </span>
-          <Button
-            className={FOLDER_REMOVE_BUTTON_CLASS}
-            type="button"
-            data-folder-remove-id={item.folderId}
-            aria-label={getFolderSourceRemoveLabel(item)}
-            title={getFolderSourceRemoveLabel(item)}
-            onClick={() => {
-              dispatchNewtabSelectedFolderRemove(item.folderId)
-            }}
-            unstyled
+    <div className="grid min-w-0" style={{ '--list-exit-gap': '8px' } as CSSProperties}>
+      {entries.map((entry) => {
+        const item = entry.item
+        return (
+          <div
+            key={entry.key}
+            ref={entry.ref}
+            className="t-list-exit"
+            data-exiting={entry.exiting ? 'true' : 'false'}
+            inert={entry.exiting || undefined}
+            aria-hidden={entry.exiting || undefined}
           >
-            <Icon name="Trash2" aria-hidden="true" />
-          </Button>
-        </div>
-      ))}
-    </>
+            <div className="t-list-exit-inner">
+              <div className={FOLDER_SUMMARY_CLASS}>
+                <span className={FOLDER_SELECTED_COPY_CLASS}>
+                  <strong className={SETTINGS_LABEL_CLASS}>{item.title}</strong>
+                  {getFolderSourceSecondaryPath(item.title, item.path) ? (
+                    <span className="overflow-hidden text-ellipsis whitespace-nowrap">{item.path}</span>
+                  ) : null}
+                  <span className="overflow-hidden text-ellipsis whitespace-nowrap">{item.stats}</span>
+                </span>
+                <Button
+                  className={FOLDER_REMOVE_BUTTON_CLASS}
+                  type="button"
+                  disabled={entry.exiting}
+                  data-folder-remove-id={item.folderId}
+                  aria-label={getFolderSourceRemoveLabel(item)}
+                  title={getFolderSourceRemoveLabel(item)}
+                  onClick={() => {
+                    dispatchNewtabSelectedFolderRemove(item.folderId)
+                  }}
+                  unstyled
+                >
+                  <Icon name="Trash2" aria-hidden="true" />
+                </Button>
+              </div>
+            </div>
+          </div>
+        )
+      })}
+    </div>
   )
 }
 
@@ -1108,6 +1147,7 @@ function FolderCandidateItem({
   return (
     <Button
       className={FOLDER_CANDIDATE_CARD_CLASS}
+      data-folder-candidate-key={item.folderId}
       type="button"
       ref={buttonRef}
       tabIndex={item.active ? 0 : -1}

@@ -1,22 +1,25 @@
-import { useMemo, useState, type MouseEvent as ReactMouseEvent } from 'react'
+import { useMemo, useRef, useState, type MouseEvent as ReactMouseEvent } from 'react'
 import { getSnapshotFaviconSrc } from '../../shared/content-snapshot-reader'
 import { StableLabel, StatusMessage } from '../../ui/base/StatusMessage'
 import { cx } from '../../ui/base/utils'
 import { EmptyState } from '../../ui/base/EmptyState'
+import { SkeletonList } from '../../ui/base/SkeletonList'
 import { Icon } from '../../ui/icons/Icon'
+import { MenuHighlightTracker } from '../../ui/motion/MenuHighlightTracker'
+import { useListFlip } from '../../ui/motion/useListFlip'
 import type { NewtabOpenTabsLensView } from '../open-tabs-search'
 import { NewtabGlassSurface } from './NewtabGlassSurface'
 
 const ACTION_BTN_CLASS = [
-  'inline-flex h-7 w-7 shrink-0 cursor-pointer items-center justify-center rounded-ds-sm border-0 bg-transparent p-0 text-[rgba(245,245,247,0.72)] outline-none',
-  'transition-colors duration-[var(--ui-motion-fast)] hover:bg-[rgba(245,245,247,0.14)] hover:text-[var(--ui-text-primary)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--ui-focus-ring)] disabled:cursor-default disabled:opacity-45'
+  'inline-flex h-7 w-7 shrink-0 cursor-pointer items-center justify-center rounded-ds-sm border-0 bg-transparent p-0 text-[var(--ui-text-secondary)] outline-none',
+  'transition-colors duration-[var(--ui-motion-fast)] hover:bg-[var(--ui-surface-selected)] hover:text-[var(--ui-text-primary)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--ui-focus-ring)] disabled:cursor-default disabled:opacity-45'
 ].join(' ')
 
 function LensTabFavicon({ url, favIconUrl }: { url: string; favIconUrl: string }) {
   const src = useMemo(() => favIconUrl || getSnapshotFaviconSrc(url), [favIconUrl, url])
   const [failed, setFailed] = useState(false)
   if (!src || failed) {
-    return <Icon name="Globe" size={14} className="shrink-0 text-[rgba(245,245,247,0.68)]" aria-hidden="true" />
+    return <Icon name="Globe" size={14} className="shrink-0 text-[var(--ui-text-tertiary)]" aria-hidden="true" />
   }
   return (
     <img
@@ -31,6 +34,18 @@ function LensTabFavicon({ url, favIconUrl }: { url: string; favIconUrl: string }
 }
 
 export function NewtabOpenTabsLens({ view }: { view: NewtabOpenTabsLensView }) {
+  const listRef = useRef<HTMLDivElement | null>(null)
+  const tabsSignature = useMemo(() => view.tabs.map((tab) => String(tab.tabId)).join('|'), [view.tabs])
+  useListFlip(listRef, {
+    idAttribute: 'data-newtab-open-tab',
+    itemSelector: '[data-newtab-open-tab]',
+    signature: tabsSignature,
+    disabled: view.loading,
+    duration: 200,
+    keyboardDuration: 120,
+    exitDuration: 0
+  })
+
   const keepInputFocus = (event: ReactMouseEvent<HTMLElement>) => {
     event.preventDefault()
   }
@@ -38,10 +53,10 @@ export function NewtabOpenTabsLens({ view }: { view: NewtabOpenTabsLensView }) {
   return (
     <div id="newtab-open-tabs-lens" className="relative grid min-w-0 gap-1.5 px-1 pb-1">
       <div className="flex min-w-0 items-center justify-between gap-2 px-1.5 py-0.5">
-        <span className="inline-flex min-w-0 items-center gap-1.5 text-xs font-semibold text-[rgba(245,245,247,0.88)]">
+        <span className="inline-flex min-w-0 items-center gap-1.5 text-xs font-semibold text-[var(--ui-text-primary)]">
           <Icon name="Layers" size={13} className="shrink-0 text-[var(--ui-accent-text)]" aria-hidden="true" />
           <span className="truncate">当前窗口标签页</span>
-          <span className="font-mono text-[11px] tabular-nums text-[rgba(245,245,247,0.66)]">
+          <span className="font-mono text-[11px] tabular-nums text-[var(--ui-text-tertiary)]">
             {view.tabs.length}
           </span>
         </span>
@@ -78,8 +93,8 @@ export function NewtabOpenTabsLens({ view }: { view: NewtabOpenTabsLensView }) {
       ) : null}
 
       {view.permissionGranted === false ? (
-        <div className="flex flex-wrap items-center justify-between gap-2 rounded-ds-md border border-[var(--newtab-glass-stroke)] bg-[rgba(245,245,247,0.05)] px-3 py-2.5">
-          <span className="text-xs text-[rgba(245,245,247,0.82)]">需授权读取标签页以检索与切换当前窗口网页</span>
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-ds-md border border-[var(--newtab-glass-stroke)] bg-[var(--ui-surface-hover)] px-3 py-2.5">
+          <span className="text-xs text-[var(--ui-text-secondary)]">需授权读取标签页以检索与切换当前窗口网页</span>
           <NewtabGlassSurface
             as="button"
             tone="chip"
@@ -93,7 +108,7 @@ export function NewtabOpenTabsLens({ view }: { view: NewtabOpenTabsLensView }) {
           </NewtabGlassSurface>
         </div>
       ) : view.loading ? (
-        <div className="px-2 py-3 text-center text-xs text-[rgba(245,245,247,0.68)]">读取窗口标签页…</div>
+        <SkeletonList variant="compact-rows" rows={3} label="读取窗口标签页…" className="py-1" />
       ) : view.tabs.length === 0 ? (
         <EmptyState
           size="inline"
@@ -104,11 +119,18 @@ export function NewtabOpenTabsLens({ view }: { view: NewtabOpenTabsLensView }) {
         />
       ) : (
         <div
+          ref={listRef}
           id="newtab-open-tabs-list"
           role="listbox"
           aria-label="当前窗口标签页"
-          className="ds-scrollbar grid max-h-[280px] gap-0.5 overflow-y-auto [scrollbar-gutter:stable]"
+          className="relative curator-menu-has-highlight ds-scrollbar grid max-h-[280px] gap-0.5 overflow-y-auto [scrollbar-gutter:stable]"
         >
+          <MenuHighlightTracker
+            containerRef={listRef}
+            selector='[data-active="true"]'
+            syncKey={`${view.activeIndex}:${tabsSignature}`}
+            className="newtab-open-tabs-highlight"
+          />
           {view.tabs.map((tab, idx) => {
             const active = idx === view.activeIndex
             const isBusy = view.busyTabId === tab.tabId || view.archiving
@@ -122,8 +144,8 @@ export function NewtabOpenTabsLens({ view }: { view: NewtabOpenTabsLensView }) {
                 data-busy={isBusy ? 'true' : undefined}
                 onMouseEnter={() => view.onHoverIndex(idx)}
                 className={cx(
-                  'open-tabs-row flex h-[44px] min-w-0 items-center gap-2 rounded-ds-sm px-2 transition-colors duration-[var(--ui-motion-fast)]',
-                  active ? 'bg-[rgba(245,245,247,0.14)]' : 'hover:bg-[rgba(245,245,247,0.08)]'
+                  'open-tabs-row relative z-[1] flex h-[44px] min-w-0 items-center gap-2 rounded-ds-sm px-2 transition-colors duration-[var(--ui-motion-fast)]',
+                  active ? 'bg-[var(--ui-surface-selected)]' : 'hover:bg-[var(--ui-surface-hover)]'
                 )}
               >
                 <button
@@ -138,7 +160,7 @@ export function NewtabOpenTabsLens({ view }: { view: NewtabOpenTabsLensView }) {
                     <span className="truncate text-[13px] font-medium leading-tight text-[var(--ui-text-primary)]">
                       {tab.title}
                     </span>
-                    <span className="flex min-w-0 items-center gap-1.5 text-[11px] leading-tight text-[rgba(245,245,247,0.66)]">
+                    <span className="flex min-w-0 items-center gap-1.5 text-[11px] leading-tight text-[var(--ui-text-tertiary)]">
                       <span className="min-w-0 truncate">{tab.domain || tab.url}</span>
                       {tab.bookmarked ? (
                         <span

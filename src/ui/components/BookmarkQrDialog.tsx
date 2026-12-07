@@ -20,10 +20,13 @@ import {
 import { useHasSurfaceMaterial } from '../base/SurfaceMaterial'
 import { cx } from '../base/utils'
 import { Icon } from '../icons/Icon'
+import { useCardDialogTransition } from '../motion/useCardDialogTransition'
 
 export interface BookmarkQrDialogProps {
   open: boolean
   onOpenChange: (open: boolean) => void
+  bookmarkId?: string
+  sourceElement?: HTMLElement | null
   title: string
   url: string
   compact?: boolean
@@ -76,16 +79,22 @@ function buildQrDownloadFilename(title: string, url: string): string {
 export function BookmarkQrDialog({
   open,
   onOpenChange,
+  bookmarkId = '',
+  sourceElement = null,
   title,
   url,
   compact = false,
   portalContainer,
   onMountedChange
 }: BookmarkQrDialogProps) {
-  const retainedContentRef = useRef({ title, url })
+  const panelRef = useRef<HTMLDivElement | null>(null)
+  const titleRef = useRef<HTMLHeadingElement | null>(null)
+  const bodyRef = useRef<HTMLDivElement | null>(null)
+  const retainedContentRef = useRef({ bookmarkId, title, url })
   if (open) {
-    retainedContentRef.current = { title, url }
+    retainedContentRef.current = { bookmarkId, title, url }
   }
+  const activeBookmarkId = open ? bookmarkId : retainedContentRef.current.bookmarkId
   const displayTitle = open ? title : retainedContentRef.current.title
   const displayUrl = open ? url : retainedContentRef.current.url
   const normalizedUrl = displayUrl.trim()
@@ -233,6 +242,15 @@ export function BookmarkQrDialog({
     }
   }
 
+  useCardDialogTransition({
+    open,
+    bookmarkId: activeBookmarkId,
+    sourceElement,
+    panelRef,
+    titleRef,
+    bodyRef
+  })
+
   const resolvedPortalContainer =
     portalContainer ??
     (compact && typeof document !== 'undefined'
@@ -251,6 +269,7 @@ export function BookmarkQrDialog({
       <DialogBackdrop className={cx('absolute inset-0', hasSurfaceMaterial ? 'bg-black/45' : 'bg-ds-overlay')} />
       <DialogPanel
         id="bookmark-qr-dialog"
+        ref={panelRef}
         className={cx(
           'relative z-10 flex max-h-[calc(100%_-_24px)] w-full flex-col overflow-hidden border ds-inset-card text-ds-text-primary shadow-ds-dialog outline-none',
           hasSurfaceMaterial ? 'rounded-ds-dialog' : 'rounded-ds-card border-ds-border bg-ds-surface-2',
@@ -261,6 +280,7 @@ export function BookmarkQrDialog({
       >
         <DialogHeader className="flex shrink-0 items-center justify-between gap-2 pb-3">
           <DialogTitle
+            ref={titleRef}
             as="h2"
             className="m-0 min-w-0 truncate text-base font-semibold leading-snug text-ds-text-primary"
           >
@@ -275,7 +295,7 @@ export function BookmarkQrDialog({
           />
         </DialogHeader>
 
-        <DialogBody className="ds-scrollbar flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto overscroll-contain py-1">
+        <DialogBody ref={bodyRef} className="ds-scrollbar flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto overscroll-contain py-1">
           {qrState.kind === 'ready' ? (
             <div
               className={cx(

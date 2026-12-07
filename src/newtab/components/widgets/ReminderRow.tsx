@@ -1,3 +1,4 @@
+import { useMemo, useRef } from 'react'
 import { decideDirectPageFetch } from '../../../options/sections/content-extraction'
 import {
   formatReminderRelativeLabel,
@@ -6,8 +7,10 @@ import {
   type BookmarkReminderItem
 } from '../../../shared/bookmark-reminders'
 import { isSafeHttpUrl } from '../../../shared/safe-url'
+import { extractDomain } from '../../../shared/text'
 import { cx } from '../../../ui/base/utils'
 import { Icon } from '../../../ui/icons/Icon'
+import { useListFlip } from '../../../ui/motion/useListFlip'
 import type { NewTabRecordOpenHandler } from './types'
 
 export interface ReminderSnapshotCapability {
@@ -63,6 +66,7 @@ export function ReminderRow({
 
   return (
     <li
+      data-reminder-key={item.id}
       data-reminder-overdue={isOverdue ? 'true' : undefined}
       className={cx(
         'group relative flex min-w-0 items-start justify-between gap-2 rounded-ds-sm py-2 pr-2 transition-colors duration-ds-fast hover:bg-[rgba(245,245,247,0.08)] focus-within:bg-[rgba(245,245,247,0.08)]',
@@ -187,5 +191,58 @@ export function ReminderRow({
         </button>
       </div>
     </li>
+  )
+}
+
+export function InboxRemindersList({
+  items,
+  nowMs,
+  nowDate,
+  openInNewTab,
+  onRecordOpen,
+  onOpenSnapshot,
+  onSnooze,
+  onComplete,
+  onDelete
+}: {
+  items: readonly BookmarkReminderItem[]
+  nowMs: number
+  nowDate: Date
+  openInNewTab: boolean
+  onRecordOpen?: NewTabRecordOpenHandler
+  onOpenSnapshot: (item: BookmarkReminderItem, triggerElement: HTMLElement | null) => void
+  onSnooze: (target: BookmarkReminderItem, mode: '1h' | 'tomorrow') => void
+  onComplete: (target: BookmarkReminderItem) => void
+  onDelete: (target: BookmarkReminderItem) => void
+}) {
+  const listRef = useRef<HTMLUListElement | null>(null)
+  const signature = useMemo(() => items.map((item) => item.id).join('|'), [items])
+  useListFlip(listRef, {
+    idAttribute: 'data-reminder-key',
+    itemSelector: '[data-reminder-key]',
+    signature,
+    duration: 220,
+    keyboardDuration: 140,
+    exitDuration: 0
+  })
+
+  return (
+    <ul ref={listRef} className="m-0 flex list-none flex-col gap-1 p-0">
+      {items.map((item) => (
+        <ReminderRow
+          key={item.id}
+          item={item}
+          nowMs={nowMs}
+          nowDate={nowDate}
+          hostLabel={extractDomain(item.url) || item.url}
+          openInNewTab={openInNewTab}
+          onRecordOpen={onRecordOpen}
+          onOpenSnapshot={onOpenSnapshot}
+          onSnooze={onSnooze}
+          onComplete={onComplete}
+          onDelete={onDelete}
+        />
+      ))}
+    </ul>
   )
 }

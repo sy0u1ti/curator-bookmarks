@@ -246,6 +246,7 @@ import {
   openWallpaperGalleryModal
 } from './wallpaper-gallery-store.js'
 import { hasBlockingNewtabOverlay } from './newtab-overlay-guard.js'
+import { parseOpenTabsLensQuery } from '../shared/open-tabs-workspace.js'
 import { createNewtabOpenTabsLensController } from './open-tabs-search.js'
 import {
   createFolderDragSectionRectSnapshot,
@@ -7668,6 +7669,7 @@ function initializeSearchWidget(): boolean {
   let searchComboboxExpanded = false
   let activeSearchDescendantId = ''
   let searchPanelVisible = false
+  let restoreOpenTabsOnPrivacyExit = false
   let searchSuggestionListVisible = true
   let searchSuggestions: NewTabSearchSuggestion[] = []
   let activeSuggestionIndex = -1
@@ -8770,10 +8772,13 @@ function initializeSearchWidget(): boolean {
     searchSuggestions = []
     activeSuggestionIndex = -1
     if (!currentQuery.trim()) {
+      restoreOpenTabsOnPrivacyExit = false
       hideSuggestions()
       return
     }
+    const isOpenTabsQuery = parseOpenTabsLensQuery(currentQuery).matched
     if (getNewtabPrivacyMode()) {
+      restoreOpenTabsOnPrivacyExit = openTabsLens.isActive() || isOpenTabsQuery
       openTabsLens.clear()
       scheduleSuggestionsRender({
         preserveActive: false,
@@ -8782,7 +8787,9 @@ function initializeSearchWidget(): boolean {
       })
       return
     }
-    if (searchPanelVisible) {
+    const shouldRestoreOpenTabs = restoreOpenTabsOnPrivacyExit && isOpenTabsQuery
+    restoreOpenTabsOnPrivacyExit = false
+    if (searchPanelVisible || shouldRestoreOpenTabs) {
       scheduleSuggestionsRender({
         preserveActive: false,
         immediate: true
@@ -11510,6 +11517,7 @@ function renderBookmarkMenu({ focusFirst = true, focusAction = '' } = {}): void 
                 const returnFocusElement = bookmarkMenuReturnFocus
                 closeBookmarkMenu({ animate: false })
                 dispatchNewtabBookmarkQrTarget({
+                  bookmarkId: bookmark.id,
                   title: targetTitle,
                   url: targetUrl,
                   returnFocusElement

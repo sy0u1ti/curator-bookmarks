@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Button } from '../../ui/base/Button'
+import { Tooltip } from '../../ui/base/Tooltip'
 import { Icon } from '../../ui/icons/Icon'
 import { isKeyboardMotionInput, waitForElementAnimations } from '../../ui/motion/continuity'
 import type { PopupSelectionViewModel } from './PopupViewModels'
@@ -93,108 +94,116 @@ export function PopupSelectionDock({
         )}
       </span>
       <div className="flex flex-none items-center gap-1.5 @max-[480px]/popup:gap-1">
-        <Button
-          id="popup-selection-toggle-all"
-          className="popup-selection-dock-btn popup-selection-dock-secondary"
-          type="button"
-          aria-label={activeSelection.allSelected ? '取消全选' : '全选当前列表'}
-          title={activeSelection.allSelected ? '取消全选' : '全选'}
-          disabled={activeSelection.busy || activeSelection.totalCount === 0}
-          onClick={() => handlers?.onToggleSelectAll?.()}
-          unstyled
-        >
-          {activeSelection.allSelected ? '取消' : '全选'}
-        </Button>
-        <Button
-          id="popup-selection-open-group"
-          className="popup-selection-dock-btn popup-selection-dock-secondary"
-          type="button"
-          aria-label="在标签页组中打开已选书签"
-          title="在标签页组中打开已选书签 (G)"
-          disabled={activeSelection.busy || !hasSelected}
-          onClick={() => handlers?.onBatchOpenGroupSelected?.()}
-          unstyled
-        >
-          <Icon name="Layers" size={13} aria-hidden="true" />
-          <span className="@max-[860px]/popup:hidden">成组打开</span>
-        </Button>
-        <Button
-          id="popup-selection-read-later"
-          className="popup-selection-dock-btn popup-selection-dock-secondary"
-          type="button"
-          aria-label="批量加入稍后阅读"
-          title="批量加入稍后阅读"
-          disabled={activeSelection.busy || !hasSelected}
-          onClick={() => handlers?.onBatchAddReadLaterSelected?.()}
-          unstyled
-        >
-          <Icon name="Clock" size={13} aria-hidden="true" />
-          <span className="@max-[860px]/popup:hidden">稍后读</span>
-        </Button>
-        <Button
-          id="popup-selection-copy-markdown"
-          className="popup-selection-dock-btn popup-selection-dock-secondary"
-          type="button"
-          aria-label="复制已选书签为 Markdown"
-          title="复制已选书签为 Markdown"
-          disabled={activeSelection.busy || !hasSelected}
-          onClick={() => handlers?.onBatchCopyMarkdownSelected?.()}
-          unstyled
-        >
-          <Icon name="FileText" size={13} aria-hidden="true" />
-          <span className="@max-[860px]/popup:hidden">复制 MD</span>
-        </Button>
-        <Button
-          id="popup-selection-tag"
-          className="popup-selection-dock-btn popup-selection-dock-secondary"
-          type="button"
-          aria-label="为已选书签批量添加标签"
-          title="批量添加标签"
-          disabled={activeSelection.busy || !hasSelected}
-          onClick={(event) => handlers?.onBatchTagSelected?.(event.currentTarget)}
-          unstyled
-        >
-          <Icon name="Tag" size={13} aria-hidden="true" />
-          <span className="@max-[860px]/popup:hidden">标签</span>
-        </Button>
-        <Button
-          id="popup-selection-move"
-          className="popup-selection-dock-btn popup-selection-dock-primary"
-          type="button"
-          aria-label="移动已选书签到文件夹"
-          title="移动到…"
-          disabled={activeSelection.busy || !hasSelected}
-          onClick={(event) => handlers?.onBatchMoveSelected?.(event.currentTarget)}
-          unstyled
-        >
-          <Icon name="Move" size={13} aria-hidden="true" />
-          <span className="@max-[480px]/popup:hidden">移动</span>
-        </Button>
-        <Button
-          id="popup-selection-delete"
-          className="popup-selection-dock-btn popup-selection-dock-danger"
-          type="button"
-          aria-label="删除已选书签"
-          title="删除已选书签"
-          disabled={activeSelection.busy || !hasSelected}
-          onClick={() => handlers?.onBatchDeleteSelected?.()}
-          unstyled
-        >
-          <Icon name="Trash2" size={13} aria-hidden="true" />
-          <span className="@max-[480px]/popup:hidden">删除</span>
-        </Button>
-        <Button
-          id="popup-selection-exit"
-          className={exitIconActionClass}
-          type="button"
-          aria-label="退出多选"
-          title="退出多选 (Esc)"
-          disabled={activeSelection.busy}
-          onClick={() => handlers?.onSelectionModeChange?.(false)}
-          unstyled
-        >
-          <Icon name="X" size={14} aria-hidden="true" />
-        </Button>
+        <Tooltip content={activeSelection.allSelected ? '取消全选' : '全选当前列表'} side="top">
+          <Button
+            id="popup-selection-toggle-all"
+            className="popup-selection-dock-btn popup-selection-dock-secondary"
+            type="button"
+            aria-label={activeSelection.allSelected ? '取消全选' : '全选当前列表'}
+            disabled={activeSelection.busy || activeSelection.totalCount === 0}
+            onClick={() => handlers?.onToggleSelectAll?.()}
+            unstyled
+          >
+            {activeSelection.allSelected ? '取消' : '全选'}
+          </Button>
+        </Tooltip>
+        <Tooltip content="在标签页组中打开已选书签 (G)" side="top">
+          <Button
+            id="popup-selection-open-group"
+            className="popup-selection-dock-btn popup-selection-dock-secondary"
+            type="button"
+            aria-label="在标签页组中打开已选书签"
+            disabled={activeSelection.busy || !hasSelected}
+            onClick={() => handlers?.onBatchOpenGroupSelected?.()}
+            unstyled
+          >
+            <Icon name="Layers" size={13} aria-hidden="true" />
+            <span className="@max-[860px]/popup:hidden">成组打开</span>
+          </Button>
+        </Tooltip>
+        <Tooltip content="批量加入稍后阅读" side="top">
+          <Button
+            id="popup-selection-read-later"
+            className="popup-selection-dock-btn popup-selection-dock-secondary"
+            type="button"
+            aria-label="批量加入稍后阅读"
+            disabled={activeSelection.busy || !hasSelected}
+            onClick={() => handlers?.onBatchAddReadLaterSelected?.()}
+            unstyled
+          >
+            <Icon name="Clock" size={13} aria-hidden="true" />
+            <span className="@max-[860px]/popup:hidden">稍后读</span>
+          </Button>
+        </Tooltip>
+        <Tooltip content="复制已选书签为 Markdown" side="top">
+          <Button
+            id="popup-selection-copy-markdown"
+            className="popup-selection-dock-btn popup-selection-dock-secondary"
+            type="button"
+            aria-label="复制已选书签为 Markdown"
+            disabled={activeSelection.busy || !hasSelected}
+            onClick={() => handlers?.onBatchCopyMarkdownSelected?.()}
+            unstyled
+          >
+            <Icon name="FileText" size={13} aria-hidden="true" />
+            <span className="@max-[860px]/popup:hidden">复制 MD</span>
+          </Button>
+        </Tooltip>
+        <Tooltip content="批量添加标签" side="top">
+          <Button
+            id="popup-selection-tag"
+            className="popup-selection-dock-btn popup-selection-dock-secondary"
+            type="button"
+            aria-label="为已选书签批量添加标签"
+            disabled={activeSelection.busy || !hasSelected}
+            onClick={(event) => handlers?.onBatchTagSelected?.(event.currentTarget)}
+            unstyled
+          >
+            <Icon name="Tag" size={13} aria-hidden="true" />
+            <span className="@max-[860px]/popup:hidden">标签</span>
+          </Button>
+        </Tooltip>
+        <Tooltip content="移动到文件夹…" side="top">
+          <Button
+            id="popup-selection-move"
+            className="popup-selection-dock-btn popup-selection-dock-primary"
+            type="button"
+            aria-label="移动已选书签到文件夹"
+            disabled={activeSelection.busy || !hasSelected}
+            onClick={(event) => handlers?.onBatchMoveSelected?.(event.currentTarget)}
+            unstyled
+          >
+            <Icon name="Move" size={13} aria-hidden="true" />
+            <span className="@max-[480px]/popup:hidden">移动</span>
+          </Button>
+        </Tooltip>
+        <Tooltip content="删除已选书签" side="top">
+          <Button
+            id="popup-selection-delete"
+            className="popup-selection-dock-btn popup-selection-dock-danger"
+            type="button"
+            aria-label="删除已选书签"
+            disabled={activeSelection.busy || !hasSelected}
+            onClick={() => handlers?.onBatchDeleteSelected?.()}
+            unstyled
+          >
+            <Icon name="Trash2" size={13} aria-hidden="true" />
+            <span className="@max-[480px]/popup:hidden">删除</span>
+          </Button>
+        </Tooltip>
+        <Tooltip content="退出多选 (Esc)" side="top">
+          <Button
+            id="popup-selection-exit"
+            className={exitIconActionClass}
+            type="button"
+            aria-label="退出多选"
+            disabled={activeSelection.busy}
+            onClick={() => handlers?.onSelectionModeChange?.(false)}
+            unstyled
+          >
+            <Icon name="X" size={14} aria-hidden="true" />
+          </Button>
+        </Tooltip>
       </div>
     </div>
   )

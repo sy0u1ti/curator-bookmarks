@@ -1,4 +1,4 @@
-import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type RefObject } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type RefObject } from 'react'
 import { decideDirectPageFetch } from '../../options/sections/content-extraction'
 import { writeClipboardText } from '../../shared/clipboard'
 import {
@@ -14,7 +14,6 @@ import {
   isSafeSnapshotExternalUrl,
   loadBookmarkSnapshotDetail,
   splitLeadingHeadingFromParagraph,
-  splitParagraphWithHighlights,
   type BookmarkSnapshotDetail,
   type SnapshotHeadingAnchor
 } from '../../shared/content-snapshot-reader'
@@ -27,10 +26,18 @@ import { CloseButton } from '../base/CloseButton'
 import { DialogBackdrop, DialogBody, DialogHeader, DialogOverlay, DialogPanel, DialogTitle } from '../base/Dialog'
 import { useHasSurfaceMaterial } from '../base/SurfaceMaterial'
 import { ErrorState } from '../base/ErrorState'
+import { SkeletonList } from '../base/SkeletonList'
 import { StableLabel } from '../base/StatusMessage'
+import { Tooltip } from '../base/Tooltip'
 import { cx } from '../base/utils'
 import { Icon } from '../icons/Icon'
 import { useHorizontalRailOverflow } from '../motion/useHorizontalRailOverflow'
+import {
+  CaptureActionButton,
+  computeSelectionPillPlacement,
+  SnapshotParagraphContent,
+  type SelectionPillState
+} from './BookmarkSnapshotParts'
 import { useSnapshotVisibleSections } from './useSnapshotVisibleSections'
 
 export interface BookmarkSnapshotDialogProps {
@@ -54,13 +61,9 @@ type LoadState =
 
 type ReaderFontScale = 'normal' | 'large'
 interface StatusNoticeState { tone: 'success' | 'error'; message: string }
-interface SelectionPillState { text: string; top: number; left: number; scrollTop: number }
 
 const FONT_SCALE_STORAGE_KEY = 'curator:snapshot-reader-font-scale'
 const NOTICE_RESET_MS = 2200
-const SEARCH_MARK_CLASS = 'inline box-decoration-clone rounded-[0.12em] bg-ds-text-primary/[0.18] p-0 align-baseline text-ds-text-primary shadow-none [font:inherit]'
-const SAVED_HIGHLIGHT_CLASS = 'inline box-decoration-clone rounded-[0.15em] bg-ds-accent-soft px-0.5 align-baseline text-ds-text-primary shadow-none [font:inherit]'
-const BOTH_HIGHLIGHT_CLASS = 'inline box-decoration-clone rounded-[0.15em] bg-ds-accent-soft px-0.5 align-baseline text-ds-text-primary underline decoration-ds-accent-line decoration-2 underline-offset-2 shadow-none [font:inherit]'
 
 function readSavedFontScale(): ReaderFontScale {
   try {
@@ -98,48 +101,6 @@ function openSnapshotAiSettings(): void {
     }
     window.open(targetUrl, '_blank', 'noopener,noreferrer')
   }
-}
-
-function SnapshotParagraphContent({ text, savedHighlights, searchTerms }: {
-  text: string
-  savedHighlights: readonly string[]
-  searchTerms: readonly string[]
-}) {
-  const segments = useMemo(
-    () => splitParagraphWithHighlights(text, savedHighlights, searchTerms),
-    [savedHighlights, searchTerms, text]
-  )
-  return (
-    <>
-      {segments.map((segment, index) => {
-        const key = `${index}:${segment.kind}`
-        if (segment.kind === 'both') {
-          return <mark key={key} data-snapshot-saved-highlight="true" data-snapshot-search-match="true" className={BOTH_HIGHLIGHT_CLASS}>{segment.text}</mark>
-        }
-        if (segment.kind === 'search') {
-          return <mark key={key} data-snapshot-search-match="true" className={SEARCH_MARK_CLASS}>{segment.text}</mark>
-        }
-        if (segment.kind === 'saved') {
-          return <mark key={key} data-snapshot-saved-highlight="true" className={SAVED_HIGHLIGHT_CLASS}>{segment.text}</mark>
-        }
-        return <Fragment key={key}>{segment.text}</Fragment>
-      })}
-    </>
-  )
-}
-
-function CaptureActionButton({ capturing, label, busyLabel, onClick }: {
-  capturing: boolean
-  label: string
-  busyLabel: string
-  onClick: () => void
-}) {
-  return (
-    <Button id="snapshot-reader-capture-btn" type="button" size="sm" variant="primary" disabled={capturing} onClick={onClick}>
-      <Icon name={capturing ? 'LoaderCircle' : 'RefreshCw'} size={13} className={capturing ? 'animate-spin motion-reduce:animate-none' : undefined} aria-hidden="true" />
-      <StableLabel text={capturing ? busyLabel : label} reserve={[label, busyLabel]} />
-    </Button>
-  )
 }
 
 function SnapshotHeadingNav({
@@ -264,6 +225,7 @@ export function BookmarkSnapshotDialog({
   const findBarRef = useRef<HTMLDivElement | null>(null)
   const findInputRef = useRef<HTMLInputElement | null>(null)
   const findToggleBtnRef = useRef<HTMLButtonElement | null>(null)
+  const selectionPillRef = useRef<HTMLButtonElement | null>(null)
   const autoScrolledKeyRef = useRef('')
   const suppressFinalFocusRef = useRef(false)
   const sessionGenerationRef = useRef(0)
@@ -552,13 +514,31 @@ export function BookmarkSnapshotDialog({
     const rangeRect = selection.getRangeAt(0).getBoundingClientRect()
     if (rangeRect.width <= 0 && rangeRect.height <= 0) { setSelectionPill(null); return }
     const panelRect = panel.getBoundingClientRect()
-    const pillWidth = 84
-    const centerLeft = rangeRect.left - panelRect.left + rangeRect.width / 2 - pillWidth / 2
-    const clampedLeft = Math.max(12, Math.min(centerLeft, Math.max(12, panelRect.width - pillWidth - 12)))
-    const preferredTop = rangeRect.top - panelRect.top - 36
-    const clampedTop = preferredTop >= 8 ? preferredTop : Math.min(panelRect.height - 40, rangeRect.bottom - panelRect.top + 8)
-    setSelectionPill({ text: cleaned, top: Math.round(clampedTop), left: Math.round(clampedLeft), scrollTop: bodyRef.current?.scrollTop ?? 0 })
+    const anchorCenterX = rangeRect.left - panelRect.left + rangeRect.width / 2
+    const anchorTop = rangeRect.top - panelRect.top
+    const anchorBottom = rangeRect.bottom - panelRect.top
+    const placement = computeSelectionPillPlacement(
+      panel, bodyRef.current, anchorCenterX, anchorTop, anchorBottom,
+      selectionPillRef.current?.offsetWidth || 84, selectionPillRef.current?.offsetHeight || 28
+    )
+    setSelectionPill({
+      text: cleaned, ...placement, anchorCenterX, anchorTop, anchorBottom,
+      scrollTop: bodyRef.current?.scrollTop ?? 0
+    })
   }, [savingHighlight])
+
+  useLayoutEffect(() => {
+    const pillEl = selectionPillRef.current
+    const panel = panelRef.current
+    if (!selectionPill || !pillEl || !panel || pillEl.offsetWidth <= 0 || pillEl.offsetHeight <= 0) return
+    const next = computeSelectionPillPlacement(
+      panel, bodyRef.current, selectionPill.anchorCenterX, selectionPill.anchorTop,
+      selectionPill.anchorBottom, pillEl.offsetWidth, pillEl.offsetHeight
+    )
+    if (next.left !== selectionPill.left || next.top !== selectionPill.top || next.placement !== selectionPill.placement) {
+      setSelectionPill((current) => (current ? { ...current, ...next } : null))
+    }
+  }, [selectionPill?.text, selectionPill?.anchorCenterX, selectionPill?.anchorTop, selectionPill?.anchorBottom, savingHighlight])
 
   const handleSaveSelectionHighlight = useCallback(async () => {
     if (!selectionPill || savingHighlight || !effectiveBookmarkId) return
@@ -693,22 +673,32 @@ export function BookmarkSnapshotDialog({
           <div className="flex shrink-0 items-center gap-0.5 @max-[480px]/snapshot:contents">
             <div data-snapshot-header-actions="true" className="flex shrink-0 items-center gap-0.5 @max-[480px]/snapshot:order-2 @max-[480px]/snapshot:basis-full @max-[480px]/snapshot:justify-start">
               {detail && detail.paragraphs.length > 0 ? (
-                <Button ref={findToggleBtnRef} id="snapshot-reader-find-toggle" type="button" size="icon-sm" variant="ghost" aria-label="页内查找" aria-pressed={findOpen} title="页内查找（Ctrl+F）" onClick={handleToggleFind}>
-                  <Icon name="Search" size={14} aria-hidden="true" />
-                </Button>
+                <Tooltip content="页内查找（Ctrl+F）" side="bottom">
+                  <Button ref={findToggleBtnRef} id="snapshot-reader-find-toggle" type="button" size="icon-sm" variant="ghost" aria-label="页内查找" aria-pressed={findOpen} onClick={handleToggleFind}>
+                    <Icon name="Search" size={14} aria-hidden="true" />
+                  </Button>
+                </Tooltip>
               ) : null}
-              <Button id="snapshot-reader-font-toggle" type="button" size="icon-sm" variant="ghost" aria-label="切换阅读字号" aria-pressed={fontScale === 'large'} title={fontScale === 'large' ? '恢复标准字号（15px）' : '切换大字号（17px）'} onClick={handleToggleFontScale} className="text-xs font-semibold tracking-tight">
-                Aa
-              </Button>
-              <Button id="snapshot-reader-refresh" type="button" size="icon-sm" variant="ghost" disabled={!canCapture || capturing} aria-label="抓取更新正文" title="抓取最新网页正文" onClick={() => void handleCaptureSnapshot()}>
-                <Icon name={capturing ? 'LoaderCircle' : 'RefreshCw'} size={14} className={capturing ? 'animate-spin motion-reduce:animate-none' : undefined} aria-hidden="true" />
-              </Button>
-              <Button type="button" size="icon-sm" variant="ghost" disabled={!copyPayload} aria-label="复制快照全文" title="复制全文" onClick={() => void handleCopy()}>
-                <Icon name={copied ? 'Check' : 'Copy'} size={14} aria-hidden="true" />
-              </Button>
-              <Button type="button" size="icon-sm" variant="ghost" disabled={!canOpenExternal} aria-label="打开原网页" title="打开原网页" onClick={handleOpenExternal}>
-                <Icon name="ExternalLink" size={14} aria-hidden="true" />
-              </Button>
+              <Tooltip content={fontScale === 'large' ? '恢复标准字号（15px）' : '切换大字号（17px）'} side="bottom">
+                <Button id="snapshot-reader-font-toggle" type="button" size="icon-sm" variant="ghost" aria-label="切换阅读字号" aria-pressed={fontScale === 'large'} onClick={handleToggleFontScale} className="text-xs font-semibold tracking-tight">
+                  Aa
+                </Button>
+              </Tooltip>
+              <Tooltip content="抓取最新网页正文" side="bottom">
+                <Button id="snapshot-reader-refresh" type="button" size="icon-sm" variant="ghost" disabled={!canCapture || capturing} aria-label="抓取更新正文" onClick={() => void handleCaptureSnapshot()}>
+                  <Icon name={capturing ? 'LoaderCircle' : 'RefreshCw'} size={14} className={capturing ? 'animate-spin motion-reduce:animate-none' : undefined} aria-hidden="true" />
+                </Button>
+              </Tooltip>
+              <Tooltip content="复制全文" side="bottom">
+                <Button type="button" size="icon-sm" variant="ghost" disabled={!copyPayload} aria-label="复制快照全文" onClick={() => void handleCopy()}>
+                  <Icon name={copied ? 'Check' : 'Copy'} size={14} aria-hidden="true" />
+                </Button>
+              </Tooltip>
+              <Tooltip content="打开原网页" side="bottom">
+                <Button type="button" size="icon-sm" variant="ghost" disabled={!canOpenExternal} aria-label="打开原网页" onClick={handleOpenExternal}>
+                  <Icon name="ExternalLink" size={14} aria-hidden="true" />
+                </Button>
+              </Tooltip>
             </div>
             <CloseButton
               label="关闭本地快照"
@@ -748,15 +738,21 @@ export function BookmarkSnapshotDialog({
             <span data-snapshot-match-counter="true" className="min-w-[34px] shrink-0 text-right text-xs tabular-nums text-ds-text-secondary">
               {matchedParagraphIds.length > 0 ? `${safeMatchIndex + 1}/${matchedParagraphIds.length}` : findQuery.trim() ? '0/0' : ''}
             </span>
-            <Button id="snapshot-reader-match-prev" type="button" size="icon-sm" variant="ghost" disabled={matchedParagraphIds.length === 0} aria-label="上一处匹配" title="上一处（Shift+Enter）" onClick={() => handleStepMatch(-1)}>
-              <Icon name="ArrowUp" size={13} aria-hidden="true" />
-            </Button>
-            <Button id="snapshot-reader-match-next" type="button" size="icon-sm" variant="ghost" disabled={matchedParagraphIds.length === 0} aria-label="下一处匹配" title="下一处（Enter）" onClick={() => handleStepMatch(1)}>
-              <Icon name="ArrowDown" size={13} aria-hidden="true" />
-            </Button>
-            <Button id="snapshot-reader-find-close" type="button" size="icon-sm" variant="ghost" aria-label="关闭页内查找" title="关闭查找（Esc）" onClick={closeFindBar}>
-              <Icon name="X" size={13} aria-hidden="true" />
-            </Button>
+            <Tooltip content="上一处（Shift+Enter）" side="bottom">
+              <Button id="snapshot-reader-match-prev" type="button" size="icon-sm" variant="ghost" disabled={matchedParagraphIds.length === 0} aria-label="上一处匹配" onClick={() => handleStepMatch(-1)}>
+                <Icon name="ArrowUp" size={13} aria-hidden="true" />
+              </Button>
+            </Tooltip>
+            <Tooltip content="下一处（Enter）" side="bottom">
+              <Button id="snapshot-reader-match-next" type="button" size="icon-sm" variant="ghost" disabled={matchedParagraphIds.length === 0} aria-label="下一处匹配" onClick={() => handleStepMatch(1)}>
+                <Icon name="ArrowDown" size={13} aria-hidden="true" />
+              </Button>
+            </Tooltip>
+            <Tooltip content="关闭查找（Esc）" side="bottom">
+              <Button id="snapshot-reader-find-close" type="button" size="icon-sm" variant="ghost" aria-label="关闭页内查找" onClick={closeFindBar}>
+                <Icon name="X" size={13} aria-hidden="true" />
+              </Button>
+            </Tooltip>
           </div>
         ) : null}
 
@@ -808,10 +804,12 @@ export function BookmarkSnapshotDialog({
           className={cx('ds-scrollbar flex min-h-0 flex-col overflow-y-auto overscroll-contain', compact ? 'px-2.5 py-3' : 'px-3 py-4')}
         >
             {loadState.phase === 'loading' ? (
-              <div role="status" aria-live="polite" className="flex min-h-[180px] items-center justify-center gap-2 text-xs text-ds-text-secondary">
-                <Icon name="LoaderCircle" size={15} className="animate-spin motion-reduce:animate-none" aria-hidden="true" />
-                <span>正在读取本地快照…</span>
-              </div>
+              <SkeletonList
+                variant="article"
+                rows={4}
+                label="正在读取本地快照…"
+                className="min-h-[220px] py-2"
+              />
             ) : loadState.phase === 'error' ? (
               <div className="flex min-h-[180px] items-center justify-center">
                 <ErrorState
@@ -973,13 +971,20 @@ export function BookmarkSnapshotDialog({
 
         {selectionPill ? (
           <button
+            ref={selectionPillRef}
             id="snapshot-selection-highlight-pill"
+            data-placement={selectionPill.placement}
             type="button"
             disabled={savingHighlight}
             onMouseDown={(event) => event.preventDefault()}
             onClick={() => void handleSaveSelectionHighlight()}
-            style={{ top: selectionPill.top, left: selectionPill.left }}
-            className="absolute z-20 inline-flex h-7 cursor-pointer items-center gap-1 rounded-full border border-ds-border bg-[var(--newtab-panel-bg-raised,var(--ds-surface-2))] px-2.5 text-xs font-medium leading-none text-ds-text-primary shadow-ds-popover outline-none transition-colors duration-ds-fast hover:border-ds-accent-line hover:bg-ds-surface-3 focus-visible:shadow-ds-focus disabled:opacity-60"
+            style={{
+              top: selectionPill.top,
+              left: selectionPill.left,
+              transformOrigin: selectionPill.placement === 'top' ? 'center bottom' : 'center top',
+              '--snapshot-pill-enter-y': selectionPill.placement === 'top' ? '4px' : '-4px'
+            } as CSSProperties}
+            className="curator-snapshot-pill absolute z-20 inline-flex h-7 cursor-pointer items-center gap-1 rounded-full border border-ds-border bg-[var(--newtab-panel-bg-raised,var(--ds-surface-2))] px-2.5 text-xs font-medium leading-none text-ds-text-primary shadow-ds-popover outline-none transition-colors duration-ds-fast hover:border-ds-accent-line hover:bg-ds-surface-3 focus-visible:shadow-ds-focus disabled:opacity-60"
           >
             <Icon name={savingHighlight ? 'LoaderCircle' : 'StickyNote'} size={13} className={savingHighlight ? 'animate-spin motion-reduce:animate-none' : undefined} aria-hidden="true" />
             <StableLabel text={savingHighlight ? '保存中' : '摘录'} reserve={['保存中', '摘录']} />

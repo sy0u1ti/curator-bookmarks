@@ -5,6 +5,7 @@ import {
   useMemo,
   useRef,
   useState,
+  type CSSProperties,
   type FormEvent
 } from 'react'
 import { formatActionError } from '../../shared/error-utils'
@@ -14,6 +15,7 @@ import { StableLabel, StatusMessage } from '../../ui/base/StatusMessage'
 import { Surface } from '../../ui/base/Surface'
 import { cx } from '../../ui/base/utils'
 import { Icon } from '../../ui/icons/Icon'
+import { useListExit } from '../../ui/motion/useListExit'
 import {
   CUSTOM_BANGS_STORAGE_KEY,
   MAX_CUSTOM_BANGS,
@@ -67,7 +69,7 @@ const INPUT_CLASS =
   'h-9 w-full min-w-0 rounded-ds-sm border border-ds-border bg-ds-app px-2.5 shadow-[var(--ds-shadow-trough)] text-xs font-medium text-ds-text-primary outline-none transition-[border-color,box-shadow] duration-ds-fast ease-ds-standard placeholder:text-ds-text-muted focus-visible:border-ds-accent-line focus-visible:shadow-ds-focus disabled:opacity-50'
 const STATUS_CLASS =
   'text-xs leading-5 text-ds-text-secondary data-[tone=error]:text-ds-danger-text data-[tone=success]:text-ds-success-text'
-const LIST_CLASS = 'ds-scrollbar m-0 grid max-h-[210px] list-none gap-1.5 overflow-y-auto p-0 pr-0.5 [scrollbar-gutter:stable]'
+const LIST_CLASS = 'ds-scrollbar m-0 grid max-h-[210px] list-none overflow-y-auto p-0 pr-0.5 [scrollbar-gutter:stable]'
 const ROW_CLASS =
   'grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-2 rounded-ds-xs border border-ds-border-subtle bg-ds-surface-1 px-2.5 py-2'
 const TRIGGER_BADGE_CLASS =
@@ -100,6 +102,7 @@ export const CustomBangsSection = memo(function CustomBangsSection() {
   const pendingIntentRef = useRef<PendingCustomBangIntent | null>(null)
   const trustedVersionRef = useRef(0)
   const [revalidating, setRevalidating] = useState(false)
+  const recordEntries = useListExit(loaded ? records : [], (item) => item.key, loaded ? 'loaded' : 'loading')
 
   const settlePendingIntent = useCallback((options: {
     intent?: PendingCustomBangIntent | null
@@ -598,35 +601,54 @@ export const CustomBangsSection = memo(function CustomBangsSection() {
           ) : null}
         </div>
 
-        {loaded && records.length > 0 ? (
-          <ul className={LIST_CLASS} aria-label="已保存的自定义快捷搜索">
-            {records.map((item) => (
-              <li key={item.key} className={ROW_CLASS}>
-                <span className={TRIGGER_BADGE_CLASS}>{`!${item.key}`}</span>
-                <div className="grid min-w-0 gap-0.5">
-                  <span className="truncate text-xs font-semibold leading-4 text-ds-text-primary">
-                    {item.label}
-                  </span>
-                  <span
-                    className="truncate font-mono text-xs leading-4 text-ds-text-secondary"
-                    title={item.urlTemplate}
+        {loaded && recordEntries.length > 0 ? (
+          <ul
+            className={LIST_CLASS}
+            style={{ '--list-exit-gap': '6px' } as CSSProperties}
+            aria-label="已保存的自定义快捷搜索"
+          >
+            {recordEntries.map((entry) => {
+              const item = entry.item
+              return (
+                <li key={entry.key} className="list-none">
+                  <div
+                    ref={entry.ref}
+                    className="t-list-exit"
+                    data-exiting={entry.exiting ? 'true' : 'false'}
+                    inert={entry.exiting || undefined}
+                    aria-hidden={entry.exiting || undefined}
                   >
-                    {item.urlTemplate}
-                  </span>
-                </div>
-                <Button
-                  type="button"
-                  unstyled
-                  disabled={controlsDisabled}
-                  aria-label={`删除 !${item.key}`}
-                  title={`删除 !${item.key}`}
-                  onClick={() => void handleDelete(item.key)}
-                  className={DELETE_BUTTON_CLASS}
-                >
-                  <Icon name="Trash2" size={14} aria-hidden="true" />
-                </Button>
-              </li>
-            ))}
+                    <div className="t-list-exit-inner">
+                      <div className={ROW_CLASS}>
+                        <span className={TRIGGER_BADGE_CLASS}>{`!${item.key}`}</span>
+                        <div className="grid min-w-0 gap-0.5">
+                          <span className="truncate text-xs font-semibold leading-4 text-ds-text-primary">
+                            {item.label}
+                          </span>
+                          <span
+                            className="truncate font-mono text-xs leading-4 text-ds-text-secondary"
+                            title={item.urlTemplate}
+                          >
+                            {item.urlTemplate}
+                          </span>
+                        </div>
+                        <Button
+                          type="button"
+                          unstyled
+                          disabled={controlsDisabled || entry.exiting}
+                          aria-label={`删除 !${item.key}`}
+                          title={`删除 !${item.key}`}
+                          onClick={() => void handleDelete(item.key)}
+                          className={DELETE_BUTTON_CLASS}
+                        >
+                          <Icon name="Trash2" size={14} aria-hidden="true" />
+                        </Button>
+                      </div>
+                    </div>
+                  </div>
+                </li>
+              )
+            })}
           </ul>
         ) : null}
 

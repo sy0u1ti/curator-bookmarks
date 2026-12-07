@@ -55,6 +55,7 @@ export function AiModelSelector({
     })
   }, [catalogModels, query])
   const groupedModels = useMemo(() => groupModels(filteredModels, state), [filteredModels, state])
+  const flipSignature = useMemo(() => filteredModels.slice(0, 80).join('|'), [filteredModels])
 
   function handleSelect(model: string) {
     onModelSelect(model)
@@ -107,10 +108,16 @@ export function AiModelSelector({
           <ModelSelectorInput
             autoFocus
             aria-label="搜索模型"
+            clearVisible={Boolean(query)}
             onClear={() => setQuery('')}
             placeholder="搜索模型名称或提供商…"
           />
-          <ModelSelectorList aria-label="AI 模型候选列表">
+          <ModelSelectorList
+            aria-label="AI 模型候选列表"
+            filtering={Boolean(query.trim())}
+            flipSignature={open ? flipSignature : ''}
+            highlightSyncKey={`${open ? 1 : 0}:${query}:${filteredModels.length}`}
+          >
             <ModelSelectorEmpty>
               {query ? '没有匹配的模型。' : '尚未加载模型。'}
             </ModelSelectorEmpty>

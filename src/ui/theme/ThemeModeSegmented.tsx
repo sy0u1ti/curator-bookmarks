@@ -1,4 +1,4 @@
-import { type KeyboardEvent, type MouseEvent } from 'react'
+import { useRef, type KeyboardEvent, type MouseEvent } from 'react'
 import {
   getEventTransitionOrigin,
   useThemePreference,
@@ -6,6 +6,7 @@ import {
 } from '../../shared/theme'
 import { Icon, type IconName } from '../icons/Icon'
 import { cx } from '../base/utils'
+import { useSlidingPillIndicator } from '../motion/useSlidingPillIndicator'
 
 const THEME_OPTIONS: ReadonlyArray<{
   value: ThemeMode
@@ -29,7 +30,14 @@ export function ThemeModeSegmented({
   id?: string
 }) {
   const { mode, setThemeMode } = useThemePreference()
-  const activeIndex = Math.max(0, THEME_OPTIONS.findIndex((item) => item.value === mode))
+  const groupRef = useRef<HTMLDivElement | null>(null)
+  const pill = useSlidingPillIndicator(groupRef, mode, {
+    activeSelector: '[role="radio"][aria-checked="true"]',
+    durationMs: 280,
+    narrowDurationMs: 420,
+    squishScaleY: 0.85,
+    layoutKey: compact ? 'compact' : 'default'
+  })
 
   const selectMode = (
     nextMode: ThemeMode,
@@ -64,6 +72,7 @@ export function ThemeModeSegmented({
 
   return (
     <div
+      ref={groupRef}
       id={id}
       role="radiogroup"
       aria-label="界面主题模式"
@@ -74,11 +83,14 @@ export function ThemeModeSegmented({
         className
       )}
     >
-      <span
-        aria-hidden="true"
-        className="curator-theme-segmented-pill pointer-events-none absolute top-[3px] bottom-[3px] left-[3px] w-[calc((100%-6px)/3)] rounded-ds-xs border border-ds-border-hover/70 bg-ds-surface-2 shadow-[var(--ds-shadow-segment-pill)] transition-transform duration-[220ms] [transition-timing-function:var(--ease-smooth-out)] motion-reduce:transition-none"
-        style={{ transform: `translateX(${activeIndex * 100}%)` }}
-      />
+      {pill.visible ? (
+        <span
+          ref={pill.pillRef}
+          aria-hidden="true"
+          className="curator-theme-segmented-pill pointer-events-none absolute top-0 left-0 z-0 rounded-ds-xs border border-ds-border-hover/70 bg-ds-surface-2 shadow-[var(--ds-shadow-segment-pill)]"
+          style={pill.pillStyle}
+        />
+      ) : null}
       {THEME_OPTIONS.map((option, index) => {
         const selected = option.value === mode
         return (
@@ -92,7 +104,9 @@ export function ThemeModeSegmented({
             data-selected={selected ? 'true' : 'false'}
             className={cx(
               'relative z-[1] inline-flex h-full cursor-pointer items-center justify-center gap-1.5 rounded-ds-xs px-2.5 text-xs font-medium whitespace-nowrap outline-none transition-colors duration-ds-fast ease-ds-standard focus-visible:shadow-ds-focus',
-              selected ? 'text-ds-text-primary' : 'text-ds-text-secondary hover:text-ds-text-primary'
+              selected
+                ? cx('text-ds-text-primary', !pill.visible && 'bg-ds-surface-2')
+                : 'text-ds-text-secondary hover:text-ds-text-primary'
             )}
             onClick={(event) => selectMode(option.value, event)}
             onKeyDown={(event) => handleKeyDown(event, index)}

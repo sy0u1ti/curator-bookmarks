@@ -2,6 +2,7 @@ import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useStat
 import { Button } from '../../ui/base/Button'
 import { CloseButton } from '../../ui/base/CloseButton'
 import { DialogBackdrop, DialogOverlay, DialogPanel } from '../../ui/base/Dialog'
+import { EmptyState } from '../../ui/base/EmptyState'
 import { StatusMessage } from '../../ui/base/StatusMessage'
 import { SwitchControl } from '../../ui/base/Switch'
 import { cx } from '../../ui/base/utils'
@@ -1683,12 +1684,23 @@ export function WallpaperGalleryModal({
     ? favoritesHydrated && !favoritesLoadError && visibleItems.length === 0
     : !loading && !errorMessage && visibleItems.length === 0
   const canRefresh = !isFavoritesCategory && (activeCategory === 'featured' || Boolean(activeCategoryMeta?.refreshable))
+  const dailyCategoryRef = useRef<HTMLDivElement | null>(null)
   const galleryTabPill = useSlidingPillIndicator(galleryTabsRef, modalView.open ? activeCategory : null, {
     activeSelector: '[role="tab"][aria-selected="true"]',
     durationMs: 280,
     narrowDurationMs: 420,
     layoutKey: `${modalView.open ? 1 : 0}:${favorites.length}`
   })
+  const dailyCategoryPill = useSlidingPillIndicator(
+    dailyCategoryRef,
+    modalView.open && dailySettings.enabled ? dailySettings.category : null,
+    {
+      activeSelector: '[data-daily-category][aria-pressed="true"]',
+      durationMs: 260,
+      narrowDurationMs: 380,
+      layoutKey: `${modalView.open ? 1 : 0}:${dailySettings.enabled ? 1 : 0}:${dailyRotateCategories.length}`
+    }
+  )
   const visibleWallpaperIdsKey = useMemo(
     () => visibleItems.map((item) => item.id).join('\0'),
     [visibleItems]
@@ -1912,21 +1924,30 @@ export function WallpaperGalleryModal({
               </Button>
             </div>
           ) : showEmptyState ? (
-            <div className="flex h-full min-h-full flex-col items-center justify-center gap-3 px-6 py-8 text-center">
-              <span className="inline-flex size-10 items-center justify-center rounded-ds-full border border-ds-border-subtle bg-ds-surface-1 text-ds-text-muted" aria-hidden="true">
-                <Icon name={activeCategory === 'favorites' ? 'Heart' : 'Sparkles'} size={18} />
-              </span>
-              <p className="m-0 max-w-md text-sm text-ds-text-secondary">
-                {activeCategory === 'favorites'
-                  ? '暂无收藏壁纸，点卡片爱心即可加入'
-                  : '当前分类暂无可显示的壁纸。'}
-              </p>
-              {canRefresh ? (
-                <Button type="button" size="sm" variant="secondary" onClick={handleRefresh}>
-                  <Icon name="RefreshCw" size={14} aria-hidden="true" />
-                  <span>换一批</span>
-                </Button>
-              ) : null}
+            <div className="flex h-full min-h-full items-center justify-center">
+              <EmptyState
+                size="page"
+                icon={activeCategory === 'favorites' ? 'Heart' : 'Sparkles'}
+                title={activeCategory === 'favorites' ? '暂无收藏壁纸' : '当前分类暂无可显示壁纸'}
+                description={
+                  activeCategory === 'favorites'
+                    ? '点任意壁纸卡片上的爱心即可加入收藏。'
+                    : '可以换一批试试，或切换到其他壁纸分类浏览。'
+                }
+                actions={
+                  activeCategory === 'favorites' ? (
+                    <Button type="button" size="sm" variant="secondary" onClick={() => handleCategorySelect('featured')}>
+                      <Icon name="Sparkles" size={14} aria-hidden="true" />
+                      <span>去精选看看</span>
+                    </Button>
+                  ) : canRefresh ? (
+                    <Button type="button" size="sm" variant="secondary" onClick={handleRefresh}>
+                      <Icon name="RefreshCw" size={14} aria-hidden="true" />
+                      <span>换一批</span>
+                    </Button>
+                  ) : undefined
+                }
+              />
             </div>
           ) : (
             <div ref={galleryCardsGridRef} className={GALLERY_GRID_CLASS}>
@@ -1984,10 +2005,20 @@ export function WallpaperGalleryModal({
             </div>
             {dailySettings.enabled ? (
               <div
+                ref={dailyCategoryRef}
                 role="group"
                 aria-label="每日轮换壁纸频道"
-                className="ds-scrollbar flex min-w-0 flex-1 items-center gap-1 overflow-x-auto py-1"
+                className="ds-scrollbar relative isolate flex min-w-0 flex-1 items-center gap-1 overflow-x-auto py-1"
               >
+                {dailyCategoryPill.visible ? (
+                  <span
+                    ref={dailyCategoryPill.pillRef}
+                    aria-hidden="true"
+                    data-wallpaper-daily-indicator="true"
+                    className="pointer-events-none absolute top-0 left-0 z-0 rounded-ds-full border border-ds-accent-line bg-ds-accent-soft"
+                    style={dailyCategoryPill.pillStyle}
+                  />
+                ) : null}
                 {dailyRotateCategories.map((category) => {
                   const isSelected = dailySettings.category === category.id
                   return (
@@ -1999,9 +2030,11 @@ export function WallpaperGalleryModal({
                       disabled={!dailySettingsLoaded}
                       onClick={() => handleDailyCategorySelect(category.id)}
                       className={cx(
-                        'inline-flex h-7 shrink-0 cursor-pointer select-none items-center rounded-ds-full border px-3 text-xs font-medium leading-4 whitespace-nowrap outline-none transition-[background-color,border-color,color,transform] duration-ds-fast ease-ds-standard focus-visible:outline-2 focus-visible:outline-ds-focus focus-visible:-outline-offset-2 active:scale-[var(--ds-press-scale)] disabled:pointer-events-none disabled:opacity-45 motion-reduce:transition-none motion-reduce:active:scale-100',
+                        'relative z-[1] inline-flex h-7 shrink-0 cursor-pointer select-none items-center rounded-ds-full border px-3 text-xs font-medium leading-4 whitespace-nowrap outline-none transition-[background-color,border-color,color,transform] duration-ds-fast ease-ds-standard focus-visible:outline-2 focus-visible:outline-ds-focus focus-visible:-outline-offset-2 active:scale-[var(--ds-press-scale)] disabled:pointer-events-none disabled:opacity-45 motion-reduce:transition-none motion-reduce:active:scale-100',
                         isSelected
-                          ? 'border-ds-accent-line bg-ds-accent-soft text-ds-accent-text'
+                          ? dailyCategoryPill.visible
+                            ? 'border-transparent bg-transparent text-ds-accent-text'
+                            : 'border-ds-accent-line bg-ds-accent-soft text-ds-accent-text'
                           : 'border-ds-border-subtle bg-ds-surface-2 text-ds-text-secondary hover:border-ds-border-hover hover:text-ds-text-primary'
                       )}
                     >

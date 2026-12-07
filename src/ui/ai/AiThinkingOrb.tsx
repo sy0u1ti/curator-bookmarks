@@ -33,26 +33,29 @@ export function AiThinkingOrb({
   }
 
   return (
-    <Suspense fallback={
-      <span
-        {...accessibility}
-        className={cx('inline-flex flex-none items-center justify-center', className)}
-        style={{ width: size, height: size }}
-        data-ai-thinking-orb={state}
-      >
-        <span className="size-2 rounded-full bg-current opacity-60" />
-      </span>
-    }>
-      <ThinkingOrb
-        {...accessibility}
-        className={cx('flex-none transition-opacity duration-[160ms] ease-ds-standard starting:opacity-0 motion-reduce:duration-[80ms]', className)}
-        state={state}
-        size={size}
-        speed={speed}
-        paused={paused}
-        theme="dark"
-        data-ai-thinking-orb={state}
-      />
-    </Suspense>
+    <span className="relative inline-flex flex-none items-center justify-center">
+      <span className="curator-ai-orb-halo" aria-hidden="true" />
+      <Suspense fallback={
+        <span
+          {...accessibility}
+          className={cx('inline-flex flex-none items-center justify-center', className)}
+          style={{ width: size, height: size }}
+          data-ai-thinking-orb={state}
+        >
+          <span className="size-2 rounded-full bg-current opacity-60" />
+        </span>
+      }>
+        <ThinkingOrb
+          {...accessibility}
+          className={cx('flex-none transition-opacity duration-[160ms] ease-ds-standard starting:opacity-0 motion-reduce:duration-[80ms]', className)}
+          state={state}
+          size={size}
+          speed={speed}
+          paused={paused}
+          theme="dark"
+          data-ai-thinking-orb={state}
+        />
+      </Suspense>
+    </span>
   )
 }

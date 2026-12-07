@@ -21,6 +21,7 @@ import { CheckboxControl } from '../../ui/base/Checkbox'
 import { StableLabel, StatusMessage } from '../../ui/base/StatusMessage'
 import { SwitchControl } from '../../ui/base/Switch'
 import { Icon } from '../../ui/icons/Icon'
+import { useListExit } from '../../ui/motion/useListExit'
 import { useDirectionalPanelEntrance } from '../../ui/motion/useTabSlideDirection'
 import {
   loadPowerToolboxBookmarksOnlySnapshot,
@@ -740,6 +741,15 @@ export function UrlCleanerSection({ active = true }: { active?: boolean } = {}) 
   }
 
   const visibleStatusText = statusMessage || RESTING_STATUS_RESERVE[0]
+  const visibleCandidates = useMemo(
+    () => candidates.slice(0, visibleLimit),
+    [candidates, visibleLimit]
+  )
+  const visibleCandidateEntries = useListExit(
+    visibleCandidates,
+    (candidate) => candidate.bookmarkId,
+    `${activeTab}:${visibleLimit}`
+  )
 
   return (
     <div>
@@ -915,7 +925,7 @@ export function UrlCleanerSection({ active = true }: { active?: boolean } = {}) 
         {visibleStatusText}
       </StatusMessage>
 
-      {!loading && candidates.length === 0 ? (
+      {!loading && candidates.length === 0 && visibleCandidateEntries.length === 0 ? (
         <div className="mt-5">
           <OptionEmptyState
             title="所有书签链接都很干净"
@@ -935,7 +945,7 @@ export function UrlCleanerSection({ active = true }: { active?: boolean } = {}) 
         </div>
       ) : null}
 
-      {candidates.length > 0 ? (
+      {candidates.length > 0 || visibleCandidateEntries.length > 0 ? (
         <section className={OPTION_LIST_SECTION_CLASS} aria-labelledby="url-cleaner-list-title">
           <div className={OPTION_LIST_HEADER_CLASS}>
             <div className="min-w-0">
@@ -952,74 +962,87 @@ export function UrlCleanerSection({ active = true }: { active?: boolean } = {}) 
           </div>
 
           <ul className="ds-scrollbar m-0 flex max-h-[540px] list-none flex-col divide-y divide-ds-border-subtle overflow-y-auto p-0 [scrollbar-gutter:stable]">
-            {candidates.slice(0, visibleLimit).map((candidate) => {
+            {visibleCandidateEntries.map((entry) => {
+              const candidate = entry.item
               const isDuplicateConflict = Boolean(candidate.duplicateConflict)
               const isSelected = !isDuplicateConflict && selectedIds.has(candidate.bookmarkId)
               return (
-                <li key={candidate.bookmarkId} className={OPTION_LIST_ROW_CLASS}>
-                  <div className="flex min-w-0 items-start gap-3">
-                    <div className="pt-0.5">
-                      <CheckboxControl
-                        checked={isSelected}
-                        disabled={isBusy || isDuplicateConflict}
-                        aria-label={`选择净化书签：${candidate.title}`}
-                        onCheckedChange={(checked) =>
-                          handleToggleItem(candidate.bookmarkId, Boolean(checked))
-                        }
-                      />
-                    </div>
-
-                    <div className="min-w-0 flex-1">
-                      <div className="flex flex-wrap items-center justify-between gap-2">
-                        <div className="min-w-0">
-                          <strong className="block truncate text-[14px] font-semibold leading-5 text-ds-text-primary">
-                            {candidate.title}
-                          </strong>
-                          {candidate.path ? (
-                            <span className="mt-0.5 flex items-center gap-1 truncate text-xs text-ds-text-muted">
-                              <Icon name="Folder" size={12} className="shrink-0" aria-hidden="true" />
-                              <span className="truncate">{candidate.path}</span>
-                            </span>
-                          ) : null}
-                        </div>
-
-                        <div className="flex flex-wrap items-center gap-1.5">
-                          {isDuplicateConflict ? (
-                            <Badge
-                              tone="warning"
-                              title={
-                                candidate.duplicateConflict === 'existing'
-                                  ? '净化后的链接与现有书签重复，已自动跳过'
-                                  : '与本次另一条待净化书签目标链接相同，已自动跳过'
+                <li key={entry.key} className="list-none">
+                  <div
+                    ref={entry.ref}
+                    className="t-list-exit"
+                    data-exiting={entry.exiting ? 'true' : 'false'}
+                    inert={entry.exiting || undefined}
+                    aria-hidden={entry.exiting || undefined}
+                  >
+                    <div className="t-list-exit-inner">
+                      <div className={OPTION_LIST_ROW_CLASS}>
+                        <div className="flex min-w-0 items-start gap-3">
+                          <div className="pt-0.5">
+                            <CheckboxControl
+                              checked={isSelected}
+                              disabled={isBusy || isDuplicateConflict || entry.exiting}
+                              aria-label={`选择净化书签：${candidate.title}`}
+                              onCheckedChange={(checked) =>
+                                handleToggleItem(candidate.bookmarkId, Boolean(checked))
                               }
-                            >
-                              目标重复
-                            </Badge>
-                          ) : null}
-                          {candidate.removedParams.map((paramName, paramIndex) => (
-                            <Badge
-                              key={`${candidate.bookmarkId}-${paramName}-${paramIndex}`}
-                              tone="warning"
-                              className="font-mono text-xs"
-                            >
-                              -{paramName}
-                            </Badge>
-                          ))}
-                        </div>
-                      </div>
+                            />
+                          </div>
 
-                      <div className={DIFF_BOX_CLASS}>
-                        <div className="min-w-0 break-all font-mono text-xs leading-4 text-ds-text-muted line-through">
-                          {candidate.originalUrl}
-                        </div>
-                        <div className="flex min-w-0 items-start gap-1.5 font-mono text-xs leading-4 text-ds-text-primary">
-                          <Icon
-                            name="ArrowRight"
-                            size={12}
-                            className="mt-0.5 shrink-0 text-ds-success-text"
-                            aria-hidden="true"
-                          />
-                          <span className="min-w-0 break-all">{candidate.cleanedUrl}</span>
+                          <div className="min-w-0 flex-1">
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <div className="min-w-0">
+                                <strong className="block truncate text-[14px] font-semibold leading-5 text-ds-text-primary">
+                                  {candidate.title}
+                                </strong>
+                                {candidate.path ? (
+                                  <span className="mt-0.5 flex items-center gap-1 truncate text-xs text-ds-text-muted">
+                                    <Icon name="Folder" size={12} className="shrink-0" aria-hidden="true" />
+                                    <span className="truncate">{candidate.path}</span>
+                                  </span>
+                                ) : null}
+                              </div>
+
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                {isDuplicateConflict ? (
+                                  <Badge
+                                    tone="warning"
+                                    title={
+                                      candidate.duplicateConflict === 'existing'
+                                        ? '净化后的链接与现有书签重复，已自动跳过'
+                                        : '与本次另一条待净化书签目标链接相同，已自动跳过'
+                                    }
+                                  >
+                                    目标重复
+                                  </Badge>
+                                ) : null}
+                                {candidate.removedParams.map((paramName, paramIndex) => (
+                                  <Badge
+                                    key={`${candidate.bookmarkId}-${paramName}-${paramIndex}`}
+                                    tone="warning"
+                                    className="font-mono text-xs"
+                                  >
+                                    -{paramName}
+                                  </Badge>
+                                ))}
+                              </div>
+                            </div>
+
+                            <div className={DIFF_BOX_CLASS}>
+                              <div className="min-w-0 break-all font-mono text-xs leading-4 text-ds-text-muted line-through">
+                                {candidate.originalUrl}
+                              </div>
+                              <div className="flex min-w-0 items-start gap-1.5 font-mono text-xs leading-4 text-ds-text-primary">
+                                <Icon
+                                  name="ArrowRight"
+                                  size={12}
+                                  className="mt-0.5 shrink-0 text-ds-success-text"
+                                  aria-hidden="true"
+                                />
+                                <span className="min-w-0 break-all">{candidate.cleanedUrl}</span>
+                              </div>
+                            </div>
+                          </div>
                         </div>
                       </div>
                     </div>

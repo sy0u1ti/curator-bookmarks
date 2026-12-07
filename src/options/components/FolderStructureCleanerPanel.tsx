@@ -42,9 +42,14 @@ import {
   DialogTitle
 } from '../../ui/base/Dialog'
 import { Input } from '../../ui/base/Input'
+import { SkeletonList } from '../../ui/base/SkeletonList'
 import { StableLabel, StatusMessage } from '../../ui/base/StatusMessage'
 import { ToggleGroup, type ToggleGroupItem } from '../../ui/base/ToggleGroup'
+import { cx } from '../../ui/base/utils'
 import { Icon } from '../../ui/icons/Icon'
+import { useListExit } from '../../ui/motion/useListExit'
+import { useSlidingPillIndicator } from '../../ui/motion/useSlidingPillIndicator'
+import { useDirectionalPanelEntrance } from '../../ui/motion/useTabSlideDirection'
 import { subscribeToBookmarkLibraryChanges } from '../sections/power-toolbox.js'
 import {
   OPTION_LIST_HEADER_CLASS,
@@ -79,15 +84,18 @@ interface IndexedIssueItem {
 }
 
 const ITEMS_PER_PAGE = 50
+const CLEANER_TAB_ORDER: readonly CleanerFilterTab[] = ['all', 'empty', 'wrapper', 'duplicate-sibling']
 
 const ACTION_PANEL_CLASS = `${OPTION_TOOL_PANEL_CLASS} grid gap-3.5`
 const ACTION_ROW_CLASS = 'flex flex-wrap items-center justify-between gap-3'
 const ACTION_GROUP_CLASS = 'flex min-w-0 flex-wrap items-center gap-2'
 const STATUS_CLASS = 'text-xs leading-5 text-ds-text-secondary'
 const FILTER_HEADER_CLASS = `${OPTION_LIST_HEADER_CLASS} flex-col items-stretch gap-3 max-[760px]:items-stretch`
-const TOGGLE_GROUP_CLASS = 'w-fit max-w-full flex-wrap border-ds-border-subtle bg-ds-page/60'
+const TOGGLE_CONTAINER_CLASS =
+  'relative isolate inline-flex w-fit max-w-full rounded-ds-menu border border-ds-border-subtle bg-ds-page/60 shadow-[inset_0_1px_2px_rgba(0,0,0,0.34)]'
+const TOGGLE_GROUP_CLASS = 'relative z-[1] inline-flex max-w-full flex-wrap items-center gap-1 ds-inset-menu'
 const TOGGLE_ITEM_BUTTON_CLASS =
-  'inline-flex min-h-[30px] cursor-pointer items-center justify-center gap-1.5 px-2.5 py-0 text-xs font-medium leading-none data-[pressed]:bg-ds-active data-[pressed]:text-ds-text-primary hover:bg-ds-hover/60 hover:text-ds-text-primary'
+  'inline-flex min-h-[30px] touch-manipulation select-none cursor-pointer items-center justify-center gap-1.5 rounded-ds-sm px-2.5 py-0 text-xs font-medium leading-none text-ds-text-secondary outline-none transition-[background-color,color,box-shadow,transform] duration-ds-fast ease-ds-standard hover:bg-ds-hover/60 hover:text-ds-text-primary data-[pressed]:text-ds-text-primary focus-visible:shadow-ds-focus active:scale-[var(--ds-press-scale)] disabled:opacity-45 motion-reduce:transition-none motion-reduce:active:scale-100'
 const FILTER_SEARCH_ROW_CLASS = 'flex flex-wrap items-center justify-between gap-3'
 const DETAIL_BOX_CLASS =
   'mt-2 grid gap-1.5 rounded-ds-sm border border-ds-border-subtle bg-ds-page/60 px-3 py-2 text-xs'
@@ -471,6 +479,21 @@ export function FolderStructureCleanerPanel({
     () => filteredItems.slice(pageStartIndex, pageStartIndex + ITEMS_PER_PAGE),
     [filteredItems, pageStartIndex]
   )
+  const pageEntries = useListExit(
+    pageItems,
+    ({ issue }) => issue.id,
+    `${activeTab}:${safePage}:${normalizedSearchQuery}`
+  )
+  const filterTabsContainerRef = useRef<HTMLDivElement | null>(null)
+  const filterTabContentRef = useRef<HTMLDivElement | null>(null)
+  const filterLayoutKey = `${scanPlan.summary.totalIssues}:${scanPlan.summary.emptyFolderIssueCount}:${scanPlan.summary.wrapperChainCount}:${scanPlan.summary.duplicateSiblingGroupCount}`
+  const filterPill = useSlidingPillIndicator(filterTabsContainerRef, activeTab, {
+    activeSelector: '[data-pressed]',
+    durationMs: 260,
+    narrowDurationMs: 380,
+    layoutKey: filterLayoutKey
+  })
+  useDirectionalPanelEntrance(filterTabContentRef, activeTab, CLEANER_TAB_ORDER)
 
   const allFilteredSelected =
     filteredItems.length > 0 &&
@@ -862,14 +885,29 @@ export function FolderStructureCleanerPanel({
 
       <section className={OPTION_LIST_SECTION_CLASS} aria-label="文件夹结构问题明细">
         <div className={FILTER_HEADER_CLASS}>
-          <div className="grid min-w-0">
+          <div ref={filterTabsContainerRef} className={TOGGLE_CONTAINER_CLASS}>
+            {filterPill.visible ? (
+              <span
+                ref={filterPill.pillRef}
+                aria-hidden="true"
+                data-folder-cleaner-tab-indicator="true"
+                className="pointer-events-none absolute top-0 left-0 z-0 rounded-ds-sm bg-ds-active shadow-[inset_0_1px_0_rgba(255,255,255,0.08),0_1px_2px_rgba(0,0,0,0.38)]"
+                style={filterPill.pillStyle}
+              />
+            ) : null}
             <ToggleGroup
               aria-label="结构问题分类筛选"
+              unstyled
               value={activeTab}
               items={filterToggleItems}
               disabled={isBusy}
               className={TOGGLE_GROUP_CLASS}
-              itemClassName={TOGGLE_ITEM_BUTTON_CLASS}
+              itemClassName={cx(
+                TOGGLE_ITEM_BUTTON_CLASS,
+                filterPill.visible
+                  ? 'data-[pressed]:bg-transparent data-[pressed]:shadow-none'
+                  : 'data-[pressed]:bg-ds-active data-[pressed]:shadow-[inset_0_1px_0_rgba(255,255,255,0.08),0_1px_2px_rgba(0,0,0,0.38)]'
+              )}
               onValueChange={(nextValues) => {
                 const nextTab = nextValues[0]
                 if (
@@ -945,10 +983,14 @@ export function FolderStructureCleanerPanel({
           </div>
         </div>
 
+        <div ref={filterTabContentRef} className="min-w-0 overflow-x-clip">
         {!hasLoadedOnce && loading ? (
-          <div className="px-5 py-8 text-center text-xs text-ds-text-secondary">
-            正在扫描书签目录结构…
-          </div>
+          <SkeletonList
+            variant="rows"
+            rows={4}
+            label="正在扫描书签目录结构…"
+            className="p-5"
+          />
         ) : loadError ? (
           <div className="p-5">
             <OptionEmptyState
@@ -964,7 +1006,7 @@ export function FolderStructureCleanerPanel({
               ]}
             />
           </div>
-        ) : scanPlan.summary.totalIssues === 0 ? (
+        ) : scanPlan.summary.totalIssues === 0 && pageEntries.length === 0 ? (
           <div className="p-5">
             <OptionEmptyState
               embedded
@@ -974,7 +1016,7 @@ export function FolderStructureCleanerPanel({
               description={`共扫描 ${scanPlan.summary.scannedFolderCount} 个用户文件夹，未发现空文件夹、单层套娃链或同名重复夹。`}
             />
           </div>
-        ) : filteredItems.length === 0 ? (
+        ) : filteredItems.length === 0 && pageEntries.length === 0 ? (
           <div className="p-5">
             <OptionEmptyState
               embedded
@@ -997,7 +1039,8 @@ export function FolderStructureCleanerPanel({
         ) : (
           <>
             <ul className="m-0 list-none divide-y divide-ds-border-subtle p-0">
-              {pageItems.map(({ issue }) => {
+              {pageEntries.map((entry) => {
+                const { issue } = entry.item
                 const isChecked = effectiveSelectedIds.has(issue.id)
                 const checkboxLabel =
                   issue.kind === 'empty'
@@ -1007,26 +1050,38 @@ export function FolderStructureCleanerPanel({
                       : `选择合并同名重复夹 ${issue.parentPath} / ${issue.displayTitle}`
 
                 return (
-                  <li key={issue.id} className={OPTION_LIST_ROW_CLASS}>
-                    <div className="flex min-w-0 items-start gap-3">
-                      <div className="pt-0.5">
-                        <CheckboxControl
-                          checked={isChecked}
-                          disabled={isBusy}
-                          unstyled
-                          className={OPTION_RESULT_CHECKBOX_CLASS}
-                          aria-label={checkboxLabel}
-                          onCheckedChange={(nextChecked) =>
-                            handleToggleIssue(issue.id, Boolean(nextChecked))
-                          }
-                        />
-                      </div>
+                  <li key={entry.key} className="list-none">
+                    <div
+                      ref={entry.ref}
+                      className="t-list-exit"
+                      data-exiting={entry.exiting ? 'true' : 'false'}
+                      inert={entry.exiting || undefined}
+                      aria-hidden={entry.exiting || undefined}
+                    >
+                      <div className="t-list-exit-inner">
+                        <div className={OPTION_LIST_ROW_CLASS}>
+                          <div className="flex min-w-0 items-start gap-3">
+                            <div className="pt-0.5">
+                              <CheckboxControl
+                                checked={isChecked}
+                                disabled={isBusy || entry.exiting}
+                                unstyled
+                                className={OPTION_RESULT_CHECKBOX_CLASS}
+                                aria-label={checkboxLabel}
+                                onCheckedChange={(nextChecked) =>
+                                  handleToggleIssue(issue.id, Boolean(nextChecked))
+                                }
+                              />
+                            </div>
 
-                      {issue.kind === 'empty'
-                        ? renderEmptyIssueBody(issue)
-                        : issue.kind === 'wrapper'
-                          ? renderWrapperIssueBody(issue)
-                          : renderDuplicateSiblingIssueBody(issue)}
+                            {issue.kind === 'empty'
+                              ? renderEmptyIssueBody(issue)
+                              : issue.kind === 'wrapper'
+                                ? renderWrapperIssueBody(issue)
+                                : renderDuplicateSiblingIssueBody(issue)}
+                          </div>
+                        </div>
+                      </div>
                     </div>
                   </li>
                 )
@@ -1060,6 +1115,7 @@ export function FolderStructureCleanerPanel({
             ) : null}
           </>
         )}
+        </div>
       </section>
 
       <DialogOverlay

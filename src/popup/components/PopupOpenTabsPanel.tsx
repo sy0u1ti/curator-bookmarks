@@ -17,7 +17,9 @@ import { Button } from '../../ui/base/Button'
 import { EmptyState } from '../../ui/base/EmptyState'
 import { Input } from '../../ui/base/Input'
 import { Popover } from '../../ui/base/Popover'
+import { SkeletonList } from '../../ui/base/SkeletonList'
 import { StableLabel, StatusMessage } from '../../ui/base/StatusMessage'
+import { Tooltip } from '../../ui/base/Tooltip'
 import { cx } from '../../ui/base/utils'
 import { Icon } from '../../ui/icons/Icon'
 import { NumberPop } from '../../ui/motion/NumberPop'
@@ -468,16 +470,17 @@ export function PopupOpenTabsPanel({ className }: { className?: string }) {
           onCompositionEnd={() => { composingRef.current = false }}
           onKeyDown={handleFilterKeyDown}
         />
-        <Button
-          id="popup-open-tabs-close"
-          size="icon-sm"
-          variant="ghost"
-          aria-label="收起窗口标签页台"
-          title="返回书签 (Esc)"
-          onClick={() => closePanel(true)}
-        >
-          <Icon name="X" size={14} aria-hidden="true" />
-        </Button>
+        <Tooltip content="返回书签 (Esc)" side="bottom">
+          <Button
+            id="popup-open-tabs-close"
+            size="icon-sm"
+            variant="ghost"
+            aria-label="收起窗口标签页台"
+            onClick={() => closePanel(true)}
+          >
+            <Icon name="X" size={14} aria-hidden="true" />
+          </Button>
+        </Tooltip>
       </header>
 
       {error ? (
@@ -506,9 +509,7 @@ export function PopupOpenTabsPanel({ className }: { className?: string }) {
           </Button>
         </div>
       ) : loading ? (
-        <div className="flex flex-1 items-center justify-center text-xs text-ds-text-muted">
-          读取窗口标签页…
-        </div>
+        <SkeletonList variant="compact-rows" rows={5} label="读取窗口标签页…" className="flex-1 p-2" />
       ) : tabEntries.length === 0 ? (
         <div className="flex flex-1 items-center justify-center p-4">
           <EmptyState
@@ -612,40 +613,43 @@ export function PopupOpenTabsPanel({ className }: { className?: string }) {
 
                       <div className="open-tabs-row-actions flex shrink-0 items-center gap-0.5">
                         {!tab.bookmarked ? (
+                          <Tooltip content="收藏到书签栏" side="top">
+                            <button
+                              type="button"
+                              disabled={isBusy}
+                              data-open-tab-action="save"
+                              aria-label={`收藏标签页：${tab.title}`}
+                              onClick={() => void handleQuickSaveTab(tab)}
+                              className={ROW_ACTION_BTN_CLASS}
+                            >
+                              <Icon name="BookmarkPlus" size={14} aria-hidden="true" />
+                            </button>
+                          </Tooltip>
+                        ) : null}
+                        <Tooltip content="加入稍后阅读" side="top">
                           <button
                             type="button"
                             disabled={isBusy}
-                            data-open-tab-action="save"
-                            aria-label={`收藏标签页：${tab.title}`}
-                            title="收藏到书签栏"
-                            onClick={() => void handleQuickSaveTab(tab)}
+                            data-open-tab-action="read-later"
+                            aria-label={`稍后阅读：${tab.title}`}
+                            onClick={() => void handleAddReadLater(tab)}
                             className={ROW_ACTION_BTN_CLASS}
                           >
-                            <Icon name="BookmarkPlus" size={14} aria-hidden="true" />
+                            <Icon name="Clock" size={13} aria-hidden="true" />
                           </button>
-                        ) : null}
-                        <button
-                          type="button"
-                          disabled={isBusy}
-                          data-open-tab-action="read-later"
-                          aria-label={`稍后阅读：${tab.title}`}
-                          title="加入稍后阅读"
-                          onClick={() => void handleAddReadLater(tab)}
-                          className={ROW_ACTION_BTN_CLASS}
-                        >
-                          <Icon name="Clock" size={13} aria-hidden="true" />
-                        </button>
-                        <button
-                          type="button"
-                          disabled={isBusy}
-                          data-open-tab-action="close"
-                          aria-label={`关闭标签页：${tab.title}`}
-                          title="关闭此标签页"
-                          onClick={() => void handleCloseTab(tab)}
-                          className={cx(ROW_ACTION_BTN_CLASS, 'hover:bg-ds-danger-soft hover:text-ds-danger-text')}
-                        >
-                          <Icon name="X" size={13} aria-hidden="true" />
-                        </button>
+                        </Tooltip>
+                        <Tooltip content="关闭此标签页" side="top">
+                          <button
+                            type="button"
+                            disabled={isBusy}
+                            data-open-tab-action="close"
+                            aria-label={`关闭标签页：${tab.title}`}
+                            onClick={() => void handleCloseTab(tab)}
+                            className={cx(ROW_ACTION_BTN_CLASS, 'hover:bg-ds-danger-soft hover:text-ds-danger-text')}
+                          >
+                            <Icon name="X" size={13} aria-hidden="true" />
+                          </button>
+                        </Tooltip>
                       </div>
                     </div>
                   </div>
@@ -744,6 +748,7 @@ export function PopupOpenTabsPanel({ className }: { className?: string }) {
               <div role="tree" aria-label="选择目标文件夹" className="ds-scrollbar max-h-[180px] overflow-y-auto [scrollbar-gutter:stable]">
                 <PopupFolderPicker
                   state={pickerState}
+                  onClearQuery={() => setFolderQuery('')}
                   onFolderToggle={(folderId) => {
                     setCollapsedIds((prev) => {
                       const next = new Set(prev)

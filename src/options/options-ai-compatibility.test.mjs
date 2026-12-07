@@ -104,6 +104,61 @@ try {
   assert.equal(requests.length - beforeUnusable, 2)
   assert.equal(await page.getByText(/连接成功，当前模型/).count(), 0)
   await page.screenshot({ path: path.join(outputDir, 'unusable-response.png'), fullPage: true })
+
+  // Verify model selector close button and reasoning effort adjustment for Gemini 4 / GPT-6 / Claude 5 / MiniMax M4.
+  await worker.evaluate(({ key, origin }) => chrome.storage.local.set({ [key]: {
+    baseUrl: origin, apiKey: '', model: 'auto/gemini-4-hydrogen',
+    customModels: [], fetchedModels: [
+      'auto/deepseek-v4.1-flash',
+      'auto/gemini-4-neon',
+      'auto/gemini-4-hydrogen',
+      'auto/claude-opus-5-5',
+      'auto/minimax-m3.1-flash',
+      'auto/minimax-m4',
+      'agentrouter/gpt-6.2-sol'
+    ],
+    apiStyle: 'auto', timeoutMs: 10000, reasoningEffort: 'default', autoAnalyzeBookmarks: false
+  } }), { key: storageKey, origin })
+  await page.reload({ waitUntil: 'domcontentloaded' })
+  const modelTrigger = page.getByRole('button', { name: '选择 AI 模型', exact: true })
+  await modelTrigger.waitFor({ state: 'visible', timeout: 20000 })
+  await page.waitForFunction(() => document.querySelector('button[aria-label="选择 AI 模型"]')?.textContent?.includes('auto/gemini-4-hydrogen'))
+
+  await modelTrigger.click()
+  await page.locator('.model-selector-content').waitFor({ state: 'visible' })
+  await page.screenshot({ path: path.join(outputDir, 'model-selector-open.png'), fullPage: true })
+  await page.getByRole('button', { name: '关闭模型列表', exact: true }).click()
+  await page.locator('.model-selector-content').waitFor({ state: 'detached' })
+
+  await modelTrigger.click()
+  await page.locator('.model-selector-content').waitFor({ state: 'visible' })
+  await page.locator('[data-ai-model-id="auto/gemini-4-neon"]').click()
+  await page.locator('.model-selector-content').waitFor({ state: 'detached' })
+
+  const reasoningTrigger = page.locator('button[aria-label^="推理强度："]')
+  assert.equal(await reasoningTrigger.isDisabled(), false, 'auto/gemini-4-neon must allow reasoning effort adjustment')
+  await reasoningTrigger.click()
+  const slider = page.getByRole('slider', { name: '推理强度', exact: true })
+  await slider.waitFor({ state: 'visible' })
+  assert.equal(await slider.getAttribute('aria-valuemax'), '4', 'auto/gemini-4-neon should expose 5 stops (default..xhigh)')
+  await slider.focus()
+  await page.keyboard.press('End')
+  await page.waitForFunction(() => document.querySelector('button[aria-label^="推理强度："]')?.getAttribute('aria-label')?.includes('极高'))
+  await page.waitForFunction(() => {
+    const fill = document.querySelector('.reasoning-effort-fill')
+    return fill && getComputedStyle(fill, '::after').opacity === '1'
+  })
+  await page.screenshot({ path: path.join(outputDir, 'gemini-4-neon-reasoning.png'), fullPage: true })
+  await page.keyboard.press('Escape')
+
+  mode = 'success'
+  const beforeGemini4Test = requests.length
+  await testButton.click()
+  await page.getByText(/已通过结构化输出测试/).first().waitFor({ state: 'visible' })
+  const gemini4Request = requests.slice(beforeGemini4Test).find((entry) => entry.method === 'POST')
+  assert.equal(gemini4Request?.body?.model, 'auto/gemini-4-neon')
+  assert.equal(gemini4Request?.body?.reasoning_effort, 'xhigh')
+
   assert.deepEqual(pageErrors, [])
   await writeFile(path.join(outputDir, 'browser-results.json'), JSON.stringify({
     protocolOptions: labels, localProviderWithoutKey: true, filteredNonTextModel: true,

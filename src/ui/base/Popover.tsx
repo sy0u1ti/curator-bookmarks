@@ -1,6 +1,7 @@
 import { Popover as BasePopover } from '@base-ui/react/popover'
 import { useCallback, useState, type ComponentPropsWithoutRef, type ReactElement, type ReactNode } from 'react'
 import { MotionPanel } from '../motion/MotionPanel'
+import { Tooltip } from './Tooltip'
 import { cx } from './utils'
 
 type BasePopoverRootProps = ComponentPropsWithoutRef<typeof BasePopover.Root>
@@ -28,6 +29,8 @@ export interface PopoverProps {
   trigger: ReactElement
   triggerId?: string
   triggerNativeButton?: boolean
+  triggerTooltip?: ReactNode
+  triggerTooltipSide?: 'top' | 'right' | 'bottom' | 'left'
   title?: ReactNode
   children: ReactNode
 }
@@ -52,6 +55,8 @@ export function Popover({
   trigger,
   triggerId,
   triggerNativeButton,
+  triggerTooltip,
+  triggerTooltipSide = 'top',
   title,
   children
 }: PopoverProps) {
@@ -86,9 +91,19 @@ export function Popover({
     </BasePopover.Positioner>
   )
 
+  const triggerElement = (
+    <BasePopover.Trigger id={triggerId} render={trigger} nativeButton={triggerNativeButton} />
+  )
+
   return (
     <BasePopover.Root open={open} onOpenChange={onOpenChange} triggerId={triggerId} modal={modal}>
-      <BasePopover.Trigger id={triggerId} render={trigger} nativeButton={triggerNativeButton} />
+      {triggerTooltip ? (
+        <Tooltip content={triggerTooltip} side={triggerTooltipSide} disabled={Boolean(open)}>
+          {triggerElement}
+        </Tooltip>
+      ) : (
+        triggerElement
+      )}
       <PopoverPortal container={portal ? undefined : null} keepMounted={keepMounted}>
         {popup}
       </PopoverPortal>

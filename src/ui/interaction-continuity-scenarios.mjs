@@ -338,9 +338,36 @@ export async function runContinuityScenarios(page, origin, directory) {
 
   await check('workspace-opening-reverses-without-replaying-content', async () => {
     await open('models', 1440)
+    const initialModel = await page.evaluate(() => document.querySelector('[aria-label="选择 AI 模型"]').textContent?.trim())
+    await page.click('[aria-label="选择 AI 模型"]')
+    await page.waitForSelector('.model-selector-content[data-open]')
+    await settle()
+    assert.equal(await page.evaluate(() => document.querySelector('[aria-label="清空模型搜索"]')?.disabled), true)
+    await page.click('[aria-label="关闭模型列表"]')
+    await page.waitForFunction(() => !document.querySelector('.model-selector-content[data-open]'))
+    assert.equal(await page.evaluate(() => document.querySelector('[aria-label="选择 AI 模型"]').textContent?.trim()), initialModel)
+
     await page.click('[aria-label="选择 AI 模型"]')
     await page.waitForSelector('.model-selector-content[data-open]')
     await page.keyboard.press('Escape')
+    await page.click('[aria-label="选择 AI 模型"]')
+    await page.waitForSelector('.model-selector-content[data-open]')
+    await settle()
+    const totalCount = await page.evaluate(() => document.querySelectorAll('[data-ai-model-id]').length)
+    await page.fill('input[aria-label="搜索模型"]', 'fixture-04')
+    await page.waitForFunction(() => document.querySelectorAll('[data-ai-model-id]').length === 1)
+    assert.equal(await page.evaluate(() => document.querySelector('[aria-label="清空模型搜索"]')?.disabled), false)
+    await page.click('[aria-label="清空模型搜索"]')
+    await page.waitForFunction((expected) =>
+      document.querySelector('input[aria-label="搜索模型"]')?.value === '' &&
+      document.querySelectorAll('[data-ai-model-id]').length === expected,
+    totalCount)
+    await page.fill('input[aria-label="搜索模型"]', 'fixture-04')
+    await page.waitForFunction(() => document.querySelectorAll('[data-ai-model-id]').length === 1)
+    await page.click('[aria-label="关闭模型列表"]')
+    await page.waitForFunction(() => !document.querySelector('.model-selector-content[data-open]'))
+    assert.equal(await page.evaluate(() => document.querySelector('[aria-label="选择 AI 模型"]').textContent?.trim()), initialModel)
+
     await page.click('[aria-label="选择 AI 模型"]')
     await page.waitForSelector('.model-selector-content[data-open]')
     await settle()

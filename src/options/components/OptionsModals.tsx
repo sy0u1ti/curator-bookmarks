@@ -172,6 +172,7 @@ function ConfirmModal() {
 function MoveModal() {
   const move = useMoveModalState()
   const moveSearchRef = useRef<HTMLInputElement | null>(null)
+  const moveListRef = useRef<HTMLDivElement | null>(null)
 
   return (
     <ModalBackdrop
@@ -223,12 +224,22 @@ function MoveModal() {
           />
         </label>
         <DialogBody
+          ref={moveListRef}
           id="move-folder-results"
           className={OPTIONS_MODAL_RESULTS_CLASS}
           role="tree"
           aria-label="移动目标文件夹"
         >
-          <FolderPickerResults kind="move" searchInputRef={moveSearchRef} />
+          <FolderPickerResults
+            kind="move"
+            listRef={moveListRef}
+            open={move.open}
+            searchInputRef={moveSearchRef}
+            onClearQuery={() => {
+              handleOptionsModalAction({ action: 'search-change', modal: 'move', query: '' })
+              moveSearchRef.current?.focus({ preventScroll: true })
+            }}
+          />
         </DialogBody>
       </>
     </ModalBackdrop>
@@ -238,6 +249,7 @@ function MoveModal() {
 function ScopeModal() {
   const scope = useScopeModalState()
   const scopeSearchRef = useRef<HTMLInputElement | null>(null)
+  const scopeListRef = useRef<HTMLDivElement | null>(null)
 
   return (
     <ModalBackdrop
@@ -289,12 +301,22 @@ function ScopeModal() {
           />
         </label>
         <DialogBody
+          ref={scopeListRef}
           id="scope-folder-results"
           className={OPTIONS_MODAL_RESULTS_CLASS}
           role="tree"
           aria-label="筛选文件夹"
         >
-          <FolderPickerResults kind="scope" searchInputRef={scopeSearchRef} />
+          <FolderPickerResults
+            kind="scope"
+            listRef={scopeListRef}
+            open={scope.open}
+            searchInputRef={scopeSearchRef}
+            onClearQuery={() => {
+              handleOptionsModalAction({ action: 'search-change', modal: 'scope', query: '' })
+              scopeSearchRef.current?.focus({ preventScroll: true })
+            }}
+          />
         </DialogBody>
       </>
     </ModalBackdrop>

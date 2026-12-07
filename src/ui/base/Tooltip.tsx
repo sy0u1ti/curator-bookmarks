@@ -1,5 +1,5 @@
 import { Tooltip as BaseTooltip } from '@base-ui/react/tooltip'
-import type { ReactElement, ReactNode } from 'react'
+import type { ComponentPropsWithoutRef, ReactElement, ReactNode } from 'react'
 import { cx } from './utils'
 
 export const TOOLTIP_OPEN_DELAY_MS = 500
@@ -30,6 +30,7 @@ export interface TooltipProps {
   collisionPadding?: number
   content?: ReactNode
   disabled?: boolean
+  portalContainer?: ComponentPropsWithoutRef<typeof BaseTooltip.Portal>['container']
   side?: 'top' | 'right' | 'bottom' | 'left'
   sideOffset?: number
 }
@@ -41,6 +42,7 @@ export function Tooltip({
   collisionPadding = 16,
   content,
   disabled = false,
+  portalContainer,
   side = 'top',
   sideOffset = 8
 }: TooltipProps) {
@@ -51,13 +53,13 @@ export function Tooltip({
   return (
     <BaseTooltip.Root disableHoverablePopup>
       <BaseTooltip.Trigger render={children} />
-      <BaseTooltip.Portal>
+      <BaseTooltip.Portal container={portalContainer}>
         <BaseTooltip.Positioner
           side={side}
           align={align}
           sideOffset={sideOffset}
           collisionPadding={collisionPadding}
-          className="z-[10070] pointer-events-none"
+          className="z-[10150] pointer-events-none"
         >
           <BaseTooltip.Popup
             className={cx(

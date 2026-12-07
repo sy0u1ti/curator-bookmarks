@@ -33,11 +33,14 @@ import { useHasSurfaceMaterial } from '../base/SurfaceMaterial'
 import { cx } from '../base/utils'
 import { Icon } from '../icons/Icon'
 import { MotionDisclosure } from '../motion/MotionDisclosure'
+import { useCardDialogTransition } from '../motion/useCardDialogTransition'
+import { useSlidingPillIndicator } from '../motion/useSlidingPillIndicator'
 
 export interface BookmarkReminderDialogProps {
   open: boolean
   onOpenChange: (open: boolean) => void
   bookmarkId?: string
+  sourceElement?: HTMLElement | null
   title: string
   url: string
   compact?: boolean
@@ -86,6 +89,7 @@ export function BookmarkReminderDialog({
   open,
   onOpenChange,
   bookmarkId,
+  sourceElement = null,
   title,
   url,
   compact = false,
@@ -93,6 +97,10 @@ export function BookmarkReminderDialog({
   onMountedChange,
   onScheduled
 }: BookmarkReminderDialogProps) {
+  const panelRef = useRef<HTMLDivElement | null>(null)
+  const titleRef = useRef<HTMLHeadingElement | null>(null)
+  const bodyRef = useRef<HTMLDivElement | null>(null)
+  const presetGroupRef = useRef<HTMLDivElement | null>(null)
   const retainedRef = useRef({ bookmarkId, title, url })
   if (open) {
     retainedRef.current = { bookmarkId, title, url }
@@ -267,6 +275,22 @@ export function BookmarkReminderDialog({
   const nowDate = useMemo(() => new Date(nowMs), [nowMs])
   const reminderPresets = useMemo(() => getBookmarkReminderPresets(nowDate), [nowDate])
 
+  useCardDialogTransition({
+    open,
+    bookmarkId: displayBookmarkId ?? '',
+    sourceElement,
+    panelRef,
+    titleRef,
+    bodyRef
+  })
+
+  const presetPill = useSlidingPillIndicator(presetGroupRef, open ? timeChoice : null, {
+    activeSelector: '[aria-pressed="true"]',
+    durationMs: 260,
+    narrowDurationMs: 400,
+    layoutKey: `${open ? 1 : 0}:${reminderPresets.length}`
+  })
+
   const previewTimeLabel = (() => {
     if (timeChoice === 'custom') {
       const parsed = parseDateTimeLocalValue(customDateTime)
@@ -291,6 +315,7 @@ export function BookmarkReminderDialog({
       <DialogBackdrop className={cx('absolute inset-0', hasSurfaceMaterial ? 'bg-black/45' : 'bg-ds-overlay')} />
       <DialogPanel
         id="bookmark-reminder-dialog"
+        ref={panelRef}
         className={cx(
           'relative z-10 flex max-h-[calc(100%_-_24px)] w-full flex-col overflow-hidden border ds-inset-card text-ds-text-primary shadow-ds-dialog outline-none',
           hasSurfaceMaterial ? 'rounded-ds-dialog' : 'rounded-ds-card border-ds-border bg-ds-surface-2',
@@ -303,6 +328,7 @@ export function BookmarkReminderDialog({
           <div className="flex min-w-0 items-center gap-1.5">
             <Icon name="Clock" size={16} className="shrink-0 text-ds-text-secondary" aria-hidden="true" />
             <DialogTitle
+              ref={titleRef}
               as="h2"
               className="m-0 min-w-0 truncate text-base font-semibold leading-snug text-ds-text-primary"
             >
@@ -323,7 +349,7 @@ export function BookmarkReminderDialog({
           onSubmit={(event) => void handleSubmit(event)}
           className="flex min-h-0 flex-1 flex-col gap-3 overflow-hidden"
         >
-          <DialogBody className="ds-scrollbar flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto overscroll-contain">
+          <DialogBody ref={bodyRef} className="ds-scrollbar flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto overscroll-contain">
             <div className="min-w-0 px-0.5">
               <p className="m-0 truncate text-sm font-medium leading-5 text-ds-text-primary" title={resolvedTitle}>
                 {resolvedTitle}
@@ -344,7 +370,16 @@ export function BookmarkReminderDialog({
               <>
                 <div className="flex flex-col gap-1.5">
                   <span className="text-xs font-medium text-ds-text-secondary">提醒时间</span>
-                  <div role="group" aria-label="快捷提醒时间" className="flex flex-wrap gap-1.5">
+                  <div ref={presetGroupRef} role="group" aria-label="快捷提醒时间" className="relative isolate flex flex-wrap gap-1.5">
+                    {presetPill.visible ? (
+                      <span
+                        ref={presetPill.pillRef}
+                        aria-hidden="true"
+                        data-reminder-preset-pill="true"
+                        className="pointer-events-none absolute top-0 left-0 z-0 rounded-full border border-ds-accent-line bg-ds-accent-soft"
+                        style={presetPill.pillStyle}
+                      />
+                    ) : null}
                     {reminderPresets.map((preset) => {
                       const selected = timeChoice === preset.key
                       return (
@@ -358,9 +393,9 @@ export function BookmarkReminderDialog({
                             setTimeChoice(preset.key)
                           }}
                           className={cx(
-                            'inline-flex h-7 cursor-pointer items-center rounded-full border px-2.5 text-xs font-medium transition-colors',
+                            'relative z-[1] inline-flex h-7 cursor-pointer items-center rounded-full border px-2.5 text-xs font-medium transition-colors',
                             selected
-                              ? 'border-ds-accent-line bg-ds-accent-soft text-ds-accent-text'
+                              ? cx('text-ds-accent-text', presetPill.visible ? 'border-transparent bg-transparent' : 'border-ds-accent-line bg-ds-accent-soft')
                               : 'border-ds-border-subtle bg-ds-surface-1 text-ds-text-secondary hover:border-ds-border-hover hover:text-ds-text-primary'
                           )}
                         >
@@ -377,9 +412,9 @@ export function BookmarkReminderDialog({
                         setTimeChoice('custom')
                       }}
                       className={cx(
-                        'inline-flex h-7 cursor-pointer items-center rounded-full border px-2.5 text-xs font-medium transition-colors',
+                        'relative z-[1] inline-flex h-7 cursor-pointer items-center rounded-full border px-2.5 text-xs font-medium transition-colors',
                         timeChoice === 'custom'
-                          ? 'border-ds-accent-line bg-ds-accent-soft text-ds-accent-text'
+                          ? cx('text-ds-accent-text', presetPill.visible ? 'border-transparent bg-transparent' : 'border-ds-accent-line bg-ds-accent-soft')
                           : 'border-ds-border-subtle bg-ds-surface-1 text-ds-text-secondary hover:border-ds-border-hover hover:text-ds-text-primary'
                       )}
                     >

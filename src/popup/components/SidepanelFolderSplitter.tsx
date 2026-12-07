@@ -198,9 +198,9 @@ export function SidepanelFolderSplitter({
       <span
         aria-hidden="true"
         className={cx(
-          'pointer-events-none h-[3px] w-8 rounded-full bg-ds-border transition-[width,background-color] duration-ds-fast ease-ds-standard motion-reduce:transition-none',
-          'group-hover:w-10 group-hover:bg-ds-text-muted group-focus-visible:w-10 group-focus-visible:bg-ds-accent-text',
-          dragging ? 'w-12 bg-ds-accent-text' : ''
+          'pointer-events-none h-[3px] w-8 origin-center rounded-full bg-ds-border transition-[transform,background-color] duration-ds-fast ease-ds-standard motion-reduce:transition-none',
+          'group-hover:scale-x-125 group-hover:bg-ds-text-muted group-focus-visible:scale-x-125 group-focus-visible:bg-ds-accent-text',
+          dragging ? 'scale-x-150 bg-ds-accent-text' : ''
         )}
       />
     </div>

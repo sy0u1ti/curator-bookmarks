@@ -4,7 +4,9 @@ import { closeTransientPopup } from '../../shared/extension-surfaces'
 import { countReadLaterItems, type ReadLaterItem } from '../../shared/read-later'
 import { extractDomain } from '../../shared/text'
 import { Button } from '../../ui/base/Button'
+import { SkeletonList } from '../../ui/base/SkeletonList'
 import { StatusMessage } from '../../ui/base/StatusMessage'
+import { Tooltip } from '../../ui/base/Tooltip'
 import { cx } from '../../ui/base/utils'
 import { Icon } from '../../ui/icons/Icon'
 import { NumberPop } from '../../ui/motion/NumberPop'
@@ -531,17 +533,18 @@ export function PopupReadLaterPanel({ className }: { className?: string }) {
             </button>
           </div>
 
-          <Button
-            id="popup-read-later-close"
-            type="button"
-            size="icon-sm"
-            variant="ghost"
-            aria-label="返回书签列表"
-            title="返回书签列表 (Esc)"
-            onClick={() => closePanel(true)}
-          >
-            <Icon name="X" size={14} aria-hidden="true" />
-          </Button>
+          <Tooltip content="返回书签列表 (Esc)" side="bottom">
+            <Button
+              id="popup-read-later-close"
+              type="button"
+              size="icon-sm"
+              variant="ghost"
+              aria-label="返回书签列表"
+              onClick={() => closePanel(true)}
+            >
+              <Icon name="X" size={14} aria-hidden="true" />
+            </Button>
+          </Tooltip>
         </div>
       </header>
 
@@ -554,9 +557,7 @@ export function PopupReadLaterPanel({ className }: { className?: string }) {
           className="curator-tab-content-directional ds-scrollbar flex min-h-0 flex-1 flex-col overflow-y-auto p-2 [scrollbar-gutter:stable] @max-[420px]/popup:p-1"
         >
         {!snapshot.loaded ? (
-          <div role="status" className="flex flex-1 items-center justify-center py-8 text-xs text-ds-text-secondary">
-            正在读取稍后阅读…
-          </div>
+          <SkeletonList variant="compact-rows" rows={4} label="正在读取稍后阅读…" className="p-1" />
         ) : blockingLoadError ? (
           <div className="flex flex-1 flex-col items-center justify-center gap-3 px-4 py-8 text-center">
             <StatusMessage tone="error" lines={3} className="max-w-full text-xs">
@@ -648,41 +649,44 @@ export function PopupReadLaterPanel({ className }: { className?: string }) {
                     </button>
 
                     <div className="flex shrink-0 items-center gap-1">
-                      <button
-                        type="button"
-                        disabled={isRowBusy}
-                        data-read-later-action="toggle-done"
-                        aria-label={isCompleted ? `移回待读：${displayTitle}` : `标记已读：${displayTitle}`}
-                        title={isCompleted ? '移回待读' : '标记已读'}
-                        onClick={() => handleToggleDone(item, rowIndex)}
-                        className={ROW_ACTION_BTN_CLASS}
-                      >
-                        <Icon name={isCompleted ? 'RotateCcw' : 'Check'} size={14} aria-hidden="true" />
-                      </button>
+                      <Tooltip content={isCompleted ? '移回待读' : '标记已读'} side="top">
+                        <button
+                          type="button"
+                          disabled={isRowBusy}
+                          data-read-later-action="toggle-done"
+                          aria-label={isCompleted ? `移回待读：${displayTitle}` : `标记已读：${displayTitle}`}
+                          onClick={() => handleToggleDone(item, rowIndex)}
+                          className={ROW_ACTION_BTN_CLASS}
+                        >
+                          <Icon name={isCompleted ? 'RotateCcw' : 'Check'} size={14} aria-hidden="true" />
+                        </button>
+                      </Tooltip>
 
-                      <button
-                        type="button"
-                        disabled={isRowBusy || isBookmarked}
-                        data-read-later-action="save-bookmark"
-                        aria-label={isBookmarked ? `已在书签中：${displayTitle}` : `保存为书签：${displayTitle}`}
-                        title={isBookmarked ? '已在书签中' : '保存为书签'}
-                        onClick={() => handleSaveAsBookmark(item)}
-                        className={cx(ROW_ACTION_BTN_CLASS, isBookmarked && 'text-ds-success-text')}
-                      >
-                        <Icon name={isBookmarked ? 'Bookmark' : 'BookmarkPlus'} size={14} aria-hidden="true" />
-                      </button>
+                      <Tooltip content={isBookmarked ? '已在书签中' : '保存为书签'} side="top">
+                        <button
+                          type="button"
+                          disabled={isRowBusy || isBookmarked}
+                          data-read-later-action="save-bookmark"
+                          aria-label={isBookmarked ? `已在书签中：${displayTitle}` : `保存为书签：${displayTitle}`}
+                          onClick={() => handleSaveAsBookmark(item)}
+                          className={cx(ROW_ACTION_BTN_CLASS, isBookmarked && 'text-ds-success-text')}
+                        >
+                          <Icon name={isBookmarked ? 'Bookmark' : 'BookmarkPlus'} size={14} aria-hidden="true" />
+                        </button>
+                      </Tooltip>
 
-                      <button
-                        type="button"
-                        disabled={isRowBusy}
-                        data-read-later-action="remove"
-                        aria-label={`移出稍后阅读：${displayTitle}`}
-                        title="移出稍后阅读"
-                        onClick={() => handleRemove(item, rowIndex)}
-                        className={ROW_ACTION_BTN_CLASS}
-                      >
-                        <Icon name="Trash2" size={14} aria-hidden="true" />
-                      </button>
+                      <Tooltip content="移出稍后阅读" side="top">
+                        <button
+                          type="button"
+                          disabled={isRowBusy}
+                          data-read-later-action="remove"
+                          aria-label={`移出稍后阅读：${displayTitle}`}
+                          onClick={() => handleRemove(item, rowIndex)}
+                          className={ROW_ACTION_BTN_CLASS}
+                        >
+                          <Icon name="Trash2" size={14} aria-hidden="true" />
+                        </button>
+                      </Tooltip>
                     </div>
                   </div>
                 </div>

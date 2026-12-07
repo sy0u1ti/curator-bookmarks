@@ -2,6 +2,7 @@ import { Popover as BasePopover } from '@base-ui/react/popover'
 import {
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -21,9 +22,14 @@ import {
   resolveQuickTagCreateCandidate,
   toggleQuickTagValue
 } from '../../shared/quick-tag-picker'
+import { SkeletonList } from '../base/SkeletonList'
 import { StatusMessage } from '../base/StatusMessage'
+import { SurfaceMaterialProvider } from '../base/SurfaceMaterial'
 import { cx } from '../base/utils'
 import { Icon } from '../icons/Icon'
+import { MenuHighlightTracker } from '../motion/MenuHighlightTracker'
+import { MotionPanel } from '../motion/MotionPanel'
+import { useListFlip } from '../motion/useListFlip'
 
 export interface BookmarkQuickTagTarget {
   bookmarkId: string
@@ -56,24 +62,24 @@ const CLOSE_BTN_CLASS =
   'inline-flex h-6 w-6 shrink-0 cursor-pointer items-center justify-center rounded-ds-sm border-0 bg-transparent p-0 text-ds-text-muted outline-none transition-colors duration-ds-fast hover:bg-ds-hover hover:text-ds-text-primary focus-visible:outline focus-visible:outline-2 focus-visible:outline-ds-focus'
 const INPUT_CLASS =
   'h-7 w-full min-w-0 rounded-ds-sm border border-ds-border bg-ds-page px-2 text-xs text-ds-text-primary placeholder:text-ds-text-muted outline-none focus:border-ds-accent focus:shadow-[inset_0_0_0_2px_var(--ds-accent-soft)]'
-const LIST_CLASS = 'ds-scrollbar grid max-h-[192px] gap-0.5 overflow-y-auto [scrollbar-gutter:stable]'
+const LIST_CLASS = 'relative curator-menu-has-highlight ds-scrollbar grid max-h-[192px] gap-0.5 overflow-y-auto [scrollbar-gutter:stable]'
 const OPTION_CLASS =
-  'flex h-7 w-full min-w-0 cursor-pointer items-center gap-2 rounded-ds-sm border-0 bg-transparent px-1.5 text-left text-xs text-ds-text-primary outline-none transition-colors duration-ds-fast hover:bg-ds-hover data-[highlighted=true]:bg-ds-hover disabled:cursor-default disabled:opacity-50'
+  'bookmark-quick-tag-option relative z-[1] flex h-7 w-full min-w-0 cursor-pointer items-center gap-2 rounded-ds-sm border-0 bg-transparent px-1.5 text-left text-xs text-ds-text-primary outline-none transition-colors duration-ds-fast data-[highlighted=true]:bg-ds-hover disabled:cursor-default disabled:opacity-50'
 const CHECKBOX_CLASS =
   'inline-flex h-3.5 w-3.5 shrink-0 items-center justify-center rounded-ds-xs border border-ds-border bg-transparent text-transparent transition-colors duration-ds-fast data-[checked=true]:border-ds-accent data-[checked=true]:bg-ds-accent data-[checked=true]:text-ds-accent-contrast'
 
 function BookmarkQuickTagBody({
   target,
+  closing,
   surface,
   tagIndex: externalTagIndex,
-  SurfaceComponent,
   onTagIndexChange,
   onClose
 }: {
   target: BookmarkQuickTagTarget
+  closing: boolean
   surface: 'popup' | 'newtab'
   tagIndex?: BookmarkTagIndex | null
-  SurfaceComponent?: ComponentType<ComponentPropsWithRef<'div'>>
   onTagIndexChange?: (nextIndex: BookmarkTagIndex) => void
   onClose: (options?: { restoreFocus?: boolean }) => void
 }) {
@@ -165,6 +171,23 @@ function BookmarkQuickTagBody({
     [query, options, manualTags]
   )
   const totalItems = options.length + (createCandidate ? 1 : 0)
+  const listSignature = useMemo(
+    () => [
+      ...options.map((option) => option.tag),
+      createCandidate ? '__create__' : ''
+    ].filter(Boolean).join('|'),
+    [options, createCandidate]
+  )
+
+  useListFlip(listRef, {
+    idAttribute: 'data-quick-tag-flip-key',
+    itemSelector: '[data-quick-tag-flip-key]',
+    signature: listSignature,
+    disabled: closing || loading,
+    duration: 200,
+    keyboardDuration: 120,
+    exitDuration: 0
+  })
 
   useEffect(() => {
     setActiveIndex((prev) => {
@@ -226,6 +249,7 @@ function BookmarkQuickTagBody({
 
   const handleToggleTag = useCallback(
     (tag: string) => {
+      if (closing) return
       const result = toggleQuickTagValue(manualTagsRef.current, tag)
       if ('error' in result) {
         setError(result.error)
@@ -233,11 +257,11 @@ function BookmarkQuickTagBody({
       }
       persistTags(result.nextTags)
     },
-    [persistTags]
+    [closing, persistTags]
   )
 
   const handleCreateCandidate = useCallback(() => {
-    if (!createCandidate) return
+    if (closing || !createCandidate) return
     if (!createCandidate.canCreate) {
       setError(createCandidate.error)
       return
@@ -251,10 +275,10 @@ function BookmarkQuickTagBody({
     setActiveIndex(0)
     persistTags(result.nextTags)
     inputRef.current?.focus({ preventScroll: true })
-  }, [createCandidate, persistTags, query])
+  }, [closing, createCandidate, persistTags, query])
 
   const handleInputKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
-    if (composingRef.current || event.nativeEvent.isComposing) {
+    if (closing || composingRef.current || event.nativeEvent.isComposing) {
       return
     }
     if (event.key === 'Escape') {
@@ -343,8 +367,13 @@ function BookmarkQuickTagBody({
       />
 
       <div ref={listRef} role="listbox" aria-label="书签标签列表" className={LIST_CLASS}>
+        <MenuHighlightTracker
+          containerRef={listRef}
+          selector='[data-highlighted="true"]'
+          syncKey={`${closing ? 0 : 1}:${target.bookmarkId}:${query}:${activeIndex}:${totalItems}`}
+        />
         {loading && !options.length ? (
-          <div className="px-2 py-2 text-center text-[11px] text-ds-text-muted">加载标签…</div>
+          <SkeletonList variant="tags" rows={3} label="加载标签…" className="px-1 py-0.5" />
         ) : null}
         {options.map((option, idx) => {
           const highlighted = idx === activeIndex
@@ -355,10 +384,11 @@ function BookmarkQuickTagBody({
               role="option"
               aria-selected={option.checked}
               data-quick-tag-option={option.tag}
+              data-quick-tag-flip-key={option.tag}
               data-checked={option.checked ? 'true' : undefined}
               data-highlighted={highlighted ? 'true' : undefined}
               className={OPTION_CLASS}
-              onMouseEnter={() => setActiveIndex(idx)}
+              onMouseEnter={() => { if (!closing) setActiveIndex(idx) }}
               onMouseDown={(event) => event.preventDefault()}
               onClick={() => handleToggleTag(option.tag)}
             >
@@ -387,9 +417,10 @@ function BookmarkQuickTagBody({
             aria-selected={false}
             disabled={!createCandidate.canCreate}
             data-quick-tag-create="true"
+            data-quick-tag-flip-key="__create__"
             data-highlighted={activeIndex === options.length ? 'true' : undefined}
             className={cx(OPTION_CLASS, createCandidate.canCreate && 'text-ds-accent-text')}
-            onMouseEnter={() => setActiveIndex(options.length)}
+            onMouseEnter={() => { if (!closing) setActiveIndex(options.length) }}
             onMouseDown={(event) => event.preventDefault()}
             onClick={handleCreateCandidate}
           >
@@ -419,6 +450,8 @@ function BookmarkQuickTagBody({
       role="dialog"
       aria-label={`快速标签：${target.title || '书签'}`}
       data-overlay-surface="quick-tag"
+      data-filtering={query ? 'true' : undefined}
+      inert={closing || undefined}
       initialFocus={inputRef}
       finalFocus={false}
       onKeyDown={(event) => {
@@ -430,13 +463,7 @@ function BookmarkQuickTagBody({
           onClose({ restoreFocus: true })
         }
       }}
-      render={
-        SurfaceComponent ? (
-          <SurfaceComponent className={surfaceClass} />
-        ) : (
-          <div className={surfaceClass} />
-        )
-      }
+      render={<MotionPanel variant="popover" className={surfaceClass} />}
     >
       {content}
     </BasePopover.Popup>
@@ -452,36 +479,75 @@ export function BookmarkQuickTagPopover({
   onTagIndexChange,
   onClose
 }: BookmarkQuickTagPopoverProps) {
-  const open = Boolean(target && target.anchorElement && target.anchorElement.isConnected)
+  const validTarget = target && target.anchorElement && target.anchorElement.isConnected ? target : null
+  const validTargetRef = useRef<BookmarkQuickTagTarget | null>(validTarget)
+  validTargetRef.current = validTarget
+
+  const [retainedTarget, setRetainedTarget] = useState<BookmarkQuickTagTarget | null>(validTarget)
+  const lastAnchorRectRef = useRef<DOMRect | null>(null)
+  const fallbackAnchorRef = useRef<{ getBoundingClientRect: () => DOMRect } | null>(null)
+
+  if (validTarget && validTarget !== retainedTarget) {
+    setRetainedTarget(validTarget)
+  }
+
+  const isOpen = Boolean(validTarget)
+  const activeTarget = validTarget ?? retainedTarget
+
+  useLayoutEffect(() => {
+    if (validTarget?.anchorElement?.isConnected) {
+      lastAnchorRectRef.current = validTarget.anchorElement.getBoundingClientRect()
+    }
+  }, [validTarget])
+
+  const positionerAnchor = activeTarget?.anchorElement?.isConnected
+    ? activeTarget.anchorElement
+    : lastAnchorRectRef.current
+      ? (fallbackAnchorRef.current ??= {
+          getBoundingClientRect: () => lastAnchorRectRef.current ?? new DOMRect(0, 0, 0, 0)
+        })
+      : undefined
+
+  const popupElement = activeTarget ? (
+    <BookmarkQuickTagBody
+      target={activeTarget}
+      closing={!isOpen}
+      surface={surface}
+      tagIndex={tagIndex}
+      onTagIndexChange={onTagIndexChange}
+      onClose={onClose}
+    />
+  ) : null
+
   return (
     <BasePopover.Root
-      open={open}
+      open={isOpen}
       onOpenChange={(nextOpen, details) => {
         if (!nextOpen) {
           const restoreFocus = details?.reason !== 'outside-press'
           onClose({ restoreFocus })
         }
       }}
+      onOpenChangeComplete={(nextOpen) => {
+        if (!nextOpen && !validTargetRef.current) {
+          setRetainedTarget(null)
+        }
+      }}
     >
       <BasePopover.Portal container={portalContainer ?? undefined}>
         <BasePopover.Positioner
-          anchor={target?.anchorElement ?? undefined}
+          anchor={positionerAnchor}
           side="bottom"
           align="start"
           sideOffset={8}
           collisionPadding={surface === 'popup' ? 12 : 16}
           className="z-[10060] outline-none"
         >
-          {target ? (
-            <BookmarkQuickTagBody
-              target={target}
-              surface={surface}
-              tagIndex={tagIndex}
-              SurfaceComponent={SurfaceComponent}
-              onTagIndexChange={onTagIndexChange}
-              onClose={onClose}
-            />
-          ) : null}
+          {SurfaceComponent && popupElement ? (
+            <SurfaceMaterialProvider component={SurfaceComponent}>{popupElement}</SurfaceMaterialProvider>
+          ) : (
+            popupElement
+          )}
         </BasePopover.Positioner>
       </BasePopover.Portal>
     </BasePopover.Root>

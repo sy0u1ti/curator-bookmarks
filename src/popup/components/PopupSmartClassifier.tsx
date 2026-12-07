@@ -710,8 +710,9 @@ function PopupSmartLoading({
         <p className={panelHeaderTitleClass}>智能分类</p>
         <PopupSmartExitButton handlers={handlers} />
       </div>
-      <div className={loadingStageClass}>
-        <div className={loadingBodyClass}>
+      <div className={cx(loadingStageClass, 'relative overflow-hidden')}>
+        <span className="curator-ai-shockwave" aria-hidden="true" />
+        <div className={cx(loadingBodyClass, 'relative z-[1]')}>
           <AiThinkingOrb
             state={getSmartLoadingOrbState(state.loadingStep)}
             size={64}

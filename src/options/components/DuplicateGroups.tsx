@@ -1,5 +1,5 @@
 import { OPTION_LIST_SECTION_CLASS } from './option-layout-classes.js'
-import { memo, startTransition, useEffect, useState } from 'react'
+import { memo, startTransition, useEffect, useMemo, useRef, useState } from 'react'
 import { runIdle } from '../../shared/idle.js'
 import { formatDateTime } from '../../shared/format.js'
 import { displayUrl } from '../../shared/text.js'
@@ -7,6 +7,8 @@ import { buildBookmarkManagerHash } from '../../shared/extension-surfaces.js'
 import { Button } from '../../ui/base/Button'
 import { Checkbox } from '../../ui/base/Checkbox'
 import { TextSwap } from '../../ui/motion/TextSwap'
+import { useListExit } from '../../ui/motion/useListExit'
+import { useListFlip } from '../../ui/motion/useListFlip'
 import { SelectionDock } from './SelectionDock'
 import { StableLabel, StatusMessage } from '../../ui/base/StatusMessage'
 import { handleDuplicateAction } from '../options-controller'
@@ -72,8 +74,17 @@ const ITEM_STATE_CLASS = 'min-w-12 whitespace-nowrap text-right text-xs font-med
 export function DuplicateGroups() {
   const state = useDuplicateGroupsState()
   const renderCount = useProgressiveRenderCount(state.groups.length)
+  const visibleGroups = useMemo(
+    () => state.groups.slice(0, renderCount),
+    [state.groups, renderCount]
+  )
+  const groupRows = useListExit(
+    visibleGroups,
+    (group) => String(group.id),
+    `${state.currentScopeFolderId}:${renderCount}`
+  )
 
-  if (!state.catalogLoading && !state.groups.length) {
+  if (!state.catalogLoading && !groupRows.length) {
     return (
       <div className="mt-6 max-[760px]:mt-4">
         <OptionEmptyState
@@ -84,7 +95,7 @@ export function DuplicateGroups() {
     )
   }
 
-  if (!state.groups.length) {
+  if (!groupRows.length) {
     return (
       <div className={EMPTY_CLASS} role="status" aria-live="polite">
         <div className="grid gap-3" aria-hidden="true">
@@ -100,16 +111,25 @@ export function DuplicateGroups() {
   return (
     <div className={RESULTS_CLASS}>
       <DuplicateDockedSelection locked={state.locked} selectionStats={state.selectionStats} />
-      {state.groups.slice(0, renderCount).map((group) => (
-        <DuplicateGroupCard
-          currentScopeFolderId={state.currentScopeFolderId}
-          group={group}
-          key={group.id}
-          locked={state.locked}
-          selectedIds={state.selectedIds}
-          selectionKey={getDuplicateGroupSelectionKey(group, state.selectedIds)}
-          taggedLabel={state.tagBadgeLabels[String(group.taggedItemId)] || ''}
-        />
+      {groupRows.map((row) => (
+        <div
+          key={row.key}
+          ref={row.ref}
+          className="t-list-exit"
+          data-exiting={row.exiting ? 'true' : 'false'}
+          inert={row.exiting || undefined}
+        >
+          <div className="t-list-exit-inner">
+            <DuplicateGroupCard
+              currentScopeFolderId={state.currentScopeFolderId}
+              group={row.item}
+              locked={state.locked}
+              selectedIds={state.selectedIds}
+              selectionKey={getDuplicateGroupSelectionKey(row.item, state.selectedIds)}
+              taggedLabel={state.tagBadgeLabels[String(row.item.taggedItemId)] || ''}
+            />
+          </div>
+        </div>
       ))}
     </div>
   )
@@ -230,6 +250,19 @@ const DuplicateGroupCard = memo(function DuplicateGroupCard({
     group.hasTitleVariants ? '标题不同' : '',
     group.isCrossFolder ? '分布在不同文件夹' : ''
   ].filter(Boolean).join('、')
+  const itemsListRef = useRef<HTMLDivElement | null>(null)
+  const itemsSignature = useMemo(
+    () => orderedItems.map((item) => String(item.id)).join('|'),
+    [orderedItems]
+  )
+  useListFlip(itemsListRef, {
+    idAttribute: 'data-bookmark-id',
+    itemSelector: '[data-bookmark-id]',
+    signature: itemsSignature,
+    duration: 220,
+    keyboardDuration: 140,
+    exitDuration: 120
+  })
 
   return (
     <article
@@ -260,7 +293,7 @@ const DuplicateGroupCard = memo(function DuplicateGroupCard({
       >
         {reviewNote ? `${reviewNote}，请确认是否需要分别保留。` : ''}
       </StatusMessage>
-      <div className={ITEM_LIST_CLASS}>
+      <div ref={itemsListRef} className={ITEM_LIST_CLASS}>
         {orderedItems.map((item) => (
           <DuplicateItemRow context={context} group={group} item={item} key={item.id} />
         ))}

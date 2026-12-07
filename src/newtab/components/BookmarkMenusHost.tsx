@@ -6,7 +6,7 @@ import { CopyActionContent } from '../../ui/actions/ActionFeedback'
 import { InlineDialogPanel } from '../../ui/base/Dialog'
 import { Input } from '../../ui/base/Input'
 import { InlineMenuList, type InlineMenuAction } from '../../ui/base/Menu'
-import { Select } from '../../ui/base/Select'
+import { ToggleGroup } from '../../ui/base/ToggleGroup'
 import { cx } from '../../ui/base/utils'
 import { computeMenuAnchorOrigin } from '../../shared/anchor-origin'
 import { BookmarkQuickTagPopover } from '../../ui/components/BookmarkQuickTagPopover'
@@ -75,9 +75,8 @@ const MENU_ADD_COLLAPSED_CLASS = 'w-[236px]'
 const MENU_ROW_CLASS = 'grid min-h-9 grid-cols-[46px_minmax(0,1fr)] items-center gap-2 border-0 bg-transparent px-0 py-1 text-[13px] leading-[1.3] text-[var(--ui-text-secondary)]'
 const MENU_ROW_LABEL_CLASS = 'min-w-0 pl-2 leading-[1.3]'
 const MENU_CONTROL_CLASS = 'min-h-[30px] w-full min-w-0 rounded-[var(--ui-radius-control)] border border-[var(--ui-divider)] bg-[var(--ui-surface-raised)] px-[9px] text-[13px] text-[var(--ui-text-primary)] placeholder:text-[var(--ui-text-disabled)] focus:border-[var(--ui-focus-ring)] disabled:opacity-60'
-const MENU_SELECT_TRIGGER_CLASS = 'base-select-trigger flex min-h-[30px] w-full min-w-0 items-center justify-start rounded-[var(--ui-radius-control)] border border-[var(--ui-divider)] bg-[var(--ui-surface-raised)] px-2 text-[13px] text-[var(--ui-text-primary)] outline-none [transition:background-color_var(--ds-motion-fast)_var(--ds-ease-standard),border-color_var(--ds-motion-fast)_var(--ds-ease-standard),color_var(--ds-motion-fast)_var(--ds-ease-standard)] data-[popup-open]:border-[var(--ui-focus-ring)] hover:border-[var(--ui-divider-strong)] hover:bg-[var(--ui-surface-hover)] focus-visible:border-[var(--ui-focus-ring)] disabled:opacity-60 motion-reduce:transition-none'
-const MENU_SELECT_POPUP_CLASS = 'custom-select-list z-[10040] max-h-60 min-w-[var(--anchor-width)] overflow-hidden rounded-ds-menu border border-[var(--ui-divider)] bg-[var(--ui-bg-main)] ds-inset-menu text-[13px] text-[var(--ui-text-primary)] shadow-[var(--ui-shadow-panel)] outline-none'
-const MENU_SELECT_OPTION_CLASS = 'flex cursor-default items-center justify-between gap-3 rounded-[var(--ui-radius-control)] px-2.5 py-2 outline-none [transition:background-color_var(--ds-motion-fast)_var(--ds-ease-standard),color_var(--ds-motion-fast)_var(--ds-ease-standard),opacity_var(--ds-motion-fast)_var(--ds-ease-standard)] data-[highlighted]:bg-[var(--ui-surface-hover)] data-[disabled]:opacity-45 motion-reduce:transition-none'
+const MENU_ICON_SEGMENT_CLASS = 'w-full border border-[var(--ui-divider)] bg-[var(--ui-surface-raised)] [box-shadow:none]'
+const MENU_ICON_SEGMENT_ITEM_CLASS = 'flex min-h-[26px] min-w-0 items-center justify-center truncate rounded-[var(--ui-radius-control)] px-2 py-1 text-xs font-medium text-[var(--ui-text-secondary)] outline-none transition-colors duration-ds-fast ease-ds-standard hover:text-[var(--ui-text-primary)] data-[pressed]:text-[var(--ui-text-primary)] disabled:cursor-default disabled:opacity-50 motion-reduce:transition-none'
 const MENU_ACTION_CLASS = 'bookmark-menu-action flex min-h-[30px] w-full cursor-pointer items-center justify-start gap-2.5 rounded-[var(--ui-radius-control)] bg-transparent px-2 text-left text-[13px] leading-none text-[var(--ui-text-primary)] outline-none [transition:background-color_var(--ds-motion-fast)_var(--ds-ease-standard),color_var(--ds-motion-fast)_var(--ds-ease-standard),opacity_var(--ds-motion-fast)_var(--ds-ease-standard)] data-[cascade-highlighted]:bg-[var(--ui-surface-hover)] data-[popup-open]:bg-[var(--ui-surface-hover)] focus-visible:bg-[var(--ui-surface-hover)] focus-visible:[outline:3px_solid_var(--ui-accent-soft)] focus-visible:outline-offset-0 disabled:cursor-default disabled:opacity-60 data-[disabled]:cursor-default data-[disabled]:opacity-60 motion-reduce:transition-none [&_svg]:h-[17px] [&_svg]:w-[17px] [&_svg]:shrink-0'
 const MENU_DANGER_ACTION_CLASS = 'bookmark-menu-action-danger text-[var(--ui-danger)] data-[cascade-highlighted]:bg-[var(--ui-danger-soft)] focus-visible:bg-[var(--ui-danger-soft)]'
 const MENU_ACTIONS_CLASS = 'bookmark-menu-actions grid gap-0.5'
@@ -134,6 +133,8 @@ export function BookmarkMenusHost() {
                 }
               }
             }}
+              bookmarkId={menus.qrTarget?.bookmarkId}
+              sourceElement={menus.qrTarget?.returnFocusElement ?? null}
               title={menus.qrTarget?.title ?? ''}
               url={menus.qrTarget?.url ?? ''}
             />
@@ -159,6 +160,7 @@ export function BookmarkMenusHost() {
               }
             }}
             bookmarkId={menus.reminderTarget?.bookmarkId}
+            sourceElement={menus.reminderTarget?.returnFocusElement ?? null}
             title={menus.reminderTarget?.title ?? ''}
             url={menus.reminderTarget?.url ?? ''}
               onScheduled={(item, updatedExisting) => {
@@ -572,22 +574,28 @@ function BookmarkEditMenu({
         <BookmarkMenuTextField field={menu.fields[1]} />
         <div className={cx('bookmark-menu-row', MENU_ROW_CLASS)}>
           <span className={MENU_ROW_LABEL_CLASS}>图标</span>
-          <Select
-            ariaLabel="图标"
+          <ToggleGroup
+            aria-label="图标"
+            className={MENU_ICON_SEGMENT_CLASS}
             disabled={menu.iconModeDisabled}
-            itemClassName={MENU_SELECT_OPTION_CLASS}
-            value={menu.iconMode}
-            options={[
+            itemClassName={MENU_ICON_SEGMENT_ITEM_CLASS}
+            items={[
               { value: 'website', label: '网站图标' },
               { value: 'custom', label: '自定义图片' }
             ]}
-            onValueChange={handleIconModeChange}
-            popupAttributes={{ 'data-newtab-bookmark-menu-surface': '' }}
-            popupClassName={MENU_SELECT_POPUP_CLASS}
-            positionerClassName="z-[10040]"
-            triggerClassName={MENU_SELECT_TRIGGER_CLASS}
+            onValueChange={(nextValues) => {
+              const nextMode = nextValues[0]
+              if (!nextMode) {
+                if (menu.iconMode === 'custom') {
+                  handleIconModeChange('custom')
+                }
+                return
+              }
+              handleIconModeChange(nextMode)
+            }}
+            slidingIndicator
             unstyled
-            valueClassName="min-w-0 truncate"
+            value={menu.iconMode}
           />
           <Input
             ref={customIconInputRef}

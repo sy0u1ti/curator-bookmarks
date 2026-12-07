@@ -340,7 +340,7 @@ try {
     const input = menu.locator('.base-input').first()
     await input.focus()
     await settle(page)
-    const contours = await menu.locator('.base-input:visible, .base-select-trigger:visible').evaluateAll(elements =>
+    const contours = await menu.locator('.base-input:visible, .base-select-trigger:visible, .t-segmented:visible').evaluateAll(elements =>
       elements.map(element => {
         const style = getComputedStyle(element)
         return {

@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, type RefObject } from 'react'
+import { useEffect, useLayoutEffect, useRef, type RefObject } from 'react'
 import { prefersReducedMotion } from '../../shared/motion'
 import {
   CONTINUITY_EASE_SETTLE,
@@ -119,4 +119,50 @@ export function useDirectionalPanelEntrance<T extends string | number>(
       }
     )
   }, [activeKey, disabled, distancePx, durationMs, narrowDurationMs, orderedKeys, panelRef])
+}
+
+/**
+ * Plays a lightweight compositor-only fade + vertical micro-settle whenever
+ * a view mode switches after initial mount (never on first paint or keyboard/reduced motion).
+ */
+export function useModeSwapEntrance<T extends string>(
+  containerRef: RefObject<HTMLElement | null>,
+  modeKey: T,
+  options?: { disabled?: boolean; distanceY?: number; durationMs?: number }
+): void {
+  const { disabled = false, distanceY = 6, durationMs = 200 } = options ?? {}
+  const prevModeRef = useRef<T>(modeKey)
+  const animRef = useRef<Animation | null>(null)
+
+  useEffect(() => () => {
+    animRef.current?.cancel()
+    animRef.current = null
+  }, [])
+
+  useLayoutEffect(() => {
+    const previousMode = prevModeRef.current
+    prevModeRef.current = modeKey
+    if (disabled || previousMode === modeKey) {
+      return
+    }
+    const element = containerRef.current
+    if (!element || typeof element.animate !== 'function' || isKeyboardMotionInput()) {
+      return
+    }
+    animRef.current?.cancel()
+    if (prefersReducedMotion()) {
+      animRef.current = element.animate(
+        [{ opacity: 0.72 }, { opacity: 1 }],
+        { duration: REDUCED_MOTION_FADE_MS, easing: 'linear' }
+      )
+      return
+    }
+    animRef.current = element.animate(
+      [
+        { opacity: 0, transform: `translate3d(0, ${distanceY}px, 0)` },
+        { opacity: 1, transform: 'translate3d(0, 0, 0)' }
+      ],
+      { duration: durationMs, easing: CONTINUITY_EASE_SETTLE }
+    )
+  }, [containerRef, disabled, distanceY, durationMs, modeKey])
 }

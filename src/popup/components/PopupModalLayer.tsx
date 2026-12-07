@@ -1,12 +1,19 @@
 import { useLayoutEffect, useRef, useState } from 'react'
 import { prefersReducedMotion } from '../../shared/motion'
 import { DialogBackdrop, DialogOverlay, DialogPanel } from '../../ui/base/Dialog'
+import { isKeyboardMotionInput } from '../../ui/motion/continuity'
 import { PopupModalsHost } from './PopupModalsHost'
 
-// Longest close move the host runs (phone 260ms, desktop 240ms) plus its frame
-// budget. The layer stays painted this long so the card can travel back into
-// the row it came from instead of the dialog being cut away.
-const CLOSE_VISIBLE_MS = 300
+// Match PopupModalsHost's actual close morph duration (keyboard 160ms,
+// desktop 240ms, narrow 260ms) plus one 16ms frame budget so the layer stays
+// painted while the card returns to its row without adding dead-air tail time.
+const CLOSE_VISIBLE_MS = 256
+
+function getCloseVisibleMs(): number {
+  if (isKeyboardMotionInput()) return 176
+  if (typeof window !== 'undefined' && window.innerWidth <= 520) return 276
+  return CLOSE_VISIBLE_MS
+}
 
 // Chrome can briefly report a popup host taller than its visible 800 × 600
 // surface (for example while restoring or reparenting the action popup). Keep
@@ -58,7 +65,7 @@ export function PopupModalLayer({
     closeTimerRef.current = window.setTimeout(() => {
       closeTimerRef.current = 0
       setLayerOpen(false)
-    }, CLOSE_VISIBLE_MS)
+    }, getCloseVisibleMs())
     return () => {
       if (closeTimerRef.current) {
         window.clearTimeout(closeTimerRef.current)

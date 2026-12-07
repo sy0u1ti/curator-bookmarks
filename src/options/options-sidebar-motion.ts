@@ -67,6 +67,7 @@ function sampleGlide(glide: Glide): { position: Rect; velocity: Rect } {
 
 export function attachSidebarMotion(sidebar: HTMLElement, indicator: HTMLElement) {
   const spring = getMotionSpring(sidebar)
+  indicator.style.transformOrigin = 'left top'
   const reduce = matchMedia('(prefers-reduced-motion: reduce)')
   const position: Rect = { ...ZERO_RECT }
   let glide: Glide | null = null
@@ -270,18 +271,19 @@ export function attachSidebarMotion(sidebar: HTMLElement, indicator: HTMLElement
       fill: 'forwards'
     }
     cancelGlide()
-    const move = indicator.animate(
-      samples.map(rect => ({ transform: `translate3d(${rect.x}px, ${rect.y}px, 0)` })),
-      timing
-    )
-    // Rows usually share one size; only a real size change runs off the compositor.
-    const resizes = samples.some(rect =>
+    const resizes = target.width > 0 && target.height > 0 && samples.some(rect =>
       Math.abs(rect.width - target.width) >= RETARGET_EPSILON ||
       Math.abs(rect.height - target.height) >= RETARGET_EPSILON
     )
-    const size = resizes
-      ? indicator.animate(samples.map(rect => ({ width: `${rect.width}px`, height: `${rect.height}px` })), timing)
-      : null
+    const move = indicator.animate(
+      samples.map(rect => ({
+        transform: resizes
+          ? `translate3d(${rect.x}px, ${rect.y}px, 0) scale(${(rect.width / target.width).toFixed(4)}, ${(rect.height / target.height).toFixed(4)})`
+          : `translate3d(${rect.x}px, ${rect.y}px, 0)`
+      })),
+      timing
+    )
+    const size: Animation | null = null
     const next: Glide = { samples, velocities, target: { ...target }, move, size }
     glide = next
     commit(target)

@@ -44,6 +44,10 @@ import { Input } from '../../ui/base/Input'
 import { Icon, type IconName } from '../../ui/icons/Icon'
 import { cx } from '../../ui/base/utils'
 import { getMotionDurationMs, prefersReducedMotion } from '../../shared/motion'
+import { computeMenuAnchorOrigin } from '../../shared/anchor-origin'
+import { isKeyboardMotionInput } from '../../ui/motion/continuity'
+import { MenuHighlightTracker } from '../../ui/motion/MenuHighlightTracker'
+import { MotionPanel } from '../../ui/motion/MotionPanel'
 import { useListFlip } from '../../ui/motion/useListFlip'
 import { HighlightedText } from '../../ui/base/HighlightedText'
 import { isShareableQrUrl } from '../../shared/qr-url'
@@ -1187,6 +1191,7 @@ export function PopupContent({
   const [folderContextMenu, setFolderContextMenu] = useState<PopupFolderContextMenuState | null>(null)
   const [bookmarkContextMenu, setBookmarkContextMenu] = useState<PopupBookmarkContextMenuState | null>(null)
   const [qrTarget, setQrTarget] = useState<{
+    bookmarkId?: string
     title: string
     url: string
     triggerElement?: HTMLElement | null
@@ -1927,6 +1932,7 @@ export function PopupContent({
           <PopupDragGhost ghostRef={folderDrop.ghostElementRef} preview={folderDrop.preview} />
           {folderContextMenu ? (
             <PopupFolderContextMenu
+              key={`${folderContextMenu.folderId}:${folderContextMenu.x}:${folderContextMenu.y}`}
               handlers={handlers}
               menu={folderContextMenu}
               onClose={closeFolderContextMenu}
@@ -1935,6 +1941,7 @@ export function PopupContent({
           ) : null}
           {bookmarkContextMenu ? (
             <PopupBookmarkContextMenu
+              key={`${bookmarkContextMenu.bookmarkId}:${bookmarkContextMenu.x}:${bookmarkContextMenu.y}`}
               handlers={handlers}
               menu={bookmarkContextMenu}
               multiSelectActive={multiSelectActive}
@@ -1971,6 +1978,8 @@ export function PopupContent({
             }}
             onMountedChange={setQrSurfaceMounted}
             portalContainer={resolvedPortalContainer}
+            bookmarkId={qrTarget?.bookmarkId}
+            sourceElement={qrTarget?.triggerElement ?? null}
             title={qrTarget?.title ?? ''}
             url={qrTarget?.url ?? ''}
             compact={!embeddedInOptions}
@@ -1997,6 +2006,7 @@ export function PopupContent({
             }}
             portalContainer={resolvedPortalContainer}
             bookmarkId={reminderTarget?.bookmarkId}
+            sourceElement={reminderTarget?.triggerElement ?? null}
             title={reminderTarget?.title ?? ''}
             url={reminderTarget?.url ?? ''}
             compact={!embeddedInOptions}
@@ -3399,6 +3409,75 @@ function getPopupActionIconName(action: string): IconName {
   return 'ExternalLink'
 }
 
+interface PopupContextMenuLayout {
+  enterX: number
+  enterY: number
+  left: number
+  maxHeight: number | null
+  origin: string
+  top: number
+}
+
+function computePointerContextMenuLayout(
+  x: number,
+  y: number,
+  rectWidth: number,
+  rectHeight: number
+): PopupContextMenuLayout {
+  const containerWidth = document.documentElement.clientWidth || window.innerWidth
+  const containerHeight = document.documentElement.clientHeight || window.innerHeight
+  const padding = containerWidth <= 420 ? 8 : 12
+  const maxHeight = Math.max(120, Math.floor(containerHeight - padding * 2))
+  const clampedHeight = Math.min(rectHeight, maxHeight)
+
+  let nextLeft: number
+  if (x + rectWidth + padding <= containerWidth) {
+    nextLeft = Math.max(padding, x)
+  } else if (x - rectWidth >= padding) {
+    nextLeft = Math.min(containerWidth - rectWidth - padding, x - rectWidth)
+  } else {
+    nextLeft = Math.max(padding, Math.min(x, containerWidth - rectWidth - padding))
+  }
+
+  let nextTop: number
+  if (y + clampedHeight + padding <= containerHeight) {
+    nextTop = Math.max(padding, y)
+  } else if (y - clampedHeight >= padding) {
+    nextTop = Math.min(containerHeight - clampedHeight - padding, y - clampedHeight)
+  } else {
+    nextTop = Math.max(padding, Math.min(y, containerHeight - clampedHeight - padding))
+  }
+
+  const roundedLeft = Math.round(nextLeft)
+  const roundedTop = Math.round(nextTop)
+  const anchor = computeMenuAnchorOrigin(
+    { x, y },
+    { left: roundedLeft, top: roundedTop, width: rectWidth, height: clampedHeight },
+    6
+  )
+
+  return {
+    left: roundedLeft,
+    top: roundedTop,
+    maxHeight,
+    origin: anchor.origin,
+    enterX: anchor.enterX,
+    enterY: anchor.enterY
+  }
+}
+
+function syncContextMenuHighlightedItem(container: HTMLElement | null, target: HTMLElement | null): void {
+  if (!container) return
+  const items = container.querySelectorAll<HTMLElement>('[role="menuitem"]')
+  for (const item of items) {
+    if (item === target && !item.hasAttribute('disabled')) {
+      item.setAttribute('data-highlighted', 'true')
+    } else {
+      item.removeAttribute('data-highlighted')
+    }
+  }
+}
+
 interface PopupFolderContextMenuState {
   canManage: boolean
   folderId: string
@@ -3408,6 +3487,11 @@ interface PopupFolderContextMenuState {
   x: number
   y: number
 }
+
+const POPUP_CONTEXT_MENU_ITEM_CLASS =
+  'curator-menu-item relative z-[1] flex min-h-9 w-full cursor-pointer items-center gap-2.5 rounded-ds-sm px-2.5 py-2 text-left text-[13px] font-medium text-ds-text-primary outline-none'
+const POPUP_CONTEXT_MENU_DANGER_ITEM_CLASS =
+  'curator-menu-item relative z-[1] flex min-h-9 w-full cursor-pointer items-center gap-2.5 rounded-ds-sm px-2.5 py-2 text-left text-[13px] font-medium text-ds-danger-text outline-none'
 
 function PopupFolderContextMenu({
   handlers,
@@ -3421,18 +3505,31 @@ function PopupFolderContextMenu({
   onRequestOpenTabGroup?: (folderId: string, folderTitle: string, triggerElement?: HTMLElement | null) => void
 }) {
   const menuRef = useRef<HTMLDivElement | null>(null)
-  const [position, setPosition] = useState({ left: menu.x, top: menu.y })
+  const [starting, setStarting] = useState(() => !isKeyboardMotionInput())
+  const [layout, setLayout] = useState<PopupContextMenuLayout>({
+    left: menu.x,
+    top: menu.y,
+    maxHeight: null,
+    origin: '0px 0px',
+    enterX: 0,
+    enterY: -4
+  })
 
   useLayoutEffect(() => {
     const element = menuRef.current
     if (!element) return
-    const rect = element.getBoundingClientRect()
-    const padding = 8
-    const nextLeft = Math.max(padding, Math.min(menu.x, window.innerWidth - rect.width - padding))
-    const nextTop = Math.max(padding, Math.min(menu.y, window.innerHeight - rect.height - padding))
-    setPosition({ left: Math.round(nextLeft), top: Math.round(nextTop) })
+    const width = element.offsetWidth || element.getBoundingClientRect().width
+    const height = element.offsetHeight || element.getBoundingClientRect().height
+    setLayout(computePointerContextMenuLayout(menu.x, menu.y, width, height))
     const firstItem = element.querySelector<HTMLButtonElement>('[role="menuitem"]:not(:disabled)')
     firstItem?.focus({ preventScroll: true })
+    syncContextMenuHighlightedItem(element, firstItem)
+    const frameId = window.requestAnimationFrame(() => {
+      setStarting(false)
+    })
+    return () => {
+      window.cancelAnimationFrame(frameId)
+    }
   }, [menu.folderId, menu.x, menu.y])
 
   useEffect(() => {
@@ -3518,19 +3615,44 @@ function PopupFolderContextMenu({
   }
 
   return createPortal(
-    <div
+    <MotionPanel
       ref={menuRef}
+      variant="menu"
       id="popup-folder-context-menu"
       role="menu"
       aria-label={`文件夹「${menu.title}」操作`}
-      className="popup-folder-context-menu ds-scrollbar fixed z-[10000] max-h-[calc(100%_-_16px)] w-[192px] max-w-[calc(100%_-_16px)] overflow-y-auto overscroll-contain rounded-ds-menu border border-ds-border bg-ds-surface-2 ds-inset-menu [filter:var(--ds-filter-popover)] outline-none"
-      style={{ left: `${position.left}px`, top: `${position.top}px` }}
+      data-starting-style={starting ? '' : undefined}
+      onMouseMove={(event) => {
+        const item = (event.target as HTMLElement | null)?.closest<HTMLElement>('[role="menuitem"]')
+        if (item) syncContextMenuHighlightedItem(menuRef.current, item)
+      }}
+      onMouseLeave={() => {
+        const active =
+          document.activeElement instanceof HTMLElement && menuRef.current?.contains(document.activeElement)
+            ? document.activeElement.closest<HTMLElement>('[role="menuitem"]')
+            : null
+        syncContextMenuHighlightedItem(menuRef.current, active)
+      }}
+      onFocusCapture={(event) => {
+        const item = (event.target as HTMLElement | null)?.closest<HTMLElement>('[role="menuitem"]')
+        if (item) syncContextMenuHighlightedItem(menuRef.current, item)
+      }}
+      className="popup-folder-context-menu curator-menu-has-highlight ds-scrollbar fixed z-[10000] max-h-[calc(100%_-_16px)] w-[192px] max-w-[calc(100%_-_16px)] overflow-y-auto overscroll-contain rounded-ds-menu border border-ds-border bg-ds-surface-2 ds-inset-menu [filter:var(--ds-filter-popover)] outline-none"
+      style={{
+        left: `${layout.left}px`,
+        top: `${layout.top}px`,
+        ...(layout.maxHeight !== null ? { maxHeight: `min(calc(100% - 16px), ${layout.maxHeight}px)` } : null),
+        '--transform-origin': layout.origin,
+        '--curator-overlay-enter-x': `${layout.enterX}px`,
+        '--curator-overlay-enter-y': `${layout.enterY}px`
+      } as CSSProperties}
     >
+      <MenuHighlightTracker containerRef={menuRef} selector='[data-highlighted="true"]' syncKey={`${menu.folderId}:${starting ? 0 : 1}`} />
       <button
         type="button"
         role="menuitem"
         data-folder-context-action="create"
-        className="curator-menu-item flex min-h-9 w-full cursor-pointer items-center gap-2.5 rounded-ds-sm px-2.5 py-2 text-left text-[13px] font-medium text-ds-text-primary outline-none hover:bg-ds-hover focus-visible:bg-ds-hover"
+        className={POPUP_CONTEXT_MENU_ITEM_CLASS}
         onClick={() => runAction(() => handlers?.onFolderCreate?.(menu.folderId, menu.triggerElement))}
       >
         <Icon name="FolderPlus" size={14} aria-hidden="true" className="shrink-0" />
@@ -3540,7 +3662,7 @@ function PopupFolderContextMenu({
         type="button"
         role="menuitem"
         data-folder-context-action="save-window-tabs"
-        className="curator-menu-item flex min-h-9 w-full cursor-pointer items-center gap-2.5 rounded-ds-sm px-2.5 py-2 text-left text-[13px] font-medium text-ds-text-primary outline-none hover:bg-ds-hover focus-visible:bg-ds-hover"
+        className={POPUP_CONTEXT_MENU_ITEM_CLASS}
         onClick={() => runAction(() => handlers?.onFolderSaveWindowTabs?.(menu.folderId))}
       >
         <Icon name="Layers" size={14} aria-hidden="true" className="shrink-0" />
@@ -3552,7 +3674,7 @@ function PopupFolderContextMenu({
             type="button"
             role="menuitem"
             data-folder-context-action="open-tab-group"
-            className="curator-menu-item flex min-h-9 w-full cursor-pointer items-center gap-2.5 rounded-ds-sm px-2.5 py-2 text-left text-[13px] font-medium text-ds-text-primary outline-none hover:bg-ds-hover focus-visible:bg-ds-hover"
+            className={POPUP_CONTEXT_MENU_ITEM_CLASS}
             onClick={() =>
               runAction(() => {
                 if (onRequestOpenTabGroup) {
@@ -3570,7 +3692,7 @@ function PopupFolderContextMenu({
             type="button"
             role="menuitem"
             data-folder-context-action="copy-markdown"
-            className="curator-menu-item flex min-h-9 w-full cursor-pointer items-center gap-2.5 rounded-ds-sm px-2.5 py-2 text-left text-[13px] font-medium text-ds-text-primary outline-none hover:bg-ds-hover focus-visible:bg-ds-hover"
+            className={POPUP_CONTEXT_MENU_ITEM_CLASS}
             onClick={() => runAction(() => handlers?.onFolderCopyMarkdown?.(menu.folderId))}
           >
             <Icon name="FileText" size={14} aria-hidden="true" className="shrink-0" />
@@ -3585,7 +3707,7 @@ function PopupFolderContextMenu({
             type="button"
             role="menuitem"
             data-folder-context-action="rename"
-            className="curator-menu-item flex min-h-9 w-full cursor-pointer items-center gap-2.5 rounded-ds-sm px-2.5 py-2 text-left text-[13px] font-medium text-ds-text-primary outline-none hover:bg-ds-hover focus-visible:bg-ds-hover"
+            className={POPUP_CONTEXT_MENU_ITEM_CLASS}
             onClick={() => runAction(() => handlers?.onFolderRename?.(menu.folderId, menu.triggerElement))}
           >
             <Icon name="Pencil" size={14} aria-hidden="true" className="shrink-0" />
@@ -3595,7 +3717,7 @@ function PopupFolderContextMenu({
             type="button"
             role="menuitem"
             data-folder-context-action="move"
-            className="curator-menu-item flex min-h-9 w-full cursor-pointer items-center gap-2.5 rounded-ds-sm px-2.5 py-2 text-left text-[13px] font-medium text-ds-text-primary outline-none hover:bg-ds-hover focus-visible:bg-ds-hover"
+            className={POPUP_CONTEXT_MENU_ITEM_CLASS}
             onClick={() => runAction(() => handlers?.onFolderMove?.(menu.folderId, menu.triggerElement))}
           >
             <Icon name="Move" size={14} aria-hidden="true" className="shrink-0" />
@@ -3605,8 +3727,9 @@ function PopupFolderContextMenu({
           <button
             type="button"
             role="menuitem"
+            data-danger="true"
             data-folder-context-action="delete"
-            className="curator-menu-item flex min-h-9 w-full cursor-pointer items-center gap-2.5 rounded-ds-sm px-2.5 py-2 text-left text-[13px] font-medium text-ds-danger-text outline-none hover:bg-ds-danger-soft focus-visible:bg-ds-danger-soft"
+            className={POPUP_CONTEXT_MENU_DANGER_ITEM_CLASS}
             onClick={() => runAction(() => handlers?.onFolderDelete?.(menu.folderId, menu.triggerElement))}
           >
             <Icon name="Trash2" size={14} aria-hidden="true" className="shrink-0" />
@@ -3614,7 +3737,7 @@ function PopupFolderContextMenu({
           </button>
         </>
       ) : null}
-    </div>,
+    </MotionPanel>,
     document.body
   )
 }
@@ -3657,7 +3780,7 @@ function PopupBookmarkContextMenu({
   multiSelectActive: boolean
   onClose: (restoreFocus?: boolean) => void
   hasSnapshot?: boolean
-  onOpenQr?: (target: { title: string; url: string; triggerElement?: HTMLElement | null }) => void
+  onOpenQr?: (target: { bookmarkId?: string; title: string; url: string; triggerElement?: HTMLElement | null }) => void
   onOpenSnapshot?: (target: { bookmarkId: string; title: string; url: string; highlightQuery?: string; triggerElement?: HTMLElement | null }) => void
   onOpenReminder?: (target: {
     bookmarkId: string
@@ -3668,47 +3791,66 @@ function PopupBookmarkContextMenu({
   scopeFolderId?: string
 }) {
   const menuRef = useRef<HTMLDivElement | null>(null)
-  const [layout, setLayout] = useState<{ left: number; top: number; maxHeight: number | null }>({
+  const [starting, setStarting] = useState(() => !isKeyboardMotionInput())
+  const [layout, setLayout] = useState<PopupContextMenuLayout>({
     left: menu.x,
     top: menu.y,
-    maxHeight: null
+    maxHeight: null,
+    origin: '0px 0px',
+    enterX: 0,
+    enterY: -4
   })
 
   useLayoutEffect(() => {
     const element = menuRef.current
     if (!element) return
-    const rect = element.getBoundingClientRect()
-    const padding = 8
-    const gap = 4
+    const width = element.offsetWidth || element.getBoundingClientRect().width
+    const height = element.offsetHeight || element.getBoundingClientRect().height
     const containerWidth = document.documentElement.clientWidth || window.innerWidth
     const containerHeight = document.documentElement.clientHeight || window.innerHeight
+    const padding = containerWidth <= 420 ? 8 : 12
+    const gap = 6
     if (menu.anchorRect) {
-      const desiredLeft = menu.anchorRect.right - rect.width
-      const nextLeft = Math.max(padding, Math.min(desiredLeft, containerWidth - rect.width - padding))
+      const desiredLeft = menu.anchorRect.right - width
+      const nextLeft = Math.max(padding, Math.min(desiredLeft, containerWidth - width - padding))
       const spaceBelow = containerHeight - menu.anchorRect.bottom - gap - padding
       const spaceAbove = menu.anchorRect.top - gap - padding
-      const placeBelow = spaceBelow >= rect.height || spaceBelow >= spaceAbove
+      const placeBelow = spaceBelow >= height || spaceBelow >= spaceAbove
       const availableHeight = Math.max(120, Math.floor(placeBelow ? spaceBelow : spaceAbove))
-      const clampedHeight = Math.min(rect.height, availableHeight)
+      const clampedHeight = Math.min(height, availableHeight)
       const nextTop = placeBelow
         ? Math.max(padding, Math.min(menu.anchorRect.bottom + gap, containerHeight - clampedHeight - padding))
         : Math.max(padding, menu.anchorRect.top - gap - clampedHeight)
+      const roundedLeft = Math.round(nextLeft)
+      const roundedTop = Math.round(nextTop)
+      const anchor = computeMenuAnchorOrigin(
+        {
+          x: menu.anchorRect.left + menu.anchorRect.width / 2,
+          y: placeBelow ? menu.anchorRect.bottom : menu.anchorRect.top
+        },
+        { left: roundedLeft, top: roundedTop, width, height: clampedHeight },
+        6
+      )
       setLayout({
-        left: Math.round(nextLeft),
-        top: Math.round(nextTop),
-        maxHeight: availableHeight
+        left: roundedLeft,
+        top: roundedTop,
+        maxHeight: availableHeight,
+        origin: anchor.origin,
+        enterX: anchor.enterX,
+        enterY: anchor.enterY
       })
     } else {
-      const nextLeft = Math.max(padding, Math.min(menu.x, containerWidth - rect.width - padding))
-      const nextTop = Math.max(padding, Math.min(menu.y, containerHeight - rect.height - padding))
-      setLayout({
-        left: Math.round(nextLeft),
-        top: Math.round(nextTop),
-        maxHeight: null
-      })
+      setLayout(computePointerContextMenuLayout(menu.x, menu.y, width, height))
     }
     const firstItem = element.querySelector<HTMLButtonElement>('[role="menuitem"]:not(:disabled)')
     firstItem?.focus({ preventScroll: true })
+    syncContextMenuHighlightedItem(element, firstItem)
+    const frameId = window.requestAnimationFrame(() => {
+      setStarting(false)
+    })
+    return () => {
+      window.cancelAnimationFrame(frameId)
+    }
   }, [menu.anchorRect, menu.bookmarkId, menu.x, menu.y])
 
   useEffect(() => {
@@ -3808,23 +3950,44 @@ function PopupBookmarkContextMenu({
   }
 
   return createPortal(
-    <div
+    <MotionPanel
       ref={menuRef}
+      variant="menu"
       id="popup-bookmark-context-menu"
       role="menu"
       aria-label={`书签「${menu.title}」操作`}
-      className="popup-folder-context-menu ds-scrollbar fixed z-[10000] max-h-[calc(100%_-_16px)] w-[196px] max-w-[calc(100%_-_16px)] overflow-y-auto overscroll-contain rounded-ds-menu border border-ds-border bg-ds-surface-2 ds-inset-menu [filter:var(--ds-filter-popover)] outline-none"
+      data-starting-style={starting ? '' : undefined}
+      onMouseMove={(event) => {
+        const item = (event.target as HTMLElement | null)?.closest<HTMLElement>('[role="menuitem"]')
+        if (item) syncContextMenuHighlightedItem(menuRef.current, item)
+      }}
+      onMouseLeave={() => {
+        const active =
+          document.activeElement instanceof HTMLElement && menuRef.current?.contains(document.activeElement)
+            ? document.activeElement.closest<HTMLElement>('[role="menuitem"]')
+            : null
+        syncContextMenuHighlightedItem(menuRef.current, active)
+      }}
+      onFocusCapture={(event) => {
+        const item = (event.target as HTMLElement | null)?.closest<HTMLElement>('[role="menuitem"]')
+        if (item) syncContextMenuHighlightedItem(menuRef.current, item)
+      }}
+      className="popup-folder-context-menu curator-menu-has-highlight ds-scrollbar fixed z-[10000] max-h-[calc(100%_-_16px)] w-[196px] max-w-[calc(100%_-_16px)] overflow-y-auto overscroll-contain rounded-ds-menu border border-ds-border bg-ds-surface-2 ds-inset-menu [filter:var(--ds-filter-popover)] outline-none"
       style={{
         left: `${layout.left}px`,
         top: `${layout.top}px`,
-        ...(layout.maxHeight !== null ? { maxHeight: `min(calc(100% - 16px), ${layout.maxHeight}px)` } : null)
-      }}
+        ...(layout.maxHeight !== null ? { maxHeight: `min(calc(100% - 16px), ${layout.maxHeight}px)` } : null),
+        '--transform-origin': layout.origin,
+        '--curator-overlay-enter-x': `${layout.enterX}px`,
+        '--curator-overlay-enter-y': `${layout.enterY}px`
+      } as CSSProperties}
     >
+      <MenuHighlightTracker containerRef={menuRef} selector='[data-highlighted="true"]' syncKey={`${menu.bookmarkId}:${starting ? 0 : 1}`} />
       <button
         type="button"
         role="menuitem"
         data-bookmark-context-action="open"
-        className="curator-menu-item flex min-h-9 w-full cursor-pointer items-center gap-2.5 rounded-ds-sm px-2.5 py-2 text-left text-[13px] font-medium text-ds-text-primary outline-none hover:bg-ds-hover focus-visible:bg-ds-hover"
+        className={POPUP_CONTEXT_MENU_ITEM_CLASS}
         onClick={() => runAction(() => handlers?.onBookmarkOpen?.(menu.bookmarkId))}
       >
         <Icon name="ExternalLink" size={14} aria-hidden="true" className="shrink-0" />
@@ -3834,7 +3997,7 @@ function PopupBookmarkContextMenu({
         type="button"
         role="menuitem"
         data-bookmark-context-action="open-background"
-        className="curator-menu-item flex min-h-9 w-full cursor-pointer items-center gap-2.5 rounded-ds-sm px-2.5 py-2 text-left text-[13px] font-medium text-ds-text-primary outline-none hover:bg-ds-hover focus-visible:bg-ds-hover"
+        className={POPUP_CONTEXT_MENU_ITEM_CLASS}
         onClick={() => runAction(() => handlers?.onMenuAction?.(menu.bookmarkId, 'open-background', menu.triggerElement))}
       >
         <Icon name="ExternalLink" size={14} aria-hidden="true" className="shrink-0" />
@@ -3844,7 +4007,7 @@ function PopupBookmarkContextMenu({
         type="button"
         role="menuitem"
         data-bookmark-context-action="open-current-tab"
-        className="curator-menu-item flex min-h-9 w-full cursor-pointer items-center gap-2.5 rounded-ds-sm px-2.5 py-2 text-left text-[13px] font-medium text-ds-text-primary outline-none hover:bg-ds-hover focus-visible:bg-ds-hover"
+        className={POPUP_CONTEXT_MENU_ITEM_CLASS}
         onClick={() => runAction(() => handlers?.onMenuAction?.(menu.bookmarkId, 'open-current-tab', menu.triggerElement))}
       >
         <Icon name="ExternalLink" size={14} aria-hidden="true" className="shrink-0" />
@@ -3856,7 +4019,7 @@ function PopupBookmarkContextMenu({
           type="button"
           role="menuitem"
           data-bookmark-context-action="locate-folder"
-          className="curator-menu-item flex min-h-9 w-full cursor-pointer items-center gap-2.5 rounded-ds-sm px-2.5 py-2 text-left text-[13px] font-medium text-ds-text-primary outline-none hover:bg-ds-hover focus-visible:bg-ds-hover"
+          className={POPUP_CONTEXT_MENU_ITEM_CLASS}
           onClick={() => runAction(() => handlers?.onBookmarkLocateFolder?.(menu.bookmarkId))}
         >
           <Icon name="FolderOpen" size={14} aria-hidden="true" className="shrink-0" />
@@ -3867,7 +4030,7 @@ function PopupBookmarkContextMenu({
         type="button"
         role="menuitem"
         data-bookmark-context-action="move"
-        className="curator-menu-item flex min-h-9 w-full cursor-pointer items-center gap-2.5 rounded-ds-sm px-2.5 py-2 text-left text-[13px] font-medium text-ds-text-primary outline-none hover:bg-ds-hover focus-visible:bg-ds-hover"
+        className={POPUP_CONTEXT_MENU_ITEM_CLASS}
         onClick={() => runAction(() => handlers?.onMenuAction?.(menu.bookmarkId, 'move', menu.triggerElement))}
       >
         <Icon name="Move" size={14} aria-hidden="true" className="shrink-0" />
@@ -3877,7 +4040,7 @@ function PopupBookmarkContextMenu({
         type="button"
         role="menuitem"
         data-bookmark-context-action="edit"
-        className="curator-menu-item flex min-h-9 w-full cursor-pointer items-center gap-2.5 rounded-ds-sm px-2.5 py-2 text-left text-[13px] font-medium text-ds-text-primary outline-none hover:bg-ds-hover focus-visible:bg-ds-hover"
+        className={POPUP_CONTEXT_MENU_ITEM_CLASS}
         onClick={() => runAction(() => handlers?.onMenuAction?.(menu.bookmarkId, 'edit', menu.triggerElement))}
       >
         <Icon name="Pencil" size={14} aria-hidden="true" className="shrink-0" />
@@ -3887,7 +4050,7 @@ function PopupBookmarkContextMenu({
         type="button"
         role="menuitem"
         data-bookmark-context-action="copy-url"
-        className="curator-menu-item flex min-h-9 w-full cursor-pointer items-center gap-2.5 rounded-ds-sm px-2.5 py-2 text-left text-[13px] font-medium text-ds-text-primary outline-none hover:bg-ds-hover focus-visible:bg-ds-hover"
+        className={POPUP_CONTEXT_MENU_ITEM_CLASS}
         onClick={() => runAction(() => handlers?.onMenuAction?.(menu.bookmarkId, 'copy-url', menu.triggerElement))}
       >
         <Icon name="Copy" size={14} aria-hidden="true" className="shrink-0" />
@@ -3898,10 +4061,11 @@ function PopupBookmarkContextMenu({
           type="button"
           role="menuitem"
           data-bookmark-context-action="qr-code"
-          className="curator-menu-item flex min-h-9 w-full cursor-pointer items-center gap-2.5 rounded-ds-sm px-2.5 py-2 text-left text-[13px] font-medium text-ds-text-primary outline-none hover:bg-ds-hover focus-visible:bg-ds-hover"
+          className={POPUP_CONTEXT_MENU_ITEM_CLASS}
           onClick={() =>
             runAction(() =>
               onOpenQr?.({
+                bookmarkId: menu.bookmarkId,
                 title: menu.title || menu.url,
                 url: menu.url,
                 triggerElement: menu.triggerElement
@@ -3918,7 +4082,7 @@ function PopupBookmarkContextMenu({
           type="button"
           role="menuitem"
           data-bookmark-context-action="read-later"
-          className="curator-menu-item flex min-h-9 w-full cursor-pointer items-center gap-2.5 rounded-ds-sm px-2.5 py-2 text-left text-[13px] font-medium text-ds-text-primary outline-none hover:bg-ds-hover focus-visible:bg-ds-hover"
+          className={POPUP_CONTEXT_MENU_ITEM_CLASS}
           onClick={() => runAction(() => handlers?.onMenuAction?.(menu.bookmarkId, 'read-later', menu.triggerElement))}
         >
           <Icon name="Clock" size={14} aria-hidden="true" className="shrink-0" />
@@ -3930,7 +4094,7 @@ function PopupBookmarkContextMenu({
           type="button"
           role="menuitem"
           data-bookmark-context-action="schedule-reminder"
-          className="curator-menu-item flex min-h-9 w-full cursor-pointer items-center gap-2.5 rounded-ds-sm px-2.5 py-2 text-left text-[13px] font-medium text-ds-text-primary outline-none hover:bg-ds-hover focus-visible:bg-ds-hover"
+          className={POPUP_CONTEXT_MENU_ITEM_CLASS}
           onClick={() =>
             runAction(() =>
               onOpenReminder?.({
@@ -3951,7 +4115,7 @@ function PopupBookmarkContextMenu({
           type="button"
           role="menuitem"
           data-bookmark-context-action="read-snapshot"
-          className="curator-menu-item flex min-h-9 w-full cursor-pointer items-center gap-2.5 rounded-ds-sm px-2.5 py-2 text-left text-[13px] font-medium text-ds-text-primary outline-none hover:bg-ds-hover focus-visible:bg-ds-hover"
+          className={POPUP_CONTEXT_MENU_ITEM_CLASS}
           onClick={() =>
             runAction(() =>
               onOpenSnapshot?.({
@@ -3972,7 +4136,7 @@ function PopupBookmarkContextMenu({
         type="button"
         role="menuitem"
         data-bookmark-context-action="copy-markdown"
-        className="curator-menu-item flex min-h-9 w-full cursor-pointer items-center gap-2.5 rounded-ds-sm px-2.5 py-2 text-left text-[13px] font-medium text-ds-text-primary outline-none hover:bg-ds-hover focus-visible:bg-ds-hover"
+        className={POPUP_CONTEXT_MENU_ITEM_CLASS}
         onClick={() => runAction(() => handlers?.onMenuAction?.(menu.bookmarkId, 'copy-markdown', menu.triggerElement))}
       >
         <Icon name="FileText" size={14} aria-hidden="true" className="shrink-0" />
@@ -3982,7 +4146,7 @@ function PopupBookmarkContextMenu({
         type="button"
         role="menuitem"
         data-bookmark-context-action="select"
-        className="curator-menu-item flex min-h-9 w-full cursor-pointer items-center gap-2.5 rounded-ds-sm px-2.5 py-2 text-left text-[13px] font-medium text-ds-text-primary outline-none hover:bg-ds-hover focus-visible:bg-ds-hover"
+        className={POPUP_CONTEXT_MENU_ITEM_CLASS}
         onClick={() => runAction(() => handlers?.onBookmarkSelectFromContext?.(menu.bookmarkId))}
       >
         <Icon name="ListChecks" size={14} aria-hidden="true" className="shrink-0" />
@@ -3992,14 +4156,15 @@ function PopupBookmarkContextMenu({
       <button
         type="button"
         role="menuitem"
+        data-danger="true"
         data-bookmark-context-action="delete"
-        className="curator-menu-item flex min-h-9 w-full cursor-pointer items-center gap-2.5 rounded-ds-sm px-2.5 py-2 text-left text-[13px] font-medium text-ds-danger-text outline-none hover:bg-ds-danger-soft focus-visible:bg-ds-danger-soft"
+        className={POPUP_CONTEXT_MENU_DANGER_ITEM_CLASS}
         onClick={() => runAction(() => handlers?.onMenuAction?.(menu.bookmarkId, 'delete', menu.triggerElement))}
       >
         <Icon name="Trash2" size={14} aria-hidden="true" className="shrink-0" />
         <span>删除</span>
       </button>
-    </div>,
+    </MotionPanel>,
     document.body
   )
 }

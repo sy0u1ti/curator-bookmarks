@@ -1,10 +1,13 @@
 import { OPTION_LIST_ROW_CLASS } from './option-layout-classes.js'
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { displayUrl } from '../../shared/text.js'
+import { prefersReducedMotion } from '../../shared/motion'
 import { AiClassificationResult } from '../../ui/ai/AiClassificationResult'
 import { Button } from '../../ui/base/Button'
 import { CheckboxControl } from '../../ui/base/Checkbox'
+import { CONTINUITY_EASE_SETTLE, isKeyboardMotionInput } from '../../ui/motion/continuity'
 import { useListExit } from '../../ui/motion/useListExit'
+import { useListFlip } from '../../ui/motion/useListFlip'
 import { OptionDetails } from './OptionDetails.js'
 import {
   AI_ANALYSIS_CHECKBOX_CLASS,
@@ -102,6 +105,19 @@ function scheduleTagPreviewMeasurement(callback: () => void): () => void {
 export function AiAnalysisResults() {
   const state = useAiAnalysisResults()
   const rows = useListExit(state.results, (result) => String(result.id), 'ai-results')
+  const listRef = useRef<HTMLDivElement | null>(null)
+  const expandedSignature = useMemo(
+    () => rows.map((row) => `${row.key}:${row.item.expandedTags ? 1 : 0}`).join('|'),
+    [rows]
+  )
+  useListFlip(listRef, {
+    idAttribute: 'data-ai-result-row-key',
+    itemSelector: '[data-ai-result-row-key]',
+    signature: expandedSignature,
+    duration: 220,
+    keyboardDuration: 120,
+    exitDuration: 0
+  })
 
   if (!rows.length) {
     return (
@@ -112,11 +128,12 @@ export function AiAnalysisResults() {
   }
 
   return (
-    <div className={AI_RESULTS_LIST_CLASS}>
+    <div ref={listRef} className={AI_RESULTS_LIST_CLASS}>
       {rows.map((row) => (
         <div
           key={row.key}
           ref={row.ref}
+          data-ai-result-row-key={row.key}
           className="t-list-exit"
           data-exiting={row.exiting ? 'true' : 'false'}
           inert={row.exiting || undefined}
@@ -275,7 +292,45 @@ function SuggestedFolder({ result }: { result: AiNamingResultCardViewModel }) {
 
 function TagPreview({ result }: { result: AiNamingResultCardViewModel }) {
   const listRef = useRef<HTMLDivElement | null>(null)
+  const prevHeightRef = useRef<number | null>(null)
+  const prevExpandedRef = useRef<boolean>(Boolean(result.expandedTags))
   const [hasOverflow, setHasOverflow] = useState(false)
+
+  useLayoutEffect(() => {
+    const list = listRef.current
+    if (!list) return
+    const nextHeight = list.getBoundingClientRect().height
+    const prevHeight = prevHeightRef.current
+    const prevExpanded = prevExpandedRef.current
+    prevHeightRef.current = nextHeight
+    prevExpandedRef.current = Boolean(result.expandedTags)
+
+    if (
+      prevHeight === null ||
+      prevExpanded === Boolean(result.expandedTags) ||
+      Math.abs(nextHeight - prevHeight) < 2 ||
+      prefersReducedMotion() ||
+      typeof list.animate !== 'function'
+    ) {
+      return
+    }
+    const duration = isKeyboardMotionInput() ? 120 : 220
+    if (result.expandedTags && nextHeight > prevHeight) {
+      const hiddenBottom = Math.max(0, nextHeight - prevHeight)
+      list.animate(
+        [
+          { clipPath: `inset(0px 0px ${hiddenBottom.toFixed(1)}px 0px)` },
+          { clipPath: 'inset(0px 0px 0px 0px)' }
+        ],
+        { duration, easing: CONTINUITY_EASE_SETTLE }
+      )
+    } else if (!result.expandedTags) {
+      list.animate(
+        [{ opacity: 0.72 }, { opacity: 1 }],
+        { duration: Math.round(duration * 0.75), easing: CONTINUITY_EASE_SETTLE }
+      )
+    }
+  }, [result.expandedTags])
 
   useEffect(() => {
     if (!result.tags.length || result.expandedTags) {

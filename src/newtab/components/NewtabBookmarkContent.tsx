@@ -24,6 +24,7 @@ import {
   type BoxRect
 } from '../../ui/motion/continuity'
 import { useGridLayoutFlip } from '../../ui/motion/useGridLayoutFlip'
+import { useModeSwapEntrance } from '../../ui/motion/useTabSlideDirection'
 import {
   type BookmarkContentStyleState,
   type BookmarkContentViewModel,
@@ -77,16 +78,16 @@ import { getNewtabButtonClass } from './newtabButtonClass'
 const EMPTY_FOLDER_STATE_CLASS = 'bookmark-folder-empty-state grid justify-items-start gap-2.5'
 const BOOKMARK_PREBOOT_SNAPSHOT_LOAD_WAIT_MS = 500
 const BOOKMARK_NAVIGATION_CLASS = 'bookmark-navigation grid w-full content-start gap-3'
-const BOOKMARK_NAVIGATION_EMPTY_CLASS = 'bookmark-navigation-empty justify-self-start m-0 text-xs leading-[1.5] text-[rgba(245,245,247,0.9)]'
+const BOOKMARK_NAVIGATION_EMPTY_CLASS = 'bookmark-navigation-empty justify-self-start m-0 text-xs leading-[1.5] text-[var(--ui-text-primary)]'
 const BOOKMARK_BREADCRUMB_CLASS = 'bookmark-breadcrumb inline-flex max-w-full flex-wrap items-center gap-1 justify-self-start'
 const BOOKMARK_BREADCRUMB_LABEL_CLASS = 'bookmark-breadcrumb-label min-w-0 overflow-hidden text-ellipsis whitespace-nowrap text-xs font-[640] leading-none'
-const BOOKMARK_BREADCRUMB_SEP_CLASS = 'text-[rgba(245,245,247,0.9)]'
-const BOOKMARK_BREADCRUMB_BUTTON_BASE_CLASS = 'curator-motion-chip bookmark-breadcrumb-item inline-flex h-[26px] max-w-[min(200px,100%)] items-center gap-1 rounded-[var(--ui-radius-control)] border border-[var(--newtab-glass-stroke)] [border-width:var(--newtab-glass-stroke-width)] bg-[var(--newtab-glass-bg-fill)] px-2 leading-none text-[rgba(245,245,247,0.9)] shadow-none [filter:var(--newtab-glass-drop)] [-webkit-backdrop-filter:var(--newtab-glass-backdrop-filter)] [backdrop-filter:var(--newtab-glass-backdrop-filter)] hover:border-[var(--newtab-glass-slider-fill)] hover:text-[var(--ui-text-primary)] focus-visible:border-[var(--newtab-glass-slider-fill)] focus-visible:text-[var(--ui-text-primary)] focus-visible:[outline:2px_solid_rgba(245,245,247,0.12)] focus-visible:outline-offset-0'
+const BOOKMARK_BREADCRUMB_SEP_CLASS = 'text-[var(--ui-text-secondary)]'
+const BOOKMARK_BREADCRUMB_BUTTON_BASE_CLASS = 'curator-motion-chip bookmark-breadcrumb-item inline-flex h-[26px] max-w-[min(200px,100%)] items-center gap-1 rounded-[var(--ui-radius-control)] border border-[var(--newtab-glass-stroke)] [border-width:var(--newtab-glass-stroke-width)] bg-[var(--newtab-glass-bg-fill)] px-2 leading-none text-[var(--ui-text-primary)] shadow-none [filter:var(--newtab-glass-drop)] [-webkit-backdrop-filter:var(--newtab-glass-backdrop-filter)] [backdrop-filter:var(--newtab-glass-backdrop-filter)] hover:border-[var(--newtab-glass-slider-fill)] hover:text-[var(--ui-text-primary)] focus-visible:border-[var(--newtab-glass-slider-fill)] focus-visible:text-[var(--ui-text-primary)] focus-visible:[outline:2px_solid_var(--ui-focus-ring-soft)] focus-visible:outline-offset-0'
 const BOOKMARK_BREADCRUMB_BUTTON_CURRENT_CLASS = 'border-[var(--newtab-glass-slider-fill)] bg-[var(--newtab-glass-slider-fill)] text-[var(--ui-text-primary)] cursor-default'
-const EMPTY_FOLDER_COPY_CLASS = 'bookmark-folder-empty justify-self-start mt-1 mb-0 text-xs leading-[1.5] text-[rgba(245,245,247,0.9)]'
+const EMPTY_FOLDER_COPY_CLASS = 'bookmark-folder-empty justify-self-start mt-1 mb-0 text-xs leading-[1.5] text-[var(--ui-text-primary)]'
 const EMPTY_FOLDER_ACTIONS_CLASS = 'bookmark-folder-empty-actions flex flex-wrap gap-2'
 const EMPTY_FOLDER_BUTTON_CLASS = getNewtabButtonClass('secondary', '!min-h-[34px] !px-3 !text-xs')
-const FOLDER_SECTION_ADD_CLASS = 'curator-compact-hit-target curator-motion-chip folder-section-add inline-flex h-[22px] min-h-[22px] w-[22px] min-w-[22px] flex-none items-center justify-center gap-0 rounded-ds-sm border border-transparent [border-width:var(--newtab-glass-stroke-width)] bg-transparent p-0 leading-none text-[var(--ui-text-secondary)] opacity-35 cursor-pointer shadow-none transition-[opacity,background-color,border-color,color,transform] duration-ds-fast ease-ds-standard group-hover/bookmark-folder-section:opacity-100 hover:border-[var(--newtab-glass-stroke)] hover:bg-[var(--newtab-glass-bg-fill)] hover:text-[var(--ui-text-primary)] focus-visible:opacity-100 focus-visible:border-[var(--newtab-glass-slider-fill)] focus-visible:bg-[var(--newtab-glass-bg-fill)] focus-visible:text-[var(--ui-text-primary)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-[3px] focus-visible:outline-[rgba(245,245,247,0.26)]'
+const FOLDER_SECTION_ADD_CLASS = 'curator-compact-hit-target curator-motion-chip folder-section-add inline-flex h-[22px] min-h-[22px] w-[22px] min-w-[22px] flex-none items-center justify-center gap-0 rounded-ds-sm border border-transparent [border-width:var(--newtab-glass-stroke-width)] bg-transparent p-0 leading-none text-[var(--ui-text-secondary)] opacity-35 cursor-pointer shadow-none transition-[opacity,background-color,border-color,color,transform] duration-ds-fast ease-ds-standard group-hover/bookmark-folder-section:opacity-100 hover:border-[var(--newtab-glass-stroke)] hover:bg-[var(--newtab-glass-bg-fill)] hover:text-[var(--ui-text-primary)] focus-visible:opacity-100 focus-visible:border-[var(--newtab-glass-slider-fill)] focus-visible:bg-[var(--newtab-glass-bg-fill)] focus-visible:text-[var(--ui-text-primary)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-[3px] focus-visible:outline-[var(--ui-focus-ring)]'
 // 曾用 CSS paint containment（content_visibility 占位 + intrinsic-size 估高）做离屏分组
 // 优化，但它让离屏分组首帧按 320px 假高占位、下一帧塌缩到真实高度，整页竖向重排——
 // 书签卡片被往上拽即"形变"。现在由 useBookmarkGridWindow 做行级窗口化（可见行 +
@@ -102,15 +103,15 @@ const BOOKMARK_REORDER_STATUS_ERROR_CLASS = 'text-ds-danger-text'
 const PORTAL_PANEL_CLASS = 'newtab-portal quick-only [--portal-card-min-height:42px] [--portal-card-gap:8px] mb-[18px] grid w-full grid-cols-1 items-stretch gap-3 rounded-ds-lg border border-[var(--newtab-glass-stroke)] [border-width:var(--newtab-glass-stroke-width)] bg-[var(--newtab-glass-bg-fill)] ds-inset-panel shadow-none [filter:var(--newtab-glass-drop)] [-webkit-backdrop-filter:var(--newtab-glass-backdrop-filter)] [backdrop-filter:var(--newtab-glass-backdrop-filter)]'
 const QUICK_ACCESS_CLASS = 'newtab-quick-access grid w-full content-stretch gap-[var(--portal-card-gap)]'
 const QUICK_GROUP_CLASS = 'newtab-quick-group grid min-w-0 grid-cols-[minmax(0,1fr)] items-start gap-2.5'
-const QUICK_HEADING_CLASS = 'newtab-quick-heading flex [min-height:auto] items-center whitespace-nowrap px-0.5 text-xs font-[700] leading-[1.2] text-[rgba(245,245,247,0.9)]'
+const QUICK_HEADING_CLASS = 'newtab-quick-heading flex [min-height:auto] items-center whitespace-nowrap px-0.5 text-xs font-[700] leading-[1.2] text-[var(--ui-text-primary)]'
 const QUICK_LIST_CLASS = 'newtab-quick-list grid min-w-0 grid-cols-[repeat(auto-fill,minmax(136px,1fr))] auto-rows-[minmax(var(--portal-card-min-height),1fr)] gap-[var(--portal-card-gap)]'
-const QUICK_LINK_CLASS = 'newtab-quick-link grid min-h-[var(--portal-card-min-height)] min-w-0 grid-cols-[24px_minmax(0,1fr)] items-center gap-[7px] rounded-[var(--ui-radius-control)] border border-[var(--ui-divider)] bg-[rgba(21,21,22,0.64)] py-1 pr-2 pl-[5px] text-[rgba(245,245,247,0.9)] no-underline shadow-[0_1px_2px_rgba(0,0,0,0.16),inset_0_1px_0_rgba(255,255,255,0.075)] [transform:none] [transition:border-color_var(--ui-motion-fast)_var(--ui-ease-standard),background-color_var(--ui-motion-fast)_var(--ui-ease-standard),color_var(--ui-motion-fast)_var(--ui-ease-standard),box-shadow_var(--ui-motion-fast)_var(--ui-ease-standard),top_var(--ui-motion-fast)_var(--ui-ease-standard),transform_var(--ui-motion-fast)_var(--ui-ease-standard)] hover:border-[rgba(245,245,247,0.16)] hover:bg-[rgba(31,32,35,0.72)] hover:text-[var(--ui-text-primary)] hover:no-underline focus-visible:border-[rgba(245,245,247,0.16)] focus-visible:bg-[rgba(31,32,35,0.72)] focus-visible:text-[var(--ui-text-primary)] focus-visible:no-underline focus-visible:outline-none'
+const QUICK_LINK_CLASS = 'newtab-quick-link grid min-h-[var(--portal-card-min-height)] min-w-0 grid-cols-[24px_minmax(0,1fr)] items-center gap-[7px] rounded-[var(--ui-radius-control)] border border-[var(--ui-divider)] bg-[rgba(21,21,22,0.64)] py-1 pr-2 pl-[5px] text-[var(--ui-text-primary)] no-underline shadow-[0_1px_2px_rgba(0,0,0,0.16),inset_0_1px_0_rgba(255,255,255,0.075)] [transform:none] [transition:border-color_var(--ui-motion-fast)_var(--ui-ease-standard),background-color_var(--ui-motion-fast)_var(--ui-ease-standard),color_var(--ui-motion-fast)_var(--ui-ease-standard),box-shadow_var(--ui-motion-fast)_var(--ui-ease-standard),top_var(--ui-motion-fast)_var(--ui-ease-standard),transform_var(--ui-motion-fast)_var(--ui-ease-standard)] hover:border-[var(--ui-divider-strong)] hover:bg-[rgba(31,32,35,0.72)] hover:text-[var(--ui-text-primary)] hover:no-underline focus-visible:border-[var(--ui-divider-strong)] focus-visible:bg-[rgba(31,32,35,0.72)] focus-visible:text-[var(--ui-text-primary)] focus-visible:no-underline focus-visible:outline-none'
 const QUICK_MARK_CLASS = 'newtab-quick-mark grid h-6 w-6 place-items-center rounded-ds-xs text-xs font-extrabold leading-none'
-const QUICK_MARK_DEFAULT_CLASS = 'bg-[rgba(245,245,247,0.08)] text-[rgba(245,245,247,0.9)]'
-const QUICK_MARK_PINNED_CLASS = 'bg-[rgba(245,245,247,0.16)] text-[rgba(245,245,247,0.9)]'
+const QUICK_MARK_DEFAULT_CLASS = 'bg-[var(--ui-surface-hover)] text-[var(--ui-text-primary)]'
+const QUICK_MARK_PINNED_CLASS = 'bg-[var(--ui-surface-selected)] text-[var(--ui-text-primary)]'
 const QUICK_COPY_CLASS = 'newtab-quick-copy grid min-w-0 gap-0.5'
 const QUICK_COPY_TITLE_CLASS = 'min-w-0 overflow-hidden text-ellipsis whitespace-nowrap text-xs font-[720] leading-[1.15]'
-const QUICK_COPY_DETAIL_CLASS = 'newtab-quick-copy-detail min-w-0 overflow-hidden text-ellipsis whitespace-nowrap text-xs font-[560] leading-[1.25] text-[rgba(245,245,247,0.9)]'
+const QUICK_COPY_DETAIL_CLASS = 'newtab-quick-copy-detail min-w-0 overflow-hidden text-ellipsis whitespace-nowrap text-xs font-[560] leading-[1.25] text-[var(--ui-text-secondary)]'
 
 export function NewtabBookmarkContent({ hasSearch = false }: { hasSearch?: boolean }) {
   const state = useNewtabBookmarkContentView()
@@ -132,6 +133,7 @@ function BookmarkContent({
   const folderSource = useNewtabFolderSourceView()
   const [prebootHandoffStatus, setPrebootHandoffStatus] = useState<'checking' | 'ready' | 'timeout'>('checking')
   const sectionsRootRef = useRef<HTMLDivElement | null>(null)
+  const browseStageRef = useRef<HTMLDivElement | null>(null)
   const sectionRefs = useRef(new Map<string, HTMLElement>())
   const gridMetricsKey = useMemo(
     () => `${state.content.columns}:${state.content.columnGap}:${state.content.rowGap}:${state.content.tileWidth}:${state.content.iconShellSize}:${state.content.titleLines}`,
@@ -255,6 +257,10 @@ function BookmarkContent({
     keyboardDuration: 150
   })
 
+  useModeSwapEntrance(browseStageRef, state.browseMode, {
+    disabled: prebootHandoffStatus === 'checking'
+  })
+
   return (
     <section
       className={getNewtabContentClass({ hasSearch, layoutMode: state.content.layoutMode })}
@@ -266,6 +272,7 @@ function BookmarkContent({
       aria-busy={state.content.reordering ? 'true' : 'false'}
     >
       {state.portal ? <PortalPanel state={state.portal} /> : null}
+      <div ref={browseStageRef} className="grid w-full min-w-0 content-start gap-[inherit]">
       {state.browseMode === 'navigation' && state.navigation ? (
         <BookmarkNavigationView
           dragUi={dragUi}
@@ -295,6 +302,7 @@ function BookmarkContent({
           </div>
         </>
       )}
+      </div>
       {state.reorderStatus ? (
         <div className="pointer-events-none fixed inset-x-4 bottom-6 z-[170] flex justify-center">
           <p

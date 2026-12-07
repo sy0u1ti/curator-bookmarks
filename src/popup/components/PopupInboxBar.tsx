@@ -26,6 +26,8 @@ import { createUiViewStoreSlice, useUiViewStoreSlice } from '../../shared/ui-vie
 import { Button } from '../../ui/base/Button'
 import { Input } from '../../ui/base/Input'
 import { Popover } from '../../ui/base/Popover'
+import { SkeletonList } from '../../ui/base/SkeletonList'
+import { Tooltip } from '../../ui/base/Tooltip'
 import { cx } from '../../ui/base/utils'
 import { Icon } from '../../ui/icons/Icon'
 import { NumberPop } from '../../ui/motion/NumberPop'
@@ -651,35 +653,35 @@ export function PopupInboxTriagePanel({
           </span>
         </div>
         <div className="flex shrink-0 items-center gap-1">
-          <Button
-            type="button"
-            size="icon-sm"
-            variant="ghost"
-            aria-label="在设置页查看全部待整理"
-            title="在设置页查看全部"
-            onClick={handleOpenOptionsInbox}
-          >
-            <Icon name="ExternalLink" size={14} aria-hidden="true" />
-          </Button>
-          <Button
-            id="popup-inbox-close"
-            type="button"
-            size="icon-sm"
-            variant="ghost"
-            aria-label="返回书签列表"
-            title="返回书签列表 (Esc)"
-            onClick={() => closePanel(true)}
-          >
-            <Icon name="X" size={14} aria-hidden="true" />
-          </Button>
+          <Tooltip content="在设置页查看全部" side="bottom">
+            <Button
+              type="button"
+              size="icon-sm"
+              variant="ghost"
+              aria-label="在设置页查看全部待整理"
+              onClick={handleOpenOptionsInbox}
+            >
+              <Icon name="ExternalLink" size={14} aria-hidden="true" />
+            </Button>
+          </Tooltip>
+          <Tooltip content="返回书签列表 (Esc)" side="bottom">
+            <Button
+              id="popup-inbox-close"
+              type="button"
+              size="icon-sm"
+              variant="ghost"
+              aria-label="返回书签列表"
+              onClick={() => closePanel(true)}
+            >
+              <Icon name="X" size={14} aria-hidden="true" />
+            </Button>
+          </Tooltip>
         </div>
       </header>
 
       <div ref={listRef} role="list" className="ds-scrollbar flex min-h-0 flex-1 flex-col gap-1 overflow-y-auto p-1.5 [scrollbar-gutter:stable]">
         {!snapshot.loaded ? (
-          <div role="status" className="flex flex-1 items-center justify-center py-8 text-xs text-ds-text-secondary">
-            正在读取待整理…
-          </div>
+          <SkeletonList variant="compact-rows" rows={4} label="正在读取待整理…" className="p-1" />
         ) : snapshot.loadError ? (
           <div role="alert" className="flex flex-1 flex-col items-center justify-center gap-2 px-4 py-8 text-center">
             <span className="text-xs text-ds-danger-text">{snapshot.loadError}</span>
@@ -834,34 +836,36 @@ export function PopupInboxTriagePanel({
 
                     <div className="flex shrink-0 items-center gap-1">
                       {isFailed ? (
-                        <button
-                          type="button"
-                          disabled={isBusy}
-                          data-popup-inbox-action="retry"
-                          aria-label={`重试分析：${displayTitle}`}
-                          title="重新分析"
-                          onClick={() => executeReview(item, rowIndex, 'retry')}
-                          className={cx(ROW_ACTION_BTN_CLASS, 'text-ds-danger-text hover:text-ds-danger-text')}
-                        >
-                          <Icon name="RefreshCw" size={14} aria-hidden="true" />
-                        </button>
+                        <Tooltip content="重新分析" side="top">
+                          <button
+                            type="button"
+                            disabled={isBusy}
+                            data-popup-inbox-action="retry"
+                            aria-label={`重试分析：${displayTitle}`}
+                            onClick={() => executeReview(item, rowIndex, 'retry')}
+                            className={cx(ROW_ACTION_BTN_CLASS, 'text-ds-danger-text hover:text-ds-danger-text')}
+                          >
+                            <Icon name="RefreshCw" size={14} aria-hidden="true" />
+                          </button>
+                        </Tooltip>
                       ) : (
-                        <button
-                          type="button"
-                          disabled={isBusy || !canAccept}
-                          data-popup-inbox-action="accept"
-                          aria-label={recommendedLabel ? `采纳推荐目录「${recommendedLabel}」` : '暂无推荐目录'}
-                          title={recommendedPath ? `采纳推荐：${recommendedPath} (A)` : '暂无推荐目录'}
-                          onClick={() => executeReview(item, rowIndex, 'accept')}
-                          className={cx(
-                            ROW_ACTION_BTN_CLASS,
-                            canAccept && !isBusy
-                              ? 'border-ds-accent-line/70 bg-ds-accent-soft text-ds-accent-text hover:border-ds-accent hover:bg-ds-accent hover:text-ds-accent-contrast'
-                              : ''
-                          )}
-                        >
-                          <Icon name="Check" size={14} aria-hidden="true" />
-                        </button>
+                        <Tooltip content={recommendedPath ? `采纳推荐：${recommendedPath} (A)` : '暂无推荐目录'} side="top">
+                          <button
+                            type="button"
+                            disabled={isBusy || !canAccept}
+                            data-popup-inbox-action="accept"
+                            aria-label={recommendedLabel ? `采纳推荐目录「${recommendedLabel}」` : '暂无推荐目录'}
+                            onClick={() => executeReview(item, rowIndex, 'accept')}
+                            className={cx(
+                              ROW_ACTION_BTN_CLASS,
+                              canAccept && !isBusy
+                                ? 'border-ds-accent-line/70 bg-ds-accent-soft text-ds-accent-text hover:border-ds-accent hover:bg-ds-accent hover:text-ds-accent-contrast'
+                                : ''
+                            )}
+                          >
+                            <Icon name="Check" size={14} aria-hidden="true" />
+                          </button>
+                        </Tooltip>
                       )}
 
                       <Popover
@@ -880,13 +884,13 @@ export function PopupInboxTriagePanel({
                         keepMounted={false}
                         showArrow={false}
                         popupClassName="w-[min(264px,calc(100vw-24px))] max-w-none gap-2 p-2"
+                        triggerTooltip="换目录移动 (M)"
                         trigger={
                           <button
                             type="button"
                             disabled={isBusy || isAnalyzing}
                             data-popup-inbox-action="move"
                             aria-label={`选择目标目录：${displayTitle}`}
-                            title="换目录移动 (M)"
                             className={ROW_ACTION_BTN_CLASS}
                           >
                             <Icon name="FolderOpen" size={14} aria-hidden="true" />
@@ -904,6 +908,7 @@ export function PopupInboxTriagePanel({
                         <div role="tree" aria-label="选择目标目录" className="ds-scrollbar max-h-[188px] overflow-y-auto [scrollbar-gutter:stable]">
                           <PopupFolderPicker
                             state={pickerState}
+                            onClearQuery={() => setFolderQuery('')}
                             onFolderToggle={(folderId) => {
                               setCollapsedIds((prev) => {
                                 const next = new Set(prev)
@@ -922,17 +927,18 @@ export function PopupInboxTriagePanel({
                         </div>
                       </Popover>
 
-                      <button
-                        type="button"
-                        disabled={isBusy}
-                        data-popup-inbox-action="keep"
-                        aria-label={`原位保留结清：${displayTitle}`}
-                        title="原位保留结清 (E)"
-                        onClick={() => executeReview(item, rowIndex, 'keep')}
-                        className={ROW_ACTION_BTN_CLASS}
-                      >
-                        <Icon name="X" size={14} aria-hidden="true" />
-                      </button>
+                      <Tooltip content="原位保留结清 (E)" side="top">
+                        <button
+                          type="button"
+                          disabled={isBusy}
+                          data-popup-inbox-action="keep"
+                          aria-label={`原位保留结清：${displayTitle}`}
+                          onClick={() => executeReview(item, rowIndex, 'keep')}
+                          className={ROW_ACTION_BTN_CLASS}
+                        >
+                          <Icon name="X" size={14} aria-hidden="true" />
+                        </button>
+                      </Tooltip>
                     </div>
                   </div>
                 </div>

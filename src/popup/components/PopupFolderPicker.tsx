@@ -1,5 +1,6 @@
 import { memo } from 'react'
 import { Button } from '../../ui/base/Button'
+import { EmptyState } from '../../ui/base/EmptyState'
 import { Icon } from '../../ui/icons/Icon'
 import { cx } from '../../ui/base/utils'
 import { getHighlightTerms, HighlightedText } from '../../ui/base/HighlightedText'
@@ -27,11 +28,10 @@ const pickerCardClass = [
   folderCardClass,
   'popup-folder-picker-card disabled:pointer-events-none disabled:opacity-50 data-[disabled]:pointer-events-none data-[disabled]:opacity-50'
 ].join(' ')
-const pickerEmptyStateClass =
-  'grid h-full place-items-center rounded-ds-sm px-5 py-5 text-center text-xs leading-[1.55] tracking-[0.01em] text-ds-text-muted'
 
 export function PopupFolderPicker({
   endIndex,
+  onClearQuery,
   onFolderSelect,
   onFolderToggle,
   rowHeight = 34,
@@ -39,6 +39,7 @@ export function PopupFolderPicker({
   state
 }: {
   endIndex?: number
+  onClearQuery?: () => void
   onFolderSelect?: (folderId: string) => void
   onFolderToggle?: (folderId: string) => void
   rowHeight?: number
@@ -47,9 +48,26 @@ export function PopupFolderPicker({
 }) {
   const options = state.treeOptions || []
   const end = Math.min(endIndex ?? options.length, options.length)
+  const hasQuery = Boolean(state.query?.trim())
 
   if (!options.length) {
-    return state.empty?.message ? <div className={pickerEmptyStateClass}>{state.empty.message}</div> : null
+    return state.empty?.message ? (
+      <EmptyState
+        size="inline"
+        align="center"
+        icon={hasQuery ? 'Search' : 'Folder'}
+        title={state.empty.message}
+        live={hasQuery}
+        className="h-full py-5"
+        actions={
+          hasQuery && onClearQuery ? (
+            <Button type="button" size="sm" variant="ghost" onClick={onClearQuery}>
+              清空筛选
+            </Button>
+          ) : undefined
+        }
+      />
+    ) : null
   }
 
   return (

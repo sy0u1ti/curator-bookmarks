@@ -70,7 +70,7 @@ export function Select({
   listClassName,
   collisionPadding = 16,
   sideOffset = 8,
-  searchable = false,
+  searchable = 'auto',
   searchPlaceholder = '搜索选项…',
   popupAttributes,
   popupClassName,

@@ -1,7 +1,9 @@
-import { useLayoutEffect, useRef, type CSSProperties, type RefObject } from 'react'
+import { useLayoutEffect, useMemo, useRef, type CSSProperties, type RefObject } from 'react'
 import { Button } from '../../ui/base/Button'
+import { EmptyState } from '../../ui/base/EmptyState'
 import { cx } from '../../ui/base/utils'
 import { Icon } from '../../ui/icons/Icon'
+import { useListFlip } from '../../ui/motion/useListFlip'
 import { normalizeText } from '../../shared/text.js'
 import { getHighlightTerms, HighlightedText } from '../../ui/base/HighlightedText'
 import { handleFolderPickerAction } from '../options-controller'
@@ -13,7 +15,6 @@ import {
   FOLDER_PICKER_CARD_CURRENT_CLASS,
   FOLDER_PICKER_CHECK_CLASS,
   FOLDER_PICKER_DESCRIPTION_CLASS,
-  FOLDER_PICKER_EMPTY_CLASS,
   FOLDER_PICKER_ICON_CLASS,
   FOLDER_PICKER_MAIN_CLASS,
   FOLDER_PICKER_META_CLASS,
@@ -33,17 +34,41 @@ function getTreeDepthStyle(depth: number): CSSProperties {
 
 export function FolderPickerResults({
   kind,
+  listRef,
+  onClearQuery,
+  open = true,
   searchInputRef
 }: {
   kind: FolderPickerKind
+  listRef?: RefObject<HTMLDivElement | null>
+  onClearQuery?: () => void
+  open?: boolean
   searchInputRef?: RefObject<HTMLInputElement | null>
 }) {
   const state = useFolderPickerResultsState(kind)
+  const fallbackListRef = useRef<HTMLDivElement | null>(null)
+  const effectiveListRef = listRef ?? fallbackListRef
   const optionRefs = useRef<Map<string, HTMLElement> | null>(null)
   if (optionRefs.current === null) {
     optionRefs.current = new Map()
   }
   const optionRefMap = optionRefs.current
+  const options = state.treeOptions || []
+  const listSignature = useMemo(
+    () => options.map((option) => `${option.id}:${option.depth}`).join('|'),
+    [options]
+  )
+
+  useListFlip(effectiveListRef, {
+    idAttribute: 'data-folder-picker-row-key',
+    itemSelector: '[data-folder-picker-row-key]',
+    signature: listSignature,
+    disabled: !open || options.length === 0,
+    maxItems: 80,
+    duration: 200,
+    keyboardDuration: 120,
+    exitDuration: 0
+  })
 
   useLayoutEffect(() => {
     const focusId = state.focusRequestId
@@ -75,13 +100,23 @@ export function FolderPickerResults({
     optionRefMap.delete(folderId)
   }
 
-  const options = state.treeOptions || []
+  const hasQuery = Boolean(state.query?.trim())
+  const emptyAction = hasQuery && onClearQuery ? (
+    <Button type="button" size="sm" variant="ghost" onClick={onClearQuery}>
+      清空筛选
+    </Button>
+  ) : undefined
 
   if (!options.length) {
     return (
-      <div className={FOLDER_PICKER_EMPTY_CLASS} role="presentation">
-        {state.emptyMessage || '没有匹配的文件夹。'}
-      </div>
+      <EmptyState
+        size="inline"
+        align="center"
+        icon={hasQuery ? 'Search' : 'Folder'}
+        title={state.emptyMessage || '没有匹配的文件夹。'}
+        live={hasQuery}
+        actions={emptyAction}
+      />
     )
   }
 
@@ -99,9 +134,14 @@ export function FolderPickerResults({
         />
       ))}
       {state.showEmpty ? (
-        <div className={FOLDER_PICKER_EMPTY_CLASS} role="presentation">
-          {state.emptyMessage || '没有匹配的文件夹。'}
-        </div>
+        <EmptyState
+          size="inline"
+          align="center"
+          icon={hasQuery ? 'Search' : 'Folder'}
+          title={state.emptyMessage || '没有匹配的文件夹。'}
+          live={hasQuery}
+          actions={emptyAction}
+        />
       ) : null}
     </>
   )
@@ -134,7 +174,12 @@ function FolderPickerTreeOption({
   )
 
   return (
-    <div className={FOLDER_PICKER_TREE_ROW_CLASS} style={style} role="presentation">
+    <div
+      className={FOLDER_PICKER_TREE_ROW_CLASS}
+      data-folder-picker-row-key={folderId || '__root__'}
+      style={style}
+      role="presentation"
+    >
       {option.hasChildren ? <Button
         className={FOLDER_PICKER_TOGGLE_CLASS}
         type="button"

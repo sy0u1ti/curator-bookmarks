@@ -154,7 +154,7 @@ export function clearRecycleEntry(recycleId: unknown, callbacks: RecycleSectionC
     return
   }
 
-  void clearRecycleEntriesByIds([normalizedRecycleId], callbacks)
+  void clearRecycleEntriesByIds([normalizedRecycleId], callbacks, { skipConfirm: true })
 }
 
 export function restoreRecycleEntry(recycleId: unknown, callbacks: RecycleSectionCallbacks) {
@@ -166,7 +166,11 @@ export function restoreRecycleEntry(recycleId: unknown, callbacks: RecycleSectio
   restoreRecycleEntriesByIds([normalizedRecycleId], callbacks)
 }
 
-async function clearRecycleEntriesByIds(recycleIds: unknown[], callbacks: RecycleSectionCallbacks) {
+async function clearRecycleEntriesByIds(
+  recycleIds: unknown[],
+  callbacks: RecycleSectionCallbacks,
+  options?: { skipConfirm?: boolean }
+) {
   const targetSet = new Set<string>(recycleIds.flatMap(id => { const mappedResult = String(id); return mappedResult ? [mappedResult] : [] }))
   const targetEntries = managerState.recycleBin.filter((entry) => {
     return targetSet.has(String(entry.recycleId))
@@ -176,8 +180,9 @@ async function clearRecycleEntriesByIds(recycleIds: unknown[], callbacks: Recycl
     return
   }
 
-  const confirmed = callbacks.confirm
-    ? await callbacks.confirm({
+  const confirmed = options?.skipConfirm || !callbacks.confirm
+    ? true
+    : await callbacks.confirm({
         title: targetEntries.length === 1
           ? '清除这条回收站记录？'
           : `清除 ${targetEntries.length} 条回收站记录？`,
@@ -185,7 +190,6 @@ async function clearRecycleEntriesByIds(recycleIds: unknown[], callbacks: Recycl
         confirmLabel: '清除记录',
         tone: 'danger'
       })
-    : true
   if (!confirmed) {
     return
   }

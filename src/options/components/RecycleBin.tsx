@@ -1,5 +1,6 @@
 import { displayUrl } from '../../shared/text.js'
 import { useEffect, useState } from 'react'
+import { HoldConfirmButton } from '../../ui/actions/HoldConfirmButton'
 import { Input } from '../../ui/base/Input'
 import { Button } from '../../ui/base/Button'
 import { StatusMessage } from '../../ui/base/StatusMessage'
@@ -149,7 +150,7 @@ function RecycleEntryCard({
 }) {
   const selectionLabel = getRecycleEntryActionLabel('选择回收站书签', entry)
   const restoreLabel = getRecycleEntryActionLabel('恢复书签', entry)
-  const clearLabel = getRecycleEntryActionLabel('清除记录', entry)
+  const titleId = `recycle-entry-title-${entry.recycleId}`
 
   return (
     <article
@@ -188,22 +189,22 @@ function RecycleEntryCard({
           >
             恢复书签
           </Button>
-          <Button variant="danger" size="sm"
+          <HoldConfirmButton
+            variant="danger"
+            size="sm"
             className={RECYCLE_CARD_ACTION_CLASS}
-            type="button"
-            aria-label={clearLabel}
+            label="清除"
+            aria-describedby={titleId}
             disabled={disabled}
-            onClick={() => handleRecycleAction({
+            onConfirm={() => handleRecycleAction({
               action: 'clear-entry',
               recycleId: entry.recycleId
             })}
-          >
-            清除记录
-          </Button>
+          />
         </div>
       </div>
       <div className={RECYCLE_CARD_COPY_CLASS}>
-        <strong className={RECYCLE_CARD_TITLE_CLASS}>{entry.title || '未命名书签'}</strong>
+        <strong id={titleId} className={RECYCLE_CARD_TITLE_CLASS}>{entry.title || '未命名书签'}</strong>
         <div className={RECYCLE_CARD_URL_CLASS}>{displayUrl(entry.url)}</div>
         <div className={RECYCLE_CARD_DETAIL_CLASS}>
           来源：{entry.source || '删除'}，删除于 {formatDateTime(entry.deletedAt)}

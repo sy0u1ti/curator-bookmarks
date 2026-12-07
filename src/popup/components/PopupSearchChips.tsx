@@ -1,7 +1,8 @@
-import { useRef, type ReactNode } from 'react'
+import { useMemo, useRef, type ReactNode } from 'react'
 import { cva } from 'class-variance-authority'
 import { Icon } from '../../ui/icons/Icon'
 import { useHorizontalRailOverflow } from '../../ui/motion/useHorizontalRailOverflow'
+import { useListFlip } from '../../ui/motion/useListFlip'
 import { dispatchPopupChromeAction, usePopupQuicklinkView, usePopupSearchChips } from '../popup-controller-store'
 
 type SearchChipPlacement = 'row' | 'island'
@@ -70,22 +71,47 @@ const islandChipVariants = cva(
 
 export function PopupSearchChips({ placement = 'row' }: { placement?: SearchChipPlacement }) {
   const chips = usePopupSearchChips()
+  const chipsRef = useRef<HTMLDivElement | null>(null)
+  const chipEntries = useMemo(() => {
+    const seen = new Map<string, number>()
+    return chips.map((chip) => {
+      const base = `${chip.kind}:${chip.value || chip.label}`
+      const occurrence = seen.get(base) ?? 0
+      seen.set(base, occurrence + 1)
+      return { chip, key: `${base}:${occurrence}` }
+    })
+  }, [chips])
+  const chipsSignature = useMemo(
+    () => chipEntries.map((entry) => entry.key).join('|'),
+    [chipEntries]
+  )
+
+  useListFlip(chipsRef, {
+    idAttribute: 'data-search-chip-key',
+    itemSelector: '[data-search-chip-key]',
+    signature: chipsSignature,
+    disabled: chips.length === 0,
+    duration: 200,
+    keyboardDuration: 110,
+    exitDuration: 90
+  })
 
   return (
     <div
+      ref={chipsRef}
       id="search-chips"
       className={CHIPS_CLASS}
       hidden={!chips.length}
       aria-label="当前搜索条件"
     >
-      {chips.map((chip, index) => {
-        const key = `${chip.kind}:${chip.label}:${index}`
+      {chipEntries.map(({ chip, key }) => {
         if (typeof chip.removeQuery === 'string') {
           const nextQuery = chip.removeQuery
           return (
             <button
               type="button"
               className={getSearchChipClassName(placement, chip.kind, chip.value, true)}
+              data-search-chip-key={key}
               data-search-chip-kind={chip.kind}
               data-search-chip-value={chip.value || undefined}
               data-search-chip-removable="true"
@@ -110,6 +136,7 @@ export function PopupSearchChips({ placement = 'row' }: { placement?: SearchChip
         return (
           <span
             className={getSearchChipClassName(placement, chip.kind, chip.value, false)}
+            data-search-chip-key={key}
             data-search-chip-kind={chip.kind}
             data-search-chip-value={chip.value || undefined}
             key={key}

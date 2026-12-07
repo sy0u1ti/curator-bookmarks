@@ -78,6 +78,9 @@
   --ds-rim-specular-strong: rgba(255, 255, 255, 0.12);
   --ds-scrollbar-thumb: rgba(255, 255, 255, 0.16);
   --ds-scrollbar-thumb-hover: rgba(255, 255, 255, 0.30);
+  --ds-selection-bg: rgba(239, 239, 239, 0.22);
+  --ds-selection-text: var(--ds-text-primary);
+  --ds-skeleton-sheen: rgba(255, 255, 255, 0.09);
   --ds-switch-track-off: #282828;
   --ds-switch-track-on: rgba(239, 239, 239, 0.34);
   --ds-switch-track-on-hover: rgba(239, 239, 239, 0.44);
@@ -496,6 +499,9 @@
   --ds-rim-specular-strong: rgba(255, 255, 255, 0.90);
   --ds-scrollbar-thumb: rgba(39, 36, 29, 0.22);
   --ds-scrollbar-thumb-hover: rgba(39, 36, 29, 0.38);
+  --ds-selection-bg: rgba(39, 36, 29, 0.16);
+  --ds-selection-text: var(--ds-text-primary);
+  --ds-skeleton-sheen: rgba(255, 255, 255, 0.52);
   --ds-switch-track-off: var(--stone-200);
   --ds-switch-track-on: var(--stone-800);
   --ds-switch-track-on-hover: var(--stone-900);

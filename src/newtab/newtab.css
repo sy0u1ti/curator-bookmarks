@@ -2137,3 +2137,17 @@ body {
   -webkit-mask-composite: source-over;
   mask-composite: add;
 }
+
+#newtab-open-tabs-list .newtab-open-tabs-highlight {
+  background: rgba(245, 245, 247, 0.14);
+}
+
+#newtab-open-tabs-list.curator-menu-has-highlight .open-tabs-row[data-active="true"] {
+  background: transparent;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  #newtab-open-tabs-list.curator-menu-has-highlight .open-tabs-row[data-active="true"] {
+    background: rgba(245, 245, 247, 0.14);
+  }
+}

@@ -1859,8 +1859,15 @@ function syncPopupExpandedFolderState(
 }
 function resetSearchForPopupRefresh(preserveSearch: boolean): void {
   if (preserveSearch) {
+    const previousActiveIndex = state.activeResultIndex
     state.debouncedQuery = state.searchQuery.trim()
     runSearch()
+    if (!state.debouncedQuery && previousActiveIndex >= 0) {
+      const bookmarks = getKeyboardNavigationBookmarks()
+      state.activeResultIndex = bookmarks.length
+        ? Math.min(previousActiveIndex, bookmarks.length - 1)
+        : -1
+    }
     return
   }
   state.searchRunId += 1

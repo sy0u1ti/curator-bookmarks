@@ -19,10 +19,36 @@ const OVERLAY_TRIGGER_IDS: Record<PopupWorkspaceOverlayKind, string> = {
   'read-later': 'popup-read-later-toggle'
 }
 
+const OVERLAY_ORDER: readonly PopupWorkspaceOverlayKind[] = ['inbox', 'open-tabs', 'read-later']
+
+type OverlaySwapDirection = 'left' | 'right' | 'none'
+
 interface OverlayLayerState {
   kind: PopupWorkspaceOverlayKind
   phase: 'open' | 'closing'
   origin: TriggerOriginMetrics
+  swapDirection: OverlaySwapDirection
+  revision: number
+}
+
+interface ExitingSwapLayer {
+  kind: PopupWorkspaceOverlayKind
+  direction: Exclude<OverlaySwapDirection, 'none'>
+  revision: number
+}
+
+function resolveSwapDirection(
+  fromKind: PopupWorkspaceOverlayKind,
+  toKind: PopupWorkspaceOverlayKind
+): Exclude<OverlaySwapDirection, 'none'> {
+  if (typeof document !== 'undefined') {
+    const fromRect = readBoxRect(document.getElementById(OVERLAY_TRIGGER_IDS[fromKind]))
+    const toRect = readBoxRect(document.getElementById(OVERLAY_TRIGGER_IDS[toKind]))
+    if (fromRect && toRect && Math.abs(toRect.left - fromRect.left) > 2) {
+      return toRect.left > fromRect.left ? 'right' : 'left'
+    }
+  }
+  return OVERLAY_ORDER.indexOf(toKind) >= OVERLAY_ORDER.indexOf(fromKind) ? 'right' : 'left'
 }
 
 function measureOverlayOrigin(
@@ -61,12 +87,17 @@ export function PopupWorkspaceOverlayHost({
 }) {
   const stageRef = useRef<HTMLDivElement | null>(null)
   const layerRef = useRef<HTMLDivElement | null>(null)
+  const exitingLayerRef = useRef<HTMLDivElement | null>(null)
+  const revisionRef = useRef(0)
+  const [exitingSwap, setExitingSwap] = useState<ExitingSwapLayer | null>(null)
   const [layer, setLayer] = useState<OverlayLayerState | null>(() =>
     activeKind
       ? {
           kind: activeKind,
           phase: 'open',
-          origin: computeTriggerOriginMetrics(null, null)
+          origin: computeTriggerOriginMetrics(null, null),
+          swapDirection: 'none',
+          revision: 0
         }
       : null
   )
@@ -78,15 +109,31 @@ export function PopupWorkspaceOverlayHost({
         if (current && current.kind === activeKind && current.phase === 'open') {
           return current
         }
+        const revision = ++revisionRef.current
+        if (current && current.phase === 'open' && current.kind !== activeKind && !isKeyboardMotionInput()) {
+          const direction = resolveSwapDirection(current.kind, activeKind)
+          setExitingSwap({ kind: current.kind, direction, revision })
+          return {
+            kind: activeKind,
+            phase: 'open',
+            origin: nextOrigin,
+            swapDirection: direction,
+            revision
+          }
+        }
+        setExitingSwap(null)
         return {
           kind: activeKind,
           phase: 'open',
-          origin: nextOrigin
+          origin: nextOrigin,
+          swapDirection: 'none',
+          revision
         }
       })
       return
     }
 
+    setExitingSwap(null)
     setLayer((current) => {
       if (!current) return null
       if (isKeyboardMotionInput()) {
@@ -97,7 +144,8 @@ export function PopupWorkspaceOverlayHost({
       return {
         ...current,
         phase: 'closing',
-        origin: closeOrigin
+        origin: closeOrigin,
+        swapDirection: 'none'
       }
     })
   }, [activeKind])
@@ -109,7 +157,25 @@ export function PopupWorkspaceOverlayHost({
     })
   }, [layer?.kind, layer?.phase])
 
+  useEffect(() => {
+    if (!exitingSwap) return
+    const targetRevision = exitingSwap.revision
+    return waitForElementAnimations(exitingLayerRef.current, () => {
+      setExitingSwap((current) => (current?.revision === targetRevision ? null : current))
+    })
+  }, [exitingSwap])
+
   const open = activeKind !== null
+
+  const renderOverlayPanel = (kind: PopupWorkspaceOverlayKind) => {
+    if (kind === 'inbox') {
+      return <PopupInboxTriagePanel className="h-full w-full" onOpenFullInbox={onOpenFullInbox} />
+    }
+    if (kind === 'open-tabs') {
+      return <PopupOpenTabsPanel className="h-full w-full" />
+    }
+    return <PopupReadLaterPanel className="h-full w-full" />
+  }
 
   return (
     <div
@@ -125,23 +191,33 @@ export function PopupWorkspaceOverlayHost({
         {children}
       </div>
 
+      {exitingSwap ? (
+        <div
+          key={`swap-out-${exitingSwap.kind}-${exitingSwap.revision}`}
+          ref={exitingLayerRef}
+          className="popup-overlay-swap-out absolute inset-0 z-[9] pointer-events-none"
+          data-overlay-kind={exitingSwap.kind}
+          data-overlay-swap-out={exitingSwap.direction}
+          inert
+          aria-hidden="true"
+        >
+          {renderOverlayPanel(exitingSwap.kind)}
+        </div>
+      ) : null}
+
       {layer ? (
         <div
+          key={layer.swapDirection !== 'none' ? `swap-in-${layer.kind}-${layer.revision}` : 'active-overlay'}
           ref={layerRef}
           className="popup-overlay-layer absolute inset-0 z-10"
           data-overlay-kind={layer.kind}
           data-overlay-phase={layer.phase}
+          data-overlay-swap-in={layer.swapDirection !== 'none' ? layer.swapDirection : undefined}
           style={toOverlayStyle(layer.origin)}
           inert={layer.phase === 'closing' || undefined}
           aria-hidden={layer.phase === 'closing' || undefined}
         >
-          {layer.kind === 'inbox' ? (
-            <PopupInboxTriagePanel className="h-full w-full" onOpenFullInbox={onOpenFullInbox} />
-          ) : layer.kind === 'open-tabs' ? (
-            <PopupOpenTabsPanel className="h-full w-full" />
-          ) : (
-            <PopupReadLaterPanel className="h-full w-full" />
-          )}
+          {renderOverlayPanel(layer.kind)}
         </div>
       ) : null}
     </div>
