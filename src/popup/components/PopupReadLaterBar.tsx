@@ -43,8 +43,8 @@ registerPopupReadLaterOpenHook(() => {
 })
 
 const ROW_ACTION_BTN_CLASS = [
-  'inline-flex h-7 w-7 shrink-0 cursor-pointer items-center justify-center rounded-ds-sm border border-transparent bg-transparent p-0 text-ds-text-secondary outline-none',
-  'transition-colors duration-ds-fast ease-ds-standard hover:border-ds-border hover:bg-ds-hover hover:text-ds-text-primary',
+  'inline-flex h-7 w-7 shrink-0 cursor-pointer items-center justify-center rounded-ds-sm border-0 bg-transparent p-0 text-ds-text-secondary outline-none',
+  'transition-colors duration-ds-fast ease-ds-standard hover:bg-ds-hover hover:text-ds-text-primary',
   'focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--ds-accent)] disabled:pointer-events-none disabled:opacity-45'
 ].join(' ')
 
@@ -464,7 +464,7 @@ export function PopupReadLaterPanel({ className }: { className?: string }) {
       id="popup-read-later-panel"
       aria-label="稍后阅读列表"
       className={cx(
-        'flex min-h-0 flex-col overflow-hidden rounded-ds-md border border-ds-border bg-ds-surface-1 text-ds-text-primary',
+        'popup-surface flex min-h-0 flex-col overflow-hidden border-0 bg-ds-surface-1 text-ds-text-primary',
         className
       )}
     >

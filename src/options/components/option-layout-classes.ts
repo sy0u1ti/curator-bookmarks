@@ -1,11 +1,8 @@
 export const OPTION_PANEL_ENTER_CLASS = [
-  '[.options-motion-ready_&:not([hidden])]:transition-[opacity,transform]',
-  '[.options-motion-ready_&:not([hidden])]:duration-[var(--page-fade-dur)]',
-  '[.options-motion-ready_&:not([hidden])]:ease-[var(--page-slide-ease)]',
+  '[.options-motion-ready_&:not([hidden])]:transition-opacity',
+  '[.options-motion-ready_&:not([hidden])]:duration-[var(--ds-motion-enter-opacity)]',
+  '[.options-motion-ready_&:not([hidden])]:ease-[var(--ds-ease-standard)]',
   '[.options-motion-ready_&:not([hidden])]:starting:opacity-0',
-  '[.options-motion-ready_&:not([hidden])]:starting:translate-y-1.5',
-  'motion-reduce:[.options-motion-ready_&:not([hidden])]:transition-opacity',
-  'motion-reduce:[.options-motion-ready_&:not([hidden])]:starting:translate-y-0',
   'motion-reduce:[.options-motion-ready_&:not([hidden])]:duration-[80ms]'
 ].join(' ')
 

@@ -877,14 +877,14 @@ html:not([data-curator-surface="options"]) body::after {
   flex-shrink: 0;
 }
 
-/* PopupModalLayer owns its own anchor-to-card morph on the inner dialog card.
-   Keep the full-screen host panel stationary so Base UI's open/close lifecycle
-   remains intact without double-scaling or skewing the card's coordinates. */
+/* PopupModalLayer owns its click-anchored scale transition on the inner dialog
+   card. Keep the full-screen host panel stationary so Base UI's open/close
+   lifecycle remains intact without double-scaling or skewing card coordinates. */
 .popup-modal-host-panel.curator-overlay-panel {
   opacity: 1;
   transform: none;
   will-change: auto;
-  transition: opacity var(--popup-modal-open-dur, 300ms) linear;
+  transition: opacity var(--popup-modal-open-dur, 270ms) linear;
 }
 
 .popup-modal-host-panel.curator-overlay-panel[data-starting-style] {
@@ -898,7 +898,18 @@ html:not([data-curator-surface="options"]) body::after {
   transform: none;
   will-change: auto;
   pointer-events: none;
-  transition: opacity var(--popup-modal-close-dur, 240ms) linear;
+  transition: opacity var(--popup-modal-close-dur, 60ms) linear;
+}
+
+.t-modal-backdrop.popup-modal-backdrop-closing {
+  opacity: 0.01;
+  pointer-events: none;
+  transition: opacity var(--popup-modal-backdrop-close-dur, 160ms) var(--ds-ease-standard);
+}
+
+.t-modal-backdrop.popup-modal-backdrop-closing[data-ending-style] {
+  opacity: 0;
+  transition: opacity var(--popup-modal-close-dur, 60ms) linear;
 }
 
 .popup-modal-morph-shell {

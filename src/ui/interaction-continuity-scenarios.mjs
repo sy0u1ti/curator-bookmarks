@@ -336,6 +336,227 @@ export async function runContinuityScenarios(page, origin, directory) {
     return { position, after }
   })
 
+  await check('options-section-swap-crossfades-without-fly-in', async () => {
+    await open('navigation', 1440, 900)
+    await page.waitForSelector('#general')
+    await page.waitForSelector('.options-motion-ready')
+    // Warm target lazy chunks so the swap runs synchronously as in normal use.
+    await page.click('.options-sidebar:not(.options-mobile-sidebar) a[href="#backup"]')
+    await page.waitForSelector('#backup')
+    await settle()
+    await page.click('.options-sidebar:not(.options-mobile-sidebar) a[href="#ai-settings"]')
+    await page.waitForSelector('#ai-settings')
+    await settle()
+    await page.click('.options-sidebar:not(.options-mobile-sidebar) a[href="#general"]')
+    await page.waitForSelector('#general')
+    await settle()
+
+    await page.evaluate(() => {
+      const originalAnimate = Element.prototype.animate
+      window.__sectionSwapProbe = {
+        calls: [],
+        headingRects: [],
+        recording: true,
+        restore() {
+          this.recording = false
+          Element.prototype.animate = originalAnimate
+        }
+      }
+      Element.prototype.animate = function(keyframes, options) {
+        const isGhost = this.classList?.contains('options-section-ghost')
+        const inMain = Boolean(this.closest?.('#options-main'))
+        if (isGhost || inMain) {
+          const frames = Array.isArray(keyframes) ? keyframes : [keyframes]
+          const properties = [...new Set(frames.flatMap(frame => frame ? Object.keys(frame) : []))]
+          window.__sectionSwapProbe.calls.push({
+            tag: this.tagName,
+            id: this.id || '',
+            isGhost,
+            properties
+          })
+        }
+        return originalAnimate.call(this, keyframes, options)
+      }
+      const tick = () => {
+        if (!window.__sectionSwapProbe?.recording) return
+        const heading = document.getElementById('backup-title')
+        if (heading) {
+          const box = heading.getBoundingClientRect()
+          window.__sectionSwapProbe.headingRects.push({
+            x: box.x, y: box.y, width: box.width, height: box.height
+          })
+        }
+        requestAnimationFrame(tick)
+      }
+      requestAnimationFrame(tick)
+    })
+
+    await page.click('.options-sidebar:not(.options-mobile-sidebar) a[href="#backup"]')
+    await page.waitForSelector('#backup-title')
+    await settle()
+    const probe = await page.evaluate(() => {
+      const result = {
+        calls: window.__sectionSwapProbe.calls,
+        headingRects: window.__sectionSwapProbe.headingRects,
+        settledHeading: (() => {
+          const box = document.getElementById('backup-title').getBoundingClientRect()
+          return { x: box.x, y: box.y, width: box.width, height: box.height }
+        })(),
+        ghostsLeft: document.querySelectorAll('.options-section-ghost').length,
+        hasSwapAttr: document.documentElement.hasAttribute('data-section-swap'),
+        sectionOpacity: getComputedStyle(document.getElementById('backup')).opacity
+      }
+      window.__sectionSwapProbe.restore()
+      delete window.__sectionSwapProbe
+      return result
+    })
+
+    assert.ok(probe.calls.some(call => call.isGhost), `Expected outgoing pane ghost fade: ${JSON.stringify(probe.calls)}`)
+    assert.ok(probe.calls.some(call => !call.isGhost && call.id === 'backup'), `Expected incoming section fade: ${JSON.stringify(probe.calls)}`)
+    assert.equal(probe.calls.some(call => call.id === 'backup-title'), false, `Heading must not run a fly-in animation: ${JSON.stringify(probe.calls)}`)
+    for (const call of probe.calls) {
+      assert.deepEqual(call.properties, ['opacity'], `Section swap must animate opacity only, got ${JSON.stringify(call)}`)
+    }
+    assert.ok(probe.headingRects.length > 0, 'Expected heading geometry samples during section swap')
+    for (const sample of probe.headingRects) {
+      unchanged(sample, probe.settledHeading, 'Heading must stay anchored in place throughout section swap')
+    }
+    assert.equal(probe.ghostsLeft, 0)
+    assert.equal(probe.hasSwapAttr, false)
+    assert.equal(probe.sectionOpacity, '1')
+
+    // Leaving the embedded Bookmarks Manager to Availability must keep the
+    // cloned ghost's geometry identical after IDs are stripped, with zero
+    // top-bar flash or workspace collapse.
+    await page.click('.options-sidebar:not(.options-mobile-sidebar) a[href="#bookmarks"]')
+    await page.waitForSelector('#bookmarks #popup-app-shell')
+    await settle()
+    const bookmarksBefore = await page.evaluate(() => {
+      const box = (el) => {
+        const r = el.getBoundingClientRect()
+        return { x: r.x, y: r.y, width: r.width, height: r.height }
+      }
+      return {
+        shell: box(document.getElementById('popup-app-shell')),
+        toolbar: box(document.querySelector('#bookmarks .options-bookmarks-toolbar')),
+        workspace: box(document.querySelector('#bookmarks .popup-workspace'))
+      }
+    })
+    await page.evaluate(() => {
+      const originalAnimate = Element.prototype.animate
+      window.__bookmarksGhostSnapshot = null
+      window.__restoreBookmarksGhostProbe = () => { Element.prototype.animate = originalAnimate }
+      Element.prototype.animate = function(keyframes, options) {
+        if (this.classList?.contains('options-section-ghost') && !window.__bookmarksGhostSnapshot) {
+          const box = (el) => {
+            if (!el) return null
+            const r = el.getBoundingClientRect()
+            return { x: r.x, y: r.y, width: r.width, height: r.height }
+          }
+          window.__bookmarksGhostSnapshot = {
+            insideShell: Boolean(this.closest('.options-shell')),
+            shell: box(this.querySelector('.popup-app-shell')),
+            toolbar: box(this.querySelector('.options-bookmarks-toolbar')),
+            workspace: box(this.querySelector('.popup-workspace'))
+          }
+        }
+        return originalAnimate.call(this, keyframes, options)
+      }
+    })
+    await page.click('.options-sidebar:not(.options-mobile-sidebar) .options-nav-trigger')
+    await page.waitForSelector('#availability')
+    await settle()
+    const bookmarksGhost = await page.evaluate(() => {
+      const snapshot = window.__bookmarksGhostSnapshot
+      window.__restoreBookmarksGhostProbe()
+      delete window.__bookmarksGhostSnapshot
+      delete window.__restoreBookmarksGhostProbe
+      return snapshot
+    })
+    assert.ok(bookmarksGhost, 'Expected bookmarks ghost snapshot when switching to Availability')
+    assert.equal(bookmarksGhost.insideShell, true, 'Ghost must mount inside .options-shell to retain shell-scoped styles')
+    unchanged(bookmarksGhost.shell, bookmarksBefore.shell, 'Bookmarks shell must not jump or stretch in the outgoing ghost')
+    unchanged(bookmarksGhost.toolbar, bookmarksBefore.toolbar, 'Bookmarks toolbar must not jump or stretch in the outgoing ghost')
+    unchanged(bookmarksGhost.workspace, bookmarksBefore.workspace, 'Bookmarks workspace must not collapse in the outgoing ghost')
+
+    // Leaving a scrolled section to an unscrolled section must clear the top
+    // scroll shadow synchronously before the arriving frame paints.
+    await page.click('.options-sidebar:not(.options-mobile-sidebar) a[href="#general"]')
+    await page.waitForSelector('#general')
+    await settle()
+    await page.evaluate(() => {
+      const main = document.getElementById('options-main')
+      main.scrollTop = 240
+      main.dispatchEvent(new Event('scroll'))
+    })
+    await page.waitForFunction(() => document.getElementById('options-main')?.dataset.scrolled === 'true')
+    await page.evaluate(() => {
+      const originalAnimate = Element.prototype.animate
+      window.__scrolledArrival = null
+      window.__restoreScrolledProbe = () => { Element.prototype.animate = originalAnimate }
+      Element.prototype.animate = function(keyframes, options) {
+        if (this.id === 'availability' && !window.__scrolledArrival) {
+          const main = document.getElementById('options-main')
+          window.__scrolledArrival = {
+            scrolled: main.dataset.scrolled,
+            beforeOpacity: getComputedStyle(main, '::before').opacity
+          }
+        }
+        return originalAnimate.call(this, keyframes, options)
+      }
+    })
+    await page.click('.options-sidebar:not(.options-mobile-sidebar) .options-nav-trigger')
+    await page.waitForSelector('#availability')
+    await settle()
+    const scrolledArrival = await page.evaluate(() => {
+      const result = window.__scrolledArrival
+      window.__restoreScrolledProbe()
+      delete window.__scrolledArrival
+      delete window.__restoreScrolledProbe
+      return result
+    })
+    assert.deepEqual(scrolledArrival, { scrolled: 'false', beforeOpacity: '0' })
+
+    // Rapid clicks must cleanly settle with no stray ghosts.
+    await page.click('.options-sidebar:not(.options-mobile-sidebar) a[href="#ai-settings"]')
+    await page.click('.options-sidebar:not(.options-mobile-sidebar) a[href="#general"]')
+    await page.waitForSelector('#general')
+    await settle()
+    const rapidState = await page.evaluate(() => ({
+      ghostsLeft: document.querySelectorAll('.options-section-ghost').length,
+      hasSwapAttr: document.documentElement.hasAttribute('data-section-swap'),
+      opacity: getComputedStyle(document.getElementById('general')).opacity
+    }))
+    assert.deepEqual(rapidState, { ghostsLeft: 0, hasSwapAttr: false, opacity: '1' })
+
+    // Keyboard navigation swaps immediately without creating a ghost.
+    await page.evaluate(() => {
+      const originalAnimate = Element.prototype.animate
+      window.__keyboardSwapCalls = []
+      window.__restoreKeyboardProbe = () => { Element.prototype.animate = originalAnimate }
+      Element.prototype.animate = function(keyframes, options) {
+        if (this.classList?.contains('options-section-ghost') || this.closest?.('#options-main')) {
+          window.__keyboardSwapCalls.push({ tag: this.tagName, id: this.id || '' })
+        }
+        return originalAnimate.call(this, keyframes, options)
+      }
+    })
+    await page.focus('.options-sidebar:not(.options-mobile-sidebar) a[href="#backup"]')
+    await page.keyboard.press('Enter')
+    await page.waitForSelector('#backup')
+    await settle()
+    const keyboardCalls = await page.evaluate(() => {
+      const calls = window.__keyboardSwapCalls
+      window.__restoreKeyboardProbe()
+      delete window.__keyboardSwapCalls
+      delete window.__restoreKeyboardProbe
+      return calls
+    })
+    assert.deepEqual(keyboardCalls, [], 'Keyboard section switches must update immediately without ghost crossfade')
+
+    return { swapCalls: probe.calls.length, headingSamples: probe.headingRects.length }
+  })
+
   await check('workspace-opening-reverses-without-replaying-content', async () => {
     await open('models', 1440)
     const initialModel = await page.evaluate(() => document.querySelector('[aria-label="选择 AI 模型"]').textContent?.trim())

@@ -1,4 +1,4 @@
-import { prefersReducedMotion } from '../../shared/motion'
+import { getMotionEasing, prefersReducedMotion } from '../../shared/motion'
 
 export const CONTINUITY_EASE_SETTLE = 'cubic-bezier(0.32, 0.72, 0, 1)'
 export const CONTINUITY_EASE_REORDER = 'ease-in-out'
@@ -1072,5 +1072,171 @@ export function animateVerticalCardResize({
   return {
     getCurrentMetrics,
     cancel: () => finish(false)
+  }
+}
+
+export interface AnchoredDialogSnapshot {
+  transform: string
+  opacity: number
+  origin: string
+}
+
+export interface AnchoredDialogTransitionOptions {
+  card: HTMLElement
+  direction: 'open' | 'close'
+  origin: string
+  offsetX: number
+  offsetY: number
+  scale: number
+  duration: number
+  opacityDuration: number
+  keyboard?: boolean
+  fromSnapshot?: AnchoredDialogSnapshot | null
+  onFinish?: () => void
+}
+
+export interface AnchoredDialogTransitionHandle {
+  getCurrentSnapshot: () => AnchoredDialogSnapshot | null
+  cancel: () => void
+}
+
+const ANCHORED_DIALOG_OPEN_FALLBACK_EASE = 'cubic-bezier(0.22, 1, 0.36, 1)'
+const ANCHORED_DIALOG_CLOSE_EASE = 'cubic-bezier(0.32, 0, 0.67, 0)'
+
+function runElementAnimateWithFallback(
+  element: HTMLElement,
+  keyframes: Keyframe[],
+  options: KeyframeAnimationOptions,
+  fallbackEasing: string
+): Animation {
+  try {
+    return element.animate(keyframes, options)
+  } catch {
+    return element.animate(keyframes, { ...options, easing: fallbackEasing })
+  }
+}
+
+/**
+ * Directional click-side scale entrance/exit for dialogs:
+ * - Scales the real card cleanly from the clicked side without cloning a solid
+ *   shell or clipping text.
+ * - Opacity completes ahead of the gentle settle on open so content is legible
+ *   immediately; closing reverses crisply toward the same side with no bounce.
+ * - Captures live computed transform/opacity when interrupted so rapid toggles
+ *   hand off from the exact in-flight frame.
+ */
+export function animateAnchoredDialog({
+  card,
+  direction,
+  origin,
+  offsetX,
+  offsetY,
+  scale,
+  duration,
+  opacityDuration,
+  keyboard = false,
+  fromSnapshot = null,
+  onFinish
+}: AnchoredDialogTransitionOptions): AnchoredDialogTransitionHandle {
+  if (!card.isConnected || typeof card.animate !== 'function' || duration <= 0) {
+    if (direction === 'close' && card.isConnected) {
+      card.style.visibility = 'hidden'
+    }
+    onFinish?.()
+    return {
+      getCurrentSnapshot: () => null,
+      cancel: () => {}
+    }
+  }
+
+  const effectiveOrigin = fromSnapshot?.origin || origin
+  card.style.transformOrigin = effectiveOrigin
+  card.style.willChange = 'opacity, transform'
+  card.setAttribute('data-dialog-animating', 'true')
+
+  const openEasing = keyboard
+    ? ANCHORED_DIALOG_OPEN_FALLBACK_EASE
+    : getMotionEasing('--ds-ease-spring', ANCHORED_DIALOG_OPEN_FALLBACK_EASE)
+
+  const transformFrom = fromSnapshot
+    ? fromSnapshot.transform
+    : direction === 'open'
+      ? `translate3d(${offsetX.toFixed(2)}px, ${offsetY.toFixed(2)}px, 0) scale(${scale.toFixed(4)})`
+      : 'translate3d(0, 0, 0) scale(1)'
+
+  const transformTo = direction === 'open'
+    ? 'translate3d(0, 0, 0) scale(1)'
+    : `translate3d(${offsetX.toFixed(2)}px, ${offsetY.toFixed(2)}px, 0) scale(${scale.toFixed(4)})`
+
+  const opacityFrom = fromSnapshot
+    ? fromSnapshot.opacity
+    : direction === 'open'
+      ? 0
+      : 1
+
+  const opacityTo = direction === 'open' ? 1 : 0
+  const fillMode: FillMode = direction === 'close' ? 'forwards' : 'none'
+
+  const transformAnim = runElementAnimateWithFallback(
+    card,
+    [{ transform: transformFrom }, { transform: transformTo }],
+    {
+      duration: Math.max(1, Math.round(duration)),
+      easing: direction === 'open' ? openEasing : ANCHORED_DIALOG_CLOSE_EASE,
+      fill: fillMode,
+      composite: 'replace'
+    },
+    direction === 'open' ? ANCHORED_DIALOG_OPEN_FALLBACK_EASE : ANCHORED_DIALOG_CLOSE_EASE
+  )
+
+  const opacityAnim = card.animate(
+    [{ opacity: opacityFrom }, { opacity: opacityTo }],
+    {
+      duration: Math.max(1, Math.round(opacityDuration)),
+      easing: direction === 'open' ? ANCHORED_DIALOG_OPEN_FALLBACK_EASE : ANCHORED_DIALOG_CLOSE_EASE,
+      fill: fillMode,
+      composite: 'replace'
+    }
+  )
+
+  let settled = false
+  const cleanup = (hideCardAfterClose: boolean) => {
+    if (settled) return
+    settled = true
+    transformAnim.onfinish = null
+    transformAnim.oncancel = null
+    opacityAnim.onfinish = null
+    opacityAnim.oncancel = null
+    if (hideCardAfterClose && card.isConnected) {
+      card.style.visibility = 'hidden'
+    }
+    transformAnim.cancel()
+    opacityAnim.cancel()
+    if (card.isConnected) {
+      card.removeAttribute('data-dialog-animating')
+      card.style.willChange = ''
+    }
+  }
+
+  transformAnim.onfinish = () => {
+    cleanup(direction === 'close')
+    onFinish?.()
+  }
+
+  const getCurrentSnapshot = (): AnchoredDialogSnapshot | null => {
+    if (settled || !card.isConnected) return null
+    const computed = getComputedStyle(card)
+    const rawTransform = computed.transform
+    const parsedOpacity = Number.parseFloat(computed.opacity)
+    return {
+      transform: rawTransform && rawTransform !== 'none' ? rawTransform : 'translate3d(0, 0, 0) scale(1)',
+      opacity: Number.isFinite(parsedOpacity) ? parsedOpacity : (direction === 'open' ? 1 : 0),
+      origin: effectiveOrigin
+    }
+  }
+
+  return {
+    getCurrentSnapshot,
+    cancel: () => cleanup(false)
   }
 }

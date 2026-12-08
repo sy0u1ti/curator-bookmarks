@@ -81,7 +81,6 @@ import { InputCaretHost } from '../ui/input-caret/InputCaretHost'
 import { SettingsSearch } from './components/SettingsSearch'
 import { useSettingsSearchTarget } from './useSettingsSearchTarget'
 import { useOptionsReadingPosition } from './useOptionsReadingPosition'
-import { captureOptionsSectionSource } from './options-section-transition'
 
 // A native promise suspends once even after it has settled, and React holds the
 // retried commit back for its 300ms fallback throttle, landing it mid-slide. A
@@ -126,14 +125,25 @@ const TagManagerSectionPanel = tagManagerPanel.Panel
 const UrlCleanerPanel = urlCleanerPanel.Panel
 const DomainRulesPanel = domainRulesPanel.Panel
 
-const deferredToolboxPanels: Partial<Record<string, { preload: () => Promise<unknown> }>> = {
+const preloadableSectionPanels: Partial<Record<string, { preload: () => Promise<unknown> }>> = {
+  bookmarks: bookmarksPanel,
+  'ai-settings': aiSettingsPanel,
+  inbox: inboxPanel,
+  availability: availabilityPanel,
+  ai: aiAnalysisPanel,
+  history: taskPanel,
+  backup: taskPanel,
+  redirects: taskPanel,
+  duplicates: taskPanel,
+  ignore: taskPanel,
+  recycle: taskPanel,
   tags: tagManagerPanel,
   'url-cleaner': urlCleanerPanel,
   rules: domainRulesPanel
 }
 
 function preloadSectionOnIntent(section: string) {
-  const target = deferredToolboxPanels[section]
+  const target = preloadableSectionPanels[section]
   if (target) {
     void target.preload().catch(() => undefined)
   }
@@ -430,6 +440,16 @@ function OptionsSidebar({
                   aria-expanded={availabilityOpen}
                   aria-controls={`${idPrefix}${group.collapsible.panelId}`}
                   onClick={onNavigate}
+                  onMouseEnter={() => {
+                    preloadSectionOnIntent(availabilityOpen ? activeSectionKey : lastAvailabilitySection.current)
+                    preloadSectionOnIntent('availability')
+                    preloadSectionOnIntent('history')
+                  }}
+                  onFocus={() => {
+                    preloadSectionOnIntent(availabilityOpen ? activeSectionKey : lastAvailabilitySection.current)
+                    preloadSectionOnIntent('availability')
+                    preloadSectionOnIntent('history')
+                  }}
                 >
                   <span className="relative z-[1] flex min-w-0 items-center gap-[inherit]">
                     <span className={navLinkIconClass} aria-hidden="true">
@@ -605,7 +625,7 @@ export function OptionsApp() {
     runIdle(preloadOptionsPanels, { timeout: 2000 })
   }, [])
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const main = optionsMainRef.current
     if (!main) return
     let lastScrolled = main.scrollTop > 12
@@ -720,9 +740,6 @@ export function OptionsApp() {
     if (navigation.key === sectionKey) {
       return
     }
-    captureOptionsSectionSource(
-      event.currentTarget.querySelector<HTMLElement>('.options-nav-label') ?? event.currentTarget
-    )
     navigateToSectionHash(navigation.hash)
   }
 

@@ -4,14 +4,14 @@ import { DialogBackdrop, DialogOverlay, DialogPanel } from '../../ui/base/Dialog
 import { isKeyboardMotionInput } from '../../ui/motion/continuity'
 import { PopupModalsHost } from './PopupModalsHost'
 
-// Match PopupModalsHost's actual close morph duration (keyboard 160ms,
-// desktop 240ms, narrow 260ms) plus one 16ms frame budget so the layer stays
-// painted while the card returns to its row without adding dead-air tail time.
-const CLOSE_VISIBLE_MS = 256
+// Match PopupModalsHost's anchored close duration (keyboard 105ms, desktop
+// 160ms, narrow 175ms) plus one 16ms frame budget so the layer stays painted
+// while the card tucks back toward its trigger without adding dead-air time.
+const CLOSE_VISIBLE_MS = 176
 
 function getCloseVisibleMs(): number {
-  if (isKeyboardMotionInput()) return 176
-  if (typeof window !== 'undefined' && window.innerWidth <= 520) return 276
+  if (isKeyboardMotionInput()) return 121
+  if (typeof window !== 'undefined' && window.innerWidth <= 520) return 191
   return CLOSE_VISIBLE_MS
 }
 
@@ -22,10 +22,10 @@ function getCloseVisibleMs(): number {
 const modalPortalClass =
   'absolute inset-x-0 top-0 z-20 grid h-dvh max-h-full min-h-0 w-full place-items-center overflow-hidden pointer-events-none'
 const modalBackdropClass = 'absolute inset-0 bg-ds-overlay'
-// The backdrop leaves with the card instead of blinking out when the panel is
-// finally unmounted.
+// The backdrop fades out in lockstep with the closing dialog card, then hands
+// off the final ending state cleanly with the host panel.
 const modalBackdropClosingClass =
-  'absolute inset-0 bg-ds-overlay opacity-0 transition-opacity duration-[240ms] ease-linear pointer-events-none'
+  'popup-modal-backdrop-closing absolute inset-0 bg-ds-overlay pointer-events-none'
 const modalPanelClass =
   'popup-modal-host-panel pointer-events-auto h-full max-h-full min-h-0 w-full overflow-hidden bg-transparent outline-none'
 

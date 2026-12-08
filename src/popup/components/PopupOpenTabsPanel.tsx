@@ -433,7 +433,7 @@ export function PopupOpenTabsPanel({ className }: { className?: string }) {
       id="popup-open-tabs-panel"
       aria-label="当前窗口标签页台"
       className={cx(
-        'flex min-h-0 flex-col overflow-hidden rounded-ds-md border border-ds-border bg-ds-surface-1 text-ds-text-primary',
+        'popup-surface flex min-h-0 flex-col overflow-hidden border-0 bg-ds-surface-1 text-ds-text-primary',
         className
       )}
       onKeyDown={(event) => {
@@ -461,7 +461,7 @@ export function PopupOpenTabsPanel({ className }: { className?: string }) {
           spellCheck={false}
           placeholder="检索标题或域名，回车直切"
           aria-label="检索当前窗口标签页"
-          className="h-7 min-w-0 flex-1 rounded-ds-sm border border-ds-border bg-ds-app px-2.5 text-xs text-ds-text-primary shadow-[inset_0_1.5px_3px_rgba(0,0,0,0.42)] placeholder:text-ds-text-muted outline-none transition-[border-color,background-color] duration-ds-fast ease-ds-standard hover:border-ds-border-hover focus:border-ds-focus focus:bg-ds-surface-1"
+          className="h-7 min-w-0 flex-1 rounded-ds-sm border-0 bg-ds-app px-2.5 text-xs text-ds-text-primary shadow-[inset_0_1.5px_3px_rgba(0,0,0,0.42)] placeholder:text-ds-text-muted outline-none transition-[background-color,box-shadow] duration-ds-fast ease-ds-standard hover:bg-ds-hover focus:bg-ds-surface-1 focus:shadow-[inset_0_1.5px_3px_rgba(0,0,0,0.42),inset_0_0_0_2px_var(--ds-accent-soft)]"
           onChange={(event) => {
             setQuery(event.target.value)
             setActiveIndex(0)
@@ -553,8 +553,8 @@ export function PopupOpenTabsPanel({ className }: { className?: string }) {
                       data-busy={isBusy ? 'true' : undefined}
                       onMouseEnter={() => { if (!entry.exiting) setActiveIndex(idx) }}
                       className={cx(
-                        'open-tabs-row flex min-h-[44px] min-w-0 items-center gap-2 rounded-ds-sm border border-transparent px-2 py-1 transition-colors duration-ds-fast @max-[420px]/popup:gap-1.5 @max-[420px]/popup:px-1.5',
-                        active && 'border-ds-border-hover bg-ds-hover',
+                        'open-tabs-row flex min-h-[44px] min-w-0 items-center gap-2 rounded-ds-sm border-0 px-2 py-1 transition-colors duration-ds-fast @max-[420px]/popup:gap-1.5 @max-[420px]/popup:px-1.5',
+                        active && 'bg-ds-hover',
                         selected && 'bg-ds-selected'
                       )}
                     >
@@ -691,10 +691,10 @@ export function PopupOpenTabsPanel({ className }: { className?: string }) {
               disabled={archiving}
               onClick={() => setCloseAfterArchive((prev) => !prev)}
               className={cx(
-                'inline-flex h-7 cursor-pointer items-center gap-1 rounded-ds-sm border px-2 text-xs font-medium outline-none transition-colors duration-ds-fast focus-visible:outline focus-visible:outline-2 focus-visible:outline-ds-focus',
+                'inline-flex h-7 cursor-pointer items-center gap-1 rounded-ds-sm border-0 px-2 text-xs font-medium outline-none transition-colors duration-ds-fast focus-visible:outline focus-visible:outline-2 focus-visible:outline-ds-focus',
                 closeAfterArchive
-                  ? 'border-ds-accent/55 bg-ds-accent-soft text-ds-accent-text'
-                  : 'border-ds-border bg-ds-surface-1 text-ds-text-secondary hover:border-ds-border-hover hover:text-ds-text-primary'
+                  ? 'bg-ds-accent-soft text-ds-accent-text'
+                  : 'bg-ds-surface-3 text-ds-text-secondary hover:bg-ds-active hover:text-ds-text-primary'
               )}
             >
               <Icon name="Check" size={12} className={cx(!closeAfterArchive && 'opacity-35')} aria-hidden="true" />

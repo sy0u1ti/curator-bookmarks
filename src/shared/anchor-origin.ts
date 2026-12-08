@@ -32,6 +32,15 @@ export interface DialogAnchorStyle {
   enterY: number
 }
 
+export interface PopupDialogAnchor {
+  origin: string
+  enterX: number
+  enterY: number
+  exitX: number
+  exitY: number
+  hasAnchor: boolean
+}
+
 function clamp(value: number, min: number, max: number): number {
   return Math.min(max, Math.max(min, value))
 }
@@ -127,5 +136,66 @@ export function computeDialogAnchorStyle(
     origin: `${pctX}% ${pctY}%`,
     enterX: rawEnterX,
     enterY: rawEnterY
+  }
+}
+
+export function computePopupDialogAnchor(
+  card: SurfaceBox,
+  triggerBox: SurfaceBox | null,
+  pointerPoint: AnchorPoint | null = null
+): PopupDialogAnchor {
+  let focal: AnchorPoint | null = null
+  const compactTrigger = Boolean(
+    triggerBox &&
+    triggerBox.width > 0 &&
+    triggerBox.height > 0 &&
+    triggerBox.width <= 140 &&
+    triggerBox.height <= 64
+  )
+  if (compactTrigger && triggerBox) {
+    focal = {
+      x: triggerBox.left + triggerBox.width / 2,
+      y: triggerBox.top + triggerBox.height / 2
+    }
+  } else if (pointerPoint && Number.isFinite(pointerPoint.x) && Number.isFinite(pointerPoint.y)) {
+    focal = pointerPoint
+  } else if (triggerBox && (triggerBox.width > 0 || triggerBox.height > 0)) {
+    focal = {
+      x: triggerBox.left + triggerBox.width / 2,
+      y: triggerBox.top + triggerBox.height / 2
+    }
+  }
+
+  if (!focal || card.width <= 0 || card.height <= 0) {
+    return {
+      origin: '50% 50%',
+      enterX: 0,
+      enterY: 10,
+      exitX: 0,
+      exitY: 6,
+      hasAnchor: false
+    }
+  }
+
+  const pctX = Math.round(clamp(((focal.x - card.left) / card.width) * 100, 10, 90))
+  const pctY = Math.round(clamp(((focal.y - card.top) / card.height) * 100, 10, 90))
+
+  const cardCenterX = card.left + card.width / 2
+  const cardCenterY = card.top + card.height / 2
+  let enterX = roundPx(clamp((focal.x - cardCenterX) * 0.14, -26, 26))
+  let enterY = roundPx(clamp((focal.y - cardCenterY) * 0.14, -20, 20))
+
+  if (Math.abs(enterX) < 2 && Math.abs(enterY) < 2) {
+    enterX = 0
+    enterY = 8
+  }
+
+  return {
+    origin: `${pctX}% ${pctY}%`,
+    enterX,
+    enterY,
+    exitX: roundPx(enterX * 0.65),
+    exitY: roundPx(enterY * 0.65),
+    hasAnchor: true
   }
 }

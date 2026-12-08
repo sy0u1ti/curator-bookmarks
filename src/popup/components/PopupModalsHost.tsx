@@ -1,5 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react'
+import { computePopupDialogAnchor, type AnchorPoint, type PopupDialogAnchor } from '../../shared/anchor-origin'
 import { getMotionDurationMs, prefersReducedMotion } from '../../shared/motion'
+import { getRecentPointerAnchor } from '../../shared/motion-preferences'
 import { AiSetupPrompt } from '../../ui/ai/AiSetupPrompt'
 import { Icon } from '../../ui/icons/Icon'
 import { Button } from '../../ui/base/Button'
@@ -9,16 +11,14 @@ import { Input } from '../../ui/base/Input'
 import { cx } from '../../ui/base/utils'
 import { MotionDisclosure } from '../../ui/motion/MotionDisclosure'
 import {
-  animateContainerMorph,
+  animateAnchoredDialog,
   animateVerticalCardResize,
-  CONTINUITY_EASE_SETTLE,
   isKeyboardMotionInput,
-  parseBorderRadiusPx,
   readBoxRect,
   REDUCED_MOTION_FADE_MS,
+  type AnchoredDialogSnapshot,
+  type AnchoredDialogTransitionHandle,
   type BoxRect,
-  type ContainerMorphHandle,
-  type ContainerMorphSnapshot,
   type VerticalCardResizeHandle,
   type VerticalCardResizeMetrics
 } from '../../ui/motion/continuity'
@@ -222,11 +222,10 @@ export function PopupModalsHost({ sourceElement = null }: { sourceElement?: HTML
   const previousActiveRef = useRef<string | null>(null)
   const modalStackRef = useRef<HTMLDivElement | null>(null)
   const lastSourceElementRef = useRef<HTMLElement | null>(null)
-  const activeSourceRef = useRef<{ element: HTMLElement | null; rect: BoxRect; radius: number } | null>(null)
+  const activeSourceRef = useRef<{ element: HTMLElement | null; pointer: AnchorPoint | null } | null>(null)
+  const activeAnchorRef = useRef<PopupDialogAnchor | null>(null)
   const wasOpenRef = useRef(false)
-  const morphHandleRef = useRef<ContainerMorphHandle | null>(null)
-  const sourceRestoreRef = useRef<(() => void) | null>(null)
-  const fallbackAnimRef = useRef<Animation | null>(null)
+  const dialogTransitionRef = useRef<AnchoredDialogTransitionHandle | null>(null)
   const pendingFrameRef = useRef<number | null>(null)
   const canceledTokenRef = useRef(0)
   const liveEditOpen = liveState.open && liveState.edit.open
@@ -266,12 +265,8 @@ export function PopupModalsHost({ sourceElement = null }: { sourceElement?: HTML
         window.cancelAnimationFrame(pendingFrameRef.current)
         pendingFrameRef.current = null
       }
-      morphHandleRef.current?.cancel()
-      morphHandleRef.current = null
-      sourceRestoreRef.current?.()
-      sourceRestoreRef.current = null
-      fallbackAnimRef.current?.cancel()
-      fallbackAnimRef.current = null
+      dialogTransitionRef.current?.cancel()
+      dialogTransitionRef.current = null
     }
   }, [])
 
@@ -296,14 +291,12 @@ export function PopupModalsHost({ sourceElement = null }: { sourceElement?: HTML
       pendingFrameRef.current = null
     }
 
-    // Capture live mid-flight snapshot before cancelling any active transition
-    // so rapid open/close interruption smoothly takes over from the current frame.
-    const interruptedSnapshot: ContainerMorphSnapshot | null =
-      morphHandleRef.current?.getCurrentSnapshot() ?? null
-    morphHandleRef.current?.cancel()
-    morphHandleRef.current = null
-    fallbackAnimRef.current?.cancel()
-    fallbackAnimRef.current = null
+    // Capture live mid-flight transform/opacity before cancelling any active
+    // transition so rapid open/close interruption takes over without a jump.
+    const interruptedSnapshot: AnchoredDialogSnapshot | null =
+      dialogTransitionRef.current?.getCurrentSnapshot() ?? null
+    dialogTransitionRef.current?.cancel()
+    dialogTransitionRef.current = null
 
     if (card) {
       card.style.visibility = ''
@@ -314,81 +307,66 @@ export function PopupModalsHost({ sourceElement = null }: { sourceElement?: HTML
     const isNarrow = typeof window !== 'undefined' && window.innerWidth <= 560
 
     if (liveState.open && !wasOpen) {
-      sourceRestoreRef.current?.()
-      sourceRestoreRef.current = null
       hostPanel?.style.removeProperty('--popup-modal-close-dur')
 
       const sourceEl =
         (sourceElement?.isConnected ? sourceElement : null) ??
         (lastSourceElementRef.current?.isConnected ? lastSourceElementRef.current : null) ??
         findFallbackPopupModalSource()
-      const sourceRect = readBoxRect(sourceEl)
-      if (sourceEl && isRectInViewport(sourceRect)) {
-        activeSourceRef.current = {
-          element: sourceEl,
-          rect: sourceRect,
-          radius: parseBorderRadiusPx(getComputedStyle(sourceEl).borderRadius, 8)
-        }
-      } else {
-        activeSourceRef.current = null
+      const recentPointer = keyboard ? null : getRecentPointerAnchor()
+      const pointerPoint =
+        recentPointer &&
+        recentPointer.x >= 0 &&
+        recentPointer.x <= window.innerWidth &&
+        recentPointer.y >= 0 &&
+        recentPointer.y <= window.innerHeight
+          ? recentPointer
+          : null
+      activeSourceRef.current = { element: sourceEl, pointer: pointerPoint }
+
+      if (reduced || !card || typeof card.animate !== 'function') {
+        activeAnchorRef.current = null
+        return
       }
 
-      if (reduced || !card || !stack || typeof card.animate !== 'function') return
-
-      const source = activeSourceRef.current
-      const openDuration = keyboard ? 200 : isNarrow ? 340 : 300
-      const fallbackOpenDuration = keyboard ? 150 : 220
-      hostPanel?.style.setProperty(
-        '--popup-modal-open-dur',
-        `${(source || interruptedSnapshot) ? openDuration : fallbackOpenDuration}ms`
-      )
+      const openDuration = keyboard ? 140 : isNarrow ? 290 : 270
+      const openOpacityDuration = keyboard ? 85 : isNarrow ? 130 : 120
+      hostPanel?.style.setProperty('--popup-modal-open-dur', `${openDuration}ms`)
 
       const launchOpen = (): boolean => {
-        if (runToken !== canceledTokenRef.current || !card.isConnected || !stack.isConnected) return true
+        if (runToken !== canceledTokenRef.current || !card.isConnected) return true
         const targetRect = readBoxRect(card)
         if (!targetRect || targetRect.width <= 0 || targetRect.height <= 0) return false
         card.style.visibility = ''
 
-        if (!source && !interruptedSnapshot) {
-          fallbackAnimRef.current = card.animate(
-            [
-              { transform: 'translate3d(0, 8px, 0) scale(0.96)', opacity: 0 },
-              { transform: 'translate3d(0, 0, 0) scale(1)', opacity: 1 }
-            ],
-            {
-              duration: fallbackOpenDuration,
-              easing: CONTINUITY_EASE_SETTLE,
-              composite: 'replace'
-            }
-          )
-          return true
-        }
+        const sourceRect = readBoxRect(activeSourceRef.current?.element)
+        const triggerBox = isRectInViewport(sourceRect) ? sourceRect : null
+        const anchor = computePopupDialogAnchor(
+          targetRect,
+          triggerBox,
+          activeSourceRef.current?.pointer ?? null
+        )
+        activeAnchorRef.current = anchor
 
-        const fromSnapshot: ContainerMorphSnapshot = interruptedSnapshot ?? {
-          rect: source!.rect,
-          radius: source!.radius
-        }
-        const toSnapshot: ContainerMorphSnapshot = {
-          rect: targetRect,
-          radius: parseBorderRadiusPx(getComputedStyle(card).borderRadius, 16)
-        }
-
-        const handle = animateContainerMorph({
+        const startScale = keyboard ? 0.96 : (anchor.hasAnchor ? 0.9 : 0.94)
+        const handle = animateAnchoredDialog({
           card,
-          mountContainer: stack,
-          from: fromSnapshot,
-          to: toSnapshot,
           direction: 'open',
+          origin: anchor.origin,
+          offsetX: anchor.enterX,
+          offsetY: anchor.enterY,
+          scale: startScale,
           duration: openDuration,
-          sourceElement: source?.element ?? null,
+          opacityDuration: openOpacityDuration,
+          keyboard,
+          fromSnapshot: interruptedSnapshot,
           onFinish: () => {
-            if (morphHandleRef.current === handle) {
-              morphHandleRef.current = null
+            if (dialogTransitionRef.current === handle) {
+              dialogTransitionRef.current = null
             }
           }
         })
-        morphHandleRef.current = handle
-        sourceRestoreRef.current = handle.restoreSource
+        dialogTransitionRef.current = handle
         return true
       }
 
@@ -409,90 +387,52 @@ export function PopupModalsHost({ sourceElement = null }: { sourceElement?: HTML
     }
 
     if (!liveState.open && wasOpen) {
-      if (reduced || !card || !stack || typeof card.animate !== 'function') {
-        sourceRestoreRef.current?.()
-        sourceRestoreRef.current = null
+      if (reduced || !card || typeof card.animate !== 'function') {
         hostPanel?.style.removeProperty('--popup-modal-close-dur')
         return
       }
 
+      const closeDuration = keyboard ? 105 : isNarrow ? 175 : 160
+      const closeOpacityDuration = keyboard ? 90 : isNarrow ? 150 : 135
+      // Keep the Base UI panel/backdrop ending handoff brief after the card
+      // tucks away so the layer unmounts cleanly as one hierarchy.
+      hostPanel?.style.setProperty('--popup-modal-close-dur', '60ms')
+
+      const currentCardRect = readBoxRect(card)
       const source = activeSourceRef.current
       const liveSourceRect = source?.element?.isConnected ? readBoxRect(source.element) : null
-      const currentCardRect = readBoxRect(card)
-      const editAccordionExpanded = Boolean(card.querySelector('.edit-folder-accordion[data-open]'))
-      const closeDuration = keyboard ? 160 : isNarrow ? 260 : 240
-
-      if (
-        !editAccordionExpanded &&
-        isRectInViewport(liveSourceRect) &&
-        currentCardRect &&
-        currentCardRect.width > 0 &&
-        currentCardRect.height > 0
-      ) {
-        hostPanel?.style.setProperty('--popup-modal-close-dur', `${closeDuration + 16}ms`)
-        const fromSnapshot: ContainerMorphSnapshot = interruptedSnapshot ?? {
-          rect: currentCardRect,
-          radius: parseBorderRadiusPx(getComputedStyle(card).borderRadius, 16)
-        }
-        const toSnapshot: ContainerMorphSnapshot = {
-          rect: liveSourceRect,
-          radius: source?.element?.isConnected
-            ? parseBorderRadiusPx(getComputedStyle(source.element).borderRadius, source.radius)
-            : (source?.radius ?? 8)
-        }
-
-        const previousRestore = sourceRestoreRef.current
-        sourceRestoreRef.current = null
-
-        const handle = animateContainerMorph({
-          card,
-          mountContainer: stack,
-          from: fromSnapshot,
-          to: toSnapshot,
-          direction: 'close',
-          duration: closeDuration,
-          sourceElement: source?.element ?? null,
-          onFinish: () => {
-            previousRestore?.()
-            if (morphHandleRef.current === handle) {
-              morphHandleRef.current = null
+      const liveTriggerBox = isRectInViewport(liveSourceRect) ? liveSourceRect : null
+      const anchor =
+        currentCardRect && currentCardRect.width > 0 && currentCardRect.height > 0 && !interruptedSnapshot
+          ? computePopupDialogAnchor(currentCardRect, liveTriggerBox, source?.pointer ?? null)
+          : activeAnchorRef.current ?? {
+              origin: '50% 50%',
+              enterX: 0,
+              enterY: 10,
+              exitX: 0,
+              exitY: 6,
+              hasAnchor: false
             }
-          }
-        })
-        morphHandleRef.current = handle
-        // Cancel previous open-hold animation now that close animation owns source opacity.
-        previousRestore?.()
-        sourceRestoreRef.current = handle.restoreSource
-        return
-      }
 
-      // Fallback exit when anchor is off-screen or edit accordion is expanded.
-      sourceRestoreRef.current?.()
-      sourceRestoreRef.current = null
-      const fallbackCloseDuration = keyboard ? 140 : 170
-      hostPanel?.style.setProperty('--popup-modal-close-dur', `${fallbackCloseDuration + 16}ms`)
-      const anim = card.animate(
-        [
-          { transform: 'translate3d(0, 0, 0) scale(1)', opacity: 1 },
-          { transform: 'translate3d(0, 6px, 0) scale(0.96)', opacity: 0 }
-        ],
-        {
-          duration: fallbackCloseDuration,
-          easing: CONTINUITY_EASE_SETTLE,
-          fill: 'forwards',
-          composite: 'replace'
+      const endScale = keyboard ? 0.97 : (anchor.hasAnchor ? 0.93 : 0.96)
+      const handle = animateAnchoredDialog({
+        card,
+        direction: 'close',
+        origin: anchor.origin,
+        offsetX: anchor.exitX,
+        offsetY: anchor.exitY,
+        scale: endScale,
+        duration: closeDuration,
+        opacityDuration: closeOpacityDuration,
+        keyboard,
+        fromSnapshot: interruptedSnapshot,
+        onFinish: () => {
+          if (dialogTransitionRef.current === handle) {
+            dialogTransitionRef.current = null
+          }
         }
-      )
-      anim.onfinish = () => {
-        if (card.isConnected) {
-          card.style.visibility = 'hidden'
-        }
-        anim.cancel()
-        if (fallbackAnimRef.current === anim) {
-          fallbackAnimRef.current = null
-        }
-      }
-      fallbackAnimRef.current = anim
+      })
+      dialogTransitionRef.current = handle
     }
   }, [liveState.open, sourceElement])
 
@@ -964,7 +904,13 @@ function FolderDialogModal({
     }
 
     if (!effectivePickerOpen && !pickerState.closing) {
-      if (modal && upper && lower && !modal.hasAttribute('data-morph-animating')) {
+      if (
+        modal &&
+        upper &&
+        lower &&
+        !modal.hasAttribute('data-morph-animating') &&
+        !modal.hasAttribute('data-dialog-animating')
+      ) {
         const cardRect = readBoxRect(modal)
         const upperRect = readBoxRect(upper)
         const lowerRect = readBoxRect(lower)
@@ -1027,8 +973,8 @@ function FolderDialogModal({
     }
 
     // If the outer dialog is still flying in from its anchor, let the picker
-    // settle cleanly without fighting the outer container morph.
-    if (modal.hasAttribute('data-morph-animating')) {
+    // settle cleanly without fighting the outer dialog entrance.
+    if (modal.hasAttribute('data-morph-animating') || modal.hasAttribute('data-dialog-animating')) {
       if (pickerState.closing) {
         setPickerState((prev) => (prev.closing ? { ...prev, closing: false } : prev))
       }

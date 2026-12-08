@@ -14,6 +14,7 @@ const {
   computeCardAnchoredOrigin,
   computeDialogAnchorStyle,
   computeMenuAnchorOrigin,
+  computePopupDialogAnchor,
   isPopupSurfaceDocument
 } = await import(`data:text/javascript;base64,${Buffer.from(outputFiles[0].text).toString('base64')}`)
 
@@ -72,6 +73,36 @@ test('computeDialogAnchorStyle biases origin toward trigger within text-safe bou
   assert.equal(fallbackCenter.origin, '50% 50%')
   assert.equal(fallbackCenter.enterX, 0)
   assert.equal(fallbackCenter.enterY, 12)
+})
+
+test('computePopupDialogAnchor anchors compact triggers and wide-row clicks to the clicked side', () => {
+  const card = { left: 136, top: 168, width: 528, height: 264 }
+  const editButton = computePopupDialogAnchor(
+    card,
+    { left: 588, top: 211, width: 28, height: 28 },
+    { x: 602, y: 225 }
+  )
+  assert.equal(editButton.hasAnchor, true)
+  assert.equal(editButton.origin, '88% 22%')
+  assert.equal(editButton.enterX, 26)
+  assert.equal(editButton.enterY, -10.5)
+  assert.equal(editButton.exitX, 17)
+  assert.equal(editButton.exitY, -7)
+
+  const wideRowRightClick = computePopupDialogAnchor(
+    card,
+    { left: 260, top: 440, width: 520, height: 48 },
+    { x: 680, y: 470 }
+  )
+  assert.equal(wideRowRightClick.origin, '90% 90%')
+  assert.equal(wideRowRightClick.enterX, 26)
+  assert.equal(wideRowRightClick.enterY, 20)
+
+  const centeredFallback = computePopupDialogAnchor(card, null, null)
+  assert.equal(centeredFallback.hasAnchor, false)
+  assert.equal(centeredFallback.origin, '50% 50%')
+  assert.equal(centeredFallback.enterX, 0)
+  assert.equal(centeredFallback.enterY, 10)
 })
 
 test('isPopupSurfaceDocument detects popup and sidepanel documents without affecting options or newtab', () => {

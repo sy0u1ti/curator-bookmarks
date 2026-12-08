@@ -591,7 +591,13 @@ body {
 }
 
 /* Space exists before selection, so even the last row can clear the action dock. */
-#options-main:has(:is(#ai, #availability, #duplicates, #recycle, #redirects)) {
+:is(#options-main, .options-main-scroll):is(
+  [data-section-key="ai"],
+  [data-section-key="availability"],
+  [data-section-key="duplicates"],
+  [data-section-key="recycle"],
+  [data-section-key="redirects"]
+) {
   padding-bottom: min(40dvh, 176px);
   scroll-padding-block: 24px min(40dvh, 176px);
 }
@@ -1055,56 +1061,25 @@ body {
   }
 }
 
-@media (prefers-reduced-motion: no-preference) {
-  .options-motion-ready .options-main-scroll:not([data-reading-restored]) > section:not([hidden]) > :is(.options-interactive-surface, dl.options-interactive-surface, .curator-ai-card, form) {
-    opacity: 1;
-    transform: translate3d(0, 0, 0);
-    transition:
-      opacity 145ms var(--ds-ease-standard),
-      transform 210ms var(--ds-ease-settle),
-      border-color var(--ds-motion-fast) var(--ds-ease-standard),
-      box-shadow var(--ds-motion-fast) var(--ds-ease-standard);
-  }
-
-  .options-motion-ready .options-main-scroll:not([data-reading-restored]) > section:not([hidden]) > :is(.options-interactive-surface, dl.options-interactive-surface, .curator-ai-card, form):nth-child(2) {
-    transition-delay: 16ms, 16ms, 0ms, 0ms;
-  }
-
-  .options-motion-ready .options-main-scroll:not([data-reading-restored]) > section:not([hidden]) > :is(.options-interactive-surface, dl.options-interactive-surface, .curator-ai-card, form):nth-child(3) {
-    transition-delay: 32ms, 32ms, 0ms, 0ms;
-  }
-
-  .options-motion-ready .options-main-scroll:not([data-reading-restored]) > section:not([hidden]) > :is(.options-interactive-surface, dl.options-interactive-surface, .curator-ai-card, form):nth-child(4) {
-    transition-delay: 48ms, 48ms, 0ms, 0ms;
-  }
-
-  .options-motion-ready .options-main-scroll:not([data-reading-restored]) > section:not([hidden]) > :is(.options-interactive-surface, dl.options-interactive-surface, .curator-ai-card, form):nth-child(n+5) {
-    transition-delay: 64ms, 64ms, 0ms, 0ms;
-  }
-
-  @starting-style {
-    .options-motion-ready .options-main-scroll:not([data-reading-restored]) > section:not([hidden]) > :is(.options-interactive-surface, dl.options-interactive-surface, .curator-ai-card, form) {
-      opacity: 0;
-      transform: translate3d(0, 6px, 0);
-    }
-  }
-}
-
 /*
-  Section change as one continuous move. The outgoing pane is kept as an inert
-  snapshot that fades during the first third, and the arriving content is moved
-  in by options-section-transition.ts after the move is half done, so the mount
-  entrance below must stay out of the way while a swap runs.
+  Section change as an in-place crossfade: the outgoing pane is kept as an inert
+  snapshot that fades out while the arriving section fades in via
+  options-section-transition.ts, so CSS mount opacity transitions stay out of
+  the way while a swap runs.
 */
 .options-section-ghost {
   position: fixed;
-  z-index: 40;
+  z-index: 25;
   overflow: hidden;
   pointer-events: none;
   contain: paint;
 }
 
-html[data-section-swap] .options-motion-ready .options-main-scroll > section:not([hidden]) > :is(.options-interactive-surface, dl.options-interactive-surface, .curator-ai-card, form) {
+html[data-section-swap] .options-motion-ready .options-main-scroll > section:not([hidden]) {
+  transition: none;
+}
+
+html[data-section-swap] .options-main-scroll::before {
   transition: none;
 }
 
@@ -1114,6 +1089,7 @@ html[data-section-swap] .options-motion-ready .options-main-scroll > section:not
   top: calc(-1 * clamp(36px, 4vw, 56px));
   z-index: 14;
   display: block;
+  flex: none;
   height: 1px;
   margin-bottom: -1px;
   margin-inline: calc(-1 * clamp(32px, 4.5vw, 72px));
@@ -1147,7 +1123,7 @@ html[data-section-swap] .options-motion-ready .options-main-scroll > section:not
   flex: 0 0 auto;
 }
 
-#options-main[data-section-key="bookmarks"] {
+:is(#options-main, .options-main-scroll)[data-section-key="bookmarks"] {
   padding: 18px clamp(18px, 2.4vw, 32px) 20px;
 }
 
@@ -1163,9 +1139,10 @@ html[data-section-swap] .options-motion-ready .options-main-scroll > section:not
   overflow: hidden;
 }
 
-html[data-curator-surface="options"] #popup-root {
+html[data-curator-surface="options"] :is(#popup-root, [data-popup-embedded="options"]) {
   --options-bookmarks-sidebar-width: clamp(236px, 19vw, 276px);
   --options-bookmarks-column-max: 900px;
+  container: popup / inline-size;
   position: relative;
   display: block;
   width: 100%;
@@ -1178,20 +1155,20 @@ html[data-curator-surface="options"] #popup-root {
   visibility: visible;
 }
 
-html[data-curator-surface="options"] #popup-root > .curator-react-root {
+html[data-curator-surface="options"] :is(#popup-root, [data-popup-embedded="options"]) > .curator-react-root {
   width: 100%;
   min-width: 0;
   height: 100%;
   min-height: 0;
 }
 
-html[data-curator-surface="options"] #popup-root #popup-app-shell {
+html[data-curator-surface="options"] :is(#popup-root, [data-popup-embedded="options"]) :is(#popup-app-shell, .popup-app-shell) {
   position: relative;
   width: min(100%, calc(var(--options-bookmarks-sidebar-width) + 12px + var(--options-bookmarks-column-max)));
   margin-inline: auto;
 }
 
-html[data-curator-surface="options"] #popup-root .options-bookmarks-toolbar {
+html[data-curator-surface="options"] :is(#popup-root, [data-popup-embedded="options"]) .options-bookmarks-toolbar {
   display: grid;
   grid-template-columns: var(--options-bookmarks-sidebar-width) minmax(0, 1fr);
   align-items: start;
@@ -1200,7 +1177,7 @@ html[data-curator-surface="options"] #popup-root .options-bookmarks-toolbar {
   min-width: 0;
 }
 
-html[data-curator-surface="options"] #popup-root .options-bookmarks-heading {
+html[data-curator-surface="options"] :is(#popup-root, [data-popup-embedded="options"]) .options-bookmarks-heading {
   display: flex;
   align-items: center;
   min-height: 40px;
@@ -1208,7 +1185,7 @@ html[data-curator-surface="options"] #popup-root .options-bookmarks-heading {
   padding-inline: 10px;
 }
 
-html[data-curator-surface="options"] #popup-root .options-bookmarks-search-stage {
+html[data-curator-surface="options"] :is(#popup-root, [data-popup-embedded="options"]) .options-bookmarks-search-stage {
   display: flex;
   flex-direction: column;
   gap: 8px;
@@ -1216,17 +1193,17 @@ html[data-curator-surface="options"] #popup-root .options-bookmarks-search-stage
   min-width: 0;
 }
 
-html[data-curator-surface="options"] #popup-root .popup-workspace {
+html[data-curator-surface="options"] :is(#popup-root, [data-popup-embedded="options"]) .popup-workspace {
   grid-template-columns: var(--options-bookmarks-sidebar-width) minmax(0, 1fr);
   gap: 12px;
 }
 
-html[data-curator-surface="options"] #popup-root :is(.popup-main-pane, .popup-main-pane-skeleton) {
+html[data-curator-surface="options"] :is(#popup-root, [data-popup-embedded="options"]) :is(.popup-main-pane, .popup-main-pane-skeleton) {
   width: 100%;
   height: 100%;
 }
 
-html[data-curator-surface="options"] #popup-root .popup-bookmark-favicon {
+html[data-curator-surface="options"] :is(#popup-root, [data-popup-embedded="options"]) .popup-bookmark-favicon {
   display: inline-grid;
   flex: none;
   width: 26px;
@@ -1237,16 +1214,16 @@ html[data-curator-surface="options"] #popup-root .popup-bookmark-favicon {
 }
 
 @container popup (min-width: 681px) {
-  html[data-curator-surface="options"] #popup-root :is(.popup-main-pane, .popup-main-pane-skeleton) > header {
+  html[data-curator-surface="options"] :is(#popup-root, [data-popup-embedded="options"]) :is(.popup-main-pane, .popup-main-pane-skeleton) > header {
     padding-inline: 16px;
   }
 
-  html[data-curator-surface="options"] #popup-root .popup-main-list {
+  html[data-curator-surface="options"] :is(#popup-root, [data-popup-embedded="options"]) .popup-main-list {
     padding: 8px 12px;
   }
 }
 
-html[data-curator-surface="options"] #popup-root .popup-embedded-activity-overlay {
+html[data-curator-surface="options"] :is(#popup-root, [data-popup-embedded="options"]) .popup-embedded-activity-overlay {
   position: absolute;
   left: calc(var(--options-bookmarks-sidebar-width) + 12px + (100% - var(--options-bookmarks-sidebar-width) - 12px) / 2);
   right: auto;
@@ -1258,15 +1235,15 @@ html[data-curator-surface="options"] #popup-root .popup-embedded-activity-overla
   pointer-events: none;
 }
 
-html[data-curator-surface="options"] #popup-root .popup-embedded-activity-overlay[data-active="true"] {
+html[data-curator-surface="options"] :is(#popup-root, [data-popup-embedded="options"]) .popup-embedded-activity-overlay[data-active="true"] {
   pointer-events: auto;
 }
 
-html[data-curator-surface="options"] #popup-root:has(.popup-main-pane[data-selection-mode="true"]) .popup-embedded-activity-overlay {
+html[data-curator-surface="options"] :is(#popup-root, [data-popup-embedded="options"]):has(.popup-main-pane[data-selection-mode="true"]) .popup-embedded-activity-overlay {
   bottom: 70px;
 }
 
-html[data-curator-surface="options"] #popup-root .popup-embedded-activity-overlay .popup-activity-card {
+html[data-curator-surface="options"] :is(#popup-root, [data-popup-embedded="options"]) .popup-embedded-activity-overlay .popup-activity-card {
   grid-template-columns: 26px minmax(0, 1fr) auto;
   grid-template-rows: auto;
   min-height: 46px;
@@ -1276,22 +1253,22 @@ html[data-curator-surface="options"] #popup-root .popup-embedded-activity-overla
   background: var(--ds-surface-2);
 }
 
-html[data-curator-surface="options"] #popup-root .popup-embedded-activity-overlay .popup-activity-actions {
+html[data-curator-surface="options"] :is(#popup-root, [data-popup-embedded="options"]) .popup-embedded-activity-overlay .popup-activity-actions {
   grid-column: auto;
 }
 
-html[data-curator-surface="options"] #popup-root .popup-search-shell {
+html[data-curator-surface="options"] :is(#popup-root, [data-popup-embedded="options"]) .popup-search-shell {
   flex-wrap: nowrap;
   align-items: center;
   padding-block: 0;
 }
 
 @container popup (max-width: 520px) {
-  html[data-curator-surface="options"] #popup-root #clear-search[data-visible="false"] {
+  html[data-curator-surface="options"] :is(#popup-root, [data-popup-embedded="options"]) :is(#clear-search, .popup-clear-search)[data-visible="false"] {
     display: none;
   }
 
-  html[data-curator-surface="options"] #popup-root #natural-search-toggle {
+  html[data-curator-surface="options"] :is(#popup-root, [data-popup-embedded="options"]) :is(#natural-search-toggle, .popup-natural-search-toggle) {
     width: auto;
     min-width: 0;
     padding-inline: 10px;
@@ -1299,31 +1276,31 @@ html[data-curator-surface="options"] #popup-root .popup-search-shell {
 }
 
 @container popup (max-width: 680px) {
-  html[data-curator-surface="options"] #popup-root .options-bookmarks-toolbar {
+  html[data-curator-surface="options"] :is(#popup-root, [data-popup-embedded="options"]) .options-bookmarks-toolbar {
     grid-template-columns: minmax(0, 1fr);
   }
 
-  html[data-curator-surface="options"] #popup-root .options-bookmarks-heading {
+  html[data-curator-surface="options"] :is(#popup-root, [data-popup-embedded="options"]) .options-bookmarks-heading {
     display: none;
   }
 
-  html[data-curator-surface="options"] #popup-root .options-bookmarks-search-stage {
+  html[data-curator-surface="options"] :is(#popup-root, [data-popup-embedded="options"]) .options-bookmarks-search-stage {
     width: 100%;
     justify-self: stretch;
   }
 
-  html[data-curator-surface="options"] #popup-root .popup-workspace {
+  html[data-curator-surface="options"] :is(#popup-root, [data-popup-embedded="options"]) .popup-workspace {
     grid-template-columns: minmax(0, 1fr);
     grid-template-rows: minmax(140px, 34%) minmax(0, 1fr);
     gap: 10px;
   }
 
-  html[data-curator-surface="options"] #popup-root :is(.popup-main-pane, .popup-main-pane-skeleton) {
+  html[data-curator-surface="options"] :is(#popup-root, [data-popup-embedded="options"]) :is(.popup-main-pane, .popup-main-pane-skeleton) {
     width: 100%;
     justify-self: stretch;
   }
 
-  html[data-curator-surface="options"] #popup-root .popup-embedded-activity-overlay {
+  html[data-curator-surface="options"] :is(#popup-root, [data-popup-embedded="options"]) .popup-embedded-activity-overlay {
     left: auto;
     right: 14px;
     transform: none;
@@ -1332,7 +1309,7 @@ html[data-curator-surface="options"] #popup-root .popup-search-shell {
 }
 
 @media (max-width: 920px) {
-  #options-main[data-section-key="bookmarks"] {
+  :is(#options-main, .options-main-scroll)[data-section-key="bookmarks"] {
     overflow: visible;
     padding: 16px 0 0;
   }

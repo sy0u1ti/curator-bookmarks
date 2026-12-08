@@ -43,7 +43,7 @@ const appShellBaseClass = [
 const appShellDefaultClass = 'gap-2'
 const appShellSmartClass = 'gap-2'
 const embeddedShellClass = [
-  'group relative flex h-full min-h-0 flex-col gap-3 overflow-hidden bg-transparent text-ds-text-primary outline-none',
+  'popup-app-shell group relative flex h-full min-h-0 flex-col gap-3 overflow-hidden bg-transparent text-ds-text-primary outline-none',
   '[font-family:var(--font-sans)] tracking-normal [hanging-punctuation:allow-end] [line-break:strict] [text-autospace:normal] [text-spacing-trim:trim-start]'
 ].join(' ')
 

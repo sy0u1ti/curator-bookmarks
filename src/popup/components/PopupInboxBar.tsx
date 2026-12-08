@@ -640,7 +640,7 @@ export function PopupInboxTriagePanel({
       id="popup-inbox-triage"
       aria-label="待整理分拣列表"
       className={cx(
-        'flex min-h-0 flex-col overflow-hidden rounded-ds-md border border-ds-border bg-ds-surface-1 text-ds-text-primary',
+        'popup-surface flex min-h-0 flex-col overflow-hidden border-0 bg-ds-surface-1 text-ds-text-primary',
         className
       )}
     >

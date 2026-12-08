@@ -1,57 +1,30 @@
 import { flushSync } from 'react-dom'
 import { prefersReducedMotion } from '../shared/motion'
 import {
-  CONTINUITY_EASE_SETTLE,
   isKeyboardMotionInput,
   readBoxRect,
-  REDUCED_MOTION_FADE_MS,
-  type BoxRect
+  REDUCED_MOTION_FADE_MS
 } from '../ui/motion/continuity'
 
-const SOURCE_MAX_AGE_MS = 1200
 const GHOST_CLASS = 'options-section-ghost'
-
-interface PendingSectionSource {
-  label: HTMLElement
-  rect: BoxRect
-  timestamp: number
-}
+const SWAP_DURATION_MS = 190
+const SWAP_EASE_STANDARD = 'cubic-bezier(0.2, 0.8, 0.2, 1)'
 
 interface ActiveSwap {
   ghost: HTMLElement | null
   animations: Animation[]
+  cleanupTimer: number | null
 }
 
-let pendingSource: PendingSectionSource | null = null
 let activeSwap: ActiveSwap | null = null
-
-/**
- * Remembers the navigation label that started the section change so the panel
- * heading can grow out of it instead of appearing from nowhere.
- */
-export function captureOptionsSectionSource(element: Element | null | undefined): void {
-  const rect = readBoxRect(element)
-  if (!element || !rect || !(element instanceof HTMLElement)) {
-    pendingSource = null
-    return
-  }
-  pendingSource = { label: element, rect, timestamp: Date.now() }
-}
-
-export function consumeOptionsSectionSource(): BoxRect | null {
-  const current = pendingSource
-  pendingSource = null
-  if (!current || Date.now() - current.timestamp > SOURCE_MAX_AGE_MS) return null
-  return current.rect
-}
 
 function readPane(): HTMLElement | null {
   return typeof document === 'undefined' ? null : document.getElementById('options-main')
 }
 
 function swapDurationMs(): number {
-  if (isKeyboardMotionInput()) return 160
-  return typeof window !== 'undefined' && window.innerWidth <= 920 ? 380 : 280
+  if (isKeyboardMotionInput()) return 0
+  return SWAP_DURATION_MS
 }
 
 function opaqueSurfaceColor(pane: HTMLElement): string {
@@ -66,15 +39,27 @@ function opaqueSurfaceColor(pane: HTMLElement): string {
 }
 
 /**
- * Keeps the outgoing pane visible as an inert snapshot until it fades out, so
- * the old section leaves during the first third of the move instead of being
- * cut away the instant the new section mounts. Only the visible box is cloned
- * and it is never interactive, announced, or focusable.
+ * Keeps the outgoing pane visible as an inert snapshot until it fades out in
+ * place, so switching sections crossfades smoothly instead of hard-cutting or
+ * flying elements across the viewport.
  */
+function captureNestedScrollOffsets(pane: HTMLElement): Array<readonly [number, number, number]> {
+  const offsets: Array<readonly [number, number, number]> = []
+  const descendants = pane.querySelectorAll<HTMLElement>('*')
+  for (let index = 0; index < descendants.length; index += 1) {
+    const node = descendants[index]
+    if (node.scrollTop !== 0 || node.scrollLeft !== 0) {
+      offsets.push([index, node.scrollTop, node.scrollLeft])
+    }
+  }
+  return offsets
+}
+
 function createPaneGhost(pane: HTMLElement): HTMLElement | null {
   const rect = readBoxRect(pane)
   if (!rect || typeof document === 'undefined') return null
   const scrollTop = pane.scrollTop
+  const nestedOffsets = captureNestedScrollOffsets(pane)
   const ghost = document.createElement('div')
   ghost.className = GHOST_CLASS
   ghost.setAttribute('aria-hidden', 'true')
@@ -102,8 +87,20 @@ function createPaneGhost(pane: HTMLElement): HTMLElement | null {
     node.setAttribute('tabindex', '-1')
   })
   ghost.appendChild(clone)
-  document.body.appendChild(ghost)
+  // Mount inside `.options-shell` when present so shell-scoped button, switch,
+  // and typography styles stay identical in the fading snapshot.
+  const host = pane.closest<HTMLElement>('.options-shell') ?? document.body
+  host.appendChild(ghost)
   clone.scrollTop = scrollTop
+  if (nestedOffsets.length > 0) {
+    const clonedDescendants = clone.querySelectorAll<HTMLElement>('*')
+    for (const [index, top, left] of nestedOffsets) {
+      const target = clonedDescendants[index]
+      if (!target) continue
+      if (top !== 0) target.scrollTop = top
+      if (left !== 0) target.scrollLeft = left
+    }
+  }
   return ghost
 }
 
@@ -111,6 +108,9 @@ function settleActiveSwap(): void {
   const swap = activeSwap
   activeSwap = null
   if (!swap) return
+  if (swap.cleanupTimer !== null) {
+    window.clearTimeout(swap.cleanupTimer)
+  }
   for (const animation of swap.animations) {
     animation.onfinish = null
     animation.cancel()
@@ -131,33 +131,38 @@ function removeGhost(swap: ActiveSwap): void {
   swap.ghost = null
 }
 
+function maybeFinishSwap(swap: ActiveSwap): void {
+  if (activeSwap !== swap || swap.ghost) return
+  if (swap.animations.every((animation) => animation.playState === 'finished' || animation.playState === 'idle')) {
+    finishSwap(swap)
+  }
+}
+
 /**
- * Panels differ in how they are built, so the arriving content is collected
- * from the panel's own section rather than from one shared class list.
+ * Fades the arriving section in place as one coherent surface (header and body
+ * together) with no positional travel.
  */
-function animateEnteringSection(duration: number): Animation[] {
+function animateEnteringSection(duration: number, onFinish: () => void): Animation[] {
   if (typeof document === 'undefined') return []
   const pane = readPane()
-  const header = pane?.querySelector<HTMLElement>('header')
-  const section = header?.parentElement
-  if (!section) return []
-  const animations: Animation[] = []
-  for (const child of Array.from(section.children)) {
-    if (child === header || !(child instanceof HTMLElement) || typeof child.animate !== 'function') continue
-    animations.push(child.animate(
-      [
-        { opacity: 0, transform: 'translate3d(0, 8px, 0)' },
-        { opacity: 1, transform: 'translate3d(0, 0, 0)' }
-      ],
-      {
-        duration: Math.round(duration * 0.62),
-        delay: Math.round(duration * 0.45),
-        easing: CONTINUITY_EASE_SETTLE,
-        fill: 'backwards'
-      }
-    ))
-  }
-  return animations
+  const target =
+    pane?.querySelector<HTMLElement>(':scope > section:not([hidden])') ??
+    (pane?.firstElementChild instanceof HTMLElement ? pane.firstElementChild : null)
+  if (!target || typeof target.animate !== 'function') return []
+  const animation = target.animate(
+    [
+      { opacity: 0 },
+      { opacity: 1 }
+    ],
+    {
+      duration: Math.max(1, Math.round(duration * 0.88)),
+      delay: Math.round(duration * 0.12),
+      easing: SWAP_EASE_STANDARD,
+      fill: 'backwards'
+    }
+  )
+  animation.onfinish = onFinish
+  return [animation]
 }
 
 function fadePaneIn(pane: HTMLElement | null): void {
@@ -169,10 +174,10 @@ function fadePaneIn(pane: HTMLElement | null): void {
 }
 
 /**
- * Swaps the options section as one continuous move: the outgoing pane leaves
- * during the first third, the incoming content fades in past halfway, and the
- * pressed sidebar label becomes the panel heading (handled by the header).
- * Reduced motion keeps the state change with a short fade and no travel.
+ * Swaps the options section with a crisp in-place crossfade: the outgoing pane
+ * fades out quickly while the incoming section fades in at its final position
+ * with no fly-in travel. Keyboard navigation updates immediately, and reduced
+ * motion uses a short linear fade.
  */
 export function runOptionsSectionUpdate(update: () => void): void {
   settleActiveSwap()
@@ -190,35 +195,39 @@ export function runOptionsSectionUpdate(update: () => void): void {
   const html = document.documentElement
   html.dataset.sectionSwap = ''
 
-  const swap: ActiveSwap = { ghost, animations: [] }
+  const swap: ActiveSwap = { ghost, animations: [], cleanupTimer: null }
   activeSwap = swap
 
+  // Committing synchronously before starting both fades keeps the outgoing
+  // snapshot and arriving section aligned on the same compositor frame even
+  // when a heavy outgoing panel (such as the bookmark manager) unmounts.
+  flushSync(update)
+
   if (ghost) {
-    // The outgoing pane leaves inside the first third of the move.
     const ghostAnimation = ghost.animate(
       [
         { opacity: 1 },
         { opacity: 0 }
       ],
-      { duration: Math.max(1, Math.round(duration * 0.3)), easing: 'linear', fill: 'forwards' }
+      {
+        duration: Math.max(1, Math.round(duration * 0.45)),
+        easing: SWAP_EASE_STANDARD,
+        fill: 'forwards'
+      }
     )
-    ghostAnimation.onfinish = () => removeGhost(swap)
+    ghostAnimation.onfinish = () => {
+      removeGhost(swap)
+      maybeFinishSwap(swap)
+    }
     swap.animations.push(ghostAnimation)
   }
 
-  // Committing synchronously keeps the arriving pane's own motion starting on
-  // the same frame as the outgoing snapshot instead of one frame later.
-  flushSync(update)
-  swap.animations.push(...animateEnteringSection(duration))
+  swap.animations.push(...animateEnteringSection(duration, () => maybeFinishSwap(swap)))
 
-  // The heading only consumes a source from its own mount; anything left over
-  // from a section without a heading must not steer a later panel.
-  window.requestAnimationFrame(() => {
-    pendingSource = null
-    if (!ghost) finishSwap(swap)
-  })
-
-  if (ghost) {
-    window.setTimeout(() => finishSwap(swap), duration + 80)
+  if (swap.animations.length === 0) {
+    finishSwap(swap)
+    return
   }
+
+  swap.cleanupTimer = window.setTimeout(() => finishSwap(swap), duration + 80)
 }

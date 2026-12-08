@@ -314,31 +314,36 @@ assert.ok(
 )
 
 
-// Options section changes are one continuous move: the pressed sidebar label
-// becomes the panel heading, the outgoing pane leaves inside the first third,
-// the arriving content waits past halfway, and reduced motion only fades.
+// Options section changes use a clean in-place crossfade: the outgoing pane
+// fades out as an inert snapshot while the arriving section fades in without
+// fly-in travel or heading teleportation, and reduced motion only fades.
 const sectionTransition = read('src/options/options-section-transition.ts')
 const optionPanelHeader = read('src/options/components/OptionPanelHeader.tsx')
 assert.ok(
   sectionTransition.includes('createPaneGhost') &&
     sectionTransition.includes('ghost.inert = true') &&
     sectionTransition.includes("clone.querySelectorAll('[id]')") &&
-    sectionTransition.includes('duration * 0.3') &&
-    sectionTransition.includes('duration * 0.45') &&
     sectionTransition.includes('flushSync') &&
     sectionTransition.includes('prefersReducedMotion()') &&
     sectionTransition.includes('fadePaneIn') &&
     !sectionTransition.includes('startViewTransition') &&
-    optionPanelHeader.includes('consumeOptionsSectionSource') &&
-    optionPanelHeader.includes('animateElementFlip') &&
+    !sectionTransition.includes('translate3d(') &&
+    !optionPanelHeader.includes('consumeOptionsSectionSource') &&
+    !optionPanelHeader.includes('animateElementFlip') &&
+    !optionsApp.includes('captureOptionsSectionSource') &&
+    !optionLayoutClasses.includes('starting:translate-y-') &&
     optionsCss.includes('.options-section-ghost') &&
-    optionsCss.includes('html[data-section-swap]'),
-  'Section changes must carry the pressed label into the panel heading and keep the old pane fading instead of cutting it.'
+    optionsCss.includes('html[data-section-swap]') &&
+    optionsCss.includes('html[data-section-swap] .options-main-scroll::before') &&
+    optionsCss.includes('[data-popup-embedded="options"]') &&
+    sectionTransition.includes("pane.closest<HTMLElement>('.options-shell')") &&
+    sectionTransition.includes('captureNestedScrollOffsets'),
+  'Options section changes must crossfade smoothly in place without flying headings, broken bookmark ghosts, or sliding cards in.'
 )
 assert.ok(
-  !/animate\(\s*\[[^\]]*\b(?:width|height|top|margin|left)\b/.test(sectionTransition) &&
+  !/animate\(\s*\[[^\]]*\b(?:width|height|top|margin|left|transform|translate|scale)\b/.test(sectionTransition) &&
     !/transition:\s*[^;\n]*(?:width|height|margin|top|left)/i.test(sectionTransition),
-  'Section swaps must not animate layout properties; only opacity and transforms move.'
+  'Options section swaps must stay pure opacity with no layout or positional travel.'
 )
 
 
