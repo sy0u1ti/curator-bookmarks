@@ -1,5 +1,11 @@
 :root {
-  --curator-input-caret-color: #ffffff;
+  --curator-input-caret-color: var(--stone-50, #FBF6ED);
+  --curator-input-caret-glow: color-mix(in oklab, var(--curator-input-caret-color) 35%, transparent);
+}
+
+:root[data-theme="light"] {
+  --curator-input-caret-color: var(--charcoal-800, #1F1F1F);
+  --curator-input-caret-glow: color-mix(in oklab, var(--curator-input-caret-color) 20%, transparent);
 }
 
 :where(input, textarea) {
@@ -41,7 +47,7 @@ textarea[data-curator-input-caret="true"] {
   height: 19px;
   border-radius: 1px;
   background: var(--curator-input-caret-color);
-  box-shadow: 0 0 4px color-mix(in oklab, var(--curator-input-caret-color) 35%, transparent);
+  box-shadow: 0 0 4px var(--curator-input-caret-glow);
   animation: curator-input-caret-blink 1.2s ease-in-out infinite;
   transition: transform var(--ds-motion-feedback) var(--ease-smooth-out);
 }

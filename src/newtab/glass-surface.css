@@ -203,7 +203,7 @@ body:has(#newtab-settings-drawer .settings-drawer-panel[data-ending-style]) .set
 }
 
 .newtab-search-input {
-  caret-color: var(--ui-text-primary);
+  caret-color: var(--curator-input-caret-color);
 }
 
 .newtab-search-input::selection {

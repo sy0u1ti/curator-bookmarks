@@ -226,10 +226,40 @@ export async function runInputCaretChecks(page, origin, directory) {
       getComputedStyle(document.querySelector('.curator-input-caret-layer')).display === 'none'
   }))
   await page.cdp('Emulation.setEmulatedMedia', { features: [] })
+  const themedAnimated = await page.evaluate(() => {
+    const root = document.documentElement
+    const caret = document.querySelector('.curator-input-caret')
+    root.dataset.theme = 'dark'
+    const dark = getComputedStyle(caret).backgroundColor
+    root.dataset.theme = 'light'
+    const light = getComputedStyle(caret).backgroundColor
+    delete root.dataset.theme
+    return { dark, light }
+  })
+  check(
+    'theme-colors/animated-caret',
+    themedAnimated.dark === 'rgb(251, 246, 237)' && themedAnimated.light === 'rgb(31, 31, 31)',
+    themedAnimated
+  )
   await page.cdp('Page.stopScreencast')
   await page.evaluate(() => window.__stopInputCaret())
   check('cleanup/restores-native-caret', await page.evaluate(() =>
     document.querySelectorAll('[data-curator-input-caret], .curator-input-caret-layer').length === 0
   ))
+  const themedNative = await page.evaluate(() => {
+    const root = document.documentElement
+    const target = document.querySelector('#text')
+    root.dataset.theme = 'dark'
+    const dark = getComputedStyle(target).caretColor
+    root.dataset.theme = 'light'
+    const light = getComputedStyle(target).caretColor
+    delete root.dataset.theme
+    return { dark, light }
+  })
+  check(
+    'theme-colors/native-caret',
+    themedNative.dark === 'rgb(251, 246, 237)' && themedNative.light === 'rgb(31, 31, 31)',
+    themedNative
+  )
   return report
 }

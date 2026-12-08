@@ -4,6 +4,8 @@ import { readFileSync } from 'node:fs'
 const read = (path) => readFileSync(path, 'utf8')
 const globalsCss = read('src/styles/globals.css')
 const caretCss = read('src/styles/input-caret.css')
+const newtabGlassCss = read('src/newtab/glass-surface.css')
+const newtabSearchClasses = read('src/newtab/components/searchWidgetClasses.ts')
 const controller = read('src/ui/input-caret/input-caret-controller.ts')
 const settings = read('src/options/components/InputCaretSettings.tsx')
 const preferences = read('src/shared/popup-preferences.ts')
@@ -14,14 +16,17 @@ assert(
 )
 
 assert(
-  caretCss.includes('--curator-input-caret-color: #ffffff;') &&
+  caretCss.includes('--curator-input-caret-color: var(--stone-50, #FBF6ED);') &&
+    /:root\[data-theme="light"\][\s\S]*?--curator-input-caret-color:\s*var\(--charcoal-800,\s*#1F1F1F\);/s.test(caretCss) &&
     caretCss.includes('caret-color: var(--curator-input-caret-color);') &&
     caretCss.includes('background: var(--curator-input-caret-color);') &&
     caretCss.includes('input[data-curator-input-caret="true"]') &&
     caretCss.includes('textarea[data-curator-input-caret="true"]') &&
     caretCss.includes('.curator-input-caret-trail') &&
-    caretCss.includes('transition: transform var(--ds-motion-feedback) var(--ease-smooth-out);'),
-  'the global caret must be white, motion-token driven, win over surface caret colors, hide the native caret and retain its trail'
+    caretCss.includes('transition: transform var(--ds-motion-feedback) var(--ease-smooth-out);') &&
+    newtabGlassCss.includes('caret-color: var(--curator-input-caret-color);') &&
+    newtabSearchClasses.includes('caret-[var(--curator-input-caret-color)]'),
+  'the global caret must use warm stone white in dark mode and charcoal graphite gray in light mode, stay motion-token driven, win over surface caret colors, hide the native caret and retain its trail'
 )
 
 assert(
