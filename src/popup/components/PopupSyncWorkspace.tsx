@@ -9,11 +9,12 @@ import { StableLabel } from '../../ui/base/StatusMessage'
 import { Icon, type IconName } from '../../ui/icons/Icon'
 import { downloadBlobFile, downloadJsonFile } from '../../shared/download'
 import { isSidePanelSurface } from '../../shared/extension-surfaces'
-import { isBackgroundRuntimeError, openExtensionManager, suppressBackgroundPageReload } from '../../shared/background-runtime'
+import { isBackgroundRuntimeError, openExtensionManager } from '../../shared/background-runtime'
 import { getMotionDurationMs, prefersReducedMotion } from '../../shared/motion'
 import { SYNC_ACCOUNTS_STORAGE_KEY, SYNC_TABS_ROOT, type SyncImportResult, type SyncProfileView, type SyncRunMode } from '../../shared/sync/sync-contract'
 import { requestSync } from '../../shared/sync/sync-messages'
 import { formatSyncTime } from '../../shared/sync/sync-status'
+import { syncPopupSyncStatusFromProfiles } from '../popup-sync-state'
 import {
   SYNC_ADAPTERS, SYNC_DIRECTION_LABELS, SYNC_IMPORT_UNCONFIRMED_REFRESHED_TEXT, SYNC_IMPORT_UNCONFIRMED_TEXT,
   classifySyncImportErrorReason, formatIgnoredBookmarksDetail, formatIgnoredBookmarksSummary,
@@ -307,7 +308,7 @@ export function PopupSyncWorkspace({ active, onBackToBookmarks, onHeaderModeChan
 }) {
   const [profiles, setProfiles] = useState<SyncProfileView[]>([])
   const [loaded, setLoaded] = useState(false)
-  const [loadFailure, setLoadFailure] = useState<{ text: string; needsReload: boolean } | null>(null)
+  const [loadFailure, setLoadFailure] = useState<{ text: string; needsReload: boolean; canManageExtension?: boolean } | null>(null)
   const [message, setMessage] = useState({ text: '', error: false })
   const [pending, setPending] = useState<string | null>(null)
   const [view, setView] = useState<View>({ kind: 'home' })
@@ -335,21 +336,9 @@ export function PopupSyncWorkspace({ active, onBackToBookmarks, onHeaderModeChan
   const importInFlightRef = useRef(false)
   const pendingImportReceiptRef = useRef<SyncImportResult | null>(null)
   const importUnconfirmedRef = useRef(false)
-  const reloadGuardReleaseRef = useRef<(() => void) | null>(null)
   const prevActiveRef = useRef(active)
   const [, tick] = useState(0)
   viewRef.current = view
-
-  const syncReloadGuard = useCallback(() => {
-    const shouldHold = alive.current && (importInFlightRef.current || Boolean(pendingImportReceiptRef.current) || importUnconfirmedRef.current)
-    if (shouldHold) {
-      if (!reloadGuardReleaseRef.current) reloadGuardReleaseRef.current = suppressBackgroundPageReload()
-    } else if (reloadGuardReleaseRef.current) {
-      const release = reloadGuardReleaseRef.current
-      reloadGuardReleaseRef.current = null
-      release()
-    }
-  }, [])
 
   const clearCloseTimer = useCallback(() => {
     if (closeTimer.current !== null) {
@@ -389,6 +378,7 @@ export function PopupSyncWorkspace({ active, onBackToBookmarks, onHeaderModeChan
     if (receipt.incomplete && !incomplete) {
       const missingText = formatSyncImportIncompleteMissingMessage(receipt.ids.length)
       setProfiles(next)
+      syncPopupSyncStatusFromProfiles(next)
       setLoaded(true)
       setLoadFailure({ text: missingText, needsReload: false })
       if (allowNavigate) setMessage({ text: missingText, error: true })
@@ -398,8 +388,8 @@ export function PopupSyncWorkspace({ active, onBackToBookmarks, onHeaderModeChan
     setPendingImportReceipt(null)
     importUnconfirmedRef.current = false
     setImportUnconfirmed(false)
-    syncReloadGuard()
     setProfiles(next)
+    syncPopupSyncStatusFromProfiles(next)
     setLoaded(true)
     setLoadFailure(null)
     if (allowNavigate) {
@@ -407,18 +397,18 @@ export function PopupSyncWorkspace({ active, onBackToBookmarks, onHeaderModeChan
       else navigate({ kind: 'home' })
       setMessage({ text: `已导入 ${receipt.ids.length} 项配置${incomplete ? '，请完成账号或文件夹设置。' : '。'}`, error: false })
     }
-  }, [editor, navigate, syncReloadGuard])
+  }, [editor, navigate])
 
   const applyUnconfirmedRefreshSuccess = useCallback((next: SyncProfileView[], allowNavigate: boolean) => {
     importUnconfirmedRef.current = false
     setImportUnconfirmed(false)
-    syncReloadGuard()
     setProfiles(next)
+    syncPopupSyncStatusFromProfiles(next)
     setLoaded(true)
     setLoadFailure(null)
     if (allowNavigate) navigate({ kind: 'home' })
     setMessage({ text: SYNC_IMPORT_UNCONFIRMED_REFRESHED_TEXT, error: false })
-  }, [navigate, syncReloadGuard])
+  }, [navigate])
 
   const refresh = useCallback(async () => {
     if (!alive.current || importInFlightRef.current) return
@@ -430,9 +420,8 @@ export function PopupSyncWorkspace({ active, onBackToBookmarks, onHeaderModeChan
       state.dirty = false
       epoch = ++refreshEpochRef.current
       state.activeEpoch = epoch
-      const canRecover = () => alive.current && !state.dirty && epoch === refreshEpochRef.current && !importInFlightRef.current && !pendingImportReceiptRef.current && !importUnconfirmedRef.current
       try {
-        const next = await loadSyncProfiles({ recoverOnChannelError: canRecover })
+        const next = await loadSyncProfiles()
         if (alive.current && !state.dirty && epoch === refreshEpochRef.current) {
           const pendingReceipt = pendingImportReceiptRef.current
           const wasUnconfirmed = importUnconfirmedRef.current
@@ -443,7 +432,7 @@ export function PopupSyncWorkspace({ active, onBackToBookmarks, onHeaderModeChan
             const canReturn = viewRef.current.kind === 'import' || viewRef.current.kind === 'detail'
             applyUnconfirmedRefreshSuccess(next, canReturn)
           } else {
-            setProfiles(next); setLoaded(true); setLoadFailure(null)
+            setProfiles(next); syncPopupSyncStatusFromProfiles(next); setLoaded(true); setLoadFailure(null)
           }
         }
       } catch (reason) {
@@ -453,7 +442,8 @@ export function PopupSyncWorkspace({ active, onBackToBookmarks, onHeaderModeChan
           setLoadFailure({
             text: pendingReceipt ? formatSyncImportRefreshFailedMessage(pendingReceipt.ids.length)
               : wasUnconfirmed ? SYNC_IMPORT_UNCONFIRMED_TEXT : failure(reason, '同步状态读取失败，请重试。'),
-            needsReload: pendingReceipt || wasUnconfirmed ? isBackgroundOutdatedError(reason) : isBackgroundRuntimeError(reason)
+            needsReload: isBackgroundOutdatedError(reason),
+            canManageExtension: !(pendingReceipt || wasUnconfirmed) && isBackgroundRuntimeError(reason)
           })
         }
       }
@@ -476,7 +466,6 @@ export function PopupSyncWorkspace({ active, onBackToBookmarks, onHeaderModeChan
       importInFlightRef.current = false
       pendingImportReceiptRef.current = null
       importUnconfirmedRef.current = false
-      if (reloadGuardReleaseRef.current) { reloadGuardReleaseRef.current(); reloadGuardReleaseRef.current = null }
       clearCloseTimer()
       clearInterval(timer)
       chrome.storage.onChanged.removeListener(changed)
@@ -555,7 +544,7 @@ export function PopupSyncWorkspace({ active, onBackToBookmarks, onHeaderModeChan
     setMessage({ text: '', error: false })
     const epoch = requestEpoch.current
     const current = () => alive.current && epoch === requestEpoch.current
-    void requestSync({ type: 'sync:logs', anonymous }, { recoverOnChannelError: current }).then(result => {
+    void requestSync({ type: 'sync:logs', anonymous }).then(result => {
       if (current()) { setLogs(result); setLogsLoaded(true) }
     }, reason => {
       if (current()) {
@@ -579,7 +568,6 @@ export function PopupSyncWorkspace({ active, onBackToBookmarks, onHeaderModeChan
       if (current()) {
         pendingImportReceiptRef.current = null; setPendingImportReceipt(null)
         importUnconfirmedRef.current = false; setImportUnconfirmed(false)
-        syncReloadGuard()
         setImported(list); setImportName(file.name)
       }
     }, '同步配置读取失败。', { skipFinallyRefresh: true })
@@ -589,7 +577,6 @@ export function PopupSyncWorkspace({ active, onBackToBookmarks, onHeaderModeChan
     const payload = imported
     perform('import', async current => {
       importInFlightRef.current = true
-      syncReloadGuard()
       refreshEpochRef.current++
       refreshState.current.dirty = false
       let rawResult: unknown
@@ -597,12 +584,11 @@ export function PopupSyncWorkspace({ active, onBackToBookmarks, onHeaderModeChan
         rawResult = await requestSync({ type: 'sync:import', profiles: payload })
       } catch (reason) {
         importInFlightRef.current = false
-        if (!alive.current) { syncReloadGuard(); return }
+        if (!alive.current) return
         if (isPreWriteSyncImportError(reason)) {
-          syncReloadGuard()
           console.warn('[Curator] 同步配置导入被拒绝', { stage: 'sync-import:rejected', reason: classifySyncImportErrorReason(reason) })
           setImported(null); setImportName('')
-          if (isBackgroundOutdatedError(reason)) setLoadFailure({ text: failure(reason, '同步配置导入失败。'), needsReload: true })
+          if (isBackgroundOutdatedError(reason)) setLoadFailure({ text: failure(reason, '同步配置导入失败。'), needsReload: true, canManageExtension: true })
           throw reason
         }
         refreshEpochRef.current++
@@ -611,7 +597,6 @@ export function PopupSyncWorkspace({ active, onBackToBookmarks, onHeaderModeChan
         setImported(null); setImportName('')
         pendingImportReceiptRef.current = null; setPendingImportReceipt(null)
         importUnconfirmedRef.current = true; setImportUnconfirmed(true)
-        syncReloadGuard()
         setLoadFailure({ text: SYNC_IMPORT_UNCONFIRMED_TEXT, needsReload: false })
         if (current()) setMessage({ text: SYNC_IMPORT_UNCONFIRMED_TEXT, error: true })
         return
@@ -619,40 +604,35 @@ export function PopupSyncWorkspace({ active, onBackToBookmarks, onHeaderModeChan
       const receipt = normalizeSyncImportReceipt(rawResult)
       if (!receipt) {
         importInFlightRef.current = false
-        if (!alive.current) { syncReloadGuard(); return }
+        if (!alive.current) return
         refreshEpochRef.current++
         refreshState.current.dirty = false
         console.warn('[Curator] 同步配置导入回执无效', { stage: 'sync-import:invalid-receipt' })
         setImported(null); setImportName('')
         pendingImportReceiptRef.current = null; setPendingImportReceipt(null)
         importUnconfirmedRef.current = true; setImportUnconfirmed(true)
-        syncReloadGuard()
         setLoadFailure({ text: SYNC_IMPORT_UNCONFIRMED_TEXT, needsReload: false })
         if (current()) setMessage({ text: SYNC_IMPORT_UNCONFIRMED_TEXT, error: true })
         return
       }
       if (!alive.current) {
         importInFlightRef.current = false
-        syncReloadGuard()
         return
       }
       setImported(null); setImportName('')
       importUnconfirmedRef.current = false; setImportUnconfirmed(false)
       pendingImportReceiptRef.current = receipt; setPendingImportReceipt(receipt)
-      syncReloadGuard()
       const refreshEpoch = ++refreshEpochRef.current
       refreshState.current.dirty = false
       try {
-        const next = await loadSyncProfiles({ recoverOnChannelError: false })
+        const next = await loadSyncProfiles()
         importInFlightRef.current = false
-        if (!alive.current) { syncReloadGuard(); return }
-        syncReloadGuard()
+        if (!alive.current) return
         if (refreshEpoch !== refreshEpochRef.current) return
         applyImportRefreshSuccess(next, receipt, current() || viewRef.current.kind === 'home')
       } catch (refreshReason) {
         importInFlightRef.current = false
-        if (!alive.current) { syncReloadGuard(); return }
-        syncReloadGuard()
+        if (!alive.current) return
         const failText = formatSyncImportRefreshFailedMessage(receipt.ids.length)
         console.warn('[Curator] 同步配置已导入但刷新列表失败', { stage: 'sync-import:refresh-list', importedCount: receipt.ids.length, hasIncomplete: Boolean(receipt.incomplete), reason: classifySyncImportErrorReason(refreshReason) })
         if (refreshEpoch === refreshEpochRef.current) {
@@ -670,7 +650,7 @@ export function PopupSyncWorkspace({ active, onBackToBookmarks, onHeaderModeChan
       const refreshEpoch = ++refreshEpochRef.current
       refreshState.current.dirty = false
       try {
-        const next = await loadSyncProfiles({ recoverOnChannelError: false })
+        const next = await loadSyncProfiles()
         if (!alive.current || refreshEpoch !== refreshEpochRef.current) return
         if (receipt) applyImportRefreshSuccess(next, receipt, current() || viewRef.current.kind === 'home')
         else applyUnconfirmedRefreshSuccess(next, current() || viewRef.current.kind === 'import' || viewRef.current.kind === 'detail')
@@ -788,7 +768,11 @@ export function PopupSyncWorkspace({ active, onBackToBookmarks, onHeaderModeChan
                   ) : (
                     <>
                       <Button size="sm" variant="primary" disabled={Boolean(pending)} onClick={() => void refresh()}>重试</Button>
-                      <Button size="sm" variant="secondary" disabled={Boolean(pending)} onClick={() => readLogs()}>查看日志</Button>
+                      {loadFailure.canManageExtension ? (
+                        <Button size="sm" variant="secondary" onClick={() => void openExtensionManager()}>扩展管理</Button>
+                      ) : (
+                        <Button size="sm" variant="secondary" disabled={Boolean(pending)} onClick={() => readLogs()}>查看日志</Button>
+                      )}
                     </>
                   )}
                 />

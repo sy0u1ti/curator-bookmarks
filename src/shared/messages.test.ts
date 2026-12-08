@@ -328,4 +328,39 @@ for (const version of [undefined, 1, AVAILABILITY_ENGINE_VERSION + 1, AVAILABILI
 assert.deepEqual(engineMessages, Array.from({ length: 4 }, () => ({ type: 'availability:engine' })),
   'engine compatibility must not start any bookmark navigation or probe')
 
+{
+  let reloads = 0
+  const previousWindow = Object.getOwnPropertyDescriptor(globalThis, 'window')
+  const previousDocument = Object.getOwnPropertyDescriptor(globalThis, 'document')
+  Object.defineProperty(globalThis, 'window', {
+    configurable: true,
+    value: { location: { reload() { reloads++ } } }
+  })
+  Object.defineProperty(globalThis, 'document', {
+    configurable: true,
+    value: { documentElement: { dataset: { curatorSurface: 'options' } } }
+  })
+  Object.defineProperty(globalThis, 'chrome', {
+    configurable: true,
+    value: {
+      runtime: {
+        lastError: { message: 'The message port closed before a response was received.' },
+        sendMessage(_message: unknown, callback: (response: unknown) => void) {
+          callback(undefined)
+        }
+      }
+    } as unknown as typeof chrome
+  })
+  try {
+    await assert.rejects(
+      requestAvailabilityProbe('https://example.com/', 'HEAD', 5000, 'probe-drop', Date.now() + 5000),
+      (error: unknown) => (error as { code?: string })?.code === 'background-unavailable'
+    )
+    assert.equal(reloads, 0, 'runtime channel drop must surface an error without reloading the page')
+  } finally {
+    if (previousWindow) Object.defineProperty(globalThis, 'window', previousWindow); else Reflect.deleteProperty(globalThis, 'window')
+    if (previousDocument) Object.defineProperty(globalThis, 'document', previousDocument); else Reflect.deleteProperty(globalThis, 'document')
+  }
+}
+
 console.log('Availability runtime message tests passed.')

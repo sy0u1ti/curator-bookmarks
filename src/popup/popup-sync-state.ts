@@ -1,8 +1,8 @@
 import { useEffect } from 'react'
 import { createUiViewStoreSlice, useUiViewStoreSlice } from '../shared/ui-view-store.js'
 import { requestSync } from '../shared/sync/sync-messages.js'
-import { SYNC_ACCOUNTS_STORAGE_KEY } from '../shared/sync/sync-contract.js'
-import type { SyncStatusSummary } from '../shared/sync/sync-status.js'
+import { SYNC_ACCOUNTS_STORAGE_KEY, type SyncProfileView } from '../shared/sync/sync-contract.js'
+import { summarizeSyncViews, type SyncStatusSummary } from '../shared/sync/sync-status.js'
 import { consumePrefetchedPopupSyncStatus } from './popup-startup-data.js'
 
 const openStore = createUiViewStoreSlice('popup', 'sync-open', false)
@@ -13,6 +13,9 @@ export const usePopupSyncOpen = () => useUiViewStoreSlice(openStore)
 export const isPopupSyncOpen = () => openStore.getState()
 export const setPopupSyncOpen = (open: boolean) => openStore.setState(open)
 export const usePopupSyncStatus = () => useUiViewStoreSlice(statusStore)
+export const syncPopupSyncStatusFromProfiles = (profiles: SyncProfileView[]) => {
+  statusStore.setState({ status: summarizeSyncViews(profiles), error: '', settled: true })
+}
 
 export function usePopupSyncMonitor() {
   useEffect(() => {
@@ -27,7 +30,7 @@ export function usePopupSyncMonitor() {
         try {
           const prefetched = usePrefetch ? await consumePrefetchedPopupSyncStatus().catch(() => null) : null
           usePrefetch = false
-          const status = prefetched ?? await requestSync({ type: 'sync:status' }, { recoverOnChannelError: () => alive && !dirty })
+          const status = prefetched ?? await requestSync({ type: 'sync:status' })
           if (alive && !dirty) statusStore.setState({ status, error: '', settled: true })
         } catch (reason) {
           if (alive && !dirty) statusStore.setState({

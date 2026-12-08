@@ -50,6 +50,12 @@ export async function runBackgroundChecks(task, config) {
     await install('legacy')
     await page.waitForFunction(() => ['#settings-sync', '#settings-storage'].every(selector =>
       document.querySelector(selector)?.textContent.includes('后台仍是旧版本')))
+    const legacyBootId = `legacy-boot-${Date.now()}`
+    const legacyNavType = await page.evaluate(id => {
+      window.__legacyBootId = id
+      return performance.getEntriesByType('navigation')[0]?.type || ''
+    }, legacyBootId)
+    assert.notEqual(legacyNavType, 'reload', 'outdated background must not auto-reload options page')
     await api()
     assert.equal(await page.evaluate(async () => {
       try {
@@ -57,10 +63,11 @@ export async function runBackgroundChecks(task, config) {
         return 'unexpected mutation'
       } catch (error) { return error.code }
     }), 'background-outdated')
+    assert.equal(await page.evaluate(() => window.__legacyBootId), legacyBootId, 'repeated outdated checks must not reload options page')
     const legacyRequests = await page.evaluate(() => chrome.runtime.sendMessage({ type: 'qa:requests' }))
     assert.ok(!legacyRequests.some(type => ['sync:list', 'storage:usage', 'backup:restore'].includes(type)), 'new operations must not reach an incompatible worker')
     await page.screenshot({ path: config.root + '/legacy-background.png' })
-    note('Old background: sync, storage and restore stop before work and offer extension management')
+    note('Old background: sync, storage and restore stop before work, never auto-reload, and offer extension management')
 
     const currentId = await install('current')
     await api()

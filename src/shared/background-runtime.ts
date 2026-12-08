@@ -8,26 +8,12 @@ declare const __CURATOR_BUILD_ID__: string | undefined
 export const CURATOR_BUILD_ID = typeof __CURATOR_BUILD_ID__ === 'string' ? __CURATOR_BUILD_ID__ : 'development'
 export const BACKGROUND_INFO_MESSAGE = 'curator:background-info'
 export interface BackgroundInfoMessage { type: typeof BACKGROUND_INFO_MESSAGE }
-const PAGE_RECOVERY_KEY = 'curator:background-page-recovery'
-const PAGE_RECOVERY_COOLDOWN_MS = 30_000
-let recoveringPage = false
-const pageReloadSuppressionTokens = new Set<object>()
-
-export function suppressBackgroundPageReload(): () => void {
-  const token = {}
-  pageReloadSuppressionTokens.add(token)
-  return () => { pageReloadSuppressionTokens.delete(token) }
-}
-
-export function isBackgroundPageReloadSuppressed(): boolean {
-  return pageReloadSuppressionTokens.size > 0
-}
 
 export class BackgroundRuntimeError extends Error {
   constructor(public readonly code: 'background-outdated' | 'background-unavailable') {
     super(code === 'background-outdated'
       ? '扩展已更新，后台仍是旧版本。请在扩展管理中重新加载 Curator，再刷新本页。'
-      : '后台未能响应。请在扩展管理中重新加载 Curator，再刷新本页。')
+      : '后台暂未响应，请稍后重试；若持续失败请在扩展管理中重新加载 Curator。')
     this.name = 'BackgroundRuntimeError'
   }
 }
@@ -60,59 +46,19 @@ export function createBackgroundReadyCheck(buildId: string, send: Transport, tim
 
 const check = createBackgroundReadyCheck(CURATOR_BUILD_ID, message => chrome.runtime.sendMessage(message))
 
-export function ensureBackgroundReady(options?: { recover?: boolean | (() => boolean) }): Promise<void> {
+/**
+ * Verify that the running worker matches this page's build.
+ * Never auto-reload the page on failure: surface the error inside the caller so
+ * sync/background faults never disrupt unrelated extension surfaces or inputs.
+ */
+export function ensureBackgroundReady(): Promise<void> {
   // Standalone component fixtures have no installed background. Production and
   // the Vite dev server both supply a build id.
-  if (CURATOR_BUILD_ID === 'development') return Promise.resolve()
-  return check().then(
-    () => { clearPageRecoveryMarker() },
-    error => {
-      const shouldRecover = typeof options?.recover === 'function' ? options.recover() : options?.recover !== false
-      if (shouldRecover) recoverFromBackgroundRuntime(error)
-      throw error
-    }
-  )
+  return CURATOR_BUILD_ID === 'development' ? Promise.resolve() : check()
 }
 
 export function isBackgroundRuntimeError(error: unknown): error is BackgroundRuntimeError {
   return error instanceof BackgroundRuntimeError
-}
-
-/** Reload the stale extension page once; reloading the whole extension would close its other surfaces. */
-export function recoverFromBackgroundRuntime(error: unknown): boolean {
-  if (!(error instanceof BackgroundRuntimeError)) return false
-  if (pageReloadSuppressionTokens.size > 0) return false
-  if (typeof window === 'undefined' || typeof document === 'undefined' || typeof sessionStorage === 'undefined') return false
-  if (!document.documentElement?.dataset?.curatorSurface) return false
-  if (recoveringPage) return false
-  try {
-    const last = Number(sessionStorage.getItem(PAGE_RECOVERY_KEY) || 0)
-    if (Number.isFinite(last) && last > 0 && Date.now() - last < PAGE_RECOVERY_COOLDOWN_MS) return false
-  } catch {
-    // Without storage, the in-memory guard still prevents a reload loop.
-  }
-  recoveringPage = true
-  try {
-    sessionStorage.setItem(PAGE_RECOVERY_KEY, String(Date.now()))
-  } catch {
-    // The recovery marker is best effort.
-  }
-  try {
-    window.location.reload()
-    return true
-  } catch {
-    recoveringPage = false
-    return false
-  }
-}
-
-function clearPageRecoveryMarker(): void {
-  if (typeof sessionStorage === 'undefined') return
-  try {
-    sessionStorage.removeItem(PAGE_RECOVERY_KEY)
-  } catch {
-    // A page without storage does not need the marker.
-  }
 }
 
 export function openExtensionManager(): Promise<chrome.tabs.Tab> {

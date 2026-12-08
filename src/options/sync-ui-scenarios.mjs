@@ -521,13 +521,11 @@ export async function runSyncInterfaceChecks(page, url, directory) {
     await page.waitForFunction(() => document.querySelector('#settings-sync .curator-status-message-live')?.textContent.includes('已导入 2 项配置，列表未刷新') && !document.querySelector('#settings-sync button[aria-label="重新读取同步状态"]')?.hasAttribute('disabled'))
     await click('#settings-sync button[aria-label="重新读取同步状态"]')
     await page.waitForSelector('#sync-editor-title', { state: 'visible' })
-    check(await page.evaluate(() => !window.__sync.isReloadSuppressed()), `${width}: reload suppression lease releases once retry succeeds and editor opens`)
     await page.evaluate(() => window.__sync.releaseHeldLists())
     await page.waitForTimeout(60)
     check(await page.evaluate(({ id, n }) => {
       const dialog = document.querySelector('[role="dialog"][aria-labelledby="sync-editor-title"]')
       return window.__pageBootId === id &&
-        sessionStorage.getItem('curator:background-page-recovery') === null &&
         Boolean(dialog?.hasAttribute('data-open')) &&
         [...dialog.querySelectorAll('button')].some(b => b.textContent?.includes('使用 Google 登录')) &&
         window.__sync.calls.filter(call => call.type === 'sync:import').length === n + 1
@@ -558,32 +556,37 @@ export async function runSyncInterfaceChecks(page, url, directory) {
 
     check((await page.evaluate(() => window.__fixtureErrors || [])).length === 0, `${width}: page errors`)
 
-    // Case C: unmounting SyncCard while post-import sync:list is hung releases lease and late reject/resolve never re-acquires it; normal sync:status still reloads
+    // Case C: unmounting SyncCard while post-import sync:list is hung and subsequent sync:status channel drops never reload the page
     for (const mode of ['reject', 'resolve']) {
       await scene('empty')
       await page.evaluate(m => { window.__sync.holdNextList(m) }, mode)
       await page.setInputFiles('#settings-sync input[aria-label="导入同步配置文件"]', [twoProfilesPath])
       await page.waitForFunction(() => window.__sync.heldListCount() === 1)
-      check(await page.evaluate(() => window.__sync.isReloadSuppressed()), `${width}: post-import hung sync:list (${mode}) holds reload suppression lease`)
       await page.evaluate(() => window.__sync.setMounted(false))
       await page.waitForFunction(() => !document.querySelector('#settings-sync'))
-      check(await page.evaluate(() => !window.__sync.isReloadSuppressed()), `${width}: unmounting SyncCard (${mode}) immediately releases reload suppression lease`)
       await page.evaluate(() => window.__sync.releaseHeldLists())
       await page.waitForTimeout(60)
-      check(await page.evaluate(id => window.__pageBootId === id && !window.__sync.isReloadSuppressed(), bootId),
-        `${width}: late post-import sync:list (${mode}) after unmount never re-acquires reload lease`)
+      check(await page.evaluate(id => window.__pageBootId === id, bootId),
+        `${width}: late post-import sync:list (${mode}) after unmount never reloads page`)
       if (mode === 'reject') {
         await page.evaluate(() => window.__sync.setMounted(true))
         await page.waitForSelector('#settings-sync')
       }
     }
-    await page.evaluate(() => { sessionStorage.removeItem('curator:background-page-recovery'); setTimeout(() => { void window.__sync.triggerStatusChannelDrop() }, 10) })
-    let reloadedAfterUnmount = false
-    for (let attempt = 0; attempt < 40 && !reloadedAfterUnmount; attempt++) {
-      await page.waitForTimeout(50)
-      reloadedAfterUnmount = await page.evaluate(id => window.__pageBootId !== id && Boolean(sessionStorage.getItem('curator:background-page-recovery')), bootId).catch(() => false)
-    }
-    check(reloadedAfterUnmount, `${width}: normal sync:status channel drop still recovers via page reload after unmounted import settles`)
+    await page.evaluate(async () => { await window.__sync.triggerStatusChannelDrop() })
+    await page.waitForTimeout(120)
+    check(await page.evaluate(id => window.__pageBootId === id, bootId),
+      `${width}: normal sync:status channel drop surfaces errors without reloading the page`)
+    await page.evaluate(() => window.__sync.setMounted(true))
+    await page.waitForSelector('#settings-sync')
+    await page.evaluate(() => { window.__sync.failList(1, 'reject'); window.__sync.scene('empty') })
+    await page.waitForFunction(() =>
+      document.querySelector('#settings-sync .curator-status-message-live')?.textContent.includes('后台暂未响应') &&
+      Boolean(document.querySelector('#settings-sync button[aria-label="重新读取同步状态"]')))
+    check(await page.evaluate(id => window.__pageBootId === id, bootId),
+      `${width}: sync:list channel drop stays on page and offers in-place retry`)
+    await click('#settings-sync button[aria-label="重新读取同步状态"]')
+    await page.waitForFunction(() => !document.querySelector('#settings-sync .curator-status-message-live')?.textContent.includes('后台暂未响应'))
   }
   return report
 }

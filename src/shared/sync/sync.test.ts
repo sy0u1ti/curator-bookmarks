@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { parseSyncMessage, requestSync } from './sync-messages.js'
-import { BackgroundRuntimeError, isBackgroundPageReloadSuppressed, recoverFromBackgroundRuntime, suppressBackgroundPageReload } from '../background-runtime.js'
+import { BackgroundRuntimeError } from '../background-runtime.js'
 import { summarizeStoredSyncProfiles } from './sync-profile-summary.js'
 import {
   SYNC_ADAPTERS, formatIgnoredBookmarksDetail, formatIgnoredBookmarksSummary,
@@ -251,12 +251,12 @@ test('sync import pre-validation rejects invalid files before any write and vali
   assert.match(formatSyncImportRefreshFailedMessage(2), /已导入 2 项配置，列表未刷新/)
 })
 
-test('sync:import channel failure surfaces background-unavailable without reloading the page', async () => {
+test('sync failures and channel drops surface errors without ever reloading the page', async () => {
   const previousChrome = Object.getOwnPropertyDescriptor(globalThis, 'chrome')
   const previousWindow = Object.getOwnPropertyDescriptor(globalThis, 'window')
   const previousDocument = Object.getOwnPropertyDescriptor(globalThis, 'document')
   const previousSession = Object.getOwnPropertyDescriptor(globalThis, 'sessionStorage')
-  let reloaded = false
+  let reloads = 0
   const store = new Map<string, string>()
   let sendImpl: (message: unknown) => Promise<unknown> = async () => { throw new Error('The message port closed before a response was received.') }
   Object.defineProperty(globalThis, 'chrome', {
@@ -265,7 +265,7 @@ test('sync:import channel failure surfaces background-unavailable without reload
   })
   Object.defineProperty(globalThis, 'window', {
     configurable: true,
-    value: { location: { reload() { reloaded = true } } }
+    value: { location: { reload() { reloads++ } } }
   })
   Object.defineProperty(globalThis, 'document', {
     configurable: true,
@@ -278,62 +278,19 @@ test('sync:import channel failure surfaces background-unavailable without reload
   try {
     await assert.rejects(requestSync({ type: 'sync:import', profiles: [{ type: 'google-drive' }] }), error =>
       error instanceof BackgroundRuntimeError && error.code === 'background-unavailable')
-    assert.equal(reloaded, false)
-    await assert.rejects(requestSync({ type: 'sync:list' }, { recoverOnChannelError: false }), error =>
+    await assert.rejects(requestSync({ type: 'sync:list' }), error =>
       error instanceof BackgroundRuntimeError && error.code === 'background-unavailable')
-    assert.equal(reloaded, false)
-    assert.equal(store.size, 0)
-    assert.equal(isBackgroundPageReloadSuppressed(), false)
-    const releaseFirst = suppressBackgroundPageReload()
-    const releaseSecond = suppressBackgroundPageReload()
-    try {
-      assert.equal(isBackgroundPageReloadSuppressed(), true)
-      assert.equal(recoverFromBackgroundRuntime(new BackgroundRuntimeError('background-unavailable')), false)
-      await assert.rejects(requestSync({ type: 'sync:list' }), error =>
-        error instanceof BackgroundRuntimeError && error.code === 'background-unavailable')
-      await assert.rejects(requestSync({ type: 'sync:status' }), error =>
-        error instanceof BackgroundRuntimeError && error.code === 'background-unavailable')
-      assert.equal(reloaded, false)
-      assert.equal(store.size, 0)
-      releaseFirst()
-      releaseFirst()
-      assert.equal(isBackgroundPageReloadSuppressed(), true)
-      await assert.rejects(requestSync({ type: 'sync:status' }), error =>
-        error instanceof BackgroundRuntimeError && error.code === 'background-unavailable')
-      assert.equal(reloaded, false)
-      assert.equal(store.size, 0)
-    } finally {
-      releaseFirst()
-      releaseSecond()
-      releaseSecond()
-    }
-    assert.equal(isBackgroundPageReloadSuppressed(), false)
-
-    // Dynamic predicate evaluated at error time: superseded/unmounted request never reloads
-    let stillCurrent = true
-    let rejectHeldPredicate!: (error: Error) => void
-    sendImpl = () => new Promise((_, reject) => { rejectHeldPredicate = reject })
-    const predicateReq = requestSync({ type: 'sync:list' }, { recoverOnChannelError: () => stillCurrent })
-    await Promise.resolve()
-    stillCurrent = false
-    rejectHeldPredicate(new Error('The message port closed before a response was received.'))
-    await assert.rejects(predicateReq, error => error instanceof BackgroundRuntimeError && error.code === 'background-unavailable')
-    assert.equal(reloaded, false)
+    await assert.rejects(requestSync({ type: 'sync:status' }), error =>
+      error instanceof BackgroundRuntimeError && error.code === 'background-unavailable')
+    await assert.rejects(requestSync({ type: 'sync:run', id: 'p1', mode: 'normal' }), error =>
+      error instanceof BackgroundRuntimeError && error.code === 'background-unavailable')
+    assert.equal(reloads, 0)
     assert.equal(store.size, 0)
 
-    // Older in-flight request rejecting after a newer sync response succeeded never reloads
-    let rejectStaleStatus!: (error: Error) => void
-    sendImpl = (msg: any) => msg?.type === 'sync:status'
-      ? new Promise((_, reject) => { rejectStaleStatus = reject })
-      : Promise.resolve({ ok: true, result: [] })
-    const staleStatusReq = requestSync({ type: 'sync:status' })
-    await requestSync({ type: 'sync:list' })
-    rejectStaleStatus(new Error('The message port closed before a response was received.'))
-    await assert.rejects(staleStatusReq, error => error instanceof BackgroundRuntimeError && error.code === 'background-unavailable')
-    assert.equal(reloaded, false)
-    assert.equal(store.size, 0)
+    sendImpl = async () => ({ ok: false, error: '网络连接失败，请重试。' })
+    await assert.rejects(requestSync({ type: 'sync:run', id: 'p1', mode: 'normal' }), /网络连接失败/)
+    assert.equal(reloads, 0)
 
-    // Older in-flight request succeeding after a newer request starts must NOT mark the newer request stale: newer failure still reloads
     let resolveOlderList!: (value: unknown) => void
     let rejectNewerList!: (error: Error) => void
     let listAttempt = 0
@@ -348,11 +305,11 @@ test('sync:import channel failure surfaces background-unavailable without reload
     await Promise.resolve()
     resolveOlderList({ ok: true, result: [] })
     await olderListReq
-    assert.equal(reloaded, false)
     rejectNewerList(new Error('The message port closed before a response was received.'))
     await assert.rejects(newerListReq, error =>
       error instanceof BackgroundRuntimeError && error.code === 'background-unavailable')
-    assert.equal(reloaded, true)
+    assert.equal(reloads, 0)
+    assert.equal(store.size, 0)
   } finally {
     if (previousChrome) Object.defineProperty(globalThis, 'chrome', previousChrome); else Reflect.deleteProperty(globalThis, 'chrome')
     if (previousWindow) Object.defineProperty(globalThis, 'window', previousWindow); else Reflect.deleteProperty(globalThis, 'window')

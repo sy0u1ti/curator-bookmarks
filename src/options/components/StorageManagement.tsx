@@ -85,7 +85,7 @@ export function StorageManagement({ active = true, onRequestConfirmation }: Stor
       if (request === generation.current) {
         const detail = error instanceof Error ? error.message : '请重试。'
         setFailed(true)
-        setNeedsReload(isBackgroundRuntimeError(error))
+        setNeedsReload(isBackgroundRuntimeError(error) && error.code === 'background-outdated')
         setStatus(message ? `${message} 用量刷新失败：${detail}` : `用量读取或清理失败：${detail}`)
       }
     } finally {

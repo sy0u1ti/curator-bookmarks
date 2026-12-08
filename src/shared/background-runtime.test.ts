@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
-import { BackgroundRuntimeError, createBackgroundReadyCheck, recoverFromBackgroundRuntime } from './background-runtime.js'
+import { BackgroundRuntimeError, createBackgroundReadyCheck } from './background-runtime.js'
 
 test('concurrent readers share a check against the installed worker', async () => {
   let requests = 0
@@ -45,9 +46,8 @@ test('a hung worker has a bounded wait and does not poison a later check', async
   await ready()
 })
 
-test('a stale extension page reloads only once instead of looping', () => {
+test('outdated or unavailable background checks never reload the extension page', async () => {
   const descriptors = ['window', 'document', 'sessionStorage'].map(key => [key, Object.getOwnPropertyDescriptor(globalThis, key)] as const)
-  const values = new Map<string, string>()
   let reloads = 0
   Object.defineProperty(globalThis, 'window', {
     configurable: true,
@@ -57,21 +57,24 @@ test('a stale extension page reloads only once instead of looping', () => {
     configurable: true,
     value: { documentElement: { dataset: { curatorSurface: 'popup' } } }
   })
-  Object.defineProperty(globalThis, 'sessionStorage', {
-    configurable: true,
-    value: {
-      getItem: (key: string) => values.get(key) ?? null,
-      setItem: (key: string, value: string) => values.set(key, value),
-      removeItem: (key: string) => values.delete(key)
-    }
-  })
   try {
-    assert.equal(recoverFromBackgroundRuntime(new Error('not a runtime error')), false)
-    const error = new BackgroundRuntimeError('background-outdated')
-    assert.equal(recoverFromBackgroundRuntime(error), true)
-    assert.equal(reloads, 1)
-    assert.equal(recoverFromBackgroundRuntime(error), false)
-    assert.equal(reloads, 1)
+    const outdated = createBackgroundReadyCheck('new-build', async () => ({ ok: true, result: { buildId: 'old-build' } }))
+    const unavailable = createBackgroundReadyCheck('new-build', async () => { throw new Error('The message port closed') })
+
+    for (let attempt = 0; attempt < 3; attempt++) {
+      await assert.rejects(outdated, (error: unknown) => error instanceof BackgroundRuntimeError && error.code === 'background-outdated')
+      await assert.rejects(unavailable, (error: unknown) => error instanceof BackgroundRuntimeError && error.code === 'background-unavailable')
+    }
+    assert.equal(reloads, 0)
+
+    for (const file of [
+      'src/shared/background-runtime.ts',
+      'src/shared/messages.ts',
+      'src/shared/sync/sync-messages.ts'
+    ]) {
+      const source = readFileSync(file, 'utf8')
+      assert.doesNotMatch(source, /\blocation\.reload\s*\(/, `${file} must never auto-reload extension pages`)
+    }
   } finally {
     for (const [key, descriptor] of descriptors) {
       if (descriptor) Object.defineProperty(globalThis, key, descriptor)

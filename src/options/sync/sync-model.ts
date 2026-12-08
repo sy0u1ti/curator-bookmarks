@@ -187,8 +187,8 @@ export function requestSyncProfilePermissions(profiles: SyncProfileInput[]): Pro
 }
 
 /** The worker can return an empty list without evaluating the sync engine. */
-export async function loadSyncProfiles(options?: { recoverOnChannelError?: boolean | (() => boolean) }): Promise<SyncProfileView[]> {
-  return sortSyncProfiles(await requestSync({ type: 'sync:list' }, options))
+export async function loadSyncProfiles(): Promise<SyncProfileView[]> {
+  return sortSyncProfiles(await requestSync({ type: 'sync:list' }))
 }
 
 const MAX_SYNC_IMPORT_FILE_BYTES = 5 * 1024 * 1024

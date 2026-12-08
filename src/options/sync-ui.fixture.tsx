@@ -1,7 +1,6 @@
 import { useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import '../styles/globals.css'
-import { isBackgroundPageReloadSuppressed } from '../shared/background-runtime'
 import { requestSync } from '../shared/sync/sync-messages'
 import { SyncCard } from './components/SyncCard'
 
@@ -70,7 +69,6 @@ Object.assign(window, {
     heldImportCount: () => sync.heldImportResolvers.length,
     releaseHeldImports() { while (sync.heldImportResolvers.length) sync.heldImportResolvers.shift()?.() },
     setMounted(mounted: boolean) { setFixtureMounted?.(mounted) },
-    isReloadSuppressed: () => isBackgroundPageReloadSuppressed(),
     triggerStatusChannelDrop() {
       sync.failStatusReject = true
       return requestSync({ type: 'sync:status' }).catch(() => {})
