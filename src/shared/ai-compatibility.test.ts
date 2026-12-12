@@ -7,6 +7,7 @@ import {
   getAiProviderEndpoint, getAiProviderModelsEndpoint, getAiProviderAuthHeaders,
   isAiProviderConfigured, type ResolvedAiApiStyle
 } from './ai-provider-url.js'
+import { buildClassificationRequest } from './ai-bookmark-classification.js'
 import { normalizeAiOutput } from './ai-output-normalization.js'
 import { extractJsonPayloadText } from './ai-response.js'
 import { parseAiModelCatalogPage } from './ai-model-catalog.js'
@@ -549,13 +550,124 @@ test('expired capabilities are re-probed and changed credentials have separate e
   } finally { Date.now = originalNow }
 })
 
+test('explicitly unsupported format parameters skip JSON mode and cache the working fallback', async () => {
+  const modes: string[] = []
+  const fetchImpl: typeof fetch = async (_url, init) => {
+    const body = JSON.parse(String(init?.body))
+    modes.push(body.response_format?.type || 'prompt')
+    return body.response_format
+      ? jsonResponse({ error: { message: "Unknown parameter: 'response_format'" } }, 400)
+      : jsonResponse(envelope('chat_completions', valid))
+  }
+  await request({ fetchImpl })
+  await request({ fetchImpl })
+  assert.deepEqual(modes, ['json_schema', 'prompt', 'prompt'])
+})
+
+const longClassification = () => buildClassificationRequest('automatic', {
+  title: '网页标题', url: 'https://guide.example', context: { main_text_excerpt: '开发'.repeat(2000), source_contexts: [{ main_text_excerpt: '开发'.repeat(2000) }] }
+}, Array.from({ length: 24 }, (_, index) => ({ ...folders[0], folderId: String(101 + index) })))
+
+test('classification repair repeats the task without feeding a malformed answer back into the model', async () => {
+  const prompts: string[] = []
+  const result = await request({ ...longClassification(), fetchImpl: async (_url, init) => {
+    prompts.push(JSON.parse(String(init?.body)).messages[1].content)
+    return jsonResponse(envelope('chat_completions', prompts.length === 1 ? { title: 'invalid-marker' } : valid))
+  } })
+  assert.equal(result.metadata.attempts, 2)
+  assert.ok(prompts[1].includes('folder_id') && prompts[1].includes('网页标题'))
+  assert.ok(!prompts[1].includes('invalid-marker'))
+})
+
+test('a compact output request still recognizes competing answers from less strict providers', async () => {
+  const result = await request({ ...longClassification(), fetchImpl: async (_url, init) => {
+    const format = JSON.parse(String(init?.body)).response_format.json_schema.schema.properties
+    assert.equal(format.existing_folders.maxItems, 1)
+    assert.ok(format.summary.maxLength < 100)
+    return jsonResponse(envelope('chat_completions', { ...valid, existing_folders: [
+      { folder_id: '101', confidence: 0.9 }, { folder_id: '102', confidence: 0.89 }
+    ] }))
+  } })
+  assert.equal(result.metadata.attempts, 1)
+  assert.equal(result.data.existing_folders.length, 2)
+})
+
+test('a short context model receives a compact classification on the first attempt', async () => {
+  const input = longClassification()
+  const result = await request({ ...input, settings: { ...settings, modelMetadata: { kind: 'model', model: { id: 'small', name: 'Small', context: 4096 } } },
+    fetchImpl: async (_url, init) => {
+      const sent = JSON.parse(String(init?.body)).messages[1].content
+      assert.ok(sent.length < 2600 && sent.includes('开发') && !sent.includes('source_contexts'))
+      return jsonResponse(envelope('chat_completions', valid))
+    } })
+  assert.equal(result.metadata.attempts, 1)
+})
+
+test('a context error shrinks input once and repair cannot reintroduce a removed folder', async () => {
+  const sizes: number[] = []
+  const result = await request({ ...longClassification(), fetchImpl: async (_url, init) => {
+    const sent = JSON.parse(String(init?.body)).messages[1].content
+    sizes.push(sent.length)
+    if (sizes.length === 1) return jsonResponse({ error: { code: 'context_length_exceeded', message: 'Too long' } }, 400)
+    if (sizes.length === 2) return jsonResponse(envelope('chat_completions', { ...valid, existing_folders: [{ folder_id: '124', confidence: 1 }] }))
+    return jsonResponse(envelope('chat_completions', valid))
+  } })
+  assert.equal(result.metadata.attempts, 3)
+  assert.ok(sizes[1] < sizes[0] / 2 && sizes[2] < sizes[0] / 2)
+  assert.equal(result.data.existing_folders[0].folder_id, '101')
+})
+
+test('a server reporting its available context size learns the shorter request for the same model only', async () => {
+  const sizes: number[] = []
+  const fetchImpl: typeof fetch = async (_url, init) => {
+    const sent = JSON.parse(String(init?.body)).messages[1].content
+    sizes.push(sent.length)
+    if (sent.length > 4000) return jsonResponse({ error: { message: 'request (9994 tokens) exceeds the available context size (8192 tokens)' } }, 400)
+    return jsonResponse(envelope('chat_completions', valid))
+  }
+  const input = longClassification()
+  assert.equal((await request({ ...input, fetchImpl })).metadata.attempts, 2)
+  assert.equal((await request({ ...input, fetchImpl })).metadata.attempts, 1)
+  assert.equal((await request({ ...input, settings: { ...settings, model: 'another-text' }, fetchImpl })).metadata.attempts, 2)
+  assert.equal(sizes[1], sizes[2])
+})
+
+test('empty model tags use only short topics that occur on this page', async () => {
+  const input = buildClassificationRequest('automatic', { title: '视频压缩', url: 'https://guide.example', context: { main_text_excerpt: 'MP4 转码' } }, folders)
+  const result = await request({ ...input, fetchImpl: async () => jsonResponse(envelope('chat_completions', {
+    ...valid, topics: ['视频', 'mp4', '新闻'], tags: []
+  })) })
+  assert.deepEqual(result.data.tags, ['视频', 'mp4'])
+})
+
+test('classification context retries end after one shrink and never retry auth or quota errors', async () => {
+  for (const status of [400, 401, 403, 429]) {
+    let attempts = 0
+    await rejects(() => request({ ...longClassification(), fetchImpl: async () => {
+      attempts++
+      return jsonResponse({ error: { code: status === 429 ? 'insufficient_quota' : 'context_length_exceeded', message: 'Maximum context length exceeded' } }, status)
+    } }), 'provider', status)
+    assert.equal(attempts, status === 400 ? 2 : 1)
+  }
+})
+
+test('an automatic title cannot copy a folder or a saved member title', async () => {
+  const input = buildClassificationRequest('automatic', { title: 'Current page', url: 'https://guide.example', context: {} },
+    [{ ...folders[0], memberProfile: { bookmark_count: 1, content_count: 1, topics: [], examples: [{ title: 'Saved member', domain: 'x.example' }] } }])
+  for (const title of ['Saved member', folders[0].title, 'Broken、', 'New guide']) {
+    const result = await request({ ...input, fetchImpl: async () => jsonResponse(envelope('chat_completions', { ...valid, title })) })
+    assert.equal(result.data.title, title === 'New guide' ? title : 'Current page')
+  }
+})
+
 test('combined repair and compatibility failures have an absolute attempt limit', async () => {
   let calls = 0
   await rejects(() => request({ settings: { ...settings, apiStyle: 'auto', model: 'gpt-5.6', reasoningEffort: 'default' }, fetchImpl: async () => {
     calls += 1
     if (calls === 1) return jsonResponse(envelope('chat_completions', { existing_folders: [] }))
     if (calls === 2 || calls === 8) return jsonResponse({ error: { message: 'Rate limit' } }, 429, { 'retry-after': '0' })
-    if (calls === 3 || calls === 4) return jsonResponse({ error: { message: 'response_format unsupported' } }, 400)
+    if (calls === 3) return jsonResponse({ error: { message: 'json_schema unsupported' } }, 400)
+    if (calls === 4) return jsonResponse({ error: { message: 'response_format unsupported' } }, 400)
     if (calls === 5) return jsonResponse({ error: { message: 'reasoning_effort unsupported' } }, 400)
     if (calls === 6) return jsonResponse({ error: { message: 'system role unsupported' } }, 400)
     if (calls === 7) return jsonResponse({ error: { message: 'Route /chat/completions not found' } }, 404)

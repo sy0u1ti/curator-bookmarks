@@ -60,7 +60,7 @@ function startProvider(receipts) {
   })
 }
 
-function installPermissionProbe() {
+export function installPermissionProbe() {
   if (!chrome.runtime.getManifest().name.startsWith('Curator QA ')) throw Error('Expected isolated QA extension')
   globalThis.qaPermissionRequests = []
   chrome.permissions.request = (query, callback) => {
@@ -70,7 +70,7 @@ function installPermissionProbe() {
   }
 }
 
-function installSiteFixture(sites, origin) {
+export function installSiteFixture(sites, origin) {
   const site = sites[new URL(location.href).searchParams.get('fixture')]
   if (!site || !chrome.runtime.getManifest().name.startsWith('Curator QA ')) throw Error('Not a classifier fixture page')
   const tab = { id: 61, active: true, windowId: 1, title: site.title, url: site.url }
@@ -243,22 +243,23 @@ function readResult() {
   const input = document.querySelector('#smart-title-input')
   if (!input) throw Error('Classification did not reach results: ' + document.querySelector('#smart-classifier')?.innerText)
   const card = input.closest('article')
+  const save = card.querySelector('[data-smart-action="save"]')
   const recommendations = Array.from(card.querySelectorAll('[data-smart-recommendation]'), button => ({
     id: button.dataset.smartRecommendation, selected: button.getAttribute('aria-pressed') === 'true', text: button.innerText,
     selectable: !button.disabled && button.checkVisibility({ visibilityProperty: true })
   }))
   return { title: input.value, recommendations, selected: recommendations.filter(option => option.selected).map(option => option.id),
-    canSave: !card.querySelector('[data-smart-action="save"]').disabled,
+    canSave: !save.disabled, saveLabel: save.innerText.trim(),
     permissionRequests: window.qaPermissionRequests, memberScans: window.qaMemberScans, saveRequests: window.qaSaveRequests }
 }
 
-async function classify(page, url) {
+export async function classify(page, url, timeout = 15000) {
   if (url) await page.goto(url)
   await page.waitForSelector(classifyButton)
   const homeLeak = await page.evaluate(classifierIndexLeak)
   await page.evaluate(() => { window.qaClassifying = true })
   await page.click(classifyButton, { label: 'Classify fixture page' })
-  await page.waitForFunction(() => document.querySelector('#smart-title-input, [data-smart-action="grant-permission"], [data-smart-action="open-ai-settings"]'), undefined, { timeout: 15000 })
+  await page.waitForFunction(() => document.querySelector('#smart-title-input, [data-smart-action="grant-permission"], [data-smart-action="open-ai-settings"]'), undefined, { timeout })
   await page.waitForFunction(() => {
     const rows = Array.from(document.querySelectorAll('[data-smart-recommendation]'))
     return rows.length > 0 && rows.every(row => {
@@ -302,6 +303,7 @@ function assertCards(ui, seeded, isX) {
   if (isX) assert.equal(cleanScore(ui.recommendations[2], [newFolderName]), 93)
   assert.deepEqual(ui.selected, isX ? [] : ['folder:' + seeded.folderId])
   assert.equal(ui.canSave, !isX)
+  assert.equal(ui.saveLabel, isX ? '先选文件夹' : '确认保存')
 }
 
 async function chooseManually(page, { folderId, twinId }) {
@@ -319,18 +321,19 @@ async function chooseManually(page, { folderId, twinId }) {
   return title
 }
 
-async function clickChoices(page, options) {
+export async function clickChoices(page, options) {
   for (const option of options) {
     assert.ok(option.selectable, option.id + ' is not selectable')
     await page.click('[data-smart-recommendation="' + option.id + '"]', { label: option.id === 'new-folder' ? 'Choose new X folder' : 'Choose existing folder' })
     const state = await page.evaluate(readResult)
     assert.deepEqual(state.selected, [option.id], 'click must select only ' + option.id)
     assert.equal(state.canSave, true, 'explicit choice must enable confirm-save')
+    assert.equal(state.saveLabel, state.selected[0] === 'new-folder' ? '新建并保存' : '确认保存')
     assert.deepEqual(state.saveRequests, [], 'selecting a folder must not save it')
   }
 }
 
-export async function runChecks({ root, profile, build, buildId, screenshotDir }) {
+export async function isolatedWorkspace(root, profile) {
   const task = await taskSpace('Curator smart classification regression')
   assert.equal(task.ownership, 'agent', 'Refusing to use a non-agent Ego workspace')
   await writeFile(path.join(root, 'space.json'), JSON.stringify(task.spaceId))
@@ -339,6 +342,11 @@ export async function runChecks({ root, profile, build, buildId, screenshotDir }
   const info = await page.evaluate(() => ({ profile: document.getElementById('profile_path').textContent.trim(), command: document.getElementById('command_line').textContent }))
   assert.equal(path.dirname(await realpath(info.profile)), await realpath(profile), 'Not the disposable Ego profile')
   assert.match(info.command, /--headless\b/, 'Refusing to use a visible Ego window')
+  return { task, page }
+}
+
+export async function runChecks({ root, profile, build, buildId, screenshotDir }) {
+  const { task, page } = await isolatedWorkspace(root, profile)
   const receipts = []
   const server = await startProvider(receipts)
   try {

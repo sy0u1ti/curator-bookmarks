@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { beforeEach, test } from 'node:test'
-import { normalizeInboxState, normalizeInboxSettings, isInboxItemPending, settleRemovedInboxItems, updateInboxItem, type InboxItem } from './inbox.js'
+import { ensureInboxFolder, normalizeInboxState, normalizeInboxSettings, isInboxItemPending, settleRemovedInboxItems, updateInboxItem, type InboxItem } from './inbox.js'
 import { getInboxWorkflowMode, getInboxWorkflowSettings, shouldAnalyzeInbox } from './inbox-workflow.js'
 import { appendRecycleEntries, mergeRecycleEntries } from './recycle-bin.js'
 import { reviewInboxItem } from '../service-worker/inbox-review.js'
@@ -26,6 +26,19 @@ beforeEach(() => {
     } },
     bookmarks: { get(_id: string, callback: (nodes: unknown[]) => void) { callback(currentBookmark ? [currentBookmark] : []) } }
   } })
+})
+
+test('Inbox discovery skips managed branches and prefers the current folder name over a legacy alias', async () => {
+  const legacy = { id: 'legacy', title: 'Inbox / 待整理' }
+  const managed = { id: 'managed', title: '待整理', unmodifiable: 'managed' }
+  const nested = { id: 'nested', title: '待整理' }
+  const bar = { id: 'bar', folderType: 'bookmarks-bar', children: [managed, legacy, { title: 'notes', children: [nested] }] }
+  const tree = [{ id: '0', children: [{ id: '1', folderType: 'managed' }, bar] }]
+  Object.assign(chrome.bookmarks, { getTree: (callback: (value: unknown) => void) => callback(tree) })
+  assert.equal(await ensureInboxFolder(), 'nested')
+  storage = {}
+  bar.children.pop()
+  assert.equal(await ensureInboxFolder(), 'legacy')
 })
 
 test('completed history never evicts older pending Inbox tasks', () => {
@@ -73,4 +86,17 @@ test('bookmark removal settles a pending item and late AI failures cannot resurr
   const state = normalizeInboxState(storage[STORAGE_KEYS.inboxState])
   assert.equal(state.items.find(item => item.bookmarkId === '1')?.status, 'kept')
   assert.equal(state.items.filter(isInboxItemPending).length, 1)
+})
+
+test('late analysis cannot change a replacement capture or reopen a completed task', async () => {
+  const original = item(1, 'analyzing')
+  for (const current of [{ ...original, captureId: 'replacement' }, item(1, 'tagged')]) {
+    storage[STORAGE_KEYS.inboxState] = { items: [current] }
+    const changed = await updateInboxItem('1', { status: 'needs-review' }, original.captureId)
+    assert.equal(changed, null)
+    assert.deepEqual(storage[STORAGE_KEYS.inboxState], { items: [current] })
+  }
+  storage[STORAGE_KEYS.inboxState] = { items: [original] }
+  const updated = await updateInboxItem('1', { status: 'needs-review' }, original.captureId)
+  assert.equal(updated?.status, 'needs-review')
 })

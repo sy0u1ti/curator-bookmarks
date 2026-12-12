@@ -1,4 +1,4 @@
-import { buildProfiledAiFolderCandidates, emptyFolderProfileIndex, fitAiFolderPayload, folderQuery, prepareFolder, restoreFolderIndex, type FolderSignal, type FolderTarget, type PreparedFolder } from './ai-folder-profiles.js'
+import { buildProfiledAiFolderCandidates, emptyFolderProfileIndex, findSupportedFolder, fitAiFolderPayload, folderQuery, prepareFolder, restoreFolderIndex, type FolderSignal, type FolderTarget, type PreparedFolder } from './ai-folder-profiles.js'
 import { canIndexFolderMember, readUploadPolicy } from './ai-folder-evidence.js'
 import type { AiFolderEvidence, AiFolderMember } from './ai-folder-evidence.js'
 import { buildDuplicateKey } from './text.js'
@@ -297,9 +297,19 @@ export async function lookupAiFolders(folders: Parameters<typeof buildProfiledAi
     const id = String(folder.id)
     return context.folderIds.has(id) && context.index.forTarget(id).profile.bookmark_count > 0
   }) : []
-  const ranked = buildProfiledAiFolderCandidates(allowed, context?.index || emptyFolderProfileIndex, target, context?.query, mode === 'compare')
+  const all = buildProfiledAiFolderCandidates(
+    allowed, context?.index || emptyFolderProfileIndex, { ...target, limit: allowed.length }, context?.query, mode === 'compare'
+  )
+  const supportedFolderId = status === 'ready' ? findSupportedFolder(all) : ''
+  const ranked = all.slice(0, target.limit ?? 260)
   const candidates = context ? fitAiFolderPayload(ranked) : []
-  const alternatives = mode === 'compare' ? [...new Set([...ranked.slice(0, 3), ...candidates])] : candidates
-  return { candidates, alternatives, status: status as 'ready' | 'preparing' | 'disabled' | 'unavailable', total: context?.total || 0,
+  let alternatives = candidates
+  if (mode === 'compare') {
+    const choices = new Set([...ranked.slice(0, 3), ...candidates])
+    const personalMatch = supportedFolderId && all.find(folder => folder.folderId === supportedFolderId)
+    if (personalMatch) choices.add(personalMatch)
+    alternatives = [...choices]
+  }
+  return { candidates, alternatives, supportedFolderId, status: status as 'ready' | 'preparing' | 'disabled' | 'unavailable', total: context?.total || 0,
     withContent: context?.withContent || 0 }
 }

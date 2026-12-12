@@ -1,5 +1,5 @@
+import { findWritableBookmarksBar, isManagedFolder } from './bookmark-tree.js'
 import {
-  BOOKMARKS_BAR_ID,
   DEFAULT_INBOX_FOLDER_TITLE,
   INBOX_AUTO_MOVE_MIN_CONFIDENCE,
   LEGACY_INBOX_FOLDER_TITLES,
@@ -194,12 +194,9 @@ async function resolveInboxFolder(settings: InboxSettings): Promise<string> {
 
   const tree = await getBookmarkTree()
   const rootNode = Array.isArray(tree) ? tree[0] : tree
-  const rootFolder = getBookmarksBarNode(rootNode)
-  const candidateTitles = title === DEFAULT_INBOX_FOLDER_TITLE ? [title, ...LEGACY_INBOX_FOLDER_TITLES] : [title]
-  const existing = candidateTitles.reduce<chrome.bookmarks.BookmarkTreeNode | null>(
-    (found, candidate) => found || findFolderByTitle(rootFolder, candidate),
-    null
-  )
+  const rootFolder = findWritableBookmarksBar(rootNode?.children || [])
+  if (!rootFolder) throw new Error('未找到可写入的书签根目录。')
+  const existing = findInboxFolder(rootFolder, title)
   const folderId = existing
     ? String(existing.id)
     : String((await createBookmarkFolder({ parentId: String(rootFolder.id), title })).id)
@@ -232,17 +229,29 @@ export async function upsertInboxItem(item: InboxItem): Promise<InboxState> {
 
 export async function updateInboxItem(
   bookmarkId: string,
-  patch: Partial<Omit<InboxItem, 'bookmarkId' | 'captureId' | 'createdAt'>>
+  patch: Partial<Omit<InboxItem, 'bookmarkId' | 'captureId' | 'createdAt'>>,
+  pendingCaptureId?: string
 ): Promise<InboxItem | null> {
   let updatedItem: InboxItem | null = null
-  let updatedAt = 0
-  const patchItem = (state: InboxState) => {
-    updatedAt ||= Date.now()
-    const result = patchInboxItemState(state, bookmarkId, patch, updatedAt)
-    updatedItem = result.updatedItem || updatedItem
-    return result.state
-  }
-  await updateInboxState(patchItem)
+  await updateInboxState(state => {
+    const index = state.items.findIndex(item => item.bookmarkId === bookmarkId)
+    const current = state.items[index]
+    if (!current) return null
+    if (pendingCaptureId !== undefined && (pendingCaptureId !== current.captureId || !isInboxItemPending(current))) return null
+    if (['kept', 'moved'].includes(current.status) && patch.status && !['kept', 'moved', 'undone'].includes(patch.status)) return null
+    updatedItem = normalizeInboxItem({
+      ...current,
+      ...patch,
+      bookmarkId,
+      captureId: current.captureId,
+      createdAt: current.createdAt,
+      updatedAt: Date.now()
+    })
+    if (!updatedItem) return null
+    const items = state.items.slice()
+    items[index] = updatedItem
+    return { ...state, items }
+  })
   return updatedItem
 }
 
@@ -307,45 +316,6 @@ function updateInboxState(
     const nextState = updater(currentState)
     return nextState ? saveInboxState(nextState, transaction) : currentState
   })
-}
-
-function patchInboxItemState(
-  state: InboxState,
-  bookmarkId: string,
-  patch: Partial<Omit<InboxItem, 'bookmarkId' | 'captureId' | 'createdAt'>>,
-  updatedAt: number
-): { state: InboxState | null, updatedItem: InboxItem | null } {
-  let updatedItem: InboxItem | null = null
-  const items = state.items.map((item) => {
-    if (item.bookmarkId !== bookmarkId) {
-      return item
-    }
-    // An in-flight request must not resurrect a task the user already settled.
-    if (['kept', 'moved'].includes(item.status) && patch.status && !['kept', 'moved', 'undone'].includes(patch.status)) return item
-    updatedItem = normalizeInboxItem({
-      ...item,
-      ...patch,
-      bookmarkId: item.bookmarkId,
-      captureId: item.captureId,
-      createdAt: item.createdAt,
-      updatedAt
-    })
-    return updatedItem || item
-  })
-
-  if (!updatedItem) {
-    return {
-      state: null,
-      updatedItem: null
-    }
-  }
-  return {
-    state: {
-      ...state,
-      items
-    },
-    updatedItem
-  }
 }
 
 function normalizeInboxItem(rawItem: unknown): InboxItem | null {
@@ -447,31 +417,22 @@ function getBookmarkTree(): Promise<chrome.bookmarks.BookmarkTreeNode[]> {
   })
 }
 
-function getBookmarksBarNode(rootNode: chrome.bookmarks.BookmarkTreeNode): chrome.bookmarks.BookmarkTreeNode {
-  const candidates = rootNode?.children || []
-  return candidates.find((node) => String(node.id) === BOOKMARKS_BAR_ID) ||
-    candidates.find((node) => !node.url) ||
-    rootNode
-}
-
-function findFolderByTitle(
-  rootNode: chrome.bookmarks.BookmarkTreeNode,
-  title: string
-): chrome.bookmarks.BookmarkTreeNode | null {
-  if (!rootNode) {
-    return null
+function findInboxFolder(root: chrome.bookmarks.BookmarkTreeNode, title: string): chrome.bookmarks.BookmarkTreeNode | null {
+  const primary = normalizeInboxTitle(title)
+  const legacy = title === DEFAULT_INBOX_FOLDER_TITLE ? LEGACY_INBOX_FOLDER_TITLES.map(normalizeInboxTitle) : []
+  const matches = new Map<string, chrome.bookmarks.BookmarkTreeNode>()
+  const folders = [root]
+  for (const folder of folders) {
+    const name = normalizeInboxTitle(folder.title)
+    if (name === primary) return folder
+    if (legacy.includes(name) && !matches.has(name)) matches.set(name, folder)
+    for (const child of folder.children || []) {
+      if (!child.url && !isManagedFolder(child)) folders.push(child)
+    }
   }
-  const queue = [rootNode]
-  const normalizedTitle = normalizeInboxTitle(title)
-  while (queue.length) {
-    const node = queue.shift()
-    if (!node) {
-      continue
-    }
-    if (!node.url && normalizeInboxTitle(node.title) === normalizedTitle) {
-      return node
-    }
-    queue.push(...(node.children || []))
+  for (const name of legacy) {
+    const match = matches.get(name)
+    if (match) return match
   }
   return null
 }
@@ -484,7 +445,7 @@ async function folderExists(folderId: string): Promise<boolean> {
         resolve(false)
         return
       }
-      resolve(Boolean(nodes?.[0] && !nodes[0].url))
+      resolve(Boolean(nodes?.[0] && !nodes[0].url && !isManagedFolder(nodes[0])))
     })
   })
 }

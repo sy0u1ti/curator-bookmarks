@@ -1,5 +1,5 @@
-import { getBookmarkById, getBookmarkTree, moveBookmark } from '../shared/bookmarks-api.js'
-import { extractBookmarkData } from '../shared/bookmark-tree.js'
+import { getBookmarkById, moveBookmark } from '../shared/bookmarks-api.js'
+import { readBookmarkFolder } from '../shared/bookmark-tree.js'
 import { formatBookmarkPath } from '../shared/bookmark-path.js'
 import { findInboxItemByBookmarkId, isInboxItemPending, recordInboxUndoMove, updateInboxItem, type InboxItem } from '../shared/inbox.js'
 import type { InboxReviewMessage, InboxReviewResult } from '../shared/messages.js'
@@ -23,16 +23,14 @@ export async function reviewInboxItem(message: InboxReviewMessage, dependencies:
   if (bookmark.url !== item.url) throw new Error('书签地址已变化，旧建议不再适用；处理这条待整理后重新保存。')
   if (bookmark.parentId !== item.inboxFolderId) throw new Error('书签已移出待整理；请保留现有位置或重新保存。')
   if (message.action === 'retry') {
-    await dependencies.retry(item)
+    await dependencies.retry({ ...item, title: bookmark.title, url: bookmark.url })
     return { message: '已重新加入分析队列。' }
   }
   const path = message.action === 'accept' ? item.recommendedFolderPath : message.folderPath
   let targetId = message.action === 'accept' ? item.recommendedFolderId : message.folderId
-  const tree = await getBookmarkTree()
-  const folders = extractBookmarkData(tree[0]).folderMap
   if (targetId) {
-    const target = folders.get(targetId)
-    if (!target || !path || formatBookmarkPath(target.path) !== formatBookmarkPath(path)) {
+    const target = await readBookmarkFolder(targetId, getBookmarkById)
+    if (!target || target.managed || !path || formatBookmarkPath(target.path) !== formatBookmarkPath(path)) {
       throw new Error('目标文件夹已变化，请重新选择目录。')
     }
   } else if (message.action === 'accept' && path) {

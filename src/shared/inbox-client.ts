@@ -1,5 +1,5 @@
 import { formatBookmarkPath } from './bookmark-path.js'
-import { extractBookmarkData } from './bookmark-tree.js'
+import { collectBookmarkIds, extractBookmarkFolders } from './bookmark-tree.js'
 import { getBookmarkTree } from './bookmarks-api.js'
 import { InboxUndoUnavailableError, isInboxItemPending, type InboxItem } from './inbox.js'
 import type { InboxReviewMessage, InboxReviewResult, InboxUndoMoveMessage, InboxUndoLastMoveMessage, InboxUndoLastMoveResult } from './messages.js'
@@ -189,14 +189,13 @@ export async function loadInboxSelectableFolders(
   excludeFolderId = ''
 ): Promise<InboxSelectableFolder[]> {
   const tree = await getBookmarkTree()
-  const { folders } = extractBookmarkData(tree[0])
+  const { folders } = extractBookmarkFolders(tree[0])
   return buildInboxSelectableFoldersFromList(folders, excludeFolderId)
 }
 
 export async function loadLiveBookmarkIdSet(): Promise<Set<string>> {
   const tree = await getBookmarkTree()
-  const { bookmarkMap } = extractBookmarkData(tree[0])
-  return new Set(bookmarkMap.keys())
+  return collectBookmarkIds(tree[0])
 }
 
 export function filterLivePendingInboxItems(

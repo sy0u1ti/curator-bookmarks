@@ -1,5 +1,5 @@
 import { findDefaultNewTabSourceFolder, normalizeFolderIds } from '../newtab/folder-settings.js'
-import { extractBookmarkData } from './bookmark-tree.js'
+import { extractBookmarkFolders } from './bookmark-tree.js'
 import { ROOT_ID, STORAGE_KEYS } from './constants.js'
 import { normalizeRecentTargetFolderIds } from './folder-recommendations.js'
 import {
@@ -131,7 +131,7 @@ export async function restoreFolderReferencesAfterUndo(
         FOLDER_CLEANUP_REDIRECT_JOURNAL_KEY
       ])
       const { rootNode, error: rootReadError } = await resolveBookmarkRootNodeDetailed(options.rootNode)
-      const folderMap = rootNode ? extractBookmarkData(rootNode).folderMap : null
+      const folderMap = rootNode ? extractBookmarkFolders(rootNode).folderMap : null
 
       const recreatedMap = new Map<string, string>()
       for (const [fromId, newId] of Object.entries(initialPendingMap)) {

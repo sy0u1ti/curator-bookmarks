@@ -20,6 +20,7 @@ export {
 };
 export { setContentFullTextOperationsForTest } from '../shared/content-snapshots.js';
 export function readCatalogForTest() { return popupBookmarkCatalog; }
+export function settleActivityForTest() { return popupActivityWriteQueue; }
 `,
     resolveDir: fileURLToPath(new URL('.', import.meta.url)),
     sourcefile: 'popup-controller-regression-entry.ts',
@@ -69,8 +70,15 @@ installGlobal('window', {
 })
 installGlobal('document', { getElementById: () => null, activeElement: null })
 installGlobal('HTMLElement', class {})
+const localStorageData = {}
 installGlobal('chrome', {
   runtime: { lastError: undefined },
+  storage: {
+    local: {
+      get: async () => structuredClone(localStorageData),
+      set: async values => { Object.assign(localStorageData, structuredClone(values)) }
+    }
+  },
   tabs: {
     create: (options, callback) => { openedUrls.push(options.url); openedTabs.push(options); callback({ id: 1, ...options }) },
     query: (_options, callback) => callback([{ id: 77, url: 'https://current.example/' }]),
@@ -196,6 +204,10 @@ try {
     else chrome.permissions = originalPermissions
     controller.cleanupPopupController()
   }
+  await controller.settleActivityForTest()
+  const activity = localStorageData.curatorBookmarkNewTabActivity.records['open-tab-readiness']
+  assert.equal(activity.openCount, 2, 'only completed activations contribute to bookmark frequency')
+  assert.equal(activity.url, liveUrl)
   installBookmarks([
     bookmark('literal', 'Not found'),
     bookmark('unrelated', 'Neutral'),
@@ -693,6 +705,7 @@ try {
 
   console.log('Popup search, Enter, IME, pinyin readiness and full-text lifecycle regressions passed.')
 } finally {
+  await controller.settleActivityForTest()
   controller.cleanupPopupController()
   for (const [name, descriptor] of originalGlobals) {
     if (descriptor) Object.defineProperty(globalThis, name, descriptor)

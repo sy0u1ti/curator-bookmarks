@@ -6,7 +6,7 @@ import {
   getBookmarkById,
   getBookmarkTree
 } from '../../shared/bookmarks-api.js'
-import { buildBookmarkCatalogSnapshot } from '../../shared/bookmark-catalog.js'
+import { extractBookmarkFolders } from '../../shared/bookmark-tree.js'
 import { readConfirmedRecycleView, syncDormantRecycle } from '../../shared/dormant-recycle-journal.js'
 import { resolveRecoveryFolder } from '../../shared/recovery-references.js'
 import {
@@ -341,7 +341,7 @@ async function restoreRecycleEntriesByIds(
 
   try {
     const currentTree = await getBookmarkTree()
-    const currentFolders = buildBookmarkCatalogSnapshot({ rootNode: currentTree[0] }).extracted.folderMap
+    const currentFolders = extractBookmarkFolders(currentTree[0]).folderMap
     const folderChildCountById = new Map<string, number>()
     const stack = [...currentTree]
     while (stack.length) {

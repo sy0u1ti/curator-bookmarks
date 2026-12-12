@@ -3,17 +3,13 @@ import type {
   ContentSnapshotIndex,
   ContentSnapshotSettings
 } from './content-snapshots.js'
-import { extractBookmarkData } from './bookmark-tree.js'
+import { computeCatalogFingerprint, extractBookmarkData } from './bookmark-tree.js'
 import type {
   BookmarkCatalogVersionFingerprint,
   ExtractedBookmarkData
 } from './types.js'
 
 const BOOKMARK_CATALOG_VERSION_PREFIX = 'bookmark-catalog-v2'
-const BOOKMARK_CATALOG_HASH_SEED = 0x811c9dc5
-const BOOKMARK_CATALOG_HASH_ALT_SEED = 0x9e3779b9
-const BOOKMARK_CATALOG_HASH_MULTIPLIER = 0x01000193
-const BOOKMARK_CATALOG_HASH_ALT_MULTIPLIER = 0x85ebca6b
 
 export interface BookmarkCatalogSnapshotState {
   settings: ContentSnapshotSettings | null
@@ -105,55 +101,5 @@ function getCatalogVersionFingerprint(
     return fingerprint
   }
 
-  return {
-    bookmarkHash: hashCatalogRecords(
-      extracted.bookmarks,
-      BOOKMARK_CATALOG_HASH_SEED,
-      BOOKMARK_CATALOG_HASH_MULTIPLIER,
-      (bookmark) => [
-        bookmark.id,
-        bookmark.title,
-        bookmark.parentId,
-        bookmark.duplicateKey,
-        String(bookmark.dateAdded || 0)
-      ]
-    ),
-    folderHash: hashCatalogRecords(
-      extracted.folders,
-      BOOKMARK_CATALOG_HASH_ALT_SEED,
-      BOOKMARK_CATALOG_HASH_ALT_MULTIPLIER,
-      (folder) => [
-        folder.id,
-        folder.path,
-        String(folder.bookmarkCount || 0),
-        String(folder.folderCount || 0)
-      ]
-    )
-  }
-}
-
-function hashCatalogRecords<T extends { id: string }>(
-  records: T[],
-  seed: number,
-  multiplier: number,
-  getValues: (record: T) => unknown[]
-): string {
-  let hash = seed >>> 0
-  for (const record of records) {
-    for (const value of getValues(record)) {
-      hash = updateCatalogHash(hash, value, multiplier)
-    }
-    hash = updateCatalogHash(hash, '\u001f', multiplier)
-  }
-  return (hash >>> 0).toString(36)
-}
-
-function updateCatalogHash(hash: number, value: unknown, multiplier: number): number {
-  let next = hash >>> 0
-  const text = String(value ?? '')
-  for (let index = 0; index < text.length; index += 1) {
-    next ^= text.charCodeAt(index)
-    next = Math.imul(next, multiplier) >>> 0
-  }
-  return next >>> 0
+  return computeCatalogFingerprint(extracted.bookmarks, extracted.folders)
 }

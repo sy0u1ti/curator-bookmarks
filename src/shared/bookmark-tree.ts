@@ -23,147 +23,122 @@ const BOOKMARK_CATALOG_HASH_ALT_MULTIPLIER = 0x85ebca6b
 // Records are never mutated after extraction, so sharing them is safe.
 let previousExtraction: WeakRef<ExtractedBookmarkData> | null = null
 
-export function extractBookmarkData(
-  rootNode: chrome.bookmarks.BookmarkTreeNode | null | undefined
-): ExtractedBookmarkData {
-  const previousBookmarkMap = previousExtraction?.deref()?.bookmarkMap || null
-  const bookmarks: BookmarkRecord[] = []
+type BookmarkNode = chrome.bookmarks.BookmarkTreeNode
+type BookmarkFolders = Pick<ExtractedBookmarkData, 'folders' | 'folderMap'>
+
+export function extractBookmarkFolders(root: BookmarkNode | null | undefined): BookmarkFolders {
+  return walkBookmarkTree(root)
+}
+
+function walkBookmarkTree(
+  root: BookmarkNode | null | undefined,
+  onBookmark?: (node: BookmarkNode, url: string, path: string, ancestorIds: string[]) => void
+): BookmarkFolders {
   const folders: FolderRecord[] = []
-  const bookmarkMap = new Map<string, BookmarkRecord>()
   const folderMap = new Map<string, FolderRecord>()
-  let bookmarkHash = BOOKMARK_CATALOG_HASH_SEED >>> 0
-  let folderHash = BOOKMARK_CATALOG_HASH_ALT_SEED >>> 0
 
-  function walk(
-    node: chrome.bookmarks.BookmarkTreeNode,
-    ancestorIds: string[] = [],
-    folderPath = '',
-    managedParent = false
-  ): void {
-    const isRoot = node.id === ROOT_ID
-    const managed = managedParent || node.unmodifiable === 'managed' || node.folderType === 'managed'
-    const nodeId = String(node.id)
-    const nodeTitle = String(node.title || '')
-    const hasPathSegment = !isRoot && Boolean(nodeTitle)
-    const currentAncestorIds = hasPathSegment ? [...ancestorIds, nodeId] : ancestorIds
-    const currentPath = hasPathSegment
-      ? folderPath
-        ? `${folderPath} / ${nodeTitle}`
-        : nodeTitle
-      : folderPath
-
-    if (!node.url && !isRoot) {
-      const children = node.children || []
-      let folderCount = 0
-      let bookmarkCount = 0
-      for (const child of children) {
-        if (child.url) {
-          bookmarkCount += 1
-        } else {
-          folderCount += 1
-        }
-      }
-
-      const folder: FolderRecord = {
+  function visit(node: BookmarkNode, parentPath: string, parents: string[], managedParent: boolean): void {
+    const id = String(node.id)
+    const title = String(node.title || '')
+    const managed = managedParent || isManagedFolder(node)
+    const named = id !== ROOT_ID && Boolean(title)
+    const ancestors = named ? [...parents, id] : parents
+    const path = named ? (parentPath ? parentPath + ' / ' + title : title) : parentPath
+    let folder: FolderRecord | undefined
+    if (id !== ROOT_ID && !node.url) {
+      folder = {
         ...(managed ? { unmodifiable: 'managed' as const } : {}),
-        id: nodeId,
-        title: nodeTitle || '未命名文件夹',
-        path: currentPath,
-        normalizedTitle: normalizeText(nodeTitle),
-        normalizedPath: normalizeText(currentPath),
-        depth: currentAncestorIds.length,
-        folderCount,
-        bookmarkCount
+        id,
+        title: title || '未命名文件夹',
+        path,
+        normalizedTitle: normalizeText(title),
+        normalizedPath: normalizeText(path),
+        depth: ancestors.length,
+        folderCount: 0,
+        bookmarkCount: 0
       }
-
       folders.push(folder)
-      folderMap.set(folder.id, folder)
-      folderHash = updateCatalogRecordHash(
-        folderHash,
-        BOOKMARK_CATALOG_HASH_ALT_MULTIPLIER,
-        [
-          folder.id,
-          folder.path,
-          String(folder.bookmarkCount || 0),
-          String(folder.folderCount || 0),
-          ...(managed ? ['managed'] : [])
-        ]
-      )
+      folderMap.set(id, folder)
     }
 
     for (const child of node.children || []) {
-      if (child.url) {
-        const bookmarkId = String(child.id)
-        const title = child.title || '未命名书签'
-        const normalizedTitle = normalizeText(child.title || '')
-        const parentId = String(child.parentId || currentAncestorIds.at(-1) || '')
-        const index = typeof child.index === 'number' ? child.index : 0
-        const dateAdded = Number(child.dateAdded) || 0
-        const previous = previousBookmarkMap?.get(bookmarkId)
-        const sameUrl = previous?.url === child.url
-        let bookmark: BookmarkRecord
-        if (
-          sameUrl &&
-          previous.title === title &&
-          previous.normalizedTitle === normalizedTitle &&
-          previous.path === currentPath &&
-          previous.parentId === parentId &&
-          previous.index === index &&
-          previous.dateAdded === dateAdded &&
-          areSameIds(previous.ancestorIds, currentAncestorIds)
-        ) {
-          bookmark = previous
-        } else {
-          const { duplicateKey, domain } = sameUrl ? previous : extractUrlIdentity(child.url)
-          bookmark = {
-            id: bookmarkId,
-            title,
-            url: child.url,
-            displayUrl: sameUrl ? previous.displayUrl : displayUrl(child.url),
-            normalizedTitle,
-            normalizedUrl: sameUrl ? previous.normalizedUrl : normalizeUrl(child.url),
-            duplicateKey,
-            domain,
-            path: currentPath,
-            ancestorIds: currentAncestorIds.slice(),
-            parentId,
-            index,
-            dateAdded
-          }
-        }
-
-        bookmarks.push(bookmark)
-        bookmarkMap.set(bookmark.id, bookmark)
-        bookmarkHash = updateCatalogRecordHash(
-          bookmarkHash,
-          BOOKMARK_CATALOG_HASH_MULTIPLIER,
-          [
-            bookmark.id,
-            bookmark.title,
-            bookmark.parentId,
-            bookmark.duplicateKey,
-            String(bookmark.dateAdded || 0)
-          ]
-        )
+      const url = child.url
+      if (url) {
+        if (folder) folder.bookmarkCount++
+        onBookmark?.(child, url, path, ancestors)
       } else {
-        walk(child, currentAncestorIds, currentPath, managed)
+        if (folder) folder.folderCount++
+        visit(child, path, ancestors, managed)
       }
     }
   }
 
-  if (rootNode) {
-    walk(rootNode)
-  }
+  if (root) visit(root, '', [], false)
+  return { folders, folderMap }
+}
 
+export function extractBookmarkData(root: BookmarkNode | null | undefined): ExtractedBookmarkData {
+  const previous = previousExtraction?.deref()?.bookmarkMap
+  const bookmarks: BookmarkRecord[] = []
+  const bookmarkMap = new Map<string, BookmarkRecord>()
+  const { folders, folderMap } = walkBookmarkTree(root, (node, url, path, ancestors) => {
+    const id = String(node.id)
+    const bookmark = toBookmarkRecord(node, id, url, path, ancestors, previous?.get(id))
+    bookmarks.push(bookmark)
+    bookmarkMap.set(id, bookmark)
+  })
+  let fingerprint: BookmarkCatalogVersionFingerprint | undefined
   const extracted: ExtractedBookmarkData = {
     bookmarks,
     folders,
     bookmarkMap,
     folderMap,
-    catalogVersionFingerprint: createCatalogVersionFingerprint(bookmarkHash, folderHash)
+    get catalogVersionFingerprint() {
+      return fingerprint ??= computeCatalogFingerprint(bookmarks, folders)
+    }
   }
   previousExtraction = typeof WeakRef === 'function' ? new WeakRef(extracted) : null
   return extracted
+}
+
+function toBookmarkRecord(
+  node: BookmarkNode,
+  id: string,
+  url: string,
+  path: string,
+  ancestors: string[],
+  previous?: BookmarkRecord
+): BookmarkRecord {
+  const title = node.title || '未命名书签'
+  const parentId = String(node.parentId || ancestors.at(-1) || '')
+  const index = typeof node.index === 'number' ? node.index : 0
+  const dateAdded = Number(node.dateAdded) || 0
+  const sameUrl = previous?.url === url
+  const normalizedTitle = node.title === previous?.title && previous?.normalizedTitle
+    ? previous.normalizedTitle
+    : normalizeText(node.title)
+  if (
+    sameUrl && previous.title === title && previous.normalizedTitle === normalizedTitle &&
+    previous.path === path && previous.parentId === parentId && previous.index === index &&
+    previous.dateAdded === dateAdded && areSameIds(previous.ancestorIds, ancestors)
+  ) return previous
+
+  const { duplicateKey, domain } = sameUrl ? previous : extractUrlIdentity(url)
+  return {
+    id,
+    title,
+    url,
+    displayUrl: sameUrl ? previous.displayUrl : displayUrl(url),
+    normalizedTitle,
+    normalizedUrl: sameUrl ? previous.normalizedUrl : normalizeUrl(url),
+    duplicateKey,
+    domain,
+    path,
+    ancestorIds: ancestors.slice(),
+    parentId,
+    index,
+    dateAdded
+  }
 }
 
 function areSameIds(left: string[] | undefined, right: string[]): boolean {
@@ -178,10 +153,22 @@ function areSameIds(left: string[] | undefined, right: string[]): boolean {
   return true
 }
 
-function createCatalogVersionFingerprint(
-  bookmarkHash: number,
-  folderHash: number
+export function computeCatalogFingerprint(
+  bookmarks: readonly BookmarkRecord[],
+  folders: readonly FolderRecord[]
 ): BookmarkCatalogVersionFingerprint {
+  let bookmarkHash = BOOKMARK_CATALOG_HASH_SEED
+  let folderHash = BOOKMARK_CATALOG_HASH_ALT_SEED
+  for (const bookmark of bookmarks) {
+    bookmarkHash = updateCatalogRecordHash(bookmarkHash, BOOKMARK_CATALOG_HASH_MULTIPLIER, [
+      bookmark.id, bookmark.title, bookmark.parentId, bookmark.duplicateKey, bookmark.dateAdded || 0
+    ])
+  }
+  for (const folder of folders) {
+    folderHash = updateCatalogRecordHash(folderHash, BOOKMARK_CATALOG_HASH_ALT_MULTIPLIER, [
+      folder.id, folder.path, folder.bookmarkCount || 0, folder.folderCount || 0, folder.unmodifiable || ''
+    ])
+  }
   return {
     bookmarkHash: (bookmarkHash >>> 0).toString(36),
     folderHash: (folderHash >>> 0).toString(36)
@@ -204,6 +191,51 @@ function updateCatalogHash(hash: number, value: unknown, multiplier: number): nu
     next = Math.imul(next, multiplier) >>> 0
   }
   return next >>> 0
+}
+
+export async function readBookmarkFolder(
+  folderId: string,
+  getNode: (id: string) => Promise<BookmarkNode | null>
+): Promise<{ title: string; path: string; managed: boolean } | null> {
+  if (!folderId || folderId === ROOT_ID) return null
+  const visited = new Set<string>()
+  const segments: string[] = []
+  let title = ''
+  let managed = false
+  let id = folderId
+  while (id !== ROOT_ID) {
+    if (visited.has(id)) return null
+    visited.add(id)
+    const node = await getNode(id)
+    if (!node || node.id !== id || node.url || !node.parentId) return null
+    if (id === folderId) title = node.title || '未命名文件夹'
+    if (node.title) segments.push(node.title)
+    managed ||= isManagedFolder(node)
+    id = node.parentId
+  }
+  return { title, path: segments.reverse().join(' / '), managed }
+}
+
+export function collectBookmarkIds(root: BookmarkNode | null | undefined): Set<string> {
+  const ids = new Set<string>()
+  function visit(node: BookmarkNode): void {
+    if (node.url) ids.add(String(node.id))
+    else for (const child of node.children || []) visit(child)
+  }
+  if (root) visit(root)
+  return ids
+}
+
+export function isManagedFolder(node: BookmarkNode): boolean {
+  return node.unmodifiable === 'managed' || node.folderType === 'managed'
+}
+
+export function findWritableBookmarksBar(children: BookmarkNode[]): BookmarkNode | null {
+  const folders = children.filter(node => !node.url && !isManagedFolder(node))
+  return folders.find(node => node.id === BOOKMARKS_BAR_ID) ||
+    folders.find(node => node.folderType === 'bookmarks-bar') ||
+    folders.find(node => /bookmarks bar|书签栏/i.test(node.title)) ||
+    folders[0] || null
 }
 
 export function findBookmarksBar(

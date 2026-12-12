@@ -315,7 +315,8 @@ import {
   getSmartProgressTarget,
   normalizeSmartLoadingStep
 } from './smart-loading-progress.js'
-import { cleanSmartText, cleanSmartTitle, normalizeSmartConfidence, normalizeSmartError, normalizeSmartTextList } from './smart-text.js'
+import { cleanSmartText } from '../shared/ai-text.js'
+import { normalizeSmartConfidence, normalizeSmartError } from './smart-text.js'
 const NATURAL_SEARCH_DEBOUNCE_MS = 520
 const VIEW_NOTICE_MS = 1800
 const KEYBOARD_NAVIGATION_SETTLE_MS = 120
@@ -7628,13 +7629,13 @@ async function classifyCurrentPage({ requestMissingPermissions = false } = {}) {
     updateSmartProgressCheckpoint(runId, 3, 0.18)
     const { choices, selectedId } = smartClassifier.buildSmartFolderChoices(aiResult, state.folderMap, state.bookmarksBarNode?.id)
     updateSmartProgressCheckpoint(runId, 3, 0.58)
-    state.smartSuggestedTitle = cleanSmartTitle(aiResult.title || currentTitle, currentTitle)
-    state.smartSummary = cleanSmartText(aiResult.summary, 360)
-    state.smartContentType = cleanSmartText(aiResult.contentType, 80)
-    state.smartTopics = normalizeSmartTextList(aiResult.topics, 8, 40)
-    state.smartTags = normalizeBookmarkTags(aiResult.tags)
-    state.smartAliases = normalizeSmartTextList(aiResult.aliases, 20, 40)
-    state.smartConfidence = normalizeSmartConfidence(aiResult.confidence)
+    state.smartSuggestedTitle = aiResult.title
+    state.smartSummary = aiResult.summary
+    state.smartContentType = aiResult.contentType
+    state.smartTopics = aiResult.topics
+    state.smartTags = aiResult.tags
+    state.smartAliases = aiResult.aliases
+    state.smartConfidence = aiResult.confidence
     state.smartModel = settings.model
     state.smartExtraction = smartClassifier.buildSmartExtractionSnapshot(pageContext)
     state.smartRecommendations = choices

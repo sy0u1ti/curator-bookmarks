@@ -331,7 +331,12 @@ export async function loadAiFolderEvidence(bookmarks: readonly AiFolderMember[],
 }
 
 async function folderSourceRows(ids: string[]) {
-  const stored = await getLocalStorage([STORAGE_KEYS.contentSnapshotIndex, STORAGE_KEYS.bookmarkTagIndex], { requireSnapshot: true })
+  const stored = await getLocalStorage([STORAGE_KEYS.contentSnapshotIndex, STORAGE_KEYS.bookmarkTagIndex, STORAGE_KEYS.autoAnalyzeQueue], { requireSnapshot: true })
+  const queue = stored[STORAGE_KEYS.autoAnalyzeQueue] as { entries?: Array<{ bookmarkId: string; url: string }> } | undefined
+  const capturing = new Map<string, string>()
+  if (Array.isArray(queue?.entries)) {
+    for (const entry of queue.entries) if (entry?.bookmarkId && entry.url) capturing.set(entry.bookmarkId, entry.url)
+  }
   async function select(key: string, store: 'bookmarkTags' | 'contentSnapshots') {
     const raw = stored[key] as { migratedTo?: string; records?: Record<string, unknown>; recordCount?: number; revision?: string; updatedAt?: number } | undefined
     if (raw?.migratedTo === 'indexedDB') return readCuratorRecordsById<unknown>(store, ids, raw)
@@ -343,7 +348,8 @@ async function folderSourceRows(ids: string[]) {
   const [pages, labels] = await Promise.all([select(STORAGE_KEYS.contentSnapshotIndex, 'contentSnapshots'), select(STORAGE_KEYS.bookmarkTagIndex, 'bookmarkTags')])
   return [
     { records: Object.fromEntries(pages.map(normalizeContentSnapshotRecord).map(row => [row.bookmarkId, row])) },
-    { records: Object.fromEntries(labels.map(raw => normalizeBookmarkTagRecord(raw)).flatMap(row => row ? [[row.bookmarkId, row]] : [])) }
+    { records: Object.fromEntries(labels.map(raw => normalizeBookmarkTagRecord(raw)).flatMap(row => row ? [[row.bookmarkId, row]] : [])) },
+    capturing
   ] as const
 }
 
@@ -354,7 +360,7 @@ async function collectEvidence(bookmarks: readonly AiFolderMember[], { readMissi
   onProgress?.(0, total)
   if (!total) return []
   if (backgroundHtml && !initial.enabled) throw new Error('网页内容索引已关闭。')
-  const [snapshots, tags] = backgroundHtml ? await folderSourceRows(bookmarks.map(member => member.id)) : await Promise.all([
+  const [snapshots, tags, capturing] = backgroundHtml ? await folderSourceRows(bookmarks.map(member => member.id)) : await Promise.all([
     initial.enabled ? loadContentSnapshotIndex().catch(() => null) : null,
     loadBookmarkTagIndexReadOnly().catch(() => null)
   ])
@@ -398,7 +404,7 @@ async function collectEvidence(bookmarks: readonly AiFolderMember[], { readMissi
     let excerpt = combineExcerpts(bodyExcerpt, excerptOf(/^(?:failed|fallback)$/i.test(storedPage?.extractionStatus || '') ? '' : storedPage?.summary, ...titles),
       excerptOf(/^(?:failed|fallback)$/i.test(tag?.extraction.status || '') ? '' : tag?.summary, ...titles))
     signal?.throwIfAborted()
-    if (!excerpt && coldReads) {
+    if (!excerpt && coldReads && capturing?.get(id) !== url) {
       const context = await readPage(page, checks, denied, signal, backgroundHtml)
       signal?.throwIfAborted()
       if (context === PRIVATE_PAGE) return

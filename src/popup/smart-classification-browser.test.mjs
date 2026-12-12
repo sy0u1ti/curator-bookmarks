@@ -12,6 +12,9 @@ if (args.length && !(args.length === 2 && args[0] === '--dist')) {
   throw new Error('Usage: node src/popup/smart-classification-browser.test.mjs [--dist BUILD_DIRECTORY]')
 }
 const build = path.resolve(args[1] || 'dist')
+const model = process.env.CURATOR_QA_MODEL
+const port = Number(process.env.CURATOR_QA_PORT)
+if (model && (!Number.isInteger(port) || port < 1 || port > 65535)) throw new Error('Set CURATOR_QA_PORT to the local model server port')
 const { buildId } = JSON.parse(await readFile(path.join(build, 'build-info.json'), 'utf8'))
 const binary = process.env.EGO_LITE_EXECUTABLE || (process.platform === 'win32'
   ? path.join(process.env.ProgramFiles, 'Citro Labs/ego lite/Application/ego.exe') : '')
@@ -42,11 +45,19 @@ async function ego(script) {
 
 try {
   await new Promise((resolve, reject) => { browser.once('spawn', resolve); browser.once('error', reject) })
-  const scenario = new URL('../testing/smart-classification.fixture.mjs', import.meta.url).href
-  await bundleFixture({ entryPoints: ['src/testing/qa-folder-index-worker.ts'], outfile: path.join(root, 'qa-index-body.js'), bundle: true, format: 'esm', platform: 'browser' })
+  const scenario = new URL(model ? '../testing/smart-classification-live.fixture.mjs' : '../testing/smart-classification.fixture.mjs', import.meta.url).href
+  if (model) {
+    await bundleFixture({
+      stdin: {
+        contents: "export { readFolderIndexStatus } from './ai-folder-index-store.ts'; export { loadBookmarkTagIndexReadOnly } from './bookmark-tags.ts'",
+        resolveDir: path.resolve('src/shared')
+      },
+      outfile: path.join(root, 'qa-index.js'), bundle: true, format: 'iife', globalName: 'qaIndex', platform: 'browser'
+    })
+  } else await bundleFixture({ entryPoints: ['src/testing/qa-folder-index-worker.ts'], outfile: path.join(root, 'qa-index-body.js'), bundle: true, format: 'esm', platform: 'browser' })
   const file = path.join(root, 'run.mjs')
   await writeFile(file, 'import { runChecks } from ' + JSON.stringify(scenario) + ';\nawait runChecks(' +
-    JSON.stringify({ root, profile, build, buildId, screenshotDir }) + ');\n')
+    JSON.stringify({ root, profile, build, buildId, screenshotDir, model, port }) + ');\n')
   await ego('await import(' + JSON.stringify(pathToFileURL(file).href) + ')')
 } finally {
   try {

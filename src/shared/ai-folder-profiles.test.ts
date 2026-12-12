@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { buildProfiledAiFolderCandidates, createAiFolderProfileIndex } from './ai-folder-profiles.js'
+import { buildProfiledAiFolderCandidates, createAiFolderProfileIndex, findSupportedFolder } from './ai-folder-profiles.js'
 import { normalizeAiFolderDecision, toAiFolderCandidatePayload } from './ai-runtime.js'
 
 const folders = ['net', 'social'].map(id => ({ id, title: '网络', path: '工具 / 网络', depth: 2 }))
@@ -65,4 +65,35 @@ test('模型明确要求人工确认时，即使兼容字段提到现有路径�
   assert.equal(decision.folderId, '')
   assert.equal(decision.folderPath, '')
   assert.equal(normalizeAiFolderDecision(null, candidates, '工具 / 网络').kind, 'manual_review')
+})
+
+test('同一视频服务跟随用户已有分类，目录名称、顺序和模型打分不能代替实际收藏', () => {
+  const choices = [{ id: 'tools', title: '工具' }, { id: 'media', title: '媒体' }]
+  const page = { title: '在线压缩视频', url: 'https://video.example/convert', mainText: 'MP4 压缩，视频剪辑和转码，转换视频格式' }
+  const similar = '在线压缩视频，MP4 转码，剪辑与格式转换'
+  const unrelated = '最近新闻，财经资讯，报纸杂志'
+  for (const preferred of ['tools', 'media']) {
+    const other = preferred === 'tools' ? 'media' : 'tools'
+    const profile = createAiFolderProfileIndex([
+      member('video', preferred, similar), member('news', other, unrelated), member('self', other, similar, page.url)
+    ])
+    const ranked = buildProfiledAiFolderCandidates(choices, profile, page)
+    assert.equal(ranked[0].folderId, preferred)
+    assert.equal(findSupportedFolder(ranked), preferred)
+    assert.equal(findSupportedFolder([...ranked].reverse()), preferred)
+    assert.ok(!('support' in toAiFolderCandidatePayload(ranked[0])))
+  }
+  for (const excerpts of [[similar, similar], [unrelated, unrelated], ['视频', ''], ['', '']]) {
+    const profile = createAiFolderProfileIndex(choices.map((folder, index) => member(folder.id, folder.id, excerpts[index], page.url + index)))
+    const ranked = buildProfiledAiFolderCandidates(choices, profile, page)
+    assert.equal(findSupportedFolder(ranked), '')
+  }
+  const generic = createAiFolderProfileIndex([member('other', 'tools', '在线免费，支持下载')])
+  assert.equal(findSupportedFolder(buildProfiledAiFolderCandidates(choices, generic, { ...page, mainText: '在线免费，支持下载' })), '')
+  const alternatives = [5, 4].map((score, index) => ({
+    folderId: choices[index].id, title: choices[index].title, folderPath: choices[index].title, depth: 1,
+    support: { terms: 3, score }, memberProfile: { bookmark_count: 2, content_count: 2, topics: [], examples: [] }
+  }))
+  assert.equal(findSupportedFolder(alternatives), '')
+  assert.equal(findSupportedFolder(alternatives.reverse()), '')
 })

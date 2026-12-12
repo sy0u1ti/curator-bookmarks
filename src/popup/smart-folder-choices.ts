@@ -1,7 +1,9 @@
+import { findSupportedFolder, hasClearFolderLead } from '../shared/ai-folder-profiles.js'
 import type { AiFolderCandidate } from '../shared/ai-runtime.js'
 import { splitBookmarkPath } from '../shared/bookmark-path.js'
 import { BOOKMARKS_BAR_ID, ROOT_ID } from '../shared/constants.js'
-import type { PopupSmartAiResult, PopupSmartFolderLike } from './smart-classifier.js'
+import type { BookmarkClassification } from '../shared/ai-bookmark-classification.js'
+import type { PopupSmartFolderLike } from './smart-classifier.js'
 import { getLastPathSegment, normalizeSmartConfidence, normalizeSmartFolderPath } from './smart-text.js'
 export interface PopupSmartRecommendation {
   id: string
@@ -16,9 +18,10 @@ export interface PopupSmartRecommendation {
 }
 
 export function buildSmartFolderChoices(
-  ai: Pick<PopupSmartAiResult, 'existingFolders' | 'newFolder'> & { alternatives: AiFolderCandidate[] },
+  ai: Pick<BookmarkClassification, 'existingFolders' | 'newFolder'> & { alternatives: AiFolderCandidate[]; supportedFolderId?: string },
   live: ReadonlyMap<string, PopupSmartFolderLike>, barId = BOOKMARKS_BAR_ID
 ) {
+  const supported = ai.supportedFolderId ?? findSupportedFolder(ai.alternatives)
   const ratings = new Map(ai.existingFolders.map(item => [item.folderId, item]))
   const existing: Array<PopupSmartRecommendation & { preselect: boolean }> = []
   for (const candidate of ai.alternatives) {
@@ -26,8 +29,7 @@ export function buildSmartFolderChoices(
     if (!folder || folder.id === ROOT_ID || folder.unmodifiable === 'managed') continue
     const rating = ratings.get(folder.id), local = candidate.localFit
     const confidence = normalizeSmartConfidence(rating ? rating.confidence : local?.score)
-    const hasContent = Boolean(candidate.memberProfile?.content_count)
-    const preselect = Boolean(rating && hasContent && confidence >= 0.65)
+    const preselect = folder.id === supported && confidence >= 0.65 && hasClearFolderLead(ai.existingFolders, folder.id)
     const scoreLabel = rating ? 'AI 匹配度' : '本地匹配度'
     let reason = rating?.reason || local?.reason || '缺少内容依据，作为手动备选。'
     if (rating && !candidate.memberProfile?.bookmark_count) reason = '仅按目录名称和路径估计，暂无成员内容佐证。'
@@ -55,6 +57,8 @@ export function buildSmartFolderChoices(
   existing.sort((left, right) => Number(right.preselect) - Number(left.preselect) || right.confidence - left.confidence)
   const offerNew = Boolean(newPath && !duplicates.length && existing.length)
   const choices: PopupSmartRecommendation[] = existing.slice(0, offerNew ? 2 : 3)
+  const personalMatch = supported && existing.find(choice => choice.folderId === supported)
+  if (personalMatch && !choices.includes(personalMatch)) choices[choices.length - 1] = personalMatch
   if (offerNew) choices.push({ id: 'new-folder', kind: 'new', title: getLastPathSegment(newPath), path: newPath,
     confidence: normalizeSmartConfidence(ai.newFolder.confidence), scoreLabel: 'AI 适合度', reason: ai.newFolder.reason || '如需单独归类，可选择新建此目录。' })
   return { choices, selectedId: existing[0]?.preselect ? existing[0].id : '' }

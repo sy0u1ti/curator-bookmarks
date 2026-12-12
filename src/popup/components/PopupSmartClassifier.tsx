@@ -755,6 +755,8 @@ function PopupSmartResult({
 }) {
   const selected = state.recommendations.find(item => item.selected)
   const canSave = Boolean(selected && !state.saving && !state.saved)
+  const needsSelection = !selected && !state.saving && !state.saved
+  const saveLabel = needsSelection ? '先选文件夹' : selected?.isNew ? '新建并保存' : '确认保存'
 
   return (
     <article className={resultCardClass}>
@@ -784,6 +786,7 @@ function PopupSmartResult({
               data-smart-recommendation={recommendation.id}
               aria-label={[recommendation.isNew ? '新建' : '', recommendation.path || recommendation.title, (recommendation.scoreLabel || '匹配度') + ' ' + recommendation.confidence + '%'].filter(Boolean).join('，')}
               aria-pressed={recommendation.selected}
+              aria-description={recommendation.reason || undefined}
               title={recommendation.reason || undefined}
               onClick={() => handlers?.onRecommendationSelect?.(recommendation.id)}
               key={recommendation.id}
@@ -825,7 +828,10 @@ function PopupSmartResult({
           取消
         </Button>
         <Button
-          className={state.saved ? savedActionButtonClass : primaryActionButtonClass}
+          className={cx(
+            state.saved ? savedActionButtonClass : primaryActionButtonClass,
+            needsSelection && 'disabled:opacity-45'
+          )}
           type="button"
           data-smart-action="save"
           disabled={!canSave}
@@ -859,7 +865,7 @@ function PopupSmartResult({
                       <path d="M3.5 8.5 L6.5 11.5 L12.5 4.5" />
                     </svg>
                   ) : null}
-                  <span>{state.saved ? '已保存' : selected?.isNew ? '新建并保存' : '确认保存'}</span>
+                  <span>{state.saved ? '已保存' : saveLabel}</span>
                 </span>
               )}
             </span>

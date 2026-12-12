@@ -1703,6 +1703,15 @@ function testFolderCandidatesAndDecision(): void {
   assert(validateKnownFolderId('2', candidates).folderPath === 'Bookmarks / Dev / AI', 'known folder id should resolve')
   assertThrowsKind(() => validateKnownFolderId('missing', candidates), 'schema')
 
+  const byPath = buildAiFolderCandidates([
+    { id: 'dev', title: 'Dev', path: 'Bar / Dev', depth: 2 },
+    { id: 'bar', title: 'Bar', path: 'Bar', depth: 1 },
+    { id: 'tools', title: 'Tools', path: 'Bar → Developer / Tools', depth: 3 },
+    { id: 'managed', title: 'Managed', path: 'Bar / Developer', depth: 2, unmodifiable: 'managed' }
+  ], { currentFolderPath: 'Bar / Developer / Tools' })
+  assert(byPath.map(folder => folder.folderId).join(',') === 'tools,bar,dev', 'only complete path segments should count as ancestors')
+  assert(byPath[0].folderPath === 'Bar / Developer / Tools', 'path separators must match both classification entry points')
+
   const existingDecision = normalizeAiFolderDecision({
     kind: 'existing',
     folder_id: '2',
@@ -2104,9 +2113,9 @@ async function testResponseFormatFallback(): Promise<void> {
 
   assert(calls.length === 2, 'json_schema rejection should trigger a compatibility retry')
   assert((calls[0]?.response_format as any)?.type === 'json_schema', 'first attempt should request json_schema')
-  assert((calls[1]?.response_format as any)?.type === 'json_object', 'first fallback should retain JSON mode')
+  assert(!('response_format' in calls[1]), 'the provider rejected the whole response_format parameter')
   assert(result.data.action === 'keep', 'fallback attempt should succeed')
-  assert(result.metadata.structuredOutputMode === 'json_object', 'metadata should expose the successful fallback mode')
+  assert(result.metadata.structuredOutputMode === 'prompt', 'metadata should expose the successful fallback mode')
 }
 
 async function testResponsesInvalidSchemaFallback(): Promise<void> {

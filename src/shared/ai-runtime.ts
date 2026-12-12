@@ -1,3 +1,4 @@
+import { splitAiFolderPath } from './ai-text.js'
 import {
   extractAiErrorMessage,
   extractAnthropicMessagesJsonText,
@@ -89,6 +90,7 @@ export interface AiRuntimeResult<T> {
 export interface AiStructuredRequest<T> {
   settings: AiProviderSettings
   schema: JsonSchema
+  outputSchema?: JsonSchema
   schemaName: string
   systemPrompt: string
   userPrompt: string
@@ -103,6 +105,8 @@ export interface AiStructuredRequest<T> {
   deadlineAtMs?: number
   fetchImpl?: typeof fetch
   retry?: boolean
+  repairInstruction?: string
+  compactInput?: () => { userPrompt: string; validate: (data: T) => void }
   validate?: (data: T) => void
 }
 
@@ -145,6 +149,7 @@ export interface AiFolderCandidate {
   title: string
   depth: number
   memberProfile?: AiFolderMemberProfile
+  support?: { terms: number; score: number }
   localFit?: { score: number; basis: 'members' | 'name' | 'none'; reason: string }
 }
 
@@ -581,9 +586,11 @@ interface AiCompatibilityState {
   mode: AiStructuredOutputMode
   omitDefaultReasoning: boolean
   mergeSystemPrompt: boolean
+  rejectedPromptLength?: number
   warnings: string[]
   expiresAt: number
 }
+const CLASSIFICATION_CONTEXT_RESERVE = 1800
 const AI_COMPATIBILITY_CACHE_LIMIT = 128
 const AI_COMPATIBILITY_CACHE_TTL_MS = 10 * 60 * 1000
 const aiCompatibilityCache = new Map<string, AiCompatibilityState>()
@@ -610,6 +617,7 @@ function rememberAiCompatibility(key: string, state: AiCompatibilityState): void
 export async function requestStructuredAiOutput<T>({
   settings,
   schema,
+  outputSchema = schema,
   schemaName,
   systemPrompt,
   userPrompt,
@@ -619,6 +627,8 @@ export async function requestStructuredAiOutput<T>({
   deadlineAtMs,
   fetchImpl = fetch,
   retry = true,
+  repairInstruction,
+  compactInput,
   validate
 }: AiStructuredRequest<T>): Promise<AiRuntimeResult<T>> {
   ensureAiProviderConfigured(settings)
@@ -634,18 +644,30 @@ export async function requestStructuredAiOutput<T>({
     const catalog = (await loadModelsDevSnapshot()).cache?.catalog
     settings.modelMetadata = findModelsDevModel(catalog, settings)
   }
-  const cacheKey = getCompatibilityCacheKey(settings, schema, schemaName)
+  const cacheKey = getCompatibilityCacheKey(settings, outputSchema, schemaName)
   const cached = aiCompatibilityCache.get(cacheKey)
   const compatibility: AiCompatibilityState = cached && cached.expiresAt > startedAtMs
     ? { ...cached, warnings: cached.warnings.slice() }
     : { apiStyle: resolveAiApiStyle(settings), mode: 'json_schema', omitDefaultReasoning: false, mergeSystemPrompt: false, warnings: [], expiresAt: 0 }
-  const strictSchema = compileStrictJsonSchema(schema)
+  const strictSchema = compileStrictJsonSchema(outputSchema)
   const maxAttempts = retry ? 8 : 1
   let repairAttemptsLeft = retry ? 1 : 0
   let transientRetriesLeft = retry ? 2 : 0
   let protocolRetriesLeft = settings.apiStyle === 'auto' && retry ? 1 : 0
   let effectiveUserPrompt = userPrompt
   let repaired = false
+  const shrinkInput = () => {
+    const compact = compactInput?.()
+    compactInput = undefined
+    if (!compact || compact.userPrompt.length >= userPrompt.length) return false
+    userPrompt = compact.userPrompt
+    effectiveUserPrompt = userPrompt
+    validate = compact.validate
+    return true
+  }
+  const context = settings.modelMetadata?.model.context
+  const knownOversize = compatibility.rejectedPromptLength && userPrompt.length >= compatibility.rejectedPromptLength
+  if (knownOversize || (context && userPrompt.length > context - CLASSIFICATION_CONTEXT_RESERVE)) shrinkInput()
 
   for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
     throwIfAiRequestUnavailable(signal, deadline, budgetMs)
@@ -658,7 +680,7 @@ export async function requestStructuredAiOutput<T>({
     let rawText = ''
     try {
       const requestBody = buildAiPromptRequestBody({
-        settings: effectiveSettings, schema, strictSchema, schemaName, systemPrompt, userPrompt: effectiveUserPrompt
+        settings: effectiveSettings, schema: outputSchema, strictSchema, schemaName, systemPrompt, userPrompt: effectiveUserPrompt
       }, { structuredOutputMode: compatibility.mode, mergeSystemPrompt: compatibility.mergeSystemPrompt })
       const payload = await requestAiProviderPayload({
         endpoint, settings: effectiveSettings, requestBody, signal, timeoutMs: requestTimeoutMs,
@@ -698,6 +720,13 @@ export async function requestStructuredAiOutput<T>({
       }
     } catch (error) {
       const failure = normalizeAiRuntimeError(error)
+      if (attempt < maxAttempts && compactInput && isContextLengthError(failure)) {
+        const rejectedLength = userPrompt.length
+        if (shrinkInput()) {
+          compatibility.rejectedPromptLength = rejectedLength
+          continue
+        }
+      }
       const effort = resolveReasoningRequest(effectiveSettings).effort
       if (effort && isReasoningEffortCompatibilityError(failure)) {
         const explicitEffort = normalizeReasoningEffortValue(settings.reasoningEffort)
@@ -711,7 +740,7 @@ export async function requestStructuredAiOutput<T>({
         continue
       }
       if (attempt < maxAttempts && compatibility.mode !== 'prompt' && isStructuredFormatCompatibilityError(failure)) {
-        compatibility.mode = compatibility.apiStyle === 'anthropic_messages'
+        compatibility.mode = compatibility.apiStyle === 'anthropic_messages' || rejectsEntireFormatParameter(failure)
           ? 'prompt' : getLessStrictOutputMode(compatibility.mode)
         compatibility.warnings.push(compatibility.mode === 'prompt' ? '服务商不支持输出格式约束，已使用提示词与本地结构校验。' : '服务商不支持严格 Schema，已使用 JSON 模式与本地结构校验。')
         continue
@@ -737,7 +766,9 @@ export async function requestStructuredAiOutput<T>({
         if (repairAttemptsLeft <= 0) throw failure
         repairAttemptsLeft -= 1
         repaired = true
-        effectiveUserPrompt = buildRepairUserPrompt(userPrompt, schemaName, rawText, failure)
+        effectiveUserPrompt = repairInstruction
+          ? userPrompt + '\n' + repairInstruction
+          : buildRepairUserPrompt(userPrompt, schemaName, rawText, failure)
       } else {
         if (transientRetriesLeft <= 0) throw failure
         transientRetriesLeft -= 1
@@ -779,28 +810,37 @@ function getLessStrictOutputMode(mode: AiStructuredOutputMode): AiStructuredOutp
   return 'prompt'
 }
 
+let folderPathCollator: Intl.Collator | undefined
+
 export function buildAiFolderCandidates(
   folders: Array<{ id?: unknown; title?: unknown; path?: unknown; depth?: unknown; unmodifiable?: unknown }>,
   options: { currentFolderPath?: unknown; limit?: number } = {}
 ): AiFolderCandidate[] {
   const limit = Math.max(1, Math.round(Number(options.limit) || 260))
-  const currentFolderPath = normalizeFolderPath(options.currentFolderPath)
-  const candidates = folders.filter(folder => folder.unmodifiable !== 'managed' && String(folder.id) !== '0').map((folder): AiFolderCandidate => ({
-      folderId: String(folder.id || '').trim(),
-      folderPath: normalizeFolderPath(folder.path || folder.title),
-      title: String(folder.title || '').trim(),
-      depth: Math.max(0, Math.round(Number(folder.depth) || 0))
-    })).filter(folder => folder.folderId && (folder.folderPath || folder.title))
-    .sort((left, right) => {
-      const leftCurrent = currentFolderPath && currentFolderPath.startsWith(normalizeFolderPath(left.folderPath)) ? -1 : 0
-      const rightCurrent = currentFolderPath && currentFolderPath.startsWith(normalizeFolderPath(right.folderPath)) ? -1 : 0
-      return (
-        leftCurrent - rightCurrent ||
-        right.depth - left.depth ||
-        left.folderPath.localeCompare(right.folderPath, 'zh-Hans-CN')
-      )
-    })
+  const currentPath = splitAiFolderPath(options.currentFolderPath)
+  const ancestors = new Set<string>()
+  while (currentPath.length) {
+    ancestors.add(currentPath.join(' / '))
+    currentPath.pop()
+  }
 
+  const candidates: AiFolderCandidate[] = []
+  for (const folder of folders) {
+    const folderId = String(folder.id || '').trim()
+    if (!folderId || folderId === '0' || folder.unmodifiable === 'managed') continue
+    const title = String(folder.title || '').trim()
+    const folderPath = normalizeFolderPath(folder.path || title)
+    if (!title && !folderPath) continue
+    candidates.push({ folderId, folderPath, title, depth: Math.max(0, Math.round(Number(folder.depth) || 0)) })
+  }
+
+  if (candidates.length <= 1) return candidates
+  const collator = folderPathCollator ??= new Intl.Collator('zh-Hans-CN')
+  candidates.sort((left, right) =>
+    Number(ancestors.has(right.folderPath)) - Number(ancestors.has(left.folderPath)) ||
+    right.depth - left.depth ||
+    collator.compare(left.folderPath, right.folderPath)
+  )
   return dedupeFolderCandidates(candidates).slice(0, limit)
 }
 
@@ -1510,6 +1550,22 @@ function isParameterRejection(error: AiRuntimeError): boolean {
   return !/api.?key|auth|credential|quota|billing|model_not_found|deployment_not_found/i.test(String(details?.parameter || '') + ' ' + String(details?.code || ''))
 }
 
+function isContextLengthError(error: AiRuntimeError): boolean {
+  if (error.kind !== 'provider' || ![400, 413, 422].includes(Number(error.status))) return false
+  const text = getAiCompatibilityErrorText(error)
+  if (/quota|billing|authenticat|rate.limit|api.?key/i.test(text)) return false
+  if (error.status === 413 || /context_length_exceeded|exceed_context_size|maximum context length/i.test(text)) return true
+  return /context (?:window|length|size).{0,40}(?:exceed|too (?:long|large))|exceeds? .{0,32}context (?:window|length|size)/i.test(text) ||
+    /(?:input|prompt).{0,30}(?:too long|exceeds? .{0,16}(?:token|context))|上下文.{0,10}(?:超|过长)/i.test(text)
+}
+
+function rejectsEntireFormatParameter(error: AiRuntimeError): boolean {
+  const text = getAiCompatibilityErrorText(error)
+  if (/schema|json_object|(?:response_format|text\.format)(?:\.|\[)/i.test(text)) return false
+  return /response_format|text\.format|response_?mime_?type/i.test(text) &&
+    /unknown|unrecognized|unexpected|unsupported|not supported|does not support|not permitted|not allowed|不支持/i.test(text)
+}
+
 function isStructuredFormatCompatibilityError(error: AiRuntimeError): boolean {
   if (!isParameterRejection(error)) return false
   const text = getAiCompatibilityErrorText(error)
@@ -1543,10 +1599,7 @@ function isAbortError(error: unknown): boolean {
 }
 
 function normalizeFolderPath(value: unknown): string {
-  return String(value || '')
-    .split(/\s*(?:->|\/|>|›|»|\\|·|•|→|➜)\s*/g).flatMap(segment => { const mappedResult = segment.replace(/\s+/g, ' ').trim(); return mappedResult ? [mappedResult] : [] })
-    .slice(0, 5)
-    .join(' / ')
+  return splitAiFolderPath(value).join(' / ')
 }
 
 function dedupeFolderCandidates(candidates: AiFolderCandidate[]): AiFolderCandidate[] {

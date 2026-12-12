@@ -34,11 +34,24 @@ test('existing first even with a 93% new path; only a supported confident existi
   const strong = buildSmartFolderChoices({ existingFolders: [rate('net', 0.81)], newFolder: propose(), alternatives }, live)
   assert.deepEqual(strong.choices.map(row => row.kind), ['existing', 'existing', 'new'])
   assert.equal(strong.selectedId, 'folder:net'); assert.equal(strong.choices[0].confidence, 0.81)
+  const tied = buildSmartFolderChoices({ existingFolders: [rate('net', 1), rate('news', 0.98)], newFolder: propose(), alternatives }, live)
+  assert.equal(tied.selectedId, '')
+  const preparing = buildSmartFolderChoices({ existingFolders: [rate('net', 1)], newFolder: propose(), alternatives, supportedFolderId: '' }, live)
+  assert.equal(preparing.selectedId, '')
+  const wrong = buildSmartFolderChoices({ existingFolders: [rate('net', 1)], newFolder: propose(), alternatives: candidates() }, live)
+  assert.equal(wrong.selectedId, '')
   const weak = buildSmartFolderChoices({ existingFolders: [rate('net', 0.28)], newFolder: propose(), alternatives }, live)
   assert.equal(weak.selectedId, '')
   const noText = buildSmartFolderChoices({ existingFolders: [rate('social', 0.92)], newFolder: propose(), alternatives }, live)
   assert.equal(noText.selectedId, '')
   assert.match(noText.choices[0].reason, /名称/)
+})
+
+test('a strong local match stays visible when the model ignores it and proposes a new folder', () => {
+  const alternatives = candidates({ title: 'IP 检测', url: 'https://check.example/', mainText: '公网 IP 和 DNS 检测' })
+  const result = buildSmartFolderChoices({ existingFolders: [rate('social', 1), rate('news', 0.99)], newFolder: propose(), alternatives }, live)
+  assert.ok(result.choices.some(row => row.folderId === 'net'))
+  assert.equal(result.selectedId, '')
 })
 
 test('one available folder puts new second; no writable folders, duplicate paths and stale IDs never become a default new folder', () => {

@@ -98,6 +98,22 @@ function fixture(context: TestContext, popup = false) {
   return { local, gets, writes, checks, asked, requests, changed, added, removed, ports, snapshot, tag }
 }
 
+test('the indexer leaves a queued snapshot to its owner and still reads unrelated pages', async context => {
+  const env = fixture(context)
+  const captured = member('queued'), changed = member('changed'), other = member('other')
+  env.local[keys.autoAnalyzeQueue] = { entries: [
+    { bookmarkId: captured.id, url: captured.url }, { bookmarkId: changed.id, url: captured.url }
+  ] }
+  const options = { readMissing: true, backgroundHtml: () => null }
+  const evidence = await loadAiFolderEvidence([captured, changed, other], options)
+  assert.equal(evidence[0].excerpt, '')
+  assert.deepEqual(env.requests.map(request => request.url).sort(), [changed.url, other.url])
+  env.snapshot(captured, { summary: 'The saved summary is ready.' })
+  const [warm] = await loadAiFolderEvidence([captured], options)
+  assert.equal(warm.excerpt, 'The saved summary is ready.')
+  assert.equal(env.requests.length, 2)
+})
+
 test('cache-only in a worker: actual bodies win over metadata and stay with their own bookmark', async context => {
   const env = fixture(context)
   env.local[keys.contentSnapshotSettings] = { saveFullText: false }

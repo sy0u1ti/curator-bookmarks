@@ -66,8 +66,8 @@ assert.match(
 )
 
 const queueProcessor = readFunction(
-  'processNextAutoAnalyzeQueueEntry',
-  'getAutoAnalyzeTreeContext'
+  'processAutoAnalyzeQueueEntry',
+  'invalidateAutoAnalyzeFolders'
 )
 assert.match(
   queueProcessor,
@@ -86,12 +86,12 @@ assert.match(
 )
 assert.ok(
   queueProcessor.indexOf('scheduleAutoAnalyzeQueueAlarm(AUTO_ANALYZE_QUEUE_WATCHDOG_MS)') <
-    queueProcessor.indexOf('runAutoAnalysisForBookmark(entry, treeContext)'),
+    queueProcessor.indexOf('runAutoAnalysisForBookmark(entry)'),
   'a persistent watchdog alarm must be armed before long page and AI requests begin'
 )
 const queueLoop = readFunction(
   'processAutoAnalyzeQueue',
-  'processNextAutoAnalyzeQueueEntry'
+  'processAutoAnalyzeQueueEntry'
 )
 assert.match(
   queueLoop,
@@ -181,13 +181,13 @@ assert.doesNotMatch(
   /clearAutoAnalyzeStatusForBookmark/,
   'an individual queue entry must not clear the shared queue status'
 )
-const latestRead = runAnalysis.indexOf('let latestBookmark = await getBookmarkById(bookmarkId)')
+const latestRead = runAnalysis.indexOf('const latestBookmark = await getBookmarkById(bookmarkId)')
 const conflictCheck = runAnalysis.indexOf('getAutoBookmarkMutationConflict(bookmark, latestBookmark)')
 const baseTagPersist = runAnalysis.indexOf(
   'await persistAutoBookmarkTagAnalysis({',
   runAnalysis.indexOf('const preMutationFolderPath')
 )
-const folderCreate = runAnalysis.indexOf('await ensureBookmarkFolderPath(recommendation.path)')
+const folderCreate = runAnalysis.indexOf('await ensureBookmarkFolderPath(recommendation.path, analysis.supportedFolder?.id)')
 const postFolderRead = runAnalysis.indexOf(
   'await getBookmarkById(bookmarkId)',
   folderCreate
@@ -211,22 +211,22 @@ assert.ok(
 )
 assert.match(
   runAnalysis,
-  /return withAvailabilityAutoAnalysisMutationLock\(async \(\) => \{/,
+  /return withAvailabilityAutoAnalysisMutationLock\(\(\) => commitAutoAnalysis\(analysis, recommendation\)\)/,
   'post-AI bookmark writes must share the global availability mutation lock'
 )
-const targetFolderValidation = runAnalysis.indexOf(
-  'const freshTreeContext = await buildAutoAnalyzeTreeContext()'
-)
+const targetFolderValidation = runAnalysis.indexOf('!await isCurrentAutoTarget(recommendation)')
 assert.ok(
-  targetFolderValidation > conflictCheck &&
-    targetFolderValidation < baseTagPersist &&
-    runAnalysis.indexOf('currentTargetFolder', targetFolderValidation) <
-      runAnalysis.indexOf('ensureBookmarkFolderPath', targetFolderValidation),
-  'an existing AI target folder must be refreshed and validated inside the lock before mutations'
+  targetFolderValidation > conflictCheck && targetFolderValidation < baseTagPersist,
+  'an existing target must be checked inside the lock before writing'
 )
 assert.match(
   runAnalysis,
-  /targetFolderChanged[\s\S]*recommendation: null[\s\S]*return/,
+  /await readBookmarkFolder\(recommendation\.folderId, getBookmarkById\)[\s\S]*!target\.managed[\s\S]*target\.title === recommendation\.title[\s\S]*=== recommendation\.path/,
+  'target validation must use the complete live folder path and reject managed folders'
+)
+assert.match(
+  runAnalysis,
+  /const targetConflict =[\s\S]*completeAutoAnalysisWithMutationConflict\([\s\S]*?, null\s*\)[\s\S]*return targetConflict\(initialBookmark\)/,
   'a changed or deleted target folder must fall back to review without retaining a stale target'
 )
 
@@ -235,7 +235,7 @@ const recommendationBranchStart = runAnalysis.indexOf('if (!recommendation)', co
 const conflictBranch = runAnalysis.slice(conflictBranchStart, recommendationBranchStart)
 assert.match(
   conflictBranch,
-  /await completeAutoAnalysisWithMutationConflict\([\s\S]*return/,
+  /return completeAutoAnalysisWithMutationConflict\(/,
   'a changed bookmark must use the non-mutating conflict completion path'
 )
 assert.doesNotMatch(
@@ -250,27 +250,12 @@ const conflictCompletion = readFunction(
 assert.match(
   conflictCompletion,
   /await persistAutoBookmarkTagAnalysis\([\s\S]*status: 'needs-review'[\s\S]*未自动移动或改名/,
-  'a changed bookmark must retain analysis data and require review without mutation'
-)
-
-assert.match(
-  runAnalysis,
-  /getNonInboxAutoMutationBlockReason\(aiResult, recommendation, pageContext\)[\s\S]*shouldAutoMoveRecommendation = inboxItem[\s\S]*: canMutateNonInboxBookmark[\s\S]*shouldAutoRename = \(inboxItem \? shouldAutoMoveRecommendation : canMutateNonInboxBookmark\) &&[\s\S]*meetsAiConfidenceThreshold\(aiResult\.confidence, AUTO_CLASSIFY_MUTATION_MIN_CONFIDENCE\)/,
-  'rename must honor Inbox movement choice and the non-Inbox mutation safety gate'
-)
-const mutationGate = readFunction(
-  'getNonInboxAutoMutationBlockReason',
-  'normalizeAutoAiResult'
+  'a title or parent change must retain analysis data and require review without mutation'
 )
 assert.match(
-  mutationGate,
-  /aiResult\.confidence < AUTO_CLASSIFY_MUTATION_MIN_CONFIDENCE[\s\S]*recommendation\.confidence < AUTO_CLASSIFY_MUTATION_MIN_CONFIDENCE/,
-  'both overall and folder confidence must meet the local threshold'
-)
-assert.match(
-  mutationGate,
-  /\['ok', 'remote', 'combined'\]\.includes\(extractionStatus\)[\s\S]*contentLength >= AUTO_CLASSIFY_MUTATION_MIN_CONTENT_LENGTH/,
-  'automatic mutation requires a reliable extraction status and useful content'
+  conflictCompletion,
+  /if \(latestBookmark\.url !== bookmarkRecord\.url\) return stopOutdatedAnalysis\(entry, inboxItem\)[\s\S]*await persistAutoBookmarkTagAnalysis/,
+  'a URL change must stop before writing tags'
 )
 
 const finalCommit = runAnalysis.slice(runAnalysis.indexOf('const preMutationFolderPath'))
@@ -314,8 +299,8 @@ assert.match(
 )
 assert.match(
   source,
-  /chrome\.bookmarks\.onCreated\.addListener\([\s\S]*?invalidateAutoAnalyzeTreeContext\(\)[\s\S]*?chrome\.bookmarks\.onRemoved\.addListener\([\s\S]*?invalidateAutoAnalyzeTreeContext\(\)[\s\S]*?chrome\.bookmarks\.onChanged\.addListener\([\s\S]*?invalidateAutoAnalyzeTreeContext\(\)[\s\S]*?chrome\.bookmarks\.onMoved\.addListener\([\s\S]*?invalidateAutoAnalyzeTreeContext\(\)/,
-  'every bookmark tree mutation must invalidate the queued analysis tree snapshot'
+  /chrome\.bookmarks\.onCreated\.addListener\([\s\S]*?invalidateAutoAnalyzeFolders\(\)[\s\S]*?chrome\.bookmarks\.onRemoved\.addListener\([\s\S]*?invalidateAutoAnalyzeFolders\(\)[\s\S]*?chrome\.bookmarks\.onChanged\.addListener\([\s\S]*?invalidateAutoAnalyzeFolders\(bookmarkId\)[\s\S]*?chrome\.bookmarks\.onMoved\.addListener\([\s\S]*?invalidateAutoAnalyzeFolders\(bookmarkId\)/,
+  'folder additions, removals, renames and moves invalidate the directory snapshot'
 )
 
 const fetchText = readFunction(
@@ -359,18 +344,6 @@ assert.match(
 assert.doesNotMatch(runAnalysis, /loadAiFolderEvidence|createAiFolderProfileIndex/)
 assert.match(source, /await lookupAiFolders\(folders,/)
 assert.match(runAnalysis, /pageContext\.extractionStatus === 'failed' \|\| pageContext\.extractionStatus === 'fallback'\s*\? null/)
-const chooser = readFunction('chooseAutoFolderRecommendation', 'throwIfAutoAiSettingsChanged')
-const choose = runInNewContext(transformSync(chooser, { loader: 'ts' }).code + '\nchooseAutoFolderRecommendation', {
-  normalizeAutoFolderPath: path => path || '', normalizeAutoConfidence: Number, getLastPathSegment: path => path.split(' / ').at(-1)
-})
-const folder = { id: 'api', title: 'API', path: 'API' }
-const folders = new Map([[folder.id, folder]])
-const target = { title: 'API', url: 'https://api.example.org/' }
-const noFit = { existingFolders: [], newFolder: { folderPath: '', confidence: 0 } }
-assert.equal(choose(noFit, folders, target), null, 'even a matching folder name cannot override abstention')
-const explicitNew = { folderPath: '工具 / 网络诊断', confidence: 0.9 }
-assert.equal(choose({ ...noFit, newFolder: explicitNew }, folders, target).path, explicitNew.folderPath)
-assert.equal(choose({ ...noFit, existingFolders: [{ folderId: 'gone', folderPath: 'API', confidence: 1 }] }, folders, target), null)
-assert.equal(choose({ ...noFit, existingFolders: [{ folderId: 'api', confidence: 0.95 }] }, folders, target).folderId, 'api')
+await import('./auto-analysis-flow.test.mjs')
 
 console.log('Service worker auto-analysis boundary contract tests passed.')
