@@ -99,7 +99,7 @@ export function ToggleGroup({
     <BaseToggleGroup
       ref={groupRef}
       className={cx(slidingIndicator && 't-segmented', unstyled ? className : cx(
-        'base-toggle-group inline-flex items-center gap-1 rounded-ds-menu border border-ds-border-subtle bg-ds-app/85 ds-inset-menu shadow-[inset_0_1px_2px_rgba(0,0,0,0.34)]',
+        'base-toggle-group inline-flex items-center gap-1 rounded-ds-menu border border-ds-border-subtle bg-ds-app/85 ds-inset-menu shadow-[var(--ds-shadow-trough)]',
         className
       ))}
       defaultValue={defaultSelection}
@@ -146,7 +146,7 @@ function ToggleGroupButton({
   return (
     <BaseToggle
       className={unstyled ? cx('base-toggle-group-item', itemClassName) : cx(
-        'base-toggle-group-item touch-manipulation select-none rounded-ds-sm px-3 py-1.5 text-sm font-medium text-ds-text-secondary outline-none transition-[background-color,color,box-shadow,transform] duration-ds-fast ease-ds-standard hover:text-ds-text-primary data-[pressed]:bg-ds-surface-3 data-[pressed]:text-ds-text-primary data-[pressed]:shadow-[inset_0_1px_0_rgba(255,255,255,0.08),0_1px_2px_rgba(0,0,0,0.38)] focus-visible:shadow-ds-focus active:scale-[var(--ds-press-scale)] disabled:opacity-45 motion-reduce:transition-none motion-reduce:active:scale-100',
+        'base-toggle-group-item touch-manipulation select-none rounded-ds-sm px-3 py-1.5 text-sm font-medium text-ds-text-secondary outline-none transition-[background-color,color,box-shadow,transform] duration-ds-fast ease-ds-standard hover:text-ds-text-primary data-[pressed]:bg-[var(--ds-segment-pill-bg)] data-[pressed]:text-ds-text-primary data-[pressed]:shadow-[var(--ds-shadow-segment-pill)] focus-visible:shadow-ds-focus active:scale-[var(--ds-press-scale)] disabled:opacity-45 motion-reduce:transition-none motion-reduce:active:scale-100',
         itemClassName
       )}
       disabled={disabled}

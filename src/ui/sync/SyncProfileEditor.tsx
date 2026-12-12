@@ -44,7 +44,7 @@ const OPTIONS_MODAL_TITLE_CLASS = 'm-0 text-base font-semibold leading-[1.35] te
 
 const LABEL_CLASS = 'text-xs font-semibold leading-[1.2] text-ds-text-muted'
 const FIELD_CLASS = 'flex min-w-0 flex-col gap-2'
-const INPUT_CLASS = 'bg-ds-app shadow-[inset_0_1.5px_3px_rgba(0,0,0,0.45)] placeholder:text-ds-text-muted'
+const INPUT_CLASS = 'bg-ds-app shadow-[var(--ds-shadow-trough)] placeholder:text-ds-text-muted'
 const SELECT_TRIGGER_CLASS = 'w-full bg-ds-surface-2 text-left'
 // The list is portalled to the body; it has to sit above the dialog that opened it.
 const SELECT_POSITIONER_CLASS = 'z-[10000]'
@@ -456,7 +456,7 @@ export function SyncProfileEditor({ profile, onClose, onSaved, embedded = false,
               {type === 's3' ? (
                 <Toggle label="路径式访问" checked={draft.pathStyle !== false} onChange={pathStyle => set({ pathStyle })} />
               ) : null}
-              {insecure ? <p className={`${NOTE_CLASS} text-ds-warning`}>地址使用 http，密码和书签会以明文传输。</p> : null}
+              {insecure ? <p className={`${NOTE_CLASS} text-ds-warning-text`}>地址使用 http，密码和书签会以明文传输。</p> : null}
               <div className="flex min-w-0 flex-wrap items-center gap-2">
                 {adapter.testable ? <Button size="sm" variant="secondary" disabled={pending !== null} onClick={test}>测试连接</Button> : null}
                 {type === 'nextcloud-bookmarks' ? (

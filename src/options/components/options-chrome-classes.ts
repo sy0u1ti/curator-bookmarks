@@ -13,7 +13,7 @@ export const optionsBrandClassBase =
   'options-brand curator-motion-chip inline-flex min-h-12 min-w-0 items-center gap-3 py-1 outline-none max-[920px]:min-h-0 max-[920px]:py-0'
 
 export const optionsBrandMarkClass =
-  'options-brand-mark size-9 flex-none overflow-hidden rounded-ds-sm border border-ds-border-subtle bg-ds-surface-2 shadow-[inset_0_1px_0_rgba(255,255,255,0.08)] transition-[border-color,transform] duration-ds-standard ease-ds-standard max-[920px]:size-9'
+  'options-brand-mark size-9 flex-none overflow-hidden rounded-ds-sm border border-ds-border-subtle bg-ds-surface-2 shadow-[inset_0_1px_0_var(--ds-rim-specular)] transition-[border-color,transform] duration-ds-standard ease-ds-standard max-[920px]:size-9'
 
 export const optionsBrandMarkImageClass =
   'block h-full w-full object-cover [filter:grayscale(1)_contrast(1.1)_brightness(0.94)] transition-[filter,opacity] duration-ds-standard ease-ds-standard'

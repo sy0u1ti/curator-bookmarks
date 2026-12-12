@@ -93,7 +93,7 @@ const currentPageActionDividerClass = 'h-3.5 w-px flex-none bg-current opacity-2
 const currentPageActionIconClass = 'flex-none'
 
 const skeletonSurfaceBaseClass =
-  'popup-skeleton-pulse block bg-[rgba(255,255,255,0.065)]'
+  'popup-skeleton-pulse block bg-[var(--ds-skeleton-fill)]'
 const skeletonBarBaseClass =
   cx(skeletonSurfaceBaseClass, 'rounded-full')
 const skeletonDotClass =
@@ -133,7 +133,7 @@ const secondaryActionButtonClass = cx(
 )
 const settingsActionButtonClass = cx(
   actionButtonBaseClass,
-  'border-ds-border bg-ds-surface-3 text-ds-text-primary hover:border-ds-border-hover hover:bg-ds-active focus-visible:border-ds-border-hover focus-visible:bg-ds-active'
+  'border-ds-border bg-ds-surface-2 text-ds-text-primary hover:border-ds-border-hover hover:bg-[var(--ds-secondary-hover)] focus-visible:border-ds-border-hover focus-visible:bg-[var(--ds-secondary-hover)]'
 )
 const primaryActionButtonClass = cx(
   actionButtonBaseClass,
@@ -183,11 +183,10 @@ const titleInputClass = [
   'transition-[border-color,background-color] duration-ds-fast ease-ds-standard',
   'placeholder:text-ds-text-muted hover:border-ds-border-hover focus:border-ds-focus focus:bg-ds-hover'
 ].join(' ')
-const sectionLabelClass = 'mb-2 mt-0 text-xs font-semibold text-ds-text-secondary'
 const recommendationsClass =
   'ds-scrollbar flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto pr-0.5 [scrollbar-gutter:stable]'
 const folderOptionBaseClass = [
-  'popup-smart-folder-option grid min-h-[50px] w-full grid-cols-[minmax(0,1fr)_auto] items-start gap-2.5 rounded-ds-sm border px-3 py-2.5 text-left outline-none @max-[430px]/popup:grid-cols-[minmax(0,1fr)]',
+  'popup-smart-folder-option grid min-h-[50px] w-full shrink-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-2.5 rounded-ds-sm border px-3 py-2.5 text-left outline-none',
   'transition-[border-color,background-color,color,scale] duration-ds-fast ease-ds-standard',
   'focus-visible:outline focus-visible:outline-2 focus-visible:outline-ds-focus focus-visible:outline-offset-1'
 ].join(' ')
@@ -200,7 +199,7 @@ const folderHeadClass = 'flex min-w-0 items-center gap-2'
 const folderNameClass = 'min-w-0 truncate text-[13px] font-bold leading-tight text-ds-text-primary'
 const folderPathClass = 'ml-[22px] min-w-0 [overflow-wrap:anywhere] text-xs leading-snug text-ds-text-secondary'
 const folderMetaClass =
-  'flex items-start gap-2 text-xs font-[650] text-ds-text-secondary'
+  'flex items-center gap-2 whitespace-nowrap text-xs font-[650] text-ds-text-secondary'
 const checkIconClass = 'h-3.5 w-3.5 text-ds-text-primary'
 const newBadgeClass =
   'inline-flex min-h-[18px] items-center rounded-full border border-ds-border bg-ds-surface-2 px-1.5 text-xs font-extrabold text-ds-text-secondary'
@@ -754,7 +753,8 @@ function PopupSmartResult({
   handlers?: PopupSmartClassifierActionHandlers
   state: PopupSmartClassifierViewModel
 }) {
-  const canSave = Boolean(state.recommendations.length && !state.saving && !state.saved)
+  const selected = state.recommendations.find(item => item.selected)
+  const canSave = Boolean(selected && !state.saving && !state.saved)
 
   return (
     <article className={resultCardClass}>
@@ -775,15 +775,16 @@ function PopupSmartResult({
           unstyled
         />
       </div>
-      <p className={sectionLabelClass}>推荐文件夹</p>
-      <div className={recommendationsClass}>
+      <div className={recommendationsClass} role="group" aria-label="选择保存位置">
         {state.recommendations.length ? (
           state.recommendations.map((recommendation) => (
             <Button
               className={cx(folderOptionBaseClass, recommendation.selected ? folderOptionSelectedClass : folderOptionDefaultClass)}
               type="button"
               data-smart-recommendation={recommendation.id}
+              aria-label={[recommendation.isNew ? '新建' : '', recommendation.path || recommendation.title, (recommendation.scoreLabel || '匹配度') + ' ' + recommendation.confidence + '%'].filter(Boolean).join('，')}
               aria-pressed={recommendation.selected}
+              title={recommendation.reason || undefined}
               onClick={() => handlers?.onRecommendationSelect?.(recommendation.id)}
               key={recommendation.id}
               unstyled
@@ -791,23 +792,23 @@ function PopupSmartResult({
               <span className={folderMainClass}>
                 <span className={folderHeadClass}>
                   <Icon name="Folder" className={folderIconClass} aria-hidden="true" />
-                  <span className={folderNameClass}>{recommendation.title}</span>
+                  <span className={folderNameClass} title={recommendation.title}>{recommendation.title}</span>
                 </span>
-                <span className={folderPathClass} title={recommendation.path}>{recommendation.path}</span>
+                {recommendation.path !== recommendation.title && <span className={folderPathClass} title={recommendation.path}>{recommendation.path}</span>}
               </span>
               <span className={folderMetaClass}>
-                {recommendation.isNew ? <span className={newBadgeClass}>新建</span> : null}
+                {recommendation.isNew && <span className={newBadgeClass}>新建</span>}
                 <Icon
                   name="Check"
                   className={cx(checkIconClass, 'transition-opacity duration-ds-fast ease-ds-standard', !recommendation.selected && 'opacity-0')}
                   aria-hidden="true"
                 />
-                <span className="min-w-[4ch] text-right tabular-nums">{recommendation.confidence}%</span>
+                <span className="min-w-[4ch] text-right tabular-nums" title={recommendation.scoreLabel}>{recommendation.confidence}%</span>
               </span>
             </Button>
           ))
         ) : (
-          <div className={compactStateClass}>未生成可用推荐，请手动选择文件夹。</div>
+          <div className={compactStateClass}>暂无推荐</div>
         )}
       </div>
       <div className={manualButtonSlotClass}>
@@ -858,7 +859,7 @@ function PopupSmartResult({
                       <path d="M3.5 8.5 L6.5 11.5 L12.5 4.5" />
                     </svg>
                   ) : null}
-                  <span>{state.saved ? '已保存' : '确认保存'}</span>
+                  <span>{state.saved ? '已保存' : selected?.isNew ? '新建并保存' : '确认保存'}</span>
                 </span>
               )}
             </span>

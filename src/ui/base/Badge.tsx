@@ -8,7 +8,7 @@ const badgeVariants = cva(
       tone: {
         neutral: 'border-ds-border bg-ds-hover text-ds-text-secondary',
         success: 'border-ds-success/35 bg-ds-success-soft text-ds-success-text',
-        warning: 'border-ds-warning/35 bg-ds-warning-soft text-ds-warning',
+        warning: 'border-ds-warning/35 bg-ds-warning-soft text-ds-warning-text',
         danger: 'border-ds-danger/35 bg-ds-danger-soft text-ds-danger-text'
       }
     },

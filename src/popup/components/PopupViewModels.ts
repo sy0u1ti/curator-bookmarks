@@ -231,6 +231,8 @@ export interface PopupSmartPageViewModel {
 }
 
 export interface PopupSmartRecommendationViewModel {
+  scoreLabel?: string
+  reason?: string
   confidence: number
   id: string
   isNew: boolean

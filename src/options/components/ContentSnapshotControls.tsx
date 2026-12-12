@@ -1,4 +1,5 @@
 import { AiProviderCard } from '../../ui/ai/AiProviderCard'
+import { FolderIndexStatus } from '../../ui/ai/FolderIndexStatus'
 import { SwitchControl } from '../../ui/base/Switch'
 import { StatusMessage } from '../../ui/base/StatusMessage'
 import {
@@ -80,6 +81,9 @@ export function ContentSnapshotControls() {
             />
           )}
         </span>
+      </div>
+      <div className="px-6 py-3 max-[760px]:px-4">
+        <FolderIndexStatus allowRecovery={!state.loading && state.enabled} />
       </div>
     </AiProviderCard>
   )

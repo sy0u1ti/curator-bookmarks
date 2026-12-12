@@ -342,6 +342,24 @@ export async function readCuratorDataStoreMeta(key: string): Promise<CuratorData
   return meta && typeof meta === 'object' ? meta : null
 }
 
+export async function readCuratorRecordsById<T>(name: 'bookmarkTags' | 'contentSnapshots', ids: string[], marker: {recordCount?: number; revision?: string; updatedAt?: number}) {
+  const db = await openCuratorDataDb()
+  const tx = db.transaction([name, CURATOR_DATA_STORES.metadata], 'readonly')
+  const store = tx.objectStore(name), meta = tx.objectStore(CURATOR_DATA_STORES.metadata).get(name)
+  const count = store.count(), reads = ids.map(id => store.get(id))
+  return new Promise<T[]>((resolve, reject) => {
+    tx.oncomplete = () => {
+      const current: CuratorDataStoreMeta | undefined = meta.result
+      if (!current || current.recordCount !== count.result || (marker.revision && marker.revision !== current.revision) ||
+        (marker.recordCount !== undefined && marker.recordCount !== count.result) || (marker.updatedAt || 0) > current.updatedAt) {
+        reject(new Error('源数据索引正在更新。')); return
+      }
+      resolve(reads.flatMap(read => read.result ? [read.result as T] : []))
+    }
+    tx.onerror = tx.onabort = () => reject(tx.error || new Error('未能读取书签索引。'))
+  })
+}
+
 export function resetCuratorDataDbForTest(): void {
   if (curatorDataDbPromise) {
     void curatorDataDbPromise.then((db) => db.close()).catch(() => {})

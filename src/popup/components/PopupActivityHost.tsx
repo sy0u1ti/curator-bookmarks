@@ -304,7 +304,7 @@ export function PopupEmbeddedActivityOverlay() {
       }}
     >
       {active ? (
-        <article className="popup-activity-card popup-surface border border-ds-border shadow-[0_14px_34px_rgba(0,0,0,0.48)]" data-activity-id={active.id} data-tone={active.type}>
+        <article className="popup-activity-card popup-surface border border-ds-border shadow-[var(--ds-shadow-floating)]" data-activity-id={active.id} data-tone={active.type}>
           <span className="popup-activity-icon" aria-hidden="true">
             <ActivityGlyph item={active} size={16} />
           </span>

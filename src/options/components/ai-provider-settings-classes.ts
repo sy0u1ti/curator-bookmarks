@@ -35,7 +35,7 @@ export const AI_PROVIDER_FIELD_LABEL_CLASS =
   'text-xs font-medium leading-[1.2] tracking-[0] text-ds-text-secondary'
 
 export const AI_PROVIDER_INPUT_CLASS =
-  'min-h-[40px] w-full rounded-ds-sm border border-ds-border bg-ds-app px-3.5 text-sm text-ds-text-primary shadow-[inset_0_1px_2px_rgba(0,0,0,0.4)] placeholder:text-ds-text-muted transition-colors duration-ds-fast ease-ds-standard hover:border-ds-border-hover focus:border-ds-focus focus:bg-ds-page'
+  'min-h-[40px] w-full rounded-ds-sm border border-ds-border bg-ds-app px-3.5 text-sm text-ds-text-primary shadow-[var(--ds-shadow-trough)] placeholder:text-ds-text-muted transition-colors duration-ds-fast ease-ds-standard hover:border-ds-border-hover focus:border-ds-focus focus:bg-[var(--ds-input-focus-bg)]'
 
 export const AI_PROVIDER_MODEL_FIELD_CLASS = 'flex min-w-0 flex-col gap-3'
 
@@ -55,7 +55,7 @@ export const AI_PROVIDER_SELECT_HOST_CLASS = 'min-w-0'
 export const AI_PROVIDER_SELECT_ROOT_CLASS = 'w-full'
 
 export const AI_PROVIDER_SELECT_TRIGGER_CLASS =
-  'min-h-[40px] w-full rounded-ds-sm border-ds-border bg-ds-surface-2 px-3.5 text-ds-text-primary shadow-[inset_0_1px_0_rgba(255,255,255,0.06),0_1px_2px_rgba(0,0,0,0.28)] hover:border-ds-border-hover hover:bg-ds-surface-3 focus-visible:shadow-ds-focus'
+  'min-h-[40px] w-full rounded-ds-sm border-ds-border bg-ds-surface-2 px-3.5 text-ds-text-primary shadow-[var(--ds-shadow-control)] hover:border-ds-border-hover hover:bg-ds-surface-3 focus-visible:shadow-ds-focus'
 
 export const AI_PROVIDER_FETCH_BUTTON_CLASS =
   'min-h-[40px] min-w-[116px] flex-none whitespace-nowrap px-3.5'

@@ -48,7 +48,7 @@
   --ds-text-primary: #EFEFEF;
   --ds-text-secondary: #BBBBBB;
   --ds-text-muted: #A1A1A1;
-  --ds-text-disabled: #8B8B8B;
+  --ds-text-disabled: #949494;
   --ds-text-inverse: #131313;
 
   --ds-accent: #FEFEFE;
@@ -70,7 +70,14 @@
   --ds-success-soft: rgba(0, 172, 58, 0.14);
 
   --ds-shadow-trough: inset 0 1.5px 3px rgba(0, 0, 0, 0.44);
+  --ds-shadow-control: inset 0 1px 0 rgba(255, 255, 255, 0.06), 0 1px 2px rgba(0, 0, 0, 0.28);
   --ds-shadow-segment-pill: inset 0 1px 0 rgba(255, 255, 255, 0.10), 0 1px 3px rgba(0, 0, 0, 0.36);
+  --ds-shadow-keycap: inset 0 1px 0 rgba(255, 255, 255, 0.08), inset 0 -1px 0 rgba(0, 0, 0, 0.42), 0 1px 1px rgba(0, 0, 0, 0.28);
+  --ds-shadow-badge: inset 0 1px 0 rgba(255, 255, 255, 0.08), 0 4px 12px -4px rgba(0, 0, 0, 0.45);
+  --ds-shadow-drawer-edge: -16px 0 28px rgba(0, 0, 0, 0.34);
+  --ds-shadow-bar-top: 0 -6px 16px rgba(0, 0, 0, 0.35);
+  --ds-shadow-knob: 0 1px 2px rgba(6, 9, 14, 0.35), 0 2px 6px rgba(6, 9, 14, 0.24);
+  --ds-shadow-knob-drag: 0 2px 3px rgba(6, 9, 14, 0.28), 0 4px 10px rgba(6, 9, 14, 0.30);
   --ds-shadow-surface-card: inset 0 1px 0 rgba(255, 255, 255, 0.065), 0 1px 2px rgba(0, 0, 0, 0.38), 0 12px 28px -18px rgba(0, 0, 0, 0.52);
   --ds-shadow-surface-card-focus: inset 0 1px 0 rgba(255, 255, 255, 0.10), 0 1px 2px rgba(0, 0, 0, 0.42), 0 14px 32px -18px rgba(0, 0, 0, 0.58);
   --ds-shadow-floating: inset 0 1px 0 rgba(255, 255, 255, 0.09), 0 14px 36px rgba(0, 0, 0, 0.58);
@@ -80,7 +87,22 @@
   --ds-scrollbar-thumb-hover: rgba(255, 255, 255, 0.30);
   --ds-selection-bg: rgba(239, 239, 239, 0.22);
   --ds-selection-text: var(--ds-text-primary);
+  --ds-skeleton-fill: rgba(255, 255, 255, 0.075);
+  --ds-skeleton-fill-subtle: rgba(255, 255, 255, 0.055);
   --ds-skeleton-sheen: rgba(255, 255, 255, 0.09);
+  --ds-progress-fill: rgba(237, 237, 237, 0.86);
+  --ds-progress-fill-rim: rgba(255, 255, 255, 0.34);
+  --ds-progress-track-rim: rgba(255, 255, 255, 0.03);
+  --ds-progress-sheen: rgba(255, 255, 255, 0.50);
+  --ds-progress-tick: rgba(237, 237, 237, 0.18);
+  --ds-segment-track-bg: rgba(0, 0, 0, 0.30);
+  --ds-segment-pill-bg: var(--ds-surface-3);
+  --ds-secondary-hover: #3E3E3E;
+  --ds-toast-sheen: rgba(255, 255, 255, 0.09);
+  --ds-target-ring: rgba(255, 255, 255, 0.78);
+  --ds-target-ring-glow: rgba(244, 244, 246, 0.16);
+  --ds-input-focus-bg: var(--ds-bg-page);
+  --ds-search-focus-bg: var(--ds-hover);
   --ds-switch-track-off: #282828;
   --ds-switch-track-on: rgba(239, 239, 239, 0.34);
   --ds-switch-track-on-hover: rgba(239, 239, 239, 0.44);
@@ -428,18 +450,6 @@
   }
 }
 
-@media (prefers-contrast: more) {
-  :root {
-    --ds-border-subtle: #ffffff3d;
-    --ds-border: #ffffff82;
-    --ds-border-hover: #ffffffeb;
-    --ds-text-secondary: #ededed;
-    --ds-text-muted: #d0d0d0;
-    --ds-text-disabled: #a0a0a0;
-    --ds-focus: #eaf6ff;
-  }
-}
-
 /* Warm Stone Light Mode (exact 10-step Stone scale: #FBF6ED -> #27241D) */
 :root[data-theme="light"] {
   color-scheme: light;
@@ -491,7 +501,14 @@
   --ds-filter-dialog: drop-shadow(0 4px 10px rgba(39, 36, 29, 0.14)) drop-shadow(0 20px 36px rgba(39, 36, 29, 0.18));
 
   --ds-shadow-trough: inset 0 1px 2.5px rgba(39, 36, 29, 0.08);
+  --ds-shadow-control: inset 0 1px 0 rgba(255, 255, 255, 0.85), 0 1px 2px rgba(39, 36, 29, 0.065);
   --ds-shadow-segment-pill: inset 0 1px 0 rgba(255, 255, 255, 0.85), 0 1px 2px rgba(39, 36, 29, 0.10);
+  --ds-shadow-keycap: inset 0 1px 0 rgba(255, 255, 255, 0.90), inset 0 -1px 0 rgba(39, 36, 29, 0.14), 0 1px 1px rgba(39, 36, 29, 0.08);
+  --ds-shadow-badge: inset 0 1px 0 rgba(255, 255, 255, 0.85), 0 2px 8px -3px rgba(39, 36, 29, 0.10);
+  --ds-shadow-drawer-edge: -12px 0 24px rgba(39, 36, 29, 0.12);
+  --ds-shadow-bar-top: 0 -4px 14px rgba(39, 36, 29, 0.10);
+  --ds-shadow-knob: 0 1px 2px rgba(39, 36, 29, 0.22), 0 2px 6px rgba(39, 36, 29, 0.14);
+  --ds-shadow-knob-drag: 0 2px 3px rgba(39, 36, 29, 0.24), 0 4px 10px rgba(39, 36, 29, 0.18);
   --ds-shadow-surface-card: inset 0 1px 0 rgba(255, 255, 255, 0.75), 0 1px 2px rgba(39, 36, 29, 0.045);
   --ds-shadow-surface-card-focus: inset 0 1px 0 rgba(255, 255, 255, 0.88), 0 1px 3px rgba(39, 36, 29, 0.08), 0 12px 28px -16px rgba(39, 36, 29, 0.16);
   --ds-shadow-floating: inset 0 1px 0 rgba(255, 255, 255, 0.82), 0 12px 30px -6px rgba(39, 36, 29, 0.16), 0 2px 6px rgba(39, 36, 29, 0.08);
@@ -501,7 +518,22 @@
   --ds-scrollbar-thumb-hover: rgba(39, 36, 29, 0.38);
   --ds-selection-bg: rgba(39, 36, 29, 0.16);
   --ds-selection-text: var(--ds-text-primary);
-  --ds-skeleton-sheen: rgba(255, 255, 255, 0.52);
+  --ds-skeleton-fill: rgba(39, 36, 29, 0.09);
+  --ds-skeleton-fill-subtle: rgba(39, 36, 29, 0.06);
+  --ds-skeleton-sheen: rgba(255, 255, 255, 0.56);
+  --ds-progress-fill: rgba(39, 36, 29, 0.84);
+  --ds-progress-fill-rim: rgba(255, 255, 255, 0.24);
+  --ds-progress-track-rim: rgba(39, 36, 29, 0.07);
+  --ds-progress-sheen: rgba(251, 246, 237, 0.42);
+  --ds-progress-tick: rgba(39, 36, 29, 0.22);
+  --ds-segment-track-bg: rgba(39, 36, 29, 0.075);
+  --ds-segment-pill-bg: var(--ds-surface-1);
+  --ds-secondary-hover: #DDD8CE;
+  --ds-toast-sheen: rgba(21, 128, 61, 0.12);
+  --ds-target-ring: rgba(39, 36, 29, 0.72);
+  --ds-target-ring-glow: rgba(39, 36, 29, 0.16);
+  --ds-input-focus-bg: var(--ds-surface-1);
+  --ds-search-focus-bg: var(--ds-surface-1);
   --ds-switch-track-off: var(--stone-200);
   --ds-switch-track-on: var(--stone-800);
   --ds-switch-track-on-hover: var(--stone-900);
@@ -512,6 +544,28 @@
   --ds-switch-thumb-shadow: 0 1px 3px rgba(39, 36, 29, 0.24), 0 0 0 0.5px rgba(39, 36, 29, 0.10);
   --ds-switch-thumb-on-shadow: 0 1.5px 4px rgba(39, 36, 29, 0.32), 0 0 0 0.5px rgba(255, 255, 255, 0.40);
   --ds-checkbox-border: var(--stone-400);
+}
+
+@media (prefers-contrast: more) {
+  :root {
+    --ds-border-subtle: #ffffff3d;
+    --ds-border: #ffffff82;
+    --ds-border-hover: #ffffffeb;
+    --ds-text-secondary: #ededed;
+    --ds-text-muted: #d0d0d0;
+    --ds-text-disabled: #a8a8a8;
+    --ds-focus: #eaf6ff;
+  }
+
+  :root[data-theme="light"] {
+    --ds-border-subtle: rgba(39, 36, 29, 0.26);
+    --ds-border: rgba(39, 36, 29, 0.48);
+    --ds-border-hover: rgba(39, 36, 29, 0.78);
+    --ds-text-secondary: #3D3A33;
+    --ds-text-muted: #4A463E;
+    --ds-text-disabled: #56524B;
+    --ds-focus: #27241D;
+  }
 }
 
 html[data-theme-switching="true"] :not(.t-icon-swap .t-icon),

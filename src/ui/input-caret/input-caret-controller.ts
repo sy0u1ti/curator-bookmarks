@@ -146,8 +146,10 @@ class InputCaretController {
   private mirrorLeft = -10_000
   private mirrorMarker: HTMLSpanElement | null = null
   private mirrorTop = 0
+  private mutationObserver: MutationObserver | null = null
   private pendingSnap = false
   private preferenceVersion = 0
+  private resizeObserver: ResizeObserver | null = null
   private restTimer: number | null = null
   private trail: HTMLSpanElement | null = null
   private updateFrame = 0
@@ -427,6 +429,7 @@ class InputCaretController {
     this.deactivate()
     this.activeTarget = target
     this.bindActiveListeners()
+    this.observeActiveTarget(target)
     target.dataset.curatorInputCaret = 'true'
     this.invalidateMetrics()
     this.lastPosition = null
@@ -441,8 +444,40 @@ class InputCaretController {
     this.followTargetMotion()
   }
 
+  private observeActiveTarget(target: CaretTarget): void {
+    this.unobserveActiveTarget()
+    if (typeof ResizeObserver === 'function') {
+      const resizeObserver = new ResizeObserver(() => {
+        if (!this.activeTarget || !this.activeTarget.isConnected || document.activeElement !== this.activeTarget) {
+          this.deactivate()
+          return
+        }
+        this.scheduleUpdate({ snap: true })
+      })
+      resizeObserver.observe(target)
+      this.resizeObserver = resizeObserver
+    }
+    if (typeof MutationObserver === 'function' && document.body) {
+      const mutationObserver = new MutationObserver(() => {
+        if (!this.activeTarget || !this.activeTarget.isConnected || document.activeElement !== this.activeTarget) {
+          this.deactivate()
+        }
+      })
+      mutationObserver.observe(document.body, { childList: true, subtree: true })
+      this.mutationObserver = mutationObserver
+    }
+  }
+
+  private unobserveActiveTarget(): void {
+    this.resizeObserver?.disconnect()
+    this.resizeObserver = null
+    this.mutationObserver?.disconnect()
+    this.mutationObserver = null
+  }
+
   private deactivate(): void {
     this.unbindActiveListeners()
+    this.unobserveActiveTarget()
     if (this.activeTarget) {
       delete this.activeTarget.dataset.curatorInputCaret
       this.activeTarget = null

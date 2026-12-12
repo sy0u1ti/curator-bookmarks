@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
+import { runInNewContext } from 'node:vm'
+import { transformSync } from 'esbuild'
 
 const source = readFileSync(new URL('./options-controller.ts', import.meta.url), 'utf8')
 const progressSource = readFileSync(new URL('../ui/base/Progress.tsx', import.meta.url), 'utf8')
@@ -256,6 +258,50 @@ assert.match(
   /requestAiNamingConnectivityTest\(settings, \{[\s\S]*?signal: controller\.signal/,
   'the provider canary must stop with the active analysis session'
 )
+
+assert.doesNotMatch(topLevelRun, /loadAiFolderEvidence|createAiFolderProfileIndex/)
+assert.match(preparedItem, /await lookupAiFolders/)
+assert.doesNotMatch(chunkRunner + retryRunner + prepareRunner + preparedItem, /loadAiFolderEvidence|createAiFolderProfileIndex/)
+assert.match(batchRequest, /await assertAiFolderUploadAllowed\(preparedItems\.some[\s\S]*?await requestStructuredAiOutput/)
+
+const root = { id: '1', title: 'Bookmarks bar', path: 'Bookmarks bar', depth: 1 }
+const docs = { id: 'docs', title: '开发文档', path: 'Bookmarks bar / UI 检查资料 / 开发文档', depth: 3 }
+const guide = { id: 'guide', url: 'https://options-ui.example.net/guide', title: 'iOS 安装指南（自签名）', parentId: 'inbox' }
+const fixture = {
+  ...guide, currentTitle: guide.title, status: 'suggested', suggestedFolder: 'UI 检查资料 / 开发文档',
+  folderDecision: { kind: 'existing', folderId: docs.id, folderPath: '书签栏 / UI 检查资料 / 开发文档' }
+}
+const creates = []
+const moveSource = getSection('function canMoveAiNamingResultToSuggestedFolder(', 'function getSelectedAiNamingResults()')
+const folderActions = runInNewContext(transformSync(moveSource + mutationGuard, { loader: 'ts' }).code +
+  '\n({ canMove: canMoveAiNamingResultToSuggestedFolder, resolve: resolveAiSuggestedFolderId, current: requireCurrentAiNamingBookmark })', {
+  availabilityState: { allFolders: [root, docs], folderMap: new Map([[root.id, root], [docs.id, docs]]) },
+  BOOKMARKS_BAR_ID: '1', ROOT_ID: '0', normalizeText: text => String(text || '').toLowerCase(),
+  normalizeAiResultText: text => String(text).trim(), normalizeUrl: String,
+  assessSensitiveExternalUrl: url => ({ sensitive: url === 'http://localhost/private' }),
+  createBookmark: async details => { creates.push(details); return { id: 'created' } },
+  getBookmarkById: async () => guide
+})
+assert.equal(folderActions.canMove(fixture), true)
+assert.equal(await folderActions.resolve(fixture), docs.id, 'the saved ID works across localized or shortened paths')
+assert.equal((await folderActions.current(fixture)).id, guide.id)
+await assert.rejects(folderActions.current({ ...fixture, currentTitle: 'stale title' }), /标题已变化/)
+for (const change of [
+  { status: 'manual_review' }, { status: 'failed' }, { extractionStatus: 'failed' }, { extractionStatus: 'fallback' },
+  { url: 'http://localhost/private' }, { folderDecision: null },
+  { folderDecision: { ...fixture.folderDecision, kind: 'manual_review' } },
+  { folderDecision: { ...fixture.folderDecision, folderId: '' } }
+]) {
+  assert.equal(folderActions.canMove({ ...fixture, ...change }), false)
+  assert.equal(await folderActions.resolve({ ...fixture, ...change }), '')
+}
+await assert.rejects(folderActions.resolve({ ...fixture, folderDecision: { ...fixture.folderDecision, folderId: 'gone' } }), /不存在/)
+assert.equal(creates.length, 0, 'neither abstention nor a missing existing ID creates a folder')
+const newFolder = { ...fixture, folderDecision: { kind: 'new', folderPath: '排版参考' } }
+const folderCache = new Map()
+assert.equal(await folderActions.resolve(newFolder, folderCache), 'created')
+assert.equal(await folderActions.resolve(newFolder, folderCache), 'created')
+assert.equal(creates.length, 1, 'an explicit new suggestion still reuses the batch folder cache')
 
 console.log('Options AI analysis controller boundary tests passed.')
 

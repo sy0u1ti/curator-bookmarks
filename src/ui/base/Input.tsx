@@ -23,7 +23,7 @@ export function Input({ className, ref, size = 'md', unstyled = false, ...props 
     <BaseInput
       ref={ref}
       className={cx(
-        'base-input w-full rounded-ds-sm border border-ds-border bg-ds-app text-ds-text-primary shadow-[var(--ds-shadow-trough)] outline-none placeholder:text-ds-text-muted transition-[border-color,background-color,box-shadow] duration-ds-fast ease-ds-standard hover:border-ds-border-hover focus:border-ds-focus focus:bg-ds-page disabled:opacity-50',
+        'base-input w-full rounded-ds-sm border border-ds-border bg-ds-app text-ds-text-primary shadow-[var(--ds-shadow-trough)] outline-none placeholder:text-ds-text-muted transition-[border-color,background-color,box-shadow] duration-ds-fast ease-ds-standard hover:border-ds-border-hover focus:border-ds-focus focus:bg-[var(--ds-input-focus-bg)] disabled:opacity-50',
         sizeClass[size],
         className
       )}

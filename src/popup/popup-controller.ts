@@ -315,12 +315,11 @@ import {
   getSmartProgressTarget,
   normalizeSmartLoadingStep
 } from './smart-loading-progress.js'
-import { cleanSmartText, cleanSmartTitle, getLastPathSegment, normalizeSmartConfidence, normalizeSmartError, normalizeSmartFolderPath, normalizeSmartTextList } from './smart-text.js'
+import { cleanSmartText, cleanSmartTitle, normalizeSmartConfidence, normalizeSmartError, normalizeSmartTextList } from './smart-text.js'
 const NATURAL_SEARCH_DEBOUNCE_MS = 520
 const VIEW_NOTICE_MS = 1800
 const KEYBOARD_NAVIGATION_SETTLE_MS = 120
 const POPUP_PINYIN_BATCH_SIZE = 250
-const SMART_RECOMMENDATION_LIMIT = 3
 const POPUP_DEFAULT_WORKSPACE_STORAGE = {
   activeWorkspaceId: DEFAULT_NEW_TAB_WORKSPACE_ID,
   workspaces: []
@@ -3269,7 +3268,9 @@ function getPopupSmartRecommendationViewModels() {
       confidence: Math.round(Math.max(0, Math.min(Number(recommendation.confidence) || 0, 1)) * 100),
       id: String(recommendation.id || ''),
       isNew: recommendation.kind === 'new',
+      scoreLabel: recommendation.scoreLabel,
       path: formattedPath || '未归档路径',
+      reason: recommendation.reason,
       selected: recommendation.id === selectedId,
       title: recommendation.title || path || '未命名文件夹'
     }
@@ -7563,6 +7564,7 @@ async function classifyCurrentPage({ requestMissingPermissions = false } = {}) {
   }
   abortSmartClassificationRequest()
   const controller = new AbortController()
+  const currentTitle = getCurrentPageTitle()
   smartClassificationAbortController = controller
   const runId = state.smartRunId + 1
   state.smartRunId = runId
@@ -7573,7 +7575,7 @@ async function classifyCurrentPage({ requestMissingPermissions = false } = {}) {
   state.smartRecommendations = []
   state.smartSelectedRecommendationId = ''
   state.smartSaved = false
-  state.smartSuggestedTitle = getCurrentPageTitle()
+  state.smartSuggestedTitle = currentTitle
   state.smartContentType = ''
   state.smartTopics = []
   state.smartTags = []
@@ -7602,7 +7604,7 @@ async function classifyCurrentPage({ requestMissingPermissions = false } = {}) {
     updateSmartProgressCheckpoint(runId, 1, 0.18)
     const pageContext = await smartClassifier.buildCurrentPageContext({
       currentUrl,
-      currentTitle: getCurrentPageTitle(),
+      currentTitle,
       settings,
       signal: controller.signal,
       onProgress: (checkpoint) => updateSmartProgressCheckpoint(runId, 1, checkpoint)
@@ -7614,8 +7616,9 @@ async function classifyCurrentPage({ requestMissingPermissions = false } = {}) {
       settings,
       pageContext,
       currentUrl,
-      currentTitle: getCurrentPageTitle(),
+      currentTitle,
       allFolders: state.allFolders,
+      bookmarkId: state.currentPageBookmarkId || undefined,
       signal: controller.signal,
       onProgress: (checkpoint) => updateSmartProgressCheckpoint(runId, 2, checkpoint)
     })
@@ -7623,9 +7626,9 @@ async function classifyCurrentPage({ requestMissingPermissions = false } = {}) {
     if (!classificationRunStillCurrent) return
     if (!advanceSmartProgressStage(runId, 3)) return
     updateSmartProgressCheckpoint(runId, 3, 0.18)
-    const recommendations = buildSmartRecommendations(aiResult)
+    const { choices, selectedId } = smartClassifier.buildSmartFolderChoices(aiResult, state.folderMap, state.bookmarksBarNode?.id)
     updateSmartProgressCheckpoint(runId, 3, 0.58)
-    state.smartSuggestedTitle = cleanSmartTitle(aiResult.title || getCurrentPageTitle(), getCurrentPageTitle())
+    state.smartSuggestedTitle = cleanSmartTitle(aiResult.title || currentTitle, currentTitle)
     state.smartSummary = cleanSmartText(aiResult.summary, 360)
     state.smartContentType = cleanSmartText(aiResult.contentType, 80)
     state.smartTopics = normalizeSmartTextList(aiResult.topics, 8, 40)
@@ -7634,8 +7637,8 @@ async function classifyCurrentPage({ requestMissingPermissions = false } = {}) {
     state.smartConfidence = normalizeSmartConfidence(aiResult.confidence)
     state.smartModel = settings.model
     state.smartExtraction = smartClassifier.buildSmartExtractionSnapshot(pageContext)
-    state.smartRecommendations = recommendations
-    state.smartSelectedRecommendationId = recommendations[0]?.id || ''
+    state.smartRecommendations = choices
+    state.smartSelectedRecommendationId = selectedId
     if (state.smartRunId !== runId) return
     await runSmartProgressFinish(runId)
     if (!isSmartLoadingRunActive(runId)) return
@@ -10618,159 +10621,6 @@ async function loadAiProviderSettings() {
   ])
   return normalizeAiNamingSettings(stored[STORAGE_KEYS.aiProviderSettings])
 }
-interface SmartAiSuggestionFolder {
-  folderId?: string
-  folderPath?: string
-  confidence?: number | string
-  reason?: string
-}
-
-interface SmartAiResultInput {
-  existingFolders: SmartAiSuggestionFolder[]
-  newFolder?: { folderPath?: string; confidence?: number | string; reason?: string } | null
-}
-
-function buildSmartRecommendations(aiResult: SmartAiResultInput): PopupSmartRecommendation[] {
-  const byFolderId = new Map<string, PopupSmartRecommendation>()
-  for (const suggestion of aiResult.existingFolders) {
-    const folder = findBestExistingFolder(suggestion)
-    if (!folder) {
-      continue
-    }
-    const previous = byFolderId.get(folder.id)
-    const confidence = normalizeSmartConfidence(suggestion.confidence)
-    if (!previous || confidence > previous.confidence) {
-      byFolderId.set(folder.id, {
-        id: `folder:${folder.id}`,
-        kind: 'existing',
-        folderId: folder.id,
-        title: folder.title,
-        path: folder.path || folder.title,
-        confidence,
-        reason: suggestion.reason || ''
-      })
-    }
-  }
-  const existingRecommendations = [...byFolderId.values()]
-    .sort((left, right) => {
-      const leftFolder = state.folderMap.get(left.folderId || '')
-      const rightFolder = state.folderMap.get(right.folderId || '')
-      return (
-        Number(right.confidence) - Number(left.confidence) ||
-        Number(rightFolder?.depth || 0) - Number(leftFolder?.depth || 0) ||
-        String(left.path).localeCompare(String(right.path), 'zh-Hans-CN')
-      )
-    })
-    .slice(0, SMART_RECOMMENDATION_LIMIT)
-  if (existingRecommendations.length < SMART_RECOMMENDATION_LIMIT) {
-    for (const fallback of buildLocalSmartFolderMatches()) {
-      if (existingRecommendations.some((item) => item.folderId === fallback.folderId)) {
-        continue
-      }
-      existingRecommendations.push(fallback)
-      if (existingRecommendations.length >= SMART_RECOMMENDATION_LIMIT) {
-        break
-      }
-    }
-  }
-  const newFolderPath = normalizeSmartFolderPath(aiResult.newFolder?.folderPath)
-  const newRecommendation = newFolderPath
-    ? [{
-        id: 'new-folder',
-        kind: 'new',
-        folderId: '',
-        title: getLastPathSegment(newFolderPath),
-        path: newFolderPath,
-        confidence: normalizeSmartConfidence(aiResult.newFolder?.confidence),
-        reason: aiResult.newFolder?.reason || ''
-      }]
-    : []
-  return [...existingRecommendations, ...newRecommendation]
-}
-function buildLocalSmartFolderMatches() {
-  const titleText = normalizeText(getCurrentPageTitle())
-  const urlText = normalizeText(state.currentTab?.url || '')
-  const domainText = normalizeText(extractDomain(state.currentTab?.url || ''))
-  const haystack = [titleText, urlText, domainText].filter(Boolean).join(' ')
-  return state.allFolders.flatMap((combineValue, combineIndex, combineArray) => { const combinedResult = ((folder) => {
-      const title = normalizeText(folder.title)
-      const path = normalizeText(folder.path)
-      let score = 0
-      if (title && haystack.includes(title)) {
-        score += 0.38
-      }
-      if (path && haystack.includes(path)) {
-        score += 0.28
-      }
-      if (domainText && (title.includes(domainText) || path.includes(domainText))) {
-        score += 0.22
-      }
-      score += Math.min(Number(folder.depth || 0), 6) * 0.025
-      return {
-        id: `folder:${folder.id}`,
-        kind: 'existing',
-        folderId: folder.id,
-        title: folder.title,
-        path: folder.path || folder.title,
-        confidence: Math.max(0.52, Math.min(score, 0.82)),
-        reason: '基于当前网页标题、域名和文件夹路径的本地补充匹配。'
-      }
-    })(combineValue); return ((item) => item.confidence > 0.54)(combinedResult) ? [combinedResult] : [] })
-    .sort((left, right) => {
-      const leftFolder = state.folderMap.get(left.folderId)
-      const rightFolder = state.folderMap.get(right.folderId)
-      return (
-        Number(right.confidence) - Number(left.confidence) ||
-        Number(rightFolder?.depth || 0) - Number(leftFolder?.depth || 0) ||
-        String(left.path).localeCompare(String(right.path), 'zh-Hans-CN')
-      )
-    })
-}
-function findBestExistingFolder(suggestion: string | SmartAiSuggestionFolder | null | undefined): FolderRecord | null {
-  const folderId = typeof suggestion === 'string'
-    ? ''
-    : String(suggestion?.folderId || '').trim()
-  if (folderId) {
-    const exactIdMatch = state.folderMap.get(folderId)
-    if (exactIdMatch) {
-      return exactIdMatch
-    }
-  }
-
-  const rawPath = typeof suggestion === 'string' ? suggestion : suggestion?.folderPath
-  const normalizedPath = normalizeText(rawPath)
-  if (!normalizedPath) {
-    return null
-  }
-  const folders = state.allFolders.slice()
-  const exactPathMatches = folders.filter((folder) => normalizeText(folder.path || folder.title) === normalizedPath)
-  if (exactPathMatches.length) {
-    return pickDeepestFolder(exactPathMatches)
-  }
-  const exactTitleMatches = folders.filter((folder) => normalizeText(folder.title) === normalizedPath)
-  if (exactTitleMatches.length) {
-    return pickDeepestFolder(exactTitleMatches)
-  }
-  const segment = normalizeText(getLastPathSegment(rawPath))
-  const segmentMatches = folders.filter((folder) => normalizeText(folder.title) === segment)
-  if (segmentMatches.length) {
-    return pickDeepestFolder(segmentMatches)
-  }
-  const containsMatches = folders.filter((folder) => {
-    const folderPath = normalizeText(folder.path || folder.title)
-    return folderPath.includes(normalizedPath) || normalizedPath.includes(folderPath)
-  })
-  return containsMatches.length ? pickDeepestFolder(containsMatches) : null
-}
-function pickDeepestFolder(folders: FolderRecord[]): FolderRecord | null {
-  return folders.reduce<FolderRecord | null>((best, folder) => {
-    if (!best) {
-      return folder
-    }
-    const comparison = Number(folder.depth || 0) - Number(best.depth || 0) || String(best.path).localeCompare(String(folder.path), 'zh-Hans-CN')
-    return comparison > 0 ? folder : best
-  }, null)
-}
 function isSmartPermissionRequiredError(
   error: unknown
 ): error is Error & { smartPermissionRequest: { origins?: string[] } } {
@@ -11053,7 +10903,7 @@ function getSmartLoadingLabel() {
     return '读取网页内容…'
   }
   if (state.smartStep === 2) {
-    return 'AI 分析内容…'
+    return 'AI 正在比较网页和文件夹用途…'
   }
   return '匹配已有文件夹…'
 }

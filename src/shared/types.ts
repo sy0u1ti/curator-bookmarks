@@ -15,6 +15,7 @@ export interface BookmarkRecord {
 }
 
 export interface FolderRecord {
+  unmodifiable?: 'managed'
   id: string
   title: string
   path: string

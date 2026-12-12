@@ -5,7 +5,7 @@ import { handleAvailabilityPanelAction } from '../options-controller'
 import { useAvailabilityFilters } from './availability-overview-store.js'
 
 const AVAILABILITY_FILTER_BAR_CLASS =
-  'relative isolate mt-4 inline-flex max-w-full flex-wrap items-center gap-1 rounded-ds-md bg-black/30 p-1'
+  'relative isolate mt-4 inline-flex max-w-full flex-wrap items-center gap-1 rounded-ds-md border border-ds-border-subtle bg-[var(--ds-segment-track-bg)] p-1 shadow-[var(--ds-shadow-trough)]'
 const AVAILABILITY_FILTER_BUTTON_CLASS =
   'relative z-[1] h-7 rounded-ds-sm whitespace-nowrap px-2.5 text-xs aria-pressed:border-transparent aria-pressed:bg-transparent aria-pressed:text-ds-text-primary aria-pressed:shadow-none'
 
@@ -28,7 +28,7 @@ export function AvailabilityFilterBar() {
           ref={pill.pillRef}
           aria-hidden="true"
           data-availability-filter-indicator="true"
-          className="pointer-events-none absolute top-0 left-0 z-0 rounded-ds-sm border border-ds-border-hover bg-ds-surface-3 shadow-[inset_0_1px_0_rgba(255,255,255,0.09),0_1px_2px_rgba(0,0,0,0.34)]"
+          className="pointer-events-none absolute top-0 left-0 z-0 rounded-ds-sm border border-ds-border-hover bg-[var(--ds-segment-pill-bg)] shadow-[var(--ds-shadow-segment-pill)]"
           style={pill.pillStyle}
         />
       ) : null}

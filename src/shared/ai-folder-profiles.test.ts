@@ -1,0 +1,68 @@
+import assert from 'node:assert/strict'
+import test from 'node:test'
+import { buildProfiledAiFolderCandidates, createAiFolderProfileIndex } from './ai-folder-profiles.js'
+import { normalizeAiFolderDecision, toAiFolderCandidatePayload } from './ai-runtime.js'
+
+const folders = ['net', 'social'].map(id => ({ id, title: '网络', path: '工具 / 网络', depth: 2 }))
+const home = { title: 'X 首页', url: 'https://x.example/home' }
+const member = (id: string, parentId: string, excerpt: string, url = 'https://fixture.example/pages/' + id) => ({
+  id, parentId, url, title: '首页', excerpt, topics: []
+})
+
+test('同名同路径的两个目录分别以实际收藏解释，模型看不到成员网址', () => {
+  const index = createAiFolderProfileIndex([
+    member('ip', 'net', '查询公网 IP、运营商及地址归属地'),
+    member('dns', 'net', '检测 DNS 泄漏'), member('friends', 'social', '关注朋友、浏览动态和发布短消息')
+  ])
+  const candidates = buildProfiledAiFolderCandidates(folders, index, home)
+  const byId = new Map(candidates.map(candidate => [candidate.folderId, toAiFolderCandidatePayload(candidate)]))
+  const network = JSON.stringify(byId.get('net')?.member_profile)
+  const social = JSON.stringify(byId.get('social')?.member_profile)
+  assert.match(network, /DNS/)
+  assert.match(network, /地址归属地/)
+  assert.doesNotMatch(network, /朋友|\/pages\//)
+  assert.match(social, /发布短消息/)
+  assert.doesNotMatch(social, /DNS/)
+})
+
+test('每条可用书签都参与归纳，发送的正文例子数量有上限', () => {
+  const members = Array.from({ length: 80 }, (_, pos) => member(String(pos), 'net', pos < 12 ? '早期阅读收藏' : 'DNS 查询工具和公网地址检测'))
+  const [result] = buildProfiledAiFolderCandidates(folders, createAiFolderProfileIndex(members), home)
+  assert.equal(result.memberProfile.bookmark_count, 80)
+  assert.equal(result.memberProfile.content_count, 80)
+  assert.ok(result.memberProfile.topics.includes('dns'))
+  assert.ok(result.memberProfile.examples.length < 5)
+  assert.match(JSON.stringify(result.memberProfile.examples), /公网地址/)
+})
+
+test('当前待分书签及其同址副本不会替自己证明目录合适', () => {
+  const index = createAiFolderProfileIndex([
+    member('being-edited', 'net', '旧地址上的社交时间线'), member('copy', 'social', '关注好友的时间线', home.url),
+    member('real', 'net', 'IP 地址查询'), member('unread', 'social', '')
+  ])
+  const candidates = buildProfiledAiFolderCandidates(folders, index, { ...home, id: 'being-edited' })
+  assert.doesNotMatch(JSON.stringify(candidates), /时间线/)
+  assert.equal(candidates.find(result => result.folderId === 'net')?.memberProfile.content_count, 1)
+  const fallback = candidates.find(result => result.folderId === 'social')?.memberProfile
+  assert.equal(fallback.bookmark_count, 1)
+  assert.equal(fallback.content_count, 0)
+  assert.equal(fallback.examples[0].excerpt, undefined)
+})
+
+test('先比较内容再限制候选数量，后面的浅层目录也能入选', () => {
+  const others = Array.from({ length: 350 }, (_, pos) => ({ id: 'folder' + pos, path: '很深 / 目录 / ' + pos, title: '收集', depth: 4 }))
+  const index = createAiFolderProfileIndex([member('page', 'net', 'IP 检测、DNS 泄漏、地址归属地')])
+  const [best] = buildProfiledAiFolderCandidates([...others, ...folders], index, {
+    title: '首页', url: 'https://new.example/', mainText: '检测公网 IP 和 DNS 泄漏', limit: 1
+  })
+  assert.equal(best.folderId, 'net')
+})
+
+test('模型明确要求人工确认时，即使兼容字段提到现有路径也不会变成移动建议', () => {
+  const candidates = buildProfiledAiFolderCandidates(folders, createAiFolderProfileIndex([]), home)
+  const decision = normalizeAiFolderDecision({ kind: 'manual_review', reason: '没有同用途的内容' }, candidates, '工具 / 网络')
+  assert.equal(decision.kind, 'manual_review')
+  assert.equal(decision.folderId, '')
+  assert.equal(decision.folderPath, '')
+  assert.equal(normalizeAiFolderDecision(null, candidates, '工具 / 网络').kind, 'manual_review')
+})

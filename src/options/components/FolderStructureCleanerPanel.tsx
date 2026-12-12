@@ -92,7 +92,7 @@ const ACTION_GROUP_CLASS = 'flex min-w-0 flex-wrap items-center gap-2'
 const STATUS_CLASS = 'text-xs leading-5 text-ds-text-secondary'
 const FILTER_HEADER_CLASS = `${OPTION_LIST_HEADER_CLASS} flex-col items-stretch gap-3 max-[760px]:items-stretch`
 const TOGGLE_CONTAINER_CLASS =
-  'relative isolate inline-flex w-fit max-w-full rounded-ds-menu border border-ds-border-subtle bg-ds-page/60 shadow-[inset_0_1px_2px_rgba(0,0,0,0.34)]'
+  'relative isolate inline-flex w-fit max-w-full rounded-ds-menu border border-ds-border-subtle bg-[var(--ds-segment-track-bg)] shadow-[var(--ds-shadow-trough)]'
 const TOGGLE_GROUP_CLASS = 'relative z-[1] inline-flex max-w-full flex-wrap items-center gap-1 ds-inset-menu'
 const TOGGLE_ITEM_BUTTON_CLASS =
   'inline-flex min-h-[30px] touch-manipulation select-none cursor-pointer items-center justify-center gap-1.5 rounded-ds-sm px-2.5 py-0 text-xs font-medium leading-none text-ds-text-secondary outline-none transition-[background-color,color,box-shadow,transform] duration-ds-fast ease-ds-standard hover:bg-ds-hover/60 hover:text-ds-text-primary data-[pressed]:text-ds-text-primary focus-visible:shadow-ds-focus active:scale-[var(--ds-press-scale)] disabled:opacity-45 motion-reduce:transition-none motion-reduce:active:scale-100'
@@ -529,7 +529,7 @@ export function FolderStructureCleanerPanel({
         label: (
           <>
             <span>{tabItem.label}</span>
-            <span className="font-mono text-xs opacity-80 tabular-nums">{tabItem.count}</span>
+            <span className="font-mono text-xs text-ds-text-muted tabular-nums">{tabItem.count}</span>
           </>
         )
       })),
@@ -891,7 +891,7 @@ export function FolderStructureCleanerPanel({
                 ref={filterPill.pillRef}
                 aria-hidden="true"
                 data-folder-cleaner-tab-indicator="true"
-                className="pointer-events-none absolute top-0 left-0 z-0 rounded-ds-sm bg-ds-active shadow-[inset_0_1px_0_rgba(255,255,255,0.08),0_1px_2px_rgba(0,0,0,0.38)]"
+                className="pointer-events-none absolute top-0 left-0 z-0 rounded-ds-sm bg-[var(--ds-segment-pill-bg)] shadow-[var(--ds-shadow-segment-pill)]"
                 style={filterPill.pillStyle}
               />
             ) : null}
@@ -906,7 +906,7 @@ export function FolderStructureCleanerPanel({
                 TOGGLE_ITEM_BUTTON_CLASS,
                 filterPill.visible
                   ? 'data-[pressed]:bg-transparent data-[pressed]:shadow-none'
-                  : 'data-[pressed]:bg-ds-active data-[pressed]:shadow-[inset_0_1px_0_rgba(255,255,255,0.08),0_1px_2px_rgba(0,0,0,0.38)]'
+                  : 'data-[pressed]:bg-[var(--ds-segment-pill-bg)] data-[pressed]:shadow-[var(--ds-shadow-segment-pill)]'
               )}
               onValueChange={(nextValues) => {
                 const nextTab = nextValues[0]

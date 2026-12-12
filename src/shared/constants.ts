@@ -1,5 +1,6 @@
 export const BOOKMARKS_BAR_ID = '1'
 export const ROOT_ID = '0'
+export const FOLDER_INDEX_STATUS_CHANNEL = 'curator:folder-index-status'
 
 export const STORAGE_KEYS = {
   ignoreRules: 'curatorBookmarkIgnoreRules',

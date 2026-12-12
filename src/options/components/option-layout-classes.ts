@@ -129,7 +129,7 @@ export const OPTION_RESULT_CHECKBOX_CLASS =
 
 export const SCOPE_PICKER_TRIGGER_CLASS = [
   'curator-motion-chip relative inline-flex min-h-9 min-w-[220px] max-w-full items-center justify-start gap-2 overflow-visible',
-  'rounded-ds-sm border border-ds-border bg-ds-surface-2 px-3 shadow-[inset_0_1px_0_rgba(255,255,255,0.06),0_1px_2px_rgba(0,0,0,0.28)]',
+  'rounded-ds-sm border border-ds-border bg-ds-surface-2 px-3 shadow-[var(--ds-shadow-control)]',
   'font-[var(--font-sans)] text-[13px] font-medium leading-[1.25] text-ds-text-primary text-left',
   'transition-[background-color,border-color,color,box-shadow,transform,opacity] duration-ds-fast ease-ds-standard',
   'hover:border-ds-border-hover hover:bg-ds-surface-3 hover:text-ds-text-primary',

@@ -13,13 +13,13 @@ import type { CSSProperties } from 'react'
 
 export const SHEEN_PROGRESS_TRACK_CLASS = [
   'sheen-progress-track relative h-[6px] overflow-hidden rounded-full',
-  'bg-ds-text-primary/[0.08] shadow-[inset_0_0_0_1px_rgba(255,255,255,0.03)]'
+  'bg-ds-text-primary/[0.08] shadow-[inset_0_0_0_1px_var(--ds-progress-track-rim)]'
 ].join(' ')
 
 export const SHEEN_PROGRESS_BAR_CLASS = [
   'sheen-progress-bar relative block h-full overflow-hidden rounded-[inherit]',
-  'origin-left bg-[rgba(237,237,237,0.86)]',
-  'shadow-[inset_0_1px_0_rgba(255,255,255,0.34)]',
+  'origin-left bg-[var(--ds-progress-fill)]',
+  'shadow-[inset_0_1px_0_var(--ds-progress-fill-rim)]',
   'transition-transform duration-[var(--progress-fill-dur)] ease-linear motion-reduce:transition-none'
 ].join(' ')
 

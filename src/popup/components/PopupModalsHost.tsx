@@ -118,7 +118,7 @@ const modalAiSetupPromptClass = [
   'grid grid-cols-[auto_minmax(0,1fr)] items-start gap-2',
   '[&_.ai-setup-prompt-copy]:grid [&_.ai-setup-prompt-copy]:gap-1',
   '[&_.ai-setup-prompt-icon]:inline-flex [&_.ai-setup-prompt-icon]:h-[26px] [&_.ai-setup-prompt-icon]:w-[26px] [&_.ai-setup-prompt-icon]:items-center [&_.ai-setup-prompt-icon]:justify-center',
-  '[&_.ai-setup-prompt-icon]:rounded-ds-sm [&_.ai-setup-prompt-icon]:border [&_.ai-setup-prompt-icon]:border-white/10 [&_.ai-setup-prompt-icon]:bg-ds-text-primary/[0.04] [&_.ai-setup-prompt-icon]:text-ds-text-secondary'
+  '[&_.ai-setup-prompt-icon]:rounded-ds-sm [&_.ai-setup-prompt-icon]:border [&_.ai-setup-prompt-icon]:border-ds-border [&_.ai-setup-prompt-icon]:bg-ds-text-primary/[0.04] [&_.ai-setup-prompt-icon]:text-ds-text-secondary'
 ].join(' ')
 const modalNoteClass = 'm-0 text-[13px] leading-[1.55] text-ds-text-secondary'
 const modalActionsClass = 'flex items-center justify-between gap-2.5'
@@ -153,14 +153,14 @@ const modalEditFormClass = 'popup-edit-form ds-scrollbar flex min-h-0 flex-col g
 const modalEditInlineFieldClass = 'grid grid-cols-[36px_minmax(0,1fr)] items-center gap-2'
 const modalEditTopFieldClass = 'grid grid-cols-[36px_minmax(0,1fr)] items-start gap-2'
 const modalEditCompactInputClass = [
-  'h-9 min-h-9 w-full rounded-ds-sm border border-ds-border bg-ds-app px-2.5 text-[13px] leading-normal text-ds-text-primary shadow-[inset_0_1.5px_3px_rgba(0,0,0,0.42)] outline-none',
+  'h-9 min-h-9 w-full rounded-ds-sm border border-ds-border bg-ds-app px-2.5 text-[13px] leading-normal text-ds-text-primary shadow-[var(--ds-shadow-trough)] outline-none',
   'transition-[border-color,background-color] duration-ds-fast ease-ds-standard',
   'placeholder:text-ds-text-muted',
   'hover:border-ds-border-hover focus:border-ds-focus focus:bg-ds-surface-1',
   'disabled:opacity-50 data-[disabled]:opacity-50'
 ].join(' ')
 const modalTagFieldBoxClass = [
-  'ds-scrollbar flex min-h-9 max-h-[58px] w-full flex-wrap items-center gap-1 overflow-y-auto rounded-ds-sm border border-ds-border bg-ds-app px-2 py-1 text-ds-text-primary shadow-[inset_0_1.5px_3px_rgba(0,0,0,0.42)]',
+  'ds-scrollbar flex min-h-9 max-h-[58px] w-full flex-wrap items-center gap-1 overflow-y-auto rounded-ds-sm border border-ds-border bg-ds-app px-2 py-1 text-ds-text-primary shadow-[var(--ds-shadow-trough)]',
   'transition-[border-color,background-color] duration-ds-fast ease-ds-standard',
   'hover:border-ds-border-hover focus-within:border-ds-focus focus-within:bg-ds-surface-1'
 ].join(' ')
@@ -549,7 +549,7 @@ function PopupModalFeedback({
     return (
       <div
         className={cx(
-          'absolute inset-x-0 bottom-0 z-[2] rounded-b-ds-sm border-t border-ds-danger/35 bg-[color-mix(in_srgb,var(--ds-danger)_14%,var(--ds-surface-1))] px-3 py-2 shadow-[0_-6px_16px_rgba(0,0,0,0.35)]',
+          'absolute inset-x-0 bottom-0 z-[2] rounded-b-ds-sm border-t border-ds-danger/35 bg-[color-mix(in_srgb,var(--ds-danger)_14%,var(--ds-surface-1))] px-3 py-2 shadow-[var(--ds-shadow-bar-top)]',
           className
         )}
       >

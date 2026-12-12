@@ -1,6 +1,6 @@
 # Curator 隐私政策 / Privacy Policy
 
-更新日期 / Last updated: 2026-11-17
+更新日期 / Last updated: 2026-12-11
 
 本政策适用于 Curator Chrome 扩展及其弹窗、侧栏、设置页、书签新标签页和网页存档功能。项目由 GitHub 用户 **sy0u1ti** 维护。
 
@@ -22,6 +22,8 @@ Network features connect directly to the relevant websites or services you choos
 | --- | --- |
 | 书签可用性检测、重定向检查、正文提取和站点图标 / Link checks, redirects, text extraction, and site icons | 访问对应书签网站以获取状态、内容或图标。浏览器缓存优先用于图标。/ Contacts the bookmarked site to retrieve status, content, or icons. Browser-cached icons are preferred. |
 | 可选 AI 分析、分类和语义搜索 / Optional AI analysis, classification, and semantic search | 向你配置的 AI 服务发送所需的查询、书签标题及网址、文件夹信息、标签和相关网页内容；请求范围取决于所选功能。可以配置本机服务。/ Sends the queries, bookmark titles and URLs, folder information, tags, and relevant page content needed by the chosen feature to your configured AI service. Local services can be configured. |
+| 智能分类的文件夹参考资料 / Folder context for smart classification | 配置 AI 并开启网页内容索引后，扩展在后台维护本机目录资料；允许自动采集时可直接读取已授权的公开书签网页，不携带登录凭据。后台建索引不调用 AI。分类时向所配置的 AI 服务发送候选目录的主题及少量代表性书签的标题、域名和短摘录，不发送成员备注或整篇正文。/ With AI configured and content indexing enabled, the extension maintains local folder profiles in the background. When automatic capture is enabled, it may read permitted public pages without login credentials. Indexing makes no AI requests. Classification sends candidate folder topics and a few representative member titles, domains and short excerpts to the configured AI service, not members’ notes or full articles. |
+| 手动比较保存位置 / Comparing save locations | 索引开启且可读取时，手动分类也可把尚无正文资料的候选目录名称和路径发给已配置的 AI 服务评估。索引关闭或不可读取时，已有位置仅在本机列为备选。查看后台索引进度不调用 AI。/ Manual classification may send candidate folder names and paths to the configured service even when no member text is available. When indexing is disabled or unreadable, existing alternatives stay local. Viewing progress makes no AI request. |
 | 可选网页内容辅助解析 / Optional remote page parsing | 启用并授权后，Jina Reader（`r.jina.ai`）会收到需要解析的目标网址，并返回网页内容。/ When enabled and authorized, Jina Reader (`r.jina.ai`) receives the target URL and returns the page content. |
 | 可选书签或标签页同步 / Optional bookmark or tab sync | 将你选择的文件夹中的书签，或所选普通窗口的标签页标题、网址和分组信息，发送到你配置的 WebDAV、Nextcloud、S3、Git、Linkwarden、Karakeep、Google Drive 或 Dropbox 服务。/ Sends bookmarks from the folder you choose, or titles, URLs, and group information for tabs in the ordinary window you choose, to your configured WebDAV, Nextcloud, S3, Git, Linkwarden, Karakeep, Google Drive, or Dropbox service. |
 | Google / Dropbox 登录 / Google or Dropbox sign-in | 向相应服务发送 OAuth 授权及令牌请求。显示名称和刷新令牌保存在扩展本地，用于展示账号和继续已授权的同步。Google Drive 使用 `drive.file`，限于应用创建或用户向应用提供的文件。/ Sends OAuth authorization and token requests to the corresponding provider. Display names and refresh tokens are stored locally to show the connected account and maintain authorized sync. Google Drive uses `drive.file`, limited to files created by or made available to the app. |

@@ -85,7 +85,7 @@ const searchShellClass = [
   // The focus ring is an inset shadow so it grows inward from the edge instead of popping in.
   'shadow-[inset_0_0_0_0_transparent] transition-[background-color,box-shadow] duration-ds-standard ease-ds-standard data-[focus-handoff=true]:transition-none',
   'hover:bg-ds-hover',
-  'focus-within:bg-ds-hover focus-within:shadow-[inset_0_0_0_3px_var(--ds-accent-soft)]'
+  'focus-within:bg-[var(--ds-search-focus-bg)] focus-within:shadow-[inset_0_0_0_3px_var(--ds-accent-soft)]'
 ].join(' ')
 const searchIconClass =
   'pointer-events-none flex-none text-ds-text-muted transition-colors duration-ds-fast ease-ds-standard group-focus-within/search:text-ds-text-secondary'

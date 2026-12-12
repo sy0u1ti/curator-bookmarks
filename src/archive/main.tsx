@@ -351,7 +351,7 @@ function ArchivePage() {
         </section>
       ) : (
         <>
-          <Surface as="section" className="rounded-ds-lg border border-ds-border-subtle bg-ds-surface-1 p-6 shadow-[inset_0_1px_0_rgba(255,255,255,0.05)]" aria-label="来源网页" aria-busy={loading}>
+          <Surface as="section" className="rounded-ds-lg border border-ds-border-subtle bg-ds-surface-1 p-6 shadow-[inset_0_1px_0_var(--ds-rim-specular)]" aria-label="来源网页" aria-busy={loading}>
             <h2 className="ds-scrollbar m-0 min-h-[2lh] max-h-[2lh] overflow-auto text-base font-semibold tracking-[-0.01em]" title={source?.title}>
               {source?.title ? (
                 <span className="archive-source-reveal">{source.title}</span>

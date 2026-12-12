@@ -115,7 +115,7 @@
 }
 
 .curator-status-message[data-tone="warning"] {
-  color: var(--ds-warning);
+  color: var(--ds-warning-text);
 }
 
 .curator-status-message[data-tone="success"] {

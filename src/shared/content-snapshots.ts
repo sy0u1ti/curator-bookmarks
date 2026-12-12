@@ -472,7 +472,7 @@ export async function deleteContentSnapshotFullTexts(snapshotIds: string[]): Pro
   await contentFullTextOperations.deleteMany(snapshotIds)
 }
 
-export async function getContentFullText(snapshotId: string): Promise<string> {
+export async function getContentFullText(snapshotId: string, ownerId?: string): Promise<string> {
   if (!snapshotId) {
     return ''
   }
@@ -488,6 +488,7 @@ export async function getContentFullText(snapshotId: string): Promise<string> {
   } finally {
     db.close()
   }
+  if (ownerId && (record?.bookmarkId !== ownerId || record.snapshotId !== snapshotId)) return ''
   return await decodeStoredFullText(record)
 }
 

@@ -185,6 +185,27 @@ test('embedded general settings components avoid nested card wrappers inside AiP
   }
 })
 
+test('light mode surfaces avoid dark-only orb/logo/progress/preboot regressions', async () => {
+  const aiOrb = await read('src/ui/ai/AiThinkingOrb.tsx')
+  const modelSelector = await read('src/ui/ai/ModelSelector.tsx')
+  const sheenProgress = await read('src/ui/base/sheen-progress.ts')
+  const optionsHtml = await read('src/options/options.html')
+  const popupHtml = await read('src/popup/popup.html')
+  const popupCss = await read('src/popup/popup.css')
+  const optionsCss = await read('src/options/options.css')
+
+  assert.doesNotMatch(aiOrb, /\btheme=["']dark["']/, 'AiThinkingOrb must follow active document theme instead of hardcoding dark')
+  assert.match(modelSelector, /\bdark:invert\b/, 'ModelSelector logos must invert only in dark mode')
+  assert.doesNotMatch(modelSelector, /object-contain invert\b/, 'ModelSelector logos must not unconditionally invert in light mode')
+  assert.match(sheenProgress, /var\(--ds-progress-fill\)/, 'Sheen progress bar must use theme-aware fill token')
+  assert.doesNotMatch(optionsHtml, /html,\s*\r?\n\s*body,\s*\r?\n\s*:root\[data-theme="light"\]/, 'options.html must not merge light selector into html/body base rule')
+  assert.doesNotMatch(popupHtml, /#popup-preboot-shell,\s*\r?\n\s*:root\[data-theme="light"\]/, 'popup.html must not merge light selector into preboot sizing rule')
+  assert.match(popupHtml, /:root\[data-theme="light"\]\s+\.popup-preboot-search/, 'popup.html must style preboot surfaces for light mode')
+  assert.match(popupCss, /prefers-reduced-transparency: reduce[\s\S]*?:root\[data-theme="light"\] #popup-root/, 'popup.css reduced-transparency fallback must support light mode')
+  assert.match(popupCss, /prefers-contrast: more[\s\S]*?:root\[data-theme="light"\] #popup-root/, 'popup.css high-contrast fallback must support light mode')
+  assert.match(optionsCss, /prefers-contrast: more[\s\S]*?:root\[data-theme="light"\] #options-root/, 'options.css high-contrast fallback must support light mode')
+})
+
 test('test files never call chrome.action.openPopup or chrome.runtime.reload on user profiles', async () => {
   for (const file of await walk('src')) {
     const rel = norm(file)

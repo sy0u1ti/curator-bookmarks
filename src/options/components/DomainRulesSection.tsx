@@ -1851,7 +1851,7 @@ export function DomainRulesSection({ active = true }: DomainRulesSectionProps = 
                           <Icon name="ArrowRight" size={12} className="shrink-0 text-ds-text-muted" aria-hidden="true" />
                           <span className="truncate text-ds-text-primary">{match.targetFolderPath}</span>
                           {match.folderWillBeCreated ? (
-                            <span className="shrink-0 text-ds-warning">（将新建）</span>
+                            <span className="shrink-0 text-ds-warning-text">（将新建）</span>
                           ) : null}
                         </span>
                       ) : null}

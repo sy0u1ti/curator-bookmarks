@@ -89,7 +89,7 @@ export async function updateContentSnapshotIndexInRepository(
         delta.deletedIds,
         buildContentSnapshotRepositoryMeta(nextIndex)
       )
-      await compactContentSnapshotIndexLocalStorageWithMeta(committedMeta, transaction).catch(() => {})
+      await compactContentSnapshotIndexLocalStorageWithMeta(committedMeta, transaction, [...delta.upserts.map(row => row.bookmarkId), ...delta.deletedIds]).catch(() => {})
     }
   } catch {
     await writeContentSnapshotIndexToLocalStorage(nextIndex, transaction)
@@ -154,7 +154,7 @@ export async function applyContentSnapshotRecordsDeltaInRepository(
       normalizedDeletedIds,
       buildContentSnapshotRepositoryMeta(nextIndex)
     )
-    await compactContentSnapshotIndexLocalStorageWithMeta(committedMeta, transaction).catch(() => {})
+    await compactContentSnapshotIndexLocalStorageWithMeta(committedMeta, transaction, [...normalizedUpserts.map(row => row.bookmarkId), ...normalizedDeletedIds]).catch(() => {})
   } catch {
     await writeContentSnapshotIndexToLocalStorage(nextIndex, transaction)
   }
@@ -226,7 +226,7 @@ async function migrateContentSnapshotIndexToIndexedDb(
   transaction?: LocalStorageTransaction
 ): Promise<void> {
   await replaceContentSnapshotIndexInIndexedDb(index)
-  await compactContentSnapshotIndexLocalStorage(index, transaction).catch(() => {})
+  await compactContentSnapshotIndexLocalStorageWithMeta(buildContentSnapshotRepositoryMeta(index), transaction, []).catch(() => {})
 }
 
 async function replaceContentSnapshotIndexInIndexedDb(index: ContentSnapshotIndex): Promise<void> {
@@ -263,10 +263,12 @@ async function compactContentSnapshotIndexLocalStorageWithMeta(
     updatedAt: number
     recordCount: number
   },
-  transaction?: LocalStorageTransaction
+  transaction?: LocalStorageTransaction,
+  changedBookmarkIds?: string[]
 ): Promise<void> {
   await setLocalStorage({
     [STORAGE_KEYS.contentSnapshotIndex]: {
+      ...(changedBookmarkIds ? { changedBookmarkIds } : {}),
       version: 1,
       updatedAt: Number(meta.updatedAt) || 0,
       records: {},

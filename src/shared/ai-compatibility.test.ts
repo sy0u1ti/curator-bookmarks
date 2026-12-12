@@ -18,6 +18,7 @@ import {
 import { normalizeAiNamingSettings, serializeAiNamingSettings, updateAiNamingSettingsField } from '../options/sections/ai-settings.js'
 import { AI_NAMING_RESPONSE_SCHEMA } from '../options/shared-options/constants.js'
 import { requestSmartClassification, validateSmartAiSettings } from '../popup/smart-classifier.js'
+import { folderQuery, prepareFolder, restoreFolderIndex, type FolderTarget } from './ai-folder-profiles.js'
 import { requestNaturalSearchAiPlan, hasConfiguredNaturalSearchAiProvider } from '../popup/natural-search-ai.js'
 import { buildLocalNaturalSearchPlan } from '../popup/natural-search.js'
 
@@ -29,6 +30,13 @@ const folders = [
   { folderId: '102', folderPath: '资料 / 设计', title: '设计', depth: 2 }
 ]
 const valid = { title: '开发文档', confidence: 0.93, existing_folders: [{ folder_id: '101', confidence: 0.9 }] }
+const readFixtureFolders = async (target: FolderTarget) => {
+  const prepared = folders.map(folder => prepareFolder(folder.folderId, [{ id: 'member-' + folder.folderId, parentId: folder.folderId,
+    title: folder.title, url: 'https://fixture.example/' + folder.folderId, topics: [], excerpt: folder.title }]))
+  return { ...restoreFolderIndex(prepared.map(item => item.folder), prepared.flatMap(item => item.signals), []),
+    query: folderQuery(target), folderIds: new Set(folders.map(folder => folder.folderId)), building: false, missingOrigins: [] }
+}
+const emptyLocalStorage = { local: { get: async () => ({}) } }
 const screenshotOutput = {
   title: '开发文档', confidence: 0.96,
   existing_folders: [{ folder_id: '101', folder_path: '错误路径' }, { folder_id: '102' }],
@@ -66,11 +74,14 @@ const rejects = (operation: () => Promise<unknown>, kind: string, status?: numbe
 test('missing nested confidence in real popup classification', async () => {
   let calls = 0
   const original = globalThis.fetch
+  const originalChrome = (globalThis as any).chrome
+  ;(globalThis as any).chrome = { runtime: {}, storage: emptyLocalStorage }
   globalThis.fetch = async () => { calls += 1; return jsonResponse(envelope('chat_completions', screenshotOutput)) }
   try {
     const result = await requestSmartClassification({
       settings: { ...settings, timeoutMs: 5000 }, currentUrl: 'https://example.org/docs', currentTitle: '旧标题',
       pageContext: { title: '开发文档', mainText: '开发文档正文', extractionStatus: 'ok' },
+      readFolders: readFixtureFolders,
       allFolders: folders.map((folder) => ({ id: folder.folderId, title: folder.title, path: folder.folderPath, depth: folder.depth }))
     })
     assert.equal(calls, 1)
@@ -78,7 +89,7 @@ test('missing nested confidence in real popup classification', async () => {
     assert.equal(result.existingFolders[0].folderPath, folders[0].folderPath)
     assert.equal(result.newFolder.confidence, 0)
     assert.equal(meetsAiConfidenceThreshold(result.newFolder.confidence, 0), false)
-  } finally { globalThis.fetch = original }
+  } finally { globalThis.fetch = original; (globalThis as any).chrome = originalChrome }
 })
 
 test('camel case, numeric IDs, optional nulls and percent strings', async () => {
@@ -284,6 +295,7 @@ for (const apiStyle of ['chat_completions', 'responses', 'anthropic_messages'] a
       globalThis.fetch = fetchImpl
       ;(globalThis as any).chrome = {
         runtime: {},
+        storage: emptyLocalStorage,
         permissions: { contains: (_query: unknown, callback: (granted: boolean) => void) => callback(true) }
       }
       try {
@@ -291,6 +303,7 @@ for (const apiStyle of ['chat_completions', 'responses', 'anthropic_messages'] a
         await requestSmartClassification({
           settings: saved, currentUrl: 'https://example.org/docs', currentTitle: 'Documentation',
           pageContext: { title: 'Documentation', mainText: 'Documentation content', extractionStatus: 'ok' },
+          readFolders: readFixtureFolders,
           allFolders: folders.map((folder) => ({ id: folder.folderId, title: folder.title, path: folder.folderPath, depth: folder.depth }))
         })
         responseData = { queries: ['react tutorial'], keywords: ['react'], excluded_terms: [], date_range: null }

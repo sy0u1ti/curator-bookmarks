@@ -25,13 +25,22 @@ const sheenProgressSource = readFileSync(
   resolve(process.cwd(), 'src/ui/base/sheen-progress.ts'),
   'utf8'
 )
+const tokensCssSource = readFileSync(
+  resolve(process.cwd(), 'src/styles/tokens.css'),
+  'utf8'
+)
 const progressClassSource = sheenProgressSource.match(
   /const SHEEN_PROGRESS_BAR_CLASS = \[[\s\S]*?\]\.join\(' '\)/
 )?.[0] || ''
 
 assert(progressClassSource.includes('transition-transform'), 'smart progress should animate with transform')
 assert(progressClassSource.includes('duration-[var(--progress-fill-dur)] ease-linear'), 'smart progress should use the shared continuous linear crawl')
-assert(progressClassSource.includes('rgba(237,237,237,0.86)'), 'smart progress should use the Geist gray-white fill')
+assert(progressClassSource.includes('var(--ds-progress-fill)'), 'smart progress should use the theme-aware monochrome progress fill token')
+assert(
+  tokensCssSource.includes('--ds-progress-fill: rgba(237, 237, 237, 0.86);') &&
+    /:root\[data-theme="light"\][\s\S]*?--ds-progress-fill:\s*rgba\(39,\s*36,\s*29,\s*0\.84\);/s.test(tokensCssSource),
+  'tokens.css must define high-contrast monochrome progress fills for both dark and light themes'
+)
 assert(!progressClassSource.includes('--ds-accent'), 'smart progress should not use the blue accent token')
 assert(!progressClassSource.includes('--ds-focus'), 'smart progress should not use the blue focus token')
 assert(componentSource.includes('<span className="tabular-nums">{loadingPercent}%</span>'), 'smart progress should show its latest percentage without animating replacement text')

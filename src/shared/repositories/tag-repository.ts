@@ -259,7 +259,7 @@ export async function updateBookmarkTagIndexInRepository(
         delta.deletedIds,
         buildBookmarkTagRepositoryMeta(nextIndex)
       )
-      await compactBookmarkTagIndexLocalStorageWithMeta(committedMeta, transaction).catch(() => {})
+      await compactBookmarkTagIndexLocalStorageWithMeta(committedMeta, transaction, [...delta.upserts.map(row => row.bookmarkId), ...delta.deletedIds]).catch(() => {})
     }
   } catch {
     await writeBookmarkTagIndexToLocalStorage(nextIndex, transaction)
@@ -330,7 +330,7 @@ export async function applyBookmarkTagRecordsDeltaInRepository(
         normalizedDeletedIds,
         buildBookmarkTagRepositoryMeta(nextIndex)
       )
-      await compactBookmarkTagIndexLocalStorageWithMeta(committedMeta, transaction).catch(() => {})
+      await compactBookmarkTagIndexLocalStorageWithMeta(committedMeta, transaction, [...normalizedUpserts.map(row => row.bookmarkId), ...normalizedDeletedIds]).catch(() => {})
     }
   } catch {
     await writeBookmarkTagIndexToLocalStorage(nextIndex, transaction)
@@ -738,7 +738,7 @@ async function migrateBookmarkTagIndexToIndexedDb(
     })
     return false
   }
-  await compactBookmarkTagIndexLocalStorageWithMeta(committedMeta, transaction).catch((error) => {
+  await compactBookmarkTagIndexLocalStorageWithMeta(committedMeta, transaction, []).catch((error) => {
     console.warn('[Curator] 压缩本地标签副本失败', {
       stage: 'tag-repository:compact-local-copy',
       reason: classifyBookmarkTagErrorReason(error)
@@ -777,10 +777,12 @@ async function compactBookmarkTagIndexLocalStorageWithMeta(
     revision?: string
     commitSeq?: number
   },
-  transaction?: LocalStorageTransaction
+  transaction?: LocalStorageTransaction,
+  changedBookmarkIds?: string[]
 ): Promise<void> {
   await setLocalStorage({
     [STORAGE_KEYS.bookmarkTagIndex]: {
+      ...(changedBookmarkIds ? { changedBookmarkIds } : {}),
       version: 1,
       updatedAt: Number(meta.updatedAt) || 0,
       records: {},

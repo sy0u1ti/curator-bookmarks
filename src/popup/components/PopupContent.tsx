@@ -348,14 +348,14 @@ const compactStateClass =
   'grid min-h-[90px] place-items-center px-4 py-3 text-center text-xs leading-[1.55] text-ds-text-muted'
 const mainStateClass = cx(compactStateClass, 'min-h-full p-[18px]')
 const skeletonBarBaseClass =
-  'popup-skeleton-pulse rounded-full bg-[rgba(255,255,255,0.065)]'
+  'popup-skeleton-pulse rounded-full bg-[var(--ds-skeleton-fill)]'
 const skeletonBarClass = cx(
   skeletonBarBaseClass,
   'block h-[9px] w-[calc(var(--skeleton-width,0.7)*100%)]'
 )
 const skeletonTextBarClass = cx(skeletonBarBaseClass, 'block max-w-full')
 const skeletonDotClass =
-  'popup-skeleton-pulse block h-7 w-7 rounded-ds-sm bg-[rgba(255,255,255,0.055)]'
+  'popup-skeleton-pulse block h-7 w-7 rounded-ds-sm bg-[var(--ds-skeleton-fill-subtle)]'
 const skeletonFolderTitleClass = cx(skeletonBarClass, 'min-w-[54px]')
 const skeletonFolderCountClass =
   cx(skeletonBarClass, 'max-w-[30px] min-w-4 justify-self-end')

@@ -24,7 +24,7 @@ const SEARCH_LABEL = '搜索文件夹，或输入新路径'
 
 const TRIGGER_CLASS = [
   'base-select-trigger inline-flex h-9 w-full min-w-0 items-center justify-start gap-2 rounded-ds-sm border border-ds-border bg-ds-surface-2 px-3 text-left text-sm text-ds-text-primary',
-  'shadow-[inset_0_1px_0_rgba(255,255,255,0.06),0_1px_2px_rgba(0,0,0,0.28)] outline-none transition-[background-color,border-color,color,box-shadow] duration-ds-fast ease-ds-standard',
+  'shadow-[var(--ds-shadow-control)] outline-none transition-[background-color,border-color,color,box-shadow] duration-ds-fast ease-ds-standard',
   'hover:border-ds-border-hover hover:bg-ds-surface-3 data-[popup-open]:border-ds-border-hover data-[popup-open]:bg-ds-surface-3 focus-visible:shadow-ds-focus',
   'aria-[invalid=true]:border-ds-danger disabled:opacity-50 motion-reduce:transition-none'
 ].join(' ')

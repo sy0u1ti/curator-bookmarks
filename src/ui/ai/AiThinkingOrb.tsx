@@ -1,5 +1,6 @@
 import { lazy, Suspense } from 'react'
 import type { OrbSize, OrbState } from 'thinking-orbs'
+import { resolveDocumentTheme, useThemePreference } from '../../shared/theme'
 import { cx } from '../base/utils'
 
 // Libraries.dev's canvas renderer is only downloaded when an AI task needs it.
@@ -25,6 +26,7 @@ export function AiThinkingOrb({
   speed = 1,
   state
 }: AiThinkingOrbProps) {
+  const orbTheme = resolveDocumentTheme(useThemePreference().resolved)
   const decorative = !label
   const accessibility = {
     role: decorative ? 'presentation' : 'img',
@@ -52,7 +54,7 @@ export function AiThinkingOrb({
           size={size}
           speed={speed}
           paused={paused}
-          theme="dark"
+          theme={orbTheme}
           data-ai-thinking-orb={state}
         />
       </Suspense>

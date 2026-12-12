@@ -43,8 +43,6 @@
 
       html,
       body,
-      :root[data-theme="light"] { color-scheme: light; background: #DAD6CD; }
-      :root[data-theme="light"], :root[data-theme="light"] body, :root[data-theme="light"] #options-root { background: #DAD6CD; color: #27241D; }
       #options-root {
         width: 100%;
         min-width: 0;
@@ -54,6 +52,18 @@
         overflow: hidden;
         background: #131313;
         color: #EFEFEF;
+      }
+
+      :root[data-theme="light"] {
+        color-scheme: light;
+        background: #DAD6CD;
+      }
+
+      :root[data-theme="light"],
+      :root[data-theme="light"] body,
+      :root[data-theme="light"] #options-root {
+        background: #DAD6CD;
+        color: #27241D;
       }
 
       #options-root {

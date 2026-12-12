@@ -189,7 +189,7 @@
   outline: none;
   opacity: 1;
   transform: translate3d(0, 0, 0);
-  box-shadow: -16px 0 28px rgba(0, 0, 0, 0.34);
+  box-shadow: var(--ds-shadow-drawer-edge);
   transition:
     transform var(--page-slide-dur) var(--ds-ease-settle),
     opacity var(--ds-motion-enter-opacity) var(--ds-ease-standard);
@@ -581,7 +581,7 @@
   border-radius: var(--ds-radius-sm); border: 0; color: var(--ds-text-secondary); font-size: 12px;
   white-space: nowrap; background: transparent;
 }
-.popup-sync-action[data-tone="warning"] { color: var(--ds-warning); }
+.popup-sync-action[data-tone="warning"] { color: var(--ds-warning-text); }
 .popup-sync-direction { width: 28px; padding: 0; background: var(--ds-surface-3); }
 .popup-sync-run { min-width: 76px; background: var(--ds-surface-3); color: var(--ds-text-primary); }
 .popup-sync-run[data-primary="true"] { color: var(--ds-accent-contrast); background: var(--ds-accent); }
@@ -801,7 +801,7 @@
 }
 @media (hover: hover) and (pointer: fine) {
   :is(.popup-sync-toggle, .popup-sync-action, .popup-sync-direction, .popup-sync-run):not(:disabled):hover { background: var(--ds-hover); color: var(--ds-text-primary); }
-  .popup-sync-action[data-tone="warning"]:not(:disabled):hover { color: var(--ds-warning); }
+  .popup-sync-action[data-tone="warning"]:not(:disabled):hover { color: var(--ds-warning-text); }
   .popup-sync-cockpit-actions :is(.popup-sync-action, .popup-sync-direction):not(:disabled):hover { border-color: var(--ds-border); }
   .popup-sync-run[data-primary="true"]:not(:disabled):hover { background: var(--ds-accent-hover); color: var(--ds-accent-contrast); }
   .popup-sync-cockpit-alert .popup-sync-error:hover { text-decoration: underline; }

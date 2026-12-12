@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
+import { runInNewContext } from 'node:vm'
+import { transformSync } from 'esbuild'
 
 const source = await readFile(
   new URL('./service-worker.ts', import.meta.url),
@@ -258,7 +260,7 @@ assert.match(
 )
 const mutationGate = readFunction(
   'getNonInboxAutoMutationBlockReason',
-  'findBestExistingFolder'
+  'normalizeAutoAiResult'
 )
 assert.match(
   mutationGate,
@@ -353,5 +355,22 @@ assert.match(
   /requestSmartClassification[\s\S]*requestStructuredAiOutput[\s\S]*timeoutMs: settings\.timeoutMs|requestAutoClassification[\s\S]*requestStructuredAiOutput[\s\S]*timeoutMs: settings\.timeoutMs/,
   'auto-analysis model requests must retain the full configured AI timeout'
 )
+
+assert.doesNotMatch(runAnalysis, /loadAiFolderEvidence|createAiFolderProfileIndex/)
+assert.match(source, /await lookupAiFolders\(folders,/)
+assert.match(runAnalysis, /pageContext\.extractionStatus === 'failed' \|\| pageContext\.extractionStatus === 'fallback'\s*\? null/)
+const chooser = readFunction('chooseAutoFolderRecommendation', 'throwIfAutoAiSettingsChanged')
+const choose = runInNewContext(transformSync(chooser, { loader: 'ts' }).code + '\nchooseAutoFolderRecommendation', {
+  normalizeAutoFolderPath: path => path || '', normalizeAutoConfidence: Number, getLastPathSegment: path => path.split(' / ').at(-1)
+})
+const folder = { id: 'api', title: 'API', path: 'API' }
+const folders = new Map([[folder.id, folder]])
+const target = { title: 'API', url: 'https://api.example.org/' }
+const noFit = { existingFolders: [], newFolder: { folderPath: '', confidence: 0 } }
+assert.equal(choose(noFit, folders, target), null, 'even a matching folder name cannot override abstention')
+const explicitNew = { folderPath: '工具 / 网络诊断', confidence: 0.9 }
+assert.equal(choose({ ...noFit, newFolder: explicitNew }, folders, target).path, explicitNew.folderPath)
+assert.equal(choose({ ...noFit, existingFolders: [{ folderId: 'gone', folderPath: 'API', confidence: 1 }] }, folders, target), null)
+assert.equal(choose({ ...noFit, existingFolders: [{ folderId: 'api', confidence: 0.95 }] }, folders, target).folderId, 'api')
 
 console.log('Service worker auto-analysis boundary contract tests passed.')

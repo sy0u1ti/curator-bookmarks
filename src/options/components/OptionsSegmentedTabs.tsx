@@ -19,7 +19,7 @@ interface OptionsSegmentedTabsProps<T extends string> {
 }
 
 const SEGMENTED_LIST_CLASS =
-  'curator-scroll-rail-fade relative mt-5 inline-flex max-w-full select-none flex-nowrap items-center gap-1 overflow-x-auto rounded-ds-md border border-ds-border-subtle bg-ds-surface-1 ds-inset-menu [scrollbar-width:none] [&::-webkit-scrollbar]:hidden max-[760px]:mt-4'
+  'curator-scroll-rail-fade relative mt-5 inline-flex max-w-full select-none flex-nowrap items-center gap-1 overflow-x-auto rounded-ds-md border border-ds-border-subtle bg-ds-app ds-inset-menu shadow-[var(--ds-shadow-trough)] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden max-[760px]:mt-4'
 const SEGMENTED_TAB_CLASS = [
   'relative z-[1] inline-flex min-h-[30px] shrink-0 cursor-pointer touch-manipulation select-none items-center gap-1.5 whitespace-nowrap rounded-ds-sm bg-transparent px-3 text-xs font-medium outline-none',
   'text-ds-text-secondary transition-colors duration-ds-fast ease-ds-standard hover:text-ds-text-primary',
@@ -87,7 +87,7 @@ export function OptionsSegmentedTabs<T extends string>({
               <span>{item.label}</span>
             </TabsTab>
           ))}
-          <TabsIndicator className="curator-tab-indicator rounded-ds-sm border border-white/[0.08] bg-ds-surface-3 shadow-[inset_0_1px_0_rgba(255,255,255,0.10),0_1px_3px_rgba(0,0,0,0.42)]" />
+          <TabsIndicator className="curator-tab-indicator rounded-ds-sm border border-ds-border-subtle bg-[var(--ds-segment-pill-bg)] shadow-[var(--ds-shadow-segment-pill)]" />
         </TabsList>
       </TabsRoot>
     </div>

@@ -8,11 +8,11 @@ import { MenuHighlightTracker } from '../motion/MenuHighlightTracker'
 import { useListFlip } from '../motion/useListFlip'
 
 const MODEL_SELECTOR_TRIGGER_CLASS =
-  'inline-flex min-h-[40px] w-full touch-manipulation select-none items-center justify-start gap-2 rounded-ds-sm border border-ds-border bg-ds-surface-2 px-3.5 text-sm font-semibold leading-5 text-ds-text-primary shadow-[inset_0_1px_0_rgba(255,255,255,0.06),0_1px_2px_rgba(0,0,0,0.28)] outline-none transition-[border-color,background-color,color,box-shadow] duration-ds-fast ease-ds-standard hover:not-disabled:border-ds-border-hover hover:not-disabled:bg-ds-surface-3 active:not-disabled:bg-ds-active focus-visible:border-ds-focus focus-visible:bg-ds-surface-3 focus-visible:shadow-ds-focus disabled:cursor-not-allowed disabled:opacity-60 motion-reduce:transition-colors motion-reduce:duration-[80ms]'
+  'inline-flex min-h-[40px] w-full touch-manipulation select-none items-center justify-start gap-2 rounded-ds-sm border border-ds-border bg-ds-surface-2 px-3.5 text-sm font-semibold leading-5 text-ds-text-primary shadow-[var(--ds-shadow-control)] outline-none transition-[border-color,background-color,color,box-shadow] duration-ds-fast ease-ds-standard hover:not-disabled:border-ds-border-hover hover:not-disabled:bg-ds-surface-3 active:not-disabled:bg-ds-active focus-visible:border-ds-focus focus-visible:bg-ds-surface-3 focus-visible:shadow-ds-focus disabled:cursor-not-allowed disabled:opacity-60 motion-reduce:transition-colors motion-reduce:duration-[80ms]'
 const MODEL_SELECTOR_BACKDROP_CLASS =
   'model-selector-backdrop fixed inset-0 z-[1200] min-h-dvh bg-ds-overlay supports-[-webkit-touch-callout:none]:absolute'
 const MODEL_SELECTOR_CONTENT_CLASS =
-  'model-selector-content z-[1201] max-w-[520px] overflow-hidden rounded-ds-lg border border-ds-border bg-ds-surface-2 p-0 text-ds-text-primary shadow-[inset_0_1px_0_rgba(255,255,255,0.08)] [filter:var(--ds-filter-dialog)] outline-none'
+  'model-selector-content z-[1201] max-w-[520px] overflow-hidden rounded-ds-lg border border-ds-border bg-ds-surface-2 p-0 text-ds-text-primary shadow-[inset_0_1px_0_var(--ds-rim-specular)] [filter:var(--ds-filter-dialog)] outline-none'
 const MODEL_SELECTOR_COMMAND_CLASS = 'flex min-h-0 flex-col bg-ds-surface-2'
 const MODEL_SELECTOR_INPUT_WRAPPER_CLASS =
   'curator-dialog-header grid min-h-[50px] grid-cols-[18px_minmax(0,1fr)_auto] items-center gap-2.5 border-b border-ds-border-subtle px-4 text-ds-text-muted'
@@ -32,13 +32,13 @@ const MODEL_SELECTOR_GROUP_CLASS = 'model-selector-group'
 const MODEL_SELECTOR_GROUP_HEADING_CLASS = 'px-2 pb-1.5 pt-2 text-[11px] font-medium tracking-[0.02em] leading-[1.2] text-ds-text-muted'
 const MODEL_SELECTOR_GROUP_ITEMS_CLASS = 'grid list-none gap-px p-0'
 const MODEL_SELECTOR_ITEM_CLASS =
-  'model-selector-item relative z-[1] grid min-h-8 w-full touch-manipulation select-none grid-cols-[16px_minmax(0,1fr)_auto_16px] items-center gap-2 rounded-ds-sm border-0 bg-transparent px-2 text-left text-sm font-medium text-ds-text-secondary outline-none transition-[background-color,color] duration-[105ms] ease-ds-standard active:bg-ds-active data-[highlighted]:bg-ds-hover data-[highlighted]:text-ds-text-primary data-[selected]:bg-white/[0.03] data-[selected]:text-ds-text-primary data-[selected]:data-[highlighted]:bg-ds-hover motion-reduce:transition-colors motion-reduce:duration-[80ms]'
+  'model-selector-item relative z-[1] grid min-h-8 w-full touch-manipulation select-none grid-cols-[16px_minmax(0,1fr)_auto_16px] items-center gap-2 rounded-ds-sm border-0 bg-transparent px-2 text-left text-sm font-medium text-ds-text-secondary outline-none transition-[background-color,color] duration-[105ms] ease-ds-standard active:bg-ds-active data-[highlighted]:bg-ds-hover data-[highlighted]:text-ds-text-primary data-[selected]:bg-ds-selected data-[selected]:text-ds-text-primary data-[selected]:data-[highlighted]:bg-ds-hover motion-reduce:transition-colors motion-reduce:duration-[80ms]'
 const MODEL_SELECTOR_ITEM_INDICATOR_CLASS =
   'model-selector-selection-indicator inline-grid size-4 place-items-center opacity-0 data-[selected]:opacity-100'
-const MODEL_SELECTOR_LOGO_CLASS = 'size-3 flex-none object-contain invert'
+const MODEL_SELECTOR_LOGO_CLASS = 'size-3 flex-none object-contain dark:invert'
 const MODEL_SELECTOR_LOGO_GROUP_CLASS = 'ml-auto inline-flex flex-none items-center'
 const MODEL_SELECTOR_TAG_CLASS =
-  'inline-flex h-[18px] items-center justify-center rounded-ds-xs bg-white/[0.04] px-1.5 text-[11px] font-medium leading-none text-ds-text-muted'
+  'inline-flex h-[18px] items-center justify-center rounded-ds-xs bg-ds-hover px-1.5 text-[11px] font-medium leading-none text-ds-text-secondary'
 const MODEL_SELECTOR_NAME_CLASS =
   'model-selector-name min-w-0 overflow-hidden text-left text-ellipsis whitespace-nowrap leading-5'
 

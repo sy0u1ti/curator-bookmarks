@@ -998,7 +998,7 @@ export function TagManagerPanel({ active = true, onOpenTagFilter }: TagManagerPa
                               {mergeState.message}
                             </span>
                           ) : mergeState.kind === 'same-source' ? (
-                            <span className="truncate leading-none text-ds-warning">
+                            <span className="truncate leading-none text-ds-warning-text">
                               {mergeState.message}
                             </span>
                           ) : mergeState.kind === 'new-tag' ? (

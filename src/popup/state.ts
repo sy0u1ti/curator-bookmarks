@@ -6,22 +6,14 @@ import type {
   PopupModalErrorActionViewModel
 } from './components/PopupViewModels.js'
 import type { NaturalSearchPlan } from './natural-search.js'
+import type { PopupSmartRecommendation } from './smart-folder-choices.js'
 import type { PopupSearchIndexSnapshotState } from './search-index.js'
 import type { PopupSearchBookmark, PopupSearchResult } from './search.js'
 
 const SEARCH_CACHE_LIMIT = 40
 const SEARCH_CACHE_TTL_MS = 5 * 60 * 1000
 
-export interface PopupSmartRecommendation {
-  id: string
-  kind: string
-  folderId?: string
-  title: string
-  path: string
-  reason: string
-  confidence: number
-  [key: string]: unknown
-}
+export type { PopupSmartRecommendation } from './smart-folder-choices.js'
 
 export interface PopupAutoAnalyzeStatus {
   status: string

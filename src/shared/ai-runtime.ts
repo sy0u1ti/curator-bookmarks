@@ -144,6 +144,15 @@ export interface AiFolderCandidate {
   folderPath: string
   title: string
   depth: number
+  memberProfile?: AiFolderMemberProfile
+  localFit?: { score: number; basis: 'members' | 'name' | 'none'; reason: string }
+}
+
+export interface AiFolderMemberProfile {
+  bookmark_count: number
+  content_count: number
+  topics: string[]
+  examples: Array<{ title: string; domain: string; excerpt?: string }>
 }
 
 export interface AiFolderDecision {
@@ -771,17 +780,17 @@ function getLessStrictOutputMode(mode: AiStructuredOutputMode): AiStructuredOutp
 }
 
 export function buildAiFolderCandidates(
-  folders: Array<{ id?: unknown; title?: unknown; path?: unknown; depth?: unknown }>,
+  folders: Array<{ id?: unknown; title?: unknown; path?: unknown; depth?: unknown; unmodifiable?: unknown }>,
   options: { currentFolderPath?: unknown; limit?: number } = {}
 ): AiFolderCandidate[] {
   const limit = Math.max(1, Math.round(Number(options.limit) || 260))
   const currentFolderPath = normalizeFolderPath(options.currentFolderPath)
-  const candidates = folders.flatMap((combineValue, combineIndex, combineArray) => { const combinedResult = ((folder): AiFolderCandidate => ({
+  const candidates = folders.filter(folder => folder.unmodifiable !== 'managed' && String(folder.id) !== '0').map((folder): AiFolderCandidate => ({
       folderId: String(folder.id || '').trim(),
       folderPath: normalizeFolderPath(folder.path || folder.title),
       title: String(folder.title || '').trim(),
       depth: Math.max(0, Math.round(Number(folder.depth) || 0))
-    }))(combineValue); return ((folder) => folder.folderId && (folder.folderPath || folder.title))(combinedResult) ? [combinedResult] : [] })
+    })).filter(folder => folder.folderId && (folder.folderPath || folder.title))
     .sort((left, right) => {
       const leftCurrent = currentFolderPath && currentFolderPath.startsWith(normalizeFolderPath(left.folderPath)) ? -1 : 0
       const rightCurrent = currentFolderPath && currentFolderPath.startsWith(normalizeFolderPath(right.folderPath)) ? -1 : 0
@@ -800,7 +809,8 @@ export function toAiFolderCandidatePayload(candidate: AiFolderCandidate): Record
     folder_id: candidate.folderId,
     folder_path: candidate.folderPath,
     title: candidate.title,
-    depth: candidate.depth
+    depth: candidate.depth,
+    ...(candidate.memberProfile ? { member_profile: candidate.memberProfile } : {})
   }
 }
 
@@ -846,9 +856,10 @@ export function normalizeAiFolderDecision(
   }
 
   const legacyPath = normalizeFolderPath(legacySuggestedFolder)
-  if (legacyPath) {
-    const legacyCandidate = candidates.find((candidate) => normalizeFolderPath(candidate.folderPath) === legacyPath)
-    if (legacyCandidate) {
+  if (!rawKind && legacyPath) {
+    const matches = candidates.filter((candidate) => normalizeFolderPath(candidate.folderPath) === legacyPath)
+    if (matches.length === 1) {
+      const legacyCandidate = matches[0]
       return {
         kind: 'existing',
         folderId: legacyCandidate.folderId,
@@ -862,7 +873,7 @@ export function normalizeAiFolderDecision(
   return {
     kind: 'manual_review',
     folderId: '',
-    folderPath: legacyPath,
+    folderPath: rawKind ? '' : legacyPath,
     reason,
     confidence
   }
@@ -1540,16 +1551,13 @@ function normalizeFolderPath(value: unknown): string {
 
 function dedupeFolderCandidates(candidates: AiFolderCandidate[]): AiFolderCandidate[] {
   const seenIds = new Set<string>()
-  const seenPaths = new Set<string>()
   const output: AiFolderCandidate[] = []
 
   for (const candidate of candidates) {
-    const pathKey = candidate.folderPath.toLowerCase()
-    if (seenIds.has(candidate.folderId) || seenPaths.has(pathKey)) {
+    if (seenIds.has(candidate.folderId)) {
       continue
     }
     seenIds.add(candidate.folderId)
-    seenPaths.add(pathKey)
     output.push(candidate)
   }
   return output

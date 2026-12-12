@@ -57,7 +57,7 @@ const PANEL_CLASS = cx(
 )
 
 const TRIGGER_CLASS = cx(
-  'reasoning-effort-trigger group relative inline-flex min-h-[40px] w-full min-w-0 touch-manipulation select-none items-center rounded-ds-sm border border-ds-border bg-ds-surface-2 px-3.5 text-sm text-ds-text-primary shadow-[inset_0_1px_0_rgba(255,255,255,0.06),0_1px_2px_rgba(0,0,0,0.28)] outline-none',
+  'reasoning-effort-trigger group relative inline-flex min-h-[40px] w-full min-w-0 touch-manipulation select-none items-center rounded-ds-sm border border-ds-border bg-ds-surface-2 px-3.5 text-sm text-ds-text-primary shadow-[var(--ds-shadow-control)] outline-none',
   'transition-[background-color,border-color,box-shadow,transform,scale] duration-ds-fast ease-ds-standard',
   'hover:not-disabled:border-ds-border-hover hover:not-disabled:bg-ds-surface-3 active:not-disabled:scale-[var(--ds-press-scale)]',
   'focus-visible:border-ds-focus focus-visible:bg-ds-surface-3 focus-visible:shadow-ds-focus',
@@ -78,9 +78,9 @@ const SLIDER_CLASS = cx(
 )
 
 const KNOB_CLASS = cx(
-  'reasoning-effort-knob absolute left-0 top-1/2 z-20 size-[34px] -translate-y-1/2 rounded-full border border-[rgba(255,255,255,0.18)] bg-ds-text-primary',
-  'shadow-[0_1px_2px_rgba(6,9,14,0.35),0_2px_6px_rgba(6,9,14,0.24)]',
-  'before:absolute before:inset-0 before:rounded-full before:shadow-[0_2px_3px_rgba(6,9,14,0.28),0_4px_10px_rgba(6,9,14,0.3)] before:opacity-0 before:transition-opacity before:duration-ds-fast',
+  'reasoning-effort-knob absolute left-0 top-1/2 z-20 size-[34px] -translate-y-1/2 rounded-full border border-ds-border-subtle bg-ds-text-primary',
+  'shadow-[var(--ds-shadow-knob)]',
+  'before:absolute before:inset-0 before:rounded-full before:shadow-[var(--ds-shadow-knob-drag)] before:opacity-0 before:transition-opacity before:duration-ds-fast',
   'data-[dragging=true]:[scale:var(--slider-grip-press-scale)] data-[dragging=true]:before:opacity-100',
   'transition-[scale] duration-[var(--slider-grip-settle)] ease-ds-standard motion-reduce:transition-none'
 )
@@ -466,7 +466,7 @@ export function ReasoningEffortSelector({
         size={14}
         className={cx(
           'mr-2 size-3.5 flex-none fill-current',
-          isHighestLevel ? 'text-ds-warning' : 'text-ds-text-primary'
+          isHighestLevel ? 'text-ds-warning-text' : 'text-ds-text-primary'
         )}
         aria-hidden="true"
       />
@@ -550,7 +550,7 @@ export function ReasoningEffortSelector({
             向左获得更快响应，向右获得更深入推理。
           </span>
           <div
-            className="reasoning-effort-track absolute inset-x-0 top-1/2 h-7 -translate-y-1/2 overflow-hidden rounded-full bg-ds-surface-3 shadow-[inset_0_1px_1px_rgba(6,9,14,0.22)]"
+            className="reasoning-effort-track absolute inset-x-0 top-1/2 h-7 -translate-y-1/2 overflow-hidden rounded-full bg-ds-surface-3 shadow-[var(--ds-shadow-trough)]"
             ref={handleTrackRef}
             aria-hidden="true"
           >

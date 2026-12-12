@@ -15,8 +15,6 @@
       html,
       body,
       #popup-preboot-shell,
-      :root[data-theme="light"], :root[data-theme="light"] body { color-scheme: light; }
-      :root[data-theme="light"] #popup-root, :root[data-theme="light"] #popup-preboot-shell { background: #DAD6CD; border-color: #C1BDB5; }
       #popup-root {
         width: 800px;
         height: 600px;
@@ -269,6 +267,89 @@
         .popup-preboot-semantic,
         #popup-preboot-search-input::placeholder {
           color: #c7c7c7;
+        }
+      }
+
+      :root[data-theme="light"],
+      :root[data-theme="light"] body {
+        color-scheme: light;
+      }
+
+      :root[data-theme="light"] #popup-root,
+      :root[data-theme="light"] #popup-preboot-shell {
+        background: #EFEBE2;
+        border-color: #C1BDB5;
+      }
+
+      :root[data-theme="light"] .popup-preboot-search {
+        background: #F5F0E7;
+        color: #27241D;
+      }
+
+      :root[data-theme="light"] .popup-preboot-search:focus-within {
+        background: #FBF6ED;
+        box-shadow: inset 0 0 0 3px rgba(39, 36, 29, 0.10);
+      }
+
+      :root[data-theme="light"] .popup-preboot-search:focus-within .popup-preboot-search-mark {
+        color: #56524B;
+      }
+
+      :root[data-theme="light"] .popup-preboot-search-mark,
+      :root[data-theme="light"] .popup-preboot-semantic,
+      :root[data-theme="light"] #popup-preboot-search-input::placeholder {
+        color: #5E5A52;
+      }
+
+      :root[data-theme="light"] #popup-preboot-search-input {
+        color: #27241D;
+      }
+
+      :root[data-theme="light"] .popup-preboot-page,
+      :root[data-theme="light"] .popup-preboot-pane {
+        background: #FBF6ED;
+      }
+
+      :root[data-theme="light"] .popup-preboot-pane-head {
+        border-bottom-color: rgba(39, 36, 29, 0.10);
+      }
+
+      @media (prefers-reduced-transparency: reduce) {
+        :root[data-theme="light"] #popup-preboot-shell {
+          background: #EFEBE2;
+        }
+
+        :root[data-theme="light"] .popup-preboot-search {
+          background: #F5F0E7;
+        }
+
+        :root[data-theme="light"] .popup-preboot-search:focus-within {
+          background: #FBF6ED;
+        }
+      }
+
+      @media (prefers-contrast: more) {
+        :root[data-theme="light"] .popup-preboot-search {
+          border: 1px solid rgba(39, 36, 29, 0.52);
+          background: #FBF6ED;
+        }
+
+        :root[data-theme="light"] .popup-preboot-page,
+        :root[data-theme="light"] .popup-preboot-pane {
+          border: 1px solid rgba(39, 36, 29, 0.36);
+          background: #FBF6ED;
+        }
+
+        :root[data-theme="light"] .popup-preboot-search:focus-within {
+          box-shadow: none;
+          outline: 2px solid #27241D;
+          outline-offset: -2px;
+        }
+
+        :root[data-theme="light"] .popup-preboot-search-mark,
+        :root[data-theme="light"] .popup-preboot-semantic,
+        :root[data-theme="light"] #popup-preboot-search-input::placeholder {
+          color: #3D3A33;
         }
       }
     </style>

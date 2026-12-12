@@ -69,7 +69,7 @@ export function OptionActionsMenu({
             ref={popupRef}
             aria-label={label}
             render={<MotionPanel variant="menu" />}
-            className={`curator-menu-has-highlight relative max-h-[min(var(--available-height,calc(100dvh-32px)),calc(100dvh-32px))] ${popupWidthClass} overflow-y-auto overscroll-contain rounded-ds-menu border border-ds-border bg-ds-surface-2 ds-inset-menu shadow-[inset_0_1px_0_rgba(255,255,255,0.06)] [filter:var(--ds-filter-popover)] outline-none`}
+            className={`curator-menu-has-highlight relative max-h-[min(var(--available-height,calc(100dvh-32px)),calc(100dvh-32px))] ${popupWidthClass} overflow-y-auto overscroll-contain rounded-ds-menu border border-ds-border bg-ds-surface-2 ds-inset-menu shadow-[inset_0_1px_0_var(--ds-rim-specular)] [filter:var(--ds-filter-popover)] outline-none`}
           >
             <MenuHighlightTracker containerRef={popupRef} selector="[data-highlighted]" />
             {actions.map(action => (

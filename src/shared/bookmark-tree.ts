@@ -37,9 +37,11 @@ export function extractBookmarkData(
   function walk(
     node: chrome.bookmarks.BookmarkTreeNode,
     ancestorIds: string[] = [],
-    folderPath = ''
+    folderPath = '',
+    managedParent = false
   ): void {
     const isRoot = node.id === ROOT_ID
+    const managed = managedParent || node.unmodifiable === 'managed' || node.folderType === 'managed'
     const nodeId = String(node.id)
     const nodeTitle = String(node.title || '')
     const hasPathSegment = !isRoot && Boolean(nodeTitle)
@@ -63,6 +65,7 @@ export function extractBookmarkData(
       }
 
       const folder: FolderRecord = {
+        ...(managed ? { unmodifiable: 'managed' as const } : {}),
         id: nodeId,
         title: nodeTitle || '未命名文件夹',
         path: currentPath,
@@ -82,7 +85,8 @@ export function extractBookmarkData(
           folder.id,
           folder.path,
           String(folder.bookmarkCount || 0),
-          String(folder.folderCount || 0)
+          String(folder.folderCount || 0),
+          ...(managed ? ['managed'] : [])
         ]
       )
     }
@@ -142,7 +146,7 @@ export function extractBookmarkData(
           ]
         )
       } else {
-        walk(child, currentAncestorIds, currentPath)
+        walk(child, currentAncestorIds, currentPath, managed)
       }
     }
   }

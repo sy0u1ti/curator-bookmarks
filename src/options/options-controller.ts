@@ -106,7 +106,6 @@ import {
 } from '../shared/ai-response.js'
 import {
   AiRuntimeError,
-  buildAiFolderCandidates as buildRuntimeAiFolderCandidates,
   requestAiProviderConnectivityTest,
   normalizeAiFolderDecision,
   requestStructuredAiOutput,
@@ -114,6 +113,10 @@ import {
   type AiFolderCandidate,
   type AiProviderSettings
 } from '../shared/ai-runtime.js'
+import { assertAiFolderUploadAllowed } from '../shared/ai-folder-evidence.js'
+import { AI_FOLDER_PROFILE_GUIDANCE } from '../shared/ai-folder-profiles.js'
+import { lookupAiFolders } from '../shared/ai-folder-index-store.js'
+import { assessSensitiveExternalUrl } from '../shared/sensitive-url.js'
 import {
   createAiFailureCircuit,
   recordAiGenerationFailure,
@@ -3228,6 +3231,10 @@ interface AiPreparedPageContext {
   [key: string]: unknown
 }
 
+interface AiNamingFolderContext {
+  folders: FolderRecord[]
+}
+
 interface AiPreparedItemLike {
   bookmark: BookmarkRecord
   pageContext?: AiPreparedPageContext | null
@@ -5943,7 +5950,7 @@ function buildAiNamingResultCardViewModel(result: AiNamingResultModel) {
     selectionLabel,
     statusLabel,
     badgeTone,
-    suggestedFolder: result.suggestedFolder || '',
+    suggestedFolder: getAiSuggestedFolderPathForResult(result),
     suggestedTitle: result.status === 'failed'
       ? '未生成建议'
       : result.suggestedTitle || '未生成建议标题',
@@ -5959,7 +5966,7 @@ function getSelectableAiNamingResults() {
 }
 
 function canMoveAiNamingResultToSuggestedFolder(result: AiNamingResultModel | null | undefined): boolean {
-  if (!result?.id) {
+  if (!result?.id || !getAiSuggestedFolderPathForResult(result)) {
     return false
   }
 
@@ -5989,13 +5996,16 @@ function getAiExistingFolderDecisionId(result: Partial<AiNamingResultModel> | nu
 }
 
 function getAiSuggestedFolderPathForResult(result: Partial<AiNamingResultModel> | null | undefined): string {
-  if (result?.folderDecision?.kind === 'new' && result.folderDecision.folderPath) {
+  if (!result || result.status === 'manual_review' || result.status === 'failed' ||
+      result.extractionStatus === 'failed' || result.extractionStatus === 'fallback' ||
+      assessSensitiveExternalUrl(result.url).sensitive) return ''
+  if (result.folderDecision?.kind === 'new' && result.folderDecision.folderPath) {
     return result.folderDecision.folderPath
   }
-  if (result?.folderDecision?.kind === 'existing' && result.folderDecision.folderPath) {
+  if (result.folderDecision?.kind === 'existing' && result.folderDecision.folderId?.trim() && result.folderDecision.folderPath) {
     return result.folderDecision.folderPath
   }
-  return result?.suggestedFolder || ''
+  return ''
 }
 
 function splitAiSuggestedFolderPath(value: unknown): string[] {
@@ -6163,6 +6173,8 @@ async function resolveAiSuggestedFolderId(
   result: AiNamingResultModel,
   folderCache = new Map<string, string>()
 ): Promise<string> {
+  const suggestedPath = getAiSuggestedFolderPathForResult(result)
+  if (!suggestedPath) return ''
   const existingFolderId = getAiExistingFolderDecisionId(result)
   if (existingFolderId) {
     const folder = availabilityState.folderMap.get(existingFolderId)
@@ -6172,7 +6184,7 @@ async function resolveAiSuggestedFolderId(
     return String(folder.id)
   }
 
-  return ensureAiSuggestedFolderPath(getAiSuggestedFolderPathForResult(result), folderCache)
+  return ensureAiSuggestedFolderPath(suggestedPath, folderCache)
 }
 
 async function ensureAiSuggestedFolderPath(
@@ -7372,6 +7384,7 @@ async function runAiNamingSuggestions({
       aiAnalysisRunSessions.transition(sessionId, 'validating')
       await saveAiNamingSettings(settings)
       aiNamingState.settingsDirty = false
+      await assertAiFolderUploadAllowed()
       await requestAiNamingConnectivityTest(settings, {
         signal: controller.signal
       })
@@ -7381,21 +7394,12 @@ async function runAiNamingSuggestions({
         await persistAiAnalysisCheckpoint({ outcome: 'running' }).catch((error) => {
           console.warn('Curator: 智能分析初始检查点保存失败。', error)
         })
+        if (!aiNamingState.stopRequested && aiAnalysisRunSessions.transition(sessionId, 'running')) {
+          await runAiNamingSuggestionChunks(bookmarks, settings, controller, failureCircuit, sessionId, {
+            folders
+          })
+        }
       }
-    }
-
-    if (!aiNamingState.stopRequested) {
-      if (!aiAnalysisRunSessions.transition(sessionId, 'running')) {
-        return
-      }
-      await runAiNamingSuggestionChunks(
-        bookmarks,
-        settings,
-        controller,
-        failureCircuit,
-        sessionId,
-        folders
-      )
     }
 
     if (!runInitialized) {
@@ -7465,7 +7469,7 @@ async function runAiNamingSuggestionChunks(
   controller: AbortController,
   failureCircuit: AiFailureCircuit,
   sessionId: string,
-  folders: FolderRecord[],
+  folderContext: AiNamingFolderContext,
   start = 0
 ) {
   if (
@@ -7483,7 +7487,7 @@ async function runAiNamingSuggestionChunks(
     if (!ready) {
       return null
     }
-    return prepareAiNamingChunk(chunk, settings, controller, sessionId, folders).then((result) => {
+    return prepareAiNamingChunk(chunk, settings, controller, sessionId, folderContext).then((result) => {
       return waitForAiNamingRun(sessionId).then((aiNamingRunStillActive) => ({
         ...result,
         aiNamingRunStillActive
@@ -7500,7 +7504,7 @@ async function runAiNamingSuggestionChunks(
       await retryAiNamingBookmarks(retryCandidates, settings, {
         controller,
         failureCircuit,
-        folders,
+        folderContext,
         sessionId
       })
     }
@@ -7510,7 +7514,7 @@ async function runAiNamingSuggestionChunks(
       controller,
       failureCircuit,
       sessionId,
-      folders,
+      folderContext,
       nextStart
     )
     return
@@ -7567,7 +7571,7 @@ async function runAiNamingSuggestionChunks(
     await retryAiNamingBookmarks(retryCandidates, settings, {
       controller,
       failureCircuit,
-      folders,
+      folderContext,
       sessionId
     })
   }
@@ -7580,7 +7584,7 @@ async function runAiNamingSuggestionChunks(
     controller,
     failureCircuit,
     sessionId,
-    folders,
+    folderContext,
     nextStart
   )
 }
@@ -7590,7 +7594,7 @@ async function prepareAiNamingChunk(
   settings: AiNamingSettingsState,
   controller: AbortController,
   sessionId: string,
-  folders: FolderRecord[]
+  folderContext: AiNamingFolderContext
 ) {
   const preparedItems: any[] = []
   const retryCandidates: any[] = []
@@ -7612,7 +7616,7 @@ async function prepareAiNamingChunk(
 
     try {
       preparedItems.push(await buildAiNamingPreparedItem(bookmark, settings.timeoutMs, {
-        folders,
+        folderContext,
         settings,
         signal: controller.signal
       }))
@@ -7750,11 +7754,11 @@ async function retryAiNamingBookmarks(
   options: {
     controller: AbortController
     failureCircuit: AiFailureCircuit
-    folders: any[]
+    folderContext: AiNamingFolderContext
     sessionId: string
   }
 ) {
-  const { controller, failureCircuit, folders, sessionId } = options
+  const { controller, failureCircuit, folderContext, sessionId } = options
   let shouldStopRetry = false
   await runSequentially(retryCandidates, async (candidate) => {
     if (shouldStopRetry) {
@@ -7777,7 +7781,7 @@ async function retryAiNamingBookmarks(
           candidate.bookmark,
           settings.timeoutMs,
           {
-            folders,
+            folderContext,
             settings,
             signal: controller.signal
           }
@@ -8105,27 +8109,14 @@ function getAiNamingFailureMessage(error: unknown): string {
   return error instanceof Error ? error.message : '生成建议失败。'
 }
 
-function buildAiFolderCandidates(
-  bookmark: BookmarkRecord | null | undefined,
-  folders = availabilityState.allFolders
-): AiFolderCandidate[] {
-  return buildRuntimeAiFolderCandidates(
-    folders,
-    {
-      currentFolderPath: bookmark?.path,
-      limit: 80
-    }
-  )
-}
-
 async function buildAiNamingPreparedItem(
   bookmark: BookmarkRecord,
   timeoutMs: number,
   options: {
     signal?: AbortSignal | null
-    folders?: FolderRecord[]
+    folderContext: AiNamingFolderContext
     settings?: ReturnType<typeof normalizeAiNamingSettings>
-  } = {}
+  }
 ) {
   throwIfAborted(options.signal)
   const contentTimeoutMs = Math.min(
@@ -8135,7 +8126,14 @@ async function buildAiNamingPreparedItem(
   const metadata = await getAiMetadataForBookmark(bookmark, contentTimeoutMs, options)
   throwIfAborted(options.signal)
   const pageContext = buildPageContextForAi(metadata)
-  const folderCandidates = buildAiFolderCandidates(bookmark, options.folders)
+  const { candidates: folderCandidates } = await lookupAiFolders(options.folderContext.folders, {
+    id: bookmark.id,
+    title: bookmark.title,
+    url: bookmark.url,
+    mainText: metadata.mainText,
+    currentFolderPath: bookmark.path,
+    limit: 80
+  })
   const preparedItem = {
     bookmark,
     pageMetadata: metadata,
@@ -8213,7 +8211,6 @@ async function getAiMetadataForBookmark(
   timeoutMs: number,
   options: {
     signal?: AbortSignal | null
-    folders?: FolderRecord[]
     settings?: ReturnType<typeof normalizeAiNamingSettings>
   } = {}
 ) {
@@ -8221,7 +8218,7 @@ async function getAiMetadataForBookmark(
   try {
     metadata = await fetchBookmarkMetadataForAi(bookmark.url, timeoutMs, bookmark, options)
   } catch (error) {
-    if (isAbortError(error)) {
+    if (isAbortError(error) || error instanceof AiRuntimeError) {
       throw error
     }
     metadata = buildFallbackPageContentFromUrl(bookmark.url, {
@@ -8239,7 +8236,6 @@ async function fetchBookmarkMetadataForAi(
   bookmark: BookmarkRecord | null = null,
   options: {
     signal?: AbortSignal | null
-    folders?: FolderRecord[]
     settings?: ReturnType<typeof normalizeAiNamingSettings>
   } = {}
 ) {
@@ -8248,6 +8244,7 @@ async function fetchBookmarkMetadataForAi(
   const canFetchDirectly = originPattern ? await hasOriginPermission(originPattern) : false
   const directFetchDecision = decideDirectPageFetch(url, canFetchDirectly)
 
+  if (directFetchDecision.reason === 'sensitive-url') throw new AiRuntimeError('permission', directFetchDecision.warning)
   if (!directFetchDecision.allowed) {
     context = appendPageContentWarnings(
       buildFallbackPageContentFromUrl(url, {
@@ -8272,6 +8269,9 @@ async function fetchBookmarkMetadataForAi(
       )
       throwIfAborted(options.signal)
       const finalUrl = String(response.url || url || '')
+      const sensitivity = assessSensitiveExternalUrl(finalUrl)
+      if (sensitivity.sensitive) throw new AiRuntimeError('permission', sensitivity.warning)
+      if (!response.ok) throw new Error(`网页返回 HTTP ${response.status}。`)
       const contentType = String(response.headers.get('content-type') || '').toLowerCase()
 
       if (!contentType.includes('text/html')) {
@@ -8287,7 +8287,7 @@ async function fetchBookmarkMetadataForAi(
         })
       }
     } catch (error) {
-      if (isAbortError(error)) {
+      if (isAbortError(error) || error instanceof AiRuntimeError) {
         throw error
       }
       context = appendPageContentWarnings(
@@ -8356,6 +8356,7 @@ async function fetchRemoteBookmarkContentForAi(
     throw new Error('远程解析 URL 无效。')
   }
 
+  await assertAiFolderUploadAllowed()
   try {
     const { response, text } = await fetchTextWithRequestTimeout(
       readerUrl,
@@ -8464,6 +8465,7 @@ async function requestAiNamingBatch(
     normalizeAiNamingSettings(aiNamingManagerState.settings)
   const endpoint = getResolvedAiProviderEndpoint(settings)
   const prompt = buildAiNamingPrompt(preparedItems, settings)
+  await assertAiFolderUploadAllowed(preparedItems.some(item => item.folderCandidates?.length))
   throwIfAborted(options.signal)
   try {
     const result = await requestStructuredAiOutput({
@@ -8508,7 +8510,7 @@ function getResolvedAiProviderEndpoint(settings: AiNamingSettingsState) {
 }
 
 function buildAiNamingPrompt(preparedItems: AiPreparedItemLike[], settings: AiNamingSettingsState) {
-  const systemPrompt = settings.systemPrompt || getDefaultAiNamingSystemPrompt()
+  const systemPrompt = [settings.systemPrompt || getDefaultAiNamingSystemPrompt(), AI_FOLDER_PROFILE_GUIDANCE].join('\n')
   const userPrompt = buildAiNamingUserPrompt(preparedItems)
 
   return {
@@ -8531,7 +8533,7 @@ function getDefaultAiNamingSystemPrompt() {
     '默认优先输出自然中文标题；但如果页面主体明显是英文或其他语言，则翻译原语言核心标题，在源语言核心标题后方用冒号添加译文。格式示例：`核心标题: 中文译文`。',
     '不要凭空补充页面中没有出现的实体、结论、时间或用途。',
     'summary 要概括页面主要内容；content_type 从文档、博客、论文、工具、新闻、GitHub 项目、视频、商品页、论坛、登录页、网页中选择最贴近的一类。',
-    'suggested_folder 保留为用户可读的兼容字段；优先从 existing_folders 中选择，若都明显不合适，可以给出一个简短的新文件夹建议。',
+    'suggested_folder 仅用于展示。有合适的文件夹时填写 folder_decision 对应路径；没有合适的已有文件夹时，可建议新路径，证据不足则留空并标记人工确认。',
     'folder_decision 用于安全移动：选择已有文件夹时必须返回 kind="existing" 且原样带回输入候选中的 folder_id；建议新文件夹时返回 kind="new" 和 folder_path；不确定时返回 kind="manual_review"。',
     'topics 是主题归类，可稍长；tags 是界面展示和筛选用短标签，必须短、原子、稳定。',
     'tags 规则：每个 tag 只表达一个概念；中文优先 2-6 个字，英文优先 1-3 个词；通常输出 4-8 个高价值 tag。',
@@ -8588,11 +8590,9 @@ function normalizeAiNamingResponseItems(
     }
 
     const action = String(item.action || '').trim()
-    const suggestedFolder = normalizeAiResultText(item.suggested_folder, 180)
     const folderDecision = normalizeAiFolderDecision(
       item.folder_decision,
-      preparedItem.folderCandidates || [],
-      suggestedFolder
+      preparedItem.folderCandidates || []
     )
 
     return [{
@@ -8605,7 +8605,7 @@ function normalizeAiNamingResponseItems(
       contentType: normalizeAiResultText(item.content_type, 80),
       topics: normalizeAiResultTextList(item.topics, 8, 48),
       suggestedTitle: cleanAiSuggestedTitle(item.suggested_title),
-      suggestedFolder: suggestedFolder || folderDecision.folderPath,
+      suggestedFolder: folderDecision.folderPath,
       folderDecision,
       tags: normalizeBookmarkTags(item.tags),
       aliases: normalizeAiResultTextList(item.aliases, 20, 40),

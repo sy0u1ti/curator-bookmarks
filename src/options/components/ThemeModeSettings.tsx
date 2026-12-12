@@ -17,7 +17,7 @@ export function ThemeModeSettings({ embedded = false }: { embedded?: boolean } =
           外观主题
         </label>
         <p className={AI_SETTINGS_SECONDARY_CLASS}>
-          暗色使用纯中性炭黑，亮色使用暖石纸面（Stone）；切换时自动跨页同步。
+          暗色使用纯中性炭黑，亮色使用暖石纸面（Stone）；切换时同步到弹窗、侧边栏与设置页（新标签页保持暗色毛玻璃）。
         </p>
       </div>
       <ThemeModeSegmented id="options-theme-mode-control" />

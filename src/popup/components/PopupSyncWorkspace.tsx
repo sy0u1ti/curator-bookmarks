@@ -162,7 +162,7 @@ function ProfileActions({ profile, presentation, pending, className, showRun = t
     {showAuto ? <Checkbox label="自动" aria-label={`${title}自动同步`} checked={automatic}
       labelClassName="popup-sync-auto" disabled={isBusy || Boolean(pending)}
       onCheckedChange={onAutoChange} /> : null}
-    {profile.data.failsafe === false ? <Button className="popup-sync-action text-ds-warning" data-tone="warning" title="大量变更保护已关闭"
+    {profile.data.failsafe === false ? <Button className="popup-sync-action text-ds-warning-text" data-tone="warning" title="大量变更保护已关闭"
       onClick={onOptions} unstyled><Icon name="AlertTriangle" size={13} /></Button> : null}
     {state.state === 'scheduled' ? <Button className="popup-sync-action" onClick={onForce} unstyled>现在同步</Button> : null}
     <div className="popup-sync-profile-buttons">
@@ -936,7 +936,7 @@ export function PopupSyncWorkspace({ active, onBackToBookmarks, onHeaderModeChan
 
     <DialogOverlay open={Boolean(confirmation && active)} onOpenChange={next => { if (!next) setConfirmation(null) }}
       keepMounted={false} modal className="fixed inset-0 z-[10100] grid place-items-center p-3" data-popup-sync-overlay>
-      <DialogBackdrop className="absolute inset-0 bg-black/70" />
+      <DialogBackdrop className="absolute inset-0 bg-ds-overlay" />
       <DialogPanel className="popup-sync-confirm relative" aria-labelledby="popup-sync-confirm-title" initialFocus={() => document.getElementById('popup-sync-confirm-cancel')}>
         <h2 id="popup-sync-confirm-title">{copy?.title}</h2>
         <p>{confirmation?.mode === 'download' && confirmation.profile.data.localRoot === SYNC_TABS_ROOT
