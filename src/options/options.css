@@ -375,21 +375,6 @@ body {
 
 .options-details-panel {
   display: grid;
-  grid-template-rows: 1fr;
-  opacity: 1;
-  transition:
-    grid-template-rows var(--ds-motion-state) var(--ds-ease-settle),
-    opacity var(--ds-motion-enter-opacity) var(--ds-ease-standard);
-}
-
-.options-details-panel[data-starting-style],
-.options-details-panel[data-ending-style] {
-  grid-template-rows: 0fr;
-  opacity: 0;
-}
-
-.options-details-panel[data-ending-style] {
-  transition-duration: var(--ds-motion-standard), var(--ds-motion-exit-opacity);
 }
 
 .options-details-panel-inner {

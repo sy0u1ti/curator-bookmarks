@@ -456,8 +456,6 @@ export function NewtabBookmarkInboxPanel() {
     activeTab === 'reminders' ? reminderFilter : null,
     {
       activeSelector: '[aria-pressed="true"]',
-      durationMs: 240,
-      narrowDurationMs: 360,
       layoutKey: `${activeTab}:${pendingReminders.length}:${doneReminders.length}`
     }
   )

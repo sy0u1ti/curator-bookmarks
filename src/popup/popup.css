@@ -830,6 +830,11 @@ html:not([data-curator-surface="options"]) body::after {
   transition: none;
 }
 
+.edit-folder-accordion .t-acc-panel:is([hidden], [data-starting-style], [data-ending-style]) {
+  opacity: 1;
+  transform: none;
+}
+
 .edit-folder-accordion .t-acc-panel[data-open] {
   height: 0;
   overflow: visible;

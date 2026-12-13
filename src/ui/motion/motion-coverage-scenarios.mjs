@@ -7,7 +7,6 @@ export async function runMotionCoverage(page) {
     console.log(`PASS ${name}: ${description}`)
   }
   await page.cdp('Emulation.setDeviceMetricsOverride', { width: 1440, height: 1200, deviceScaleFactor: 1, mobile: false })
-  await page.cdp('Page.bringToFront')
   await page.cdp('Emulation.setFocusEmulationEnabled', { enabled: true })
   await page.cdp('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'no-preference' }] })
   const tokens = await page.evaluate(() => {
@@ -78,10 +77,22 @@ export async function runMotionCoverage(page) {
   const select = 'button[aria-label="Motion select"]'
   await page.click(select)
   await settle('.base-select-popup[data-open]')
+  const delays = await page.evaluate(() => [...document.querySelectorAll('.base-select-list .base-select-option')]
+    .map(item => parseFloat(getComputedStyle(item).animationDelay) * 1000))
+  assert.deepEqual(delays.map(value => Math.round(value - delays[0])), [0, 25, 50])
   const openEvents = await log('.base-select-popup')
   assert.ok(openEvents.some(event => event.property === 'transform' && event.frames[0].transform === 'scale(0.97)' && event.frames.at(-1).transform === 'scale(1)'),
     'Select must animate from its actual starting style, even while data-open is present')
   assert.ok(usesEasing(openEvents, tokens.surfaceEasing, 'transform'), 'Select geometry uses monotonic surface easing')
+  const filter = '.base-select-popup input[type="search"]'
+  await page.fill(filter, 'Alpha')
+  await page.waitForFunction(() => document.querySelectorAll('.base-select-option').length === 1)
+  await page.fill(filter, '')
+  await page.hover('loc=role:option[name="Alpha"]')
+  assert.ok(await page.evaluate(() => {
+    const options = [...document.querySelectorAll('.base-select-option')]
+    return options.length === 3 && options.every(option => getComputedStyle(option).animationName === 'none')
+  }), 'Clearing a filter must not replay the menu entrance')
   await page.click('loc=role:option[name="Alpha"]')
   await page.waitForFunction(() => !document.querySelector('.base-select-popup[data-open], .base-select-popup[data-ending-style]'))
   const closeEvents = await log('.base-select-popup')
@@ -191,8 +202,65 @@ export async function runMotionCoverage(page) {
   assert.ok(!(await log('.base-slider-thumb')).some(event => /left|width|translate/.test(event.property)))
   await page.click('text=Three')
   await settle('.t-segmented')
-  assert.ok(usesEasing(await log('.t-segmented'), tokens.controlEasing, 'transform'))
+  const segments = await page.evaluate(async () => {
+    const container = document.querySelector('.t-segmented')
+    const buttons = container.querySelectorAll('button')
+    const frame = () => new Promise(resolve => requestAnimationFrame(resolve))
+    let immediate = true
+    let timing
+    let transforms
+    for (let index = 0; index < 20; index++) {
+      const button = buttons[index % 3]
+      button.click()
+      await frame()
+      immediate &&= button.getAttribute('aria-pressed') === 'true'
+      const effect = container.getAnimations({ subtree: true }).find(item => item.effect.pseudoElement === '::before')?.effect
+      if (effect && !timing) {
+        const { duration, easing } = effect.getTiming()
+        timing = { duration, easing }
+        transforms = effect.getKeyframes().map(keyframe => keyframe.transform)
+      }
+    }
+    await Promise.allSettled(container.getAnimations({ subtree: true }).map(item => item.finished))
+    const style = getComputedStyle(container, '::before')
+    const left = container.getBoundingClientRect().left + container.clientLeft + parseFloat(style.left) + new DOMMatrixReadOnly(style.transform).m41
+    return { immediate, timing, transforms, error: Math.abs(left - buttons[1].getBoundingClientRect().left) }
+  })
+  assert.ok(segments.immediate && segments.error < 1, JSON.stringify(segments))
+  assert.equal(segments.timing.duration, 280)
+  assert.equal(normalizeEasing(segments.timing.easing), normalizeEasing(tokens.surfaceEasing))
+  assert.match(segments.transforms[1], /0[.]85/)
+  await page.click('text=Longer label')
+  await settle('.t-tabs-pill')
+  assert.ok(await page.evaluate(() => {
+    const indicator = document.querySelector('.t-tabs-pill').getBoundingClientRect()
+    const target = document.querySelector('[role="tab"][aria-selected="true"]').getBoundingClientRect()
+    return Math.abs(indicator.left - target.left) < 1 && Math.abs(indicator.width - target.width) < 1
+  }))
   passed('selectionControls', 'checkbox stroke, slider grip without drag lag, sliding segments')
+
+  await page.cdp('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 1 })
+  try {
+    const point = await page.evaluate(() => {
+      const rect = document.querySelector('[role="tab"][aria-selected="false"]').getBoundingClientRect()
+      return { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 }
+    })
+    await page.cdp('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [point] })
+    await page.cdp('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] })
+    await page.waitForFunction(() => document.querySelector('[role="tab"][aria-selected="true"]').textContent === 'Short')
+    const touch = await page.evaluate(async () => {
+      const pill = document.querySelector('.t-tabs-pill')
+      const flight = pill.getAnimations().find(item => item.effect.getTiming().duration === 420)
+      if (!flight) return false
+      await flight.finished
+      const tab = document.querySelector('[role="tab"][aria-selected="true"]').getBoundingClientRect()
+      return Math.abs(pill.getBoundingClientRect().left - tab.left) < 1
+    })
+    assert.ok(touch, 'Touch release must not cancel or displace the moving pill')
+  } finally {
+    await page.cdp('Emulation.setTouchEmulationEnabled', { enabled: false })
+  }
+  passed('touchTabs', 'touch selection completes its full trajectory and aligns with the tab')
 
   await page.click('#outer-trigger')
   await settle('#outer-panel')

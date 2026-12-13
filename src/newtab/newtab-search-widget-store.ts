@@ -115,6 +115,7 @@ export interface NewtabSearchWidgetView {
   sectionLabel: string
   shell: SearchWidgetShellState
   suggestions: SearchSuggestionViewModel[]
+  suggestionsPending?: boolean
   webSearchEnabled: boolean
   webSearchError: string
 }
@@ -162,6 +163,7 @@ export function patchNewtabSearchWidgetView(patch: Partial<NewtabSearchWidgetVie
 
   searchWidgetStore.setState({
     ...searchWidgetView,
+    suggestionsPending: patch.suggestions ? false : searchWidgetView.suggestionsPending,
     ...patch
   })
 }

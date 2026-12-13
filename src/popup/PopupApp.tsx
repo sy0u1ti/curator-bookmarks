@@ -1,14 +1,6 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { cx } from '../ui/base/utils'
-import { prefersReducedMotion } from '../shared/motion'
-import {
-  animateElementFlip,
-  CONTINUITY_EASE_SETTLE,
-  isKeyboardMotionInput,
-  readBoxRect,
-  REDUCED_MOTION_FADE_MS,
-  type BoxRect
-} from '../ui/motion/continuity'
+import { useSmartCardTransition } from './components/useSmartCardTransition'
 import { ThemeProvider } from '../ui/theme/ThemeProvider'
 import {
   dispatchPopupModalAction,
@@ -192,96 +184,8 @@ function PopupShell({ portalContainer }: { portalContainer?: HTMLElement | null 
   const shellInert = modalOpen || qrOpen
   const smartActive = ['loading', 'results', 'error', 'permission'].includes(smartClassifierView.status)
   const shellRef = useRef<HTMLElement | null>(null)
-  const lastSmartActiveRef = useRef(smartActive)
-  const restingPageCardRectRef = useRef<BoxRect | null>(null)
-  const workflowCardRectRef = useRef<BoxRect | null>(null)
+  const surfaceRef = useSmartCardTransition(shellRef, smartActive, smartClassifierView.status)
 
-  useEffect(() => {
-    const captureRestingRect = () => {
-      const shell = shellRef.current
-      if (!shell) return
-      if (!lastSmartActiveRef.current) {
-        const pageCard = shell.querySelector<HTMLElement>('.popup-sync-page')
-        const rect = readBoxRect(pageCard)
-        if (rect) restingPageCardRectRef.current = rect
-      } else {
-        const workflowCard = shell.querySelector<HTMLElement>('#smart-classifier > article')
-        const rect = readBoxRect(workflowCard)
-        if (rect) workflowCardRectRef.current = rect
-      }
-    }
-    captureRestingRect()
-    document.addEventListener('pointerdown', captureRestingRect, true)
-    document.addEventListener('keydown', captureRestingRect, true)
-    return () => {
-      document.removeEventListener('pointerdown', captureRestingRect, true)
-      document.removeEventListener('keydown', captureRestingRect, true)
-    }
-  }, [])
-
-  useLayoutEffect(() => {
-    const previous = lastSmartActiveRef.current
-    lastSmartActiveRef.current = smartActive
-    if (previous === smartActive) return
-
-    const shell = shellRef.current
-    if (!shell) return
-
-    const isNarrow = shell.clientWidth > 0 && shell.clientWidth < 520
-    const reduced = prefersReducedMotion()
-    const keyboard = isKeyboardMotionInput()
-
-    if (smartActive) {
-      const workflowCard = shell.querySelector<HTMLElement>('#smart-classifier > article')
-      if (!workflowCard) return
-      const targetRect = readBoxRect(workflowCard)
-      if (targetRect) workflowCardRectRef.current = targetRect
-      const fromRect = restingPageCardRectRef.current
-      animateElementFlip(workflowCard, fromRect, {
-        duration: isNarrow ? 450 : 320,
-        keyboardDuration: 180,
-        scaleMode: 'both'
-      })
-      return
-    }
-
-    const pageCard = shell.querySelector<HTMLElement>('.popup-sync-page')
-    const bookmarksPane = shell.querySelector<HTMLElement>('.popup-sync-bookmarks')
-    const fromRect = workflowCardRectRef.current
-    if (pageCard) {
-      const currentPageRect = readBoxRect(pageCard)
-      if (currentPageRect) restingPageCardRectRef.current = currentPageRect
-      const previousZ = pageCard.style.zIndex
-      pageCard.style.zIndex = '15'
-      animateElementFlip(pageCard, fromRect, {
-        duration: isNarrow ? 340 : 240,
-        keyboardDuration: 140,
-        scaleMode: 'both',
-        onFinish: () => {
-          pageCard.style.zIndex = previousZ
-        }
-      })
-    }
-    if (bookmarksPane && typeof bookmarksPane.animate === 'function') {
-      if (reduced) {
-        bookmarksPane.animate([{ opacity: 0.01 }, { opacity: 1 }], {
-          duration: REDUCED_MOTION_FADE_MS,
-          easing: 'linear'
-        })
-      } else if (!keyboard) {
-        bookmarksPane.animate(
-          [
-            { opacity: 0.68, transform: 'scale(0.95)' },
-            { opacity: 1, transform: 'scale(1)' }
-          ],
-          {
-            duration: isNarrow ? 340 : 240,
-            easing: CONTINUITY_EASE_SETTLE
-          }
-        )
-      }
-    }
-  }, [smartActive])
   useEffect(() => {
     const unsubscribeStorageChanges = subscribeToPopupStorageChanges()
     const unsubscribeBookmarkChanges = subscribeToPopupBookmarkChanges()
@@ -317,6 +221,7 @@ function PopupShell({ portalContainer }: { portalContainer?: HTMLElement | null 
         aria-hidden={shellInert ? 'true' : 'false'}
         inert={shellInert}
       >
+        <div ref={surfaceRef} aria-hidden="true" className="popup-smart-surface" />
         <PopupChromeHost smartActive={smartActive}>
           {smartActive ? <PopupSmartClassifierHost mode="workflow" /> : null}
         </PopupChromeHost>

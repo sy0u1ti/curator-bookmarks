@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, type RefObject } from 'react'
 import {
   animateGridReorderFlip,
+  interruptGridMove,
   readBoxRect,
   type BoxRect,
   type GridFlipOptions
@@ -86,6 +87,7 @@ export function useGridLayoutFlip(
     for (const node of nodes) {
       const id = node.getAttribute(idAttribute)
       if (!id) continue
+      interruptGridMove(node, previousRectsRef.current.get(id))
       const rect = readBoxRect(node)
       if (!rect) continue
       elements.set(id, node)
@@ -96,7 +98,7 @@ export function useGridLayoutFlip(
     const isResizing = now < resizingUntilRef.current
 
     if (keyChanged && !disabled && !isResizing && previousRectsRef.current.size > 0) {
-      animateGridReorderFlip(elements, previousRectsRef.current, {
+      animateGridReorderFlip(elements, previousRectsRef.current, nextRects, {
         duration,
         keyboardDuration,
         easing,

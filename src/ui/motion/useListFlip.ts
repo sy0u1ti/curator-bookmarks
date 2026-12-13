@@ -1,6 +1,6 @@
 import { useLayoutEffect, useRef, type RefObject } from 'react'
-import { shouldSkipMotion } from '../../shared/motion'
-import { CONTINUITY_EASE_REORDER, CONTINUITY_EASE_SETTLE, readBoxRect } from './continuity'
+import { prefersReducedMotion } from '../../shared/motion'
+import { CONTINUITY_EASE_REORDER, CONTINUITY_EASE_SETTLE, isKeyboardMotionInput, readBoxRect, REDUCED_MOTION_FADE_MS } from './continuity'
 
 export interface UseListFlipOptions {
   /** Attribute holding the stable item key (e.g. `data-popup-row-key`). */
@@ -23,14 +23,12 @@ export interface UseListFlipOptions {
 
 interface RowSnapshot {
   node: HTMLElement
+  animation?: Animation
+  offset?: { left: number; top: number }
   rect: { left: number; top: number; width: number; height: number }
 }
 
 const GHOST_CLASS = 'curator-list-exit-ghost'
-
-function isKeyboardInput(): boolean {
-  return typeof document !== 'undefined' && document.documentElement.dataset.motionInput === 'keyboard'
-}
 
 /**
  * One list, one continuous move. When rows are inserted, removed, reordered or
@@ -52,7 +50,7 @@ export function useListFlip(
     signature,
     disabled = false,
     duration = 220,
-    keyboardDuration = 140,
+    keyboardDuration = 0,
     exitDuration = 120,
     maxItems = 160
   } = options
@@ -61,45 +59,83 @@ export function useListFlip(
   const scrolledRef = useRef<number | null>(null)
   const signatureRef = useRef<string | null>(null)
 
+  const ghosts = useRef(new Map<string, () => void>())
+  const lastWidth = useRef(0)
+  const lastHeight = useRef(0)
+
+  useLayoutEffect(() => () => {
+    for (const row of previousRef.current.values()) row.animation?.cancel()
+    for (const remove of ghosts.current.values()) remove()
+  }, [])
+
   useLayoutEffect(() => {
     const container = containerRef.current
-    if (!container) {
-      previousRef.current.clear()
+    const previous = previousRef.current
+    const mutated = signatureRef.current !== null && signatureRef.current !== signature
+    signatureRef.current = signature
+    if (!container || disabled) {
+      for (const row of previous.values()) row.animation?.cancel()
+      previous.clear()
+      for (const remove of ghosts.current.values()) remove()
       return
     }
-
     const scrollTop = container.scrollTop
     const scrolledAway = scrolledRef.current !== null && Math.abs(scrollTop - scrolledRef.current) > 0.5
     scrolledRef.current = scrollTop
+    const width = container.clientWidth
+    const resized = width !== lastWidth.current
+    lastWidth.current = width
+    if (!mutated && !scrolledAway && !resized && previous.size) return
 
+    for (const row of previous.values()) {
+      if (!row.animation) continue
+      const progress = row.animation.effect?.getComputedTiming().progress ?? 1
+      if (row.offset) {
+        row.rect.left += row.offset.left * (1 - progress)
+        row.rect.top += row.offset.top * (1 - progress)
+      }
+      row.animation.cancel()
+    }
+    const bounds = container.getBoundingClientRect()
+    const layoutWidth = container.offsetWidth
+    const scale = layoutWidth && bounds.width && Math.abs(bounds.width - layoutWidth) > 0.5
+      ? bounds.width / layoutWidth : 1
+    const previousHeight = lastHeight.current
+    lastHeight.current = bounds.height / scale
     const nodes = container.querySelectorAll<HTMLElement>(itemSelector)
     const next = new Map<string, RowSnapshot>()
     for (const node of nodes) {
+      if (next.size >= maxItems) break
       const key = node.getAttribute(idAttribute)
       const rect = key ? readBoxRect(node) : null
-      if (key && rect) next.set(key, { node, rect })
+      if (!key || !rect) continue
+      rect.left = (rect.left - bounds.left) / scale
+      rect.top = (rect.top - bounds.top) / scale
+      rect.width /= scale
+      rect.height /= scale
+      next.set(key, { node, rect })
     }
-
-    const previous = previousRef.current
-    const mutated = signatureRef.current !== null && signatureRef.current !== signature
     previousRef.current = next
-    signatureRef.current = signature
-    if (!previous.size || !mutated || nodes.length > maxItems || disabled || scrolledAway || shouldSkipMotion()) {
-      return
+    for (const [key, remove] of ghosts.current) {
+      if (next.has(key) || scrolledAway || resized) remove()
     }
-
-    const motionDuration = isKeyboardInput() ? keyboardDuration : duration
+    if (!mutated || !previous.size || resized || scrolledAway) return
+    const motionDuration = isKeyboardMotionInput() ? keyboardDuration : duration
+    if (motionDuration <= 0) return
+    const reduced = prefersReducedMotion()
+    const enterDelay = reduced ? 0 : Math.round(motionDuration * 0.45)
+    const enterDuration = reduced ? REDUCED_MOTION_FADE_MS : motionDuration - enterDelay
     for (const [key, entry] of next) {
       const before = previous.get(key)
       if (!before) {
         // Arrived with this change: fade in once the move is mostly done.
-        if (motionDuration <= 0) continue
-        entry.node.animate(
+        entry.animation = entry.node.animate(
           [{ opacity: 0 }, { opacity: 1 }],
-          { duration: Math.round(motionDuration * 0.55), delay: Math.round(motionDuration * 0.45), easing: CONTINUITY_EASE_SETTLE, fill: 'backwards' }
+          { duration: enterDuration, delay: enterDelay, easing: reduced ? 'linear' : CONTINUITY_EASE_SETTLE, fill: 'backwards' }
         )
         continue
       }
+      if (reduced) continue
       const dx = before.rect.left - entry.rect.left
       const dy = before.rect.top - entry.rect.top
       const sizeChanged =
@@ -109,42 +145,33 @@ export function useListFlip(
       if (sizeChanged) {
         // Different rows (a list row becoming a taller search result): never
         // stretch the text, hand over with a fade instead of a scale.
-        entry.node.animate(
+        entry.animation = entry.node.animate(
           [{ opacity: 0 }, { opacity: 1 }],
           { duration: motionDuration, easing: CONTINUITY_EASE_SETTLE }
         )
         continue
       }
-      const previousZ = entry.node.style.zIndex
-      entry.node.style.zIndex = '1'
-      const animation = entry.node.animate(
+      entry.offset = { left: dx, top: dy }
+      entry.animation = entry.node.animate(
         [
-          { transform: `translate3d(${dx.toFixed(2)}px, ${dy.toFixed(2)}px, 0)` },
-          { transform: 'translate3d(0, 0, 0)' }
+          { transform: 'translate3d(' + dx + 'px, ' + dy + 'px, 0)', zIndex: 2 },
+          { transform: 'translate3d(0, 0, 0)', zIndex: 2 }
         ],
         { duration: motionDuration, easing: CONTINUITY_EASE_REORDER }
       )
-      animation.onfinish = () => { entry.node.style.zIndex = previousZ }
-      animation.oncancel = () => { entry.node.style.zIndex = previousZ }
     }
 
-    if (exitDuration > 0) {
-      const containerRect = readBoxRect(container)
-      let ghostCount = 0
+    const fadeDuration = reduced ? 0 : Math.min(exitDuration, Math.round(motionDuration * 0.3))
+    if (fadeDuration > 0 && scale === 1) {
       for (const [key, entry] of previous) {
-        if (next.has(key)) continue
-        if (ghostCount >= 12) break
+        if (next.has(key) || entry.node.isConnected) continue
+        if (ghosts.current.size >= 12) break
         if (
-          containerRect && (
-            entry.rect.top < containerRect.top - 2 ||
-            entry.rect.top + entry.rect.height > containerRect.top + containerRect.height + 2 ||
-            entry.rect.left < containerRect.left - 2 ||
-            entry.rect.left + entry.rect.width > containerRect.left + containerRect.width + 2
-          )
+          entry.rect.top < -2 || entry.rect.top + entry.rect.height > previousHeight + 2 ||
+          entry.rect.left < -2 || entry.rect.left + entry.rect.width > bounds.width + 2
         ) {
           continue
         }
-        ghostCount += 1
         // The node is usually already detached by the commit that removed it;
         // its snapshot is cloned from the retained reference, not re-fetched.
         const ghost = entry.node.cloneNode(true) as HTMLElement
@@ -158,8 +185,8 @@ export function useListFlip(
         ghost.querySelectorAll('[id]').forEach((node) => node.removeAttribute('id'))
         Object.assign(ghost.style, {
           position: 'fixed',
-          left: `${entry.rect.left}px`,
-          top: `${entry.rect.top}px`,
+          left: `${bounds.left + entry.rect.left}px`,
+          top: `${bounds.top + entry.rect.top}px`,
           width: `${entry.rect.width}px`,
           height: `${entry.rect.height}px`,
           margin: '0',
@@ -169,18 +196,22 @@ export function useListFlip(
         document.body.appendChild(ghost)
         const animation = ghost.animate(
           [{ opacity: 1 }, { opacity: 0 }],
-          { duration: exitDuration, easing: 'linear', fill: 'forwards' }
+          { duration: fadeDuration, easing: 'linear', fill: 'forwards' }
         )
+        let timer = 0
         let removed = false
         const remove = () => {
           if (removed) return
           removed = true
+          window.clearTimeout(timer)
+          ghosts.current.delete(key)
           ghost.remove()
         }
         animation.onfinish = remove
         animation.oncancel = remove
         // A hidden tab pauses animations; never leave a snapshot behind.
-        window.setTimeout(remove, exitDuration + 600)
+        ghosts.current.set(key, remove)
+        timer = window.setTimeout(remove, fadeDuration + 600)
       }
     }
   })

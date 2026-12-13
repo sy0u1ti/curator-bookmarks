@@ -242,6 +242,7 @@ export function Select({
           >
             <BaseSelect.Popup
               ref={popupRef}
+              data-filtering={searchQuery.trim() ? 'true' : undefined}
               render={<SurfaceMaterial />}
               {...popupAttributes}
               className={unstyled ? cx('base-select-popup t-dropdown overflow-y-auto overscroll-contain curator-menu-has-highlight relative', popupClassName) : cx(

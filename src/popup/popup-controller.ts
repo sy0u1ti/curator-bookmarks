@@ -6638,7 +6638,7 @@ function handleEscapeAction() {
     exitSelectionMode()
     return true
   }
-  if (['loading', 'results', 'error'].includes(state.smartStatus)) {
+  if (['loading', 'results', 'error', 'permission'].includes(state.smartStatus)) {
     resetSmartClassification()
     return true
   }

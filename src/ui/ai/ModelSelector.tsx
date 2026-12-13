@@ -238,7 +238,7 @@ export function ModelSelectorList({
     disabled: !flipSignature,
     duration: 200,
     keyboardDuration: 120,
-    exitDuration: 0,
+    exitDuration: 60,
     maxItems: 80
   })
 

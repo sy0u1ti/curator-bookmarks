@@ -1687,8 +1687,6 @@ export function WallpaperGalleryModal({
   const dailyCategoryRef = useRef<HTMLDivElement | null>(null)
   const galleryTabPill = useSlidingPillIndicator(galleryTabsRef, modalView.open ? activeCategory : null, {
     activeSelector: '[role="tab"][aria-selected="true"]',
-    durationMs: 280,
-    narrowDurationMs: 420,
     layoutKey: `${modalView.open ? 1 : 0}:${favorites.length}`
   })
   const dailyCategoryPill = useSlidingPillIndicator(
@@ -1696,8 +1694,6 @@ export function WallpaperGalleryModal({
     modalView.open && dailySettings.enabled ? dailySettings.category : null,
     {
       activeSelector: '[data-daily-category][aria-pressed="true"]',
-      durationMs: 260,
-      narrowDurationMs: 380,
       layoutKey: `${modalView.open ? 1 : 0}:${dailySettings.enabled ? 1 : 0}:${dailyRotateCategories.length}`
     }
   )

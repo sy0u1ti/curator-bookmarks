@@ -16,8 +16,6 @@ export function AvailabilityFilterBar() {
   const layoutKey = state.filters.map((item) => `${item.filter}:${item.count}`).join('|')
   const pill = useSlidingPillIndicator(barRef, activeFilter, {
     activeSelector: '[aria-pressed="true"]',
-    durationMs: 260,
-    narrowDurationMs: 380,
     layoutKey
   })
 

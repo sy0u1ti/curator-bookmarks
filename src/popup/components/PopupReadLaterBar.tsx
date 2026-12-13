@@ -182,9 +182,7 @@ export function PopupReadLaterPanel({ className }: { className?: string }) {
   const visibleEntries = useListExit(visibleItems, (item) => item.id, filterMode)
   const filterTabsRef = useRef<HTMLDivElement | null>(null)
   const filterPill = useSlidingPillIndicator(filterTabsRef, filterMode, {
-    activeSelector: '[role="tab"][aria-selected="true"]',
-    durationMs: 260,
-    narrowDurationMs: 380
+    activeSelector: '[role="tab"][aria-selected="true"]'
   })
   const tabSlide = useTabSlideDirection(filterMode, READ_LATER_TAB_ORDER)
   const liveBookmarkLookup = useMemo(() => {

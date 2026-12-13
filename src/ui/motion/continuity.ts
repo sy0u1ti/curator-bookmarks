@@ -1,4 +1,6 @@
 import { getMotionEasing, prefersReducedMotion } from '../../shared/motion'
+import { isTouchMotionInput } from '../../shared/motion-preferences'
+import { rowWrapFrames } from './drag-motion'
 
 export const CONTINUITY_EASE_SETTLE = 'cubic-bezier(0.32, 0.72, 0, 1)'
 export const CONTINUITY_EASE_REORDER = 'ease-in-out'
@@ -24,6 +26,12 @@ export interface TriggerOriginMetrics {
 
 export function isKeyboardMotionInput(): boolean {
   return typeof document !== 'undefined' && document.documentElement.dataset.motionInput === 'keyboard'
+}
+
+export function getExpansionTiming() {
+  if (prefersReducedMotion()) return { reduced: true, duration: REDUCED_MOTION_FADE_MS, delay: 0 }
+  const duration = isKeyboardMotionInput() ? 160 : isTouchMotionInput() ? 480 : 320
+  return { reduced: false, duration, delay: duration / 2 }
 }
 
 export function readBoxRect(element: Element | null | undefined): BoxRect | null {
@@ -239,6 +247,20 @@ export function animateElementFlip(
   return anim
 }
 
+const gridMoves = new WeakMap<HTMLElement, Animation>()
+
+export function interruptGridMove(element: HTMLElement, previous: BoxRect | undefined) {
+  const active = gridMoves.get(element)
+  if (!active) return
+  if (previous && active.playState === 'running') {
+    const matrix = new DOMMatrixReadOnly(getComputedStyle(element).transform)
+    previous.left += matrix.m41
+    previous.top += matrix.m42
+  }
+  active.cancel()
+  gridMoves.delete(element)
+}
+
 export interface GridFlipOptions {
   duration?: number
   keyboardDuration?: number
@@ -255,6 +277,7 @@ export interface GridFlipOptions {
 export function animateGridReorderFlip(
   elements: ReadonlyMap<string, HTMLElement>,
   previousRects: ReadonlyMap<string, BoxRect>,
+  nextRects: ReadonlyMap<string, BoxRect>,
   options: GridFlipOptions = {}
 ): void {
   if (prefersReducedMotion()) return
@@ -272,7 +295,7 @@ export function animateGridReorderFlip(
     if (!element.isConnected || typeof element.animate !== 'function') continue
     const prev = previousRects.get(key)
     if (!prev) continue
-    const next = readBoxRect(element)
+    const next = nextRects.get(key)
     if (!next) continue
 
     const dx = prev.left - next.left
@@ -280,33 +303,15 @@ export function animateGridReorderFlip(
     if (Math.abs(dx) < 1 && Math.abs(dy) < 1) continue
 
     const crossedRow = Math.abs(dy) >= rowThreshold && Math.abs(dx) >= prev.width * 0.75
-    if (crossedRow) {
-      // Moved to next row (dy < 0) => enter from left edge of new row.
-      // Moved to previous row (dy > 0) => enter from right edge of new row.
-      const enterFromX = dy < 0 ? -wrapOffset : wrapOffset
-      element.animate(
-        [
-          {
-            transform: `translate3d(${enterFromX}px, 0, 0) scale(0.96)`,
-            opacity: 0.25
-          },
-          {
-            transform: 'translate3d(0, 0, 0) scale(1)',
-            opacity: 1
-          }
-        ],
-        { duration, easing }
-      )
-      continue
+    const frames = crossedRow ? rowWrapFrames(dx, dy, 0, 0, wrapOffset) : [
+      { transform: 'translate3d(' + dx + 'px, ' + dy + 'px, 0)', zIndex: 2 },
+      { transform: 'translate3d(0, 0, 0)', zIndex: 2 }
+    ]
+    const move = element.animate(frames, { id: 'curator-grid-move', duration, easing })
+    gridMoves.set(element, move)
+    move.onfinish = () => {
+      if (gridMoves.get(element) === move) gridMoves.delete(element)
     }
-
-    element.animate(
-      [
-        { transform: `translate3d(${dx.toFixed(2)}px, ${dy.toFixed(2)}px, 0)` },
-        { transform: 'translate3d(0, 0, 0)' }
-      ],
-      { duration, easing }
-    )
   }
 }
 

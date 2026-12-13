@@ -290,6 +290,10 @@ export function useBookmarkGridWindow({
     }
   }, [initialWindowSize, measureWindow, metricsKey, totalSlots])
 
+  const pinnedEnd = Math.min(initialWindowSize, totalSlots)
+  if (pinnedEnd > 0 && (gridWindow.start !== 0 || gridWindow.end < pinnedEnd)) {
+    return { gridWindow: { ...gridWindow, start: 0, end: Math.max(gridWindow.end, pinnedEnd) }, setGridElement }
+  }
   return { gridWindow, setGridElement }
 }
 

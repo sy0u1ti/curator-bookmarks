@@ -1,7 +1,6 @@
 import { Tabs as BaseTabs } from '@base-ui/react/tabs'
-import { useEffect, useRef, type ComponentPropsWithoutRef, type CSSProperties, type ReactNode } from 'react'
-import { prefersReducedMotion } from '../../shared/motion'
-import { CONTINUITY_EASE_SETTLE, isKeyboardMotionInput } from '../motion/continuity'
+import { useLayoutEffect, useRef, type ComponentPropsWithoutRef, type ReactNode, type RefObject } from 'react'
+import { usePillMotion } from '../motion/pill-motion'
 import { cxState } from './utils'
 
 export interface TabItem {
@@ -40,51 +39,30 @@ export function TabsPanel({ className, ...props }: TabsPanelProps) {
   return <BaseTabs.Panel className={cxState('t-tabs-panel outline-none', className)} {...props} />
 }
 
-const indicatorBaseWidth = 64
+function TabPill({ element, position, size, children }: {
+  element: RefObject<HTMLSpanElement | null>
+  position: BaseTabs.Indicator.State['activeTabPosition']
+  size: BaseTabs.Indicator.State['activeTabSize']
+  children: ReactNode
+}) {
+  const move = usePillMotion()
+  useLayoutEffect(() => {
+    const node = element.current
+    const tab = node?.parentElement?.querySelector('[role="tab"][aria-selected="true"]')
+    move(node, tab, position && size ? { ...position, ...size } : null)
+  }, [element, move, position, size])
+  return children
+}
 
-export function TabsIndicator({ style, ...props }: TabsIndicatorProps) {
-  const indicatorRef = useRef<HTMLSpanElement | null>(null)
-  const lastLeftRef = useRef<number | null>(null)
-  const squishAnimRef = useRef<Animation | null>(null)
-
-  useEffect(() => () => {
-    squishAnimRef.current?.cancel()
-    squishAnimRef.current = null
-  }, [])
-
-  return <BaseTabs.Indicator {...props} ref={indicatorRef} style={state => {
-    const nextLeft = state.activeTabPosition?.left
-    if (
-      typeof nextLeft === 'number' &&
-      lastLeftRef.current !== null &&
-      Math.abs(nextLeft - lastLeftRef.current) > 1 &&
-      !prefersReducedMotion() &&
-      !isKeyboardMotionInput()
-    ) {
-      const node = indicatorRef.current
-      if (node && typeof node.animate === 'function') {
-        squishAnimRef.current?.cancel()
-        const isNarrow = typeof window !== 'undefined' && window.innerWidth <= 640
-        squishAnimRef.current = node.animate(
-          [
-            { offset: 0, scale: '1 1' },
-            { offset: 0.38, scale: '1 0.85' },
-            { offset: 1, scale: '1 1' }
-          ],
-          {
-            duration: isNarrow ? 400 : 280,
-            easing: CONTINUITY_EASE_SETTLE
-          }
-        )
-      }
-    }
-    if (typeof nextLeft === 'number') {
-      lastLeftRef.current = nextLeft
-    }
-    return ({
-      '--tab-indicator-base': indicatorBaseWidth + 'px',
-      '--tab-indicator-scale': (state.activeTabSize?.width || indicatorBaseWidth) / indicatorBaseWidth,
-      ...(typeof style === 'function' ? style(state) : style)
-    }) as CSSProperties
-  }} />
+export function TabsIndicator(props: TabsIndicatorProps) {
+  const element = useRef<HTMLSpanElement | null>(null)
+  return <BaseTabs.Indicator
+    ref={element}
+    render={(attributes, state) => (
+      <TabPill element={element} position={state.activeTabPosition} size={state.activeTabSize}>
+        <span {...attributes} />
+      </TabPill>
+    )}
+    {...props}
+  />
 }

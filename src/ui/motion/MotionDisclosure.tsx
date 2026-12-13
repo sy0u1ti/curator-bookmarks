@@ -1,8 +1,8 @@
+import { connectDisclosureContent } from './disclosure-flow'
 import { Collapsible } from '@base-ui/react/collapsible'
 import { useState, type ReactNode } from 'react'
 import { cx } from '../base/utils'
 
-/** Base UI retains the closing content until its grid transition finishes. */
 export function MotionDisclosure({ open, children, className }: {
   open: boolean
   children: ReactNode
@@ -20,7 +20,7 @@ export function MotionDisclosure({ open, children, className }: {
         inert={!open}
         aria-hidden={!open || undefined}
       >
-        <div className="t-acc-panel-inner">{children}</div>
+        <div ref={connectDisclosureContent} className="t-acc-panel-inner">{children}</div>
       </Collapsible.Panel>
     </Collapsible.Root>
   )

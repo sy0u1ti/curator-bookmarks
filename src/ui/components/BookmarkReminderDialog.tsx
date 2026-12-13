@@ -286,8 +286,6 @@ export function BookmarkReminderDialog({
 
   const presetPill = useSlidingPillIndicator(presetGroupRef, open ? timeChoice : null, {
     activeSelector: '[aria-pressed="true"]',
-    durationMs: 260,
-    narrowDurationMs: 400,
     layoutKey: `${open ? 1 : 0}:${reminderPresets.length}`
   })
 

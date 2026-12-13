@@ -6,6 +6,12 @@ interface RecordedPointerAnchor {
   timestamp: number
 }
 
+let touchInput = false
+
+export function isTouchMotionInput(): boolean {
+  return touchInput
+}
+
 let owners = 0
 let dispose: (() => void) | undefined
 let lastPointerAnchor: RecordedPointerAnchor | null = null
@@ -20,6 +26,19 @@ export function observeMotionPreferences(): () => void {
   if (owners++ === 0) {
     const root = document.documentElement
     const ambient = observeAmbientMotion()
+    const reduced = window.matchMedia('(prefers-reduced-motion: reduce)')
+    const finishTravel = () => {
+      if (!reduced.matches) return
+      for (const animation of document.getAnimations()) {
+        const effect = animation.effect
+        if (!(effect instanceof KeyframeEffect) || animation.playState !== 'running' ||
+          !Number.isFinite(effect.getComputedTiming().endTime) || animation.playbackRate === 0) continue
+        if (effect.getKeyframes().some(frame => frame.transform || frame.translate || frame.scale || frame.clipPath)) {
+          animation.finish()
+        }
+      }
+    }
+    reduced.addEventListener('change', finishTravel)
     const updateActivity = () => {
       root.toggleAttribute('data-motion-paused', document.hidden || !document.hasFocus())
       ambient.sync()
@@ -45,13 +64,17 @@ export function observeMotionPreferences(): () => void {
       }
     }
     const onPointerDown = (event: PointerEvent) => {
+      touchInput = event.pointerType === 'touch'
       setInput('pointer')
       if (Number.isFinite(event.clientX) && Number.isFinite(event.clientY)) {
         lastPointerAnchor = { x: event.clientX, y: event.clientY, timestamp: Date.now() }
       }
     }
     const onPointerMove = (event: PointerEvent) => {
-      if (event.movementX || event.movementY) setInput('pointer')
+      if (event.movementX || event.movementY) {
+        touchInput = event.pointerType === 'touch'
+        setInput('pointer')
+      }
     }
     updateActivity()
     document.addEventListener('visibilitychange', updateActivity)
@@ -63,12 +86,14 @@ export function observeMotionPreferences(): () => void {
       document.removeEventListener('visibilitychange', updateActivity)
       window.removeEventListener('focus', updateActivity)
       window.removeEventListener('blur', updateActivity)
+      reduced.removeEventListener('change', finishTravel)
       ambient.dispose()
       document.removeEventListener('keydown', onKey, true)
       document.removeEventListener('pointerdown', onPointerDown, true)
       syncPointerMoveListener(false)
       lastPointerAnchor = null
       root.removeAttribute('data-motion-paused')
+      touchInput = false
       delete root.dataset.motionInput
     }
   }

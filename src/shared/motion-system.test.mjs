@@ -97,7 +97,9 @@ test('motion roles separate feedback, state and surfaces without delaying opacit
   assert.ok(ms('--modal-opacity-in') < ms('--modal-open-dur'))
   assert.equal(token('--toggle-ease'), token('--ds-ease-standard'))
   assert.equal(token('--acc-ease'), token('--ds-ease-settle'))
-  assert.equal(ms('--acc-content-delay'), 0, 'Ordinary disclosures have no choreographed delay')
+  assert.equal(ms('--acc-content-delay'), ms('--ds-motion-state') / 2)
+  assert.equal(ms('--acc-content-delay') + ms('--acc-fade-in'), ms('--ds-motion-state'))
+  assert.ok(ms('--acc-fade-out') <= ms('--ds-motion-standard') * 0.35)
   assert.ok(ms('--nav-content-delay') + 5 * ms('--duration-stagger') < 300)
 })
 

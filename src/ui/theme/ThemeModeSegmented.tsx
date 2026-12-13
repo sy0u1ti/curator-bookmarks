@@ -33,9 +33,6 @@ export function ThemeModeSegmented({
   const groupRef = useRef<HTMLDivElement | null>(null)
   const pill = useSlidingPillIndicator(groupRef, mode, {
     activeSelector: '[role="radio"][aria-checked="true"]',
-    durationMs: 280,
-    narrowDurationMs: 420,
-    squishScaleY: 0.85,
     layoutKey: compact ? 'compact' : 'default'
   })
 

@@ -489,8 +489,6 @@ export function FolderStructureCleanerPanel({
   const filterLayoutKey = `${scanPlan.summary.totalIssues}:${scanPlan.summary.emptyFolderIssueCount}:${scanPlan.summary.wrapperChainCount}:${scanPlan.summary.duplicateSiblingGroupCount}`
   const filterPill = useSlidingPillIndicator(filterTabsContainerRef, activeTab, {
     activeSelector: '[data-pressed]',
-    durationMs: 260,
-    narrowDurationMs: 380,
     layoutKey: filterLayoutKey
   })
   useDirectionalPanelEntrance(filterTabContentRef, activeTab, CLEANER_TAB_ORDER)

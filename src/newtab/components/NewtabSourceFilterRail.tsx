@@ -52,8 +52,6 @@ export function NewtabSourceFilterRail({
   const activeKey = state.activeFolderId ?? '__all__'
   const { pillRef, pillStyle, visible: indicatorVisible } = useSlidingPillIndicator(listRef, activeKey, {
     activeSelector: '[role="tab"][aria-selected="true"]',
-    durationMs: 280,
-    narrowDurationMs: 420,
     layoutKey: railContentKey
   })
 

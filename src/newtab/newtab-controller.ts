@@ -1,3 +1,4 @@
+import { createDragVelocity, dragScale, dragTransform, rowWrapFrames } from '../ui/motion/drag-motion.js'
 import { flushSync } from 'react-dom'
 import { actionFeedback, IDLE_ACTION_FEEDBACK } from '../shared/action-feedback.js'
 import { formatBytes } from '../shared/format.js'
@@ -896,6 +897,8 @@ let lastAppliedBackgroundMediaSignature = ''
 let bookmarkDragGhostFrame = 0
 let bookmarkDropCommitFrame = 0
 let folderDragGhostFrame = 0
+const dragVelocity = createDragVelocity()
+const wrappingTiles = new Map<HTMLElement, Animation>()
 let bookmarkDragGeneration = 0
 let activeBookmarkFolderDropTarget: BookmarkFolderDropTarget | null = null
 let navigationOptimisticBookmarkOrder: { bookmarks: chrome.bookmarks.BookmarkTreeNode[]; folderId: string } | null = null
@@ -3219,6 +3222,7 @@ function startBookmarkDragFromReact(
   }
 
   cancelBookmarkDrag({ keepSuppressClick: true })
+  dragVelocity.reset()
   state.dragPointerId = event.pointerId
   state.dragPointerType = event.pointerType
   state.draggingBookmarkId = normalizedBookmarkId
@@ -3227,6 +3231,7 @@ function startBookmarkDragFromReact(
   state.dragStartY = event.clientY
   state.dragClientX = event.clientX
   state.dragClientY = event.clientY
+  dragVelocity.sample(event.clientX, event.clientY)
   const rect = tile.getBoundingClientRect()
   state.dragOffsetX = event.clientX - rect.left
   state.dragOffsetY = event.clientY - rect.top
@@ -3286,6 +3291,7 @@ function handleBookmarkPointerMove(event: PointerEvent): void {
 
   state.dragClientX = event.clientX
   state.dragClientY = event.clientY
+  dragVelocity.sample(event.clientX, event.clientY)
 
   if (!state.dragOriginalOrderIds.length) {
     const distance = Math.hypot(
@@ -3476,6 +3482,8 @@ function clearBookmarkDragState({
   keepSuppressClick = false
 } = {}): void {
   clearActiveBookmarkFolderDropTarget()
+  for (const animation of wrappingTiles.values()) animation.cancel()
+  wrappingTiles.clear()
   bookmarkDragGeneration += 1
   if (deferVisualReset) {
     dispatchNewtabDragUiView({
@@ -3710,11 +3718,9 @@ function updateBookmarkDragGhost({ immediate = false } = {}): void {
 }
 
 function updateBookmarkDragGhostPosition(): void {
-  const left = state.dragClientX - state.dragOffsetX
-  const top = state.dragClientY - state.dragOffsetY
   patchBookmarkDragGhostView((view) => ({
     ...view,
-    transform: `translate3d(${left}px, ${top}px, 0)`
+    transform: dragTransform(state.dragClientX, state.dragClientY, state.dragOffsetX, state.dragOffsetY)
   }))
 }
 
@@ -3913,6 +3919,8 @@ function syncBookmarkDragVisualPreview(): void {
   }
 
   const previewStyleByBookmarkId = new Map<string, CSSProperties | undefined>()
+  const tiles = getNewtabBookmarkContentNodes().tiles
+  const duration = prefersReducedMotion() ? 0 : getMotionDurationMs('--drag-settle-dur', 160)
   for (const bookmarkId of targetOrderIds) {
     const originalRect = bookmarkDragSlotRects.get(bookmarkId)
     const targetRect = targetSlotByBookmarkId.get(bookmarkId)
@@ -3923,6 +3931,18 @@ function syncBookmarkDragVisualPreview(): void {
     const deltaX = targetRect.left - originalRect.left
     const deltaY = targetRect.top - originalRect.top
     const isDraggedTile = bookmarkId === state.draggingBookmarkId
+    const tile = tiles.get(bookmarkId)
+    if (!isDraggedTile && tile && duration && (deltaY || tile.style.transform)) {
+      const previous = new DOMMatrixReadOnly(tile.style.transform || undefined)
+      if (Math.abs(previous.m42 - deltaY) > originalRect.height / 2) {
+        const live = new DOMMatrixReadOnly(getComputedStyle(tile).transform)
+        wrappingTiles.get(tile)?.cancel()
+        const frames = rowWrapFrames(live.m41, live.m42, deltaX, deltaY, 28)
+        const animation = tile.animate(frames, { duration, easing: 'ease-in-out' })
+        wrappingTiles.set(tile, animation)
+        animation.onfinish = () => { if (wrappingTiles.get(tile) === animation) wrappingTiles.delete(tile) }
+      }
+    }
     previewStyleByBookmarkId.set(
       bookmarkId,
       createDragPreviewStylePatch(deltaX, deltaY, isDraggedTile)
@@ -3951,11 +3971,11 @@ function createDragPreviewStylePatch(
 function buildBookmarkPreviewTransform(deltaX: number, deltaY: number, isDraggedTile: boolean): string {
   const hasOffset = Math.abs(deltaX) >= 0.5 || Math.abs(deltaY) >= 0.5
   if (!hasOffset) {
-    return isDraggedTile ? 'scale(0.92)' : ''
+    return isDraggedTile ? `scale(${dragScale()})` : ''
   }
 
   const translate = `translate3d(${deltaX}px, ${deltaY}px, 0)`
-  return isDraggedTile ? `${translate} scale(0.92)` : translate
+  return isDraggedTile ? `${translate} scale(${dragScale()})` : translate
 }
 
 function clearBookmarkDragVisualPreview(): void {
@@ -4497,6 +4517,7 @@ function startFolderDragFromReact(
   }
 
   cancelFolderDrag({ keepSuppressClick: true })
+  dragVelocity.reset()
   state.folderDragPointerId = event.pointerId
   state.folderDragPointerType = event.pointerType
   state.draggingFolderId = normalizedFolderId
@@ -4504,6 +4525,7 @@ function startFolderDragFromReact(
   state.folderDragStartY = event.clientY
   state.folderDragClientX = event.clientX
   state.folderDragClientY = event.clientY
+  dragVelocity.sample(event.clientX, event.clientY)
   const rect = header.getBoundingClientRect()
   state.folderDragOffsetX = event.clientX - rect.left
   state.folderDragOffsetY = event.clientY - rect.top
@@ -4579,6 +4601,7 @@ function handleFolderPointerMove(event: PointerEvent): void {
 
   state.folderDragClientX = event.clientX
   state.folderDragClientY = event.clientY
+  dragVelocity.sample(event.clientX, event.clientY)
 
   if (!state.folderDragOriginalOrderIds.length) {
     const distance = Math.hypot(
@@ -4797,11 +4820,9 @@ function updateFolderDragGhost({ immediate = false } = {}): void {
 }
 
 function updateFolderDragGhostPosition(): void {
-  const left = state.folderDragClientX - state.folderDragOffsetX
-  const top = state.folderDragClientY - state.folderDragOffsetY
   patchFolderDragGhostView((view) => ({
     ...view,
-    transform: `translate3d(${left}px, ${top}px, 0)`
+    transform: dragTransform(state.folderDragClientX, state.folderDragClientY, state.folderDragOffsetX, state.folderDragOffsetY)
   }))
 }
 
@@ -4824,6 +4845,8 @@ async function settleNewtabDragGhost(
     return
   }
   const currentTransform = getComputedStyle(ghost).transform
+  const matrix = new DOMMatrixReadOnly(currentTransform === 'none' ? undefined : currentTransform)
+  const duration = getMotionDurationMs('--drag-settle-dur', 160)
   for (const existing of ghost.getAnimations()) {
     existing.cancel()
   }
@@ -4833,8 +4856,8 @@ async function settleNewtabDragGhost(
       { transform: `translate3d(${left}px, ${top}px, 0) scale(1)` }
     ],
     {
-      duration: getMotionDurationMs('--drag-settle-dur', 160),
-      easing: getMotionEasing('--ds-ease-settle', 'cubic-bezier(0.32, 0.72, 0, 1)'),
+      duration,
+      easing: dragVelocity.easing(left - matrix.m41, top - matrix.m42, duration),
       fill: 'forwards'
     }
   )
@@ -7681,7 +7704,6 @@ function initializeSearchWidget(): boolean {
   let visibleSuggestionIndex = state.preparedSearchIndex
   let dismissedSyntaxTokenKey = ''
   let lastRenderedSyntaxTokenKey = ''
-  const suggestionIdentity = (item: NewTabSearchSuggestion) => `${item.suggestionType}:${item.id}`
   const applyRemovedChipQuery = (nextQuery: string) => {
     const input = getSearchInput()
     if (!input) return
@@ -8292,7 +8314,7 @@ function initializeSearchWidget(): boolean {
     ) {
       return false
     }
-    if (!searchSuggestions.some(item => suggestionIdentity(item) === suggestionIdentity(selectedSuggestion))) {
+    if (!searchSuggestions.some(item => getSearchSuggestionKey(item) === getSearchSuggestionKey(selectedSuggestion))) {
       return false
     }
     if (syntaxSuggestion) {
@@ -8429,7 +8451,7 @@ function initializeSearchWidget(): boolean {
             ? '语法搜索匹配'
             : '关键词书签匹配'
     activeSuggestionIndex = previousActive
-      ? searchSuggestions.findIndex(item => suggestionIdentity(item) === suggestionIdentity(previousActive)) : -1
+      ? searchSuggestions.findIndex(item => getSearchSuggestionKey(item) === getSearchSuggestionKey(previousActive)) : -1
     if (
       activeSuggestionIndex < 0 &&
       searchSuggestions[0] &&
@@ -8487,11 +8509,12 @@ function initializeSearchWidget(): boolean {
       return
     }
     if (visibleSuggestionQuery !== query) {
+      const keepRows = searchPanelVisible && visibleSuggestionQuery && !searchInputComposing && !getNewtabPrivacyMode()
       searchSuggestions = []
       activeSuggestionIndex = -1
       setActiveSearchDescendant('')
       patchNewtabSearchWidgetView({
-        suggestions: [],
+        ...(keepRows ? { suggestionsPending: true } : { suggestions: [] }),
         hint: { type: 'empty' },
         chips: createNewTabSearchChips(query, applyRemovedChipQuery)
       })
@@ -8633,7 +8656,7 @@ function initializeSearchWidget(): boolean {
         if (!isCurrent()) {
           return
         }
-        patchNewtabSearchWidgetView({ hint: { type: 'text', text: '本地索引暂时无法读取，请重新输入以重试。' } })
+        patchNewtabSearchWidgetView({ suggestions: [], hint: { type: 'text', text: '本地索引暂时无法读取，请重新输入以重试。' } })
         showSearchPanel()
       })
     }
@@ -9061,7 +9084,7 @@ function createSearchSuggestionViewModel(
       elementId: getSearchSuggestionElementId(index),
       highlightTerm: suggestion.item.highlightTerm,
       icon: suggestion.item.icon,
-      id: getSearchSuggestionKey(suggestion, index),
+      id: getSearchSuggestionKey(suggestion),
       mark: '',
       meta: '',
       onSelect: () => onSelect(suggestion),
@@ -9079,7 +9102,7 @@ function createSearchSuggestionViewModel(
     ariaLabel: `${command ? '执行命令' : '打开书签'}：${suggestion.title}`,
     command,
     elementId: getSearchSuggestionElementId(index),
-    id: getSearchSuggestionKey(suggestion, index),
+    id: getSearchSuggestionKey(suggestion),
     mark: command ? (suggestion.command.mark || '>') : getFallbackLabel(suggestion.title),
     meta,
     onSelect: () => {
@@ -9090,13 +9113,13 @@ function createSearchSuggestionViewModel(
   }
 }
 
-function getSearchSuggestionKey(suggestion: NewTabSearchSuggestion, index: number): string {
+function getSearchSuggestionKey(suggestion: NewTabSearchSuggestion): string {
   const type = isSyntaxAutocompleteSuggestion(suggestion)
     ? 'syntax'
     : isCommandSuggestion(suggestion)
       ? 'command'
       : 'bookmark'
-  return `${type}:${suggestion.id}:${index}`
+  return `${type}:${suggestion.id}`
 }
 
 function syncSearchInputActions(input: HTMLInputElement): void {

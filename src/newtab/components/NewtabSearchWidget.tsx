@@ -349,6 +349,8 @@ const SearchWidgetSuggestionContent = memo(function SearchWidgetSuggestionConten
         role="listbox"
         className={SEARCH_SUGGESTIONS_CLASS}
         aria-label="匹配的书签"
+        aria-busy={view.suggestionsPending || undefined}
+        inert={view.suggestionsPending}
         hidden={!view.panel.suggestionsVisible}
         ref={suggestionsRef}
       >

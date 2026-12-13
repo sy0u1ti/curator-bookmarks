@@ -48,6 +48,8 @@ import { computeMenuAnchorOrigin } from '../../shared/anchor-origin'
 import { isKeyboardMotionInput } from '../../ui/motion/continuity'
 import { MenuHighlightTracker } from '../../ui/motion/MenuHighlightTracker'
 import { MotionPanel } from '../../ui/motion/MotionPanel'
+import { createDragVelocity, dragScale } from '../../ui/motion/drag-motion'
+import { observeDisclosureFlow } from '../../ui/motion/disclosure-flow'
 import { useListFlip } from '../../ui/motion/useListFlip'
 import { HighlightedText } from '../../ui/base/HighlightedText'
 import { isShareableQrUrl } from '../../shared/qr-url'
@@ -411,6 +413,8 @@ interface PopupBookmarkDragSession {
 }
 
 interface PopupBookmarkDragView {
+  easing?: string
+  scale: number
   bookmarkId: string
   displayUrl: string
   height: number
@@ -438,6 +442,7 @@ function usePopupBookmarkReorderDrag({
   rowCount: number
 }) {
   const sessionRef = useRef<PopupBookmarkDragSession | null>(null)
+  const velocity = useMemo(createDragVelocity, [])
   const longPressTimerRef = useRef(0)
   const autoScrollFrameRef = useRef(0)
   const settleTimerRef = useRef(0)
@@ -488,19 +493,23 @@ function usePopupBookmarkReorderDrag({
     })
   }, [mainListRef, rowCount])
 
-  const toDragView = useCallback((session: PopupBookmarkDragSession): PopupBookmarkDragView => ({
-    bookmarkId: session.bookmarkId,
-    displayUrl: session.displayUrl,
-    height: session.height,
-    left: session.clientX - session.offsetX,
-    path: session.path,
-    phase: session.phase,
-    sourceIndex: session.sourceIndex,
-    targetIndex: session.targetIndex,
-    title: session.title,
-    top: session.clientY - session.offsetY,
-    width: session.width
-  }), [])
+  const toDragView = useCallback((session: PopupBookmarkDragSession): PopupBookmarkDragView => {
+    const scale = dragScale()
+    return {
+      bookmarkId: session.bookmarkId,
+      displayUrl: session.displayUrl,
+      height: session.height,
+      left: session.clientX - session.offsetX * scale,
+      path: session.path,
+      phase: session.phase,
+      scale,
+      sourceIndex: session.sourceIndex,
+      targetIndex: session.targetIndex,
+      title: session.title,
+      top: session.clientY - session.offsetY * scale,
+      width: session.width
+    }
+  }, [])
 
   const scheduleAutoScroll = useCallback(() => {
     if (autoScrollFrameRef.current) return
@@ -579,8 +588,12 @@ function usePopupBookmarkReorderDrag({
     window.clearTimeout(longPressTimerRef.current)
     longPressTimerRef.current = 0
     sessionRef.current = null
+    const preview = toDragView(session)
+    const settleDuration = prefersReducedMotion() ? 1 : getMotionDurationMs('--drag-settle-dur', 160)
     setView({
-      ...toDragView(session),
+      ...preview,
+      scale: 1,
+      easing: velocity.easing(targetLeft - preview.left, targetTop - preview.top, settleDuration),
       left: targetLeft,
       phase: 'settling',
       top: targetTop
@@ -590,14 +603,11 @@ function usePopupBookmarkReorderDrag({
       onCommit?.(session.bookmarkId, session.targetIndex)
     }
 
-    const settleDuration = prefersReducedMotion()
-      ? 1
-      : getMotionDurationMs('--drag-settle-dur', 160)
     settleTimerRef.current = window.setTimeout(() => {
       settleTimerRef.current = 0
       setView(null)
     }, settleDuration)
-  }, [mainListRef, onCommit, releasePointer, stopAutoScroll, toDragView])
+  }, [mainListRef, onCommit, releasePointer, stopAutoScroll, toDragView, velocity])
 
   const dragListenersActive = view?.phase === 'pending' || view?.phase === 'dragging'
 
@@ -606,6 +616,7 @@ function usePopupBookmarkReorderDrag({
     const handlePointerMove = (event: PointerEvent) => {
       const session = sessionRef.current
       if (!session || event.pointerId !== session.pointerId) return
+      velocity.sample(event.clientX, event.clientY)
       session.clientX = event.clientX
       session.clientY = event.clientY
 
@@ -700,6 +711,8 @@ function usePopupBookmarkReorderDrag({
     if (!rowElement) return
     const rect = rowElement.getBoundingClientRect()
     event.currentTarget.focus({ preventScroll: true })
+    velocity.reset()
+    velocity.sample(event.clientX, event.clientY)
     const session: PopupBookmarkDragSession = {
       bookmarkId: row.bookmarkId,
       clientX: event.clientX,
@@ -775,7 +788,8 @@ function usePopupBookmarkReorderDrag({
           aria-hidden="true"
           style={{
             height: `${view.height}px`,
-            transform: `translate3d(${view.left}px, ${view.top}px, 0)`,
+            transform: `translate3d(${view.left}px, ${view.top}px, 0) scale(${view.scale})`,
+            transitionTimingFunction: view.easing,
             width: `${view.width}px`
           }}
         >
@@ -1526,6 +1540,9 @@ export function PopupContent({
   })
   const sidePanel = isSidePanelSurface()
   const folderPaneRef = useRef<HTMLElement | null>(null)
+  useLayoutEffect(() => {
+    if (sidePanel && folderPaneRef.current) return observeDisclosureFlow(folderPaneRef.current, true)
+  }, [sidePanel, isLoading])
   const [splitterDragging, setSplitterDragging] = useState(false)
   const [pendingSidepanelHeight, setPendingSidepanelHeight] = useState<number | null | undefined>(undefined)
   const [pendingSidepanelCollapsed, setPendingSidepanelCollapsed] = useState<boolean | undefined>(undefined)
@@ -1615,13 +1632,14 @@ export function PopupContent({
   // the bookmark itself, so a row that survives keeps its identity and travels
   // to its new slot, while a removed row leaves as a fading snapshot.
   const rowSignature = useMemo(
-    () => mainRows.map(row => row.bookmarkId).join('|'),
-    [mainRows]
+    () => visibleMainRows.map(row => row.bookmarkId).join('|'),
+    [visibleMainRows]
   )
   useListFlip(mainListRef, {
     idAttribute: 'data-popup-row-key',
     itemSelector: '[data-popup-row-key]',
     signature: rowSignature,
+    keyboardDuration: 120,
     disabled: isLoading || Boolean(state.mainState) || reorderActive
   })
 
@@ -1891,7 +1909,7 @@ export function PopupContent({
                         selectionMode={multiSelectActive}
                         deferActions={Boolean(heldDirection && row.active)}
                         row={row}
-                        key={`result:${row.bookmarkId}:${row.index}`}
+                        key={`result:${row.bookmarkId}`}
                       />
                     )
                   })}

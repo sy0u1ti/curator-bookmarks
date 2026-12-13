@@ -370,8 +370,6 @@ body {
   background: var(--tabs-pill-bg);
   box-shadow: inset 0 0.5px 0 rgba(255, 255, 255, 0.09);
   pointer-events: none;
-  transform: translateX(var(--active-tab-left, 0));
-  transition: transform var(--tabs-dur) var(--tabs-ease);
 }
 
 #newtab-settings-drawer .settings-tab-panels > .t-tabs-panel {
@@ -1075,9 +1073,7 @@ body {
 
 .bookmark-tile:not(.bookmark-drag-ghost) {
   position: relative;
-  /* This small relative offset keeps text on the same raster grid through hover.
-     A transform lift re-snaps glyphs when it ends, especially at fractional DPI. */
-  top: 0;
+  translate: 0 0;
   isolation: isolate;
   overflow: hidden;
 }
@@ -1148,7 +1144,7 @@ body {
     --bookmark-hover-duration: var(--ui-motion-standard);
     border-color: var(--newtab-glass-border-hover);
     --newtab-bookmark-current-shadow: var(--newtab-bookmark-hover-shadow);
-    top: var(--newtab-bookmark-hover-lift);
+    translate: 0 var(--newtab-bookmark-hover-lift);
   }
 
   .bookmark-tile:not(.curator-motion-disabled):not(.dragging):hover::before {
@@ -1560,21 +1556,16 @@ body {
   pointer-events: auto;
   grid-template-rows: 1fr;
   opacity: 1;
-  /* Reveal the results by opening one grid track. The field and glyphs retain
-     their position and scale while the shared glass grows down inside its slot.
-     Only open/close changes the track; result updates do not replay the reveal. */
-  transition:
-    grid-template-rows var(--acc-expand) var(--acc-ease),
-    opacity var(--ds-motion-enter-opacity) var(--ds-ease-standard);
+  transition: opacity var(--acc-fade-in) linear var(--acc-content-delay), transform var(--acc-expand) var(--acc-ease);
 }
 .newtab-search-suggestions-panel[data-starting-style],
 .newtab-search-suggestions-panel[data-ending-style] {
-  grid-template-rows: 0fr;
   opacity: 0;
+  transform: translateY(calc(-1 * var(--acc-content-offset)));
 }
 .newtab-search-suggestions-panel[data-ending-style] {
   pointer-events: none;
-  transition-duration: var(--acc-collapse), var(--ds-motion-exit-opacity);
+  transition: opacity var(--acc-fade-out) linear, transform var(--acc-collapse) var(--acc-ease);
 }
 .newtab-search-presence-clip {
   min-height: 0;
@@ -1634,11 +1625,9 @@ body {
 
   .bookmark-tile:not(.curator-motion-disabled):not(.dragging):hover,
   .bookmark-tile:focus-visible {
-    top: 0;
+    translate: none;
   }
 
-  .bookmark-tile:not(.curator-motion-disabled):not(.dragging):hover,
-  .bookmark-tile:focus-visible,
   .newtab-quick-link:hover,
   .newtab-quick-link:focus-visible {
     transform: none;

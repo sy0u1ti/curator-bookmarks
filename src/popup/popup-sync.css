@@ -1,3 +1,11 @@
+.popup-smart-surface {
+  position: absolute;
+  pointer-events: none;
+  transform-origin: left top;
+  border-radius: var(--popup-radius-surface);
+  background: var(--ds-surface-1);
+  opacity: 0;
+}
 .popup-sync-stage {
   --popup-activity-size: 48px;
   --popup-sync-gap: 8px;

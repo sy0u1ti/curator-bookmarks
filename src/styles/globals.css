@@ -534,26 +534,12 @@ body {
   width: var(--active-tab-width, 0);
   height: var(--active-tab-height, 30px);
   pointer-events: none;
+  translate: var(--active-tab-left, 0px) 0;
+  transform-origin: left top;
 }
 .t-tabs-pill {
-  transform: translateX(var(--active-tab-left, 0));
   border-radius: var(--ds-radius-full);
   background: var(--tabs-pill-bg);
-  transition:
-    transform var(--tabs-dur) var(--tabs-ease);
-}
-
-.curator-tab-indicator {
-  left: var(--active-tab-left, 0);
-}
-@media (prefers-reduced-motion: no-preference) {
-  .curator-tab-indicator:not([hidden]) {
-    left: 0;
-    width: var(--tab-indicator-base);
-    transform-origin: left center;
-    transform: translateX(var(--active-tab-left, 0)) scaleX(var(--tab-indicator-scale));
-    transition: transform var(--tabs-dur) var(--ds-ease-settle);
-  }
 }
 
 @keyframes curator-tab-enter-from-right {
@@ -629,9 +615,8 @@ body {
   opacity: var(--segment-visible, 1);
   transform: translate3d(calc(var(--segment-index) * 100%), 0, 0);
   pointer-events: none;
-  transition:
-    transform var(--tabs-dur) var(--ds-ease-standard),
-    opacity var(--ds-motion-fast) var(--ds-ease-standard);
+  transform-origin: left top;
+  transition: opacity var(--ds-motion-fast) var(--ds-ease-standard);
 }
 
 .t-segmented > button {
@@ -703,46 +688,36 @@ body {
 
 .t-acc-panel {
   display: grid;
-  grid-template-rows: 0fr;
-  transition: grid-template-rows var(--acc-collapse) var(--acc-ease);
-}
-.t-acc-panel[data-open] {
   grid-template-rows: 1fr;
-  transition: grid-template-rows var(--acc-expand) var(--acc-ease);
+  opacity: 1;
+  transform: none;
+  transition: opacity var(--acc-fade-in) linear var(--acc-content-delay), transform var(--acc-expand) var(--acc-ease);
 }
 .t-acc-panel-inner {
   min-height: 0;
   overflow: hidden;
-  opacity: 0;
-  transition: opacity var(--acc-fade-out) var(--ds-ease-standard);
 }
-.t-acc-panel[data-open] > .t-acc-panel-inner {
-  opacity: 1;
-  transition: opacity var(--acc-fade-in) var(--ds-ease-standard) var(--acc-content-delay);
-}
-@starting-style {
-  .t-acc-panel[data-open]:not([data-motion-initial]) {
-    grid-template-rows: 0fr;
-  }
-  .t-acc-panel[data-open]:not([data-motion-initial]) > .t-acc-panel-inner {
-    opacity: 0;
-  }
-}
+.t-acc-panel[hidden],
 .t-acc-panel[data-starting-style]:not([data-motion-initial]),
 .t-acc-panel[data-ending-style] {
   grid-template-rows: 0fr;
-}
-.t-acc-panel[data-starting-style]:not([data-motion-initial]) > .t-acc-panel-inner,
-.t-acc-panel[data-ending-style] > .t-acc-panel-inner {
   opacity: 0;
+  transform: translate3d(0, calc(-1 * var(--acc-content-offset)), 0);
 }
-.t-acc-panel[data-motion-initial],
-.t-acc-panel[data-motion-initial] > .t-acc-panel-inner {
+.t-acc-panel[data-ending-style] {
+  pointer-events: none;
+  transition: opacity var(--acc-fade-out) linear, transform var(--acc-collapse) var(--acc-ease);
+}
+.t-acc-panel[data-ending-style] > .t-acc-panel-inner {
+  overflow: visible;
+}
+.t-acc-panel[data-motion-initial] {
   transition: none;
 }
 @media (prefers-reduced-motion: reduce) {
-  .t-acc-panel, .t-acc-panel-inner {
-    transition: none !important;
+  .t-acc-panel {
+    transform: none !important;
+    transition: opacity 150ms linear !important;
   }
 }
 
@@ -1496,8 +1471,13 @@ body {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  html {
+  html,
+  :root[data-curator-surface] *,
+  :root[data-curator-surface] *::before,
+  :root[data-curator-surface] *::after {
     scroll-behavior: auto !important;
+    transition-property: opacity, color, background-color, border-color, visibility !important;
+    transition-delay: 0s !important;
   }
 
   .curator-motion-surface,
@@ -1506,7 +1486,7 @@ body {
   .curator-motion-chip,
   .curator-motion-popover {
     transition-property: border-color, background-color, color, opacity !important;
-    transition-duration: 80ms !important;
+    transition-duration: 150ms !important;
     transition-timing-function: linear !important;
     transform: none !important;
   }
@@ -1564,43 +1544,28 @@ body {
   }
 }
 
-:is(.curator-overlay-panel--menu, .base-select-popup):not([data-starting-style]):not([data-ending-style]) :is(.curator-menu-item, .curator-cascade-item, .base-select-option),
-.bookmark-quick-tag-popover:not([data-starting-style]):not([data-ending-style]):not([data-filtering="true"]) .bookmark-quick-tag-option {
+:is(.curator-overlay-panel--menu, .base-select-popup):not([data-starting-style], [data-ending-style], [data-filtering="true"]) :is(.curator-menu-item, .curator-cascade-item, .base-select-option),
+.bookmark-quick-tag-popover:not([data-starting-style], [data-ending-style], [data-filtering="true"]) .bookmark-quick-tag-option,
+.model-selector-content:not([data-starting-style], [data-ending-style]) .model-selector-list:not([data-filtering="true"]) .model-selector-group:nth-child(1 of .model-selector-group) .model-selector-item {
   animation: curator-menu-item-stagger 140ms var(--ds-ease-settle) backwards;
-  animation-delay: calc(65ms + var(--menu-item-idx, 0) * 25ms);
+  animation-delay: calc(var(--dropdown-open-dur) * 0.5 + var(--menu-item-idx, 8) * 25ms);
 }
 
-:is(.curator-overlay-panel--menu, .base-select-popup, .curator-menu-items, .bookmark-quick-tag-popover [role="listbox"]) > :is(.curator-menu-item, .curator-cascade-item, .base-select-option, .bookmark-quick-tag-option):nth-of-type(1) { --menu-item-idx: 0; }
-:is(.curator-overlay-panel--menu, .base-select-popup, .curator-menu-items, .bookmark-quick-tag-popover [role="listbox"]) > :is(.curator-menu-item, .curator-cascade-item, .base-select-option, .bookmark-quick-tag-option):nth-of-type(2) { --menu-item-idx: 1; }
-:is(.curator-overlay-panel--menu, .base-select-popup, .curator-menu-items, .bookmark-quick-tag-popover [role="listbox"]) > :is(.curator-menu-item, .curator-cascade-item, .base-select-option, .bookmark-quick-tag-option):nth-of-type(3) { --menu-item-idx: 2; }
-:is(.curator-overlay-panel--menu, .base-select-popup, .curator-menu-items, .bookmark-quick-tag-popover [role="listbox"]) > :is(.curator-menu-item, .curator-cascade-item, .base-select-option, .bookmark-quick-tag-option):nth-of-type(4) { --menu-item-idx: 3; }
-:is(.curator-overlay-panel--menu, .base-select-popup, .curator-menu-items, .bookmark-quick-tag-popover [role="listbox"]) > :is(.curator-menu-item, .curator-cascade-item, .base-select-option, .bookmark-quick-tag-option):nth-of-type(5) { --menu-item-idx: 4; }
-:is(.curator-overlay-panel--menu, .base-select-popup, .curator-menu-items, .bookmark-quick-tag-popover [role="listbox"]) > :is(.curator-menu-item, .curator-cascade-item, .base-select-option, .bookmark-quick-tag-option):nth-of-type(6) { --menu-item-idx: 5; }
-:is(.curator-overlay-panel--menu, .base-select-popup, .curator-menu-items, .bookmark-quick-tag-popover [role="listbox"]) > :is(.curator-menu-item, .curator-cascade-item, .base-select-option, .bookmark-quick-tag-option):nth-of-type(7) { --menu-item-idx: 6; }
-:is(.curator-overlay-panel--menu, .base-select-popup, .curator-menu-items, .bookmark-quick-tag-popover [role="listbox"]) > :is(.curator-menu-item, .curator-cascade-item, .base-select-option, .bookmark-quick-tag-option):nth-of-type(8) { --menu-item-idx: 7; }
-:is(.curator-overlay-panel--menu, .base-select-popup, .curator-menu-items, .bookmark-quick-tag-popover [role="listbox"]) > :is(.curator-menu-item, .curator-cascade-item, .base-select-option, .bookmark-quick-tag-option):nth-of-type(n + 9) { --menu-item-idx: 8; }
+:nth-child(1 of :is(.curator-menu-item, .curator-cascade-item, .base-select-option, .bookmark-quick-tag-option, .model-selector-item)) { --menu-item-idx: 0; }
+:nth-child(2 of :is(.curator-menu-item, .curator-cascade-item, .base-select-option, .bookmark-quick-tag-option, .model-selector-item)) { --menu-item-idx: 1; }
+:nth-child(3 of :is(.curator-menu-item, .curator-cascade-item, .base-select-option, .bookmark-quick-tag-option, .model-selector-item)) { --menu-item-idx: 2; }
+:nth-child(4 of :is(.curator-menu-item, .curator-cascade-item, .base-select-option, .bookmark-quick-tag-option, .model-selector-item)) { --menu-item-idx: 3; }
+:nth-child(5 of :is(.curator-menu-item, .curator-cascade-item, .base-select-option, .bookmark-quick-tag-option, .model-selector-item)) { --menu-item-idx: 4; }
+:nth-child(6 of :is(.curator-menu-item, .curator-cascade-item, .base-select-option, .bookmark-quick-tag-option, .model-selector-item)) { --menu-item-idx: 5; }
+:nth-child(7 of :is(.curator-menu-item, .curator-cascade-item, .base-select-option, .bookmark-quick-tag-option, .model-selector-item)) { --menu-item-idx: 6; }
+:nth-child(8 of :is(.curator-menu-item, .curator-cascade-item, .base-select-option, .bookmark-quick-tag-option, .model-selector-item)) { --menu-item-idx: 7; }
 
 .curator-menu-has-highlight .bookmark-quick-tag-option[data-highlighted="true"],
 .curator-menu-has-highlight .model-selector-item[data-highlighted] {
   background: transparent;
 }
 
-.model-selector-content:not([data-starting-style]):not([data-ending-style]) .model-selector-list:not([data-filtering="true"]) .model-selector-group:first-of-type .model-selector-item {
-  animation: curator-menu-item-stagger 140ms var(--ds-ease-settle) backwards;
-  animation-delay: calc(65ms + var(--menu-item-idx, 0) * 25ms);
-}
-
-.model-selector-list .model-selector-item:nth-of-type(1) { --menu-item-idx: 0; }
-.model-selector-list .model-selector-item:nth-of-type(2) { --menu-item-idx: 1; }
-.model-selector-list .model-selector-item:nth-of-type(3) { --menu-item-idx: 2; }
-.model-selector-list .model-selector-item:nth-of-type(4) { --menu-item-idx: 3; }
-.model-selector-list .model-selector-item:nth-of-type(5) { --menu-item-idx: 4; }
-.model-selector-list .model-selector-item:nth-of-type(6) { --menu-item-idx: 5; }
-.model-selector-list .model-selector-item:nth-of-type(7) { --menu-item-idx: 6; }
-.model-selector-list .model-selector-item:nth-of-type(8) { --menu-item-idx: 7; }
-.model-selector-list .model-selector-item:nth-of-type(n + 9) { --menu-item-idx: 8; }
-
-:root[data-motion-input="keyboard"] :is(.curator-menu-item, .curator-cascade-item, .base-select-option, .bookmark-quick-tag-option, .model-selector-item) {
+:is(:root[data-motion-input="keyboard"], [data-menu-interacted]) :is(.curator-menu-item, .curator-cascade-item, .base-select-option, .bookmark-quick-tag-option, .model-selector-item) {
   animation: none !important;
 }
 

@@ -9,6 +9,7 @@ import { InlineMenu } from '../base/InlineMenu'
 import { Select } from '../base/Select'
 import { SliderControl } from '../base/Slider'
 import { SwitchControl } from '../base/Switch'
+import { TabsIndicator, TabsList, TabsRoot, TabsTab } from '../base/Tabs'
 import { ToggleGroup } from '../base/ToggleGroup'
 import { OPTION_SWITCH_CONTROL_CLASS, OPTION_SWITCH_THUMB_CLASS, OPTION_SWITCH_WRAP_CLASS } from '../switch-classes'
 import { Icon } from '../icons/Icon'
@@ -23,7 +24,7 @@ function Fixture() {
   return (
     <main className="options-shell" style={{ maxWidth: 800, margin: '40px auto', display: 'grid', gap: 20 }}>
       <h1>Motion regression fixture</h1>
-      <Select ariaLabel="Motion select" value={selected} onValueChange={setSelected} options={[
+      <Select ariaLabel="Motion select" searchable value={selected} onValueChange={setSelected} options={[
         { value: 'alpha', label: 'Alpha' }, { value: 'beta', label: 'Beta' },
         { value: 'disabled', label: 'Disabled choice', disabled: true }
       ]} />
@@ -45,6 +46,13 @@ function Fixture() {
       <ToggleGroup aria-label="Motion segments" slidingIndicator defaultValue="one" items={[
         { value: 'one', label: 'One' }, { value: 'two', label: 'Two' }, { value: 'three', label: 'Three' }
       ]} />
+      <TabsRoot defaultValue="one">
+        <TabsList className="t-tabs relative flex" aria-label="Motion tabs">
+          <TabsTab value="one">Short</TabsTab>
+          <TabsTab value="two">Longer label</TabsTab>
+          <TabsIndicator className="t-tabs-pill" />
+        </TabsList>
+      </TabsRoot>
       <CollapsibleRoot>
         <CollapsibleTrigger id="outer-trigger" render={<Button />}>Outer</CollapsibleTrigger>
         <CollapsiblePanel id="outer-panel">

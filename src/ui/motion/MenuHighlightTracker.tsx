@@ -1,5 +1,5 @@
 import { useEffect, useRef, type RefObject } from 'react'
-import { prefersReducedMotion } from '../../shared/motion'
+import { prefersReducedMotion, shouldSkipMotion } from '../../shared/motion'
 
 export interface MenuHighlightTrackerProps {
   containerRef: RefObject<HTMLElement | null>
@@ -32,6 +32,9 @@ export function MenuHighlightTracker({
     const container = containerRef.current
     const pill = pillRef.current
     if (!container || !pill) return
+    if (shouldSkipMotion() || container.closest('[data-filtering="true"]')) {
+      container.dataset.menuInteracted = ''
+    }
 
     const measureRelative = (target: HTMLElement) => {
       const width = target.offsetWidth

@@ -1,8 +1,7 @@
 import { Toggle as BaseToggle } from '@base-ui/react/toggle'
 import { ToggleGroup as BaseToggleGroup } from '@base-ui/react/toggle-group'
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentPropsWithoutRef, type CSSProperties, type ReactNode } from 'react'
-import { prefersReducedMotion } from '../../shared/motion'
-import { CONTINUITY_EASE_SETTLE, isKeyboardMotionInput } from '../motion/continuity'
+import { useLayoutEffect, useMemo, useRef, useState, type ComponentPropsWithoutRef, type CSSProperties, type ReactNode } from 'react'
+import { usePillMotion } from '../motion/pill-motion'
 import { cx } from './utils'
 
 type BaseToggleGroupProps = ComponentPropsWithoutRef<typeof BaseToggleGroup<string>>
@@ -39,52 +38,17 @@ export function ToggleGroup({
 }: ToggleGroupProps) {
   const [uncontrolledValue, setUncontrolledValue] = useState(defaultValue)
   const groupRef = useRef<HTMLDivElement | null>(null)
-  const prevIndexRef = useRef<number>(-1)
-  const elasticAnimRef = useRef<Animation | null>(null)
+  const move = usePillMotion()
   const controlledSelection = useMemo(() => value ? [value] : undefined, [value])
   const defaultSelection = useMemo(() => defaultValue ? [defaultValue] : undefined, [defaultValue])
   const selectedIndex = items.findIndex((item) => item.value === (value ?? uncontrolledValue))
 
   useLayoutEffect(() => {
-    const previousIndex = prevIndexRef.current
-    prevIndexRef.current = selectedIndex
-    if (
-      !slidingIndicator ||
-      previousIndex < 0 ||
-      selectedIndex < 0 ||
-      previousIndex === selectedIndex ||
-      prefersReducedMotion() ||
-      isKeyboardMotionInput()
-    ) {
-      return
-    }
-    const group = groupRef.current
-    if (!group || typeof group.animate !== 'function') return
-    elasticAnimRef.current?.cancel()
-    const isNarrow = typeof window !== 'undefined' && window.innerWidth <= 640
-    const stretchX = Math.min(1.24, 1.1 + Math.abs(selectedIndex - previousIndex) * 0.04)
-    try {
-      elasticAnimRef.current = group.animate(
-        [
-          { offset: 0, scale: '1 1' },
-          { offset: 0.38, scale: `${stretchX.toFixed(2)} 0.85` },
-          { offset: 1, scale: '1 1' }
-        ],
-        {
-          pseudoElement: '::before',
-          duration: isNarrow ? 420 : 280,
-          easing: CONTINUITY_EASE_SETTLE
-        }
-      )
-    } catch {
-      elasticAnimRef.current = null
-    }
-  }, [selectedIndex, slidingIndicator])
-
-  useEffect(() => () => {
-    elasticAnimRef.current?.cancel()
-    elasticAnimRef.current = null
-  }, [])
+    const rect = slidingIndicator && selectedIndex >= 0
+      ? { left: selectedIndex, top: 0, width: 1, height: 1 }
+      : null
+    move(groupRef.current, value ?? uncontrolledValue, rect, true)
+  }, [move, selectedIndex, slidingIndicator, uncontrolledValue, value])
 
   const motionStyle = {
     '--segment-count': Math.max(1, items.length),

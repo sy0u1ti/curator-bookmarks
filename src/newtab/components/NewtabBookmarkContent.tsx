@@ -13,14 +13,12 @@ import {
 } from 'react'
 import { Icon } from '../../ui/icons/Icon'
 import { Button } from '../../ui/base/Button'
-import { getMotionAwareScrollBehavior, prefersReducedMotion } from '../../shared/motion'
+import { getMotionAwareScrollBehavior } from '../../shared/motion'
 import { NumberPop } from '../../ui/motion/NumberPop'
 import {
-  animateElementFlip,
   CONTINUITY_EASE_SETTLE,
-  isKeyboardMotionInput,
+  getExpansionTiming,
   readBoxRect,
-  REDUCED_MOTION_FADE_MS,
   type BoxRect
 } from '../../ui/motion/continuity'
 import { useGridLayoutFlip } from '../../ui/motion/useGridLayoutFlip'
@@ -599,6 +597,18 @@ const BookmarkTile = memo(function BookmarkTile({
   )
 })
 
+function folderLabel(button: HTMLElement | null) {
+  const label = button?.querySelector<HTMLElement>('.bookmark-breadcrumb-label, .bookmark-title:not([hidden])')
+  return label ?? button
+}
+
+function folderOrigin(button: HTMLElement | null) {
+  const label = folderLabel(button)
+  const box = readBoxRect(label)
+  if (!label || !box) return null
+  return { ...box, font: parseFloat(getComputedStyle(label).fontSize) }
+}
+
 function BookmarkNavigationView({
   dragUi,
   fixedLayout,
@@ -624,7 +634,7 @@ function BookmarkNavigationView({
   const pendingNavTransitionRef = useRef<{
     direction: 'enter' | 'back'
     folderId: string
-    sourceRect: BoxRect | null
+    sourceRect: (BoxRect & { font: number }) | null
   } | null>(null)
 
   const registerGridNode = useCallback((element: HTMLElement | null) => {
@@ -656,119 +666,76 @@ function BookmarkNavigationView({
   }, [navigation.folderId])
 
   useLayoutEffect(() => {
-    const previousFolderId = lastFolderIdRef.current
-    if (previousFolderId === navigation.folderId) {
-      return
-    }
+    if (lastFolderIdRef.current === navigation.folderId) return
     lastFolderIdRef.current = navigation.folderId
     const pending = pendingNavTransitionRef.current
     pendingNavTransitionRef.current = null
-
-    const navRoot = navRootRef.current
-    const grid = navGridRef.current
-    const isNarrow = typeof window !== 'undefined' && window.innerWidth <= 640
-    const duration = isNarrow ? 450 : 320
-    const keyboard = isKeyboardMotionInput()
-    const reduced = prefersReducedMotion()
-
-    if (reduced) {
-      if (grid && typeof grid.animate === 'function') {
-        grid.animate([{ opacity: 0.01 }, { opacity: 1 }], {
-          duration: REDUCED_MOTION_FADE_MS,
-          easing: 'linear'
-        })
-      }
-      return
+    const root = navRootRef.current
+    if (!pending || !root) return
+    const entering = pending.direction === 'enter'
+    const selector = entering ? '[data-breadcrumb-current]' : '[data-folder-card-id="' + CSS.escape(pending.folderId) + '"]'
+    const target = root.querySelector<HTMLElement>(selector)
+    const focus = target ?? root.querySelector<HTMLElement>('[data-breadcrumb-current], [data-folder-card-id], [data-bookmark-id]')
+    focus?.focus({ preventScroll: true })
+    focus?.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'instant' })
+    const { reduced, duration, delay } = getExpansionTiming()
+    const animations: Animation[] = []
+    const from = pending.sourceRect
+    const label = folderLabel(target)
+    const to = folderOrigin(target)
+    if (!reduced && target && label && from && to) {
+      const horizontal = from.left - to.left
+      const vertical = from.top + from.height / 2 - to.top - to.height / 2
+      const scale = label === target ? 1 : from.font / to.font
+      animations.push(label.animate([
+        { transform: 'translate3d(' + horizontal + 'px, ' + vertical + 'px, 0) scale(' + scale + ')', transformOrigin: 'left center' },
+        { transform: 'none', transformOrigin: 'left center' }
+      ], { duration, easing: CONTINUITY_EASE_SETTLE }))
+      const elevated = { zIndex: 20, overflow: 'visible' }
+      animations.push(target.animate([elevated, elevated], { duration }))
     }
-
-    if (pending?.direction === 'enter') {
-      const activeCrumb = navRoot?.querySelector<HTMLElement>('[data-breadcrumb-current="true"]')
-      if (activeCrumb && pending.sourceRect) {
-        const previousZ = activeCrumb.style.zIndex
-        activeCrumb.style.zIndex = '20'
-        animateElementFlip(activeCrumb, pending.sourceRect, {
-          duration,
-          keyboardDuration: 180,
-          scaleMode: 'both',
-          onFinish: () => {
-            activeCrumb.style.zIndex = previousZ
-          }
-        })
-      }
-      if (grid && typeof grid.animate === 'function' && !keyboard) {
-        grid.animate(
-          [
-            { opacity: 0, transform: 'translate3d(0, 14px, 0) scale(0.975)' },
-            { opacity: 1, transform: 'translate3d(0, 0, 0) scale(1)' }
-          ],
-          {
-            duration,
-            delay: 45,
-            easing: CONTINUITY_EASE_SETTLE,
-            fill: 'backwards'
-          }
-        )
-      }
-      return
-    }
-
-    if (pending?.direction === 'back') {
-      const targetCard = pending.folderId
-        ? navRoot?.querySelector<HTMLElement>(`[data-folder-card-id="${CSS.escape(pending.folderId)}"]`)
-        : null
-      if (targetCard && pending.sourceRect) {
-        const previousZ = targetCard.style.zIndex
-        targetCard.style.zIndex = '20'
-        animateElementFlip(targetCard, pending.sourceRect, {
-          duration,
-          keyboardDuration: 180,
-          scaleMode: 'both',
-          onFinish: () => {
-            targetCard.style.zIndex = previousZ
-          }
-        })
-      }
-      if (grid && typeof grid.animate === 'function' && !keyboard) {
-        grid.animate(
-          [
-            { opacity: 0, transform: 'translate3d(0, -10px, 0) scale(1.015)' },
-            { opacity: 1, transform: 'translate3d(0, 0, 0) scale(1)' }
-          ],
-          {
-            duration: Math.round(duration * 0.88),
-            easing: CONTINUITY_EASE_SETTLE
-          }
-        )
+    const grid = navGridRef.current ?? root.querySelector<HTMLElement>('.bookmark-navigation-empty')
+    if (grid) {
+      const contents = !reduced && target && grid.contains(target)
+        ? Array.from(grid.children).filter(child => child !== target).slice(0, 80)
+        : [grid]
+      for (const item of contents) {
+        animations.push(item.animate([{ opacity: 0 }, { opacity: 1 }], {
+          duration: duration - delay, delay, fill: 'backwards', easing: 'linear'
+        }))
       }
     }
+    return () => animations.forEach(animation => animation.cancel())
   }, [navigation.folderId])
 
   const handleBeforeOpenFolder = useCallback((folderId: string, element: HTMLElement) => {
-    pendingNavTransitionRef.current = {
-      direction: 'enter',
-      folderId,
-      sourceRect: readBoxRect(element)
-    }
+    pendingNavTransitionRef.current = { direction: 'enter', folderId, sourceRect: folderOrigin(element) }
   }, [])
 
-  const handleBeforeBreadcrumbBack = useCallback(() => {
-    const activeCrumb = navRootRef.current?.querySelector<HTMLElement>('[data-breadcrumb-current="true"]')
-    pendingNavTransitionRef.current = {
-      direction: 'back',
-      folderId: navigation.folderId,
-      sourceRect: readBoxRect(activeCrumb)
-    }
-  }, [navigation.folderId])
+  const handleBeforeBreadcrumbBack = (index: number) => {
+    const folderId = navigation.breadcrumb[index + 1]?.folderId
+    if (!folderId) return
+    const crumb = navRootRef.current?.querySelector<HTMLElement>('[data-breadcrumb-id="' + CSS.escape(folderId) + '"]')
+    pendingNavTransitionRef.current = { direction: 'back', folderId, sourceRect: folderOrigin(crumb ?? null) }
+  }
 
   const visibleFolderCards = useMemo(
     () => navigation.folderCards.slice(gridWindow.start, Math.min(gridWindow.end, folderCardCount)),
     [folderCardCount, gridWindow.end, gridWindow.start, navigation.folderCards]
   )
+  const navOrderKey = useMemo(() => navigation.folderId + ':' + navigation.items.map(item => item.id).join(','),
+    [navigation.folderId, navigation.items])
   const visibleItems = useMemo(() => {
     const start = Math.max(0, gridWindow.start - folderCardCount)
     const end = Math.max(0, gridWindow.end - folderCardCount)
     return navigation.items.slice(start, end)
   }, [folderCardCount, gridWindow.end, gridWindow.start, navigation.items])
+  useGridLayoutFlip(navGridRef, {
+    idAttribute: 'data-bookmark-id',
+    itemSelector: ':scope > [data-bookmark-id]',
+    layoutKey: navOrderKey,
+    disabled: dragUi.bookmarkDragging || dragUi.previewInitializing || dragUi.folderOrderDragging
+  })
   const isEmpty = folderCardCount === 0 && totalBookmarks === 0
 
   return (
@@ -779,7 +746,7 @@ function BookmarkNavigationView({
             <BookmarkBreadcrumbItem
               crumb={crumb}
               isLast={index === navigation.breadcrumb.length - 1}
-              onBeforeNavigate={! (index === navigation.breadcrumb.length - 1) ? handleBeforeBreadcrumbBack : undefined}
+              onBeforeNavigate={index < navigation.breadcrumb.length - 1 ? () => handleBeforeBreadcrumbBack(index) : undefined}
               key={crumb.folderId || 'root'}
             />
           ))}
@@ -834,6 +801,7 @@ function BookmarkBreadcrumbItem({
         className={getBookmarkBreadcrumbButtonClass(isLast)}
         type="button"
         data-folder-drop-id={!isLast && crumb.folderId ? crumb.folderId : undefined}
+        data-breadcrumb-id={crumb.folderId || undefined}
         data-breadcrumb-current={isLast ? 'true' : undefined}
         aria-current={isLast ? 'page' : undefined}
         onClick={(event) => {

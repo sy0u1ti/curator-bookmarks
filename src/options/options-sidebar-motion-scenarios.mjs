@@ -323,6 +323,15 @@ export async function runSidebarMotionScenarios(page, output) {
   assert.ok(await page.evaluate(root => document.querySelector(root).getAnimations({ subtree: true }).every(animation =>
     !/transform|translate|scale|grid-template/.test(animation.transitionProperty || '')
   ), desktop))
+  await page.click(link('backup'))
+  assert.ok(await page.evaluate(root => {
+    const sidebar = document.querySelector(root)
+    const marker = sidebar.querySelector('.options-nav-active-indicator')
+    const selected = sidebar.querySelector('[aria-current="page"]')
+    return Math.abs(marker.getBoundingClientRect().top - selected.getBoundingClientRect().top) < 1 &&
+      !marker.getAnimations().some(animation => animation.transitionProperty === 'transform')
+  }, desktop), 'Reduced motion must align the marker immediately')
+  await page.click(link('ai-settings'))
   await media('no-preference')
   pass('enabling reduced motion mid-flight cancels travel and preserves selection')
 

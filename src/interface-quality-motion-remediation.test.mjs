@@ -209,7 +209,8 @@ assert.ok(
   tokens.includes('--page-slide-distance: var(--distance-base)') &&
     /#newtab-settings-drawer \.settings-tab-panels > \.t-tabs-panel\s*\{[^}]*transform:\s*none;[^}]*transition:\s*none;/s.test(newtabCss) &&
     /#newtab-settings-drawer \.settings-tab-panels > \.t-tabs-panel\[data-ending-style\]\s*\{[^}]*display:\s*none;/s.test(newtabCss) &&
-    newtabCss.includes('transition: transform var(--tabs-dur) var(--tabs-ease)') &&
+    !newtabCss.includes('transition: transform var(--tabs-dur) var(--tabs-ease)') &&
+    globals.includes('translate: var(--active-tab-left, 0px) 0') &&
     !newtabCss.includes('--settings-page-slide-distance') &&
     sharedMotion.includes('getMotionEasing') &&
     !popupCss.includes('will-change: transform, opacity'),
@@ -359,7 +360,10 @@ assert.ok(
   listFlip.includes('translate3d(') &&
     listFlip.includes('entry.node.cloneNode(true)') &&
     listFlip.includes("ghost.setAttribute('aria-hidden', 'true')") &&
-    listFlip.includes('shouldSkipMotion()') &&
+    listFlip.includes('prefersReducedMotion()') &&
+    listFlip.includes('isKeyboardMotionInput() ? keyboardDuration : duration') &&
+    newtabController.includes('return `${type}:${suggestion.id}`') &&
+    popupContent.includes('key={`result:${row.bookmarkId}`}') &&
     listFlip.includes('scrolledAway') &&
     listFlip.includes('window.setTimeout(remove') &&
     popupContent.includes('useListFlip(mainListRef') &&

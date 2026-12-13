@@ -638,7 +638,7 @@ assert.ok(
 )
 
 assert.ok(
-  bookmarkHoverRule.includes('top: var(--newtab-bookmark-hover-lift)') &&
+  bookmarkHoverRule.includes('translate: 0 var(--newtab-bookmark-hover-lift)') &&
     bookmarkHoverRule.includes('--newtab-bookmark-current-shadow: var(--newtab-bookmark-hover-shadow)') &&
     !bookmarkHoverRule.replace(/-?\bbackdrop-filter:/g, '').includes('filter:') &&
     newtabCss.includes('.bookmark-tile:not(.curator-motion-disabled):not(.dragging):hover::before'),
@@ -647,9 +647,10 @@ assert.ok(
 
 assert.ok(
   !bookmarkHoverRule.includes('transform:') &&
-    bookmarkTileClasses.includes('top_var(--bookmark-hover-duration,var(--ds-motion-feedback))') &&
+    !bookmarkTileClasses.includes('top_var(--bookmark-hover-duration') &&
+    bookmarkTileClasses.includes('translate_var(--bookmark-hover-duration,var(--ds-motion-feedback))') &&
     !/\.bookmark-tile[^{}]* \.bookmark-title\s*\{[^}]*will-change:/s.test(newtabCss),
-  'The small bookmark hover lift must use relative positioning, not a transform or a separate glyph layer that re-snaps text at fractional DPI.'
+  'The hover lift must use an independent translation, preserve drag transforms and avoid animating layout or promoting the text separately.'
 )
 
 const bookmarkIconHoverRule = newtabCss.match(

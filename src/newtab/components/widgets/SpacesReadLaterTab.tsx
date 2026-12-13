@@ -828,8 +828,6 @@ export function SpacesReadLaterTab({
   const filterGroupRef = useRef<HTMLDivElement | null>(null)
   const filterPill = useSlidingPillIndicator(filterGroupRef, filterMode, {
     activeSelector: '[aria-pressed="true"]',
-    durationMs: 260,
-    narrowDurationMs: 400,
     layoutKey: `${counts.unreadCount}:${totalCount}`
   })
   const filterSlide = useTabSlideDirection(filterMode, READ_LATER_FILTER_ORDER)
