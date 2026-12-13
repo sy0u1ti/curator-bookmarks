@@ -44,8 +44,10 @@ export async function runGlassSurfaceChecks(page, origin, directory) {
   const checks = []
   const url = `${origin}/src/newtab/newtab.html`
   const ready = () => page.waitForFunction(() =>
-    document.querySelector('.bookmark-tile') && document.querySelector('.newtab-search-surface') &&
-    !document.getElementById('newtab-bookmark-preboot'), undefined, { timeout: 12000 })
+    document.querySelector('#newtab-root .bookmark-tile') && document.querySelector('#newtab-root .newtab-search-surface') &&
+    !document.getElementById('newtab-bookmark-preboot') && !document.getElementById('newtab-reload-frame') &&
+    [...document.querySelectorAll('#newtab-root .bookmark-favicon')].every(image => image.dataset.faviconReady === 'true'),
+  undefined, { timeout: 12000 })
   const inspect = async label => {
     const inventory = await page.evaluate(readGlassSurfaceInventory)
     for (const surface of inventory.surfaces) {
@@ -85,6 +87,11 @@ export async function runGlassSurfaceChecks(page, origin, directory) {
         const frames = await page.evaluate(() => window.__glassFixture.frames)
         assert.ok(frames.length > 0)
         assert.equal(new Set(frames.map(frame => JSON.stringify(frame))).size, 1, `${width}: refresh never changes material after first paint`)
+        const reloadFrames = await page.evaluate(() => window.__glassFixture.reloadFrames)
+        assert.ok(reloadFrames.length > 0 && reloadFrames[0].icons > 0, `${width}: ${JSON.stringify(reloadFrames)}`)
+        assert.deepEqual(reloadFrames, [{
+          wallpaper: true, search: true, titles: true, icons: reloadFrames[0].icons, ready: true, fallback: false
+        }], `${width}: every refresh frame must include the wallpaper, controls, titles and fully painted icons`)
         await inspect(`${width}-reload-${index}`)
       }
       await page.screenshot({ path: `${directory}/newtab-${width}.png` })
@@ -145,7 +152,18 @@ export async function runGlassSurfaceChecks(page, origin, directory) {
     await page.click('[data-glass-preset="dark"]')
     await page.waitForFunction(() => window.__glassFixture.data.curatorBookmarkNewTabGlassSettings?.tint === 36)
     await page.screenshot({ path: `${directory}/settings-glass.png` })
+    const drawerTop = await page.evaluate(() => {
+      const scroll = document.querySelector('.settings-drawer-scroll')
+      scroll.scrollTop = 100
+      return scroll.scrollTop
+    })
+    await page.reload()
+    await ready()
+    assert.equal(await page.evaluate(() => document.querySelector('#settings-tab-appearance')?.getAttribute('aria-selected')), 'true')
+    assert.equal(await page.evaluate(() => document.querySelector('.settings-drawer-scroll')?.scrollTop), drawerTop)
+    await inspect('settings-drawer-after-refresh')
     await page.keyboard.press('Escape')
+    await page.waitForFunction(() => !document.querySelector('#newtab-settings-drawer.open'))
     await page.reload()
     await ready()
     assert.equal(await page.evaluate(() => getComputedStyle(document.querySelector('.newtab-search-surface')).backgroundColor), 'rgba(0, 0, 0, 0.36)')
@@ -162,11 +180,68 @@ export async function runGlassSurfaceChecks(page, origin, directory) {
     await page.cdp('Emulation.setEmulatedMedia', { features: [{ name: 'forced-colors', value: 'active' }] })
     assert.ok(await page.evaluate(() => [...document.querySelectorAll('.newtab-glass')].every(element => getComputedStyle(element).backdropFilter === 'none')))
     await page.cdp('Emulation.setEmulatedMedia', { features: [] })
+    await page.cdp('Emulation.setDeviceMetricsOverride', { width: 1440, height: 880, deviceScaleFactor: 1, mobile: false })
+    await checkOptionsReload(page, origin)
+    checks.push({ label: 'options-reload' })
+    await checkPopupReload(page, origin)
+    checks.push({ label: 'popup-reload' })
     await writeFile(`${directory}/report.json`, JSON.stringify({ passed: true, checks }, null, 2))
     return { passed: true, checks: checks.length, directory }
   } catch (error) {
     await writeFile(`${directory}/report.json`, JSON.stringify({ passed: false, error: error.message, checks, current: await page.evaluate(readGlassSurfaceInventory) }, null, 2))
     await page.screenshot({ path: `${directory}/failure.png` })
     throw error
+  } finally {
+    await page.cdp('Emulation.clearDeviceMetricsOverride')
   }
+}
+
+async function checkOptionsReload(page, origin) {
+  await page.goto(`${origin}/src/options/options.html?hold-bookmarks#general`)
+  const ready = () => page.waitForFunction(() =>
+    document.querySelector('#options-root[data-options-hydrated]') && !document.getElementById('options-reload-frame'))
+  await page.evaluate(() => window.__glassFixture.releaseBookmarks())
+  await ready()
+  // A second document in the tab shares sessionStorage and unloads after its parent.
+  await page.evaluate(() => {
+    document.getElementById('options-main').scrollTop = 340
+    const child = document.createElement('iframe')
+    child.hidden = true
+    child.src = './options.html#general'
+    document.body.append(child)
+  })
+  await page.waitForFunction(() => document.querySelector('iframe[hidden]')?.contentDocument?.querySelector('#options-root[data-options-hydrated]'))
+  for (let pass = 0; pass < 2; pass++) {
+    await page.reload()
+    assert.equal(await page.evaluate(() => document.querySelector('#options-reload-frame .options-main-scroll')?.scrollTop), 340)
+  }
+  await page.evaluate(() => window.__glassFixture.releaseBookmarks())
+  await ready()
+  assert.equal(await page.evaluate(() => document.getElementById('options-main').scrollTop), 340)
+  assert.deepEqual(await page.evaluate(() => window.__glassFixture.errors), [])
+}
+
+async function checkPopupReload(page, origin) {
+  await page.goto(`${origin}/src/popup/popup.html?hold-bookmarks`)
+  const ready = () => page.waitForSelector('#popup-root .popup-workspace-reveal.is-revealed')
+  await page.evaluate(() => window.__glassFixture.releaseBookmarks())
+  await ready()
+  await page.click('[data-folder-row-id="10"] .popup-folder-card')
+  await page.fill('#search-input', 'work')
+  await page.fill('#popup-folder-filter-input', 'yue')
+  await page.waitForFunction(() => document.querySelectorAll('#popup-search-results .popup-main-row').length === 4)
+  await page.reload()
+  await page.waitForSelector('.popup-workspace-reveal[data-state="loading"] .t-skel-skeleton')
+  const layer = await page.evaluate(() => {
+    const workspace = document.querySelector('.popup-workspace-reveal')
+    const style = getComputedStyle(workspace.querySelector('.t-skel-content'))
+    return [workspace.classList.contains('is-revealed'), style.transitionProperty, style.transitionDuration]
+  })
+  assert.deepEqual(layer, [false, 'opacity', '0.24s'], 'Preserve the popup skeleton and its original fade')
+  await page.evaluate(() => window.__glassFixture.releaseBookmarks())
+  await ready()
+  assert.deepEqual(await page.evaluate(() => [
+    document.getElementById('search-input').value, document.getElementById('popup-folder-filter-input').value,
+    document.querySelectorAll('#popup-search-results .popup-main-row').length, window.__glassFixture.errors
+  ]), ['work', 'yue', 4, []])
 }

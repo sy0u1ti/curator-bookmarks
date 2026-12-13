@@ -12,11 +12,33 @@ html {
 html,
 body,
 #options-root,
-#options-root > .curator-react-root {
+#options-root > .curator-react-root,
+#options-reload-frame {
   width: 100%;
   min-width: 0;
   height: 100%;
   min-height: 100%;
+}
+
+#options-reload-frame {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  overflow: hidden;
+}
+
+html[data-options-reloading] #options-root,
+html[data-options-reloading] body > .options-scroll-top-slot {
+  opacity: 0;
+}
+
+html[data-options-reloading] :is(#options-root, #options-reload-frame, .options-scroll-top-slot) :where(*, *::before, *::after) {
+  transition: none !important;
+}
+
+#options-reload-frame :where(*, *::before, *::after) {
+  animation-duration: 0s !important;
+  animation-delay: 0s !important;
 }
 
 body {

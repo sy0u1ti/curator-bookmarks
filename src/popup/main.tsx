@@ -24,15 +24,17 @@ function installPopupCloseSurfaceGuard(rootElement: HTMLElement): void {
   const hidePopupSurface = () => {
     rootElement.removeAttribute('data-popup-ready')
   }
-  const hidePopupSurfaceWhenDocumentIsHidden = () => {
+  const syncPopupVisibility = () => {
     if (document.visibilityState === 'hidden') {
       hidePopupSurface()
+    } else if (rootElement.firstElementChild) {
+      rootElement.dataset.popupReady = 'true'
     }
   }
 
+  // beforeunload also runs on reload while the old document can still paint.
   window.addEventListener('pagehide', hidePopupSurface, { capture: true })
-  window.addEventListener('beforeunload', hidePopupSurface, { capture: true })
-  document.addEventListener('visibilitychange', hidePopupSurfaceWhenDocumentIsHidden, { capture: true })
+  document.addEventListener('visibilitychange', syncPopupVisibility, { capture: true })
 }
 
 async function revealPopupWhenStylesAreReady(rootElement: HTMLElement): Promise<void> {

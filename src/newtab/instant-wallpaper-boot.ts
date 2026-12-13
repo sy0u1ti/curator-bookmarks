@@ -1,4 +1,5 @@
 import { prefetchNewtabStartupData } from './newtab-startup-data.js'
+import { wallpaperDisplayUrl } from './wallpaper-display-url.js'
 import { applyTextureBackground, readTextureBackgroundSnapshot } from './texture-background.js'
 import {
   applyWallpaperAdjustments,
@@ -61,6 +62,7 @@ try {
   const texture = readTextureBackgroundSnapshot()
   applyTextureBackground(texture)
   const targetRecord = texture ? null : readRecord<InstantWallpaperTargetRecord>(targetKey)
+  document.documentElement.toggleAttribute('data-newtab-solid', !texture && (!targetRecord?.signature || targetRecord.signature.startsWith('color|')))
   cacheBootRecord('__CURATOR_INSTANT_WALLPAPER_BOOT_TARGET__', targetRecord)
   applyStartupAdjustments(texture ? null : targetRecord, Boolean(texture))
   if (!targetRecord?.signature) {
@@ -76,9 +78,9 @@ try {
     cacheBootRecord('__CURATOR_INSTANT_WALLPAPER_BOOT_DATA_URL__', thumbnailDataUrl)
     cacheBootRecord('__CURATOR_INSTANT_WALLPAPER_BOOT_IMAGE_DATA_URL__', startupImageDataUrl)
 
-    const startupImageUrl = startupImageDataUrl || targetImageUrl
-    const startupPreviewUrl = startupImageUrl || targetPreviewUrl || thumbnailDataUrl
-    const startupPreviewFallbackUrl = thumbnailDataUrl && thumbnailDataUrl !== startupPreviewUrl
+    const startupImageUrl = wallpaperDisplayUrl(startupImageDataUrl) || targetImageUrl
+    const startupPreviewUrl = startupImageUrl || targetPreviewUrl || wallpaperDisplayUrl(thumbnailDataUrl)
+    const startupPreviewFallbackUrl = thumbnailDataUrl && thumbnailDataUrl !== startupImageDataUrl && startupImageUrl
       ? thumbnailDataUrl
       : ''
     preloadStartupImage(startupImageUrl || startupPreviewUrl)
@@ -292,10 +294,15 @@ function getTargetImageDataUrlRef(targetRecord: InstantWallpaperTargetRecord): s
 }
 
 function preloadStartupImage(imageUrl: string): void {
-  if (!imageUrl || imageUrl.startsWith('data:image/')) {
-    return
-  }
+  if (!imageUrl) return
   try {
+    if (imageUrl.startsWith('blob:') || imageUrl.startsWith('data:image/')) {
+      const image = new Image()
+      image.decoding = 'sync'
+      image.src = imageUrl
+      void image.decode().catch(() => {})
+      return
+    }
     const link = document.createElement('link')
     link.rel = 'preload'
     link.as = 'image'

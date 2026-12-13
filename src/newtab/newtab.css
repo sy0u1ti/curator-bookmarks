@@ -40,10 +40,25 @@
   text-size-adjust: 100%;
 }
 
-html[data-newtab-search-layout-pending] .newtab-search-slot {
+html[data-newtab-search-layout-pending] #newtab-react-root .newtab-search-slot {
   opacity: 0 !important;
   pointer-events: none !important;
   visibility: hidden !important;
+}
+
+html[data-newtab-reloading] :is(#newtab-react-root, #newtab-settings-drawer) {
+  opacity: 0;
+}
+
+#newtab-reload-frame.newtab-app {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+}
+
+html[data-newtab-reloading] :is(#newtab-react-root, #newtab-reload-frame, #newtab-settings-drawer) * {
+  transition: none !important;
+  animation: none !important;
 }
 
 .newtab-app {
@@ -89,7 +104,7 @@ body {
 }
 
 .newtab-app,
-#newtab-settings-drawer {
+:is(#newtab-settings-drawer, .newtab-reload-drawer) {
   --ds-selected: var(--newtab-glass-slider-fill);
   --ds-accent: rgba(245, 245, 247, 0.22);
   --ds-accent-hover: rgba(245, 245, 247, 0.28);
@@ -121,7 +136,7 @@ body {
   --tabs-pill-bg: var(--ds-selected);
 }
 
-#newtab-settings-drawer {
+:is(#newtab-settings-drawer, .newtab-reload-drawer) {
   font-family: var(--newtab-font-sans);
   -webkit-font-smoothing: auto;
   text-rendering: auto;
@@ -135,20 +150,20 @@ body {
   --slider-grip-shadow: 0 1px 3px rgba(0, 0, 0, 0.42), 0 0 0 1px rgba(0, 0, 0, 0.14);
 }
 
-#newtab-settings-drawer .settings-drawer-panel {
+:is(#newtab-settings-drawer, .newtab-reload-drawer) .settings-drawer-panel {
   --tabs-dur: 200ms;
   --tabs-ease: var(--ds-ease-settle);
   border-width: var(--newtab-glass-stroke-width);
   will-change: auto;
 }
 
-#newtab-settings-drawer .settings-module-group {
+:is(#newtab-settings-drawer, .newtab-reload-drawer) .settings-module-group {
   background: rgba(245, 245, 247, 0.048);
   border: 1px solid rgba(255, 255, 255, 0.06);
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.05);
 }
 
-#newtab-settings-drawer .settings-module-group .settings-control-row {
+:is(#newtab-settings-drawer, .newtab-reload-drawer) .settings-module-group .settings-control-row {
   border-radius: 0;
   background: transparent;
   padding-inline: 12px;
@@ -185,7 +200,7 @@ body {
   will-change: transform;
 }
 
-#newtab-settings-drawer .settings-drawer-scroll {
+:is(#newtab-settings-drawer, .newtab-reload-drawer) .settings-drawer-scroll {
   scrollbar-width: none;
   -ms-overflow-style: none;
 }
@@ -196,12 +211,12 @@ body {
   padding-inline-start: var(--ds-inset-control);
 }
 
-#newtab-settings-drawer .settings-drawer-scroll::-webkit-scrollbar {
+:is(#newtab-settings-drawer, .newtab-reload-drawer) .settings-drawer-scroll::-webkit-scrollbar {
   width: 0;
   height: 0;
 }
 
-#newtab-settings-drawer .settings-drawer-scrollbar {
+:is(#newtab-settings-drawer, .newtab-reload-drawer) .settings-drawer-scrollbar {
   position: absolute;
   top: 8px;
   right: 7px;
@@ -218,7 +233,7 @@ body {
     transform var(--ds-motion-fast) var(--ds-ease-standard);
 }
 
-#newtab-settings-drawer .settings-drawer-scrollbar[data-visible="true"] {
+:is(#newtab-settings-drawer, .newtab-reload-drawer) .settings-drawer-scrollbar[data-visible="true"] {
   opacity: 0.58;
   pointer-events: auto;
   transform: translateX(0);
@@ -234,7 +249,7 @@ body {
   }
 }
 
-#newtab-settings-drawer .settings-drawer-scrollbar-track {
+:is(#newtab-settings-drawer, .newtab-reload-drawer) .settings-drawer-scrollbar-track {
   position: relative;
   width: 5px;
   height: 100%;
@@ -260,7 +275,7 @@ body {
   }
 }
 
-#newtab-settings-drawer .settings-drawer-scrollbar-thumb {
+:is(#newtab-settings-drawer, .newtab-reload-drawer) .settings-drawer-scrollbar-thumb {
   position: absolute;
   top: 0;
   left: 0;
@@ -319,7 +334,7 @@ body {
     visibility 0s linear var(--ui-motion-standard);
 }
 
-.newtab-solid-background-noise[data-active="true"] {
+html[data-newtab-solid] .newtab-solid-background-noise {
   visibility: visible;
   opacity: 0.075;
   transition:
@@ -372,7 +387,7 @@ body {
   pointer-events: none;
 }
 
-#newtab-settings-drawer .settings-tab-panels > .t-tabs-panel {
+:is(#newtab-settings-drawer, .newtab-reload-drawer) .settings-tab-panels > .t-tabs-panel {
   position: relative;
   z-index: 1;
   filter: none;
@@ -381,7 +396,7 @@ body {
   will-change: auto;
 }
 
-#newtab-settings-drawer .settings-tab-panels {
+:is(#newtab-settings-drawer, .newtab-reload-drawer) .settings-tab-panels {
   overflow: hidden;
 }
 
@@ -1316,7 +1331,7 @@ body {
    nearly identical (two white thumbs on two faint tracks). Restore the
    product's switch language inside the drawer only: a bright track with a dark
    thumb when on, a quiet track with a dimmed thumb when off. */
-#newtab-settings-drawer .options-switch-control {
+:is(#newtab-settings-drawer, .newtab-reload-drawer) .options-switch-control {
   --color-ds-surface-3: rgba(255, 255, 255, 0.16);
   --color-ds-text-secondary: rgba(245, 245, 247, 0.6);
   --color-ds-accent: rgba(245, 245, 247, 0.92);
@@ -1325,11 +1340,11 @@ body {
 
 /* The engine toggles are visually hidden switches (1px, opacity 0); the row is
    the only painted control, so keyboard focus has to be drawn there. */
-#newtab-settings-drawer .search-engine-row {
+:is(#newtab-settings-drawer, .newtab-reload-drawer) .search-engine-row {
   grid-template-columns: minmax(0, 1fr);
 }
 
-#newtab-settings-drawer .search-engine-toggle {
+:is(#newtab-settings-drawer, .newtab-reload-drawer) .search-engine-toggle {
   --ds-accent: var(--ds-text-primary);
   --ds-accent-hover: color-mix(in srgb, var(--ds-text-primary) 94%, var(--ds-bg-page));
   --ds-accent-contrast: var(--ds-bg-page);
@@ -1337,7 +1352,7 @@ body {
 
 /* Read the switch's actual state. Its persistent fill and check remain visible
    under pointer hover, including the always-enabled default search engine. */
-#newtab-settings-drawer .search-engine-toggle:has([data-checked]) {
+:is(#newtab-settings-drawer, .newtab-reload-drawer) .search-engine-toggle:has([data-checked]) {
   border-color: var(--ds-accent);
   background-color: var(--ds-accent);
   color: var(--ds-accent-contrast);
@@ -1354,11 +1369,11 @@ body {
   cursor: default;
 }
 
-#newtab-settings-drawer .search-engine-check {
+:is(#newtab-settings-drawer, .newtab-reload-drawer) .search-engine-check {
   display: none;
 }
 
-#newtab-settings-drawer .search-engine-toggle:has([data-checked]) .search-engine-check {
+:is(#newtab-settings-drawer, .newtab-reload-drawer) .search-engine-toggle:has([data-checked]) .search-engine-check {
   display: block;
 }
 

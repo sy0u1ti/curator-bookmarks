@@ -175,7 +175,9 @@ assert.ok(
     controller.includes('ready: backgroundSettingsHydrated') &&
     controller.includes('const shouldSyncBackgroundUi = backgroundSettingsHydrated && !backgroundUiAlreadyApplied') &&
     newtabApp.includes('if (!backgroundSettings.ready) return') &&
-    newtabApp.includes("getElementById('newtab-wallpaper-dim')") &&
+    newtabHtml.includes('id="newtab-dynamic-background-stage"') &&
+    newtabApp.includes("getElementById('newtab-background-media')") &&
+    !newtabApp.includes('stage.prepend(wallpaper)') &&
     newtabApp.includes('applyWallpaperAdjustments(document.documentElement, getEffectiveWallpaperAdjustments(backgroundSettings))'),
   'Wallpaper adjustments must keep the same DOM layers from synchronous startup through React settings hydration.'
 )
@@ -479,7 +481,7 @@ assert.ok(
   controller.includes("const AUTO_SEARCH_LAYOUT_PENDING_ATTRIBUTE = 'data-newtab-search-layout-pending'") &&
     controller.includes('getRevealedAutoSearchShell() === null && readCachedAutoSearchOffsetYValue() === null') &&
     controller.includes('scheduleAutoSearchLayoutReveal()') &&
-    newtabCss.includes('html[data-newtab-search-layout-pending] .newtab-search-slot'),
+    newtabCss.includes('html[data-newtab-search-layout-pending] #newtab-react-root .newtab-search-slot'),
   'The document should keep only uncached auto-centered search hidden until the measured shell state has reached the DOM.'
 )
 const autoCenterSlotTransition = newtabCss.match(
@@ -565,8 +567,8 @@ assert.ok(
     viteConfig.includes('removeCrossWorldNewtabModulePreloads(transformedHtml)') &&
     viteConfig.includes('NEWTAB_MODULE_PRELOAD_TAG_PATTERN') &&
     viteConfig.includes('`    <script src="${INSTANT_WALLPAPER_BOOT_ROUTE}"></script>\\n  </head>`') &&
-    viteConfig.includes('`<body>\\n    <script src="${NEWTAB_BOOKMARK_PREBOOT_ROUTE}"></script>`'),
-  'Newtab should discard cross-world module preloads, restore the wallpaper synchronously, then install its stable bookmark snapshot before the React root is parsed.'
+    viteConfig.includes('`  <script src="${NEWTAB_BOOKMARK_PREBOOT_ROUTE}"></script>\\n  </head>`'),
+  'Newtab should load both startup scripts in the head so the body never paints while waiting for the bookmark script.'
 )
 
 assert.ok(
@@ -585,9 +587,9 @@ assert.ok(
 )
 
 assert.ok(
-  bookmarkPreboot.includes('markNewtabFaviconReady(image.src)') &&
+  bookmarkPreboot.includes('markNewtabFaviconReady(source)') &&
     bookmarkIconShell.includes('isNewtabFaviconReady(favicon.src)') &&
-    bookmarkIconShell.includes('markNewtabFaviconReady(favicon.src)'),
+    bookmarkIconShell.includes('markNewtabFaviconReady(source)'),
   'The preboot snapshot should transfer favicon readiness to the live bookmark icon without showing the fallback again.'
 )
 
@@ -710,7 +712,8 @@ assert.ok(
 assert.ok(
   bookmarkPreboot.includes('image.complete') &&
     bookmarkPreboot.includes('image.naturalWidth') &&
-    bookmarkPreboot.includes('queueMicrotask(revealImageIfDecoded)'),
+    bookmarkPreboot.includes('if (!revealImageIfDecoded())') &&
+    bookmarkPreboot.includes('image.style.transition = \'none\''),
   'Cached preboot favicons should commit before the first painted refresh frame instead of cross-fading from fallback content.'
 )
 

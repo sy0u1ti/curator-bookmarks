@@ -6,6 +6,12 @@
     <meta name="color-scheme" content="dark">
     <meta name="theme-color" content="#131313">
     <title>Curator 设置</title>
+    <link rel="expect" href="#options-root" blocking="render">
+    <link rel="preload" as="font" href="../assets/fonts/helix-mono-regular.woff2" type="font/woff2" crossorigin>
+    <link rel="preload" as="font" href="../assets/fonts/helix-mono-medium.woff2" type="font/woff2" crossorigin>
+    <link rel="preload" as="font" href="../assets/fonts/helix-mono-semibold.woff2" type="font/woff2" crossorigin>
+    <link rel="preload" as="font" href="../assets/fonts/helix-mono-bold.woff2" type="font/woff2" crossorigin>
+    <link rel="preload" as="font" href="../assets/fonts/maple-mono-cjk-core.woff2" type="font/woff2" crossorigin>
     <style id="options-critical-startup-style">
       *,
       *::before,
@@ -74,6 +80,6 @@
   </head>
   <body>
     <div id="options-root"></div>
-    <script type="module" src="./main.tsx"></script>
+    <script type="module" blocking="render" src="./main.tsx"></script>
   </body>
 </html>

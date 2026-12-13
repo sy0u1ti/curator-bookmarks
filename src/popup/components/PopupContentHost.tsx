@@ -29,6 +29,8 @@ import type {
   PopupContentViewModel
 } from './PopupViewModels'
 import { isPopupSyncOpen, usePopupSyncOpen } from '../popup-sync-state'
+import { restoreBookmarkPosition } from '../popup-reload'
+import { useDelayedLoading } from '../../ui/motion/useDelayedLoading'
 
 const contentHostClass = 'relative z-0 block h-full min-h-0 overflow-hidden'
 
@@ -93,7 +95,11 @@ export function PopupContentHost() {
   const activeResultIndicatorRef = useRef<ActiveResultIndicatorGeometry>(HIDDEN_ACTIVE_RESULT_INDICATOR)
   const navigationStore = useMemo(() => createPopupNavigationViewStore(getPopupContentSnapshot()), [])
   const navigation = useSyncExternalStore(navigationStore.subscribe, navigationStore.getSnapshot, navigationStore.getSnapshot)
-  const state = navigation.state
+  // With rows on screen, the pane caption alone can report a slow search.
+  // Replacing those rows with a skeleton would flash on every slow keystroke.
+  const showPlaceholder = useDelayedLoading(Boolean(navigation.searchPlaceholder) && !navigation.state.mainRows?.length)
+  const placeholder = showPlaceholder ? navigation.searchPlaceholder : undefined
+  const state = placeholder ?? navigation.state
   const stateRef = useRef(state)
   stateRef.current = state
   const handlers = useMemo<PopupContentActionHandlers>(() => ({
@@ -599,6 +605,9 @@ export function PopupContentHost() {
   useLayoutEffect(() => {
     revealSelectionRef.current = revealSelection
     revealSelection()
+    if (!state.loading && state.mainState?.kind !== 'loading') {
+      restoreBookmarkPosition(mainListRef.current, folderTreeRef.current)
+    }
   }, [revealSelection, state])
 
   useLayoutEffect(() => {
@@ -747,9 +756,10 @@ export function PopupContentHost() {
         handlers={handlers}
         mainListRef={mainListRef}
         onRowsLayout={onRowsLayout}
+        retainingSearchRows={Boolean(navigation.searchPlaceholder) && !showPlaceholder}
         revealActiveRow={shouldRevealActiveResultRef.current}
         heldDirection={heldDirectionRef.current}
-        state={navigation.presentation}
+        state={placeholder ?? navigation.presentation}
       />
       </PopupNavigationContext.Provider>
     </div>

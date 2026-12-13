@@ -681,7 +681,7 @@ export function OptionsApp() {
   }, [])
 
   useLayoutEffect(() => {
-    if (sectionKey !== 'ai-settings' || sectionAnchor !== 'ai-provider') {
+    if (sectionKey !== 'ai-settings' || sectionAnchor !== 'ai-provider' || !shouldRevealTarget) {
       return
     }
 
@@ -713,7 +713,7 @@ export function OptionsApp() {
       setAiProviderAttentionRequestId((requestId) => requestId + 1)
     })
     return () => window.cancelAnimationFrame(frame)
-  }, [sectionKey, sectionAnchor, sectionRevision])
+  }, [sectionKey, sectionAnchor, sectionRevision, shouldRevealTarget])
 
   const handleAiProviderAnchorRef = useCallback((node: HTMLDivElement | null) => {
     aiProviderAnchorRef.current = node

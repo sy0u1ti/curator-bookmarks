@@ -4,6 +4,7 @@ import {
   useNewtabBackgroundMediaView
 } from '../newtab-background-media-store'
 import { dispatchNewtabInstantWallpaperView } from '../newtab-instant-wallpaper-store'
+import { saveDisplayedWallpaperPreview } from '../instant-wallpaper'
 
 const BACKGROUND_VIDEO_CLASS = 'fixed inset-0 z-0 h-full w-full object-cover pointer-events-none newtab-background-video'
 const BACKGROUND_VIDEO_LOADING_CLASS = 'opacity-0'
@@ -40,6 +41,7 @@ export function NewtabBackgroundLayer({ loadingWallpaper }: NewtabBackgroundLaye
     void waitForImageDecode(image, src).then((ready) => {
       if (!cancelled && ready) {
         markImageLayerReady(src)
+        if (/^https?:/i.test(src)) void saveDisplayedWallpaperPreview(image)
       }
     })
 

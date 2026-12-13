@@ -83,7 +83,7 @@ export function AiModelSelector({
         aria-label="选择 AI 模型"
         disabled={state.disabled}
       >
-        {selectedMeta.lab ? <ModelSelectorLogo provider={selectedMeta.lab.id} /> : null}
+        {selectedMeta.lab ? <ModelSelectorLogo provider={selectedMeta.lab.id} crossOrigin="anonymous" /> : null}
         <ModelSelectorName>{selectedModel || '选择模型'}</ModelSelectorName>
       </ModelSelectorTrigger>
       <ModelSelectorContent

@@ -161,6 +161,7 @@ function NewTabPage({
       className={pageClassName}
       ref={pageRef}
       style={pageStyle}
+      aria-busy={primaryModule?.kind === 'loading'}
       data-content-state={view.contentState}
       data-icon-vertical-center={view.iconVerticalCenter}
       data-effective-icon-vertical-center={iconVerticalCenter ? 'true' : 'false'}
@@ -322,6 +323,7 @@ function ClockPlaceholder() {
   return (
     <div
       aria-hidden="true"
+      data-clock-ready="false"
       className="mx-auto flex w-[min(480px,100%)] max-w-full flex-col items-center text-center"
     >
       <div className="flex min-h-[clamp(44px,7vw,76px)] items-center justify-center">

@@ -173,7 +173,7 @@ import {
   loadActiveFaviconStore,
   subscribeActiveFaviconResolution
 } from './active-favicon.js'
-import { buildChromeFaviconUrl } from './favicon-cache.js'
+import { buildChromeFaviconUrl, getBookmarkInitial } from '../shared/favicon-cache.js'
 import {
   BACKGROUND_URL_FETCH_TIMEOUT_MS,
   BACKGROUND_URL_FULL_MAX_BYTES,
@@ -278,6 +278,7 @@ import {
   normalizeInstantWallpaperColor,
   type InstantWallpaperTargetRecord
 } from './instant-wallpaper.js'
+import { wallpaperDisplayUrl } from './wallpaper-display-url.js'
 import {
   getActiveNewTabWorkspace,
   normalizeNewTabWorkspaceSettings,
@@ -1160,6 +1161,12 @@ export function startNewTabController(): void {
 
   recordNewTabDomContentLoaded()
   bindEvents()
+  const restoredGroup = document.getElementById('newtab-reload-frame')?.dataset.drawer
+  if (restoredGroup) {
+    state.activeSettingsGroup = normalizeSettingsDrawerSection(restoredGroup)
+    dispatchNewtabSettingsDrawerActiveGroup(state.activeSettingsGroup)
+    openSettingsDrawer({ focusFirstControl: false })
+  }
   bindNewTabStorageEvents()
   void hydrateNewtabPrivacyMode()
   void hydrateBookmarkPeekEnabled()
@@ -9103,7 +9110,7 @@ function createSearchSuggestionViewModel(
     command,
     elementId: getSearchSuggestionElementId(index),
     id: getSearchSuggestionKey(suggestion),
-    mark: command ? (suggestion.command.mark || '>') : getFallbackLabel(suggestion.title),
+    mark: command ? (suggestion.command.mark || '>') : getBookmarkInitial(suggestion.title),
     meta,
     onSelect: () => {
       onSelect(suggestion)
@@ -10455,7 +10462,7 @@ function createBookmarkNavigationModule(): NewTabBookmarksModule {
       const title = String(bookmark.title || '').trim() || url
       const customIcon = state.customIcons[bookmarkId]
       return {
-        fallbackLabel: getFallbackLabel(title),
+        fallbackLabel: getBookmarkInitial(title),
         src: customIcon || getFaviconUrl(url, bookmarkId)
       }
     }),
@@ -10846,7 +10853,7 @@ function createBookmarkTileViewModel(
   return {
     customIcon: Boolean(customIcon),
     dragging: bookmarkId === state.draggingBookmarkId && Boolean(state.dragOriginalOrderIds.length),
-    fallbackLabel: getFallbackLabel(title),
+    fallbackLabel: getBookmarkInitial(title),
     favicon: {
       fetchpriority: renderIndex < HIGH_PRIORITY_FAVICON_LIMIT ? 'high' : 'low',
       loading: renderIndex < EAGER_FAVICON_LIMIT ? 'eager' : 'lazy',
@@ -12129,8 +12136,8 @@ function ensureInstantWallpaperFallbackStyles(mediaKey: string): boolean {
   if (!instantWallpaper) {
     return false
   }
-  const imageDataUrl = readInstantWallpaperImageDataUrl(instantWallpaper)
-  const dataUrl = imageDataUrl || readInstantWallpaperDataUrl(instantWallpaper)
+  const imageDataUrl = wallpaperDisplayUrl(readInstantWallpaperImageDataUrl(instantWallpaper))
+  const dataUrl = imageDataUrl || wallpaperDisplayUrl(readInstantWallpaperDataUrl(instantWallpaper))
   if (!dataUrl) {
     return false
   }
@@ -12409,7 +12416,7 @@ function applyDirectRemoteBackgroundImage(
 
 function applyInstantWallpaperPreviewStyles(mediaKey: string, previewDataUrl: string): void {
   const instantWallpaper = getCurrentInstantWallpaper(mediaKey)
-  const imageDataUrl = instantWallpaper ? readInstantWallpaperImageDataUrl(instantWallpaper) : ''
+  const imageDataUrl = instantWallpaper ? wallpaperDisplayUrl(readInstantWallpaperImageDataUrl(instantWallpaper)) : ''
   const placeholderColor = normalizeInstantWallpaperColor(
     instantWallpaper?.placeholderColor || getBackgroundPlaceholderColor(state.backgroundSettings)
   )
@@ -12418,7 +12425,7 @@ function applyInstantWallpaperPreviewStyles(mediaKey: string, previewDataUrl: st
     image: imageDataUrl ? `url("${escapeCssUrl(imageDataUrl)}")` : '',
     placeholderColor,
     position: instantWallpaper?.backgroundPosition || 'center',
-    previewImage: `url("${escapeCssUrl(previewDataUrl)}")`,
+    previewImage: `url("${escapeCssUrl(wallpaperDisplayUrl(previewDataUrl))}")`,
     ready: true,
     size: normalizeStoredBackgroundSizeCss(instantWallpaper?.backgroundSize)
   })
@@ -13800,11 +13807,6 @@ function getFaviconUrl(url: string, bookmarkId = ''): string {
       cacheToken: refreshToken
     }
   )
-}
-
-function getFallbackLabel(title: string): string {
-  const trimmed = title.trim()
-  return (trimmed[0] || '*').toUpperCase()
 }
 
 function formatNewTabLocalDate(value: unknown): string {

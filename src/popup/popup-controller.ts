@@ -184,6 +184,7 @@ import {
 import { requiresPinyinTokens } from '../shared/search/pinyin-query.js'
 import type { FolderRecord } from '../shared/types.js'
 import { state, type PopupAutoAnalyzeStatus, type PopupSmartRecommendation } from './state.js'
+import { bindBookmarkReload, hasBookmarkReload } from './popup-reload.js'
 import { sendInboxUndoMove } from '../shared/inbox-client.js'
 import { InboxUndoUnavailableError } from '../shared/inbox.js'
 import { popupActivities } from './popup-activity-store.js'
@@ -702,6 +703,7 @@ export function startPopupController(): () => void {
 
   perfMark('popup.domContentLoaded')
   bindEvents()
+  bindBookmarkReload(state, embeddedInOptions)
   if (isSidePanelSurface()) {
     seedSidepanelFolderLayoutFromCache()
   }
@@ -742,7 +744,7 @@ export function startPopupController(): () => void {
     }
     void consumePopupCommandIntent().then((handled) => {
       if (session !== popupSessionId || !popupControllerStarted) return
-      if (!handled && !isSmartOverlayActive()) {
+      if (!handled && !isSmartOverlayActive() && (document.activeElement === document.body || document.activeElement?.id === 'search-input')) {
         focusSearchInput()
       }
     })
@@ -1842,7 +1844,7 @@ function syncPopupExpandedFolderState(
   if (state.selectedFolderFilterId && !folderIds.has(state.selectedFolderFilterId)) {
     state.selectedFolderFilterId = null
   }
-  if (initial) {
+  if (initial && !hasBookmarkReload()) {
     state.expandedFolders = defaultExpanded
   } else {
     state.expandedFolders = new Set(

@@ -42,6 +42,12 @@ import { COPY_ACTION_LABELS } from '../../ui/actions/ActionFeedback'
 import { IDLE_ACTION_FEEDBACK } from '../../shared/action-feedback'
 import { Input } from '../../ui/base/Input'
 import { Icon, type IconName } from '../../ui/icons/Icon'
+import {
+  buildChromeFaviconUrl,
+  getBookmarkInitial,
+  getBookmarkInitialStyle,
+  matchesChromeDefaultFavicon
+} from '../../shared/favicon-cache'
 import { cx } from '../../ui/base/utils'
 import { getMotionDurationMs, prefersReducedMotion } from '../../shared/motion'
 import { computeMenuAnchorOrigin } from '../../shared/anchor-origin'
@@ -1161,6 +1167,7 @@ export function PopupContent({
   handlers,
   mainListRef: mainListRefProp,
   onRowsLayout,
+  retainingSearchRows = false,
   revealActiveRow = true,
   heldDirection = 0,
   state
@@ -1173,6 +1180,7 @@ export function PopupContent({
   handlers?: PopupContentActionHandlers
   mainListRef?: RefObject<HTMLDivElement | null>
   onRowsLayout?: () => void
+  retainingSearchRows?: boolean
   revealActiveRow?: boolean
   heldDirection?: -1 | 0 | 1
   state: PopupContentViewModel
@@ -1628,9 +1636,9 @@ export function PopupContent({
     navigation || Boolean(row.active) === (row.index === activeMainIndex) ? row : { ...row, active: row.index === activeMainIndex }),
   [activeMainIndex, mainRows, mainWindow.end, mainWindow.start, navigation])
 
-  // Saving, deleting, undoing and searching all replace rows in place. Keys are
-  // the bookmark itself, so a row that survives keeps its identity and travels
-  // to its new slot, while a removed row leaves as a fading snapshot.
+  // Tree edits move rows between slots. Search can reorder the entire list
+  // per keystroke, so keep its rows at their final coordinates for selection
+  // and scroll measurements. Only newly mounted results fade in.
   const rowSignature = useMemo(
     () => visibleMainRows.map(row => row.bookmarkId).join('|'),
     [visibleMainRows]
@@ -1640,7 +1648,7 @@ export function PopupContent({
     itemSelector: '[data-popup-row-key]',
     signature: rowSignature,
     keyboardDuration: 120,
-    disabled: isLoading || Boolean(state.mainState) || reorderActive
+    disabled: mode === 'search' || retainingSearchRows || isLoading || Boolean(state.mainState) || reorderActive
   })
 
   useLayoutEffect(() => {
@@ -1739,6 +1747,7 @@ export function PopupContent({
           <section
             className={mainPaneClass}
             aria-label={title}
+            aria-busy={retainingSearchRows || state.mainState?.kind === 'loading' || undefined}
             data-reorder-mode={reorderActive ? 'true' : undefined}
             data-reorder-dragging={reorderDrag.dragging ? 'true' : undefined}
             data-selection-mode={multiSelectActive ? 'true' : undefined}
@@ -1749,7 +1758,7 @@ export function PopupContent({
                 {title} <span className={paneTitleMetaClass}>· <span className="t-number-value">{meta}</span></span>
               </span>
               <PaneCaption />
-              <div className={paneHeaderActionsClass}>
+              <div className={paneHeaderActionsClass} inert={retainingSearchRows}>
                 <PopupScrollToTop
                   listRef={mainListRef}
                   suppressed={isLoading || reorderActive || reorderDrag.dragging || Boolean(state.mainState)}
@@ -1842,6 +1851,7 @@ export function PopupContent({
               role="list"
               {...getPopupSearchGridAria(mode, mainRows.length, Boolean(state.mainState))}
               className={mainListClass}
+              inert={retainingSearchRows}
               data-swipe-selecting={swipeSelect.swiping ? 'true' : undefined}
               ref={mainListRef}
               onPointerDown={(event) => {
@@ -2661,24 +2671,28 @@ function getOptionsBookmarkFaviconSrc(url: string): string {
     return ''
   }
   try {
-    const endpoint = chrome.runtime.getURL('/_favicon/')
-    const parsed = new URL(endpoint)
-    parsed.searchParams.set('pageUrl', url)
-    parsed.searchParams.set('size', '32')
-    return parsed.toString()
+    return buildChromeFaviconUrl(chrome.runtime.getURL('/_favicon/'), url)
   } catch {
     return ''
   }
 }
 
-function PopupBookmarkFavicon({ url }: { url: string }) {
+function PopupBookmarkFavicon({ title, url }: { title: string; url: string }) {
   const src = getOptionsBookmarkFaviconSrc(url)
-  const [failedSrc, setFailedSrc] = useState('')
-  const showImage = Boolean(src && failedSrc !== src)
+  const initial = getBookmarkInitial(title || url)
+  const [readySrc, setReadySrc] = useState('')
+  const ready = Boolean(src && readySrc === src)
   return (
-    <span className="popup-bookmark-favicon" aria-hidden="true">
-      {showImage ? (
+    <span className="popup-bookmark-favicon relative" aria-hidden="true">
+      <span
+        className={cx('absolute grid size-4 place-items-center rounded-ds-xs text-[10px] font-bold leading-none transition-opacity duration-ds-fast motion-reduce:transition-none', ready && 'opacity-0')}
+        style={getBookmarkInitialStyle(initial)}
+      >
+        {initial}
+      </span>
+      {src ? (
         <img
+          key={src}
           src={src}
           alt=""
           width={16}
@@ -2686,12 +2700,17 @@ function PopupBookmarkFavicon({ url }: { url: string }) {
           draggable={false}
           loading="lazy"
           decoding="async"
-          className="block size-4 rounded-ds-xs object-contain"
-          onError={() => setFailedSrc(src)}
+          className={cx('block size-4 rounded-ds-xs object-contain transition-opacity duration-ds-fast motion-reduce:transition-none', !ready && 'opacity-0')}
+          onLoad={event => {
+            const image = event.currentTarget
+            setReadySrc(src)
+            void matchesChromeDefaultFavicon(src, image).then(placeholder => {
+              if (placeholder && image.isConnected && image.getAttribute('src') === src) setReadySrc('')
+            })
+          }}
+          onError={() => setReadySrc('')}
         />
-      ) : (
-        <Icon name="Globe" size={14} className="text-ds-text-muted" aria-hidden="true" />
-      )}
+      ) : null}
     </span>
   )
 }
@@ -2803,7 +2822,7 @@ function PopupBookmarkRow({
         unstyled
       >
         <PopupRowSelectSlot
-          leading={optionsSurface ? <PopupBookmarkFavicon url={row.url} /> : null}
+          leading={optionsSurface ? <PopupBookmarkFavicon title={row.title} url={row.url} /> : null}
           selected={selected}
           selectionMode={selectionMode}
         />
@@ -2969,7 +2988,7 @@ function PopupSearchResultRow({
         unstyled
       >
         <PopupRowSelectSlot
-          leading={optionsSurface ? <PopupBookmarkFavicon url={row.url} /> : null}
+          leading={optionsSurface ? <PopupBookmarkFavicon title={row.title} url={row.url} /> : null}
           selected={selected}
           selectionMode={selectionMode}
         />

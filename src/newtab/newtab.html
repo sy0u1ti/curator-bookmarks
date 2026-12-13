@@ -4,6 +4,12 @@
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Curator 新标签页</title>
+    <link rel="expect" href="#newtab-react-root" blocking="render">
+    <link rel="preload" as="font" href="../assets/fonts/helix-mono-regular.woff2" type="font/woff2" crossorigin>
+    <link rel="preload" as="font" href="../assets/fonts/helix-mono-medium.woff2" type="font/woff2" crossorigin>
+    <link rel="preload" as="font" href="../assets/fonts/helix-mono-semibold.woff2" type="font/woff2" crossorigin>
+    <link rel="preload" as="font" href="../assets/fonts/helix-mono-bold.woff2" type="font/woff2" crossorigin>
+    <link rel="preload" as="font" href="../assets/fonts/maple-mono-cjk-core.woff2" type="font/woff2" crossorigin>
     <style id="instant-wallpaper-startup-style">
       :root {
         color-scheme: dark;
@@ -30,6 +36,17 @@
         margin: 0;
         overflow: hidden;
         background-color: var(--wallpaper-placeholder-bg, #131313);
+      }
+
+      #newtab-dynamic-background-stage {
+        position: fixed;
+        inset: 0;
+        z-index: 0;
+        overflow: hidden;
+        contain: strict;
+        isolation: isolate;
+        pointer-events: none;
+        transform: translateZ(0);
       }
 
       #newtab-wallpaper-stage {
@@ -117,9 +134,13 @@
     </style>
   </head>
   <body>
-    <div id="newtab-wallpaper-stage" class="newtab-background-image" data-state="visible" aria-hidden="true"></div>
-    <div id="newtab-texture-stage" aria-hidden="true"></div>
-    <div id="newtab-wallpaper-dim" aria-hidden="true"></div>
+    <div id="newtab-dynamic-background-stage" class="newtab-dynamic-background-stage" aria-hidden="true">
+      <div id="newtab-wallpaper-stage" class="newtab-background-image" data-state="visible" aria-hidden="true"></div>
+      <div id="newtab-background-media"></div>
+      <div id="newtab-solid-background-noise" class="newtab-solid-background-noise fixed inset-0 z-0"></div>
+      <div id="newtab-texture-stage" aria-hidden="true"></div>
+      <div id="newtab-wallpaper-dim" aria-hidden="true"></div>
+    </div>
     <div id="newtab-react-root"></div>
     <script type="module" src="./main.tsx"></script>
   </body>

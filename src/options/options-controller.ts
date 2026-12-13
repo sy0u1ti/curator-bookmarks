@@ -566,6 +566,7 @@ async function startOptionsController(): Promise<void> {
   await hydrateProbePermission()
   await hydrateAiNamingPermissionState()
   renderAvailabilitySection()
+  document.getElementById('options-root')?.setAttribute('data-options-hydrated', 'true')
 }
 
 export function handleOptionsWindowSectionChange(_event?: Event): void {

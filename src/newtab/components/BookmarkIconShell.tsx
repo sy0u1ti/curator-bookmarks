@@ -1,5 +1,6 @@
 import { useCallback, useState, type Ref } from 'react'
 import { cx } from '../../ui/base/utils'
+import { getBookmarkInitialStyle, matchesChromeDefaultFavicon } from '../../shared/favicon-cache'
 import {
   clearActiveFaviconSource,
   isChromeFaviconSource,
@@ -31,7 +32,7 @@ export interface BookmarkIconShellProps {
 const BOOKMARK_ICON_SHELL_CLASS = 'bookmark-icon-shell relative grid h-[var(--icon-shell-size)] w-[var(--icon-shell-size)] place-items-center overflow-hidden rounded-[var(--ui-radius-control)] border border-transparent bg-[rgba(255,255,255,0.055)] shadow-[inset_0_0_0_1px_rgba(255,255,255,0.075)] [transition:var(--bookmark-icon-transition,border-color_var(--bookmark-hover-duration,var(--ds-motion-feedback))_var(--ui-ease-standard),background-color_var(--bookmark-hover-duration,var(--ds-motion-feedback))_var(--ui-ease-standard),box-shadow_var(--bookmark-hover-duration,var(--ds-motion-feedback))_var(--ui-ease-standard))]'
 const BOOKMARK_FAVICON_CLASS = 'bookmark-favicon relative z-[1] block h-[calc(var(--icon-shell-size)_-_2_*_round(nearest,calc(var(--icon-shell-size)_*_0.16),1px))] w-[calc(var(--icon-shell-size)_-_2_*_round(nearest,calc(var(--icon-shell-size)_*_0.16),1px))] rounded-ds-xs object-contain opacity-0 [transform:scale(0.92)] [transition:opacity_var(--icon-swap-dur)_var(--icon-swap-ease),transform_var(--icon-swap-dur)_var(--icon-swap-ease)] data-[favicon-ready=true]:opacity-100 data-[favicon-ready=true]:[transform:scale(1)] [-webkit-user-drag:none] motion-reduce:transition-none motion-reduce:[transform:none]'
 const BOOKMARK_CUSTOM_FAVICON_CLASS = 'custom-icon h-[calc(var(--icon-shell-size)_-_2_*_round(nearest,calc(var(--icon-shell-size)_*_0.1),1px))] w-[calc(var(--icon-shell-size)_-_2_*_round(nearest,calc(var(--icon-shell-size)_*_0.1),1px))] rounded-ds-xs object-cover'
-const BOOKMARK_FALLBACK_CLASS = 'bookmark-fallback absolute grid h-[calc(var(--icon-shell-size)_-_2_*_round(nearest,calc(var(--icon-shell-size)_*_0.12),1px))] w-[calc(var(--icon-shell-size)_-_2_*_round(nearest,calc(var(--icon-shell-size)_*_0.12),1px))] place-items-center rounded-ds-xs bg-[var(--ui-surface-pressed)] text-[13px] font-extrabold leading-none text-[var(--ui-text-primary)] opacity-100 [transform:scale(1)] [transition:opacity_var(--icon-swap-dur)_var(--icon-swap-ease),transform_var(--icon-swap-dur)_var(--icon-swap-ease)] data-[favicon-ready=true]:opacity-0 data-[favicon-ready=true]:[transform:scale(0.96)] motion-reduce:transition-none motion-reduce:[transform:none]'
+const BOOKMARK_FALLBACK_CLASS = 'bookmark-fallback absolute grid h-[calc(var(--icon-shell-size)_-_2_*_round(nearest,calc(var(--icon-shell-size)_*_0.12),1px))] w-[calc(var(--icon-shell-size)_-_2_*_round(nearest,calc(var(--icon-shell-size)_*_0.12),1px))] place-items-center rounded-ds-xs bg-[var(--ui-surface-pressed)] text-[13px] font-extrabold leading-none text-[var(--ui-text-primary)] [transform:scale(1)] [transition:opacity_var(--icon-swap-dur)_var(--icon-swap-ease),transform_var(--icon-swap-dur)_var(--icon-swap-ease)] data-[favicon-ready=true]:opacity-0 data-[favicon-ready=true]:[transform:scale(0.96)] motion-reduce:transition-none motion-reduce:[transform:none]'
 
 function addSourceToSet(current: Set<string>, source: string): Set<string> {
   if (current.has(source)) {
@@ -73,8 +74,8 @@ export function BookmarkIconShell({
   const updateContrast = useCallback((image: HTMLImageElement) => {
     if (customIcon) return
     const value = readFaviconContrast(image, source)
-    setContrast(current => current?.source === source && current.value === value ? current : { source, value })
-  }, [customIcon, source])
+    if (value !== iconContrast) setContrast({ source, value })
+  }, [customIcon, iconContrast, source])
   const setFaviconRef = useCallback((image: HTMLImageElement | null) => {
     if (image?.complete && image.naturalWidth) updateContrast(image)
   }, [updateContrast])
@@ -82,11 +83,11 @@ export function BookmarkIconShell({
     markNewtabFaviconReady(nextSource)
     setLoadedSources((current) => addSourceToSet(current, nextSource))
   }, [])
-  const resolveChromeSource = useCallback((chromeSource: string, image: HTMLImageElement | null) => {
+  const resolveChromeSource = useCallback((chromeSource: string) => {
     if (customIcon || !favicon.pageUrl) {
       return
     }
-    void resolveActiveFaviconForChromeSource(chromeSource, image).then((activeSrc) => {
+    void resolveActiveFaviconForChromeSource(chromeSource).then((activeSrc) => {
       if (!activeSrc || activeSrc === favicon.src) {
         return
       }
@@ -121,15 +122,16 @@ export function BookmarkIconShell({
         referrerPolicy="no-referrer"
         ref={setFaviconRef}
         onLoad={(event) => {
-          updateContrast(event.currentTarget)
-          if (source === favicon.src) {
-            markNewtabFaviconReady(favicon.src)
-          } else {
-            markNewtabFaviconReady(source)
-          }
+          const image = event.currentTarget
+          updateContrast(image)
+          markNewtabFaviconReady(source)
           setLoadedSources((current) => addSourceToSet(current, source))
-          if (source === favicon.src && isChromeFaviconSource(source)) {
-            resolveChromeSource(source, event.currentTarget)
+          if (!customIcon && source === favicon.src) {
+            void matchesChromeDefaultFavicon(source, image).then((placeholder) => {
+              if (!placeholder || image.getAttribute('src') !== source) return
+              // Keep Chrome's loaded icon visible until the site's icon is ready.
+              resolveChromeSource(source)
+            })
           }
         }}
         onError={() => {
@@ -139,16 +141,15 @@ export function BookmarkIconShell({
             return
           }
           if (isChromeFaviconSource(source)) {
-            resolveChromeSource(source, null)
+            resolveChromeSource(source)
             return
           }
-          if (source === favicon.src) {
-            clearActiveFaviconSource(favicon.pageUrl)
-          }
+          clearActiveFaviconSource(favicon.pageUrl)
         }}
       />
       <span
-        className={BOOKMARK_FALLBACK_CLASS}
+        className={cx(BOOKMARK_FALLBACK_CLASS, source && !missing ? 'opacity-0' : 'opacity-100')}
+        style={{ ...getBookmarkInitialStyle(fallbackLabel), fontSize: 'clamp(10px, calc(var(--icon-shell-size) * 0.43), 28px)' }}
         data-favicon-ready={loaded && !missing ? 'true' : undefined}
       >
         {fallbackLabel}

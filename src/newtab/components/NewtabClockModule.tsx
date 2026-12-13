@@ -340,6 +340,7 @@ export function NewtabClockModule() {
   return (
     <section
       id="newtab-clock-module"
+      data-clock-ready={hydrated || Boolean(loadError)}
       aria-label="时钟与问候"
       className="group relative mx-auto flex w-[min(480px,100%)] max-w-full flex-col items-center select-none text-center"
     >

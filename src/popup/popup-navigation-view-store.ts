@@ -4,6 +4,14 @@ import type { PopupContentViewModel } from './components/PopupViewModels'
 
 export interface PopupNavigationSnapshot extends PopupContentChangeDetail {
   presentation: PopupContentViewModel
+  searchPlaceholder?: PopupContentViewModel
+}
+
+function canRetainSearchRows(previous: PopupContentViewModel, next: PopupContentViewModel) {
+  return next.mode === 'search' && next.mainState?.kind === 'loading' &&
+    !previous.loading && !previous.reorder?.active && !previous.selection?.active &&
+    previous.folderManagement?.folderId === next.folderManagement?.folderId &&
+    (Boolean(previous.mainRows?.length) || previous.mainState?.kind === 'search-empty')
 }
 
 export function createPopupNavigationViewStore(initial: PopupContentChangeDetail) {
@@ -20,7 +28,26 @@ export function createPopupNavigationViewStore(initial: PopupContentChangeDetail
       // boolean below, while each virtual window subscribes only to its range.
       const presentation = detail.selectionOnly && detail.state.keyboardPane === snapshot.state.keyboardPane
         ? snapshot.presentation : detail.state
-      snapshot = { ...detail, presentation }
+      // A short local search should not unmount the visible rows, their
+      // selection or the virtual window. Only the view retains them. The
+      // controller has already cleared the actionable results for this query.
+      if (canRetainSearchRows(snapshot.presentation, detail.state)) {
+        const previous = snapshot.presentation
+        snapshot = {
+          ...detail,
+          presentation: {
+            ...detail.state,
+            mainState: previous.mainState?.kind === 'search-empty' ? previous.mainState : undefined,
+            mainRows: previous.mainRows,
+            meta: previous.meta,
+            rows: previous.rows,
+            title: previous.title
+          },
+          searchPlaceholder: detail.state
+        }
+      } else {
+        snapshot = { ...detail, presentation }
+      }
       listeners.forEach(listener => listener())
     }
   }

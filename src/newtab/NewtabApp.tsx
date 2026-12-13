@@ -1,4 +1,5 @@
 import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react'
+import { createPortal } from 'react-dom'
 import { Button } from '../ui/base/Button'
 import { cx } from '../ui/base/utils'
 import { Icon } from '../ui/icons/Icon'
@@ -66,8 +67,6 @@ import { applyWallpaperAdjustments, getEffectiveWallpaperAdjustments } from './w
 
 const NewtabTextureLayer = lazy(() => import('./components/NewtabTextureLayer'))
 
-const SOLID_BACKGROUND_NOISE_CLASS = 'newtab-solid-background-noise fixed inset-0 z-0 pointer-events-none overflow-hidden'
-const DYNAMIC_BACKGROUND_STAGE_CLASS = 'newtab-dynamic-background-stage fixed inset-0 z-0 h-full w-full overflow-hidden pointer-events-none isolate [contain:strict] [transform:translateZ(0)]'
 const NEWTAB_REDUCED_MOTION_DESCENDANTS_CLASS = [
   'motion-reduce:[&_*]:![animation:none]',
   'motion-reduce:[&_*::before]:![animation:none]',
@@ -208,8 +207,7 @@ function NewtabShell({ onOpenSettings }: { onOpenSettings: () => void }) {
   const shortcutsOpen = useNewtabShortcutsOpen()
   const autoHideSettingsTrigger = folderSource.general.hideSettingsTrigger
   const shellRef = useRef<HTMLDivElement | null>(null)
-  const wallpaperAdjustmentsHostRef = useRef<HTMLDivElement | null>(null)
-  const backgroundStageRef = useRef<HTMLDivElement | null>(null)
+  const backgroundMediaHost = document.getElementById('newtab-background-media')
   const settingsBackdropRef = useRef<HTMLButtonElement | null>(null)
   const settingsTriggerRef = useRef<HTMLButtonElement | null>(null)
   const settingsTriggerZoneRef = useRef<HTMLDivElement | null>(null)
@@ -252,23 +250,6 @@ function NewtabShell({ onOpenSettings }: { onOpenSettings: () => void }) {
   }, [])
 
   useLayoutEffect(() => {
-    const wallpaper = document.getElementById('newtab-wallpaper-stage')
-    const stage = backgroundStageRef.current
-    if (wallpaper && stage && wallpaper.parentElement !== stage) {
-      stage.prepend(wallpaper)
-    }
-    const texture = document.getElementById('newtab-texture-stage')
-    if (texture && stage && texture.parentElement !== stage) {
-      stage.append(texture)
-    }
-    const host = wallpaperAdjustmentsHostRef.current
-    const layer = document.getElementById('newtab-wallpaper-dim')
-    if (layer && host && layer.parentElement !== host) {
-      host.append(layer)
-    }
-  }, [])
-
-  useLayoutEffect(() => {
     setNewtabSettingsDrawerNodes({
       backdrop: settingsBackdropRef.current,
       trigger: settingsTriggerRef.current
@@ -283,6 +264,7 @@ function NewtabShell({ onOpenSettings }: { onOpenSettings: () => void }) {
 
   useLayoutEffect(() => {
     if (!backgroundSettings.ready) return
+    document.documentElement.toggleAttribute('data-newtab-solid', backgroundSettings.type === 'color')
     applyWallpaperAdjustments(document.documentElement, getEffectiveWallpaperAdjustments(backgroundSettings))
   }, [
     backgroundSettings.ready,
@@ -359,19 +341,13 @@ function NewtabShell({ onOpenSettings }: { onOpenSettings: () => void }) {
   return (
     <div {...appChromeAttributes} onPointerDownCapture={dispatchNewtabContentShellPointerDownCapture}>
       <NewtabInstantWallpaperHost />
-      <div id="newtab-dynamic-background-stage" ref={backgroundStageRef} className={DYNAMIC_BACKGROUND_STAGE_CLASS} aria-hidden="true">
-        <NewtabBackgroundLayer loadingWallpaper={instantWallpaper.loading} />
-        <SolidBackgroundNoiseLayer active={backgroundSettings.type === 'color'} />
-        {backgroundSettings.type === 'texture' ? (
-          <Suspense fallback={null}><NewtabTextureLayer /></Suspense>
-        ) : null}
-        <div
-          id="newtab-wallpaper-adjustments-host"
-          className="contents"
-          ref={wallpaperAdjustmentsHostRef}
-          aria-hidden="true"
-        ></div>
-      </div>
+      {backgroundMediaHost && createPortal(
+        <NewtabBackgroundLayer loadingWallpaper={instantWallpaper.loading} />,
+        backgroundMediaHost
+      )}
+      {backgroundSettings.type === 'texture' ? (
+        <Suspense fallback={null}><NewtabTextureLayer /></Suspense>
+      ) : null}
       <WallpaperLoadingIndicator />
 
       <div
@@ -463,7 +439,7 @@ function NewtabShell({ onOpenSettings }: { onOpenSettings: () => void }) {
         </div>
       ) : null}
       {privacyMode && !zenMode && !settingsDrawerOpen ? (
-        <div className="fixed top-[18px] left-[18px] z-[40]">
+        <div className="newtab-privacy-trigger fixed top-[18px] left-[18px] z-[40]">
           <NewtabGlassSurface
             as={Button}
             id="newtab-privacy-exit-pill"
@@ -610,17 +586,6 @@ function DeferredShortcutsModalHost({ requested }: { requested: boolean }) {
   }, [Host, requested])
 
   return Host ? <Host /> : null
-}
-
-function SolidBackgroundNoiseLayer({ active }: { active: boolean }) {
-  return (
-    <div
-      id="newtab-solid-background-noise"
-      className={SOLID_BACKGROUND_NOISE_CLASS}
-      data-active={active ? 'true' : 'false'}
-      aria-hidden="true"
-    />
-  )
 }
 
 function getSettingsTriggerButtonClass(autoHide: boolean, className = ''): string {

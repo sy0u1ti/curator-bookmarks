@@ -9,7 +9,8 @@ const LEGACY_BACKGROUND_MASK_SNAPSHOT_KEY = 'curatorNewTabBackgroundMaskSnapshot
 const INSTANT_WALLPAPER_MAX_DIMENSION = 960
 const INSTANT_WALLPAPER_QUALITY = 0.68
 const INSTANT_WALLPAPER_IMAGE_DATA_URL_MAX_LENGTH = 2_400_000
-const INSTANT_WALLPAPER_INLINE_ORIGINAL_MAX_BYTES = 1_200_000
+// Base64 uses four characters per three bytes. Reserve room for the data URL header.
+const INSTANT_WALLPAPER_INLINE_ORIGINAL_MAX_BYTES = Math.floor((INSTANT_WALLPAPER_IMAGE_DATA_URL_MAX_LENGTH - 32) / 4) * 3
 const INSTANT_WALLPAPER_VIDEO_POSTER_TIMEOUT_MS = 5200
 const DEFAULT_INSTANT_WALLPAPER_PLACEHOLDER = '#131313'
 const DEFAULT_INSTANT_WALLPAPER_DATA_URL_REF = INSTANT_WALLPAPER_DATA_URL_KEY
@@ -385,25 +386,49 @@ export function createInstantWallpaperImageDataUrl(blob: Blob): Promise<string> 
     return Promise.resolve('')
   }
 
+  // Preserve the original pixels when they fit the startup cache budget.
+  if (blob.size <= INSTANT_WALLPAPER_INLINE_ORIGINAL_MAX_BYTES && /^image\/(?:jpeg|png|webp|avif)$/i.test(blob.type)) {
+    return readInstantWallpaperBlobDataUrl(blob)
+  }
   return createFirstInstantWallpaperImageDataUrl(blob)
 }
 
-async function createFirstInstantWallpaperImageDataUrl(blob: Blob, attemptIndex = 0): Promise<string> {
+// Some remote images can be displayed but cannot be stored as source files.
+// Keep only pixels the browser allows us to read from the loaded image.
+export async function saveDisplayedWallpaperPreview(image: HTMLImageElement): Promise<void> {
+  const target = readInstantWallpaperTarget()
+  if (!target?.imageUrl || target.imageUrl !== image.src || readInstantWallpaper()?.signature === target.signature) return
+  const imageDataUrl = await createFirstInstantWallpaperImageDataUrl(image).catch(() => '')
+  if (!imageDataUrl || readInstantWallpaperTarget()?.signature !== target.signature ||
+      readInstantWallpaper()?.signature === target.signature) return
+  saveInstantWallpaper({
+    signature: target.signature,
+    backgroundSize: target.backgroundSize,
+    backgroundPosition: target.backgroundPosition,
+    placeholderColor: target.placeholderColor,
+    imageDataUrl,
+    dataUrl: imageDataUrl,
+    updatedAt: Date.now(),
+    ready: true
+  })
+}
+
+async function createFirstInstantWallpaperImageDataUrl(source: Blob | HTMLImageElement, attemptIndex = 0): Promise<string> {
   const attempt = INSTANT_WALLPAPER_IMAGE_DATA_URL_ATTEMPTS[attemptIndex]
   if (!attempt) {
-    return blob.size <= INSTANT_WALLPAPER_INLINE_ORIGINAL_MAX_BYTES
-      ? readInstantWallpaperBlobDataUrl(blob)
+    return source instanceof Blob && source.size <= INSTANT_WALLPAPER_INLINE_ORIGINAL_MAX_BYTES
+      ? readInstantWallpaperBlobDataUrl(source)
       : ''
   }
 
-  const dataUrl = await createCanvasInstantWallpaperDataUrl(blob, {
+  const dataUrl = await createCanvasInstantWallpaperDataUrl(source, {
     ...attempt,
     type: 'image/webp'
   })
   if (dataUrl && dataUrl.length <= INSTANT_WALLPAPER_IMAGE_DATA_URL_MAX_LENGTH) {
     return dataUrl
   }
-  return createFirstInstantWallpaperImageDataUrl(blob, attemptIndex + 1)
+  return createFirstInstantWallpaperImageDataUrl(source, attemptIndex + 1)
 }
 
 function readInstantWallpaperBlobDataUrl(blob: Blob): Promise<string> {
@@ -420,7 +445,7 @@ function readInstantWallpaperBlobDataUrl(blob: Blob): Promise<string> {
 }
 
 async function createCanvasInstantWallpaperDataUrl(
-  blob: Blob,
+  source: Blob | HTMLImageElement,
   {
     maxDimension,
     quality,
@@ -433,7 +458,7 @@ async function createCanvasInstantWallpaperDataUrl(
 ): Promise<string> {
   let bitmap: ImageBitmap
   try {
-    bitmap = await createImageBitmap(blob)
+    bitmap = await createImageBitmap(source)
   } catch {
     return ''
   }

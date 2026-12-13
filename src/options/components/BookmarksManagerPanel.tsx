@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import '../../popup/popup.css'
 import { PopupEmbeddedBookmarkManager } from '../../popup/PopupApp'
 import { applyPopupBookmarkManagerTarget } from '../../popup/popup-controller'
+import { hasBookmarkReload } from '../../popup/popup-reload'
 import { parseBookmarkManagerAnchor } from '../../shared/extension-surfaces'
 import { resolveDocumentTheme, useThemePreference } from '../../shared/theme'
 import { navigateToOptionsSectionHash } from '../options-section-store'
@@ -17,6 +18,8 @@ export function BookmarksManagerPanel({
   const resolvedTheme = resolveDocumentTheme(useThemePreference().resolved)
 
   useEffect(() => {
+    // The user may have changed folders or searched since opening this link.
+    if (sectionRevision === 0 && hasBookmarkReload()) return
     const target = parseBookmarkManagerAnchor(sectionAnchor)
     if (target.bookmarkId || target.folderId || target.query) {
       applyPopupBookmarkManagerTarget(target)

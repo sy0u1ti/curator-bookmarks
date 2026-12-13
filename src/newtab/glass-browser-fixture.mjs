@@ -92,6 +92,10 @@
       return respond(node, callback)
     }
   }
+  if (new URLSearchParams(location.search).has('hold-bookmarks')) {
+    const ready = new Promise(resolve => { fixture.releaseBookmarks = resolve })
+    bookmarks.getTree = callback => ready.then(() => respond(tree, callback))
+  }
   for (const name of ['onCreated', 'onRemoved', 'onChanged', 'onMoved', 'onChildrenReordered', 'onImportBegan', 'onImportEnded']) bookmarks[name] = event()
   const activeTab = { id: 1, windowId: 1, title: '项目文档', url: 'https://work.example.test/0', active: true }
   window.chrome = {
@@ -123,8 +127,27 @@
     sidePanel: { open: (_props, callback) => respond(undefined, callback) },
     i18n: { getUILanguage: () => 'zh-CN' }
   }
+  const reload = performance.getEntriesByType('navigation')[0]?.type === 'reload'
+  fixture.reloadFrames = []
   const sample = () => {
-    const element = document.querySelector('.newtab-search-surface')
+    const surface = document.getElementById('newtab-reload-frame') || document.getElementById('newtab-react-root')
+    const element = surface?.querySelector('.newtab-search-surface')
+    // The head's render blocker is released when the parser reaches this host.
+    if (reload && surface) {
+      const stage = document.getElementById('newtab-wallpaper-stage')
+      const visible = node => node?.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true }) ?? false
+      const icons = [...(surface?.querySelectorAll('.bookmark-favicon') ?? [])]
+        .filter(image => image.getBoundingClientRect().top < innerHeight)
+      const next = {
+        wallpaper: !!stage && getComputedStyle(stage).backgroundImage.includes('url('),
+        search: visible(element),
+        titles: visible(surface?.querySelector('.folder-section-title')),
+        icons: icons.length,
+        ready: icons.every(image => image.naturalWidth > 0 && visible(image) && getComputedStyle(image).opacity === '1'),
+        fallback: [...(surface?.querySelectorAll('.bookmark-fallback') ?? [])].some(visible)
+      }
+      if (JSON.stringify(fixture.reloadFrames.at(-1)) !== JSON.stringify(next)) fixture.reloadFrames.push(next)
+    }
     if (element) {
       const css = getComputedStyle(element)
       const next = { renderer: element.dataset.glassRenderer, material: css.backdropFilter, background: css.backgroundColor, radius: css.borderRadius }

@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { getBookmarkInitial } from '../shared/favicon-cache.js'
 import {
   ACTIVE_FAVICON_MISS_TTL_MS,
   ACTIVE_FAVICON_POSITIVE_TTL_MS,
@@ -73,4 +74,10 @@ const merged = mergeActiveFaviconStorePayload(
 assert.equal(merged.entries['https://a.example'].src, '', 'the newer negative result should win the merge')
 assert.equal(merged.entries['https://b.example'].src, 'https://b.example/apple-touch-icon.png')
 
+assert.equal(getBookmarkInitial('https://www.example.com/docs'), 'E')
+assert.equal(getBookmarkInitial('【设计】配色手册'), '设')
+assert.equal(getBookmarkInitial('📚 书单'), '书')
+assert.equal(getBookmarkInitial('𠮷野家'), '𠮷')
+assert.equal(getBookmarkInitial('🌙'), '🌙')
+assert.equal(getBookmarkInitial(''), '*')
 console.log('Active favicon tests passed.')

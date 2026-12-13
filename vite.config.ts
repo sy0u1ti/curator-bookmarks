@@ -15,6 +15,8 @@ const INSTANT_WALLPAPER_BOOT_ROUTE = '/instant-wallpaper-boot.js'
 const INSTANT_WALLPAPER_BOOT_ENTRY = 'src/newtab/instant-wallpaper-boot.ts'
 const NEWTAB_BOOKMARK_PREBOOT_ROUTE = '/newtab-bookmark-preboot.js'
 const NEWTAB_BOOKMARK_PREBOOT_ENTRY = 'src/newtab/newtab-bookmark-preboot-entry.ts'
+const OPTIONS_PREBOOT_ROUTE = '/options-preboot.js'
+const OPTIONS_PREBOOT_ENTRY = 'src/options/options-preboot.ts'
 const POPUP_PREBOOT_ROUTE = '/popup-preboot.js'
 const POPUP_PREBOOT_ENTRY = 'src/popup/popup-preboot.ts'
 const THEME_PREBOOT_ROUTE = '/theme-preboot.js'
@@ -117,8 +119,8 @@ function instantWallpaperBootPlugin(minify: boolean): Plugin {
         }
         if (!transformedHtml.includes(NEWTAB_BOOKMARK_PREBOOT_ROUTE)) {
           transformedHtml = transformedHtml.replace(
-            '<body>',
-            `<body>\n    <script src="${NEWTAB_BOOKMARK_PREBOOT_ROUTE}"></script>`
+            '</head>',
+            `  <script src="${NEWTAB_BOOKMARK_PREBOOT_ROUTE}"></script>\n  </head>`
           )
         }
         return removeCrossWorldNewtabModulePreloads(transformedHtml)
@@ -168,22 +170,31 @@ function instantWallpaperBootPlugin(minify: boolean): Plugin {
   }
 }
 
-function popupPrebootPlugin(minify: boolean): Plugin {
+function pagePrebootPlugin(page: 'popup' | 'options', minify: boolean): Plugin {
+  const route = page === 'popup' ? POPUP_PREBOOT_ROUTE : OPTIONS_PREBOOT_ROUTE
+  const entry = page === 'popup' ? POPUP_PREBOOT_ENTRY : OPTIONS_PREBOOT_ENTRY
   return {
-    name: 'curator-popup-preboot',
+    name: `curator-${page}-preboot`,
     transformIndexHtml: {
       order: 'post',
       handler(html, context) {
-        if (!context.path.endsWith('/src/popup/popup.html') || html.includes(POPUP_PREBOOT_ROUTE)) {
+        if (!context.path.endsWith(`/src/${page}/${page}.html`) || html.includes(route)) {
           return html
+        }
+        if (page === 'options') {
+          // Vite recreates the module tag in the head and drops blocking.
+          // Give the saved panel's fonts time to decode during module loading.
+          return html
+            .replace('<script type="module" crossorigin', '<script type="module" blocking="render" crossorigin')
+            .replace('</head>', `  <script src="${OPTIONS_PREBOOT_ROUTE}"></script>\n  </head>`)
         }
         return html.replace('</body>', `    <script src="${POPUP_PREBOOT_ROUTE}"></script>\n  </body>`)
       }
     },
     configureServer(server) {
-      server.middlewares.use(POPUP_PREBOOT_ROUTE, async (_request, response, next) => {
+      server.middlewares.use(route, async (_request, response, next) => {
         try {
-          const source = await buildPopupPrebootScript(minify)
+          const source = await buildBrowserIifeScript(entry, minify)
           response.statusCode = 200
           response.setHeader('content-type', 'text/javascript; charset=utf-8')
           response.end(source)
@@ -193,10 +204,10 @@ function popupPrebootPlugin(minify: boolean): Plugin {
       })
     },
     async generateBundle() {
-      const source = await buildPopupPrebootScript(minify)
+      const source = await buildBrowserIifeScript(entry, minify)
       this.emitFile({
         type: 'asset',
-        fileName: POPUP_PREBOOT_ROUTE.slice(1),
+        fileName: route.slice(1),
         source
       })
     }
@@ -264,10 +275,6 @@ async function buildNewtabBookmarkPrebootScript(minify: boolean): Promise<string
   return buildBrowserIifeScript(NEWTAB_BOOKMARK_PREBOOT_ENTRY, minify)
 }
 
-async function buildPopupPrebootScript(minify: boolean): Promise<string> {
-  return buildBrowserIifeScript(POPUP_PREBOOT_ENTRY, minify)
-}
-
 async function buildBrowserIifeScript(entryPoint: string, minify: boolean): Promise<string> {
   const result = await buildEsbuild({
     bundle: true,
@@ -305,7 +312,7 @@ function manualChunks(id: string): string | undefined {
   if (normalizedId.includes('/src/shared/newtab-workspace-settings.ts')) {
     return 'newtab-workspace-settings'
   }
-  if (normalizedId.includes('/src/newtab/favicon-cache.ts')) {
+  if (normalizedId.includes('/src/shared/favicon-cache.ts')) {
     return 'newtab-favicon-cache'
   }
   return undefined
@@ -387,7 +394,7 @@ export default defineConfig(({ mode }) => {
       __CURATOR_BUILD_ID__: JSON.stringify(buildId),
       __CURATOR_BADGE_COLORS__: JSON.stringify(readBadgeColors())
     },
-    plugins: [react(), tailwindcss(), syncEnginePlugin(!debugSourcemap, buildId, oauth), instantWallpaperBootPlugin(!debugSourcemap), themePrebootPlugin(!debugSourcemap), popupPrebootPlugin(!debugSourcemap), crx({ manifest: buildManifest })],
+    plugins: [react(), tailwindcss(), syncEnginePlugin(!debugSourcemap, buildId, oauth), instantWallpaperBootPlugin(!debugSourcemap), themePrebootPlugin(!debugSourcemap), pagePrebootPlugin('popup', !debugSourcemap), pagePrebootPlugin('options', !debugSourcemap), crx({ manifest: buildManifest })],
     build: {
       outDir: mode === 'release' ? 'release/dist' : 'dist',
       emptyOutDir: true,

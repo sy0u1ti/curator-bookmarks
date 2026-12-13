@@ -25,7 +25,7 @@ export function useOptionsSectionChrome({
     sectionKey: readOptionsSectionKey(),
     sectionAnchor: readOptionsSectionAnchor(),
     sectionRevision: 0,
-    revealTarget: true
+    revealTarget: !document.documentElement.hasAttribute('data-options-reloading')
   }))
   const sectionKeyRef = useRef(sectionState.sectionKey)
   useEffect(() => {

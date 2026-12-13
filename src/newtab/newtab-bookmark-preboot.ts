@@ -3,6 +3,7 @@ import {
   markNewtabFaviconReady
 } from './newtab-favicon-readiness.js'
 import { readFaviconContrast } from './favicon-contrast.js'
+import { getBookmarkInitial, getBookmarkInitialStyle } from '../shared/favicon-cache.js'
 
 export const NEWTAB_BOOKMARK_PREBOOT_ROOT_ID = 'newtab-bookmark-preboot'
 export const NEWTAB_BOOKMARK_PREBOOT_STORAGE_KEY = 'curatorNewTabBookmarkPreboot'
@@ -757,9 +758,11 @@ function createNewtabBookmarkPrebootTile(
   const fallback = documentRef.createElement('span')
   fallback.className = 'newtab-bookmark-preboot-fallback'
   fallback.textContent = item.fallbackLabel
+  Object.assign(fallback.style, getBookmarkInitialStyle(item.fallbackLabel))
   iconShell.appendChild(fallback)
 
   if (item.faviconSrc) {
+    fallback.dataset.hidden = 'true'
     const loadAttributes = getNewtabBookmarkPrebootFaviconLoadAttributes(renderIndex)
     const image = documentRef.createElement('img')
     image.className = 'newtab-bookmark-preboot-favicon'
@@ -769,9 +772,17 @@ function createNewtabBookmarkPrebootTile(
     image.referrerPolicy = 'no-referrer'
     image.fetchPriority = loadAttributes.fetchPriority
     image.loading = loadAttributes.loading
-    const revealImage = () => {
-      iconShell.dataset.iconContrast = readFaviconContrast(image, image.src)
-      markNewtabFaviconReady(image.src)
+    let checked = false
+    const revealImage = (withoutTransition = false) => {
+      if (checked) return
+      checked = true
+      const source = image.src
+      iconShell.dataset.iconContrast = readFaviconContrast(image, source)
+      markNewtabFaviconReady(source)
+      if (withoutTransition) {
+        image.style.transition = 'none'
+        fallback.style.transition = 'none'
+      }
       image.dataset.ready = 'true'
       fallback.dataset.hidden = 'true'
     }
@@ -779,10 +790,10 @@ function createNewtabBookmarkPrebootTile(
       if (!image.complete || image.naturalWidth <= 0) {
         return false
       }
-      revealImage()
+      revealImage(true)
       return true
     }
-    image.addEventListener('load', revealImage, { once: true })
+    image.addEventListener('load', () => revealImage(), { once: true })
     image.addEventListener('error', () => {
       markNewtabFaviconNotReady(image.src)
       delete iconShell.dataset.iconContrast
@@ -792,7 +803,11 @@ function createNewtabBookmarkPrebootTile(
     image.src = item.faviconSrc
     iconShell.appendChild(image)
     if (!revealImageIfDecoded()) {
-      queueMicrotask(revealImageIfDecoded)
+      // A cached image can gain natural dimensions just after the synchronous
+      // check, while Chrome dispatches its load event a frame later.
+      window.requestAnimationFrame(() => {
+        revealImageIfDecoded()
+      })
     }
   }
   tile.appendChild(iconShell)
@@ -913,7 +928,7 @@ function createNewtabBookmarkPrebootItem(
   }
 
   return {
-    fallbackLabel: String(item.fallbackLabel || Array.from(title)[0] || '*').slice(0, 2).toUpperCase(),
+    fallbackLabel: item.fallbackLabel || getBookmarkInitial(title),
     faviconSrc: normalizeNewtabBookmarkPrebootFavicon(item),
     ...rect,
     id: String(item.id || item.url || title).slice(0, 512),
@@ -1064,7 +1079,7 @@ function normalizeNewtabBookmarkPrebootItem(rawItem: unknown): NewtabBookmarkPre
   }
   const titleRect = normalizeNewtabBookmarkPrebootElementRect(item.titleRect)
   return {
-    fallbackLabel: String(item.fallbackLabel || Array.from(title)[0] || '*').slice(0, 2).toUpperCase(),
+    fallbackLabel: getBookmarkInitial(title),
     faviconSrc: /^(?:chrome-extension|chrome|https?):/i.test(String(item.faviconSrc || ''))
       ? String(item.faviconSrc)
       : '',
@@ -1493,9 +1508,7 @@ const NEWTAB_BOOKMARK_PREBOOT_CSS = `
   height: calc(var(--icon-shell-size) - 2 * round(nearest, calc(var(--icon-shell-size) * 0.12), 1px));
   place-items: center;
   border-radius: var(--ds-radius-xs, 4px);
-  background: rgba(245, 245, 247, 0.09);
-  color: rgba(245, 245, 247, 0.88);
-  font-size: 13px;
+  font-size: clamp(10px, calc(var(--icon-shell-size) * 0.43), 28px);
   font-weight: 800;
   line-height: 1;
   opacity: 1;
