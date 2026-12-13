@@ -1,13 +1,13 @@
 import { fromUint8Array, toUint8Array } from 'js-base64'
 import { murmurhash3_32_gc } from './murmurhash3'
-import { XXHash32 } from 'ts-xxhash'
+import { xxHash32 } from 'js-xxhash'
 
 export default class Crypto {
   static iterations = 250000
   static ivLength = 16
 
   static async xxhash32(message: string): Promise<string> {
-    return XXHash32.hash(0, message).toString(16)
+    return xxHash32(message, 0).toString(16)
   }
 
   static async murmurHash3(message: string): Promise<string> {

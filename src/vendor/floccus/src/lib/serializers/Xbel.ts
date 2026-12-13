@@ -1,7 +1,6 @@
 import Serializer, { IDeserializedFile } from '../interfaces/Serializer'
-import { Bookmark, Folder, ItemLocation } from '../Tree'
-import { XMLParser, XMLBuilder } from 'fast-xml-parser'
-import Logger from '../Logger'
+import { Bookmark, Folder, ItemLocation, normalizeTags } from '../Tree'
+import { Parser } from 'htmlparser2'
 import { XbelParseError } from '../../errors/Error'
 import { assignDerivedIds, mustPersistDerivedIds } from './DerivedIds'
 
@@ -16,146 +15,116 @@ import { assignDerivedIds, mustPersistDerivedIds } from './DerivedIds'
  */
 export const FLOCCUS_METADATA_OWNER = 'https://floccus.org'
 
+type ServerFolder = Folder<typeof ItemLocation.SERVER>
+type ServerBookmark = Bookmark<typeof ItemLocation.SERVER>
+type Frame =
+  | { kind: 'xbel' | 'folder'; item: ServerFolder }
+  | { kind: 'bookmark' | 'info' | 'metadata'; item: ServerBookmark }
+  | { kind: 'title'; item: ServerFolder | ServerBookmark; text: string }
+  | { kind: 'tag'; item: ServerBookmark; text: string }
+  | { kind: 'ignored' }
+
+function openChild(parent: Frame, name: string, attributes: Record<string, string>): Frame {
+  if (name === 'title' && (parent.kind === 'folder' || parent.kind === 'bookmark')) {
+    return { kind: 'title', item: parent.item, text: '' }
+  }
+  if (parent.kind === 'folder' || parent.kind === 'xbel') {
+    const fields = { id: parseInt(attributes.id), title: '', parentId: parent.item.id, location: ItemLocation.SERVER }
+    if (name === 'folder') {
+      const item = new Folder(fields)
+      parent.item.children.push(item)
+      return { kind: name, item }
+    }
+    if (name === 'bookmark') {
+      if (!attributes.href) throw new XbelParseError()
+      const item = new Bookmark({ ...fields, url: attributes.href, tags: [] })
+      parent.item.children.push(item)
+      return { kind: name, item }
+    }
+  }
+  if (parent.kind === 'bookmark' && name === 'info') return { kind: name, item: parent.item }
+  if (parent.kind === 'info' && name === 'metadata' && attributes.owner === FLOCCUS_METADATA_OWNER) {
+    return { kind: name, item: parent.item }
+  }
+  if (parent.kind === 'metadata' && name === 'tag') return { kind: name, item: parent.item, text: '' }
+  return { kind: 'ignored' }
+}
+
+function readXbel(xml: string): ServerFolder {
+  const stack: Frame[] = []
+  let root: ServerFolder | undefined
+  const parser = new Parser({
+    onopentag(name, attributes) {
+      const parent = stack.at(-1)
+      if (parent) {
+        stack.push(openChild(parent, name, attributes))
+      } else {
+        if (root || name !== 'xbel') throw new XbelParseError()
+        root = new Folder({ id: 0, title: 'root', location: ItemLocation.SERVER })
+        stack.push({ kind: 'xbel', item: root })
+      }
+    },
+    ontext(text) {
+      const frame = stack.at(-1)
+      if (!frame && text.trim()) throw new XbelParseError()
+      if (frame?.kind === 'title' || frame?.kind === 'tag') frame.text += text
+    },
+    onclosetag(name, implied) {
+      if (implied && (parser.startIndex >= parser.endIndex || !xml.endsWith('/>', parser.endIndex + 1))) {
+        throw new XbelParseError()
+      }
+      const frame = stack.pop()
+      if (!frame || (frame.kind !== 'ignored' && frame.kind !== name)) throw new XbelParseError()
+      if (frame.kind === 'title') frame.item.title = frame.text.trim()
+      if (frame.kind === 'tag') frame.item.tags.push(frame.text)
+      if (frame.kind === 'bookmark') frame.item.tags = normalizeTags(frame.item.tags)
+    },
+  }, { xmlMode: true })
+  parser.end(xml)
+  if (!root || stack.length) throw new XbelParseError()
+  return root
+}
+
+const escapes: Record<string, string> = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&apos;' }
+
+function escapeXml(value: string | number): string {
+  return String(value ?? '').replace(/[&<>"']/g, character => escapes[character])
+}
+
+function writeFolder(folder: ServerFolder, indent: string, lines: string[]) {
+  for (const child of folder.children) {
+    const id = escapeXml(child.id)
+    const title = indent + '  <title>' + escapeXml(child.title) + '</title>'
+    if (child instanceof Folder) {
+      lines.push(indent + '<folder id="' + id + '">', title)
+      writeFolder(child, indent + '  ', lines)
+      lines.push(indent + '</folder>')
+    } else {
+      lines.push(indent + '<bookmark href="' + escapeXml(child.url) + '" id="' + id + '">', title)
+      if (child.tags?.length) {
+        lines.push(indent + '  <info>', indent + '    <metadata owner="' + FLOCCUS_METADATA_OWNER + '">')
+        for (const tag of child.tags) lines.push(indent + '      <tag>' + escapeXml(tag) + '</tag>')
+        lines.push(indent + '    </metadata>', indent + '  </info>')
+      }
+      lines.push(indent + '</bookmark>')
+    }
+  }
+}
+
 class XbelSerializer implements Serializer {
-  serialize(folder: Folder<typeof ItemLocation.SERVER>) {
-    const xbelObj = this._serializeFolder(folder)
-    const xmlBuilder = new XMLBuilder({format: true, preserveOrder: true, ignoreAttributes: false})
-    return xmlBuilder.build(xbelObj)
+  serialize(folder: ServerFolder) {
+    const lines = ['']
+    writeFolder(folder, '', lines)
+    return lines.join('\n')
   }
 
-  deserialize(xbel: string): Folder<typeof ItemLocation.SERVER> {
+  deserialize(xbel: string): ServerFolder {
     return this.deserializeFile(xbel).tree
   }
 
   deserializeFile(xbel: string): IDeserializedFile {
-    const parser = new XMLParser({
-      preserveOrder: true,
-      ignorePiTags: true,
-      ignoreAttributes: false,
-      parseTagValue: false,
-      processEntities: {
-        maxTotalExpansions: Infinity,
-        maxEntityCount: Infinity,
-      },
-    })
-    let xmlObj
-    try {
-      xmlObj = parser.parse(xbel)
-    } catch (e) {
-      Logger.log('Parse Error: ' + e.message)
-      throw new XbelParseError()
-    }
-
-    if (!Array.isArray(xmlObj[0].xbel)) {
-      throw new XbelParseError()
-    }
-
-    const rootFolder = new Folder({ id: 0, title: 'root', location: ItemLocation.SERVER })
-    try {
-      this._parseFolder(xmlObj[0].xbel, rootFolder)
-    } catch (e) {
-      Logger.log('Parse Error: ' + e.message)
-      throw new XbelParseError()
-    }
-    // Items without an id (parsed as NaN) get one derived from their content
-    const stats = assignDerivedIds(rootFolder)
-    return { tree: rootFolder, persistIds: mustPersistDerivedIds(stats) }
-  }
-
-  _parseFolder(xbelObj, folder: Folder<typeof ItemLocation.SERVER>) {
-    /* parse depth first */
-
-    xbelObj
-      .forEach(node => {
-        let item
-        if (typeof node.bookmark !== 'undefined') {
-          item = new Bookmark({
-            id: parseInt(node[':@']?.['@_id']),
-            parentId: folder.id,
-            url: node[':@']['@_href'],
-            title: '' + (typeof node.bookmark?.[0]?.title?.[0]?.['#text'] !== 'undefined' ? node.bookmark?.[0]?.title?.[0]?.['#text'] : ''), // cast to string
-            tags: this._parseTags(node.bookmark),
-            location: ItemLocation.SERVER,
-          })
-        } else if (typeof node.folder !== 'undefined') {
-          item = new Folder({
-            id: parseInt(node[':@']?.['@_id']),
-            title: '' + (typeof node.folder?.[0]?.title?.[0]?.['#text'] !== 'undefined' ? node.folder?.[0]?.title?.[0]?.['#text'] : ''), // cast to string
-            parentId: folder.id,
-            location: ItemLocation.SERVER,
-          })
-          this._parseFolder(node.folder, item)
-        } else {
-          return
-        }
-
-        folder.children.push(item)
-      })
-  }
-
-  /**
-   * A file has nothing to hide: a bookmark without floccus metadata has no
-   * tags, so this never returns undefined ("unknown") -- otherwise removing
-   * the last tag of a bookmark could never reach the other clients.
-   */
-  _parseTags(bookmarkChildren): string[] {
-    const tags: string[] = []
-    if (!Array.isArray(bookmarkChildren)) {
-      return tags
-    }
-    for (const child of bookmarkChildren) {
-      if (!Array.isArray(child.info)) continue
-      for (const infoChild of child.info) {
-        if (!Array.isArray(infoChild.metadata) || infoChild[':@']?.['@_owner'] !== FLOCCUS_METADATA_OWNER) continue
-        for (const metadataChild of infoChild.metadata) {
-          if (!Array.isArray(metadataChild.tag)) continue
-          tags.push(metadataChild.tag.map(text => typeof text['#text'] !== 'undefined' ? '' + text['#text'] : '').join(''))
-        }
-      }
-    }
-    return tags
-  }
-
-  _serializeTags(tags?: string[]) {
-    if (!tags || !tags.length) {
-      return []
-    }
-    return [{
-      info: [{
-        metadata: tags.map(tag => ({tag: [{'#text': tag}]})),
-        ':@': {'@_owner': FLOCCUS_METADATA_OWNER},
-      }],
-    }]
-  }
-
-  _serializeFolder(folder: Folder<typeof ItemLocation.SERVER>) {
-    return folder.children
-      .map(child => {
-        if (child instanceof Bookmark) {
-          return {
-            bookmark: [
-              {title: [{'#text': child.title}]},
-              ...this._serializeTags(child.tags),
-            ],
-            ':@': {
-              '@_href': child.url,
-              '@_id': String(child.id)
-            }
-          }
-        }
-
-        if (child instanceof Folder) {
-          return {
-            folder: [
-              {title: [{'#text': child.title}]},
-              ...this._serializeFolder(child)
-            ],
-            ':@': {
-              ...('id' in child && {'@_id': String(child.id)}),
-            }
-          }
-        }
-      })
+    const tree = readXbel(xbel)
+    return { tree, persistIds: mustPersistDerivedIds(assignDerivedIds(tree)) }
   }
 }
 

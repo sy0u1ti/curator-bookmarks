@@ -3,11 +3,12 @@ import type { Plugin } from 'vite'
 import { crx } from '@crxjs/vite-plugin'
 import { build as buildEsbuild } from 'esbuild'
 import { readFile } from 'node:fs/promises'
+import { readFileSync } from 'node:fs'
 import { randomUUID } from 'node:crypto'
 import react from '@vitejs/plugin-react'
 import tailwindcss from '@tailwindcss/vite'
 import manifest from './src/manifest.json' with { type: 'json' }
-import { buildSyncEngine } from './src/vendor/floccus/curator/build.mjs'
+import { buildGitRuntime, buildSyncEngine, SYNC_GIT_MODULE } from './src/vendor/floccus/curator/build.mjs'
 import { resolveSyncOAuthBuild } from './scripts/sync-oauth-config.mjs'
 
 const INSTANT_WALLPAPER_BOOT_ROUTE = '/instant-wallpaper-boot.js'
@@ -20,7 +21,18 @@ const THEME_PREBOOT_ROUTE = '/theme-preboot.js'
 const THEME_PREBOOT_ENTRY = 'src/shared/theme-preboot.ts'
 const SYNC_ENGINE_MODULE = 'virtual:curator-sync-engine'
 const RESOLVED_SYNC_ENGINE_MODULE = `\0${SYNC_ENGINE_MODULE}`
+const RESOLVED_SYNC_GIT_MODULE = '\0' + SYNC_GIT_MODULE
 const NEWTAB_MODULE_PRELOAD_TAG_PATTERN = /^[ \t]*<link\b(?=[^>]*\brel=(["'])modulepreload\1)[^>]*>[^\S\r\n]*(?:\r?\n)?/gim
+
+function readBadgeColors() {
+  const tokens = readFileSync(new URL('./src/styles/tokens.css', import.meta.url), 'utf8')
+  const names = ['accent', 'accent-contrast', 'danger', 'success', 'warning', 'surface-3', 'text-primary']
+  return Object.fromEntries(names.map(name => {
+    const color = tokens.match(new RegExp(`--ds-${name}:\\s*(#[0-9a-fA-F]{6})\\s*;`))?.[1]
+    if (!color) throw new Error(`Missing badge color --ds-${name}`)
+    return [name, color]
+  }))
+}
 
 function removeCrossWorldNewtabModulePreloads(html: string): string {
   // A chrome://newtab override is loaded through a different extension world.
@@ -34,15 +46,20 @@ function syncEnginePlugin(minify: boolean, buildId: string, oauth: ReturnType<ty
   return {
     name: 'curator-sync-engine',
     resolveId(source) {
+      if (source === SYNC_GIT_MODULE) return RESOLVED_SYNC_GIT_MODULE
       return source === SYNC_ENGINE_MODULE ? RESOLVED_SYNC_ENGINE_MODULE : undefined
     },
     async load(id) {
+      if (id === RESOLVED_SYNC_GIT_MODULE) {
+        const { code } = await buildGitRuntime({ minify })
+        return { code, moduleSideEffects: false }
+      }
       if (id !== RESOLVED_SYNC_ENGINE_MODULE) {
         return undefined
       }
       // The service worker can load neither chunks nor scripts on demand, and
       // the engine does; see src/vendor/floccus/curator/build.mjs.
-      const { code } = await buildSyncEngine({ minify, buildId, oauth })
+      const { code } = await buildSyncEngine({ minify, buildId, oauth, shared: true })
       return { code, moduleSideEffects: false }
     },
     async generateBundle() {
@@ -331,6 +348,7 @@ function sharedSearchUtilsChunks(id: string): string | undefined {
     normalizedId.includes('/src/shared/search/date.ts') ||
     normalizedId.includes('/src/shared/search/content-identity.ts') ||
     normalizedId.includes('/src/shared/search/frecency.ts') ||
+    normalizedId.includes('/src/shared/search/scheduler.ts') ||
     normalizedId.includes('/src/shared/search/pinyin-match.ts')
   ) {
     return 'shared-search-utils'
@@ -365,7 +383,10 @@ export default defineConfig(({ mode }) => {
   const buildManifest = { ...manifest, ...(publicKey ? { key: publicKey } : {}) }
 
   return {
-    define: { __CURATOR_BUILD_ID__: JSON.stringify(buildId) },
+    define: {
+      __CURATOR_BUILD_ID__: JSON.stringify(buildId),
+      __CURATOR_BADGE_COLORS__: JSON.stringify(readBadgeColors())
+    },
     plugins: [react(), tailwindcss(), syncEnginePlugin(!debugSourcemap, buildId, oauth), instantWallpaperBootPlugin(!debugSourcemap), themePrebootPlugin(!debugSourcemap), popupPrebootPlugin(!debugSourcemap), crx({ manifest: buildManifest })],
     build: {
       outDir: mode === 'release' ? 'release/dist' : 'dist',
@@ -390,6 +411,16 @@ export default defineConfig(({ mode }) => {
                   }
                   return undefined
                 }
+              },
+              {
+                priority: 46,
+                name: 'sync-git',
+                test: id => id === RESOLVED_SYNC_GIT_MODULE
+              },
+              {
+                priority: 45,
+                name: 'sync-engine',
+                test: id => id === RESOLVED_SYNC_ENGINE_MODULE
               },
               {
                 priority: 40,

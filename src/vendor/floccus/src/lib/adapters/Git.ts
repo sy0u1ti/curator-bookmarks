@@ -1,8 +1,5 @@
-import * as git from 'isomorphic-git'
-import webHttp from 'isomorphic-git/http/web'
-// eslint-disable-next-line @typescript-eslint/ban-ts-comment
-// @ts-ignore
-import FS from '@isomorphic-git/lightning-fs'
+import * as git from '../../../curator/git-runtime'
+import { FS, webHttp } from '../../../curator/git-runtime'
 import * as Parallel from 'async-parallel'
 import CachingAdapter from './Caching'
 import XbelSerializer from '../serializers/Xbel'

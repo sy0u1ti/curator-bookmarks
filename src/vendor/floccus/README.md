@@ -8,6 +8,8 @@ by Marcel Klehr and contributors, licensed under the Mozilla Public License 2.0 
 - Includes Linkwarden 2.17+ link/collection ordering, PR #2430 (caching-adapter tag sync), PR #2439 (file-backend sync reliability, Git conditional writes/conflict retry/lease, server-before-local commit, continuation preservation, lock-safe `account.reset()`), PR #2442 (Karakeep scope check & API scope hint), PR #2444 (LocalTabs reload avoidance), `ignorePinnedTabs` tab-sync option, `ignoredBookmarks` sync notice, Edge URL normalization, and Logger truncation.
 - Local size trims: `serializers/Html.ts` uses a lightweight native Netscape HTML parser (same tag/attribute semantics without bundling `cheerio`), and `LocalTabs.ts` / `adapters/NextcloudBookmarks.ts` use native `Set` / `flatMap` instead of `lodash`.
 
+Page extraction and XBEL share one bundled copy of htmlparser2. The XBEL reader builds the folder tree from XML events and keeps floccus tags and derived IDs. The writer escapes the fixed XBEL fields directly. BrowserTree creates a seeded generator only for browsers with separators. Bookmark hashes use the UTF-8 xxHash32 implementation from js-xxhash with seed zero.
+
 Every file in this directory is covered by the MPL 2.0, including the ones written for Curator.
 The rest of Curator stays under its own licence; the MPL applies per file.
 
@@ -36,9 +38,9 @@ Written for Curator:
 
 ## How it is built
 
-`curator/build.mjs` bundles `curator/engine.ts` with esbuild into one module that evaluates nothing
-until it is called. Vite serves it as `virtual:curator-sync-engine`, which only the service worker
-imports (declared in `src/shared/sync/sync-engine-module.d.ts`). Curator's pages talk to it through runtime messages (`src/shared/sync`).
+Vite loads two static modules for the worker. The sync engine initializes on its first call. The Git adapter then initializes its own runtime only when selected. Both modules count toward the worker's static size. Their internal adapter imports are compiled by esbuild and require no dynamic script loading. The standalone build used by Node tests embeds both the parser and Git runtime.
+
+`curator/git-runtime.ts` lists the Git operations the adapter uses. The Git build supplies the browser Buffer implementation and narrows the conversion helper used by sha.js to strings and byte arrays. Curator's pages reach the worker through runtime messages (`src/shared/sync`).
 
 The directory is excluded from Curator's TypeScript project: the upstream files are checked
 upstream with their own compiler settings, and the engine is built with those settings here.

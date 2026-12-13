@@ -199,7 +199,6 @@ import {
 } from './bookmark-reminders-service.js'
 import { SYNC_RUN_LOCK, SYNC_ACCOUNTS_STORAGE_KEY, SYNC_CHECK_ALARM } from '../shared/sync/sync-contract.js'
 import { getSyncToolbarState } from '../shared/sync/sync-toolbar-state.js'
-import designTokens from '../styles/tokens.css?raw'
 import { getStorageUsage } from '../shared/storage-maintenance.js'
 import { BACKGROUND_INFO_MESSAGE, CURATOR_BUILD_ID, type BackgroundInfoMessage } from '../shared/background-runtime.js'
 import {
@@ -4647,15 +4646,10 @@ let commandBadgeTimer = 0
 let badgeRefresh = Promise.resolve()
 let pendingRestingBadgeRefresh: Promise<void> | null = null
 
-// The action lives outside any document. Read the same semantic CSS tokens at
-// build time instead of inventing a second color palette for browser chrome.
-const badgeTokenCache = new Map<string, string>()
-const badgeToken = (name: string): string => {
-  const cached = badgeTokenCache.get(name)
-  if (cached !== undefined) return cached
-  const resolved = designTokens.match(new RegExp(`--ds-${name}:\\s*(#[0-9a-fA-F]+)`))?.[1] || 'transparent'
-  badgeTokenCache.set(name, resolved)
-  return resolved
+declare const __CURATOR_BADGE_COLORS__: Record<string, string>
+
+function badgeToken(name: string): string {
+  return __CURATOR_BADGE_COLORS__[name] ?? 'transparent'
 }
 
 function clearActionBadge(): Promise<void> {

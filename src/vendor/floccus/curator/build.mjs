@@ -31,6 +31,8 @@ const hostPlugin = {
       )}) } })`,
     }))
     // Node's util, floccus' package.json and floccus' own OAuth clients
+    builder.onResolve({ filter: /^to-buffer$/ }, args =>
+      /[\\/]sha\.js[\\/]hash\.js$/.test(args.importer) ? { path: shim('to-buffer.ts') } : undefined)
     builder.onResolve({ filter: /^util$/ }, () => ({ path: shim('util.ts') }))
     builder.onResolve({ filter: /^\.\.\/\.\.\/package\.json$/ }, () => ({ path: shim('package.ts') }))
     builder.onResolve({ filter: /google-api\.credentials\.json$/ }, () => ({ path: shim('google-credentials.ts') }))
@@ -38,12 +40,57 @@ const hostPlugin = {
   },
 }
 
+const sharedWorkerModules = {
+  name: 'curator-shared-worker-modules',
+  setup(builder) {
+    builder.onResolve({ filter: /^(?:htmlparser2|.*\/curator\/git-runtime)$/ }, args => ({
+      path: args.path, namespace: 'curator-worker',
+    }))
+    builder.onLoad({ filter: /.*/, namespace: 'curator-worker' }, args => ({
+      contents: args.path === 'htmlparser2'
+        ? 'export const Parser = curatorXmlParser'
+        : 'module.exports = loadGitRuntime()',
+    }))
+  },
+}
+
+function lazyModule(loader, bundle, result) {
+  return [
+    'let cached',
+    'export default function ' + loader + '() {',
+    '  if (!cached) {',
+    '    const module = { exports: {} }',
+    '    ;(function (module, exports) {',
+    bundle,
+    '    })(module, module.exports)',
+    '    cached = ' + result,
+    '  }',
+    '  return cached',
+    '}',
+    '',
+  ].join('\n')
+}
+
+export const SYNC_GIT_MODULE = 'virtual:curator-sync-git'
+
+export async function buildGitRuntime({ minify = true, metafile = false } = {}) {
+  const result = await build({
+    entryPoints: [path.join(directory, 'git-runtime.ts')],
+    bundle: true, format: 'cjs', platform: 'browser', target: 'es2022', write: false,
+    minify, metafile, logLevel: 'silent',
+    inject: [shim('buffer.ts'), shim('process.ts')],
+    plugins: [hostPlugin],
+  })
+  const code = lazyModule('loadGitRuntime', result.outputFiles[0].text, 'module.exports')
+  return { code, metafile: result.metafile }
+}
+
 /**
- * @param {{ minify?: boolean, metafile?: boolean, buildId?: string, oauth?: { extensionId: string, clients: Record<string, { clientId: string, clientSecret?: string }> } }} [options]
+ * @param {{ minify?: boolean, metafile?: boolean, shared?: boolean, buildId?: string, oauth?: { extensionId: string, clients: Record<string, { clientId: string, clientSecret?: string }> } }} [options]
  * @returns {Promise<{ code: string, metafile?: import('esbuild').Metafile }>} an ES module whose default
  *   export is a function that evaluates the engine on its first call and returns it
  */
-export async function buildSyncEngine({ minify = true, metafile = false, buildId = 'development', oauth = { extensionId: '', clients: {} } } = {}) {
+export async function buildSyncEngine({ minify = true, metafile = false, shared = false, buildId = 'development', oauth = { extensionId: '', clients: {} } } = {}) {
   const result = await build({
     entryPoints: [SYNC_ENGINE_ENTRY],
     bundle: true,
@@ -60,27 +107,18 @@ export async function buildSyncEngine({ minify = true, metafile = false, buildId
       __CURATOR_BUILD_ID__: JSON.stringify(buildId),
       __CURATOR_SYNC_OAUTH_CONFIG__: JSON.stringify(oauth),
     },
-    inject: [shim('buffer.ts'), shim('process.ts')],
+    inject: shared ? [shim('process.ts')] : [shim('buffer.ts'), shim('process.ts')],
     // floccus compiles for ES6, where a class field without a value declares
     // nothing. Curator's own tsconfig would turn each into `field = undefined`,
     // which clears what a base constructor has just set.
     tsconfigRaw: { compilerOptions: { useDefineForClassFields: false } },
-    plugins: [hostPlugin],
+    plugins: shared ? [hostPlugin, sharedWorkerModules] : [hostPlugin],
   })
-  const bundle = result.outputFiles[0].text
-  const code = [
-    'let engine',
-    'export default function loadSyncEngine() {',
-    '  if (!engine) {',
-    '    const module = { exports: {} }',
-    '    ;(function (module, exports) {',
-    bundle,
-    '    })(module, module.exports)',
-    '    engine = module.exports.default',
-    '  }',
-    '  return engine',
-    '}',
+  const imports = shared ? [
+    "import { Parser as curatorXmlParser } from 'htmlparser2'",
+    "import loadGitRuntime from '" + SYNC_GIT_MODULE + "'",
     '',
-  ].join('\n')
+  ].join('\n') : ''
+  const code = imports + lazyModule('loadSyncEngine', result.outputFiles[0].text, 'module.exports.default')
   return { code, metafile: result.metafile }
 }

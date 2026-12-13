@@ -7,8 +7,7 @@ import Account from '../Account'
 import { Bookmark, Folder, ItemLocation, ItemType } from '../Tree'
 import Ordering from '../interfaces/Ordering'
 import { applyOrdering, IOrderableItem, sameOrdering } from '../Ordering'
-import random from 'random'
-import seedrandom from 'seedrandom'
+import seedrandom from 'seedrandom/seedrandom.js'
 import { isVivaldi } from './BrowserDetection'
 import { edgeUrlToChrome, isEdge } from './EdgeUrls'
 import { LocalFolderNotFoundError } from '../../errors/Error'
@@ -41,6 +40,7 @@ export default class BrowserTree implements IResource<typeof ItemLocation.LOCAL>
   async getBookmarksTree():Promise<Folder<typeof ItemLocation.LOCAL>> {
     const isVivaldiBrowser = await isVivaldi()
     const isEdgeBrowser = isEdge()
+    const supportsSeparators = globalThis.location?.protocol === 'moz-extension:'
     let tree
     try {
       [tree] = await browser.bookmarks.getSubTree(this.rootId)
@@ -104,7 +104,7 @@ export default class BrowserTree implements IResource<typeof ItemLocation.LOCAL>
         // seeded pseudo random number generator for separator IDs
         // We use this because we want IDs that are (largely) collision-free even
         // between folders and still consistent across browsers
-        const rng = random.clone(seedrandom(node.title))
+        const rng = supportsSeparators ? seedrandom(node.title) : undefined
         const folder = new Tree.Folder({
           location: ItemLocation.LOCAL,
           id: node.id,
@@ -118,7 +118,7 @@ export default class BrowserTree implements IResource<typeof ItemLocation.LOCAL>
         })
         folder.isRoot = isRoot
         return folder
-      } else if (self.location.protocol === 'moz-extension:' && node.type === 'separator') {
+      } else if (supportsSeparators && node.type === 'separator') {
         // Translate mozilla separators to floccus separators
         return new Tree.Bookmark({
           location: ItemLocation.LOCAL,
@@ -129,7 +129,7 @@ export default class BrowserTree implements IResource<typeof ItemLocation.LOCAL>
           // Floccus breaks down much earlier atm
           url: 'https://separator.floccus.org/' +
                (isOnToolbar ? 'vertical.html' : '') +
-               `?id=${rng.int(0,1000000)}`,
+               `?id=${Math.floor(rng() * 1000001)}`,
         })
       } else {
         return new Tree.Bookmark({

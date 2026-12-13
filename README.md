@@ -176,6 +176,8 @@ npm run build:release                # 校验 OAuth 配置并构建到 release/d
 
 上述浏览器测试使用 Ego 和隔离数据，并自动构建。构建会清空 `dist/`，请串行执行构建与浏览器测试。完整命令见 [package.json](package.json)。
 
+构建后运行 `npm run test:worker-size` 查看后台入口及所有静态依赖的原始字节数和逐文件 gzip 体积。检查按文件去重，后台总量上限为 1,350 kB，单文件上限为 500 kB。验证发行版可运行 `npm run test:worker-size -- release/dist`。
+
 单独验证智能分类时，先运行 `npm run build`，再运行 `npm run test:smart-classification-browser`。默认使用模拟服务。如需测试本机模型，可在运行测试前把 `CURATOR_QA_MODEL` 设为本机服务中的模型名，把 `CURATOR_QA_PORT` 设为端口号。测试只调用 `http://127.0.0.1:<端口>/v1/chat/completions`，使用虚构网页和四组隔离收藏，记录弹窗选择、后台实际去向、请求用时和令牌数。
 
 ## 反馈与许可
