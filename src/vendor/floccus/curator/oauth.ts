@@ -3,13 +3,14 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/.
  */
-import type { SyncOAuthAdapterType, SyncOAuthClient } from '../../../shared/sync/sync-contract'
+import type { SyncOAuthAdapterType, SyncOAuthClient, SyncOAuthResult } from '../../../shared/sync/sync-contract'
+import { requireDropboxAccountId } from '../src/lib/AccountAuthorization'
 
 const encode = (bytes: Uint8Array) => btoa(String.fromCharCode(...bytes)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '')
 const random = () => encode(crypto.getRandomValues(new Uint8Array(32)))
 
 /** Each attempt owns its client and PKCE values; a cancelled login changes nothing. */
-export async function authorizeOAuth(type: SyncOAuthAdapterType, client: SyncOAuthClient): Promise<{ refreshToken: string; username: string }> {
+export async function authorizeOAuth(type: SyncOAuthAdapterType, client: SyncOAuthClient): Promise<SyncOAuthResult> {
   const google = type === 'google-drive'
   const provider = google ? 'Google' : 'Dropbox'
   if (!chrome.identity?.launchWebAuthFlow) throw new Error('未授予账号登录权限，请重新点击登录。')
@@ -69,6 +70,7 @@ export async function authorizeOAuth(type: SyncOAuthAdapterType, client: SyncOAu
   const about = await account.json()
   return {
     refreshToken: credentials.refresh_token,
-    username: google ? about.user?.displayName || '' : about.name?.display_name || ''
+    username: google ? about.user?.displayName || '' : about?.name?.display_name || '',
+    ...(!google ? { dropboxAccountId: requireDropboxAccountId(about?.account_id, credentials.account_id) } : {})
   }
 }

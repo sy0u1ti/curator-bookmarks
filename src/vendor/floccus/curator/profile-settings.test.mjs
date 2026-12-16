@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { buildSyncEngine } from './build.mjs'
 
-test('Linkwarden order defaults and explicit settings survive creation, updates, export and import', async () => {
+async function withEngine(run) {
   const originalChrome = globalThis.chrome
   const originalTimeout = globalThis.setTimeout
   const timers = []
@@ -45,6 +45,46 @@ test('Linkwarden order defaults and explicit settings survive creation, updates,
     const { default: load } = await import(`data:text/javascript;base64,${Buffer.from(code).toString('base64')}`)
     const engine = load()
     await engine.start({ onLocalBookmarkCreate() {}, beforeLocalOverwrite: async () => {}, notificationIcon: 'fixture.png' })
+    await run(engine, stored)
+  } finally {
+    for (const timer of timers) clearTimeout(timer)
+    globalThis.setTimeout = originalTimeout
+    globalThis.chrome = originalChrome
+  }
+}
+
+test('Dropbox binds the account locally and rejects a different ID before replacing credentials', () =>
+  withEngine(async (engine, stored) => {
+    const settings = { type: 'dropbox', localRoot: '2', username: 'Same Name', bookmark_file: 'same.xbel' }
+    const personal = { dropboxAccountId: 'dbid:personal', refreshToken: 'personal-token' }
+    const work = { dropboxAccountId: 'dbid:work', refreshToken: 'work-token' }
+    const first = await engine.createProfile({ ...settings, ...personal })
+    const second = await engine.createProfile({ ...settings, ...work })
+    const saved = id => JSON.parse(stored['curatorSync:accounts'])[id]
+    await engine.updateProfile(first, { username: 'Renamed', dropboxAccountId: work.dropboxAccountId })
+    assert.equal(saved(first).dropboxAccountId, personal.dropboxAccountId)
+    assert.equal(saved(second).dropboxAccountId, work.dropboxAccountId)
+    await assert.rejects(engine.updateProfile(first, work), /Dropbox 账号不一致/)
+    await assert.rejects(engine.updateProfile(first, { refreshToken: 'unverified-token' }), /account_id/)
+    assert.equal(saved(first).refreshToken, personal.refreshToken)
+    await engine.updateProfile(first, { ...personal, refreshToken: 'renewed-token' })
+    assert.equal(saved(first).refreshToken, 'renewed-token')
+    const exported = await engine.exportProfiles([first])
+    assert.equal(exported[0].refreshToken, null)
+    assert.equal(exported[0].dropboxAccountId, undefined)
+    const imported = await engine.importProfiles([{ ...exported[0], ...work }])
+    assert.equal(saved(imported.ids[0]).dropboxAccountId, undefined)
+    assert.equal(imported.incomplete.reason, 'authorization')
+    stored['curatorSync:logs'] = ['dbid:personal', JSON.stringify({ account_id: 'dbid:other', dropboxAccountId: 'dbid:deleted' })]
+    for (const anonymous of [false, true]) {
+      const logs = await engine.getLogs(anonymous)
+      assert.match(logs.join(' '), /###/)
+      assert.doesNotMatch(logs.join(' '), /dbid:/)
+    }
+  }))
+
+test('Linkwarden order defaults and explicit settings survive creation, updates, export and import', () =>
+  withEngine(async (engine, stored) => {
     const settings = {
       type: 'linkwarden', url: 'https://fixture.invalid', localRoot: '2',
       serverFolder: 'Curator', password: 'fixture-token',
@@ -112,9 +152,4 @@ test('Linkwarden order defaults and explicit settings survive creation, updates,
     await engine.resetProfile(tabsId)
     assert.equal((await saved(tabsId)).data.ignoredBookmarks, 0)
     assert.equal(stored[`curatorSync:bookmarks[${tabsId}].continuation`], null)
-  } finally {
-    for (const timer of timers) clearTimeout(timer)
-    globalThis.setTimeout = originalTimeout
-    globalThis.chrome = originalChrome
-  }
-})
+  }))

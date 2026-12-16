@@ -275,11 +275,12 @@ export function SyncProfileEditor({ profile, onClose, onSaved, embedded = false,
       const result = await requestSync({
         type: 'sync:authorize',
         adapter: adapter.oauth!,
+        ...(type === 'dropbox' && profile ? { id: profile.id } : {}),
         ...(customOAuth ? { client: { clientId: client.clientId, ...(client.clientSecret ? { clientSecret: client.clientSecret } : {}) } } : {})
       })
       if (!alive.current) return
       setRefreshToken(result.refreshToken)
-      set({ username: result.username })
+      set({ username: result.username, dropboxAccountId: result.dropboxAccountId })
     }, '账号连接失败。')
   }
 

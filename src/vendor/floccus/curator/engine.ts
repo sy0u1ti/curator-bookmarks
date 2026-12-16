@@ -17,7 +17,7 @@ import Logger from '../src/lib/Logger'
 import PathHelper from '../src/lib/PathHelper'
 import BrowserTree from '../src/lib/browser/BrowserTree'
 import BrowserAccountStorage from '../src/lib/browser/BrowserAccountStorage'
-import { isOAuthAccount, needsAuthorization } from '../src/lib/AccountAuthorization'
+import { isOAuthAccount, needsAuthorization, requireDropboxAccountId } from '../src/lib/AccountAuthorization'
 import type { IAccountData } from '../src/lib/interfaces/AccountStorage'
 import SyncController from './SyncController'
 import { authorizeOAuth } from './oauth'
@@ -32,6 +32,7 @@ import {
   type SyncImportResult,
   type SyncOAuthAdapterType,
   type SyncOAuthClient,
+  type SyncOAuthResult,
   type SyncOAuthSettings,
   type SyncProfileInput,
   type SyncProfileView,
@@ -61,7 +62,7 @@ const LOGGED_TEXT_FIELD = /"(title|url|label|username|rootPath|serverRoot|server
 const LOGGED_TAGS = /"tags":\s*\[[^\]]*\]/g
 const LOGGED_PROFILE = /((?:for account|Checking account) ).*?(?= for pending changes|: (?:null|\{)|$)/
 const LOGGED_QUOTED = /“[^”]*”/g
-const LOGGED_SECRET_FIELD = /"(password|passphrase|refreshToken|refresh_token|access_token|client_secret|authorization)":\s*"(?:[^"\\]|\\.)*"/gi
+const LOGGED_SECRET_FIELD = /"(password|passphrase|refreshToken|refresh_token|access_token|client_secret|authorization|dropboxAccountId|account_id)":\s*"(?:[^"\\]|\\.)*"/gi
 
 /**
  * floccus' Logger.anonymizeLogs hashes `[title](url)`, the form an item is
@@ -123,7 +124,7 @@ function isAdapterType(type: unknown): type is SyncAdapterType {
  * Only what a profile's settings may contain. Where a sync got to and how it
  * went is the engine's own bookkeeping and never comes from outside.
  */
-function pickSettings(input: SyncProfileInput): IAccountData {
+function pickSettings(input: SyncProfileInput, previous?: IAccountData): IAccountData {
   const source = (input || {}) as Record<string, unknown>
   const data: IAccountData = {}
   for (const field of STRING_FIELDS) {
@@ -158,6 +159,10 @@ function pickSettings(input: SyncProfileInput): IAccountData {
   }
   if (typeof source.refreshToken === 'string' || source.refreshToken === null) {
     data.refreshToken = source.refreshToken
+  }
+  if ((previous?.type ?? source.type) === 'dropbox' && data.refreshToken &&
+      (previous?.dropboxAccountId || source.dropboxAccountId !== undefined)) {
+    data.dropboxAccountId = requireDropboxAccountId(source.dropboxAccountId, previous?.dropboxAccountId)
   }
   return data
 }
@@ -353,7 +358,7 @@ const engine: SyncEngine = {
   async updateProfile(id: string, input: SyncProfileInput): Promise<void> {
     return getController().maintainProfile(id, async account => {
     const oldData = account.getData()
-    const changes = pickSettings(input)
+    const changes = pickSettings(input, oldData)
     validateSettings({ ...oldData, ...changes })
     if ('localRoot' in changes && changes.localRoot !== 'tabs' && !(await BrowserTree.folderExists(changes.localRoot))) {
       throw new Error('请选择要同步的本地文件夹。')
@@ -469,7 +474,7 @@ const engine: SyncEngine = {
     }
   },
 
-  async authorize(type: SyncOAuthAdapterType, client?: SyncOAuthClient): Promise<{ refreshToken: string; username: string }> {
+  async authorize(type: SyncOAuthAdapterType, client?: SyncOAuthClient, id?: string): Promise<SyncOAuthResult> {
     if (authorizing) throw new Error('已有账号正在授权，请先完成或关闭授权窗口。')
     if (type !== 'google-drive' && type !== 'dropbox') {
       throw new Error('这种同步方式不需要授权。')
@@ -494,6 +499,10 @@ const engine: SyncEngine = {
     try {
       const nextClient = type === 'google-drive' ? { clientId, clientSecret } : { clientId }
       const result = await authorizeOAuth(type, nextClient)
+      if (type === 'dropbox' && id) {
+        const profile = (await Account.get(id)).getData()
+        requireDropboxAccountId(result.dropboxAccountId, profile.dropboxAccountId)
+      }
       const changedClient = clients[type]?.clientId && clients[type].clientId !== clientId
       clients[type] = nextClient
       if (client) await browser.storage.local.set({ [OAUTH_CLIENTS_ENTRY]: { ...custom, [type]: nextClient } })
@@ -512,7 +521,7 @@ const engine: SyncEngine = {
   async getLogs(anonymous: boolean): Promise<string[]> {
     const secrets = new Set<string>()
     for (const account of await Account.getAllAccounts()) {
-      for (const key of SYNC_SECRET_FIELDS) {
+      for (const key of [...SYNC_SECRET_FIELDS, 'dropboxAccountId']) {
         const value = account.getData()[key]
         if (typeof value === 'string' && value) secrets.add(value)
       }

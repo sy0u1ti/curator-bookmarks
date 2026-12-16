@@ -1,4 +1,6 @@
 import CachingAdapter from './Caching'
+import { requireDropboxAccountId } from '../AccountAuthorization'
+import type { IAccountData } from '../interfaces/AccountStorage'
 import Logger from '../Logger'
 import XbelSerializer from '../serializers/Xbel'
 import Crypto from '../Crypto'
@@ -98,6 +100,10 @@ export default class DropboxAdapter extends CachingAdapter {
     this.server = server
   }
 
+  override setData(data: IAccountData): void {
+    super.setData({ dropboxAccountId: this.server.dropboxAccountId, ...data })
+  }
+
   static async authorize(interactive = true) {
     if (!IS_BROWSER) {
       const result = await OAuth2Client.authenticate(OAuthConfig)
@@ -126,7 +132,10 @@ export default class DropboxAdapter extends CachingAdapter {
         throw new ParseResponseError(e.message)
       }
 
-      return { refresh_token, username: about.name.display_name }
+      return {
+        refresh_token, username: about?.name?.display_name || '',
+        dropboxAccountId: requireDropboxAccountId(about?.account_id, result.access_token_response.account_id)
+      }
     } else {
       const browser = (await import('../browser-api')).default
       const { isOrion } = await browser.storage.local.get({ 'isOrion': false })
@@ -214,7 +223,10 @@ export default class DropboxAdapter extends CachingAdapter {
         throw new ParseResponseError(e.message)
       }
 
-      return { refresh_token: json.refresh_token, username: about.name.display_name }
+      return {
+        refresh_token: json.refresh_token, username: about?.name?.display_name || '',
+        dropboxAccountId: requireDropboxAccountId(about?.account_id, json.account_id)
+      }
     }
   }
 
@@ -258,11 +270,16 @@ export default class DropboxAdapter extends CachingAdapter {
       throw new ParseResponseError(e.message)
     }
 
-    if (json.access_token) {
-      return json.access_token
-    } else {
-      throw new DropboxOAuthTokenError()
+    if (!json.access_token) throw new DropboxOAuthTokenError()
+    let accountId = json.account_id
+    if (accountId === undefined) {
+      const account = await this.request('POST', apiBaseUrl + '/users/get_current_account', 'null',
+        'application/json', { Authorization: 'Bearer ' + json.access_token }, true)
+      if (account.status !== 200) throw new HttpError(account.status, 'POST')
+      accountId = (await account.json())?.account_id
     }
+    this.server.dropboxAccountId = requireDropboxAccountId(accountId, this.server.dropboxAccountId)
+    return json.access_token
   }
 
   getLabel():string {

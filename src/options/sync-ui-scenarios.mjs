@@ -330,8 +330,13 @@ export async function runSyncInterfaceChecks(page, url, directory) {
     check(await page.evaluate(() => document.querySelector('[role="dialog"][aria-labelledby="sync-editor-title"] code')?.textContent.endsWith('.chromiumapp.org/')),
       `${width}: custom clients retain their redirect address in advanced settings`)
     await screenshot(`sync-${width}-editor-oauth-custom`)
-    await page.keyboard.press('Escape')
+    await click('[role="dialog"][aria-labelledby="sync-editor-title"] button:text-is("添加")')
     await page.waitForSelector('#sync-editor-title', { state: 'hidden' })
+    check(await page.evaluate(() => {
+      const data = window.__sync.calls.filter(call => call.type === 'sync:create').at(-1)?.data
+      return data?.type === 'dropbox' && data.username === 'Fixture Account' &&
+        data.dropboxAccountId === 'dbid:personal' && data.refreshToken === 'fixture-refresh'
+    }), `${width}: Dropbox account ID reaches the saved profile together with the refresh token`)
 
     // An existing profile: stored secrets are never filled in, removal needs a deliberate hold.
     await click('#settings-sync li button[aria-label^="同步设置："] >> nth=0')

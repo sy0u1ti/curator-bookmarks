@@ -13,7 +13,7 @@ import { isTest } from './isTest'
 import AsyncLock from 'async-lock'
 import CachingTreeWrapper from './CachingTreeWrapper'
 import { filterUnacceptedBookmarks } from './CacheTree'
-import { isOAuthAccount } from './AccountAuthorization'
+import { DropboxAccountError, isOAuthAccount } from './AccountAuthorization'
 import {
   ClientsideAdditionFailsafeError,
   ClientsideDeletionFailsafeError,
@@ -83,6 +83,7 @@ const VOLATILE_ACCOUNT_DATA = ['syncing', 'scheduled', 'error', 'isTransientErro
 
 function stripVolatileData(data: IAccountData): IAccountData {
   const cleanData = {...data}
+  delete cleanData.dropboxAccountId
   for (const key of VOLATILE_ACCOUNT_DATA) {
     delete cleanData[key]
   }
@@ -555,7 +556,7 @@ export default class Account {
       // worth retrying from where it stopped: re-initializing empties them,
       // and the next sync then takes every item for a new one -- resurrecting
       // deletions and duplicating items. Anything else is cleared and re-init()ed.
-      const keepsContinuation = !matchAllErrors(e, e => ![
+      const keepsContinuation = e instanceof DropboxAccountError || !matchAllErrors(e, e => ![
         new InterruptedSyncError().code,
         new NetworkError().code,
         // Don't throw away cache and mappings over a folder that may well come

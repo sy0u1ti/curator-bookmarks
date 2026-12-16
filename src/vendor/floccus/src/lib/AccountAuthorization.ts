@@ -11,6 +11,18 @@ import { IAccountData } from './interfaces/AccountStorage'
  */
 export const OAUTH_ACCOUNT_TYPES = ['google-drive', 'dropbox']
 
+export class DropboxAccountError extends Error {}
+
+export function requireDropboxAccountId(value: unknown, expected?: string): string {
+  if (typeof value !== 'string' || !value.trim()) {
+    throw new DropboxAccountError('无法读取 Dropbox 的 account_id，请重新登录。')
+  }
+  if (expected !== undefined && value !== expected) {
+    throw new DropboxAccountError('Dropbox 账号不一致，请选择原来的工作区。要同步其他工作区，请新建同步配置。')
+  }
+  return value
+}
+
 export function isOAuthAccount(data: IAccountData): boolean {
   return OAUTH_ACCOUNT_TYPES.includes(data.type)
 }

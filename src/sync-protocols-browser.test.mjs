@@ -90,7 +90,7 @@ try {
       assert.deepEqual((await send({type:'sync:oauth-settings'})).clients[adapter],savedClient,'failed authorization must preserve the working client')
     }
     await worker.evaluate(() => { globalThis.__oauthFailure=null })
-    definitions.push({type:adapter,refreshToken:result.refreshToken,username:result.username})
+    definitions.push({ type: adapter, ...result })
     results.push(`${adapter}: PKCE authorization, token exchange and account lookup (mocked)`)
     console.log('PASS '+results.at(-1))
   }

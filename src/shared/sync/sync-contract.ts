@@ -54,6 +54,7 @@ export interface SyncProfileData {
   failsafe?: boolean
   url?: string
   username?: string
+  dropboxAccountId?: string
   serverRoot?: string
   serverFolder?: string
   clickCountEnabled?: boolean
@@ -88,6 +89,12 @@ export interface SyncProfileView {
   /** Which secrets are stored. Their values never leave the service worker. */
   secrets: Record<SyncSecretField, boolean>
   data: SyncProfileData
+}
+
+export interface SyncOAuthResult {
+  refreshToken: string
+  username: string
+  dropboxAccountId?: string
 }
 
 export interface SyncOAuthClient {
@@ -133,7 +140,7 @@ export interface SyncEngine {
   importProfiles(profiles: unknown): Promise<SyncImportResult>
   testConnection(data: SyncProfileInput, id?: string): Promise<void>
   getOAuthSettings(): Promise<SyncOAuthSettings>
-  authorize(type: SyncOAuthAdapterType, client?: SyncOAuthClient): Promise<{ refreshToken: string; username: string }>
+  authorize(type: SyncOAuthAdapterType, client?: SyncOAuthClient, id?: string): Promise<SyncOAuthResult>
   getLogs(anonymous: boolean): Promise<string[]>
   clearLogs(): Promise<void>
   requestSync(id: string, mode: SyncRunMode): Promise<void>

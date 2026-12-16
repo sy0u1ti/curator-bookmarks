@@ -28,6 +28,7 @@ export interface IAccountData {
   nestedSync?: boolean
   failsafe?: boolean
   username?: string
+  dropboxAccountId?: string
   password?: string
   label?: string
   lastSync?: number

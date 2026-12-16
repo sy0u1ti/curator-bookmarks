@@ -211,7 +211,7 @@ export function registerBookmarkSync(hooks: BookmarkSyncHooks): BookmarkSync {
       case 'sync:import': return engine.importProfiles(message.profiles)
       case 'sync:test': return engine.testConnection(message.data, message.id)
       case 'sync:oauth-settings': return engine.getOAuthSettings()
-      case 'sync:authorize': return engine.authorize(message.adapter, message.client)
+      case 'sync:authorize': return engine.authorize(message.adapter, message.client, message.id)
       case 'sync:logs': return engine.getLogs(message.anonymous)
       case 'sync:clear-logs': return engine.clearLogs()
       case 'sync:cancel': return engine.cancel(message.id)

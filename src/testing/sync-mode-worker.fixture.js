@@ -35,7 +35,7 @@ globalThis.fetch = async (input, init) => {
     qaState.failNext--
     return new Response('QA temporary service failure', { status: 503 })
   }
-  if (qaState.gate) {
+  if (qaState.gate && (!qaState.gatePath || url.pathname === qaState.gatePath)) {
     qaState.held++
     await new Promise((resolve, reject) => {
       const signal = init?.signal || (typeof input === 'object' ? input.signal : undefined)
@@ -77,6 +77,7 @@ chrome.runtime.onMessage.addListener((message, sender, reply) => {
     if (message.action === 'fail-next') qaState.failNext = Number(message.count) || 0
     if (message.action === 'gate') {
       qaState.gate = Boolean(message.enabled)
+      qaState.gatePath = message.path
       if (!qaState.gate) for (const release of [...qaReleases]) release()
     }
     if (message.action === 'completion-gate') {

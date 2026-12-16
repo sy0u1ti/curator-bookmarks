@@ -44,7 +44,9 @@ async function scenario(type, options = {}, run = authorizeOAuth) {
       assert.equal(init.headers['Content-Type'], 'application/json')
       assert.equal(init.body, 'null', 'Dropbox requires a JSON null request body for current_account')
     }
-    return Response.json(type === 'google-drive' ? { user: { displayName: 'Test Google' } } : { name: { display_name: 'Test Dropbox' } })
+    return Response.json(options.account ?? (type === 'google-drive'
+      ? { user: { displayName: 'Test Google' } }
+      : { account_id: 'dbid:personal', name: { display_name: 'Test Dropbox' } }))
   }
   try {
     return await run(type, client, calls)
@@ -57,10 +59,25 @@ async function scenario(type, options = {}, run = authorizeOAuth) {
 for (const provider of ['google-drive', 'dropbox']) {
   test(`${provider}: S256 authorization, token exchange and account lookup`, async () => {
     assert.deepEqual(await scenario(provider), {
-      refreshToken: 'fixture-refresh', username: provider === 'google-drive' ? 'Test Google' : 'Test Dropbox'
+      refreshToken: 'fixture-refresh', username: provider === 'google-drive' ? 'Test Google' : 'Test Dropbox',
+      ...(provider === 'dropbox' ? { dropboxAccountId: 'dbid:personal' } : {})
     })
   })
 }
+
+test('Dropbox workspaces with identical email and display name keep distinct account IDs', async () => {
+  const shared = { name: { display_name: 'Same Name' }, email: 'shared@example.invalid' }
+  for (const account_id of ['dbid:personal', 'dbid:work']) {
+    const login = await scenario('dropbox', { account: { ...shared, account_id } })
+    assert.deepEqual(login, { refreshToken: 'fixture-refresh', username: 'Same Name', dropboxAccountId: account_id })
+  }
+  for (const account_id of [undefined, null, '', '   ', 123]) {
+    await assert.rejects(scenario('dropbox', { account: { ...shared, account_id } }), /account_id/)
+  }
+  await assert.rejects(scenario('dropbox', {
+    credentials: { access_token: 'access', refresh_token: 'refresh', account_id: 'dbid:work' }
+  }), /Dropbox 账号不一致/)
+})
 
 test('wrong callback origin, path and state are rejected before any token request', async () => {
   for (const callback of [
@@ -143,7 +160,7 @@ test('the real engine uses bundled clients, commits custom clients only after su
       tokens.push(new URLSearchParams(init.body))
       return Response.json({ access_token: 'fixture-access', refresh_token: 'fixture-refresh' })
     }
-    return Response.json({ user: { displayName: 'Fixture' }, name: { display_name: 'Fixture' } })
+    return Response.json({ user: { displayName: 'Fixture' }, name: { display_name: 'Fixture' }, account_id: 'dbid:work' })
   }
   try {
     const engine = load()
@@ -154,7 +171,7 @@ test('the real engine uses bundled clients, commits custom clients only after su
     await engine.authorize('google-drive')
     assert.equal(tokens.at(-1).get('client_id'), 'publisher-google')
     assert.equal(tokens.at(-1).get('client_secret'), 'publisher-secret')
-    await engine.authorize('dropbox')
+    assert.equal((await engine.authorize('dropbox')).dropboxAccountId, 'dbid:work')
     assert.equal(tokens.at(-1).get('client_id'), 'publisher-dropbox')
     assert.equal(stored['curatorSync:oauthClients'], undefined, 'default login must not convert publisher settings into custom overrides')
 

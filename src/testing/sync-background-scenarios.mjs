@@ -178,7 +178,7 @@ export async function runBackgroundChecks(task, config) {
       const result = await send({ type: 'sync:authorize', adapter, client: { clientId: 'fixture-client', clientSecret: 'fixture-secret' } })
       assert.equal(result.refreshToken, 'fixture-refresh')
       assert.match(result.username, /Fixture/)
-      definitions.push({ type: adapter, refreshToken: result.refreshToken, username: result.username })
+      definitions.push({ type: adapter, ...result })
     }
     note('Google and Dropbox complete S256 exchange and account lookup against local OAuth fixtures')
 

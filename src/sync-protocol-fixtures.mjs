@@ -14,6 +14,7 @@ export async function createSyncProtocolServer(directory, { controls = false } =
   const driveFiles = new Map()
   const webdavFiles = new Map()
   const dropboxFiles = new Map()
+  let dropboxAccountId = 'dbid:personal'
   let linkwardenVersion = '2.17.0'
   const linkwardenUser = { id: 1, name: 'Fixture user', collectionOrder: [], theme: 'dark' }
   const orderedLinks = collectionId => links
@@ -54,6 +55,11 @@ export async function createSyncProtocolServer(directory, { controls = false } =
       if (controls && route === '/__qa/fixture' && method === 'POST') {
         if (request.headers.authorization !== `Bearer ${controlToken}`) return reply(403)
         const { provider, file, action } = body
+        if (provider === 'dropbox' && action === 'account') {
+          dropboxAccountId = body.accountId
+          const fileRequests = requests.filter(entry => entry.route.includes('dropboxapi.com/2/') && !entry.route.endsWith('/users/get_current_account'))
+          return reply(200, { fileRequests: fileRequests.length })
+        }
         if (provider === 'linkwarden') {
           if (action === 'configure') {
             if ('version' in body) linkwardenVersion = body.version
@@ -313,7 +319,7 @@ export async function createSyncProtocolServer(directory, { controls = false } =
           if (method !== 'POST' || raw.toString() !== 'null' || !request.headers['content-type']?.startsWith('application/json')) {
             return reply(400, { error: 'Expected a JSON null request body' })
           }
-          return reply(200, { name: { display_name: 'Fixture Dropbox' } })
+          return reply(200, { account_id: dropboxAccountId, name: { display_name: 'Fixture Dropbox' }, email: 'shared@example.invalid' })
         }
         if (route.includes('/www.googleapis.com/')) {
           const upload = route.match(/\/upload\/drive\/v3\/files(?:\/([^/]+))?$/)

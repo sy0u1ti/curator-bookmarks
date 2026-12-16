@@ -77,7 +77,7 @@ Object.assign(window, {
   chrome: {
     runtime: {
       id: 'curator-sync-fixture', getURL: (value: string) => '/' + value, onMessage: event(),
-      async sendMessage(message: { type: string; ids?: string[]; id?: string; data?: Record<string, unknown>; profiles?: Record<string, unknown>[] }) {
+      async sendMessage(message: { type: string; adapter?: string; ids?: string[]; id?: string; data?: Record<string, unknown>; profiles?: Record<string, unknown>[] }) {
         sync.calls.push(message)
         if (sync.failNext) {
           const error = sync.failNext
@@ -161,7 +161,10 @@ Object.assign(window, {
             dropbox: { clientId: 'publisher-dropbox', hasSecret: false, available: true, source: 'bundled' }
           } } }
         }
-        if (message.type === 'sync:authorize') return { ok: true, result: { refreshToken: 'fixture-refresh', username: 'Fixture Account' } }
+        if (message.type === 'sync:authorize') return { ok: true, result: {
+          refreshToken: 'fixture-refresh', username: 'Fixture Account',
+          ...(message.adapter === 'dropbox' ? { dropboxAccountId: 'dbid:personal' } : {})
+        } }
         return { ok: true, result: message.type === 'sync:logs' ? [] : undefined }
       }
     },

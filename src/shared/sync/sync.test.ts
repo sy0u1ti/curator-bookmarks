@@ -39,11 +39,13 @@ test('the worker accepts only well-formed sync messages', () => {
   assert.deepEqual(parseSyncMessage({ type: 'sync:list', extra: 1 }), { value: { type: 'sync:list' } })
   assert.deepEqual(parseSyncMessage({ type: 'sync:run', id: 'a', mode: 'download' }), { value: { type: 'sync:run', id: 'a', mode: 'download' } })
   assert.deepEqual(parseSyncMessage({ type: 'sync:authorize', adapter: 'google-drive' }), { value: { type: 'sync:authorize', adapter: 'google-drive' } })
+  const reconnect = { type: 'sync:authorize', adapter: 'dropbox', id: 'existing' }
+  assert.deepEqual(parseSyncMessage(reconnect), { value: reconnect })
   for (const message of [
     null, { type: 'sync:unknown' }, { type: 'sync:run', id: 'a', mode: 'wipe' }, { type: 'sync:run', id: '', mode: 'normal' },
     { type: 'sync:delete', id: 5 }, { type: 'sync:update', id: 'a', data: [] }, { type: 'sync:export', ids: [] },
     { type: 'sync:import', profiles: ['x'] }, { type: 'sync:authorize', adapter: 'webdav', client: { clientId: 'x' } },
-    { type: 'sync:test', data: {}, id: 7 }
+    { type: 'sync:test', data: {}, id: 7 }, { ...reconnect, id: '' }
   ]) {
     assert.ok('error' in parseSyncMessage(message), JSON.stringify(message))
   }

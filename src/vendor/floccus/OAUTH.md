@@ -65,6 +65,18 @@ the client secret is not a substitute for PKCE or user consent.
 
 No Dropbox app secret is needed; Curator uses S256 PKCE and offline access.
 
+### Dropbox account identity
+
+`CURATOR_DROPBOX_CLIENT_ID` identifies the app. Each authorized profile gets its own
+`account_id` from Dropbox's [current account endpoint](https://docs.dropboxapi.com/dropbox-api/api-reference/user-endpoints/users/get-current-account).
+Curator stores it locally as `dropboxAccountId`. Email addresses and display names can
+be shared across workspaces. Only the display name is used for the connected-account label.
+
+Before accessing files, Curator checks the refreshed token's account ID, calling the
+current account endpoint if the token response omits it. A legacy profile learns its ID
+on the next sync. Reconnecting must select the same account. Create a separate profile
+for a different workspace. Profile exports omit both the ID and refresh token.
+
 ## Validate and distribute
 
 ```text

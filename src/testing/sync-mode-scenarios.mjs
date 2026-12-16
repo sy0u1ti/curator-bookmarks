@@ -82,7 +82,21 @@ export async function runDirectionalMatrix(a, b, definition, note) {
     const originals = []
     for (let index = 0; index < 5; index++) originals.push(await a.add(folderA.id, `Original ${index}`, prefix + index))
     await b.add(folderB.id, 'From B before first sync', prefix + 'from-b')
-    await a.sync(idA)
+    if (label === 'dropbox') {
+      const { held } = await a.control('gate', { enabled: true, path: '/2/files/get_metadata' })
+      try {
+        await a.send({ type: 'sync:run', id: idA, mode: 'normal' })
+        await a.page.waitForFunction(async before =>
+          (await chrome.runtime.sendMessage({ type: 'qa:sync-control', action: 'state' })).result.held > before,
+        held, { timeout: 15000 })
+        await a.list()
+      } finally {
+        await a.control('gate', { enabled: false })
+      }
+      const migrated = await a.wait(idA, 0)
+      assert.equal(migrated.data.dropboxAccountId, 'dbid:personal', 'A concurrent settings refresh must preserve the first binding')
+      await note(label, 'legacy-account-id', 'First sync persists the account ID while the settings page refreshes')
+    } else await a.sync(idA)
     await b.sync(idB)
     await a.sync(idA)
     await equal('initial two-way merge')
@@ -205,6 +219,7 @@ export async function runSyncModeChecks(task, config) {
       for (const device of Object.values(devices)) {
         const authorization = await device.send({ type: 'sync:authorize', adapter, client: { clientId: 'fixture-client', clientSecret: 'fixture-secret' } })
         assert.equal(authorization.refreshToken, 'fixture-refresh')
+        if (adapter === 'dropbox') assert.equal(authorization.dropboxAccountId, 'dbid:personal')
       }
       definitions.push({ type: adapter, username: `Fixture ${adapter}`, password: '', refreshToken: 'fixture-refresh' })
     }
@@ -228,6 +243,23 @@ export async function runSyncModeChecks(task, config) {
     for (const definition of variants.filter(definition => !config.adapters || config.adapters.includes(definition.name || definition.type))) {
       const run = await runDirectionalMatrix(devices.a, devices.b, definition, note)
       report.variants.push(run.label)
+      if (run.label === 'dropbox') {
+        const device = devices.a
+        const original = await device.profile(run.idA)
+        assert.equal(original.data.dropboxAccountId, 'dbid:personal', 'A legacy profile learns its ID on sync')
+        const switchAccount = accountId => fixture('dropbox', definition.bookmark_file, 'account', { accountId })
+        const before = await switchAccount('dbid:work')
+        await assert.rejects(device.send({ type: 'sync:authorize', adapter: 'dropbox', id: run.idA,
+          client: { clientId: 'other-client' } }), /Dropbox 账号不一致/)
+        assert.equal((await device.send({ type: 'sync:oauth-settings' })).clients.dropbox.clientId, 'fixture-client')
+        const mismatch = await device.sync(run.idA, 'normal', true)
+        assert.match(mismatch.data.error, /Dropbox 账号不一致/)
+        assert.equal(mismatch.data.lastSync, original.data.lastSync)
+        assert.equal(mismatch.data.dropboxAccountId, 'dbid:personal')
+        assert.deepEqual(await switchAccount('dbid:personal'), before, 'No file access on mismatch')
+        await device.sync(run.idA)
+        await note(run.label, 'account-id', 'Legacy binding, wrong-workspace rejection before file access and recovery')
+      }
       if (run.label.endsWith('-encrypted')) {
         const stored = await fixture(definition.type, definition.bookmark_file, 'read')
         assert.ok(stored.exists)

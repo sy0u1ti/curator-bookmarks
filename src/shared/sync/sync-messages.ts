@@ -2,6 +2,7 @@ import {
   type SyncImportResult,
   type SyncOAuthAdapterType,
   type SyncOAuthClient,
+  type SyncOAuthResult,
   type SyncOAuthSettings,
   type SyncProfileInput,
   type SyncProfileView,
@@ -21,7 +22,7 @@ export type SyncMessage =
   | { type: 'sync:import'; profiles: unknown[] }
   | { type: 'sync:test'; data: SyncProfileInput; id?: string }
   | { type: 'sync:oauth-settings' }
-  | { type: 'sync:authorize'; adapter: SyncOAuthAdapterType; client?: SyncOAuthClient }
+  | { type: 'sync:authorize'; adapter: SyncOAuthAdapterType; client?: SyncOAuthClient; id?: string }
   | { type: 'sync:logs'; anonymous: boolean }
   | { type: 'sync:clear-logs' }
   | { type: 'sync:run'; id: string; mode: SyncRunMode }
@@ -39,7 +40,7 @@ export interface SyncMessageResults {
   'sync:import': SyncImportResult
   'sync:test': void
   'sync:oauth-settings': SyncOAuthSettings
-  'sync:authorize': { refreshToken: string; username: string }
+  'sync:authorize': SyncOAuthResult
   'sync:logs': string[]
   'sync:clear-logs': void
   'sync:run': void
@@ -95,15 +96,18 @@ export function parseSyncMessage(message: unknown): { value: SyncMessage } | { e
       return isRecord(message.data) && (message.id === undefined || isId(message.id))
         ? { value: { type, data: message.data as SyncProfileInput, id: message.id as string | undefined } }
         : invalid
-    case 'sync:authorize':
+    case 'sync:authorize': {
       if (message.adapter !== 'google-drive' && message.adapter !== 'dropbox') return invalid
-      if (message.client === undefined) return { value: { type, adapter: message.adapter } }
+      if (message.id !== undefined && !isId(message.id)) return invalid
+      const profile = isId(message.id) ? { id: message.id } : {}
+      if (message.client === undefined) return { value: { type, adapter: message.adapter, ...profile } }
       return isRecord(message.client) &&
         typeof message.client.clientId === 'string'
         ? {
             value: {
               type,
               adapter: message.adapter,
+              ...profile,
               client: {
                 clientId: message.client.clientId,
                 ...(typeof message.client.clientSecret === 'string' ? { clientSecret: message.client.clientSecret } : {})
@@ -111,6 +115,7 @@ export function parseSyncMessage(message: unknown): { value: SyncMessage } | { e
             }
           }
         : invalid
+    }
     case 'sync:logs':
       return { value: { type, anonymous: message.anonymous !== false } }
     case 'sync:run':
