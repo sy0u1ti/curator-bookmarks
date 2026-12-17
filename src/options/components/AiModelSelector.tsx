@@ -114,7 +114,7 @@ export function AiModelSelector({
           />
           <ModelSelectorList
             aria-label="AI 模型候选列表"
-            filtering={Boolean(query.trim())}
+            query={query}
             flipSignature={open ? flipSignature : ''}
             highlightSyncKey={`${open ? 1 : 0}:${query}:${filteredModels.length}`}
           >

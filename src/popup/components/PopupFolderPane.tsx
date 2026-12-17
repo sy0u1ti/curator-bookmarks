@@ -26,7 +26,6 @@ import {
 } from '../popup-navigation-view-store'
 import {
   folderBranchClass,
-  folderCardActiveClass,
   folderCardClass,
   folderCountActiveClass,
   folderCountClass,
@@ -343,12 +342,12 @@ export function PopupFolderRow({
       <Button
         className={cx(
           folderCardClass,
-          row.active ? folderCardActiveClass : '',
           row.dimmed ? folderCardDimmedClass : '',
           dropOver ? folderCardDropOverClass : ''
         )}
         type="button"
         role="treeitem"
+        aria-label={`${row.title}，${row.countLabel} 个书签`}
         aria-expanded={row.expanded}
         aria-level={row.depth + 1}
         aria-selected={keyboardActive ? 'true' : 'false'}
@@ -364,10 +363,15 @@ export function PopupFolderRow({
           event.stopPropagation()
           onContextMenu?.(row, event.clientX, event.clientY, event.currentTarget)
         }}
-        onClick={() => onFolderFilter?.(row.root ? 'all' : row.folderId)}
+        onClick={event => {
+          // Transfer focus only on a completed click so arrow keys and F2
+          // start from the folder that actually opened.
+          event.currentTarget.focus({ preventScroll: true })
+          onFolderFilter?.(row.root ? 'all' : row.folderId)
+        }}
         unstyled
       >
-        <span className={row.depth === 0 ? rootFolderBranchClass : folderBranchClass} aria-hidden="true"></span>
+        <span className={cx('popup-folder-branch', row.depth === 0 ? rootFolderBranchClass : folderBranchClass)} aria-hidden="true"></span>
         <span className={folderMainClass}>
           <span className={folderTitleClass}>{row.title}</span>
           <span className={cx(folderCountClass, row.active ? folderCountActiveClass : '')} title={`${row.countLabel} 个书签`}>

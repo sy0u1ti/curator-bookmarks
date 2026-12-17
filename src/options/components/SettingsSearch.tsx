@@ -1,6 +1,7 @@
 import { Combobox } from '@base-ui/react/combobox'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Icon } from '../../ui/icons/Icon'
+import { getHighlightTerms, HighlightedText } from '../../ui/base/HighlightedText'
 import { MenuHighlightTracker } from '../../ui/motion/MenuHighlightTracker'
 import { MotionPanel } from '../../ui/motion/MotionPanel'
 import { SECTION_META } from '../shared-options/constants'
@@ -13,6 +14,7 @@ export function SettingsSearch({ onNavigate }: { onNavigate: (hash: string) => v
   const [open, setOpen] = useState(false)
   const [composing, setComposing] = useState(false)
   const items = useMemo(() => searchSettings(query), [query])
+  const terms = useMemo(() => getHighlightTerms(query), [query])
   const shortcutHint = typeof navigator !== 'undefined' && /mac|iphone|ipad/i.test(navigator.platform || navigator.userAgent)
     ? '⌘K'
     : 'Ctrl K'
@@ -110,7 +112,7 @@ export function SettingsSearch({ onNavigate }: { onNavigate: (hash: string) => v
           <Combobox.Positioner className="options-settings-search-positioner" side="bottom" align="start" sideOffset={8} collisionPadding={16}>
             <Combobox.Popup
               finalFocus={false}
-              render={<MotionPanel variant="popover" className="options-settings-search-popup" />}
+              render={<MotionPanel variant="popover" className="options-settings-search-popup ds-popover-surface rounded-ds-menu" />}
             >
               <Combobox.Empty className="options-settings-search-empty">没有匹配的设置</Combobox.Empty>
               <div ref={listContainerRef} className="options-settings-search-list-wrap curator-menu-has-highlight">
@@ -123,9 +125,11 @@ export function SettingsSearch({ onNavigate }: { onNavigate: (hash: string) => v
                 <Combobox.List className="options-settings-search-list">
                   {(item: SettingsSearchItem) => (
                     <Combobox.Item className="options-settings-search-item" key={item.id} value={item}>
-                      <span className="min-w-0 truncate">{item.label}</span>
+                      <span className="min-w-0 truncate"><HighlightedText terms={terms} text={item.label} /></span>
                       {item.label !== SECTION_META[item.section].title &&
-                        <span className="options-settings-search-section">{SECTION_META[item.section].title}</span>}
+                        <span className="options-settings-search-section">
+                          <HighlightedText terms={terms} text={SECTION_META[item.section].title} />
+                        </span>}
                     </Combobox.Item>
                   )}
                 </Combobox.List>

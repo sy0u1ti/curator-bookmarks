@@ -76,21 +76,24 @@ export function PopupKeyboardHelpDialog() {
   return (
     <DialogOverlay open={open} onOpenChange={setPopupKeyboardHelpOpen} keepMounted={false} className="fixed inset-0 z-[200] grid place-items-center p-3">
       <DialogBackdrop className="absolute inset-0 bg-ds-overlay" />
-      <DialogPanel id="popup-keyboard-help-dialog" className="relative flex max-h-[calc(100dvh-24px)] w-full max-w-lg flex-col overflow-hidden rounded-ds-card border border-ds-border bg-ds-surface-2 p-0 text-ds-text-primary shadow-[inset_0_1px_0_var(--ds-rim-specular),var(--ds-shadow-dialog)]" initialFocus={() => document.getElementById('popup-keyboard-help-title')}>
-        <header className="flex shrink-0 items-center justify-between gap-3 border-b border-ds-border-subtle px-5 py-3.5">
-          <DialogTitle id="popup-keyboard-help-title" tabIndex={-1} className="m-0 text-base font-semibold outline-none">键盘操作</DialogTitle>
+      <DialogPanel id="popup-keyboard-help-dialog" className="ds-modal-surface relative flex max-h-[min(504px,calc(100dvh-24px))] w-full max-w-[480px] flex-col overflow-hidden rounded-ds-modal text-ds-text-primary" initialFocus={() => document.getElementById('popup-keyboard-help-title')}>
+        <header className="flex shrink-0 items-center justify-between gap-3 px-4 pt-3 pb-2">
+          <DialogTitle id="popup-keyboard-help-title" tabIndex={-1} className="m-0 flex items-center gap-2 text-base font-semibold outline-none">
+            <Icon name="Keyboard" size={17} aria-hidden="true" />
+            键盘操作
+          </DialogTitle>
           <CloseButton label="关闭键盘帮助" size="icon-sm" variant="ghost" iconSize={16} onClick={() => setPopupKeyboardHelpOpen(false)} />
         </header>
-        <div className="popup-kbd-help-body ds-scrollbar min-h-0 flex-1 overflow-y-auto overscroll-contain px-5 pt-4 pb-6">
-          <div className="grid gap-5">
+        <div className="popup-kbd-help-body ds-scrollbar min-h-0 flex-1 overflow-y-auto overscroll-contain px-4">
+          <div className="grid divide-y divide-ds-border-subtle">
             {shortcutGroups.map((group) => (
-              <section className="grid gap-2" key={group.title} aria-label={group.title}>
+              <section className="grid gap-1 py-3 first:pt-1" key={group.title} aria-label={group.title}>
                 <h3 className="m-0 text-xs font-semibold tracking-[0.02em] text-ds-text-muted">{group.title}</h3>
-                <dl className="m-0 divide-y divide-ds-border-subtle/70 text-[13px]">
+                <dl className="m-0 text-[13px]">
                   {group.rows.map(([key, label]) => (
-                    <div key={key} className="grid grid-cols-[minmax(128px,0.72fr)_minmax(0,1fr)] items-center gap-3 py-2">
+                    <div key={key} className="grid min-h-8 grid-cols-[minmax(0,0.72fr)_minmax(0,1fr)] items-center gap-3 py-1">
                       <dt className="min-w-0">
-                        <kbd className="inline-flex max-w-full items-center rounded-ds-xs border border-ds-border bg-ds-surface-3/85 px-1.5 py-0.5 font-mono text-[11px] font-medium leading-4 text-ds-text-primary shadow-[var(--ds-shadow-keycap)]">{key}</kbd>
+                        <kbd className="inline-flex max-w-full items-center rounded-ds-xs border border-ds-border-subtle bg-ds-app px-1.5 py-0.5 font-mono text-[11px] font-medium leading-4 text-ds-text-primary">{key}</kbd>
                       </dt>
                       <dd className="m-0 text-ds-text-secondary">{label}</dd>
                     </div>
@@ -100,7 +103,7 @@ export function PopupKeyboardHelpDialog() {
             ))}
           </div>
         </div>
-        <footer className="flex shrink-0 items-center justify-between gap-3 border-t border-ds-border-subtle bg-ds-surface-1/60 px-5 py-3">
+        <footer className="flex shrink-0 items-center justify-between gap-3 border-t border-ds-border-subtle px-4 py-3">
           <p className="m-0 text-xs text-ds-text-muted">全局快捷键可在设置页“快捷键”中调整。</p>
           <Button size="sm" variant="secondary" onClick={() => setPopupKeyboardHelpOpen(false)}>关闭帮助</Button>
         </footer>
@@ -182,7 +185,7 @@ export function PopupWorkspaceTools() {
       <span className={HERO_NARROW_MENU_CLASS}>
         <OptionActionsMenu iconOnly label="更多工具" triggerId="popup-more-tools-narrow" actions={narrowActions} popupWidthClass={HERO_MENU_WIDTH_CLASS} />
       </span>
-      {error && <div className="absolute right-0 top-full z-[120] mt-2 w-[300px] max-w-[calc(100vw-28px)] rounded-ds-lg border border-ds-danger/35 bg-ds-surface-2 ds-inset-panel text-xs text-ds-text-primary [filter:var(--ds-filter-popover)]" role="alert">
+      {error && <div className="ds-popover-surface absolute right-0 top-full z-[120] mt-2 w-[300px] max-w-[calc(100vw-28px)] rounded-ds-menu ds-inset-panel text-xs text-ds-text-primary" role="alert">
         <div className="flex items-start gap-2.5">
           <span className="mt-0.5 grid size-6 flex-none place-items-center rounded-full bg-ds-danger-soft text-ds-danger-text" aria-hidden="true">
             <Icon name="AlertTriangle" size={13} />

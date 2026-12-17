@@ -31,6 +31,7 @@
   --color-ds-border-subtle: var(--ds-border-subtle);
   --color-ds-border-hover: var(--ds-border-hover);
   --color-ds-overlay: var(--ds-overlay);
+  --color-ds-border-overlay: var(--ds-border-overlay);
   --color-ds-text-primary: var(--ds-text-primary);
   --color-ds-text-secondary: var(--ds-text-secondary);
   --color-ds-text-muted: var(--ds-text-muted);
@@ -62,6 +63,8 @@
   --radius-ds-full: var(--ds-radius-full);
   --radius-ds-control: var(--ds-radius-control);
   --radius-ds-menu: var(--ds-radius-menu);
+  --radius-ds-modal: var(--ds-radius-modal);
+  --radius-ds-workspace: var(--ds-radius-workspace);
   --radius-ds-card: var(--ds-radius-card);
   --radius-ds-dialog: var(--ds-radius-dialog);
 
@@ -107,6 +110,23 @@
   padding: calc(var(--ds-inset-card) - var(--ds-stroke-width));
 }
 
+@utility ds-inset-workspace {
+  padding: calc(20px - var(--ds-stroke-width));
+}
+
 @utility ds-inset-dialog {
   padding: calc(var(--ds-inset-dialog) - var(--ds-stroke-width));
+}
+
+/* Share paint across portals. Size, corner radius and scrolling belong to the host. */
+@utility ds-modal-surface {
+  background-color: var(--ds-surface-1);
+  border: var(--ds-stroke-width) solid var(--ds-border-overlay);
+  box-shadow: var(--ds-shadow-dialog);
+}
+
+@utility ds-popover-surface {
+  background-color: var(--ds-surface-1);
+  border: var(--ds-stroke-width) solid var(--ds-border-overlay);
+  box-shadow: var(--ds-shadow-popover);
 }

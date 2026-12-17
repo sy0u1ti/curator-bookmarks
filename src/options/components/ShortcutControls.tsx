@@ -16,7 +16,7 @@ import { ShortcutList } from './ShortcutList.js'
 import { useShortcutControlsState } from './shortcut-store.js'
 
 const SHORTCUT_STATUS_BASE_CLASS =
-  'inline-flex min-h-6 shrink-0 items-center justify-center whitespace-nowrap rounded-full border px-2.5 text-xs font-medium leading-none tracking-[0]'
+  'inline-flex min-h-6 shrink-0 items-center justify-center whitespace-nowrap rounded-full border px-2.5 text-xs font-medium leading-none tracking-[0] transition-colors duration-ds-standard ease-ds-standard motion-reduce:transition-none'
 const SHORTCUT_STATUS_TONE_CLASSES: Record<string, string> = {
   danger: 'border-ds-danger/35 bg-ds-danger-soft text-ds-danger-text',
   muted: 'border-ds-border bg-ds-page text-ds-text-secondary',

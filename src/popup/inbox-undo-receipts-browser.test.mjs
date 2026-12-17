@@ -113,7 +113,9 @@ async function seed(page, label) {
 
 const activityRoot = surface => surface === 'options' ? '[data-toast-id^="options-undo-"]:not([data-ending-style])' : surface === 'newtab' ? '#newtab-inbox-popover' : '#popup-activity'
 const undoButton = (surface, retry = false) => {
-  const label = retry && surface !== 'options' ? '重试撤销' : '撤销'
+  // The options toast renders its text inside StableLabel.
+  if (surface === 'options') return activityRoot(surface) + ' button:enabled:has-text("撤销")'
+  const label = retry ? '重试撤销' : '撤销'
   return activityRoot(surface) + (['popup', 'sidepanel'].includes(surface) ? ' #popup-activity-action' : ' button') + ':text-is("' + label + '")'
 }
 const moveButton = (surface, item) => surface === 'options' ? 'article:has(a[href="' + item.url + '"]) button[data-variant="primary"]'
@@ -241,6 +243,8 @@ export async function checkInboxReceipts(task, config) {
       await openSurface(owner, base, surface, 'A-' + surface)
       await other.waitForSelector(moveButton('options', data.second) + ':enabled')
       const moveA = await review(owner, surface, data.first)
+      // The second window must finish removing A before clicking B in its new position.
+      await other.waitForSelector(moveButton('options', data.first), { state: 'detached' })
       const moveB = await review(other, 'options', data.second, true)
       assert.notEqual(moveA, moveB)
       const before = await readState(control, data)

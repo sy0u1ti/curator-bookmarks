@@ -1,6 +1,6 @@
 import { useLayoutEffect, useRef, type RefObject } from 'react'
 import { prefersReducedMotion } from '../../shared/motion'
-import { CONTINUITY_EASE_REORDER, CONTINUITY_EASE_SETTLE, isKeyboardMotionInput, readBoxRect, REDUCED_MOTION_FADE_MS } from './continuity'
+import { animateSearchResult, CONTINUITY_EASE_REORDER, CONTINUITY_EASE_SETTLE, isKeyboardMotionInput, readBoxRect, REDUCED_MOTION_FADE_MS } from './continuity'
 
 export interface UseListFlipOptions {
   /** Attribute holding the stable item key (e.g. `data-popup-row-key`). */
@@ -9,6 +9,9 @@ export interface UseListFlipOptions {
   itemSelector: string
   /** Joined keys in display order; a change means the list was mutated. */
   signature: string
+  /** Keep reordering local to a single filter or query. */
+  scope?: string
+  group?: { key: string; revealSelector?: string }
   /** Skip animation during drags, loading states or other transient layouts. */
   disabled?: boolean
   /** Move duration for surviving rows. */
@@ -58,6 +61,8 @@ export function useListFlip(
   const previousRef = useRef(new Map<string, RowSnapshot>())
   const scrolledRef = useRef<number | null>(null)
   const signatureRef = useRef<string | null>(null)
+  const previousGroup = useRef(options.group?.key)
+  const previousScope = useRef(options.scope)
 
   const ghosts = useRef(new Map<string, () => void>())
   const lastWidth = useRef(0)
@@ -71,7 +76,12 @@ export function useListFlip(
   useLayoutEffect(() => {
     const container = containerRef.current
     const previous = previousRef.current
-    const mutated = signatureRef.current !== null && signatureRef.current !== signature
+    const scopeChanged = previousScope.current !== options.scope
+    previousScope.current = options.scope
+    const group = options.group
+    const groupChanged = previousGroup.current !== undefined && group !== undefined && previousGroup.current !== group.key
+    previousGroup.current = group?.key
+    const mutated = signatureRef.current !== null && (signatureRef.current !== signature || groupChanged || scopeChanged)
     signatureRef.current = signature
     if (!container || disabled) {
       for (const row of previous.values()) row.animation?.cancel()
@@ -117,9 +127,33 @@ export function useListFlip(
     }
     previousRef.current = next
     for (const [key, remove] of ghosts.current) {
-      if (next.has(key) || scrolledAway || resized) remove()
+      if (next.has(key) || scrolledAway || resized || groupChanged || scopeChanged) remove()
     }
-    if (!mutated || !previous.size || resized || scrolledAway) return
+    if (scopeChanged) {
+      for (const [key, row] of next) {
+        if (previous.has(key) || row.rect.top >= lastHeight.current || row.rect.top + row.rect.height <= 0) continue
+        row.animation = animateSearchResult(row.node)
+      }
+      return
+    }
+    if (!mutated || !previous.size || resized || (scrolledAway && !groupChanged)) return
+    const revealSelector = groupChanged ? group.revealSelector : undefined
+    if (groupChanged && !revealSelector) return
+    if (revealSelector && !prefersReducedMotion() && !isKeyboardMotionInput()) {
+      let index = 0
+      for (const row of next.values()) {
+        if (row.rect.top >= bounds.height / scale || index >= 12) break
+        if (row.rect.top + row.rect.height <= 0) continue
+        const content = row.node.querySelector(revealSelector)
+        if (!content) continue
+        row.animation = content.animate([
+          { opacity: .1, transform: 'translate3d(-14px, 5px, 0)' },
+          { opacity: 1, transform: 'translate3d(1px, 0, 0)', offset: .76 },
+          { opacity: 1, transform: 'none' }
+        ], { duration: 285, delay: Math.min(index++, 7) * 22, fill: 'backwards', easing: 'ease-out' })
+      }
+      return
+    }
     const motionDuration = isKeyboardMotionInput() ? keyboardDuration : duration
     if (motionDuration <= 0) return
     const reduced = prefersReducedMotion()

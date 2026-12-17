@@ -347,8 +347,32 @@ export async function runPopupFolderManagementChecks(task, config) {
     const initialOrder = await readSortChildren()
     assert.equal(initialOrder[2].title, '保留子目录', 'subfolder starts at index 2')
 
+    // Release over a different bookmark. Neither row should acquire selection.
+    const [firstRow, secondRow] = await page.evaluate(() =>
+      [...document.querySelectorAll('.t-skel-content .popup-main-row .popup-list-button')].slice(0, 2).map(button => {
+        const box = button.getBoundingClientRect()
+        return { x: box.left + 32, y: box.top + box.height / 2 }
+      })
+    )
+    await page.mouse.move(secondRow.x, secondRow.y)
+    await page.mouse.down()
+    await page.mouse.move(firstRow.x, firstRow.y)
+    await page.mouse.up()
+    await settleUi(page)
+    const canceledPress = await page.evaluate(() => {
+      const list = document.querySelector('.t-skel-content .popup-main-list')
+      const hovered = getComputedStyle(list.querySelector('.popup-list-button:hover'))
+      return {
+        active: Boolean(list.querySelector('.popup-list-button[data-active="true"]')),
+        background: hovered.backgroundColor,
+        border: hovered.borderColor
+      }
+    })
+    assert.deepEqual(canceledPress, { active: false, background: 'rgba(0, 0, 0, 0)', border: 'rgba(0, 0, 0, 0)' })
+
     await page.click('.t-skel-content #popup-folder-sort-menu')
     await page.waitForSelector('loc=role:menuitem[name="按名称（A → Z）"]', { state: 'visible', timeout: TIMEOUT })
+    await settleUi(page)
     await page.click('loc=role:menuitem[name="按名称（A → Z）"]')
     await page.waitForSelector('#popup-activity-action', { state: 'visible', timeout: TIMEOUT })
     const afterAsc = await readSortChildren()
@@ -474,6 +498,43 @@ export async function runPopupFolderManagementChecks(task, config) {
     await settleUi(page)
     await page.screenshot({ path: `${output}/03-multi-select-dock.png` })
 
+    // A failed second move must leave the two unprocessed rows selected and the first move undoable.
+    const originalIds = await page.evaluate(async id =>
+      (await chrome.bookmarks.getChildren(id)).map(item => item.id), seed.sortFolder.id)
+    await page.click('#popup-selection-move')
+    await page.waitForSelector('#move-modal', { state: 'visible', timeout: TIMEOUT })
+    await page.evaluate(() => {
+      if (!window.__curatorQa) throw new Error('Expected isolated QA bookmarks')
+      const move = chrome.bookmarks.move
+      let count = 0
+      window.__curatorQa.restoreMove = () => { chrome.bookmarks.move = move }
+      chrome.bookmarks.move = (...args) => {
+        if (++count === 2) throw new Error('模拟移动中断')
+        return move(...args)
+      }
+    })
+    try {
+      await page.click(`#move-folder-list button[data-select-folder="${seed.archiveTarget.id}"]`)
+      await page.waitForSelector('#move-modal', { state: 'hidden', timeout: TIMEOUT })
+      await page.waitForFunction(() => document.body.innerText.includes('还有 2 个未移动'), undefined, { timeout: TIMEOUT })
+    } finally {
+      await page.evaluate(() => {
+        window.__curatorQa.restoreMove()
+        delete window.__curatorQa.restoreMove
+      })
+    }
+    await waitForDockText(page, '已选 2 项')
+    await page.click('#popup-activity-action')
+    await page.waitForFunction(async ({ id, expected }) => {
+      const children = await chrome.bookmarks.getChildren(id)
+      return children.length === expected.length && children.every((item, index) => item.id === expected[index])
+    }, { id: seed.sortFolder.id, expected: originalIds }, { timeout: TIMEOUT })
+    await page.waitForFunction(() => document.querySelectorAll('.t-skel-content .popup-main-row').length === 4, undefined, { timeout: TIMEOUT })
+    await settleUi(page)
+    await page.mouse.click(swipePoints[0].x, swipePoints[0].y)
+    await waitForDockText(page, '已选 3 项')
+    report.interruptedBatchMoveAndUndo = true
+
     await page.click('#popup-selection-move')
     await page.waitForSelector('#move-modal', { state: 'visible', timeout: TIMEOUT })
     assert.equal(await page.evaluate(() => document.getElementById('move-modal-title')?.textContent?.trim()), '批量移动书签')
@@ -496,6 +557,11 @@ export async function runPopupFolderManagementChecks(task, config) {
     // 7. Multi-select in search results: Ctrl+A select all, batch delete to Recycle Bin + Undo, Escape exit.
     await page.fill('#search-input', 'Zeta')
     await page.waitForFunction(() => document.querySelectorAll('#popup-search-results [role="row"]').length === 2, undefined, { timeout: TIMEOUT })
+    const activeResult = () => page.evaluate(() => document.querySelector('#popup-search-results [data-active="true"]')?.dataset.bookmarkId)
+    const beforeHover = await activeResult()
+    assert.ok(beforeHover)
+    await page.hover('#popup-search-results [role="row"]:not([data-active="true"]) .popup-row-copy')
+    assert.equal(await activeResult(), beforeHover, 'hovering another search result must preserve the Enter target')
     await page.click('.t-skel-content #popup-selection-mode-toggle')
     await page.waitForSelector('#popup-selection-dock', { state: 'visible', timeout: TIMEOUT })
     await page.focus('#popup-search-results [role="row"] button >> nth=0')

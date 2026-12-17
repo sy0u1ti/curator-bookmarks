@@ -1,5 +1,5 @@
 // Highlights decorate text without changing its font metrics or spacing.
-const HIGHLIGHT_MARK_CLASS = 'inline box-decoration-clone rounded-[0.12em] bg-ds-text-primary/[0.12] p-0 align-baseline text-ds-text-primary shadow-none [font:inherit]'
+const HIGHLIGHT_MARK_CLASS = 'curator-search-match inline box-decoration-clone rounded-[0.12em] bg-ds-text-primary/[0.12] p-0 align-baseline text-ds-text-primary shadow-none [font:inherit]'
 
 /** Renders `text` with every occurrence of the search terms wrapped in a mark.
  * The popup and the options folder picker share this so their highlight rules

@@ -9,6 +9,10 @@ import {
   type SearchAutocompleteSource
 } from '../shared/search-autocomplete.js'
 import type {
+  QuickTagCreateCandidate,
+  TagInputCandidate
+} from '../shared/quick-tag-picker.js'
+import type {
   PopupContentViewModel,
   PopupFolderPickerState,
   PopupSmartClassifierViewModel
@@ -66,10 +70,6 @@ export interface PopupContentActionDetail {
   value?: string
 }
 
-export interface PopupContentResultHoverDetail {
-  index: number
-}
-
 export interface PopupSmartClassifierActionDetail {
   action: string
   currentPageAction?: string
@@ -102,6 +102,7 @@ export interface PopupChromeView {
     title: string
   }
   viewCaption: string
+  viewCaptionPending: boolean
 }
 
 export interface PopupChromeActionDetail {
@@ -160,8 +161,11 @@ export interface PopupModalsView {
     pathChanged: boolean
     saveDisabled: boolean
     saveLabel: string
-    suggestedTags: string[]
+    tagAlreadyAdded: string
+    tagCandidates: TagInputCandidate[]
+    tagCreateCandidate: QuickTagCreateCandidate | null
     tagInput: string
+    tagLimitReached: boolean
     tagsDisabled: boolean
     title: string
     titleDisabled: boolean
@@ -280,7 +284,8 @@ export const EMPTY_POPUP_CHROME_VIEW: PopupChromeView = {
     query: '',
     title: 'AI 语义搜索：需要先配置 AI 服务'
   },
-  viewCaption: ''
+  viewCaption: '',
+  viewCaptionPending: false
 }
 
 export const EMPTY_POPUP_CONTENT_CHANGE_DETAIL: PopupContentChangeDetail = {
@@ -322,8 +327,11 @@ export const EMPTY_POPUP_MODALS_VIEW: PopupModalsView = {
     pathChanged: false,
     saveDisabled: true,
     saveLabel: '未修改',
-    suggestedTags: [],
+    tagAlreadyAdded: '',
+    tagCandidates: [],
+    tagCreateCandidate: null,
     tagInput: '',
+    tagLimitReached: false,
     tagsDisabled: false,
     title: '',
     titleDisabled: false,
@@ -424,7 +432,6 @@ interface PopupActionHandlers {
   autoAnalyzeStatus?: (detail: PopupAutoAnalyzeStatusActionDetail) => void
   chrome?: (detail: PopupChromeActionDetail) => void
   content?: (detail: PopupContentActionDetail) => void
-  contentResultHover?: (detail: PopupContentResultHoverDetail) => void
   folderPicker?: (detail: PopupFolderPickerActionDetail) => void
   modal?: (detail: PopupModalActionDetail) => void
   smartClassifier?: (detail: PopupSmartClassifierActionDetail) => void
@@ -497,6 +504,10 @@ export function getPopupSmartClassifierSnapshot(): PopupSmartClassifierViewModel
 
 export function getPopupContentSnapshot(): PopupContentChangeDetail {
   return popupViewStore.getState().content
+}
+
+export function getPopupModalsSnapshot(): PopupModalsView {
+  return popupViewStore.getState().modals
 }
 
 export function subscribePopupContentChange(listener: (detail: PopupContentChangeDetail) => void): () => void {
@@ -592,10 +603,6 @@ export function dispatchPopupContentChange(
 
 export function dispatchPopupContentAction(detail: PopupContentActionDetail): void {
   popupActionHandlers.content?.({ ...detail })
-}
-
-export function dispatchPopupContentResultHover(index: number): void {
-  popupActionHandlers.contentResultHover?.({ index })
 }
 
 export function dispatchPopupSmartClassifierChange(state: PopupSmartClassifierViewModel): void {

@@ -37,9 +37,13 @@
   --glass-saturation: 1.15;
   --glass-brightness: 1;
   --glass-highlight: calc(var(--newtab-glass-highlight) * 0.45);
-  --glass-shadow: 0 22px 48px -18px rgba(0, 0, 0, 0.62), 0 4px 14px -6px rgba(0, 0, 0, 0.38);
-  border-color: var(--newtab-panel-border);
+  --glass-shadow: var(--ds-shadow-popover);
+  border-color: var(--ds-border-overlay);
   text-shadow: none;
+}
+
+.newtab-glass[data-glass-tone="panel"].curator-overlay-panel--dialog {
+  --glass-shadow: var(--ds-shadow-dialog);
 }
 
 .newtab-glass[data-glass-tone="panel"][data-type="error"] {

@@ -1,6 +1,6 @@
 import { memo, useCallback, useEffect, useRef, type RefObject } from 'react'
 import { getMotionAwareScrollBehavior } from '../../shared/motion'
-import { computeNextScrollToTopVisible } from '../../ui/base/ScrollToTopButton'
+import { computeNextScrollToTopVisible, updateScrollMeter } from '../../ui/base/ScrollToTopButton'
 import { Icon } from '../../ui/icons/Icon'
 
 const POPUP_SCROLL_TOP_THRESHOLD = 260
@@ -46,6 +46,7 @@ export const PopupScrollToTop = memo(function PopupScrollToTop({
 }) {
   const slotRef = useRef<HTMLDivElement | null>(null)
   const buttonRef = useRef<HTMLButtonElement | null>(null)
+  const meterRef = useRef<HTMLSpanElement>(null)
   const visibleRef = useRef(false)
   const suppressedRef = useRef(suppressed)
   suppressedRef.current = suppressed
@@ -58,6 +59,7 @@ export const PopupScrollToTop = memo(function PopupScrollToTop({
       threshold: POPUP_SCROLL_TOP_THRESHOLD,
       suppressed: suppressedRef.current
     })
+    if (next && list) updateScrollMeter(meterRef.current, list)
     const expected = next ? 'true' : 'false'
     if (
       next === visibleRef.current &&
@@ -136,6 +138,7 @@ export const PopupScrollToTop = memo(function PopupScrollToTop({
         data-visible="false"
         onClick={handleClick}
       >
+        <span ref={meterRef} className="curator-scroll-top-meter" aria-hidden="true" />
         <Icon name="ArrowUp" size={14} className="curator-scroll-top-icon" aria-hidden="true" />
       </button>
     </div>

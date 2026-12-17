@@ -1,4 +1,4 @@
-import { resolveAiApiStyle } from './ai-provider-url.js'
+import { resolveAiApiStyle, type ResolvedAiApiStyle } from './ai-provider-url.js'
 import type { ModelsDevMatch } from './models-dev.js'
 /**
  * 推理强度能力解析。
@@ -51,11 +51,6 @@ const STRENGTH_ORDER: ReasoningEffortId[] = [
   'max'
 ]
 const CAPABILITY_LEVEL_ORDER: ReasoningEffortId[] = ['none', ...STRENGTH_ORDER]
-const KNOWN_EFFORTS = new Set<ReasoningEffortId>([
-  'default',
-  'none',
-  ...STRENGTH_ORDER
-])
 
 /** 可持久化的单模型能力，由模型列表接口的元数据提取。 */
 export interface ModelReasoningCapability {
@@ -100,26 +95,19 @@ export interface ReasoningProviderContext {
   modelMetadata?: ModelsDevMatch | null
 }
 
-export type ReasoningTransportKind =
-  | 'flat_effort'
-  | 'nested_effort'
-  | 'anthropic_effort'
-  | 'effort_with_thinking'
-  | 'effort_with_enable_thinking'
-  | 'effort_inside_thinking'
-  | 'thinking_toggle'
-  | 'minimax_adaptive'
-  | 'enable_thinking'
-  | 'fixed_with_budget'
-  | 'fixed'
-  | 'unsupported'
+export type ExplicitReasoningEffort = Exclude<ReasoningEffortId, 'default'>
+type ThinkingBudgets = Partial<Record<Exclude<ExplicitReasoningEffort, 'none'>, number>>
 
 /** runtime 写请求体时使用；与设置页的 provider profile 来自同一套路由。 */
-export interface ReasoningTransport {
-  kind: ReasoningTransportKind
-  effortField?: 'flat' | 'nested'
-  budgetByEffort?: Partial<Record<ReasoningEffortId, number>>
-}
+export type ReasoningTransport =
+  | { kind: 'flat_effort' | 'nested_effort' | 'anthropic_effort' | 'effort_inside_thinking' | 'minimax_adaptive' | 'fixed' | 'unsupported' }
+  | { kind: 'effort_with_thinking' | 'effort_with_enable_thinking'; effortField: 'flat' | 'nested' }
+  | { kind: 'thinking_toggle' | 'enable_thinking'; budgetByEffort?: ThinkingBudgets }
+  | { kind: 'fixed_with_budget'; budgetByEffort: ThinkingBudgets }
+  | { kind: 'gemini_budget'; budgetByEffort: ThinkingBudgets }
+  | { kind: 'gemini_level' | 'gemini_interactions' }
+
+export type ReasoningTransportKind = ReasoningTransport['kind']
 
 interface ProviderReasoningMatch {
   profile?: ModelReasoningProfile
@@ -249,18 +237,14 @@ const REASONING_RULES: ReasoningRule[] = [
 ]
 
 const FALLBACK_PROFILE: ModelReasoningProfile = {
-  supported: true,
-  levels: ['default', 'low', 'medium', 'high'],
+  supported: false,
+  levels: ['default'],
   source: 'fallback',
-  note: '服务商未公开该模型的档位，按兼容协议提供默认、轻度、中、高；若服务商拒绝会明确报错，不会偷偷退回默认'
+  note: '暂未确认该模型支持哪些推理档位，使用服务商默认设置。可重新获取模型列表更新能力信息。'
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return Boolean(value) && typeof value === 'object' && !Array.isArray(value)
-}
-
-function hasOwn(record: Record<string, unknown>, key: string): boolean {
-  return Object.prototype.hasOwnProperty.call(record, key)
 }
 
 type KnownReasoningProvider =
@@ -582,14 +566,23 @@ function isSiliconFlowToggleModel(model: string, chinaGateway: boolean): boolean
 }
 
 function getProviderReasoningMatch(
-  modelValue: unknown,
-  context: ReasoningProviderContext = {}
+  model: string,
+  context: ReasoningProviderContext & { apiStyle: ResolvedAiApiStyle }
 ): ProviderReasoningMatch | null {
-  const model = getReasoningCapabilityKey(modelValue)
   const provider = getKnownReasoningProvider(context.baseUrl)
-  const resolvedStyle = resolveAiApiStyle({ baseUrl: context.baseUrl, apiStyle: context.apiStyle ?? 'chat_completions' })
+  const resolvedStyle = context.apiStyle
   const apiStyle = resolvedStyle === 'responses' ? 'responses' : 'chat_completions'
   if (resolvedStyle === 'anthropic_messages') return { transport: { kind: 'anthropic_effort' } }
+  if (resolvedStyle === 'gemini_interactions') return { transport: { kind: 'gemini_interactions' } }
+  if (resolvedStyle === 'gemini') {
+    if (!/gemini-2[._-]5[-._/]/.test(model)) return { transport: { kind: 'gemini_level' } }
+    const pro = /gemini-2[._-]5-pro/.test(model)
+    const levels: ReasoningEffortId[] = pro ? ['default', ...LOW_TO_HIGH] : ['default', 'none', ...LOW_TO_HIGH]
+    const transport: ReasoningTransport = { kind: 'gemini_budget', budgetByEffort: { low: 1024, medium: 8192, high: pro ? 32768 : 24576 } }
+    return /gemini-2[._-]5-(?:pro|flash)/.test(model)
+      ? makeProviderMatch(transport, { levels, mandatory: pro, note: '按 Gemini 2.5 的思考预算调节，默认使用模型自身设置。' })
+      : { transport }
+  }
 
   if (provider === 'openai') {
     if (/gpt-5(?:\.\d+)?-pro(?:[-._/]|$)/.test(model) && apiStyle !== 'responses') {
@@ -2277,9 +2270,10 @@ function getProviderReasoningMatch(
   return null
 }
 
-function normalizeEffortId(value: unknown): ReasoningEffortId | null {
-  const normalized = String(value ?? '').trim().toLowerCase() as ReasoningEffortId
-  return KNOWN_EFFORTS.has(normalized) ? normalized : null
+export function normalizeEffortId(value: unknown): ReasoningEffortId | null {
+  if (typeof value !== 'string') return null
+  const normalized = value.trim().toLowerCase()
+  return Object.hasOwn(REASONING_EFFORT_LABELS, normalized) ? normalized as ReasoningEffortId : null
 }
 
 function normalizeCapabilityLevels(value: unknown): ReasoningEffortId[] {
@@ -2374,12 +2368,12 @@ function parseSupportedFlag(value: unknown): boolean | null {
 }
 
 function extractCapabilityFromEntry(entry: Record<string, unknown>): ModelReasoningCapability | null {
+  const capabilities = isRecord(entry.capabilities) ? entry.capabilities : null
+  if ([entry.reasoning, entry.effort, capabilities?.reasoning, capabilities?.effort]
+    .some((flag) => parseSupportedFlag(flag) === false)) return { levels: [] }
   const reasoning = isRecord(entry.reasoning) ? entry.reasoning : null
-  if (reasoning && hasOwn(reasoning, 'supported_efforts')) {
-    const rawLevels = reasoning.supported_efforts
-    const levels = rawLevels === null
-      ? CAPABILITY_LEVEL_ORDER.slice()
-      : normalizeCapabilityLevels(rawLevels)
+  if (reasoning && (Array.isArray(reasoning.supported_efforts) || typeof reasoning.supported_efforts === 'string')) {
+    const levels = normalizeCapabilityLevels(reasoning.supported_efforts)
     const defaultEffort = normalizeEffortId(reasoning.default_effort)
       ?? (reasoning.default_enabled === false ? 'none' : null)
     return normalizeModelReasoningCapability({
@@ -2400,13 +2394,9 @@ function extractCapabilityFromEntry(entry: Record<string, unknown>): ModelReason
     })
   }
 
-  const capabilities = isRecord(entry.capabilities) ? entry.capabilities : null
   const effort = capabilities && isRecord(capabilities.effort) ? capabilities.effort : null
   if (effort) {
-    if (parseSupportedFlag(effort) === false) {
-      return { levels: [] }
-    }
-    const explicitLevels = STRENGTH_ORDER.filter((level) => parseSupportedFlag(effort[level]) === true)
+    const explicitLevels = CAPABILITY_LEVEL_ORDER.filter((level) => parseSupportedFlag(effort[level]) === true)
     if (explicitLevels.length) {
       return normalizeModelReasoningCapability({
         levels: explicitLevels,
@@ -2469,18 +2459,23 @@ function createRuleProfile(rule: ReasoningRule): ModelReasoningProfile {
 
 function createMetadataProfile(
   capability: ModelReasoningCapability,
-  ruleProfile: ModelReasoningProfile | null
+  ruleProfile: ModelReasoningProfile | null,
+  transport?: ReasoningTransport
 ): ModelReasoningProfile {
+  const mandatory = capability.mandatory ?? ruleProfile?.mandatory
+  const supported = capability.levels.filter(level => {
+    if (level === 'none') return !mandatory && (transport?.kind !== 'gemini_budget' || !ruleProfile?.mandatory)
+    if (level === 'default') return false
+    return transport?.kind !== 'gemini_budget' || transport.budgetByEffort[level] !== undefined
+  })
   const declaredDefaultEffort = capability.defaultEffort ?? ruleProfile?.defaultEffort
-  const defaultEffort = declaredDefaultEffort && capability.levels.includes(declaredDefaultEffort)
+  const defaultEffort = declaredDefaultEffort && supported.includes(declaredDefaultEffort)
     ? declaredDefaultEffort
     : undefined
   // A capability list without a declared default does not imply its first
   // (lowest) effort is the provider default. Keep an explicit default option
   // so UI and runtime both preserve omission instead of silently sending low.
-  const levels: ReasoningEffortId[] = !defaultEffort && capability.levels.length
-    ? ['default', ...capability.levels]
-    : capability.levels.slice()
+  const levels: ReasoningEffortId[] = !defaultEffort && supported.length ? ['default', ...supported] : supported
   const labels = levels.map((level) => REASONING_EFFORT_LABELS[level]).join('、')
   const note = levels.length > 1
     ? `已从服务商模型元数据识别 ${levels.length} 档：${labels}`
@@ -2490,7 +2485,7 @@ function createMetadataProfile(
   return {
     levels,
     defaultEffort,
-    mandatory: capability.mandatory ?? ruleProfile?.mandatory,
+    mandatory,
     supported: levels.length > 1,
     source: 'metadata',
     note,
@@ -2511,7 +2506,7 @@ function findRuleProfile(model: string): ModelReasoningProfile | null {
 
 function acceptsEffortMetadata(match: ProviderReasoningMatch | null): boolean {
   return !match || (match.allowMetadataOverride === true && match.transport.kind === 'unsupported') || [
-    'flat_effort', 'nested_effort', 'anthropic_effort',
+    'flat_effort', 'nested_effort', 'anthropic_effort', 'gemini_level', 'gemini_interactions', 'gemini_budget',
     'effort_with_thinking', 'effort_with_enable_thinking', 'effort_inside_thinking'
   ].includes(match.transport.kind)
 }
@@ -2530,7 +2525,7 @@ function getCatalogReasoningMatch(
   const options = metadata.reasoningOptions
   if (metadata.reasoning !== false && !options) return null
   const fallback = provider?.profile ?? rule
-  const transport = provider?.transport ?? getEffortTransport(resolveAiApiStyle(context))
+  const transport = provider?.transport ?? getEffortTransport(context.apiStyle)
   const effort = options?.find((option) => option.type === 'effort')
   const toggle = options?.some((option) => option.type === 'toggle')
   const budget = options?.find((option) => option.type === 'budget_tokens')
@@ -2543,12 +2538,14 @@ function getCatalogReasoningMatch(
     const levels = normalizeCapabilityLevels(effort.values)
     if (!levels.length) return null
     if (toggle && fallback?.levels.includes('none') && !levels.includes('none')) levels.unshift('none')
-    profile = createMetadataProfile({ levels }, fallback ? { ...fallback, optionLabels: undefined, optionHints: undefined } : null)
+    profile = createMetadataProfile({ levels }, fallback ? { ...fallback, optionLabels: undefined, optionHints: undefined } : null, transport)
     profile = { ...profile, source: 'models_dev', note: '推理档位来自 models.dev 的当前服务商资料' }
-  } else if (budget && transport.budgetByEffort && fallback) {
+  } else if (budget && 'budgetByEffort' in transport && transport.budgetByEffort && fallback) {
+    const budgets = transport.budgetByEffort
     const levels = fallback.levels.filter((level) => {
-      if (level === 'default' || level === 'none') return true
-      const tokens = transport.budgetByEffort?.[level]
+      if (level === 'default') return false
+      if (level === 'none') return true
+      const tokens = budgets[level]
       return tokens !== undefined && tokens >= (budget.min ?? 0) && tokens <= (budget.max ?? Infinity)
     })
     profile = {
@@ -2580,56 +2577,47 @@ function getCatalogReasoningMatch(
   return { profile, transport: selectedTransport }
 }
 
+function resolveReasoningSupport(
+  model: unknown,
+  capability: ModelReasoningCapability | null | undefined,
+  context: ReasoningProviderContext
+): { profile: ModelReasoningProfile; transport: ReasoningTransport } {
+  const normalized = getReasoningCapabilityKey(model)
+  const apiStyle = resolveAiApiStyle({ baseUrl: context.baseUrl, apiStyle: context.apiStyle ?? 'chat_completions' })
+  const resolved = { baseUrl: context.baseUrl, apiStyle, modelMetadata: context.modelMetadata }
+  const provider = normalized ? getProviderReasoningMatch(normalized, resolved) : null
+  const rule = normalized ? findRuleProfile(normalized) : null
+  const fallback = provider?.profile ?? rule
+  const declared = normalizeModelReasoningCapability(capability)
+  const transport = provider?.transport ?? getEffortTransport(apiStyle)
+  if (declared && !declared.levels.length) {
+    return { profile: createMetadataProfile(declared, fallback), transport: { kind: 'unsupported' } }
+  }
+  if (declared && acceptsEffortMetadata(provider)) {
+    return {
+      profile: createMetadataProfile(declared, fallback, transport),
+      transport: transport.kind === 'unsupported' ? getEffortTransport(apiStyle) : transport
+    }
+  }
+  const catalog = getCatalogReasoningMatch(normalized, resolved, provider, rule)
+  if (catalog?.profile) return { profile: catalog.profile, transport: catalog.transport }
+  return { profile: fallback ?? { ...FALLBACK_PROFILE, levels: ['default'] }, transport }
+}
+
 export function getModelReasoningProfile(
   model: unknown,
   capability?: ModelReasoningCapability | null,
   context: ReasoningProviderContext = {}
 ): ModelReasoningProfile {
-  const normalized = getReasoningCapabilityKey(model)
-  const ruleProfile = normalized ? findRuleProfile(normalized) : null
-  const providerMatch = normalized ? getProviderReasoningMatch(normalized, context) : null
-  const normalizedCapability = normalizeModelReasoningCapability(capability)
-  if (normalizedCapability && (!normalizedCapability.levels.length || acceptsEffortMetadata(providerMatch))) {
-    return createMetadataProfile(
-      normalizedCapability,
-      providerMatch?.profile ?? ruleProfile
-    )
-  }
-  const catalogMatch = getCatalogReasoningMatch(normalized, context, providerMatch, ruleProfile)
-  if (catalogMatch?.profile) return catalogMatch.profile
-  if (providerMatch?.profile) return providerMatch.profile
-  if (normalizedCapability) return createMetadataProfile(normalizedCapability, ruleProfile)
-  return ruleProfile ?? { ...FALLBACK_PROFILE, levels: FALLBACK_PROFILE.levels.slice() }
+  return resolveReasoningSupport(model, capability, context).profile
 }
 
-/**
- * 获取最终请求协议。官方直连端点优先使用厂商字段；未知自定义网关仍按其
- * OpenAI-compatible API 类型发送，若拒绝则由 runtime 显式报错。
- */
 export function getReasoningTransport(
   model: unknown,
   context: ReasoningProviderContext = {},
   capability?: ModelReasoningCapability | null
 ): ReasoningTransport {
-  const providerMatch = getProviderReasoningMatch(model, context)
-  const normalizedCapability = normalizeModelReasoningCapability(capability)
-  if (normalizedCapability && !normalizedCapability.levels.length) return { kind: 'unsupported' }
-  if (normalizedCapability && providerMatch?.allowMetadataOverride && providerMatch.transport.kind === 'unsupported') {
-    return getEffortTransport(resolveAiApiStyle(context))
-  }
-  const metadataWins = normalizedCapability && acceptsEffortMetadata(providerMatch)
-  const normalized = getReasoningCapabilityKey(model)
-  const catalogMatch = !metadataWins ? getCatalogReasoningMatch(normalized, context, providerMatch, findRuleProfile(normalized)) : null
-  if (catalogMatch) return catalogMatch.transport
-  if (providerMatch) {
-    return {
-      ...providerMatch.transport,
-      budgetByEffort: providerMatch.transport.budgetByEffort
-        ? { ...providerMatch.transport.budgetByEffort }
-        : undefined
-    }
-  }
-  return getEffortTransport(context.apiStyle)
+  return resolveReasoningSupport(model, capability, context).transport
 }
 
 export interface ReasoningEffortOption {
@@ -2652,7 +2640,10 @@ export function getReasoningEffortOptions(
   capability?: ModelReasoningCapability | null,
   context: ReasoningProviderContext = {}
 ): ReasoningEffortOption[] {
-  const profile = getModelReasoningProfile(model, capability, context)
+  return getProfileOptions(getModelReasoningProfile(model, capability, context))
+}
+
+function getProfileOptions(profile: ModelReasoningProfile): ReasoningEffortOption[] {
   const levels: ReasoningEffortId[] = profile.levels.length ? profile.levels : ['default']
   return levels.map((id) => ({
     id,
@@ -2671,7 +2662,10 @@ export function resolveReasoningEffortForModel(
   capability?: ModelReasoningCapability | null,
   context: ReasoningProviderContext = {}
 ): ReasoningEffortId {
-  const profile = getModelReasoningProfile(model, capability, context)
+  return selectProfileEffort(getModelReasoningProfile(model, capability, context), value)
+}
+
+function selectProfileEffort(profile: ModelReasoningProfile, value: unknown): ReasoningEffortId {
   const normalized = normalizeEffortId(value) ?? 'default'
   if (profile.levels.includes(normalized)) {
     return normalized
@@ -2701,4 +2695,15 @@ export function resolveReasoningEffortForModel(
     }
   }
   return profile.levels[0] ?? 'default'
+}
+
+export function resolveAiReasoning(settings: ReasoningProviderContext & {
+  model: string
+  reasoningCapabilities?: unknown
+  reasoningEffort?: ReasoningEffortId
+}) {
+  const capability = getModelReasoningCapability(settings.reasoningCapabilities, settings.model)
+  const { profile, transport } = resolveReasoningSupport(settings.model, capability, settings)
+  const effort = selectProfileEffort(profile, settings.reasoningEffort)
+  return { profile, transport, effort, options: getProfileOptions(profile) }
 }

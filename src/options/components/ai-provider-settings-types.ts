@@ -1,4 +1,5 @@
 import type { AiProviderModelToolsState } from './ai-provider-model-tools-types.js'
+import type { ReasoningEffortId, ReasoningEffortOption } from '../../shared/ai-reasoning.js'
 import type { ActionFeedback } from '../../shared/action-feedback.js'
 import type { ModelsDevMatch } from '../../shared/models-dev.js'
 import type { ModelsDevSyncError } from '../../shared/models-dev-cache.js'
@@ -52,9 +53,9 @@ export interface AiProviderSettingsState {
     lastError: ModelsDevSyncError | ''
     match: ModelsDevMatch | null
   }
-  reasoningEffort: string
+  reasoningEffort: ReasoningEffortId
   reasoningEffortNote: string
-  reasoningEffortOptions: Array<{ id: string; label: string; hint: string }>
+  reasoningEffortOptions: ReasoningEffortOption[]
   reasoningEffortSupported: boolean
   revealApiKey: boolean
   saveDisabled: boolean

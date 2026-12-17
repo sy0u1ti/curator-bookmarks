@@ -34,17 +34,33 @@ export function computeNextScrollToTopVisible({
   return currentVisible ? scrollTop >= hideAt : scrollTop >= showAt
 }
 
+function mostScrolledTarget(
+  targets: ReadonlyArray<RefObject<HTMLElement | null> | undefined>
+): HTMLElement | null {
+  let target: HTMLElement | null = null
+  for (const ref of targets) {
+    const element = ref?.current
+    if (element && element.scrollTop > (target?.scrollTop ?? 0)) target = element
+  }
+  return target
+}
+
 export function readMaxScrollTop(
   targets: ReadonlyArray<RefObject<HTMLElement | null> | undefined>
 ): number {
-  let maxScrollTop = 0
-  for (const ref of targets) {
-    const scrollTop = ref?.current?.scrollTop ?? 0
-    if (scrollTop > maxScrollTop) {
-      maxScrollTop = scrollTop
-    }
+  return mostScrolledTarget(targets)?.scrollTop ?? 0
+}
+
+// Reuse the visibility frame. Only the meter needs to repaint when a
+// percentage changes, even in a long, virtualized list.
+export function updateScrollMeter(meter: HTMLElement | null, target: HTMLElement) {
+  if (!meter) return
+  const range = target.scrollHeight - target.clientHeight
+  const progress = range > 0 ? Math.min(100, Math.round(100 * target.scrollTop / range)) : 0
+  const value = `${progress}%`
+  if (meter.style.getPropertyValue('--scroll-progress') !== value) {
+    meter.style.setProperty('--scroll-progress', value)
   }
-  return maxScrollTop
 }
 
 export interface UseScrollToTopOptions {
@@ -61,10 +77,12 @@ export function useScrollToTop({
   syncKey
 }: UseScrollToTopOptions): {
   visible: boolean
+  meterRef: RefObject<HTMLSpanElement | null>
   scrollToTop: () => void
   syncVisibility: () => void
 } {
   const [visible, setVisible] = useState(false)
+  const meterRef = useRef<HTMLSpanElement>(null)
   const visibleRef = useRef(false)
   const targetsRef = useRef(targets)
   targetsRef.current = targets
@@ -72,12 +90,14 @@ export function useScrollToTop({
   suppressedRef.current = suppressed
 
   const syncVisibility = useCallback(() => {
+    const target = mostScrolledTarget(targetsRef.current)
     const next = computeNextScrollToTopVisible({
-      scrollTop: readMaxScrollTop(targetsRef.current),
+      scrollTop: target?.scrollTop ?? 0,
       currentVisible: visibleRef.current,
       threshold,
       suppressed: suppressedRef.current
     })
+    if (next && target) updateScrollMeter(meterRef.current, target)
     if (next !== visibleRef.current) {
       visibleRef.current = next
       setVisible(next)
@@ -136,7 +156,7 @@ export function useScrollToTop({
     }
   }, [])
 
-  return { visible, scrollToTop, syncVisibility }
+  return { visible, meterRef, scrollToTop, syncVisibility }
 }
 
 export function useScrollToTopFocusGuard(
@@ -163,6 +183,7 @@ export function useScrollToTopFocusGuard(
 
 export interface ScrollToTopButtonProps {
   id?: string
+  meterRef?: RefObject<HTMLSpanElement | null>
   visible: boolean
   onClick: () => void
   label?: string
@@ -175,6 +196,7 @@ export interface ScrollToTopButtonProps {
 
 export function ScrollToTopButton({
   id,
+  meterRef,
   visible,
   onClick,
   label = '回到顶部',
@@ -203,6 +225,7 @@ export function ScrollToTopButton({
       data-visible={visible ? 'true' : 'false'}
       onClick={onClick}
     >
+      {meterRef && <span ref={meterRef} className="curator-scroll-top-meter" aria-hidden="true" />}
       <Icon name="ArrowUp" size={iconSize} className="curator-scroll-top-icon" aria-hidden="true" />
     </button>
   )

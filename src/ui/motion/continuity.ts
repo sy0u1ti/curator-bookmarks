@@ -1,4 +1,4 @@
-import { getMotionEasing, prefersReducedMotion } from '../../shared/motion'
+import { getMotionDurationMs, getMotionEasing, prefersReducedMotion } from '../../shared/motion'
 import { isTouchMotionInput } from '../../shared/motion-preferences'
 import { rowWrapFrames } from './drag-motion'
 
@@ -26,6 +26,21 @@ export interface TriggerOriginMetrics {
 
 export function isKeyboardMotionInput(): boolean {
   return typeof document !== 'undefined' && document.documentElement.dataset.motionInput === 'keyboard'
+}
+
+export function animateSearchResult(element: HTMLElement): Animation | undefined {
+  if (prefersReducedMotion()) return
+  return element.animate([{ opacity: 0.76 }, { opacity: 1 }], {
+    duration: isKeyboardMotionInput() ? 100 : getMotionDurationMs('--ds-motion-feedback', 120),
+    easing: CONTINUITY_EASE_SETTLE
+  })
+}
+
+// A stable ref runs once per keyed result. CSS entrance transitions can restart
+// when React moves the same row to a new rank while the user types.
+export function revealSearchResult(element: HTMLElement | null) {
+  const fade = element && animateSearchResult(element)
+  if (fade) return () => fade.cancel()
 }
 
 export function getExpansionTiming() {

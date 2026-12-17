@@ -175,7 +175,7 @@ export async function checkFolderContext(task, { origin, shots, only }) {
         for (const glyph of receipt.ink) assert.ok(glyph.width > 0 && glyph.rects === 1 && glyph.fits && glyph.left >= glyph.slotLeft - 1 && glyph.right <= glyph.slotRight + 1, JSON.stringify(glyph))
         const archiveRows = receipt.geometry.options.filter(row => row.text === 'in:归档')
         assert.equal(archiveRows.length, words.length)
-        assert.ok(archiveRows.every(row => row.height === 30 && row.primaryFits))
+        assert.ok(archiveRows.every(row => Math.abs(row.height - 30) < 0.01 && row.primaryFits))
         const names = (await page.cdp('Accessibility.getFullAXTree')).nodes.filter(node => !node.ignored && node.role?.value === 'option').map(node => node.name?.value || '').filter(name => name.includes('in:归档'))
         for (const word of words) assert.equal(names.filter(name => name.includes(word)).length, 1)
         receipt.ax = names; receipt.selections = []
@@ -206,7 +206,9 @@ export async function checkFolderContext(task, { origin, shots, only }) {
       assert.equal(first.viewport, viewport); assert.ok(first.listWidth > 0 && first.overflow <= 1)
       const verifyLines = (view, word) => {
         for (const row of view.options) {
-          assert.equal(row.text, word); assert.equal(row.height, 30); assert.equal(row.count, '1')
+          assert.equal(row.text, word)
+          assert.ok(Math.abs(row.height - 30) < 0.01, `Expected a 30px folder suggestion, measured ${row.height}px`)
+          assert.equal(row.count, '1')
           assert.ok(row.primaryFits && row.aliasFits && row.aliasX >= row.primaryRight - 1 && row.aliasRight < row.countRight && row.countRight <= row.rowRight)
           assert.ok(Math.abs(row.countRight - view.options[0].countRight) <= 1)
         }

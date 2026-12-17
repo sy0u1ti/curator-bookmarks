@@ -3,7 +3,7 @@ import {
   markNewtabFaviconReady
 } from './newtab-favicon-readiness.js'
 import { readFaviconContrast } from './favicon-contrast.js'
-import { getBookmarkInitial, getBookmarkInitialStyle } from '../shared/favicon-cache.js'
+import { getBookmarkInitial, getBookmarkInitialStyle, isChromeFaviconSource, matchesChromeDefaultFavicon } from '../shared/favicon-cache.js'
 
 export const NEWTAB_BOOKMARK_PREBOOT_ROOT_ID = 'newtab-bookmark-preboot'
 export const NEWTAB_BOOKMARK_PREBOOT_STORAGE_KEY = 'curatorNewTabBookmarkPreboot'
@@ -762,7 +762,6 @@ function createNewtabBookmarkPrebootTile(
   iconShell.appendChild(fallback)
 
   if (item.faviconSrc) {
-    fallback.dataset.hidden = 'true'
     const loadAttributes = getNewtabBookmarkPrebootFaviconLoadAttributes(renderIndex)
     const image = documentRef.createElement('img')
     image.className = 'newtab-bookmark-preboot-favicon'
@@ -773,10 +772,14 @@ function createNewtabBookmarkPrebootTile(
     image.fetchPriority = loadAttributes.fetchPriority
     image.loading = loadAttributes.loading
     let checked = false
-    const revealImage = (withoutTransition = false) => {
+    const revealImage = async (withoutTransition = false) => {
       if (checked) return
       checked = true
       const source = image.src
+      if (isChromeFaviconSource(source) && await matchesChromeDefaultFavicon(source, image)) {
+        markNewtabFaviconNotReady(source)
+        return
+      }
       iconShell.dataset.iconContrast = readFaviconContrast(image, source)
       markNewtabFaviconReady(source)
       if (withoutTransition) {

@@ -20,7 +20,7 @@ import type { PopupFolderPickerState, PopupFolderTreeOptionViewModel } from './P
 
 const pickerRowClass = cx(folderRowClass, 'popup-folder-picker-row')
 const toggleButtonClass = [
-  'popup-folder-picker-toggle absolute top-1 z-[2] inline-flex h-[26px] w-[18px] items-center justify-center rounded-ds-sm border-0 bg-transparent p-0 text-ds-text-muted outline-none',
+  'popup-folder-picker-toggle absolute top-[3px] z-[2] inline-flex h-[26px] w-[18px] items-center justify-center rounded-ds-sm border-0 bg-transparent p-0 text-ds-text-muted outline-none',
   'hover:text-ds-text-primary focus-visible:text-ds-text-primary',
   'disabled:pointer-events-none disabled:opacity-50'
 ].join(' ')
@@ -34,7 +34,7 @@ export function PopupFolderPicker({
   onClearQuery,
   onFolderSelect,
   onFolderToggle,
-  rowHeight = 34,
+  rowHeight = 32,
   startIndex = 0,
   state
 }: {
@@ -136,6 +136,7 @@ function PopupTreeFolderOption({
                 {badge.label}
               </span>
             ))}
+            {option.selected && <Icon name="Check" size={13} className="shrink-0 text-ds-text-secondary" aria-hidden="true" />}
           </span>
         </span>
       </Button>

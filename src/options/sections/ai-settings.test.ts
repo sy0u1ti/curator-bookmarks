@@ -45,6 +45,9 @@ function run(): void {
   })
 
   const withEditedApiKey = updateAiNamingSettingsField(current, 'apiKey', 'sk-edited')
+  assert.deepEqual(updateAiNamingSettingsField(current, 'baseUrl', '  ' + current.baseUrl + '  '), current)
+  assert.equal(normalizeAiNamingSettings({ reasoningEffort: ' HIGH ' }).reasoningEffort, 'high')
+  assert.equal(normalizeAiNamingSettings({ reasoningEffort: ['high'] }).reasoningEffort, 'default')
   assert.equal(withEditedApiKey.apiKey, 'sk-edited', 'API Key edits must replace the previous value')
   assert.equal(withEditedApiKey.baseUrl, current.baseUrl, 'editing the key must preserve the provider URL')
   assert.deepEqual(

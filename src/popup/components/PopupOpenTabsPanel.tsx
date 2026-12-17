@@ -24,15 +24,12 @@ import { cx } from '../../ui/base/utils'
 import { Icon } from '../../ui/icons/Icon'
 import { NumberPop } from '../../ui/motion/NumberPop'
 import { useListExit } from '../../ui/motion/useListExit'
+import { useSearchResultScroll } from '../../ui/motion/useSearchResultScroll'
 import { hasOpenTabsPermission, requestOpenTabsPermissionGrant } from '../open-tabs-permission'
 import { popupActivities } from '../popup-activity-store'
 import { refreshPopupBookmarks } from '../popup-controller'
-import { closePopupQuickTag } from '../popup-quick-tag-state'
-import { setPopupInboxOpen, usePopupInboxOpen } from '../popup-inbox-state'
 import { usePopupLiveBookmarksSnapshot } from '../popup-live-bookmarks-store'
-import { isPopupOpenTabsOpen, setPopupOpenTabsOpen, usePopupOpenTabsOpen } from '../popup-open-tabs-state'
-import { setPopupReadLaterOpen } from '../popup-read-later-state'
-import { setPopupSyncOpen } from '../popup-sync-state'
+import { setPopupOpenTabsOpen } from '../popup-open-tabs-state'
 import { PopupFolderPicker } from './PopupFolderPicker'
 import type { PopupFolderPickerState, PopupFolderTreeOptionViewModel } from './PopupViewModels'
 
@@ -59,44 +56,6 @@ function TabFavicon({ url, favIconUrl }: { url: string; favIconUrl: string }) {
       className="block h-3.5 w-3.5 shrink-0 rounded-ds-xs object-contain"
       onError={() => setFailed(true)}
     />
-  )
-}
-
-export function togglePopupOpenTabsPanel(): void {
-  const next = !isPopupOpenTabsOpen()
-  if (next) {
-    setPopupInboxOpen(false)
-    setPopupReadLaterOpen(false)
-    setPopupSyncOpen(false)
-    closePopupQuickTag()
-  }
-  setPopupOpenTabsOpen(next)
-}
-
-export function PopupOpenTabsTrigger() {
-  const open = usePopupOpenTabsOpen()
-  const inboxOpen = usePopupInboxOpen()
-  return (
-    <Button
-      id="popup-open-tabs-toggle"
-      size="icon-sm"
-      variant="ghost"
-      aria-label="打开当前窗口标签页台"
-      aria-pressed={open}
-      title="当前窗口标签页 (Alt+O)"
-      className={cx('relative', open && 'bg-ds-accent-soft text-ds-accent-text hover:bg-ds-accent-soft hover:text-ds-accent-text')}
-      onClick={togglePopupOpenTabsPanel}
-    >
-      <Icon name="Layers" size={16} aria-hidden="true" />
-      <span
-        className="alt-shortcut-badge"
-        data-alt-hint-key="O"
-        data-alt-hint-disabled={inboxOpen ? 'true' : undefined}
-        aria-hidden="true"
-      >
-        O
-      </span>
-    </Button>
   )
 }
 
@@ -203,6 +162,8 @@ export function PopupOpenTabsPanel({ className }: { className?: string }) {
 
   const filteredTabs = useMemo(() => filterOpenWindowTabs(tabs, query), [tabs, query])
   const tabEntries = useListExit(filteredTabs, (tab) => String(tab.tabId), query)
+  const listRef = useSearchResultScroll(query, activeIndex, loading)
+  const activeTab = filteredTabs[activeIndex]
 
   useEffect(() => {
     setActiveIndex((prev) => (filteredTabs.length ? Math.min(prev, filteredTabs.length - 1) : 0))
@@ -407,6 +368,7 @@ export function PopupOpenTabsPanel({ className }: { className?: string }) {
       event.stopPropagation()
       if (query) {
         setQuery('')
+        setActiveIndex(0)
       } else {
         closePanel(true)
       }
@@ -461,6 +423,11 @@ export function PopupOpenTabsPanel({ className }: { className?: string }) {
           spellCheck={false}
           placeholder="检索标题或域名，回车直切"
           aria-label="检索当前窗口标签页"
+          role="combobox"
+          aria-autocomplete="list"
+          aria-expanded={Boolean(filteredTabs.length && !loading)}
+          aria-controls="popup-open-tabs-list"
+          aria-activedescendant={activeTab && !loading ? `popup-open-tab-${activeTab.tabId}` : undefined}
           className="h-7 min-w-0 flex-1 rounded-ds-sm border-0 bg-ds-app px-2.5 text-xs text-ds-text-primary shadow-[var(--ds-shadow-trough)] placeholder:text-ds-text-muted outline-none transition-[background-color,box-shadow] duration-ds-fast ease-ds-standard hover:bg-ds-hover focus:bg-ds-surface-1 focus:shadow-[var(--ds-shadow-trough),inset_0_0_0_2px_var(--ds-accent-soft)]"
           onChange={(event) => {
             setQuery(event.target.value)
@@ -526,12 +493,12 @@ export function PopupOpenTabsPanel({ className }: { className?: string }) {
           />
         </div>
       ) : (
-        <div role="listbox" aria-label="当前窗口标签页列表" className="ds-scrollbar min-h-0 flex-1 overflow-y-auto p-1.5 [scrollbar-gutter:stable]">
+        <div ref={listRef} id="popup-open-tabs-list" role="listbox" aria-label="当前窗口标签页列表" className="ds-scrollbar min-h-0 flex-1 overflow-y-auto p-1.5 [scrollbar-gutter:stable]">
           <div className="grid">
-            {tabEntries.map((entry, idx) => {
+            {tabEntries.map((entry) => {
               const tab = entry.item
               const selected = selectedIds.has(tab.tabId)
-              const active = !entry.exiting && idx === activeIndex
+              const active = !entry.exiting && tab.tabId === activeTab?.tabId
               const isBusy = entry.exiting || busyTabId === tab.tabId || archiving
               return (
                 <div
@@ -544,14 +511,18 @@ export function PopupOpenTabsPanel({ className }: { className?: string }) {
                 >
                   <div className="t-list-exit-inner">
                     <div
+                      id={`popup-open-tab-${tab.tabId}`}
                       role="option"
                       aria-selected={active}
+                      aria-label={`${tab.title} · ${tab.domain || tab.url}`}
                       data-open-tab-row={tab.tabId}
                       data-exiting={entry.exiting ? 'true' : 'false'}
                       data-active={active ? 'true' : undefined}
                       data-selected={selected ? 'true' : undefined}
                       data-busy={isBusy ? 'true' : undefined}
-                      onMouseEnter={() => { if (!entry.exiting) setActiveIndex(idx) }}
+                      onMouseMove={() => {
+                        if (!active && !entry.exiting) setActiveIndex(filteredTabs.indexOf(tab))
+                      }}
                       className={cx(
                         'open-tabs-row flex min-h-[44px] min-w-0 items-center gap-2 rounded-ds-sm border-0 px-2 py-1 transition-colors duration-ds-fast @max-[420px]/popup:gap-1.5 @max-[420px]/popup:px-1.5',
                         active && 'bg-ds-hover',

@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState, type MouseEvent as ReactMouseEvent } from 'react'
+import { useMemo, useState, type MouseEvent as ReactMouseEvent } from 'react'
 import { getSnapshotFaviconSrc } from '../../shared/content-snapshot-reader'
 import { StableLabel, StatusMessage } from '../../ui/base/StatusMessage'
 import { cx } from '../../ui/base/utils'
@@ -7,6 +7,7 @@ import { SkeletonList } from '../../ui/base/SkeletonList'
 import { Icon } from '../../ui/icons/Icon'
 import { MenuHighlightTracker } from '../../ui/motion/MenuHighlightTracker'
 import { useListFlip } from '../../ui/motion/useListFlip'
+import { useSearchResultScroll } from '../../ui/motion/useSearchResultScroll'
 import type { NewtabOpenTabsLensView } from '../open-tabs-search'
 import { NewtabGlassSurface } from './NewtabGlassSurface'
 
@@ -33,13 +34,18 @@ function LensTabFavicon({ url, favIconUrl }: { url: string; favIconUrl: string }
   )
 }
 
+export function getOpenTabOptionId(tabId: number) {
+  return `newtab-open-tab-${tabId}`
+}
+
 export function NewtabOpenTabsLens({ view }: { view: NewtabOpenTabsLensView }) {
-  const listRef = useRef<HTMLDivElement | null>(null)
+  const listRef = useSearchResultScroll(view.filterQuery, view.activeIndex, view.loading)
   const tabsSignature = useMemo(() => view.tabs.map((tab) => String(tab.tabId)).join('|'), [view.tabs])
   useListFlip(listRef, {
     idAttribute: 'data-newtab-open-tab',
     itemSelector: '[data-newtab-open-tab]',
     signature: tabsSignature,
+    scope: view.filterQuery,
     disabled: view.loading,
     duration: 200,
     keyboardDuration: 120,
@@ -51,7 +57,7 @@ export function NewtabOpenTabsLens({ view }: { view: NewtabOpenTabsLensView }) {
   }
 
   return (
-    <div id="newtab-open-tabs-lens" className="relative grid min-w-0 gap-1.5 px-1 pb-1">
+    <div id="newtab-open-tabs-lens" className="relative grid min-h-0 min-w-0 grid-rows-[auto_minmax(0,1fr)] gap-1.5 px-1 pb-1">
       <div className="flex min-w-0 items-center justify-between gap-2 px-1.5 py-0.5">
         <span className="inline-flex min-w-0 items-center gap-1.5 text-xs font-semibold text-[var(--ui-text-primary)]">
           <Icon name="Layers" size={13} className="shrink-0 text-[var(--ui-accent-text)]" aria-hidden="true" />
@@ -137,12 +143,14 @@ export function NewtabOpenTabsLens({ view }: { view: NewtabOpenTabsLensView }) {
             return (
               <div
                 key={tab.tabId}
+                id={getOpenTabOptionId(tab.tabId)}
                 role="option"
                 aria-selected={active}
+                aria-label={`${tab.title} · ${tab.domain || tab.url}`}
                 data-newtab-open-tab={tab.tabId}
                 data-active={active ? 'true' : undefined}
                 data-busy={isBusy ? 'true' : undefined}
-                onMouseEnter={() => view.onHoverIndex(idx)}
+                onMouseMove={() => { if (!active) view.onHoverIndex(idx) }}
                 className={cx(
                   'open-tabs-row relative z-[1] flex h-[44px] min-w-0 items-center gap-2 rounded-ds-sm px-2 transition-colors duration-[var(--ui-motion-fast)]',
                   active ? 'bg-[var(--ui-surface-selected)]' : 'hover:bg-[var(--ui-surface-hover)]'

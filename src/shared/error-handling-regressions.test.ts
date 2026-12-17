@@ -123,7 +123,7 @@ test('AI provider guidance copy and hash routes point consistently to AI 服务�
   assert.match(newtabController, /function openAiProviderSettings\(\): void \{\s*openOptionsHash\('#ai-settings'\)/)
 
   const popupController = readFileSync('src/popup/popup-controller.ts', 'utf8')
-  assert.match(popupController, /const hash = target === 'ai-provider' \? 'ai-settings' : 'general'/)
+  assert.match(popupController, /const hash = target === 'ai-provider' \? 'ai-settings' : target === 'backup' \? 'backup' : 'general'/)
 
   const optionsSectionStore = readFileSync('src/options/options-section-store.ts', 'utf8')
   assert.match(optionsSectionStore, /'configure-ai': '#ai-settings'/)

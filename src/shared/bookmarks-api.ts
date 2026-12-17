@@ -54,6 +54,36 @@ export function getBookmarkTree(): Promise<chrome.bookmarks.BookmarkTreeNode[]> 
   return requestPromise
 }
 
+export async function getFreshBookmarkSubtree(folderId: string): Promise<chrome.bookmarks.BookmarkTreeNode | null> {
+  if (!chrome.bookmarks.getSubTree) {
+    return findBookmarkNodeById(await getFreshBookmarkTree(), folderId)
+  }
+  const [folder] = await chrome.bookmarks.getSubTree(folderId)
+  return folder?.id === folderId ? folder : null
+}
+
+export function checkBookmarkRevision(
+  node: chrome.bookmarks.BookmarkTreeNode | null,
+  expected: { title?: string; url?: string; parentId?: string }
+): asserts node is chrome.bookmarks.BookmarkTreeNode {
+  if (!node) throw new Error('要修改的书签或文件夹已不存在。')
+  if ((expected.title !== undefined && node.title !== expected.title) ||
+      (expected.url !== undefined && node.url !== expected.url) ||
+      (expected.parentId !== undefined && node.parentId !== expected.parentId)) {
+    throw new Error('内容或位置已在别处更改，已保留最新版本。')
+  }
+}
+
+export async function getFolderForSortUndo(folderId: string, sortedIds: readonly string[]) {
+  const folder = await getFreshBookmarkSubtree(folderId)
+  if (!folder || folder.url) throw new Error('目标文件夹已不存在。')
+  const bookmarks = folder.children?.filter(node => node.url) || []
+  if (bookmarks.length !== sortedIds.length || bookmarks.some((node, index) => node.id !== sortedIds[index])) {
+    throw new Error('文件夹内容或顺序已变化，已保留最新顺序。')
+  }
+  return folder
+}
+
 export function getBookmarkById(
   bookmarkId: string
 ): Promise<chrome.bookmarks.BookmarkTreeNode | null> {

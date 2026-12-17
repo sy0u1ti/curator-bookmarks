@@ -162,7 +162,7 @@ export function PopupActivityHost({ state, handlers, suspended, covered = false,
       <PopupActivityTransition identity={active ? 'activity' : searching ? 'search' : 'page'} onSettle={recordMorph}>
         {active ? (
           <article className="popup-activity-card" data-activity-id={active.id} data-tone={active.type}>
-            <span className="popup-activity-icon" aria-hidden="true">
+            <span className={active.type === 'success' ? 'popup-activity-icon curator-success-mark' : 'popup-activity-icon'} aria-hidden="true">
               <ActivityGlyph item={active} size={16} />
             </span>
             <div className="popup-activity-copy">
@@ -304,8 +304,8 @@ export function PopupEmbeddedActivityOverlay() {
       }}
     >
       {active ? (
-        <article className="popup-activity-card popup-surface border border-ds-border shadow-[var(--ds-shadow-floating)]" data-activity-id={active.id} data-tone={active.type}>
-          <span className="popup-activity-icon" aria-hidden="true">
+        <article className="popup-activity-card ds-popover-surface" data-activity-id={active.id} data-tone={active.type}>
+          <span className={active.type === 'success' ? 'popup-activity-icon curator-success-mark' : 'popup-activity-icon'} aria-hidden="true">
             <ActivityGlyph item={active} size={16} />
           </span>
           <div className="popup-activity-copy">

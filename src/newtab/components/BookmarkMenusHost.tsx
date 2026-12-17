@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type RefObject } from 'react'
+import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react'
 import { Icon, type IconName } from '../../ui/icons/Icon'
 import { Button } from '../../ui/base/Button'
 import { StatusMessage } from '../../ui/base/StatusMessage'
@@ -8,7 +8,6 @@ import { Input } from '../../ui/base/Input'
 import { InlineMenuList, type InlineMenuAction } from '../../ui/base/Menu'
 import { ToggleGroup } from '../../ui/base/ToggleGroup'
 import { cx } from '../../ui/base/utils'
-import { computeMenuAnchorOrigin } from '../../shared/anchor-origin'
 import { BookmarkQuickTagPopover } from '../../ui/components/BookmarkQuickTagPopover'
 import { NewtabDialogGlassSurface } from './NewtabDialogGlassSurface'
 import { NewtabFloatingSurface, NewtabGlassSurface } from './NewtabGlassSurface'
@@ -67,11 +66,11 @@ const MENU_ACTION_ICON_BY_ACTION: Record<BookmarkMenuActionIcon, IconName> = {
   trash: 'Trash2'
 }
 
-const MENU_SURFACE_CLASS = 'curator-motion-popover bookmark-menu-surface fixed z-[10030] overflow-hidden rounded-ds-lg border border-[var(--ui-divider)] bg-[var(--ui-bg-main)] ds-inset-panel text-[var(--ui-text-primary)] shadow-[var(--ui-shadow-panel)]'
+const MENU_SURFACE_CLASS = 'curator-motion-popover bookmark-menu-surface fixed z-[10030] overflow-hidden border ds-inset-panel text-[var(--ui-text-primary)]'
 const MENU_CLOSING_CLASS = 'is-closing pointer-events-none'
-const MENU_FULL_WIDTH_CLASS = 'w-[276px]'
-const MENU_ADD_EXPANDED_CLASS = 'w-[300px]'
-const MENU_ADD_COLLAPSED_CLASS = 'w-[236px]'
+const MENU_FULL_WIDTH_CLASS = 'w-[276px] rounded-ds-modal'
+const MENU_ADD_EXPANDED_CLASS = 'w-[300px] rounded-ds-modal'
+const MENU_ADD_COLLAPSED_CLASS = 'w-[236px] rounded-ds-menu'
 const MENU_ROW_CLASS = 'grid min-h-9 grid-cols-[46px_minmax(0,1fr)] items-center gap-2 border-0 bg-transparent px-0 py-1 text-[13px] leading-[1.3] text-[var(--ui-text-secondary)]'
 const MENU_ROW_LABEL_CLASS = 'min-w-0 pl-2 leading-[1.3]'
 const MENU_CONTROL_CLASS = 'min-h-[30px] w-full min-w-0 rounded-[var(--ui-radius-control)] border border-[var(--ui-divider)] bg-[var(--ui-surface-raised)] px-[9px] text-[13px] text-[var(--ui-text-primary)] placeholder:text-[var(--ui-text-disabled)] focus:border-[var(--ui-focus-ring)] disabled:opacity-60'
@@ -231,13 +230,7 @@ function BookmarkEditMenuHost({ view }: { view: NewtabBookmarkEditMenuView }) {
       )}
       data-newtab-bookmark-menu-surface=""
       inert={view.closing}
-      style={{
-        left: position.left,
-        top: position.top,
-        '--transform-origin': position.origin,
-        '--bookmark-menu-enter-x': `${position.enterX}px`,
-        '--bookmark-menu-enter-y': `${position.enterY}px`
-      } as CSSProperties}
+      style={position}
       onKeyDownCapture={(event) => {
         if (event.key === 'Escape') {
           event.preventDefault()
@@ -278,13 +271,7 @@ function BookmarkFolderMenuHost({ view }: { view: NewtabBookmarkFolderMenuView }
       )}
       data-newtab-bookmark-menu-surface=""
       inert={view.closing}
-      style={{
-        left: position.left,
-        top: position.top,
-        '--transform-origin': position.origin,
-        '--bookmark-menu-enter-x': `${position.enterX}px`,
-        '--bookmark-menu-enter-y': `${position.enterY}px`
-      } as CSSProperties}
+      style={position}
       onKeyDownCapture={(event) => {
         if (event.key === 'Escape') {
           event.preventDefault()
@@ -331,13 +318,7 @@ function BookmarkAddMenuHost({ view }: { view: NewtabBookmarkAddMenuView }) {
       data-expanded={view.menu.expanded ? 'true' : 'false'}
       data-newtab-bookmark-menu-surface=""
       inert={view.closing}
-      style={{
-        left: position.left,
-        top: position.top,
-        '--transform-origin': position.origin,
-        '--bookmark-menu-enter-x': `${position.enterX}px`,
-        '--bookmark-menu-enter-y': `${position.enterY}px`
-      } as CSSProperties}
+      style={position}
       onKeyDownCapture={(event) => {
         if (event.key === 'Escape') {
           event.preventDefault()
@@ -431,51 +412,16 @@ function useBookmarkMenuPosition(
   x: number,
   y: number
 ) {
-  const [position, setPosition] = useState(() => ({
-    left: x,
-    top: y,
-    origin: '0px 0px',
-    enterX: -4,
-    enterY: -4
-  }))
+  const [position, setPosition] = useState(() => ({ left: x, top: y }))
 
   useLayoutEffect(() => {
     const menu = ref.current
-    if (!menu) {
-      setPosition((current) =>
-        current.left === x && current.top === y
-          ? current
-          : { left: x, top: y, origin: '0px 0px', enterX: -4, enterY: -4 }
-      )
-      return
-    }
+    if (!menu) return
 
     const updatePosition = () => {
-      const clamped = getClampedMenuPosition(menu, x, y)
-      const anchor = computeMenuAnchorOrigin(
-        { x, y },
-        {
-          left: clamped.left,
-          top: clamped.top,
-          width: clamped.width,
-          height: clamped.height
-        }
-      )
-      const next = {
-        left: clamped.left,
-        top: clamped.top,
-        origin: anchor.origin,
-        enterX: anchor.enterX,
-        enterY: anchor.enterY
-      }
+      const next = getClampedMenuPosition(menu, x, y)
       setPosition((current) =>
-        current.left === next.left &&
-          current.top === next.top &&
-          current.origin === next.origin &&
-          current.enterX === next.enterX &&
-          current.enterY === next.enterY
-          ? current
-          : next
+        current.left === next.left && current.top === next.top ? current : next
       )
     }
 
@@ -503,7 +449,7 @@ function getClampedMenuPosition(
   menu: HTMLElement,
   menuX: number,
   menuY: number
-): { left: number; top: number; width: number; height: number } {
+): { left: number; top: number } {
   const margin = 16
   const menuWidth = menu.offsetWidth || menu.getBoundingClientRect().width
   const menuHeight = menu.offsetHeight || menu.getBoundingClientRect().height
@@ -516,7 +462,7 @@ function getClampedMenuPosition(
     margin,
     Math.min(menuY, viewport.height - menuHeight - margin)
   )
-  return { left, top, width: menuWidth, height: menuHeight }
+  return { left, top }
 }
 
 function getMenuViewportSize(): { width: number; height: number } {
@@ -739,6 +685,19 @@ function BookmarkAddMenu({
             </span>
             <span className="bookmark-add-menu-trigger-label">添加书签</span>
           </Button>
+          {menu.onPasteLinks && (
+            <Button
+              className={cx(MENU_ACTION_CLASS, 'hover:bg-[var(--ui-surface-hover)]')}
+              type="button"
+              onClick={menu.onPasteLinks}
+              unstyled
+            >
+              <span className="bookmark-add-menu-trigger-icon">
+                <Icon name="ClipboardPaste" aria-hidden="true" />
+              </span>
+              <span className="bookmark-add-menu-trigger-label">批量收藏</span>
+            </Button>
+          )}
           {menu.onExpandFolder ? (
             <Button
               className={cx(MENU_ACTION_CLASS, 'bookmark-add-folder-trigger hover:bg-[var(--ui-surface-hover)]')}

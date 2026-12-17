@@ -12,12 +12,18 @@ import {
   dispatchPopupPageHide,
   dispatchPopupStorageChanged
 } from './popup-browser-events-store'
-import { cancelPendingSearchActivation, refreshPopupBookmarks, usePopupController } from './popup-controller'
+import {
+  cancelPendingSearchActivation,
+  refreshPopupBookmarks,
+  resolvePopupDialogReturnFocus,
+  usePopupController
+} from './popup-controller'
 import { subscribeToSidePanelContext } from '../sidepanel/sidepanel-context'
 import { PopupChromeHost } from './components/PopupChromeHost'
 import { PopupSyncIsland } from './components/PopupSyncIsland'
 import { usePopupSyncMonitor } from './popup-sync-state'
 import { PopupSmartClassifierHost } from './components/PopupSmartClassifierHost'
+import { SmartClassificationPulse } from './components/SmartClassificationPulse'
 import { PopupContentHost } from './components/PopupContentHost'
 import { setPopupInboxOpen, usePopupInboxOpen } from './components/PopupInboxBar'
 import { setPopupOpenTabsOpen, usePopupOpenTabsOpen } from './popup-open-tabs-state'
@@ -111,7 +117,6 @@ export function PopupEmbeddedBookmarkManager({
         id="popup-app-shell"
         className={embeddedShellClass}
         tabIndex={-1}
-        aria-hidden={shellInert ? 'true' : 'false'}
         inert={shellInert}
       >
         <PopupChromeHost embedded="options" />
@@ -218,13 +223,17 @@ function PopupShell({ portalContainer }: { portalContainer?: HTMLElement | null 
         ref={shellRef}
         id="popup-app-shell"
         className={appShellClassName}
-        aria-hidden={shellInert ? 'true' : 'false'}
         inert={shellInert}
       >
         <div ref={surfaceRef} aria-hidden="true" className="popup-smart-surface" />
-        <PopupChromeHost smartActive={smartActive}>
-          {smartActive ? <PopupSmartClassifierHost mode="workflow" /> : null}
-        </PopupChromeHost>
+        {smartClassifierView.status === 'loading' || smartClassifierView.status === 'results'
+          ? <SmartClassificationPulse />
+          : null}
+        <div className={smartActive ? 'popup-smart-content' : 'contents'}>
+          <PopupChromeHost smartActive={smartActive}>
+            {smartActive ? <PopupSmartClassifierHost mode="workflow" /> : null}
+          </PopupChromeHost>
+        </div>
 
         <PopupSyncIsland hidden={smartActive} />
 
@@ -306,6 +315,7 @@ function DeferredPopupModalLayer({
   return Layer ? (
     <Layer
       open={open}
+      finalFocus={resolvePopupDialogReturnFocus}
       portalContainer={portalContainer}
       sourceElement={activeSourceRef.current}
       onDismiss={() => dispatchPopupModalAction('close')}

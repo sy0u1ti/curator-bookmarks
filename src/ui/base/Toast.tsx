@@ -1,5 +1,6 @@
 import { Toast as BaseToast } from '@base-ui/react/toast'
-import { useEffect, useLayoutEffect, useMemo, useRef, type CSSProperties, type ReactNode } from 'react'
+import { useLayoutEffect, useMemo, useRef, type CSSProperties, type ReactNode } from 'react'
+import { Icon } from '../icons/Icon'
 import { Button } from './Button'
 import { SurfaceMaterial } from './SurfaceMaterial'
 import { cx } from './utils'
@@ -37,7 +38,7 @@ export function ToastList({
   actionClassName,
   className,
   closeClassName,
-  closeLabel = '关闭',
+  closeLabel = <Icon name="X" size={14} aria-hidden="true" />,
   contentClassName,
   descriptionClassName,
   items,
@@ -68,43 +69,6 @@ export function ToastList({
   )
 }
 
-function ToastCountdownBar({ durationMs }: { durationMs: number }) {
-  const barRef = useRef<HTMLSpanElement | null>(null)
-
-  useEffect(() => {
-    const bar = barRef.current
-    if (!bar || durationMs <= 0) return
-    if (typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) {
-      bar.style.transform = 'scaleX(1)'
-      return
-    }
-    const toastRoot = bar.closest<HTMLElement>('.t-toast')
-    let remaining = durationMs
-    let lastTime = performance.now()
-    let rafId = 0
-
-    const tick = (now: number) => {
-      const paused = Boolean(toastRoot && (toastRoot.matches(':hover') || toastRoot.matches(':focus-within')))
-      if (!paused) {
-        remaining = Math.max(0, remaining - Math.min(100, now - lastTime))
-      }
-      lastTime = now
-      bar.style.transform = `scaleX(${(remaining / durationMs).toFixed(4)})`
-      if (remaining > 0) {
-        rafId = window.requestAnimationFrame(tick)
-      }
-    }
-
-    bar.style.transform = 'scaleX(1)'
-    rafId = window.requestAnimationFrame(tick)
-    return () => {
-      if (rafId) window.cancelAnimationFrame(rafId)
-    }
-  }, [durationMs])
-
-  return <span ref={barRef} className="t-toast-countdown" aria-hidden="true" />
-}
-
 function ToastListViewport({
   actionClassName,
   className,
@@ -116,7 +80,7 @@ function ToastListViewport({
   rootClassName,
   style,
   titleClassName,
-  timeout,
+  timeout = 0,
   unstyled
 }: Omit<ToastListProps, 'limit'>) {
   const manager = BaseToast.useToastManager<ToastItem>()
@@ -173,7 +137,7 @@ function ToastListViewport({
   }, [items, manager, syncedSignatures, timeout])
 
   return (
-    <BaseToast.Viewport className={className} style={style} aria-label="通知">
+    <BaseToast.Viewport className={className} style={style} data-toast-viewport="" aria-label="通知">
       {manager.toasts.map((toast) => {
         const item = itemById.get(toast.id) ?? toast.data
         const tone = toast.type || item?.type
@@ -184,21 +148,19 @@ function ToastListViewport({
             key={toast.id}
             toast={toast}
             className={unstyled ? rootClassName : cx(
-              't-toast relative flex items-center gap-3 overflow-hidden rounded-ds-lg border border-ds-border bg-ds-surface-2/92 px-4 py-3 text-ds-text-primary backdrop-blur-md [filter:var(--ds-filter-popover)] data-[type=error]:border-ds-danger/40 data-[type=success]:border-ds-border-hover',
+              't-toast ds-popover-surface relative flex items-center gap-[9px] overflow-hidden rounded-ds-menu py-2 pr-2.5 pl-3 text-ds-text-primary data-[type=error]:border-ds-danger/40',
               rootClassName
             )}
             data-toast-id={toast.id}
             inert={!itemById.has(toast.id) || undefined}
             swipeDirection={[]}
           >
-            {!unstyled && (tone === 'success' || tone === 'error' || tone === 'warning') ? (
-              <span
-                aria-hidden="true"
-                className={cx(
-                  'size-2 shrink-0 rounded-full',
-                  tone === 'success' ? 'bg-ds-success' : tone === 'error' ? 'bg-ds-danger' : 'bg-ds-warning'
-                )}
-              />
+            {!unstyled && tone === 'success' ? (
+              <span aria-hidden="true" className="curator-success-mark grid size-6 shrink-0 place-items-center rounded-full bg-ds-success-soft text-ds-success-text">
+                <Icon name="Check" size={16} />
+              </span>
+            ) : !unstyled && (tone === 'error' || tone === 'warning') ? (
+              <span aria-hidden="true" className={cx('size-2 shrink-0 rounded-full', tone === 'error' ? 'bg-ds-danger' : 'bg-ds-warning')} />
             ) : null}
             <BaseToast.Content className={contentClassName}>
               <BaseToast.Title className={titleClassName} />
@@ -208,7 +170,7 @@ function ToastListViewport({
               <>
                 <BaseToast.Action
                   className={unstyled ? actionClassName : cx(
-                    'inline-flex h-8 items-center rounded-ds-sm border border-ds-border px-3 text-xs',
+                    'inline-flex h-8 shrink-0 cursor-pointer items-center rounded-ds-sm px-1.5 text-xs transition-colors duration-ds-fast hover:bg-ds-hover focus-visible:shadow-ds-focus motion-reduce:transition-none',
                     actionClassName
                   )}
                   data-toast-action={item?.action}
@@ -217,7 +179,7 @@ function ToastListViewport({
                 <BaseToast.Close
                   aria-label={typeof closeLabel === 'string' ? closeLabel : '关闭通知'}
                   className={unstyled ? closeClassName : cx(
-                    'inline-flex h-8 items-center rounded-ds-sm border border-ds-border px-3 text-xs',
+                    'inline-flex h-6 min-w-6 shrink-0 cursor-pointer items-center justify-center rounded-ds-sm text-xs text-ds-text-muted transition-colors duration-ds-fast hover:bg-ds-hover hover:text-ds-text-primary focus-visible:shadow-ds-focus motion-reduce:transition-none',
                     closeClassName
                   )}
                   render={<Button type="button" unstyled />}
@@ -228,7 +190,13 @@ function ToastListViewport({
               </>
             )}
             {item?.countdownMs && item.countdownMs > 0 ? (
-              <ToastCountdownBar key={`${toast.id}:${item.countdownMs}`} durationMs={item.countdownMs} />
+              <span
+                key={getToastItemSignature(item)}
+                className="t-toast-countdown"
+                data-pausable={(item.timeout ?? timeout) > 0 || undefined}
+                aria-hidden="true"
+                style={{ animationDuration: `${item.countdownMs}ms` }}
+              />
             ) : null}
           </BaseToast.Root>
         )

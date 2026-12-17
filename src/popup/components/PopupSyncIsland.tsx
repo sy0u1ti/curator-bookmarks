@@ -2,7 +2,6 @@ import { useEffect, useLayoutEffect, useRef, useState, type ComponentType } from
 import { Button } from '../../ui/base/Button'
 import { ErrorState } from '../../ui/base/ErrorState'
 import { Icon } from '../../ui/icons/Icon'
-import { animateElementFlip, readBoxRect, type BoxRect } from '../../ui/motion/continuity'
 import { formatSyncTime, syncStatusDetail, syncStatusLabel } from '../../shared/sync/sync-status'
 import { popupActivities, usePopupActivity } from '../popup-activity-store'
 import { isPopupSyncOpen, setPopupSyncOpen, usePopupSyncOpen, usePopupSyncStatus } from '../popup-sync-state'
@@ -12,6 +11,7 @@ import { setPopupInboxOpen, usePopupInboxOpen } from './PopupInboxBar'
 import { setPopupOpenTabsOpen, usePopupOpenTabsOpen } from '../popup-open-tabs-state'
 import { setPopupReadLaterOpen, usePopupReadLaterOpen } from '../popup-read-later-state'
 import { PopupWorkspaceOverlayHost, type PopupWorkspaceOverlayKind } from './PopupWorkspaceOverlayHost'
+import { dissolveSyncText } from './syncTextDissolve'
 import '../popup-sync.css'
 
 type SyncWorkspace = ComponentType<{
@@ -64,14 +64,8 @@ export function PopupSyncIsland({ hidden }: { hidden: boolean }) {
   const returnFocus = useRef(false)
   const initialActivities = useRef(new Map<string, string>())
   const lastOpen = useRef(false)
-  const toggleRectRef = useRef<BoxRect | null>(null)
-  const toggleIconRectRef = useRef<BoxRect | null>(null)
-  const collapseRectRef = useRef<BoxRect | null>(null)
-  const headerIconRectRef = useRef<BoxRect | null>(null)
 
   const close = (focus = true) => {
-    collapseRectRef.current = readBoxRect(root.current?.querySelector('#popup-sync-collapse'))
-    headerIconRectRef.current = readBoxRect(root.current?.querySelector('.popup-sync-header-icon'))
     returnFocus.current = focus
     setPopupSyncOpen(false)
   }
@@ -83,59 +77,16 @@ export function PopupSyncIsland({ hidden }: { hidden: boolean }) {
   useEffect(() => { if (open && !Workspace) load() }, [open, Workspace])
   useLayoutEffect(() => {
     popupActivities.pause('sync-workspace', open && !hidden, true)
-    const isNarrow = typeof window !== 'undefined' && window.innerWidth < 520
-    const morphDuration = isNarrow ? 420 : 300
-    if (open && !lastOpen.current) {
+    const opening = open && !lastOpen.current
+    if (opening) {
       initialActivities.current = new Map(activity.items.map(item => [item.id, JSON.stringify(item)]))
-      const collapseBtn = root.current?.querySelector<HTMLButtonElement>('#popup-sync-collapse')
-      const headerIcon = root.current?.querySelector<HTMLElement>('.popup-sync-header-icon')
-      const toggleEl = document.getElementById('popup-sync-toggle')
-      const sourceToggleRect = toggleRectRef.current ?? readBoxRect(toggleEl)
-      const sourceIconRect = toggleIconRectRef.current ?? readBoxRect(toggleEl?.querySelector('svg'))
-      toggleRectRef.current = null
-      toggleIconRectRef.current = null
-      if (collapseBtn && sourceToggleRect) {
-        animateElementFlip(collapseBtn, sourceToggleRect, {
-          duration: morphDuration,
-          keyboardDuration: 150,
-          scaleMode: 'both'
-        })
-      }
-      if (headerIcon && sourceIconRect) {
-        animateElementFlip(headerIcon, sourceIconRect, {
-          duration: morphDuration,
-          keyboardDuration: 150,
-          scaleMode: 'both'
-        })
-      }
-      collapseBtn?.focus({ preventScroll: true })
-    } else if (!open && lastOpen.current) {
-      const toggleEl = document.getElementById('popup-sync-toggle')
-      const sourceCollapseRect = collapseRectRef.current
-      const sourceHeaderIconRect = headerIconRectRef.current
-      collapseRectRef.current = null
-      headerIconRectRef.current = null
-      if (toggleEl && sourceCollapseRect) {
-        animateElementFlip(toggleEl, sourceCollapseRect, {
-          duration: isNarrow ? 340 : 240,
-          keyboardDuration: 140,
-          scaleMode: 'both'
-        })
-      }
-      const toggleIcon = toggleEl?.querySelector<HTMLElement>('svg')
-      if (toggleIcon && sourceHeaderIconRect) {
-        animateElementFlip(toggleIcon, sourceHeaderIconRect, {
-          duration: isNarrow ? 340 : 240,
-          keyboardDuration: 140,
-          scaleMode: 'both'
-        })
-      }
-      if (returnFocus.current) {
-        toggleEl?.focus({ preventScroll: true })
-        returnFocus.current = false
-      }
+      root.current?.querySelector<HTMLButtonElement>('#popup-sync-collapse')?.focus({ preventScroll: true })
+    } else if (!open && lastOpen.current && returnFocus.current) {
+      document.getElementById('popup-sync-toggle')?.focus({ preventScroll: true })
+      returnFocus.current = false
     }
     lastOpen.current = open
+    if (opening && !hidden && root.current) return dissolveSyncText(root.current)
   }, [open, hidden])
   useEffect(() => () => popupActivities.pause('sync-workspace', false), [])
   useEffect(() => {

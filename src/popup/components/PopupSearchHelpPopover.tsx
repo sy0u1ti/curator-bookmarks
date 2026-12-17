@@ -10,7 +10,7 @@ import { parseSearchQuery, type SearchHasFilter } from '../../shared/search-quer
 import { toggleSearchHasFilterInQuery } from '../../shared/search-status-sets'
 
 const searchHelpPopoverClass =
-  'ds-scrollbar max-h-[var(--available-height,460px)] w-[min(320px,var(--available-width,calc(100cqw_-_20px)))] max-w-[min(320px,var(--available-width,calc(100cqw_-_20px)))] gap-2.5 overflow-y-auto overscroll-contain rounded-ds-md border border-ds-border bg-ds-surface-2 p-3.5 text-xs leading-snug text-ds-text-secondary shadow-ds-popover focus-visible:outline focus-visible:outline-2 focus-visible:outline-ds-focus focus-visible:outline-offset-2'
+  'ds-scrollbar max-h-[var(--available-height,460px)] w-[min(320px,var(--available-width,calc(100cqw_-_20px)))] max-w-[min(320px,var(--available-width,calc(100cqw_-_20px)))] gap-2.5 overflow-y-auto overscroll-contain !p-3.5 text-xs leading-snug text-ds-text-secondary focus-visible:outline focus-visible:outline-2 focus-visible:outline-ds-focus focus-visible:outline-offset-2'
 const searchHelpTitleClass = 'text-[13px] font-semibold tracking-[-0.01em] text-ds-text-primary'
 const statusSectionClass = 'grid gap-1.5 border-t border-ds-border-subtle pt-2.5'
 const statusSectionHeadingClass = 'text-xs font-medium text-ds-text-muted'

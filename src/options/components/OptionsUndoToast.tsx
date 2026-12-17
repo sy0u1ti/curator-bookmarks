@@ -5,6 +5,7 @@ import { UNDO_WINDOW_MS } from '../../shared/constants.js'
 import { Button } from '../../ui/base/Button'
 import { StableLabel } from '../../ui/base/StatusMessage'
 import { ToastList, type ToastItem } from '../../ui/base/Toast'
+import { Icon } from '../../ui/icons/Icon'
 import {
   dispatchOptionsUndo,
   registerOptionsToastHost,
@@ -25,14 +26,14 @@ export function OptionsUndoToast() {
     if (view) {
       combined.push({
         actions: (
-          <div className="flex shrink-0 items-center gap-2">
+          <div className="flex shrink-0 items-center gap-1">
             {view.undoable ? (
-              <Button size="sm" type="button" variant="secondary" disabled={view.busy} onClick={() => void dispatchOptionsUndo(view.id)}>
+              <Button size="sm" type="button" variant="ghost" disabled={view.busy} onClick={() => void dispatchOptionsUndo(view.id)}>
                 <StableLabel text={view.busy ? '恢复中…' : '撤销'} reserve={['恢复中…', '撤销']} />
               </Button>
             ) : null}
-            <BaseToast.Close render={<Button size="sm" type="button" variant="ghost" />} aria-label="关闭通知">
-              关闭
+            <BaseToast.Close render={<Button size="icon-sm" type="button" variant="ghost" />} aria-label="关闭通知">
+              <Icon name="X" size={14} aria-hidden="true" />
             </BaseToast.Close>
           </div>
         ),

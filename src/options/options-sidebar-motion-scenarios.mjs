@@ -65,10 +65,26 @@ export async function runSidebarMotionScenarios(page, output) {
       const element = document.querySelector(selector)
       const rect = element.getBoundingClientRect()
       const style = getComputedStyle(element)
+      const emblem = document.querySelector('#options-main h1 .options-section-emblem')
+      const sidebar = element.closest('.options-sidebar')
+      const panel = sidebar?.querySelector('.t-acc-panel')
+      const groups = sidebar ? [...sidebar.querySelectorAll(':scope > div')] : []
+      let groupOverlap = 0
+      for (let index = 0; index + 1 < groups.length; index++) {
+        const items = [...groups[index].querySelectorAll('.options-nav-link, .options-nav-trigger')]
+          .filter(node => !node.closest('.t-acc-panel[hidden], .t-acc-panel[inert]'))
+        const lowestBottom = items.reduce((max, node) => Math.max(max, node.getBoundingClientRect().bottom), -Infinity)
+        const nextTop = groups[index + 1].getBoundingClientRect().top
+        groupOverlap = Math.max(groupOverlap, lowestBottom - nextTop)
+      }
       window.__navTrace.push({
         time: now - start, y: rect.y, x: rect.x,
         opacity: style.opacity, moving: Boolean(element.dataset.moving),
-        hidden: element.hidden, height: rect.height
+        hidden: element.hidden, height: rect.height,
+        panelHeight: panel ? panel.getBoundingClientRect().height : 0,
+        groupOverlap,
+        flyingIcon: Boolean(document.querySelector('body > .curator-icon-flight')),
+        emblemAnimations: emblem?.getAnimations().length
       })
       requestAnimationFrame(tick)
     }
@@ -183,6 +199,12 @@ export async function runSidebarMotionScenarios(page, output) {
   assert.equal(await page.evaluate(() => location.hash), '#recycle')
   pass('rapid retarget preserves continuity and ends at the latest selection')
 
+  for (const frames of [trace, reversal]) {
+    assert.ok(frames.every(frame => !frame.flyingIcon && !frame.emblemAnimations))
+    assert.equal(frames.at(-1).emblemAnimations, 0, 'The destination heading must include its icon')
+  }
+  pass('section icons stay with their headings during direct and rapid navigation')
+
   await page.click(trigger)
   await settled()
   await aligned()
@@ -262,8 +284,9 @@ export async function runSidebarMotionScenarios(page, output) {
   assert.equal((await groupState()).activeChild, '#history')
   pass('back, forward and parent re-entry restore the correct child and group visibility')
 
-  for (const [section, maxOvershoot] of [['inbox', 1.5], ['recycle', 2]]) {
+  for (const [section, maxOvershoot] of [['inbox', 1.5], ['tags', 1.5], ['recycle', 2], ['ai-settings', 2]]) {
     const startY = await page.evaluate(selector => document.querySelector(selector).getBoundingClientRect().y, indicator)
+    const openPanelHeight = (await groupState()).height
     await record()
     await page.click(link(section))
     await settled()
@@ -272,6 +295,7 @@ export async function runSidebarMotionScenarios(page, output) {
     report.traces[`leaveGroupTo_${section}`] = leaveTrace
     const finalY = await page.evaluate(selector => document.querySelector(selector).getBoundingClientRect().y, link(section))
     const maxY = Math.max(...leaveTrace.map(frame => frame.y))
+    const maxOverlap = Math.max(...leaveTrace.map(frame => frame.groupOverlap))
     assert.ok(
       leaveTrace.some(frame => frame.y > startY + 2 && frame.y < finalY - 2),
       `Leaving group to ${section} must glide smoothly toward final slot`
@@ -280,11 +304,19 @@ export async function runSidebarMotionScenarios(page, output) {
       maxY <= finalY + maxOvershoot,
       `Leaving group to ${section} overshot downward: maxY=${maxY}, finalY=${finalY}`
     )
+    assert.ok(
+      maxOverlap <= 0.5,
+      `Leaving group to ${section} overlapped adjacent sidebar groups: maxOverlap=${maxOverlap}`
+    )
+    assert.ok(
+      leaveTrace.some(frame => frame.panelHeight > 4 && frame.panelHeight < openPanelHeight - 4),
+      `Leaving group to ${section} must collapse the submenu height smoothly`
+    )
     await page.click(trigger)
     await settled()
     await aligned()
   }
-  pass('leaving an open group to lower items glides directly to the settled slot without downward overshoot')
+  pass('leaving an open group to lower items glides directly to the settled slot without downward overshoot or group overlap')
 
   await record()
   await page.evaluate(async ({ outside, group }) => {

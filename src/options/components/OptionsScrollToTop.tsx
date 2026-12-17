@@ -92,7 +92,7 @@ export function OptionsScrollToTop({
   const dock = useSelectionDockMetrics()
   const toastOpen = useOptionsHasActiveToast()
   const targets = useMemo(() => [mainRef, shellRef], [mainRef, shellRef])
-  const { visible, scrollToTop, syncVisibility } = useScrollToTop({
+  const { visible, meterRef, scrollToTop, syncVisibility } = useScrollToTop({
     targets,
     threshold: DEFAULT_SCROLL_TOP_THRESHOLD,
     suppressed,
@@ -187,6 +187,7 @@ export function OptionsScrollToTop({
     <div className="curator-scroll-top-slot options-scroll-top-slot fixed z-[35]" style={slotStyle}>
       <ScrollToTopButton
         id="options-scroll-to-top"
+        meterRef={meterRef}
         visible={visible}
         onClick={scrollToTop}
         ariaControls="options-main"

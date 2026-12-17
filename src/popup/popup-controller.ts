@@ -1,4 +1,5 @@
 import { useEffect } from 'react'
+import { highlightRestoredItem } from '../ui/motion/restore-highlight.js'
 import { actionFeedback, type ActionFeedback } from '../shared/action-feedback.js'
 import {
   closeTransientPopup,
@@ -22,7 +23,10 @@ import {
   resetPopupQuickTagState,
   syncPopupQuickTagIndex
 } from './popup-quick-tag-state.js'
-import { toggleTagSearchFilterQuery } from '../shared/quick-tag-picker.js'
+import {
+  collectTagInputCandidates,
+  toggleTagSearchFilterQuery
+} from '../shared/quick-tag-picker.js'
 import {
   BOOKMARK_ROUTING_RULES_STORAGE_KEY,
   loadBookmarkRoutingRules,
@@ -63,10 +67,14 @@ import {
 } from '../shared/text.js'
 import { normalizeBookmarkSaveUrl } from '../shared/bookmark-save-url.js'
 import {
+  checkBookmarkRevision,
   createBookmark,
   createTab,
   getBookmarkById,
   getBookmarkTree,
+  getFolderForSortUndo,
+  getFreshBookmarkSubtree,
+  getFreshBookmarkTree,
   moveBookmark,
   removeBookmark,
   updateBookmark
@@ -103,6 +111,7 @@ import {
   getEffectiveBookmarkTags,
   loadBookmarkTagIndex,
   loadBookmarkTagIndexReadOnly,
+  checkManualMetadataRevision,
   normalizeBookmarkNotes,
   normalizeBookmarkTags,
   restoreManualTagsSnapshot,
@@ -140,6 +149,7 @@ import {
 import { BOOKMARK_REMINDERS_STORAGE_KEY } from '../shared/bookmark-reminders.js'
 import type { NewTabActivityRepositoryRecord } from '../shared/repositories/activity-repository.js'
 import { parseSearchQuery, removeSearchChipFromQuery, type ParsedSearchQuery } from '../shared/search-query.js'
+import { findSearchRecovery, SEARCH_RECOVERY_DELAY_MS, type SearchRecovery } from '../shared/search-recovery.js'
 import { buildSearchAutocompleteSource } from '../shared/search-autocomplete.js'
 import {
   loadBookmarkSearchStatusSets,
@@ -213,6 +223,7 @@ import {
   type PopupQuicklinkDisposition,
   dispatchPopupContentChange,
   getPopupContentSnapshot,
+  getPopupModalsSnapshot,
   dispatchPopupFolderPickerChange,
   dispatchPopupModalsChange,
   dispatchPopupSearchAutocompleteSource,
@@ -226,7 +237,6 @@ import {
   type PopupChromeActionDetail,
   type PopupChromeView,
   type PopupContentActionDetail,
-  type PopupContentResultHoverDetail,
   type PopupFolderPickerActionDetail,
   type PopupModalActionDetail,
   type PopupModalsView,
@@ -387,6 +397,8 @@ const openTabsTracker = createOpenTabsTracker({
   }
 })
 
+type CreatedMoveFolder = Pick<chrome.bookmarks.BookmarkTreeNode, 'id' | 'title' | 'parentId'>
+
 type PopupUndoPayload =
   | { kind: 'folder-delete'; blueprint: DeletedFolderBlueprint }
   | {
@@ -394,8 +406,9 @@ type PopupUndoPayload =
       folderId: string
       folderTitle: string
       previousParentId: string
+      destinationId: string
       previousIndex: number
-      createdFolderId?: string
+      createdFolder?: CreatedMoveFolder
     }
   | { kind: 'folder-rename'; folderId: string; previousTitle: string; nextTitle: string }
   | {
@@ -407,6 +420,7 @@ type PopupUndoPayload =
       previousIndex: number
       previousManualTags: string[]
       previousNotes: string
+      saved: { title?: string; url?: string; parentId?: string; manualTags?: string[]; notes?: string }
       titleChanged: boolean
       urlChanged: boolean
       parentChanged: boolean
@@ -417,15 +431,16 @@ type PopupUndoPayload =
   | { kind: 'batch-delete'; recycleIds: string[] }
   | {
       kind: 'batch-move'
+      destinationId: string
       entries: Array<{ bookmarkId: string; parentId: string; index: number }>
-      createdFolderId?: string
+      createdFolder?: CreatedMoveFolder
     }
   | {
       kind: 'batch-tag'
       entries: BookmarkTagMutationUndoEntry[]
       updatedCount: number
     }
-  | { kind: 'folder-sort'; folderId: string; folderTitle: string; previousIds: string[] }
+  | { kind: 'folder-sort'; folderId: string; folderTitle: string; previousIds: string[]; sortedIds: string[] }
 
 const popupUndoPayloads = new Map<string, PopupUndoPayload>()
 const MAX_POPUP_UNDO_PAYLOADS = 12
@@ -823,7 +838,6 @@ function bindEvents() {
     autoAnalyzeStatus: handleAutoAnalyzeStatusAction,
     chrome: handleChromeAction,
     content: handleContentAction,
-    contentResultHover: handleContentResultHover,
     folderPicker: handleFolderPickerAction,
     modal: handleModalAction,
     smartClassifier: handleSmartClassifierAction,
@@ -895,6 +909,9 @@ let popupSearchStatusSetsPromise: Promise<BookmarkSearchStatusSets> | null = nul
 let popupSearchStatusSetsVersion = 0
 let pendingBatchOpenGroupBookmarkIds: string[] = []
 let activePopupFastPathMatch: FastPathQuicklinkMatch | null = null
+let searchRecovery: SearchRecovery | null = null
+let recoveryTimer: number | undefined
+let recoveryRunId = -1
 
 function closePopupQuicklinkBar(options: { restoreFocus?: boolean } = {}): void {
   const current = getPopupQuicklinkView()
@@ -1028,23 +1045,22 @@ function ensurePopupSearchStatusSetsForQuery(parsed: ParsedSearchQuery): boolean
   const session = popupSessionId
   const version = popupSearchStatusSetsVersion
   const runId = state.searchRunId
+  const isCurrent = () => session === popupSessionId && version === popupSearchStatusSetsVersion &&
+    popupControllerStarted && state.searchRunId === runId && Boolean(state.debouncedQuery)
   void loadPopupSearchStatusSetsAsync()
     .then(() => {
-      if (session !== popupSessionId || version !== popupSearchStatusSetsVersion || !popupControllerStarted) {
-        return
-      }
+      if (!isCurrent()) return
       state.searchCache.clear()
-      if (state.searchRunId === runId && state.debouncedQuery.trim()) {
-        runSearch()
-        renderMainContent()
-      }
+      runSearch()
+      // Settle the pending caption and any Enter queued during the read.
+      render()
     })
     .catch((error) => {
-      if (session !== popupSessionId || !popupControllerStarted) return
+      if (!isCurrent()) return
       console.warn('[popup-controller] loadBookmarkSearchStatusSets failed', error)
       state.searchPending = false
       state.searchPreparationError = error instanceof Error ? error.message : '读取书签状态索引失败。'
-      renderMainContent()
+      render()
     })
   return false
 }
@@ -1107,8 +1123,8 @@ async function refreshNaturalSearchAiConfiguredState(prefetchedStorage?: Record<
     return state.naturalSearchAiConfigured
   }
 }
-async function openSettingsPage(target: Event | 'general' | 'ai-provider' = 'general') {
-  const hash = target === 'ai-provider' ? 'ai-settings' : 'general'
+async function openSettingsPage(target: Event | 'general' | 'ai-provider' | 'backup' = 'general') {
+  const hash = target === 'ai-provider' ? 'ai-settings' : target === 'backup' ? 'backup' : 'general'
   try {
     if (isOptionsSurface() && typeof window !== 'undefined') {
       window.location.hash = `#${hash}`
@@ -1359,6 +1375,10 @@ function handleChromeAction(detail: PopupChromeActionDetail) {
   const action = String(detail.action || '')
   if (action === 'open-settings') {
     void openSettingsPage()
+    return
+  }
+  if (action === 'search-composition-start') {
+    cancelPendingSearchActivation()
     return
   }
   if (action === 'search-change') {
@@ -2219,6 +2239,7 @@ function cleanupPopupController() {
 }
 
 function resetPopupSessionStateForNextOpen() {
+  resetSearchRecovery()
   state.editSaving = false
   state.editTargetBookmarkId = null
   state.moveTargetBookmarkId = null
@@ -2503,7 +2524,44 @@ async function prepareNaturalLanguageSearchAi(version = popupPreferencesVersion)
     state.naturalSearchError = 'AI 未就绪，请检查 AI 服务配置或授权。'
   }
 }
+function resetSearchRecovery() {
+  window.clearTimeout(recoveryTimer)
+  recoveryTimer = undefined
+  searchRecovery = null
+  recoveryRunId = -1
+}
+
+function scheduleSearchRecovery() {
+  const runId = state.searchRunId
+  if (recoveryRunId === runId || !state.allBookmarks.length || state.searchPreparationError) return
+  const query = state.debouncedQuery
+  const inFolder = Boolean(state.selectedFolderFilterId)
+  if (!inFolder && !parseSearchQuery(query).chips.length) return
+  recoveryRunId = runId
+  const session = popupSessionId
+  const isCurrent = () => session === popupSessionId && popupControllerStarted &&
+    runId === state.searchRunId && !state.searchResults.length && !isPopupSearchPending()
+  recoveryTimer = window.setTimeout(() => {
+    void findSearchRecovery({
+      query,
+      inFolder,
+      limit: MAX_POPUP_SEARCH_RESULTS,
+      isCurrent,
+      search: (candidate, clearFolder) => searchBookmarksCooperatively(
+        candidate, clearFolder ? state.allBookmarks : getFilteredBookmarks(), { isActive: isCurrent, yieldWork }
+      )
+    }).then(recovery => {
+      if (!recovery || !isCurrent()) return
+      searchRecovery = recovery
+      renderMainContent()
+    }).catch(() => {
+      // An interrupted preview must not replace the original search state.
+    })
+  }, SEARCH_RECOVERY_DELAY_MS)
+}
+
 function runSearch() {
+  resetSearchRecovery()
   const query = state.debouncedQuery
   const parsed = parseSearchQuery(query)
   const normalizedQuery = normalizeQuery(query)
@@ -2625,14 +2683,14 @@ function runSearch() {
         state.searchPending = false
         state.searchResults = []
         syncActiveSearchResultIndex()
-        state.loadError = error instanceof Error ? error.message : '查询失败，请重试。'
+        state.searchPreparationError = error instanceof Error ? error.message : '查询失败，请重试。'
         render()
       })
   } catch (error) {
     state.searchPending = false
     state.searchResults = []
     syncActiveSearchResultIndex()
-    state.loadError = error instanceof Error ? error.message : '查询失败，请重试。'
+    state.searchPreparationError = error instanceof Error ? error.message : '查询失败，请重试。'
   }
 }
 async function runNaturalSearch(query: string, normalizedQuery: string, runId: number) {
@@ -2875,10 +2933,12 @@ export function cancelPendingSearchActivation(): void {
 }
 
 function isPopupSearchPending(): boolean {
-  if (!state.searchQuery.trim() && !state.debouncedQuery) return false
+  const queryText = state.searchQuery.trim()
+  if (!queryText && !state.debouncedQuery) return false
+  // Backspace can restore the previous text while its results are still cleared.
+  if (state.searchTimer !== null || queryText !== state.debouncedQuery) return true
   const query = state.naturalSearchPlan?.query || parseSearchQuery(state.debouncedQuery)
-  return state.searchQuery.trim() !== state.debouncedQuery || state.searchMetadataPending ||
-    state.searchPending || state.naturalSearchPending || state.searchSnapshotFullTextPending ||
+  return state.searchMetadataPending || state.searchPending || state.naturalSearchPending || state.searchSnapshotFullTextPending ||
     (state.pinyinEnrichmentPending && requiresPinyinTokens(query))
 }
 
@@ -2906,7 +2966,7 @@ function renderChrome() {
 }
 
 function hasBlockingMainError(): boolean {
-  const hasQuery = Boolean(state.debouncedQuery)
+  const hasQuery = Boolean(state.searchQuery.trim())
   if (hasQuery && state.searchPreparationError) {
     return true
   }
@@ -2921,6 +2981,7 @@ function hasBlockingMainError(): boolean {
 
 function getPopupChromeViewModel(): PopupChromeView {
   const naturalSearchPending = state.naturalSearchPending
+  const viewCaptionPending = !state.viewNoticeMessage && isPopupSearchPending()
   return {
     loadError: hasBlockingMainError() ? '' : (state.searchPreparationError || state.loadError),
     search: {
@@ -2935,7 +2996,8 @@ function getPopupChromeViewModel(): PopupChromeView {
       query: state.searchQuery,
       title: getNaturalSearchToggleTitle(naturalSearchPending)
     },
-    viewCaption: getViewCaptionText()
+    viewCaption: getViewCaptionText(viewCaptionPending),
+    viewCaptionPending
   }
 }
 function publishPopupSearchAutocompleteSource() {
@@ -3009,18 +3071,18 @@ function getNaturalSearchToggleTitle(isPending: boolean) {
 // The pane header owns the current folder/result title and count. The caption
 // only carries what the header cannot: transient notices, in-flight search
 // state, and how a semantic query was interpreted.
-function getViewCaptionText(): string {
+function getViewCaptionText(pending: boolean): string {
   if (state.viewNoticeMessage) {
     return state.viewNoticeMessage
   }
-  if (!state.debouncedQuery) return ''
+  if (!state.searchQuery.trim()) return ''
   if (state.searchSnapshotFullTextPending) return '正文检索中…'
   if (state.naturalSearchEnabled) {
-    return isPopupSearchPending()
+    return pending
       ? getNaturalSearchPendingCaption()
       : getNaturalSearchResultCaption()
   }
-  return isPopupSearchPending() ? '本地搜索中…' : ''
+  return pending ? '本地搜索中…' : ''
 }
 function getNaturalSearchPendingCaption() {
   return 'AI 语义搜索解析中…'
@@ -3280,7 +3342,7 @@ function getPopupSmartRecommendationViewModels() {
   })
 }
 function renderMainContent({ preserveScroll, navigation }: { preserveScroll?: boolean; navigation?: 'repeat' } = {}) {
-  const hasQuery = Boolean(state.debouncedQuery)
+  const hasQuery = Boolean(state.searchQuery.trim())
   const pending = isPopupSearchPending()
   const showNaturalSearchSetup =
     state.naturalSearchSetupRequired &&
@@ -3346,9 +3408,7 @@ function renderMainContent({ preserveScroll, navigation }: { preserveScroll?: bo
   } else if (showEmptyTree) {
     mainState = {
       kind: 'empty',
-      label: state.selectedFolderFilterId
-        ? '当前文件夹下暂无书签'
-        : '暂无书签'
+      state: emptyState
     }
   }
 
@@ -3384,11 +3444,21 @@ function getPopupEmptyStateViewModel({
   }
 
   if (showEmptyTree) {
+    const canSave = !isOptionsSurface() && !state.currentPageBookmarkId && isPopupWebPageUrl(state.currentTab?.url)
+    const inFolder = Boolean(state.selectedFolderFilterId)
+    const actions: PopupEmptyActionViewModel[] = []
+    if (canSave) actions.push({ action: 'save-page', label: '保存当前页', primary: true })
+    if (inFolder && state.allBookmarks.length) {
+      actions.push({ action: 'clear-filter', label: '查看全部书签' })
+    } else {
+      actions.push({ action: 'open-backup', label: '导入书签' })
+    }
     return {
-      kind: 'message',
-      message: state.selectedFolderFilterId
-        ? '当前筛选文件夹下暂无可展示内容'
-        : '暂无书签'
+      kind: 'library',
+      title: inFolder ? '这个文件夹还没有书签' : '还没有书签',
+      hint: canSave ? '保存当前网页，稍后就能在这里搜到它。'
+        : state.allBookmarks.length ? '把书签移到这个文件夹，就能在这里看到它们。' : '可以在「数据与备份」中导入已有收藏。',
+      actions
     }
   }
 
@@ -3401,32 +3471,26 @@ function getPopupEmptyStateViewModel({
   const title = naturalSearchActive
     ? (hasFolderFilter ? '当前文件夹未匹配 AI 语义条件' : '未找到符合 AI 语义条件的书签')
     : (hasFolderFilter ? '当前文件夹未找到相关书签' : '未找到相关书签')
-  const hint = naturalSearchActive
-    ? '可以清除筛选、查看全部，或关闭 AI 语义搜索改用普通搜索。'
-    : '可以清除筛选、查看全部，或试试 site:github.com、folder:"前端资料"、最近 2 周、-视频 等高级语法。'
-  const rawActions: Array<PopupEmptyActionViewModel | null> = [
-    {
-      action: 'clear-query',
-      label: '清空搜索',
+  if (!naturalSearchActive) scheduleSearchRecovery()
+  const actions: PopupEmptyActionViewModel[] = []
+  let hint = '试试更短的关键词，或输入标题的拼音首字母。'
+  if (searchRecovery) {
+    hint = searchRecovery.description
+    actions.push({
+      action: searchRecovery.clearFolder ? 'clear-filter' : 'apply-recovery',
+      label: searchRecovery.actionLabel,
       primary: true
-    },
-    hasFolderFilter
-      ? {
-          action: 'clear-filter',
-          label: '清除筛选'
-        }
-      : null,
-    {
-      action: 'show-all',
-      label: '查看全部'
-    },
-    {
-      action: 'toggle-natural',
-      label: naturalSearchActive ? '关闭 AI 语义' : 'AI 语义搜索'
-    }
-  ]
-  const actions = rawActions.filter((item): item is PopupEmptyActionViewModel => item !== null)
-
+    })
+  } else if (hasFolderFilter) {
+    hint = '可以保留搜索内容，查找其他文件夹。'
+    actions.push({ action: 'clear-filter', label: '搜索全部书签', primary: true })
+  } else if (naturalSearchActive) {
+    hint = '可以用原来的关键词再找一次。'
+    actions.push({ action: 'toggle-natural', label: '改用普通搜索', primary: true })
+  } else if (parseSearchQuery(state.debouncedQuery).chips.length) {
+    hint = '试试移除上方的一个筛选条件。'
+  }
+  actions.push({ action: 'clear-query', label: '清空搜索' })
   return {
     actions,
     hint,
@@ -4231,6 +4295,14 @@ function renderModals() {
     setPopupReadLaterOpen(false)
   }
   const viewModel = getPopupModalsViewModel()
+  // Release focus before React makes the outgoing surface inert and Base UI
+  // hides the background. Saving a bookmark can also close the dialog here.
+  if (viewModel.open !== getPopupModalsSnapshot().open) {
+    const focused = document.activeElement
+    if (focused instanceof HTMLElement && focused.closest(viewModel.open ? '#popup-app-shell' : '#modal-backdrop')) {
+      focused.blur()
+    }
+  }
   popupActivities.pause('modal', viewModel.open)
   dispatchPopupModalsChange(viewModel)
 }
@@ -4501,8 +4573,11 @@ function getEditModalView(): PopupModalsView['edit'] {
       pathChanged: false,
       saveDisabled: true,
       saveLabel: '未修改',
-      suggestedTags: [],
+      tagAlreadyAdded: '',
+      tagCandidates: [],
+      tagCreateCandidate: null,
       tagInput: '',
+      tagLimitReached: false,
       tagsDisabled: false,
       title: '',
       titleDisabled: false,
@@ -4531,6 +4606,15 @@ function getEditModalView(): PopupModalsView['edit'] {
   const saving = state.editSaving || modalUndoPending || isPopupActionPending('edit', bookmarkId || '')
   const dirty = Boolean(state.editDraftDirty)
   const metadataLoaded = Boolean(state.editMetadataLoaded)
+  const tagCandidateState = metadataLoaded
+    ? collectTagInputCandidates(
+        state.searchTagIndex,
+        getEditBookmarkTagRecord(bookmark.id),
+        state.editDraftManualTags,
+        state.editDraftTagInput,
+        40
+      )
+    : { candidates: [], createCandidate: null, alreadyAddedTag: '', limitReached: false }
   return {
     cancelDisabled: saving,
     closeDisabled: saving,
@@ -4547,8 +4631,11 @@ function getEditModalView(): PopupModalsView['edit'] {
     pathChanged: state.editDraftParentId !== state.editDraftBaseParentId,
     saveDisabled: saving || !dirty,
    saveLabel: '保存',
-    suggestedTags: getEditSuggestedTags(bookmark.id, state.editDraftManualTags, state.editDraftTagInput),
+    tagAlreadyAdded: tagCandidateState.alreadyAddedTag,
+    tagCandidates: tagCandidateState.candidates,
+    tagCreateCandidate: tagCandidateState.createCandidate,
     tagInput: state.editDraftTagInput,
+    tagLimitReached: tagCandidateState.limitReached,
     tagsDisabled: saving || !metadataLoaded,
     title: state.editDraftTitle,
     titleDisabled: saving,
@@ -4569,37 +4656,6 @@ function getEditBookmarkTagRecord(bookmarkId: unknown) {
   const id = String(bookmarkId || '').trim()
   if (!id) return null
   return state.searchTagIndex?.records?.[id] || null
-}
-
-function getEditSuggestedTags(
-  bookmarkId: string,
-  currentManualTags: string[],
-  tagInput: string
-): string[] {
-  const existingKeys = new Set(currentManualTags.map((tag) => tag.toLowerCase()))
-  const query = normalizeText(tagInput)
-  const record = getEditBookmarkTagRecord(bookmarkId)
-  const candidates = [
-    ...(record?.tags || []),
-    ...collectBookmarkLibraryTags(state.searchTagIndex, 24)
-  ]
-  const suggestions: string[] = []
-  const seenKeys = new Set<string>()
-  for (const tag of candidates) {
-    const key = tag.toLowerCase()
-    if (existingKeys.has(key) || seenKeys.has(key)) {
-      continue
-    }
-    if (query && !normalizeText(tag).includes(query)) {
-      continue
-    }
-    seenKeys.add(key)
-    suggestions.push(tag)
-    if (suggestions.length >= 5) {
-      break
-    }
-  }
-  return suggestions
 }
 
 function getBatchTagModalView(): PopupModalsView['batchTag'] {
@@ -4883,9 +4939,7 @@ function addEditManualTag(rawTag: string) {
   state.editDraftBookmarkId = String(state.editTargetBookmarkId)
   state.editTagsDirty = true
   state.editDraftManualTags = normalizeBookmarkTags([...state.editDraftManualTags, ...addedTags])
-  if (state.editDraftTagInput && normalizeText(addedTags[0]).includes(normalizeText(state.editDraftTagInput))) {
-    state.editDraftTagInput = ''
-  }
+  state.editDraftTagInput = ''
   state.editDraftDirty = isCurrentEditDraftDirty()
   clearEditDiscardGuard()
   renderModals()
@@ -5835,6 +5889,14 @@ function handleContentAction(detail: PopupContentActionDetail) {
   }
 }
 function handleEmptySearchAction(action: string) {
+  if (action === 'save-page') {
+    if (!state.currentPageBookmarkId) openSmartFolderDialog()
+    return
+  }
+  if (action === 'open-backup') {
+    void openSettingsPage('backup')
+    return
+  }
   if (action === 'retry-load') {
     void refreshData({ preserveSearch: true })
     return
@@ -5849,10 +5911,9 @@ function handleEmptySearchAction(action: string) {
     clearFolderFilter()
     return
   }
-  if (action === 'show-all') {
-    state.selectedFolderFilterId = null
-    setSearchQuery('', { immediate: true })
-    showViewNotice('已显示全部书签')
+  if (action === 'apply-recovery') {
+    if (!searchRecovery || recoveryRunId !== state.searchRunId || isPopupSearchPending()) return
+    setSearchQuery(searchRecovery.query, { immediate: true })
     focusSearchInput()
     return
   }
@@ -5870,15 +5931,6 @@ function handleEmptySearchAction(action: string) {
     state.naturalSearchEnabled = false
     render()
     focusSearchInput()
-  }
-}
-function handleContentResultHover(detail: PopupContentResultHoverDetail) {
-  if (!state.debouncedQuery) {
-    return
-  }
-  const nextIndex = Number(detail.index)
-  if (!Number.isNaN(nextIndex)) {
-    setActiveResultIndex(nextIndex)
   }
 }
 function handleFolderPickerAction(detail: PopupFolderPickerActionDetail) {
@@ -6329,8 +6381,9 @@ function handleDocumentKeydown(event: KeyboardEvent) {
       return
     }
   }
-  if (event.key !== 'Enter' || event.isComposing) cancelPendingSearchActivation()
-  if (event.isComposing) {
+  const composing = event.isComposing || event.keyCode === 229
+  if (event.key !== 'Enter' || composing) cancelPendingSearchActivation()
+  if (composing) {
     return
   }
   if (event.defaultPrevented) {
@@ -6745,7 +6798,7 @@ function handlePopupNavigationKey(key: string, modifiers: { altKey?: boolean; ct
     // A fast Enter can arrive before the debounce applies the latest input.
     // Refresh that query first, and never activate a provisional async result.
     const queryChanged = state.searchQuery.trim() !== state.debouncedQuery
-    if (queryChanged) {
+    if (queryChanged || state.searchTimer !== null) {
       setSearchQuery(state.searchQuery, { immediate: true })
     }
     if (state.searchPreparationError) return true
@@ -7137,10 +7190,13 @@ function closeDialogs(options: { force?: boolean } | Event = {}) {
   state.editTargetBookmarkId = null
   clearEditDraft()
   render()
-  if (isSmartOverlayActive()) {
-    return
+  // Escape can beat the first lazy import, before a dialog owns final focus.
+  if (!document.getElementById('modal-backdrop')) {
+    window.requestAnimationFrame(() => {
+      const target = resolvePopupDialogReturnFocus()
+      if (target) target.focus({ preventScroll: true })
+    })
   }
-  restoreDialogReturnFocus()
 }
 
 function resetBookmarkReorderModeState() {
@@ -7276,7 +7332,12 @@ function applyFolderFilter(folderId: string | null, { focusSearch = true } = {})
   cancelPendingSearchActivation()
   resetBookmarkReorderModeState()
   state.selectedFolderFilterId = folderId
+  const navigatingFolders = state.keyboardPane === 'folders'
   resetFolderFilterQuery()
+  if (navigatingFolders) {
+    state.keyboardPane = 'folders'
+    state.activeFolderKeyboardIndex = getFolderPaneKeyboardIndex(getSidebarFolderRows(), folderId)
+  }
   if (state.selectionMode) {
     prunePopupSelectionToCurrentView()
   }
@@ -7505,26 +7566,29 @@ function rememberDialogReturnFocus(preferredElement: HTMLElement | null = null) 
     : null
   popupDialogReturnFocusBookmarkId = preferredElement?.closest<HTMLElement>('[data-bookmark-id]')?.dataset.bookmarkId || null
 }
-function restoreDialogReturnFocus() {
+export function resolvePopupDialogReturnFocus(): HTMLElement | false {
+  if (hasOpenModal()) return false
   const returnElement = popupDialogReturnFocusElement
   const bookmarkId = popupDialogReturnFocusBookmarkId
   popupDialogReturnFocusElement = null
   popupDialogReturnFocusBookmarkId = null
-  window.requestAnimationFrame(() => {
-    const sameBookmark = !bookmarkId ||
-      returnElement?.closest<HTMLElement>('[data-bookmark-id]')?.dataset.bookmarkId === bookmarkId
-    if (sameBookmark && returnElement?.isConnected && !returnElement.hasAttribute('disabled')) {
-      returnElement.focus()
-      return
-    }
-    if (bookmarkId) {
-      const replacement = document.querySelector<HTMLElement>(
-        `.t-skel-content [data-bookmark-id="${CSS.escape(bookmarkId)}"] .popup-list-button`
-      )
-      if (replacement) { replacement.focus(); return }
-    }
-    focusSearchInput()
-  })
+  const focused = document.activeElement
+  if (isSmartOverlayActive() || (focused && focused !== document.body && !focused.closest('#modal-backdrop'))) {
+    return false
+  }
+  const available = (element: HTMLElement | null): element is HTMLElement =>
+    !!element?.isConnected && !element.closest('[inert], [hidden], [aria-hidden="true"], :disabled')
+  const sameBookmark = !bookmarkId ||
+    returnElement?.closest<HTMLElement>('[data-bookmark-id]')?.dataset.bookmarkId === bookmarkId
+  if (sameBookmark && available(returnElement)) return returnElement
+  if (bookmarkId) {
+    const replacement = document.querySelector<HTMLElement>(
+      `.t-skel-content [data-bookmark-id="${CSS.escape(bookmarkId)}"] .popup-list-button`
+    )
+    if (available(replacement)) return replacement
+  }
+  const search = document.getElementById('search-input')
+  return available(search) ? search : false
 }
 function isSmartOverlayActive(): boolean {
   const currentUrl = String(state.currentTab?.url || '').trim()
@@ -7908,7 +7972,13 @@ async function finishSmartSave({
   state.smartRecommendations = []
   state.smartSelectedRecommendationId = ''
   state.smartPermissionRequest = null
-  if (closeModal || state.smartFolderPickerOpen) {
+  const savedFromDialog = state.smartFolderPickerOpen
+  if (savedFromDialog) {
+    // The save button is replaced by the confirmation. Return to search instead.
+    popupDialogReturnFocusElement = null
+    popupDialogReturnFocusBookmarkId = null
+  }
+  if (closeModal || savedFromDialog) {
     clearSmartFolderDraft()
   }
   renderSmartSaveSurfaces()
@@ -7916,6 +7986,7 @@ async function finishSmartSave({
   await refreshData({ preserveSearch: true })
   if (!isCurrent()) return
   if (state.loadError) showViewNotice('已保存，书签列表刷新失败，请重新读取')
+  if (savedFromDialog) return
   window.requestAnimationFrame(() => {
     if (isCurrent() && !hasOpenModal()) {
       focusSearchInput()
@@ -7956,6 +8027,7 @@ async function moveBookmarkToFolder(folderId: string) {
   setPopupActionPending('move', bookmark.id, true)
   renderModals()
   try {
+    checkBookmarkRevision(await getBookmarkById(bookmark.id), { parentId: previousParentId })
     await moveBookmark(bookmark.id, folderId)
     await recordPopupRecentTargetFolder(folderId)
     if (session !== popupSessionId) return
@@ -7966,6 +8038,7 @@ async function moveBookmarkToFolder(folderId: string) {
         const activityId = `bookmark-move-${bookmark.id}-${Date.now()}-${Math.random().toString(16).slice(2, 8)}`
         rememberPopupUndoPayload(activityId, {
           kind: 'batch-move',
+          destinationId: folderId,
           entries: [{ bookmarkId: String(bookmark.id), parentId: previousParentId, index: previousIndex }]
         })
         showMutationNoticeWithUndo({
@@ -8010,6 +8083,9 @@ async function saveEditedBookmark() {
   const metadataLoaded = Boolean(state.editMetadataLoaded)
   const previousManualTags = [...state.editDraftBaseManualTags]
   const previousNotes = state.editDraftBaseNotes
+  const baseTitle = state.editDraftBaseTitle
+  const baseUrl = state.editDraftBaseUrl
+  const baseParentId = state.editDraftBaseParentId
   const savePlan = getPopupEditBookmarkSavePlan({
     bookmark: {
       title: state.editDraftBaseTitle,
@@ -8073,15 +8149,24 @@ async function saveEditedBookmark() {
   let detailsSaved = false
   let movedSaved = false
   let savedTagIndex: BookmarkTagIndex | null = null
+  const saved: Extract<PopupUndoPayload, { kind: 'bookmark-edit' }>['saved'] = {}
+  const expectedMetadata = {
+    manualTags: savePlan.manualTagsChanged ? previousManualTags : undefined,
+    notes: savePlan.notesChanged ? previousNotes : undefined
+  }
   try {
-    const [latestNode, latestTagIndex] = await Promise.all([
-      getBookmarkById(String(bookmark.id || '')).catch(() => null),
-      metadataLoaded
-        ? loadBookmarkTagIndex().catch(() => state.searchTagIndex)
-        : Promise.resolve(state.searchTagIndex)
+    const [liveNode, latestTagIndex] = await Promise.all([
+      getBookmarkById(bookmark.id),
+      savePlan.metadataPatch ? loadBookmarkTagIndex() : Promise.resolve(state.searchTagIndex)
     ])
     if (session !== popupSessionId) return
-    const liveNode = latestNode || currentNode
+    const expectedTitle = liveNode?.title === '' && baseTitle === '未命名书签' ? '' : baseTitle
+    checkBookmarkRevision(liveNode, {
+      title: savePlan.titleChanged ? expectedTitle : undefined,
+      url: savePlan.urlChanged || savePlan.metadataPatch ? baseUrl : undefined,
+      parentId: savePlan.parentChanged ? baseParentId : undefined
+    })
+    if (savePlan.metadataPatch) checkManualMetadataRevision(latestTagIndex?.records[bookmark.id], expectedMetadata)
     previousTitle = String(liveNode?.title ?? bookmark.title ?? state.editDraftBaseTitle)
     previousUrl = String(liveNode?.url ?? bookmark.url ?? state.editDraftBaseUrl)
     previousParentId = String(liveNode?.parentId || bookmark.parentId || state.editDraftBaseParentId || '')
@@ -8094,7 +8179,7 @@ async function saveEditedBookmark() {
     const effectiveTitle = savePlan.titleChanged
       ? String(savePlan.updateChanges?.title || '').trim() || '未命名书签'
       : previousTitle
-    const effectiveUrl = savePlan.urlChanged
+    let effectiveUrl = savePlan.urlChanged
       ? String(savePlan.updateChanges?.url || trimmedUrl)
       : previousUrl
     displayTitle = effectiveTitle.trim() || '未命名书签'
@@ -8106,11 +8191,17 @@ async function saveEditedBookmark() {
           : bookmark.path || '')
 
     if (savePlan.updateChanges) {
-      await updateBookmark(bookmark.id, savePlan.updateChanges)
+      const updated = await updateBookmark(bookmark.id, savePlan.updateChanges)
+      if (savePlan.titleChanged) saved.title = updated.title
+      if (savePlan.urlChanged) {
+        effectiveUrl = updated.url || effectiveUrl
+        saved.url = effectiveUrl
+      }
       detailsSaved = true
     }
     if (savePlan.parentChanged && savePlan.parentId) {
       await moveBookmark(bookmark.id, savePlan.parentId)
+      saved.parentId = savePlan.parentId
       movedSaved = true
     }
     if (savePlan.metadataPatch) {
@@ -8121,8 +8212,12 @@ async function saveEditedBookmark() {
           url: effectiveUrl,
           path: nextPath
         },
-        savePlan.metadataPatch
+        savePlan.metadataPatch,
+        Date.now(),
+        expectedMetadata
       )
+      if (savePlan.manualTagsChanged) saved.manualTags = savePlan.manualTags
+      if (savePlan.notesChanged) saved.notes = savePlan.notes
     }
     let urlSyncRollback: BookmarkUrlSyncRollback | undefined
     let urlSyncWarning = ''
@@ -8169,6 +8264,7 @@ async function saveEditedBookmark() {
       rememberPopupUndoPayload(activityId, {
         kind: 'bookmark-edit',
         bookmarkId: String(bookmark.id),
+        saved,
         previousTitle,
         previousUrl,
         previousParentId,
@@ -8226,9 +8322,9 @@ async function saveEditedBookmark() {
         state.editDraftBaseTitle = savePlan.updateChanges.title
         state.editDraftTitle = savePlan.updateChanges.title
       }
-      if (urlSaved && savePlan.updateChanges?.url !== undefined) {
-        state.editDraftBaseUrl = savePlan.updateChanges.url
-        state.editDraftUrl = savePlan.updateChanges.url
+      if (urlSaved && saved.url !== undefined) {
+        state.editDraftBaseUrl = saved.url
+        state.editDraftUrl = saved.url
       }
       if (movedSaved && savePlan.parentId) {
         state.editDraftBaseParentId = savePlan.parentId
@@ -8238,6 +8334,7 @@ async function saveEditedBookmark() {
       rememberPopupUndoPayload(activityId, {
         kind: 'bookmark-edit',
         bookmarkId: String(bookmark.id),
+        saved,
         previousTitle,
         previousUrl,
         previousParentId,
@@ -8302,7 +8399,7 @@ async function deleteBookmark(bookmarkId: string) {
       expectedUrl: bookmark.url
     })
     if (!deleted) {
-      throw new Error('书签地址已变化，已取消删除。')
+      throw new Error('书签已更改或移动，已取消删除。')
     }
     if (session !== popupSessionId) return
     showActivity({
@@ -8340,10 +8437,11 @@ async function undoDelete(activity: PopupActivity) {
   })
   try {
     const recycleBin = await loadRecycleBinModule()
-    await recycleBin.restoreBookmarkFromRecycleEntry(recycleId)
+    const restored = await recycleBin.restoreBookmarkFromRecycleEntry(recycleId)
     if (session !== popupSessionId) return
     await refreshData({ preserveSearch: true })
     if (session !== popupSessionId) return
+    highlightRestoredItem(restored.id)
     popupActivities.publish({
       id: activity.id, type: 'success', message: `已恢复 ${activity.subject || '书签'}`,
       duration: 1500
@@ -8505,19 +8603,19 @@ function scrollSidebarFolderIntoView(folderId: string): void {
   })
 }
 
-async function removeEmptyCreatedFolderForUndo(createdFolderId?: string): Promise<void> {
-  const folderId = String(createdFolderId || '').trim()
-  if (!folderId || folderId === ROOT_ID) return
+async function removeEmptyCreatedFolderForUndo(created: CreatedMoveFolder): Promise<void> {
+  if (!created.id || created.id === ROOT_ID) return
   try {
-    const [root] = await getBookmarkTree()
-    const folderNode = findNodeById(root, folderId)
+    const folderNode = await getFreshBookmarkSubtree(created.id)
     if (
       folderNode &&
+      folderNode.title === created.title &&
+      folderNode.parentId === created.parentId &&
       !folderNode.url &&
       !isProtectedBookmarkFolder(folderNode) &&
       (!folderNode.children || folderNode.children.length === 0)
     ) {
-      await removeBookmark(folderId)
+      await removeBookmark(created.id)
     }
   } catch {
     // Ignore cleanup errors if folder was already removed or modified elsewhere.
@@ -8526,8 +8624,10 @@ async function removeEmptyCreatedFolderForUndo(createdFolderId?: string): Promis
 
 function resetFolderDialogState(): void {
   state.folderDialogMode = null
+  state.folderDeleteSnapshot = null
   state.folderDialogTargetId = ''
   state.folderDialogInitialTargetId = ''
+  state.folderDialogInitialTitle = ''
   state.folderDialogTitle = ''
   state.folderDialogError = ''
   state.folderDialogSaving = false
@@ -8923,6 +9023,55 @@ async function applyBatchTagsToSelectedBookmarks(): Promise<void> {
   }
 }
 
+type MovedBookmark = Extract<PopupUndoPayload, { kind: 'batch-move' }>['entries'][number]
+
+async function moveBookmarkBatch(
+  targets: readonly PopupSearchBookmark[],
+  destinationId: string,
+  moved: MovedBookmark[]
+): Promise<void> {
+  // Snapshot all indices before the first move shifts the remaining siblings.
+  const entries = targets.map(bookmark => ({
+    bookmarkId: String(bookmark.id),
+    parentId: String(bookmark.parentId || ''),
+    index: Number.isFinite(Number(bookmark.index)) ? Math.trunc(Number(bookmark.index)) : 0
+  }))
+  for (const entry of entries) {
+    checkBookmarkRevision(await getBookmarkById(entry.bookmarkId), { parentId: entry.parentId })
+    await moveBookmark(entry.bookmarkId, destinationId)
+    moved.push(entry)
+  }
+}
+
+async function reportInterruptedMove(
+  entries: MovedBookmark[],
+  destinationId: string,
+  total: number,
+  error: unknown,
+  createdFolder?: CreatedMoveFolder
+): Promise<void> {
+  const session = popupSessionId
+  for (const entry of entries) state.selectedBookmarkIds.delete(entry.bookmarkId)
+  if (hasOpenModal()) closeDialogs({ force: true })
+  const id = `batch-move-${Date.now()}-${Math.random().toString(16).slice(2, 8)}`
+  rememberPopupUndoPayload(id, { kind: 'batch-move', destinationId, entries, createdFolder })
+  await refreshData({ preserveSearch: true }).catch(refreshError => {
+    console.warn('[popup-controller] refresh after batch move failure failed', refreshError)
+  })
+  if (session !== popupSessionId) return
+  const remaining = total - entries.length
+  showActivity({
+    id,
+    type: 'error',
+    message: remaining
+      ? `已移动 ${entries.length} 个书签，还有 ${remaining} 个未移动`
+      : `已移动 ${entries.length} 个书签，刷新失败`,
+    detail: error instanceof Error ? error.message : '请稍后重试。',
+    action: 'undo-move-batch',
+    actionLabel: '撤销'
+  })
+}
+
 async function moveBookmarksToFolder(
   bookmarkIds: readonly string[],
   targetFolderId: string,
@@ -8948,11 +9097,6 @@ async function moveBookmarksToFolder(
 
   const targetFolder = state.folderMap.get(targetId)
   const targetLabel = targetFolder?.title || '目标文件夹'
-  const undoEntries = toMove.map((bookmark) => ({
-    bookmarkId: String(bookmark.id),
-    parentId: String(bookmark.parentId || ''),
-    index: Number.isFinite(Number(bookmark.index)) ? Math.trunc(Number(bookmark.index)) : 0
-  }))
 
   const session = popupSessionId
   state.batchActionBusy = true
@@ -8960,15 +9104,9 @@ async function moveBookmarksToFolder(
   renderModals()
   renderMainContent({ preserveScroll: true })
 
-  const movedIds = new Set<string>()
-  const movedEntries: typeof undoEntries = []
+  const movedEntries: MovedBookmark[] = []
   try {
-    for (let index = 0; index < toMove.length; index += 1) {
-      const bookmark = toMove[index]
-      await moveBookmark(String(bookmark.id), targetId)
-      movedIds.add(String(bookmark.id))
-      movedEntries.push(undoEntries[index])
-    }
+    await moveBookmarkBatch(toMove, targetId, movedEntries)
     if (movedEntries.length > 0) await recordPopupRecentTargetFolder(targetId)
     if (session !== popupSessionId) return
     if (closeDialog) closeDialogs({ force: true })
@@ -8976,7 +9114,7 @@ async function moveBookmarksToFolder(
     await refreshData({ preserveSearch: true })
     if (session !== popupSessionId) return
     const activityId = `batch-move-${Date.now()}-${Math.random().toString(16).slice(2, 8)}`
-    rememberPopupUndoPayload(activityId, { kind: 'batch-move', entries: movedEntries })
+    rememberPopupUndoPayload(activityId, { kind: 'batch-move', entries: movedEntries, destinationId: targetId })
     showActivity({
       id: activityId,
       type: 'success',
@@ -8988,12 +9126,10 @@ async function moveBookmarksToFolder(
       actionLabel: '撤销'
     })
   } catch (error) {
-    console.error('[Curator] 移动书签到文件夹失败', { targetId, movedCount: movedEntries.length, totalCount: toMove.length, error })
     if (session !== popupSessionId) return
-    if (movedIds.size) {
-      for (const movedId of movedIds) {
-        state.selectedBookmarkIds.delete(movedId)
-      }
+    if (movedEntries.length) {
+      await reportInterruptedMove(movedEntries, targetId, toMove.length, error)
+      return
     }
     await refreshData({ preserveSearch: true }).catch((refreshError) => {
       console.warn('[popup-controller] refresh after batch move failure failed', refreshError)
@@ -9048,21 +9184,28 @@ async function deleteSelectedBookmarks(): Promise<void> {
         index: Number.isFinite(Number(bookmark.index)) ? Math.trunc(Number(bookmark.index)) : 0,
         path: bookmark.path || ''
       })),
-      '弹窗批量删除'
+      '弹窗批量删除',
+      { requireSelectedParent: true, requireSelectedTitle: true }
     )
     if (session !== popupSessionId) return
     exitSelectionMode()
     await refreshData({ preserveSearch: true })
     if (session !== popupSessionId) return
+    if (!result.deletedIds.length) {
+      showActivity({ type: 'error', message: '选中的书签已变化或无法删除，已取消本次批量删除。' })
+      return
+    }
     const activityId = `batch-delete-${Date.now()}-${Math.random().toString(16).slice(2, 8)}`
     rememberPopupUndoPayload(activityId, { kind: 'batch-delete', recycleIds: result.recycleIds })
     const countText = `${result.deletedIds.length} 个书签`
+    const skippedCount = (result.skippedCount || 0) + result.failedCount
     showActivity({
       id: activityId,
-      type: 'success',
-      message: result.failedCount
-        ? `已删除 ${countText}（${result.failedCount} 个已跳过）`
+      type: result.recycleSyncPending ? 'error' : 'success',
+      message: skippedCount
+        ? `已删除 ${countText}（${skippedCount} 个已跳过）`
         : `已删除 ${countText}`,
+      detail: result.recycleSyncPending ? '回收站记录待同步，请保留当前页面并重试。' : '',
       subject: countText,
       action: 'undo-delete-batch',
       actionLabel: '撤销'
@@ -9141,7 +9284,8 @@ function openRenameFolderDialog(
   resetBatchTagDialogState()
   state.folderDialogMode = 'rename'
   state.folderDialogTargetId = String(targetNode.id)
-  state.folderDialogTitle = String(targetNode.title || '')
+  state.folderDialogInitialTitle = String(targetNode.title || '')
+  state.folderDialogTitle = state.folderDialogInitialTitle
   state.folderDialogError = ''
   state.folderDialogSaving = false
   render()
@@ -9197,6 +9341,7 @@ function openDeleteFolderDialog(
   state.moveTargetMode = 'bookmark'
   resetBatchTagDialogState()
   state.folderDialogMode = 'delete'
+  state.folderDeleteSnapshot = structuredClone(targetNode)
   state.folderDialogTargetId = String(targetNode.id)
   state.folderDialogTitle = String(targetNode.title || '')
   state.folderDialogError = ''
@@ -9249,12 +9394,13 @@ async function saveFolderDialog(): Promise<void> {
           scrollSidebarFolderIntoView(String(created.id || ''))
         }
       } else {
-        const previousTitle = String(targetNode.title || '')
+        const previousTitle = state.folderDialogInitialTitle
         if (validation.title === previousTitle) {
           closeDialogs({ force: true })
           showMutationNotice('文件夹名称未变化')
           return
         }
+        checkBookmarkRevision(await getBookmarkById(targetId), { title: previousTitle })
         await updateBookmark(targetId, { title: validation.title })
         if (session !== popupSessionId) return
         closeDialogs({ force: true })
@@ -9290,7 +9436,8 @@ async function saveFolderDialog(): Promise<void> {
   }
 
   if (mode === 'delete') {
-    if (isProtectedBookmarkFolder(targetNode)) {
+    const snapshot = state.folderDeleteSnapshot
+    if (!snapshot || snapshot.id !== targetId || isProtectedBookmarkFolder(targetNode)) {
       state.folderDialogError = '系统根文件夹不支持删除。'
       renderModals()
       return
@@ -9307,7 +9454,7 @@ async function saveFolderDialog(): Promise<void> {
     renderModals()
     try {
       const recycleBin = await loadRecycleBinModule()
-      const result = await recycleBin.deleteFolderTreeToRecycle(targetNode, {
+      const result = await recycleBin.deleteFolderTreeToRecycle(snapshot, {
         path: folderPath,
         source: '弹窗删除文件夹'
       })
@@ -9371,6 +9518,7 @@ async function moveFolderToParent(targetParentId: string): Promise<void> {
   setPopupActionPending('folder-move', folderId, true)
   renderModals()
   try {
+    checkBookmarkRevision(await getBookmarkById(folderId), { parentId: previousParentId })
     await moveBookmark(folderId, destinationId)
     await recordPopupRecentTargetFolder(destinationId)
     if (session !== popupSessionId) return
@@ -9384,6 +9532,7 @@ async function moveFolderToParent(targetParentId: string): Promise<void> {
           folderId,
           folderTitle,
           previousParentId,
+          destinationId,
           previousIndex
         })
         showMutationNoticeWithUndo({
@@ -9464,14 +9613,16 @@ async function createFolderAndMove(): Promise<void> {
   state.moveCreateError = ''
   setPopupActionPending('move-create', parentId, true)
   renderModals()
-  let createdFolderId = ''
+  let createdFolder: CreatedMoveFolder | undefined
+  const targets = mode === 'batch' ? batchBookmarks : (bookmark ? [bookmark] : [])
+  const movedEntries: MovedBookmark[] = []
   try {
     const created = await createBookmark({ parentId, title: validation.title })
     const newFolderId = String(created.id || '')
     if (!newFolderId) {
       throw new Error('新建文件夹失败。')
     }
-    createdFolderId = newFolderId
+    createdFolder = { id: newFolderId, title: created.title, parentId: created.parentId }
     if (session !== popupSessionId) return
 
     if (mode === 'folder' && movingFolder) {
@@ -9479,6 +9630,7 @@ async function createFolderAndMove(): Promise<void> {
       const folderTitle = movingFolder.title || '未命名文件夹'
       const previousParentId = String(movingFolder.parentId || '')
       const previousIndex = typeof movingFolder.index === 'number' ? movingFolder.index : 0
+      checkBookmarkRevision(await getBookmarkById(folderId), { parentId: previousParentId })
       await moveBookmark(folderId, newFolderId)
       await recordPopupRecentTargetFolder(newFolderId)
       if (session !== popupSessionId) return
@@ -9493,8 +9645,9 @@ async function createFolderAndMove(): Promise<void> {
           folderId,
           folderTitle,
           previousParentId,
+          destinationId: newFolderId,
           previousIndex,
-          createdFolderId: newFolderId
+          createdFolder
         })
         showMutationNoticeWithUndo({
           id: activityId,
@@ -9508,17 +9661,7 @@ async function createFolderAndMove(): Promise<void> {
       return
     }
 
-    const targets = mode === 'batch' ? batchBookmarks : (bookmark ? [bookmark] : [])
-    const undoEntries = targets.map((item) => ({
-      bookmarkId: String(item.id),
-      parentId: String(item.parentId || ''),
-      index: Number.isFinite(Number(item.index)) ? Math.trunc(Number(item.index)) : 0
-    }))
-    const movedEntries: typeof undoEntries = []
-    for (let index = 0; index < targets.length; index += 1) {
-      await moveBookmark(String(targets[index].id), newFolderId)
-      movedEntries.push(undoEntries[index])
-    }
+    await moveBookmarkBatch(targets, newFolderId, movedEntries)
     if (movedEntries.length > 0) await recordPopupRecentTargetFolder(newFolderId)
     if (session !== popupSessionId) return
     closeDialogs({ force: true })
@@ -9537,7 +9680,8 @@ async function createFolderAndMove(): Promise<void> {
       rememberPopupUndoPayload(activityId, {
         kind: 'batch-move',
         entries: validUndoEntries,
-        createdFolderId: newFolderId
+        destinationId: newFolderId,
+        createdFolder
       })
       showMutationNoticeWithUndo({
         id: activityId,
@@ -9550,7 +9694,12 @@ async function createFolderAndMove(): Promise<void> {
     }
   } catch (error) {
     if (session !== popupSessionId) return
-    if (createdFolderId) {
+    if (createdFolder) {
+      if (movedEntries.length) {
+        await reportInterruptedMove(movedEntries, createdFolder.id, targets.length, error, createdFolder)
+        return
+      }
+      await removeEmptyCreatedFolderForUndo(createdFolder)
       await refreshData({ preserveSearch: true })
       if (session !== popupSessionId) return
     }
@@ -9599,8 +9748,7 @@ async function sortFolderBookmarks(folderId: string, mode: PopupFolderSortMode):
     }
     if (session !== popupSessionId) return
 
-    const latestTree = await getBookmarkTree()
-    const latestFolder = findNodeById(latestTree[0], resolvedFolderId)
+    const latestFolder = await getFreshBookmarkSubtree(resolvedFolderId)
     if (!latestFolder || latestFolder.url) {
       throw new Error('目标文件夹已变化，请稍后重试。')
     }
@@ -9640,7 +9788,8 @@ async function sortFolderBookmarks(folderId: string, mode: PopupFolderSortMode):
       kind: 'folder-sort',
       folderId: resolvedFolderId,
       folderTitle,
-      previousIds
+      previousIds,
+      sortedIds: orderedIds
     })
     showActivity({
       id: activityId,
@@ -9681,17 +9830,22 @@ async function undoDeleteFolder(activity: PopupActivity): Promise<void> {
   })
   try {
     const recycleBin = await loadRecycleBinModule()
-    const restored = await recycleBin.restoreFolderTreeFromUndo(payload.blueprint)
+    let referenceWarning = ''
+    const restored = await recycleBin.restoreFolderTreeFromUndo(payload.blueprint, {
+      onReferenceWarning: detail => { referenceWarning = detail }
+    })
     if (session !== popupSessionId) return
     popupUndoPayloads.delete(activity.id)
     state.selectedFolderFilterId = String(restored.id || '') || state.selectedFolderFilterId
     await refreshData({ preserveSearch: true })
     if (session !== popupSessionId) return
+    highlightRestoredItem(restored.id)
     popupActivities.publish({
       id: activity.id,
-      type: 'success',
-      message: `已恢复文件夹 ${payload.blueprint.title}`,
-      duration: 1800
+      type: referenceWarning ? 'error' : 'success',
+      message: referenceWarning ? '文件夹已恢复，部分设置需要重新选择文件夹' : `已恢复文件夹 ${payload.blueprint.title}`,
+      detail: referenceWarning,
+      duration: referenceWarning ? 6000 : 1800
     })
   } catch (error) {
     if (session !== popupSessionId) return
@@ -9774,32 +9928,40 @@ async function undoBatchMove(activity: PopupActivity): Promise<void> {
       return parentCmp !== 0 ? parentCmp : left.index - right.index
     })
     let restoredCount = 0
-    const [root] = await getBookmarkTree()
+    const [root] = await getFreshBookmarkTree()
+    const parentSizes = new Map<string, number>()
     for (const entry of ordered) {
-      const parentNode = findNodeById(root, entry.parentId)
-      if (!parentNode || parentNode.url) continue
+      if (!parentSizes.has(entry.parentId)) {
+        const parentNode = findNodeById(root, entry.parentId)
+        if (!parentNode || parentNode.url) continue
+        parentSizes.set(entry.parentId, parentNode.children?.length || 0)
+      }
       try {
-        const currentParent = findNodeById((await getBookmarkTree())[0], entry.parentId)
-        const maxIndex = currentParent?.children?.length || 0
+        const current = await getBookmarkById(entry.bookmarkId)
+        if (current?.parentId !== payload.destinationId) continue
+        const maxIndex = parentSizes.get(entry.parentId)!
         await moveBookmark(entry.bookmarkId, entry.parentId, Math.max(0, Math.min(entry.index, maxIndex)))
+        parentSizes.set(entry.parentId, maxIndex + 1)
         restoredCount += 1
       } catch {
         // Skip bookmarks removed or modified elsewhere.
       }
     }
     if (session !== popupSessionId) return
-    if (payload.createdFolderId) {
-      await removeEmptyCreatedFolderForUndo(payload.createdFolderId)
+    if (payload.createdFolder) {
+      await removeEmptyCreatedFolderForUndo(payload.createdFolder)
       if (session !== popupSessionId) return
     }
     popupUndoPayloads.delete(activity.id)
     await refreshData({ preserveSearch: true })
     if (session !== popupSessionId) return
+    const skipped = ordered.length - restoredCount
     popupActivities.publish({
       id: activity.id,
-      type: 'success',
-      message: `已还原 ${restoredCount} 个书签的位置`,
-      duration: 1800
+      type: skipped ? 'error' : 'success',
+      message: skipped ? `已还原 ${restoredCount} 个书签，跳过 ${skipped} 个` : `已还原 ${restoredCount} 个书签的位置`,
+      detail: skipped ? '部分书签已移动、已删除或无法移回原文件夹。' : '',
+      duration: skipped ? 5000 : 1800
     })
   } catch (error) {
     if (session !== popupSessionId) return
@@ -9883,43 +10045,56 @@ async function undoEditBookmark(
     })
   }
   try {
-    const [root] = await getBookmarkTree()
-    const currentNode = findNodeById(root, payload.bookmarkId)
+    const hasMetadataChanges = payload.manualTagsChanged || payload.notesChanged
+    const [currentNode, originalParent, tagIndex] = await Promise.all([
+      getBookmarkById(payload.bookmarkId),
+      payload.parentChanged ? getFreshBookmarkSubtree(payload.previousParentId) : null,
+      hasMetadataChanges ? loadBookmarkTagIndex() : null
+    ])
+    if (session !== popupSessionId) return
     if (!currentNode || !currentNode.url) {
       throw new Error('目标书签已不存在。')
     }
+    checkBookmarkRevision(currentNode, payload.saved)
+    if (payload.parentChanged && (!originalParent || originalParent.url)) {
+      throw new Error('原文件夹已不存在，无法还原位置。')
+    }
+    if (hasMetadataChanges) checkManualMetadataRevision(tagIndex?.records[payload.bookmarkId], payload.saved)
     const hasDetailChanges = payload.titleChanged || payload.urlChanged
-    if (hasDetailChanges) {
+    const restoredTitle = payload.titleChanged ? payload.previousTitle : currentNode.title
+    const restoredUrl = payload.urlChanged ? payload.previousUrl : currentNode.url
+    if (currentNode.title !== restoredTitle || currentNode.url !== restoredUrl) {
       await updateBookmark(payload.bookmarkId, {
         ...(payload.titleChanged ? { title: payload.previousTitle } : {}),
         ...(payload.urlChanged ? { url: payload.previousUrl } : {})
       })
+      // If a later step fails, a retry should recognize our own partial undo.
+      if (payload.titleChanged) payload.saved.title = payload.previousTitle
+      if (payload.urlChanged) payload.saved.url = payload.previousUrl
     }
-    if (payload.parentChanged && payload.previousParentId) {
-      const [latestRoot] = await getBookmarkTree()
-      const previousParent = findNodeById(latestRoot, payload.previousParentId)
-      if (!previousParent || previousParent.url) {
-        throw new Error('原文件夹已不存在，无法还原位置。')
-      }
-      const maxIndex = previousParent.children?.length || 0
+    if (originalParent && currentNode.parentId !== payload.previousParentId) {
+      const maxIndex = originalParent.children?.length || 0
       await moveBookmark(
         payload.bookmarkId,
         payload.previousParentId,
         Math.max(0, Math.min(payload.previousIndex, maxIndex))
       )
+      payload.saved.parentId = payload.previousParentId
     }
     let restoredTagIndex: BookmarkTagIndex | null = null
-    if (payload.manualTagsChanged || payload.notesChanged) {
+    if (hasMetadataChanges) {
       restoredTagIndex = await setBookmarkManualMetadata(
         {
           id: payload.bookmarkId,
-          title: payload.previousTitle,
-          url: payload.previousUrl
+          title: restoredTitle,
+          url: restoredUrl
         },
         {
           ...(payload.manualTagsChanged ? { manualTags: payload.previousManualTags } : {}),
           ...(payload.notesChanged ? { notes: payload.previousNotes } : {})
-        }
+        },
+        Date.now(),
+        payload.saved
       )
     }
     let undoUrlSyncWarning = ''
@@ -9937,7 +10112,7 @@ async function undoEditBookmark(
                   bookmarkId: payload.bookmarkId,
                   previousUrl: currentNode.url,
                   nextUrl: payload.previousUrl,
-                  title: payload.previousTitle
+                  title: restoredTitle
                 }
               ],
               { mode: 'manual-edit', skipTagSync }
@@ -10044,6 +10219,7 @@ async function undoMoveFolder(activity: PopupActivity): Promise<void> {
     if (!folderNode || folderNode.url) {
       throw new Error('目标文件夹已不存在。')
     }
+    checkBookmarkRevision(folderNode, { parentId: payload.destinationId })
     if (!previousParent || previousParent.url) {
       throw new Error('原上级文件夹已不存在。')
     }
@@ -10057,8 +10233,8 @@ async function undoMoveFolder(activity: PopupActivity): Promise<void> {
       Math.max(0, Math.min(payload.previousIndex, maxIndex))
     )
     if (session !== popupSessionId) return
-    if (payload.createdFolderId) {
-      await removeEmptyCreatedFolderForUndo(payload.createdFolderId)
+    if (payload.createdFolder) {
+      await removeEmptyCreatedFolderForUndo(payload.createdFolder)
       if (session !== popupSessionId) return
     }
     popupUndoPayloads.delete(activity.id)
@@ -10098,11 +10274,11 @@ async function undoRenameFolder(activity: PopupActivity): Promise<void> {
     message: `正在还原文件夹名称…`
   })
   try {
-    const [root] = await getBookmarkTree()
-    const folderNode = findNodeById(root, payload.folderId)
+    const folderNode = await getBookmarkById(payload.folderId)
     if (!folderNode || folderNode.url) {
       throw new Error('目标文件夹已不存在。')
     }
+    checkBookmarkRevision(folderNode, { title: payload.nextTitle })
     await updateBookmark(payload.folderId, { title: payload.previousTitle })
     if (session !== popupSessionId) return
     popupUndoPayloads.delete(activity.id)
@@ -10142,11 +10318,7 @@ async function undoFolderSort(activity: PopupActivity): Promise<void> {
     message: `正在还原「${payload.folderTitle}」的顺序…`
   })
   try {
-    const [root] = await getBookmarkTree()
-    const folderNode = findNodeById(root, payload.folderId)
-    if (!folderNode || folderNode.url) {
-      throw new Error('目标文件夹已不存在。')
-    }
+    const folderNode = await getFolderForSortUndo(payload.folderId, payload.sortedIds)
     const moves = planDirectBookmarkSortMoves(folderNode.children, payload.previousIds)
     for (const move of moves) {
       await moveBookmark(move.bookmarkId, payload.folderId, move.index)

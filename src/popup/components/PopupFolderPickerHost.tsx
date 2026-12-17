@@ -13,7 +13,7 @@ import { PopupFolderPicker } from './PopupFolderPicker'
 import type { PopupFolderPickerState, PopupFolderTreeOptionViewModel } from './PopupViewModels'
 
 type PopupFolderPickerMode = PopupFolderPickerState['mode']
-const PICKER_ROW_HEIGHT = 34
+const PICKER_ROW_HEIGHT = 32
 const PICKER_OVERSCAN = 2
 const PICKER_VIRTUAL_THRESHOLD = 48
 const PICKER_WINDOW_BUDGET = 8

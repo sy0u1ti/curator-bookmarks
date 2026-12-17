@@ -48,7 +48,7 @@ export function NewtabDeleteToastHost() {
           </Button>
         </div>
       ),
-      countdownMs: 5000,
+      countdownMs: notice.countdownMs,
       description: notice.detail,
       id: 'newtab-notice-toast',
       title: notice.title,

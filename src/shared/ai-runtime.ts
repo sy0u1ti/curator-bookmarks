@@ -20,17 +20,16 @@ import {
   type ResolvedAiApiStyle
 } from './ai-provider-url.js'
 import {
-  getModelReasoningCapability,
-  getModelReasoningProfile,
-  getReasoningTransport,
+  normalizeEffortId,
   normalizeModelReasoningCapabilityMap,
-  resolveReasoningEffortForModel,
+  resolveAiReasoning,
+  type ExplicitReasoningEffort,
   type ReasoningEffortId
 } from './ai-reasoning.js'
 import { normalizeAiOutput } from './ai-output-normalization.js'
 import { formatBytes } from './format.js'
 import { AiEventStreamError, parseAiEventStream } from './ai-event-stream.js'
-import { isTextGenerationModelId } from './ai-model-catalog.js'
+import { getAiModelRequestPolicy } from './ai-model-catalog.js'
 import { findModelsDevModel, type ModelsDevMatch } from './models-dev.js'
 import { loadModelsDevSnapshot } from './models-dev-cache.js'
 
@@ -113,10 +112,7 @@ export interface AiStructuredRequest<T> {
 export const AI_PROVIDER_RESPONSE_MAX_BYTES = 2 * 1024 * 1024
 
 export interface AiPromptEnvelope {
-  settings: Pick<
-    AiProviderSettings,
-    'baseUrl' | 'model' | 'apiStyle' | 'reasoningEffort' | 'reasoningCapabilities' | 'modelMetadata'
-  >
+  settings: AiReasoningRequestSettings
   schema: JsonSchema
   strictSchema: JsonSchema
   schemaName: string
@@ -195,43 +191,27 @@ function ensureAiProviderConfigured(settings: AiProviderSettings): void {
   const baseUrlIssue = getAiProviderBaseUrlIssue(settings.baseUrl)
   if (baseUrlIssue) throw new AiRuntimeError('configuration', baseUrlIssue)
   if (!isAiProviderConfigured(settings)) throw new AiRuntimeError('configuration', '请先到“AI 服务配置”配置“自定义 AI 服务”。')
-  if (!isTextGenerationModelId(settings.model)) throw new AiRuntimeError('configuration', '此功能需要可生成文本或 JSON 的模型，请改选对话模型。')
+}
+
+function getInitialOutputMode(settings: AiReasoningRequestSettings): AiStructuredOutputMode {
+  const policy = getAiModelRequestPolicy(settings.model, settings.modelMetadata)
+  if (policy.issue) throw new AiRuntimeError('configuration', policy.issue)
+  return policy.promptOnly ? 'prompt' : 'json_schema'
 }
 
 /** 归一推理强度：'default'/空/未知值 → null（不发送任何推理参数）。 */
-export function normalizeReasoningEffortValue(value: unknown): string | null {
-  const normalized = String(value ?? '').trim().toLowerCase()
-  if (!normalized || normalized === 'default') {
-    return null
-  }
-  return ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'].includes(normalized)
-    ? normalized
-    : null
+export function normalizeReasoningEffortValue(value: unknown): ExplicitReasoningEffort | null {
+  const effort = normalizeEffortId(value)
+  return effort === 'default' ? null : effort
 }
 
-function resolveRequestReasoningEffort(settings: AiReasoningRequestSettings): string | null {
-  const storedValue = String(settings.reasoningEffort ?? '').trim().toLowerCase()
-  const context = { baseUrl: settings.baseUrl, apiStyle: settings.apiStyle, modelMetadata: settings.modelMetadata }
-  // 设置页会把已知模型的 default 定位到模型的具体默认档位。请求侧必须使用同一
-  // 解析结果，否则界面显示“中/高”时，线上请求却会因为省略参数而记录为 auto。
-  if (storedValue === 'default') {
-    const capability = getModelReasoningCapability(settings.reasoningCapabilities, settings.model)
-    return normalizeReasoningEffortValue(
-      resolveReasoningEffortForModel(settings.model, storedValue, capability, context)
-    )
+function resolveReasoningRequest(settings: AiReasoningRequestSettings) {
+  if (settings.reasoningEffort !== undefined && !normalizeEffortId(settings.reasoningEffort)) {
+    throw new AiRuntimeError('configuration', '推理强度无效，请重新选择档位。')
   }
-  const requested = normalizeReasoningEffortValue(settings.reasoningEffort)
-  if (!requested) {
-    return requested
-  }
-  const capability = getModelReasoningCapability(settings.reasoningCapabilities, settings.model)
-  const profile = getModelReasoningProfile(settings.model, capability, context)
-  if (profile.levels.some((level) => level === requested)) {
-    return requested
-  }
-  return normalizeReasoningEffortValue(
-    resolveReasoningEffortForModel(settings.model, requested, capability, context)
-  )
+  const { effort, transport } = resolveAiReasoning(settings)
+  const omit = settings.reasoningEffort === undefined || transport.kind === 'fixed' || transport.kind === 'unsupported'
+  return { effort: omit ? null : normalizeReasoningEffortValue(effort), transport }
 }
 
 function requiresExplicitAnthropicAdaptiveThinking(model: unknown): boolean {
@@ -239,158 +219,91 @@ function requiresExplicitAnthropicAdaptiveThinking(model: unknown): boolean {
   return /claude-(?:opus-4[-.]?(?:6|7|8)|sonnet-4[-.]?6)(?:[-._/]|$)/.test(normalized)
 }
 
-function mergeRequestObjectField(
-  body: Record<string, unknown>,
-  field: string,
-  value: Record<string, unknown>
-): void {
-  const current = body[field]
-  const currentObject = current && typeof current === 'object' && !Array.isArray(current)
-    ? current as Record<string, unknown>
-    : {}
-  body[field] = { ...currentObject, ...value }
-}
-
-function resolveReasoningRequest(settings: AiReasoningRequestSettings) {
-  const effort = resolveRequestReasoningEffort(settings)
-  const capability = getModelReasoningCapability(
-    settings.reasoningCapabilities,
-    settings.model
-  )
-  const transport = getReasoningTransport(settings.model, {
-    baseUrl: settings.baseUrl,
-    apiStyle: settings.apiStyle,
-    modelMetadata: settings.modelMetadata
-  }, capability)
-  return {
-    effort: transport.kind === 'fixed' || transport.kind === 'unsupported' ? null : effort,
-    transport
+interface AiReasoningFields {
+  reasoning_effort?: ExplicitReasoningEffort
+  reasoning?: { effort: ExplicitReasoningEffort }
+  thinking?: { type: 'disabled' | 'adaptive' } | { type: 'enabled'; reasoning_effort?: ExplicitReasoningEffort }
+  enable_thinking?: boolean
+  thinking_budget?: number
+  output_config?: { effort?: ExplicitReasoningEffort; format?: { type: 'json_schema'; schema: JsonSchema } }
+  generation_config?: { thinking_level: ExplicitReasoningEffort }
+  generationConfig?: {
+    thinkingConfig?: { thinkingBudget: number } | { thinkingLevel: Uppercase<ExplicitReasoningEffort> }
+    responseMimeType?: string
+    responseJsonSchema?: JsonSchema
   }
 }
 
-/**
- * 将最终解析出的推理强度写入供应商真正接收的请求字段。
- * 所有调用路径（正式 AI 功能和连接测试）必须复用这里，避免协议分支漂移。
- */
+type AiPromptRequestBody = AiReasoningFields & Record<string, unknown>
+
 function applyAiReasoningEffort(
-  body: Record<string, unknown>,
-  settings: AiReasoningRequestSettings
-): Record<string, unknown> {
-  settings = { ...settings, apiStyle: resolveAiApiStyle(settings) }
-  const { effort: reasoningEffort, transport } = resolveReasoningRequest(settings)
-  if (!reasoningEffort) {
-    return body
-  }
-
-  if (settings.apiStyle === 'gemini' || settings.apiStyle === 'gemini_interactions') {
-    if (settings.apiStyle === 'gemini_interactions') {
-      mergeRequestObjectField(body, 'generation_config', { thinking_level: reasoningEffort })
-    } else {
-      const model = String(settings.model).toLowerCase()
-      const thinkingConfig = /gemini-2[._-]5/.test(model)
-        ? { thinkingBudget: reasoningEffort === 'none' ? 0 : ({ low: 1024, medium: 8192, high: /pro/.test(model) ? 32768 : 24576 } as Record<string, number>)[reasoningEffort] }
-        : { thinkingLevel: reasoningEffort.toUpperCase() }
-      mergeRequestObjectField(body, 'generationConfig', { thinkingConfig })
+  body: AiReasoningFields,
+  settings: AiReasoningRequestSettings,
+  { effort, transport }: ReturnType<typeof resolveReasoningRequest>
+): void {
+  if (!effort) return
+  const enabled = effort !== 'none'
+  switch (transport.kind) {
+    case 'gemini_interactions':
+      body.generation_config = { thinking_level: effort }
+      return
+    case 'gemini_level':
+      body.generationConfig = {
+        ...body.generationConfig,
+        thinkingConfig: { thinkingLevel: effort.toUpperCase() as Uppercase<ExplicitReasoningEffort> }
+      }
+      return
+    case 'gemini_budget': {
+      const thinkingBudget = enabled ? transport.budgetByEffort[effort] : 0
+      if (thinkingBudget === undefined) {
+        throw new AiRuntimeError('configuration', '当前 Gemini 模型无法使用所选思考预算，请重新选择推理强度。')
+      }
+      body.generationConfig = { ...body.generationConfig, thinkingConfig: { thinkingBudget } }
+      return
     }
-    return body
-  }
-
-  if (settings.apiStyle === 'anthropic_messages' || transport.kind === 'anthropic_effort') {
-    mergeRequestObjectField(body, 'output_config', { effort: reasoningEffort })
-    if (requiresExplicitAnthropicAdaptiveThinking(settings.model)) {
-      mergeRequestObjectField(body, 'thinking', { type: 'adaptive' })
+    case 'anthropic_effort':
+      body.output_config = { ...body.output_config, effort }
+      if (requiresExplicitAnthropicAdaptiveThinking(settings.model)) body.thinking = { type: 'adaptive' }
+      return
+    case 'minimax_adaptive':
+      body.thinking = { type: enabled ? 'adaptive' : 'disabled' }
+      return
+    case 'thinking_toggle':
+    case 'enable_thinking':
+    case 'fixed_with_budget': {
+      if (transport.kind === 'thinking_toggle') body.thinking = { type: enabled ? 'enabled' : 'disabled' }
+      if (transport.kind === 'enable_thinking') body.enable_thinking = enabled
+      if (!enabled || !transport.budgetByEffort) return
+      const budget = transport.budgetByEffort[effort]
+      if (budget === undefined || !Number.isSafeInteger(budget) || budget <= 0) {
+        throw new AiRuntimeError('configuration', '所选推理强度没有可用的思考预算，请重新选择档位。')
+      }
+      body.thinking_budget = budget
+      return
     }
-    return body
+    case 'effort_inside_thinking':
+      body.thinking = enabled ? { type: 'enabled', reasoning_effort: effort } : { type: 'disabled' }
+      return
+    case 'effort_with_enable_thinking':
+    case 'effort_with_thinking':
+      if (transport.kind === 'effort_with_enable_thinking') body.enable_thinking = enabled
+      else body.thinking = { type: enabled ? 'enabled' : 'disabled' }
+      if (!enabled) return
+      if (transport.effortField === 'nested') body.reasoning = { effort }
+      else body.reasoning_effort = effort
+      return
+    case 'flat_effort':
+      body.reasoning_effort = effort
+      return
+    case 'nested_effort':
+      body.reasoning = { effort }
+      return
+    case 'fixed':
+    case 'unsupported':
+      return
+    default:
+      transport satisfies never
   }
-
-  if (transport.kind === 'thinking_toggle') {
-    const enabled = reasoningEffort !== 'none'
-    mergeRequestObjectField(body, 'thinking', {
-      type: enabled ? 'enabled' : 'disabled'
-    })
-    const thinkingBudget = enabled
-      ? transport.budgetByEffort?.[reasoningEffort as ReasoningEffortId]
-      : undefined
-    if (thinkingBudget !== undefined) {
-      body.thinking_budget = thinkingBudget
-    }
-    return body
-  }
-
-  if (transport.kind === 'minimax_adaptive') {
-    mergeRequestObjectField(body, 'thinking', {
-      type: reasoningEffort === 'none' ? 'disabled' : 'adaptive'
-    })
-    return body
-  }
-
-  if (transport.kind === 'enable_thinking') {
-    const enabled = reasoningEffort !== 'none'
-    body.enable_thinking = enabled
-    const thinkingBudget = enabled
-      ? transport.budgetByEffort?.[reasoningEffort as ReasoningEffortId]
-      : undefined
-    if (thinkingBudget !== undefined) {
-      body.thinking_budget = thinkingBudget
-    }
-    return body
-  }
-
-  if (transport.kind === 'fixed_with_budget') {
-    const thinkingBudget = transport.budgetByEffort?.[reasoningEffort as ReasoningEffortId]
-    if (thinkingBudget !== undefined) {
-      body.thinking_budget = thinkingBudget
-    }
-    return body
-  }
-
-  if (transport.kind === 'effort_with_enable_thinking') {
-    const enabled = reasoningEffort !== 'none'
-    body.enable_thinking = enabled
-    if (!enabled) {
-      return body
-    }
-    if (transport.effortField === 'nested') {
-      mergeRequestObjectField(body, 'reasoning', { effort: reasoningEffort })
-    } else {
-      body.reasoning_effort = reasoningEffort
-    }
-    return body
-  }
-
-  if (transport.kind === 'effort_inside_thinking') {
-    if (reasoningEffort === 'none') {
-      mergeRequestObjectField(body, 'thinking', { type: 'disabled' })
-    } else {
-      mergeRequestObjectField(body, 'thinking', {
-        type: 'enabled',
-        reasoning_effort: reasoningEffort
-      })
-    }
-    return body
-  }
-
-  if (transport.kind === 'effort_with_thinking') {
-    const enabled = reasoningEffort !== 'none'
-    mergeRequestObjectField(body, 'thinking', { type: enabled ? 'enabled' : 'disabled' })
-    if (!enabled) {
-      return body
-    }
-    if (transport.effortField === 'nested') {
-      mergeRequestObjectField(body, 'reasoning', { effort: reasoningEffort })
-    } else {
-      body.reasoning_effort = reasoningEffort
-    }
-    return body
-  }
-
-  if (transport.kind === 'flat_effort') {
-    body.reasoning_effort = reasoningEffort
-    return body
-  }
-
-  mergeRequestObjectField(body, 'reasoning', { effort: reasoningEffort })
-  return body
 }
 
 const AI_CONNECTIVITY_SCHEMA: JsonSchema = {
@@ -401,7 +314,7 @@ const AI_CONNECTIVITY_SYSTEM_PROMPT = '这是连接测试。只返回 {"status":
 const AI_CONNECTIVITY_USER_PROMPT = '返回测试结果。'
 
 /** Connection tests exercise the same structured contract, protocol and retry path as real features. */
-export function buildAiProviderConnectivityRequestBody(settings: AiReasoningRequestSettings): Record<string, unknown> {
+export function buildAiProviderConnectivityRequestBody(settings: AiReasoningRequestSettings): AiPromptRequestBody {
   return buildAiPromptRequestBody({
     settings, schema: AI_CONNECTIVITY_SCHEMA, strictSchema: compileStrictJsonSchema(AI_CONNECTIVITY_SCHEMA),
     schemaName: 'ai_connectivity', systemPrompt: AI_CONNECTIVITY_SYSTEM_PROMPT, userPrompt: AI_CONNECTIVITY_USER_PROMPT
@@ -517,16 +430,17 @@ function buildAiPromptRequestBody({
 }: AiPromptEnvelope, options: {
   structuredOutputMode?: AiStructuredOutputMode
   mergeSystemPrompt?: boolean
-} = {}): Record<string, unknown> {
+  reasoning?: ReturnType<typeof resolveReasoningRequest>
+} = {}): AiPromptRequestBody {
   settings = { ...settings, apiStyle: resolveAiApiStyle(settings) }
-  const mode = options.structuredOutputMode || 'json_schema'
+  const mode = options.structuredOutputMode ?? getInitialOutputMode(settings)
   // Always include the business contract, including when a gateway ignores format parameters.
   const instructions = systemPrompt + '\n\n请严格返回符合以下 JSON Schema 的 json，不要添加说明或 markdown：\n' + JSON.stringify(schema)
   userPrompt += '\n\n请只返回符合 schema 的 json。'
   const messages = options.mergeSystemPrompt
     ? [{ role: 'user', content: instructions + '\n\n' + userPrompt }]
     : [{ role: 'system', content: instructions }, { role: 'user', content: userPrompt }]
-  let body: Record<string, unknown>
+  let body: AiPromptRequestBody
   if (settings.apiStyle === 'anthropic_messages') {
     body = {
       model: settings.model,
@@ -536,7 +450,7 @@ function buildAiPromptRequestBody({
     }
     if (mode === 'json_schema') body.output_config = { format: { type: 'json_schema', schema: strictSchema } }
   } else if (settings.apiStyle === 'gemini') {
-    const generationConfig: Record<string, unknown> = {}
+    const generationConfig: NonNullable<AiReasoningFields['generationConfig']> = {}
     if (mode !== 'prompt') generationConfig.responseMimeType = 'application/json'
     if (mode === 'json_schema') generationConfig.responseJsonSchema = schema
     body = {
@@ -578,7 +492,8 @@ function buildAiPromptRequestBody({
       body.text = { format: { type: 'json_object' } }
     }
   }
-  return applyAiReasoningEffort(body, settings)
+  applyAiReasoningEffort(body, settings, options.reasoning ?? resolveReasoningRequest(settings))
+  return body
 }
 
 interface AiCompatibilityState {
@@ -644,11 +559,15 @@ export async function requestStructuredAiOutput<T>({
     const catalog = (await loadModelsDevSnapshot()).cache?.catalog
     settings.modelMetadata = findModelsDevModel(catalog, settings)
   }
+  const initialMode = getInitialOutputMode(settings)
   const cacheKey = getCompatibilityCacheKey(settings, outputSchema, schemaName)
   const cached = aiCompatibilityCache.get(cacheKey)
   const compatibility: AiCompatibilityState = cached && cached.expiresAt > startedAtMs
     ? { ...cached, warnings: cached.warnings.slice() }
-    : { apiStyle: resolveAiApiStyle(settings), mode: 'json_schema', omitDefaultReasoning: false, mergeSystemPrompt: false, warnings: [], expiresAt: 0 }
+    : {
+      apiStyle: resolveAiApiStyle(settings), mode: initialMode, omitDefaultReasoning: false, mergeSystemPrompt: false,
+      warnings: initialMode === 'prompt' ? ['模型资料显示不支持结构化输出，已使用提示词与本地结构校验。'] : [], expiresAt: 0
+    }
   const strictSchema = compileStrictJsonSchema(outputSchema)
   const maxAttempts = retry ? 8 : 1
   let repairAttemptsLeft = retry ? 1 : 0
@@ -677,11 +596,12 @@ export async function requestStructuredAiOutput<T>({
       ...(compatibility.omitDefaultReasoning ? { reasoningEffort: undefined } : {})
     }
     const endpoint = getAiEndpoint(effectiveSettings)
+    const reasoning = resolveReasoningRequest(effectiveSettings)
     let rawText = ''
     try {
       const requestBody = buildAiPromptRequestBody({
         settings: effectiveSettings, schema: outputSchema, strictSchema, schemaName, systemPrompt, userPrompt: effectiveUserPrompt
-      }, { structuredOutputMode: compatibility.mode, mergeSystemPrompt: compatibility.mergeSystemPrompt })
+      }, { structuredOutputMode: compatibility.mode, mergeSystemPrompt: compatibility.mergeSystemPrompt, reasoning })
       const payload = await requestAiProviderPayload({
         endpoint, settings: effectiveSettings, requestBody, signal, timeoutMs: requestTimeoutMs,
         deadlineAtMs: deadline, totalBudgetMs: budgetMs, fetchImpl
@@ -727,7 +647,7 @@ export async function requestStructuredAiOutput<T>({
           continue
         }
       }
-      const effort = resolveReasoningRequest(effectiveSettings).effort
+      const { effort } = reasoning
       if (effort && isReasoningEffortCompatibilityError(failure)) {
         const explicitEffort = normalizeReasoningEffortValue(settings.reasoningEffort)
         if (explicitEffort || attempt >= maxAttempts) {
@@ -755,7 +675,7 @@ export async function requestStructuredAiOutput<T>({
         isEndpointCompatibilityError(failure)) {
         protocolRetriesLeft -= 1
         compatibility.apiStyle = compatibility.apiStyle === 'responses' ? 'chat_completions' : 'responses'
-        compatibility.mode = 'json_schema'
+        compatibility.mode = initialMode
         compatibility.omitDefaultReasoning = false
         compatibility.mergeSystemPrompt = false
         compatibility.warnings.push('自动模式已切换至服务商支持的 ' + compatibility.apiStyle + ' 接口。')

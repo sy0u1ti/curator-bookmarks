@@ -239,6 +239,40 @@ async function assertSettingsRecovery(page) {
   assert.deepEqual(await page.evaluate(() => window.qaPermissionRequests), [{ origins: [new URL(members[1].url).origin + '/*'] }])
 }
 
+// Results keep the same pulse layer as loading, so this check is independent
+// of the model response time and the browser's animation frame rate.
+function readPulseLayout() {
+  const shell = document.querySelector('#popup-app-shell')
+  const pulse = shell.querySelector('.popup-smart-pulse')
+  const foreground = shell.querySelector('.popup-smart-content')
+  const light = pulse.querySelector('.curator-ai-shockwave')
+  const bounds = shell.getBoundingClientRect()
+  const coversShell = element => {
+    const rect = element.getBoundingClientRect()
+    return rect.left === bounds.left + shell.clientLeft && rect.top === bounds.top + shell.clientTop &&
+      rect.width === shell.clientWidth && rect.height === shell.clientHeight
+  }
+  const root = document.documentElement
+  const theme = root.dataset.theme
+  const solidColor = () => {
+    const style = getComputedStyle(light)
+    return style.backgroundImage === 'none' ? style.backgroundColor : style.backgroundImage
+  }
+  try {
+    root.dataset.theme = 'dark'
+    const dark = solidColor()
+    root.dataset.theme = 'light'
+    return {
+      fullSize: coversShell(pulse) && coversShell(foreground),
+      includesHeader: !!foreground.querySelector('.hero') && !!foreground.querySelector('#smart-classifier'),
+      mask: getComputedStyle(pulse).maskImage,
+      dark, light: solidColor()
+    }
+  } finally {
+    root.dataset.theme = theme
+  }
+}
+
 function readResult() {
   const input = document.querySelector('#smart-title-input')
   if (!input) throw Error('Classification did not reach results: ' + document.querySelector('#smart-classifier')?.innerText)
@@ -403,6 +437,14 @@ export async function runChecks({ root, profile, build, buildId, screenshotDir }
         const label = surface + '/' + key, site = sites[key], isX = key === 'x'
         const first = receipts.length
         const ui = await classify(page, entry(surface, key))
+        if (key === 'ip') {
+          await check(label + '/full-window classification pulse', async () => {
+            assert.deepEqual(await page.evaluate(readPulseLayout), {
+              fullSize: true, includesHeader: true, mask: 'none',
+              dark: 'rgb(255, 255, 255)', light: 'rgb(57, 47, 50)'
+            })
+          })
+        }
         assert.equal(receipts.length - first, 1, label + ' must send one provider request')
         const { page: target, folders, raw, result } = receipts[first]
         const existing = ui.recommendations.filter(option => option.id.startsWith('folder:'))

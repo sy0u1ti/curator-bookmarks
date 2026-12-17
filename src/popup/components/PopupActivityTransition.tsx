@@ -58,7 +58,6 @@ export function PopupActivityTransition({ identity, children, onSettle }: {
       className="popup-activity-transition"
       data-phase={phase}
       inert={phase !== 'idle'}
-      aria-hidden={phase !== 'idle' || undefined}
       onTransitionEnd={event => {
         if (event.target === event.currentTarget && event.propertyName === 'opacity' && phase === 'out') commit()
       }}

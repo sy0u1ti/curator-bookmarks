@@ -42,20 +42,16 @@ import { COPY_ACTION_LABELS } from '../../ui/actions/ActionFeedback'
 import { IDLE_ACTION_FEEDBACK } from '../../shared/action-feedback'
 import { Input } from '../../ui/base/Input'
 import { Icon, type IconName } from '../../ui/icons/Icon'
-import {
-  buildChromeFaviconUrl,
-  getBookmarkInitial,
-  getBookmarkInitialStyle,
-  matchesChromeDefaultFavicon
-} from '../../shared/favicon-cache'
+import { BookmarkFavicon } from '../../ui/components/BookmarkFavicon'
 import { cx } from '../../ui/base/utils'
 import { getMotionDurationMs, prefersReducedMotion } from '../../shared/motion'
 import { computeMenuAnchorOrigin } from '../../shared/anchor-origin'
-import { isKeyboardMotionInput } from '../../ui/motion/continuity'
+import { isKeyboardMotionInput, revealSearchResult } from '../../ui/motion/continuity'
 import { MenuHighlightTracker } from '../../ui/motion/MenuHighlightTracker'
 import { MotionPanel } from '../../ui/motion/MotionPanel'
 import { createDragVelocity, dragScale } from '../../ui/motion/drag-motion'
 import { observeDisclosureFlow } from '../../ui/motion/disclosure-flow'
+import { useDelayedLoading } from '../../ui/motion/useDelayedLoading'
 import { useListFlip } from '../../ui/motion/useListFlip'
 import { HighlightedText } from '../../ui/base/HighlightedText'
 import { isShareableQrUrl } from '../../shared/qr-url'
@@ -204,7 +200,6 @@ export interface PopupContentActionHandlers {
   onBookmarkReorder?: (bookmarkId: string, index: number) => void
   onReorderModeChange?: (active: boolean) => void
   onRowFocus?: (index: number) => void
-  onResultHover?: (index: number) => void
   onSelectionModeChange?: (active: boolean) => void
   onToggleSelectAll?: () => void
 }
@@ -307,7 +302,7 @@ const rootFolderBranchClass =
 const listButtonClass = [
   'popup-list-button flex min-h-12 w-full min-w-0 items-center gap-2.5 rounded-ds-sm border border-transparent bg-transparent text-left text-ds-text-primary outline-none',
   'transition-[border-color,background-color,color,scale] duration-ds-fast ease-ds-standard',
-  'hover:border-ds-border-hover hover:bg-ds-hover focus-visible:border-ds-border-hover focus-visible:bg-ds-hover focus-visible:outline focus-visible:outline-2 focus-visible:outline-ds-focus focus-visible:outline-offset-1 active:scale-[0.993]'
+  'active:scale-[0.993]'
 ].join(' ')
 const listButtonBaseStyle: CSSProperties = {
   padding: '6px var(--popup-row-copy-rest-inset) 6px calc(var(--popup-row-label-inset) - var(--ds-stroke-width))'
@@ -374,8 +369,6 @@ const skeletonFolderBranchPlaceholderClass = 'inline-block h-2.5 w-2.5 flex-none
 const skeletonBookmarkTitleLineClass = cx(rowTitleClass, 'flex h-4 items-center')
 const skeletonBookmarkSubtitleLineClass = cx(rowSubtitleClass, 'flex h-[15px] items-center')
 const skeletonActionButtonClass = skeletonDotClass
-const searchSkeletonClass = 'grid w-[min(100%,390px)] gap-3 self-stretch'
-const searchSkeletonRowClass = 'grid gap-2 rounded-ds-sm bg-ds-text-primary/[0.018] px-[9px] py-2'
 const POPUP_REORDER_MOUSE_THRESHOLD_PX = 6
 const POPUP_REORDER_TOUCH_CANCEL_THRESHOLD_PX = 10
 const POPUP_REORDER_LONG_PRESS_MS = 320
@@ -1150,10 +1143,12 @@ function usePopupBookmarkSwipeSelect({
 // Transient notices and in-flight search state share the pane header with the
 // title instead of reserving a separate row that is empty most of the time.
 function PaneCaption() {
-  const { viewCaption } = usePopupChromeView()
+  const { viewCaption, viewCaptionPending } = usePopupChromeView()
+  const showProgress = useDelayedLoading(viewCaptionPending)
+  const caption = viewCaptionPending && !showProgress ? '' : viewCaption
   return (
-    <span id="view-caption" className={paneCaptionClass} role="status" aria-live="polite" title={viewCaption || undefined}>
-      {viewCaption}
+    <span id="view-caption" className={paneCaptionClass} role="status" aria-live="polite" title={caption || undefined}>
+      {caption}
     </span>
   )
 }
@@ -1404,9 +1399,7 @@ export function PopupContent({
           left: rect.left,
           top: rect.top,
           right: rect.right,
-          bottom: rect.bottom,
-          width: rect.width,
-          height: rect.height
+          bottom: rect.bottom
         },
         bookmarkId: row.bookmarkId,
         highlightQuery: row.kind === 'result' ? row.highlightQuery : '',
@@ -1632,6 +1625,7 @@ export function PopupContent({
   const visibleSidebarRows = useMemo(() => sidebarRows.slice(folderWindow.start, folderWindow.end).map(row =>
     navigation || Boolean(row.keyboardActive) === (row.index === activeFolderIndex) ? row : { ...row, keyboardActive: row.index === activeFolderIndex }),
   [activeFolderIndex, folderWindow.end, folderWindow.start, navigation, sidebarRows])
+  const currentFolderSlot = visibleSidebarRows.findIndex(row => row.active)
   const visibleMainRows = useMemo(() => mainRows.slice(mainWindow.start, mainWindow.end).map(row =>
     navigation || Boolean(row.active) === (row.index === activeMainIndex) ? row : { ...row, active: row.index === activeMainIndex }),
   [activeMainIndex, mainRows, mainWindow.end, mainWindow.start, navigation])
@@ -1647,6 +1641,9 @@ export function PopupContent({
     idAttribute: 'data-popup-row-key',
     itemSelector: '[data-popup-row-key]',
     signature: rowSignature,
+    group: mode === 'tree' && folderManagement
+      ? { key: folderManagement.folderId, revealSelector: sidePanel ? '.popup-row-copy' : undefined }
+      : undefined,
     keyboardDuration: 120,
     disabled: mode === 'search' || retainingSearchRows || isLoading || Boolean(state.mainState) || reorderActive
   })
@@ -1678,6 +1675,15 @@ export function PopupContent({
         <div
           className={workspaceClass}
           ref={workspaceRef}
+          data-keyboard-pane={state.keyboardPane}
+          onMouseDown={event => {
+            // A press released on another row must not move the keyboard cursor.
+            // Drag and swipe use pointer events, activation uses click.
+            if (event.button === 0 && event.target instanceof Element &&
+              event.target.closest('.popup-folder-card, .popup-list-button')) {
+              event.preventDefault()
+            }
+          }}
           data-has-splitter={sidePanel ? 'true' : undefined}
           data-splitter-dragging={splitterDragging ? 'true' : undefined}
           data-folder-dragging={folderDrop.dragging ? 'true' : undefined}
@@ -1703,7 +1709,18 @@ export function PopupContent({
                   aria-hidden="true"
                 />
               ) : null}
-              <div className="popup-row-layer" role="presentation">
+              <div className="popup-row-layer relative" role="presentation">
+              {currentFolderSlot >= 0 ? (
+                <span
+                  key={folderWindow.start}
+                  aria-hidden="true"
+                  className="popup-current-folder"
+                  style={{
+                    height: POPUP_FOLDER_ROW_HEIGHT,
+                    transform: `translateY(${currentFolderSlot * POPUP_FOLDER_ROW_HEIGHT}px)`
+                  }}
+                />
+              ) : null}
               {visibleSidebarRows.map((row) => (
                 <MemoPopupFolderRow
                   activeFolderRef={activeFolderRef}
@@ -1850,7 +1867,7 @@ export function PopupContent({
               id="popup-search-results"
               role="list"
               {...getPopupSearchGridAria(mode, mainRows.length, Boolean(state.mainState))}
-              className={mainListClass}
+              className={cx(mainListClass, state.mainState?.kind === 'loading' && 'overflow-y-hidden')}
               inert={retainingSearchRows}
               data-swipe-selecting={swipeSelect.swiping ? 'true' : undefined}
               ref={mainListRef}
@@ -1946,7 +1963,13 @@ export function PopupContent({
                 {state.reorder?.announcement}
               </p>
             ) : null}
-            <PopupSelectionDock open={Boolean(multiSelectActive && multiSelect)} handlers={handlers} selection={multiSelect} />
+            <PopupSelectionDock
+              open={Boolean(multiSelectActive && multiSelect)}
+              handlers={handlers}
+              selection={multiSelect}
+              listRef={mainListRef}
+              visibleRows={visibleMainRows}
+            />
           </section>
           {/* Workspace-level indicator — slides freely across both panes */}
           <div
@@ -2115,7 +2138,7 @@ export function PopupContent({
           <DialogBackdrop className="absolute inset-0 bg-ds-overlay" />
           <DialogPanel
             id="popup-tab-group-confirm-dialog"
-            className="relative z-10 flex max-h-[calc(100%_-_24px)] w-full max-w-[min(340px,calc(100%_-_24px))] flex-col overflow-hidden rounded-ds-card border border-ds-border bg-ds-surface-2 ds-inset-card text-ds-text-primary shadow-ds-dialog outline-none"
+            className="relative z-10 flex max-h-[calc(100%_-_24px)] w-full max-w-[min(340px,calc(100%_-_24px))] flex-col overflow-hidden rounded-ds-modal ds-modal-surface ds-inset-card text-ds-text-primary outline-none"
           >
             <DialogHeader className="flex shrink-0 items-center justify-between gap-2 pb-3">
               <DialogTitle
@@ -2536,29 +2559,35 @@ function PopupContentSkeleton({
           </span>
         </header>
         <ul className={mainListClass} role="presentation">
-          {POPUP_CONTENT_SKELETON_BOOKMARK_ROWS.map((row, index) => (
-            <li
-              className={cx(mainRowClass, index === 0 && 'border-t-0')}
-              key={`bookmark-skeleton:${index}:${row.title}:${row.url}`}
-              style={{ height: POPUP_BOOKMARK_ROW_HEIGHT }}
-            >
-              <div className={cx(listButtonClass, 'cursor-default')} style={getBookmarkButtonStyle()}>
-                <span className={rowMainClass}>
-                  <span className={skeletonBookmarkTitleLineClass}>
-                    <span className={skeletonBookmarkTitleClass} style={{ width: row.title }}></span>
-                  </span>
-                  <span className={skeletonBookmarkSubtitleLineClass}>
-                    <span className={skeletonBookmarkUrlClass} style={{ width: row.url }}></span>
-                  </span>
-                </span>
-              </div>
-              <PopupSkeletonRowActions expanded={false} />
-            </li>
-          ))}
+          <PopupBookmarkSkeletonRows />
         </ul>
       </section>
     </div>
   )
+}
+
+function PopupBookmarkSkeletonRows() {
+  return POPUP_CONTENT_SKELETON_BOOKMARK_ROWS.map((row, index) => (
+    <li
+      className={cx(mainRowClass, index === 0 && 'border-t-0')}
+      key={`bookmark-skeleton:${index}:${row.title}:${row.url}`}
+      style={{ height: POPUP_BOOKMARK_ROW_HEIGHT }}
+      inert
+    >
+      <div className={cx(listButtonClass, 'cursor-default')} style={getBookmarkButtonStyle()}>
+        <span className="popup-bookmark-favicon shrink-0" />
+        <span className={rowMainClass}>
+          <span className={skeletonBookmarkTitleLineClass}>
+            <span className={skeletonBookmarkTitleClass} style={{ width: row.title }}></span>
+          </span>
+          <span className={skeletonBookmarkSubtitleLineClass}>
+            <span className={skeletonBookmarkUrlClass} style={{ width: row.url }}></span>
+          </span>
+        </span>
+      </div>
+      <PopupSkeletonRowActions expanded={false} />
+    </li>
+  ))
 }
 
 function PopupSkeletonRowActions({ expanded }: { expanded: boolean }) {
@@ -2589,9 +2618,10 @@ function PopupMainStatePanel({
 }) {
   if (state.kind === 'loading') {
     return (
-      <li className={mainStateClass} aria-live="polite">
-        <PopupMainLoadingSkeleton label={state.label || '正在搜索书签…'} />
-      </li>
+      <>
+        <li className="sr-only" aria-live="polite">{state.label || '正在搜索书签…'}</li>
+        <PopupBookmarkSkeletonRows />
+      </>
     )
   }
 
@@ -2622,10 +2652,10 @@ function PopupMainStatePanel({
     )
   }
 
-  if (state.kind === 'natural-setup' || state.kind === 'search-empty') {
+  if (state.state) {
     return (
       <li className={mainStateClass}>
-        <PopupEmptyState onAction={onEmptyAction} state={state.state || { kind: 'none' }} />
+        <PopupEmptyState onAction={onEmptyAction} state={state.state} />
       </li>
     )
   }
@@ -2634,19 +2664,6 @@ function PopupMainStatePanel({
     <li className={mainStateClass}>
       <EmptyState size="card" icon="Inbox" title={state.label || '暂无可展示书签'} className="p-0" />
     </li>
-  )
-}
-
-function PopupMainLoadingSkeleton({ label }: { label: string }) {
-  return (
-    <div className={searchSkeletonClass} aria-label="搜索中">
-      {[0.82, 0.66, 0.74].map((width, index) => (
-        <div className={searchSkeletonRowClass} key={`search-skeleton:${index}`}>
-          <span className={skeletonBookmarkTitleClass} style={{ '--skeleton-width': width } as CSSProperties}></span>
-          <span className={skeletonBookmarkUrlClass} style={{ '--skeleton-width': 0.46 + index * 0.08 } as CSSProperties}></span>
-        </div>
-      ))}
-    </div>
   )
 }
 
@@ -2661,58 +2678,6 @@ function useRowFlag(id: string) {
 
 function hasPointerIntent(event: ReactPointerEvent<HTMLElement>): boolean {
   return Boolean(event.movementX || event.movementY) || document.documentElement.dataset.motionInput !== 'keyboard'
-}
-
-function getOptionsBookmarkFaviconSrc(url: string): string {
-  if (!url || !/^https?:\/\//i.test(url)) {
-    return ''
-  }
-  if (typeof chrome === 'undefined' || typeof chrome.runtime?.getURL !== 'function') {
-    return ''
-  }
-  try {
-    return buildChromeFaviconUrl(chrome.runtime.getURL('/_favicon/'), url)
-  } catch {
-    return ''
-  }
-}
-
-function PopupBookmarkFavicon({ title, url }: { title: string; url: string }) {
-  const src = getOptionsBookmarkFaviconSrc(url)
-  const initial = getBookmarkInitial(title || url)
-  const [readySrc, setReadySrc] = useState('')
-  const ready = Boolean(src && readySrc === src)
-  return (
-    <span className="popup-bookmark-favicon relative" aria-hidden="true">
-      <span
-        className={cx('absolute grid size-4 place-items-center rounded-ds-xs text-[10px] font-bold leading-none transition-opacity duration-ds-fast motion-reduce:transition-none', ready && 'opacity-0')}
-        style={getBookmarkInitialStyle(initial)}
-      >
-        {initial}
-      </span>
-      {src ? (
-        <img
-          key={src}
-          src={src}
-          alt=""
-          width={16}
-          height={16}
-          draggable={false}
-          loading="lazy"
-          decoding="async"
-          className={cx('block size-4 rounded-ds-xs object-contain transition-opacity duration-ds-fast motion-reduce:transition-none', !ready && 'opacity-0')}
-          onLoad={event => {
-            const image = event.currentTarget
-            setReadySrc(src)
-            void matchesChromeDefaultFavicon(src, image).then(placeholder => {
-              if (placeholder && image.isConnected && image.getAttribute('src') === src) setReadySrc('')
-            })
-          }}
-          onError={() => setReadySrc('')}
-        />
-      ) : null}
-    </span>
-  )
 }
 
 function PopupBookmarkRow({
@@ -2747,7 +2712,6 @@ function PopupBookmarkRow({
 }) {
   const { active, deferActions } = usePopupRowNavigation('bookmarks', row.index, Boolean(row.active), fallbackDeferActions)
   const selected = Boolean(selectionMode && row.selected)
-  const optionsSurface = isOptionsSurface()
   const style = {
     '--depth': row.depth,
     '--reorder-ripple-delay': reorder?.rippleDelayMs ? `${reorder.rippleDelayMs}ms` : '0ms',
@@ -2822,7 +2786,7 @@ function PopupBookmarkRow({
         unstyled
       >
         <PopupRowSelectSlot
-          leading={optionsSurface ? <PopupBookmarkFavicon title={row.title} url={row.url} /> : null}
+          leading={<BookmarkFavicon className="popup-bookmark-favicon" title={row.title} url={row.url} />}
           selected={selected}
           selectionMode={selectionMode}
         />
@@ -2913,7 +2877,6 @@ function PopupSearchResultRow({
 }) {
   const { active, deferActions } = usePopupRowNavigation('bookmarks', row.index, Boolean(row.active), fallbackDeferActions)
   const selected = Boolean(selectionMode && row.selected)
-  const optionsSurface = isOptionsSurface()
   const [actionsMounted, setActionsMounted] = useRowFlag(row.bookmarkId)
   const { presentation } = row
   const reasons = presentation.reasonTokens
@@ -2981,18 +2944,14 @@ function PopupSearchResultRow({
           event.stopPropagation()
           onContextMenu?.(row, event.clientX, event.clientY, event.currentTarget)
         }}
-        onPointerOver={event => { if (hasPointerIntent(event)) handlers?.onResultHover?.(row.index) }}
-        onPointerMove={event => {
-          if (!active && (event.movementX || event.movementY)) handlers?.onResultHover?.(row.index)
-        }}
         unstyled
       >
         <PopupRowSelectSlot
-          leading={optionsSurface ? <PopupBookmarkFavicon title={row.title} url={row.url} /> : null}
+          leading={<BookmarkFavicon className="popup-bookmark-favicon" title={row.title} url={row.url} />}
           selected={selected}
           selectionMode={selectionMode}
         />
-        <span className={resultCopyClass}>
+        <span className={resultCopyClass} ref={revealSearchResult}>
           <span className="flex min-w-0 items-center">
             <span className={rowTitleClass} title={row.title}>
               <HighlightedText terms={presentation.titleTerms} text={row.title} />
@@ -3503,16 +3462,22 @@ function computePointerContextMenuLayout(
   }
 }
 
+function handleContextMenuShortcut(event: React.KeyboardEvent<HTMLDivElement>) {
+  if (event.key !== 'F2' || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return
+  const item = event.currentTarget.querySelector<HTMLButtonElement>('[aria-keyshortcuts="F2"]:enabled')
+  if (!item) return
+  event.preventDefault()
+  event.stopPropagation()
+  item.click()
+}
+
 function syncContextMenuHighlightedItem(container: HTMLElement | null, target: HTMLElement | null): void {
   if (!container) return
-  const items = container.querySelectorAll<HTMLElement>('[role="menuitem"]')
-  for (const item of items) {
-    if (item === target && !item.hasAttribute('disabled')) {
-      item.setAttribute('data-highlighted', 'true')
-    } else {
-      item.removeAttribute('data-highlighted')
-    }
-  }
+  const current = container.querySelector<HTMLElement>('[role="menuitem"][data-highlighted]')
+  const next = target?.matches('[role="menuitem"]:not(:disabled)') ? target : null
+  if (current === next) return
+  current?.removeAttribute('data-highlighted')
+  next?.setAttribute('data-highlighted', 'true')
 }
 
 interface PopupFolderContextMenuState {
@@ -3526,9 +3491,9 @@ interface PopupFolderContextMenuState {
 }
 
 const POPUP_CONTEXT_MENU_ITEM_CLASS =
-  'curator-menu-item relative z-[1] flex min-h-9 w-full cursor-pointer items-center gap-2.5 rounded-ds-sm px-2.5 py-2 text-left text-[13px] font-medium text-ds-text-primary outline-none'
+  'curator-menu-item relative z-[1] flex min-h-8 w-full cursor-pointer items-center gap-2.5 rounded-ds-sm px-2.5 py-1.5 text-left text-[13px] font-medium text-ds-text-primary outline-none'
 const POPUP_CONTEXT_MENU_DANGER_ITEM_CLASS =
-  'curator-menu-item relative z-[1] flex min-h-9 w-full cursor-pointer items-center gap-2.5 rounded-ds-sm px-2.5 py-2 text-left text-[13px] font-medium text-ds-danger-text outline-none'
+  'curator-menu-item relative z-[1] flex min-h-8 w-full cursor-pointer items-center gap-2.5 rounded-ds-sm px-2.5 py-1.5 text-left text-[13px] font-medium text-ds-danger-text outline-none'
 
 function PopupFolderContextMenu({
   handlers,
@@ -3656,6 +3621,7 @@ function PopupFolderContextMenu({
       ref={menuRef}
       variant="menu"
       id="popup-folder-context-menu"
+      onKeyDown={handleContextMenuShortcut}
       role="menu"
       aria-label={`文件夹「${menu.title}」操作`}
       data-starting-style={starting ? '' : undefined}
@@ -3674,7 +3640,7 @@ function PopupFolderContextMenu({
         const item = (event.target as HTMLElement | null)?.closest<HTMLElement>('[role="menuitem"]')
         if (item) syncContextMenuHighlightedItem(menuRef.current, item)
       }}
-      className="popup-folder-context-menu curator-menu-has-highlight ds-scrollbar fixed z-[10000] max-h-[calc(100%_-_16px)] w-[192px] max-w-[calc(100%_-_16px)] overflow-y-auto overscroll-contain rounded-ds-menu border border-ds-border bg-ds-surface-2 ds-inset-menu [filter:var(--ds-filter-popover)] outline-none"
+      className="popup-folder-context-menu curator-menu-has-highlight ds-scrollbar fixed z-[10000] max-h-[calc(100%_-_16px)] w-[192px] max-w-[calc(100%_-_16px)] overflow-y-auto overscroll-contain rounded-ds-menu ds-popover-surface ds-inset-menu outline-none"
       style={{
         left: `${layout.left}px`,
         top: `${layout.top}px`,
@@ -3739,16 +3705,18 @@ function PopupFolderContextMenu({
       ) : null}
       {menu.canManage ? (
         <>
-          <div role="separator" className="my-1 h-px bg-ds-border-subtle" />
+          <div role="separator" className="mx-1.5 my-1 h-px bg-ds-border-subtle" />
           <button
             type="button"
             role="menuitem"
             data-folder-context-action="rename"
+            aria-keyshortcuts="F2"
             className={POPUP_CONTEXT_MENU_ITEM_CLASS}
             onClick={() => runAction(() => handlers?.onFolderRename?.(menu.folderId, menu.triggerElement))}
           >
             <Icon name="Pencil" size={14} aria-hidden="true" className="shrink-0" />
             <span>重命名</span>
+            <kbd aria-hidden="true" className="ml-auto text-[11px] text-ds-text-muted">F2</kbd>
           </button>
           <button
             type="button"
@@ -3760,7 +3728,7 @@ function PopupFolderContextMenu({
             <Icon name="Move" size={14} aria-hidden="true" className="shrink-0" />
             <span>移动到…</span>
           </button>
-          <div role="separator" className="my-1 h-px bg-ds-border-subtle" />
+          <div role="separator" className="mx-1.5 my-1 h-px bg-ds-border-subtle" />
           <button
             type="button"
             role="menuitem"
@@ -3780,14 +3748,7 @@ function PopupFolderContextMenu({
 }
 
 interface PopupBookmarkContextMenuState {
-  anchorRect?: {
-    left: number
-    top: number
-    right: number
-    bottom: number
-    width: number
-    height: number
-  } | null
+  anchorRect?: Pick<DOMRect, 'left' | 'top' | 'right' | 'bottom'> | null
   bookmarkId: string
   highlightQuery?: string
   isSearch: boolean
@@ -3835,7 +3796,7 @@ function PopupBookmarkContextMenu({
     maxHeight: null,
     origin: '0px 0px',
     enterX: 0,
-    enterY: -4
+    enterY: menu.anchorRect ? 0 : -4
   })
 
   useLayoutEffect(() => {
@@ -3847,37 +3808,42 @@ function PopupBookmarkContextMenu({
     const containerHeight = document.documentElement.clientHeight || window.innerHeight
     const padding = containerWidth <= 420 ? 8 : 12
     const gap = 6
-    if (menu.anchorRect) {
-      const desiredLeft = menu.anchorRect.right - width
+    const anchor = menu.anchorRect
+    const spaceBelow = anchor ? containerHeight - anchor.bottom - gap - padding : 0
+    const spaceAbove = anchor ? anchor.top - gap - padding : 0
+    if (!anchor) {
+      setLayout(computePointerContextMenuLayout(menu.x, menu.y, width, height))
+    } else if (height > Math.max(spaceBelow, spaceAbove) && anchor.left - gap - width >= padding) {
+      // A long menu beside the trigger can use the full viewport without covering the trigger.
+      const left = Math.round(anchor.left - gap - width)
+      const centerY = (anchor.top + anchor.bottom) / 2
+      const maxHeight = containerHeight - 2 * padding
+      const visibleHeight = Math.min(height, maxHeight)
+      const top = Math.round(Math.max(padding, Math.min(anchor.top, containerHeight - padding - visibleHeight)))
+      const { origin, enterX, enterY } = computeMenuAnchorOrigin(
+        { x: anchor.left, y: centerY },
+        { left, top, width, height: visibleHeight }
+      )
+      setLayout({ left, top, maxHeight, origin, enterX, enterY })
+    } else {
+      const desiredLeft = anchor.right - width
       const nextLeft = Math.max(padding, Math.min(desiredLeft, containerWidth - width - padding))
-      const spaceBelow = containerHeight - menu.anchorRect.bottom - gap - padding
-      const spaceAbove = menu.anchorRect.top - gap - padding
       const placeBelow = spaceBelow >= height || spaceBelow >= spaceAbove
       const availableHeight = Math.max(120, Math.floor(placeBelow ? spaceBelow : spaceAbove))
       const clampedHeight = Math.min(height, availableHeight)
       const nextTop = placeBelow
-        ? Math.max(padding, Math.min(menu.anchorRect.bottom + gap, containerHeight - clampedHeight - padding))
-        : Math.max(padding, menu.anchorRect.top - gap - clampedHeight)
+        ? Math.max(padding, Math.min(anchor.bottom + gap, containerHeight - clampedHeight - padding))
+        : Math.max(padding, anchor.top - gap - clampedHeight)
       const roundedLeft = Math.round(nextLeft)
       const roundedTop = Math.round(nextTop)
-      const anchor = computeMenuAnchorOrigin(
-        {
-          x: menu.anchorRect.left + menu.anchorRect.width / 2,
-          y: placeBelow ? menu.anchorRect.bottom : menu.anchorRect.top
-        },
-        { left: roundedLeft, top: roundedTop, width, height: clampedHeight },
-        6
-      )
       setLayout({
         left: roundedLeft,
         top: roundedTop,
         maxHeight: availableHeight,
-        origin: anchor.origin,
-        enterX: anchor.enterX,
-        enterY: anchor.enterY
+        origin: placeBelow ? 'right top' : 'right bottom',
+        enterX: 0,
+        enterY: 0
       })
-    } else {
-      setLayout(computePointerContextMenuLayout(menu.x, menu.y, width, height))
     }
     const firstItem = element.querySelector<HTMLButtonElement>('[role="menuitem"]:not(:disabled)')
     firstItem?.focus({ preventScroll: true })
@@ -3991,6 +3957,7 @@ function PopupBookmarkContextMenu({
       ref={menuRef}
       variant="menu"
       id="popup-bookmark-context-menu"
+      onKeyDown={handleContextMenuShortcut}
       role="menu"
       aria-label={`书签「${menu.title}」操作`}
       data-starting-style={starting ? '' : undefined}
@@ -4009,7 +3976,7 @@ function PopupBookmarkContextMenu({
         const item = (event.target as HTMLElement | null)?.closest<HTMLElement>('[role="menuitem"]')
         if (item) syncContextMenuHighlightedItem(menuRef.current, item)
       }}
-      className="popup-folder-context-menu curator-menu-has-highlight ds-scrollbar fixed z-[10000] max-h-[calc(100%_-_16px)] w-[196px] max-w-[calc(100%_-_16px)] overflow-y-auto overscroll-contain rounded-ds-menu border border-ds-border bg-ds-surface-2 ds-inset-menu [filter:var(--ds-filter-popover)] outline-none"
+      className="popup-folder-context-menu curator-menu-has-highlight ds-scrollbar fixed z-[10000] max-h-[calc(100%_-_16px)] w-[208px] max-w-[calc(100%_-_16px)] overflow-y-auto overscroll-contain rounded-ds-menu ds-popover-surface ds-inset-menu outline-none"
       style={{
         left: `${layout.left}px`,
         top: `${layout.top}px`,
@@ -4029,6 +3996,7 @@ function PopupBookmarkContextMenu({
       >
         <Icon name="ExternalLink" size={14} aria-hidden="true" className="shrink-0" />
         <span>在新标签页打开</span>
+        <kbd aria-hidden="true" className="ml-auto text-[11px] text-ds-text-muted">Enter</kbd>
       </button>
       <button
         type="button"
@@ -4050,7 +4018,7 @@ function PopupBookmarkContextMenu({
         <Icon name="ExternalLink" size={14} aria-hidden="true" className="shrink-0" />
         <span>在当前页打开</span>
       </button>
-      <div role="separator" className="my-1 h-px bg-ds-border-subtle" />
+      <div role="separator" className="mx-1.5 my-1 h-px bg-ds-border-subtle" />
       {canLocate ? (
         <button
           type="button"
@@ -4077,11 +4045,13 @@ function PopupBookmarkContextMenu({
         type="button"
         role="menuitem"
         data-bookmark-context-action="edit"
+        aria-keyshortcuts="F2"
         className={POPUP_CONTEXT_MENU_ITEM_CLASS}
         onClick={() => runAction(() => handlers?.onMenuAction?.(menu.bookmarkId, 'edit', menu.triggerElement))}
       >
         <Icon name="Pencil" size={14} aria-hidden="true" className="shrink-0" />
         <span>编辑</span>
+        <kbd aria-hidden="true" className="ml-auto text-[11px] text-ds-text-muted">F2</kbd>
       </button>
       <button
         type="button"
@@ -4189,7 +4159,7 @@ function PopupBookmarkContextMenu({
         <Icon name="ListChecks" size={14} aria-hidden="true" className="shrink-0" />
         <span>{multiSelectActive ? (menu.selected ? '取消选中' : '选中此书签') : '多选此书签'}</span>
       </button>
-      <div role="separator" className="my-1 h-px bg-ds-border-subtle" />
+      <div role="separator" className="mx-1.5 my-1 h-px bg-ds-border-subtle" />
       <button
         type="button"
         role="menuitem"

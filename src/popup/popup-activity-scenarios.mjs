@@ -226,6 +226,50 @@ export async function runPopupActivityChecks(page, origin, directory, { cases } 
     await page.waitForSelector('[data-current-page-action="save"]', { state: 'visible', timeout: 8000 })
   })
 
+  await scenario('edit and save dialogs release focus before hiding controls', async () => {
+    await load()
+    await page.cdp('Emulation.setFocusEmulationEnabled', { enabled: true })
+    await page.cdp('Accessibility.enable')
+    await page.cdp('Log.enable')
+    try {
+      await page.events()
+      await page.evaluate(() => {
+        window.__hiddenFocus = []
+        document.addEventListener('focusin', ({ target }) => {
+          const hidden = target.closest('[aria-hidden="true"], [inert]')
+          if (hidden) window.__hiddenFocus.push(hidden.id || hidden.className || hidden.tagName)
+        })
+      })
+      const edit = 'button[aria-label="编辑书签：Agent Router"]'
+      const save = '[data-current-page-action="save"]'
+      await page.hover('#search-input')
+      await page.hover('button[aria-label="打开 Agent Router 的操作菜单"]')
+      await page.click(edit)
+      await page.waitForFunction(() => document.activeElement?.id === 'edit-title-input')
+      await page.click('#cancel-edit')
+      await page.waitForFunction(selector => document.activeElement?.matches(selector), edit)
+      await page.click(save)
+      await page.waitForFunction(() => document.activeElement?.id === 'smart-folder-title-input')
+      await page.keyboard.press('Escape')
+      await page.waitForFunction(selector => document.activeElement?.matches(selector), save)
+      await page.press(save, 'Enter')
+      await page.waitForFunction(() => document.activeElement?.id === 'smart-folder-title-input')
+      await page.keyboard.press('Escape')
+      await page.keyboard.press('Tab')
+      await page.waitForSelector('#smart-folder-modal', { state: 'hidden' })
+      await page.cdp('Accessibility.getFullAXTree')
+      const hiddenFocus = await page.evaluate(() => window.__hiddenFocus)
+      verify('focus stays on accessible controls', !hiddenFocus.length, JSON.stringify(hiddenFocus))
+      const warnings = (await page.events()).filter(event =>
+        event.method === 'Log.entryAdded' && event.params.entry.text.includes('Blocked aria-hidden'))
+      verify('Chrome accepts popup focus changes', !warnings.length, JSON.stringify(warnings))
+    } finally {
+      await page.cdp('Log.disable')
+      await page.cdp('Accessibility.disable')
+      await page.cdp('Emulation.setFocusEmulationEnabled', { enabled: false })
+    }
+  })
+
   await scenario('form errors stay inside the modal and saving still works', async () => {
     await load()
     await page.click('button[aria-label="打开 Agent Router 的操作菜单"]')
@@ -265,6 +309,9 @@ export async function runPopupActivityChecks(page, origin, directory, { cases } 
     await page.click('#save-smart-folder-button')
     await page.waitForSelector('#smart-folder-modal', { state: 'hidden' })
     await page.waitForFunction(() => window.__popupFixture.all().some(node => node.title === 'magpie'))
+    await page.waitForFunction(() => document.activeElement?.id === 'search-input')
+    verify('save confirmation returns focus to an accessible search box',
+      await page.evaluate(() => !document.activeElement.closest('[inert], [aria-hidden="true"]')))
     if (await page.evaluate(() => Boolean(document.querySelector('.popup-activity-card')))) await park()
     await page.waitForSelector('[data-current-page-action="pin-newtab"]', { state: 'visible' })
     verify('quick save returns the updated bookmarked card', true)

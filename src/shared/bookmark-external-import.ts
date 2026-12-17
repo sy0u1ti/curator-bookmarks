@@ -1,3 +1,5 @@
+import { isBareWebAddress } from './text.js'
+
 export type ExternalBookmarkImportFormat = 'netscape-html' | 'raindrop-csv' | 'markdown'
 
 export interface ExternalBookmarkImportItem {
@@ -443,6 +445,66 @@ export function parseRaindropBookmarksCsv(content: string): ExternalBookmarkImpo
     items,
     skippedCount
   }
+}
+
+export interface PastedBookmark {
+  title: string
+  url: string
+}
+
+/** Parse only the links the user can review. Never visit a pasted page for a title. */
+export function parsePastedBookmarks(text: string) {
+  const items = new Map<string, PastedBookmark>()
+  let repeats = 0
+  let skipped = 0
+  let fence = ''
+
+  function add(rawUrl: string, label = '') {
+    const url = normalizeHttpUrl(rawUrl)
+    const parsed = url ? new URL(url) : null
+    if (!parsed || parsed.username || parsed.password) {
+      skipped++
+      return
+    }
+    const title = collapseSingleLine(unescapeMarkdownAngleEntities(label))
+    const previous = items.get(parsed.href)
+    if (previous) {
+      repeats++
+      if (!previous.title) previous.title = title
+      return
+    }
+    items.set(parsed.href, { title, url: parsed.href })
+  }
+
+  for (const line of text.split(/\r\n?|\n/)) {
+    const value = line.trim().replace(/^(?:[-*+]|\d+[.)])\s+/, '')
+    if (/^(?:```|~~~)/.test(value)) {
+      if (!fence) fence = value[0]
+      else if (value[0] === fence) fence = ''
+      continue
+    }
+    if (fence || !value || /^#{1,6}\s|^>/.test(value)) continue
+    let link = value.includes('](') ? extractMarkdownLink(value) : null
+    if (link) {
+      while (link) {
+        add(link.url, link.title)
+        link = extractMarkdownLink(link.remainder)
+      }
+      continue
+    }
+    const address = value.replace(/^<([^<>]+)>$/, '$1')
+    add(isBareWebAddress(address) ? `https://${address}` : address)
+  }
+  for (const item of items.values()) {
+    if (item.title) continue
+    const url = new URL(item.url)
+    const host = url.host.replace(/^www\./i, '')
+    let page = url.pathname.split('/').filter(Boolean).at(-1) || ''
+    try { page = decodeURIComponent(page) } catch { /* Keep malformed escapes as typed. */ }
+    page = collapseSingleLine(page.replace(/[-_]+/g, ' '))
+    item.title = page ? `${page} · ${host}` : host
+  }
+  return { items: [...items.values()], repeats, skipped }
 }
 
 export function parseMarkdownBookmarks(content: string): ExternalBookmarkImportResult {

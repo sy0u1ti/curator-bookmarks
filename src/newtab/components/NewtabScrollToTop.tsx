@@ -30,7 +30,7 @@ export function NewtabScrollToTop({
   const noticeToast = useNewtabNoticeToastView()
   const buttonRef = useRef<HTMLButtonElement | null>(null)
   const targets = useMemo(() => [shellRef], [shellRef])
-  const { visible, scrollToTop } = useScrollToTop({
+  const { visible, meterRef, scrollToTop } = useScrollToTop({
     targets,
     threshold: DEFAULT_SCROLL_TOP_THRESHOLD,
     suppressed: suppressed || Boolean(deleteToast) || Boolean(noticeToast)
@@ -55,6 +55,7 @@ export function NewtabScrollToTop({
         data-visible={visible ? 'true' : 'false'}
         onClick={scrollToTop}
       >
+        <span ref={meterRef} className="curator-scroll-top-meter" aria-hidden="true" />
         <Icon name="ArrowUp" size={18} className="curator-scroll-top-icon" aria-hidden="true" />
       </NewtabGlassSurface>
     </div>

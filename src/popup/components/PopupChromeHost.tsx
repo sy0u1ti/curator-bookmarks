@@ -39,13 +39,14 @@ import { PopupReadLaterPill, PopupReadLaterTrigger } from './PopupReadLaterBar'
 import { usePopupInboxOpen } from '../popup-inbox-state'
 import { usePopupOpenTabsOpen } from '../popup-open-tabs-state'
 import { usePopupReadLaterOpen, usePopupReadLaterUnreadCount } from '../popup-read-later-state'
-import { PopupOpenTabsTrigger } from './PopupOpenTabsPanel'
+import { PopupOpenTabsTrigger } from './PopupOpenTabsTrigger'
 import { HERO_NARROW_HIDDEN_CLASS, PopupKeyboardHelpButton, PopupWorkspaceTools } from './PopupWorkspaceTools'
 import { useModifierHoldReveal } from '../../ui/motion/useModifierHoldReveal'
 import { useHorizontalRailOverflow } from '../../ui/motion/useHorizontalRailOverflow'
+import { MenuHighlightTracker } from '../../ui/motion/MenuHighlightTracker'
 import { isPopupSyncOpen } from '../popup-sync-state'
 import { resolveOptionsDocumentKeydownScope } from '../popup-keyboard-navigation'
-import { isPopupKeyboardHelpOpen, usePopupSearchInputAria } from '../popup-workspace-state'
+import { isPopupKeyboardHelpOpen, popupSearchComposition, usePopupSearchDraft, usePopupSearchInputAria } from '../popup-workspace-state'
 
 let searchHelpPopoverPromise: Promise<{
   default: (typeof import('./PopupSearchHelpPopover'))['PopupSearchHelpPopover']
@@ -72,7 +73,7 @@ const heroMarkClass =
 const heroLogoClass =
   'hero-logo block h-full w-full object-cover'
 const heroActionsClass =
-  'hero-actions flex flex-1 items-center justify-end gap-1 @max-[440px]/popup:gap-0'
+  'hero-actions relative isolate ml-auto flex items-center justify-end gap-1 @max-[440px]/popup:gap-0'
 const heroSettingsButtonClass = 'hero-settings-button shrink-0'
 const commandPanelBaseClass = 'grid gap-2'
 const commandPanelDefaultClass =
@@ -298,7 +299,9 @@ export function PopupChromeHost({
     inboxOpen ||
     readLaterUnreadCount > 0 ||
     readLaterOpen
-  const searchAria = usePopupSearchInputAria(state.search.query)
+  const searchDraft = usePopupSearchDraft()
+  const composing = searchDraft !== null
+  const searchAria = usePopupSearchInputAria(composing ? '' : state.search.query)
   const searchInputRef = usePopupSearchInput(state.search.query, smartActive, isEmbeddedOptions)
 
   useModifierHoldReveal({
@@ -345,9 +348,11 @@ export function PopupChromeHost({
   const [searchCursor, setSearchCursor] = useState(() => state.search.query.length)
   const [activeAutocompleteIndex, setActiveAutocompleteIndex] = useState(0)
   const [dismissedTokenKey, setDismissedTokenKey] = useState('')
-  const searchComposingRef = useRef(false)
+  const heroActionsRef = useRef<HTMLDivElement>(null)
   const lastLocalInputQueryRef = useRef(state.search.query)
   const pendingSelectionRef = useRef<{ query: string; cursor: number } | null>(null)
+
+  useLayoutEffect(() => () => popupSearchComposition.setState(null), [smartActive])
 
   useLayoutEffect(() => {
     const pending = pendingSelectionRef.current
@@ -371,11 +376,11 @@ export function PopupChromeHost({
   }, [searchInputRef, state.search.query])
 
   const autocomplete = useMemo(() => {
-    if (!searchFocused || quicklinkOpen || inboxOpen || openTabsOpen || readLaterOpen) {
+    if (!searchFocused || composing || quicklinkOpen || inboxOpen || openTabsOpen || readLaterOpen) {
       return { active: null, items: [] as SearchAutocompleteItem[] }
     }
     return getSearchAutocompleteSuggestions(state.search.query, searchCursor, autocompleteSource)
-  }, [autocompleteSource, inboxOpen, openTabsOpen, quicklinkOpen, readLaterOpen, searchCursor, searchFocused, state.search.query])
+  }, [autocompleteSource, composing, inboxOpen, openTabsOpen, quicklinkOpen, readLaterOpen, searchCursor, searchFocused, state.search.query])
 
   const activeTokenKey = autocomplete.active?.key || ''
   useEffect(() => {
@@ -408,7 +413,10 @@ export function PopupChromeHost({
   }, [])
 
   const handleSearchInputKeyDown = useCallback((event: KeyboardEvent<HTMLInputElement>) => {
-    if (searchComposingRef.current || event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return
+    if (popupSearchComposition.getState() !== null || event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) {
+      event.stopPropagation()
+      return
+    }
     if (!autocompleteOpen || !autocomplete.active) return
     if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
       event.preventDefault()
@@ -443,6 +451,59 @@ export function PopupChromeHost({
       }
     : searchAria
 
+  const commitQuery = (value: string) => {
+    syncSearchCursorFromInput(searchInputRef.current, value.length)
+    if (value === lastLocalInputQueryRef.current) return
+    lastLocalInputQueryRef.current = value
+    setDismissedTokenKey('')
+    dispatchPopupChromeAction('search-change', value)
+  }
+  const finishComposition = (input: HTMLInputElement) => {
+    if (popupSearchComposition.getState() === null) return
+    commitQuery(input.value)
+    popupSearchComposition.setState(null)
+  }
+  const searchInput = (
+    <Input
+      ref={searchInputRef}
+      id="search-input"
+      className={searchInputClass}
+      type="text"
+      {...effectiveSearchAria}
+      spellCheck={false}
+      autoComplete="off"
+      placeholder={state.search.placeholder}
+      aria-label={state.search.ariaLabel}
+      value={searchDraft ?? state.search.query}
+      onFocus={(event) => {
+        setSearchFocused(true)
+        syncSearchCursorFromInput(event.currentTarget)
+      }}
+      onBlur={(event) => {
+        finishComposition(event.currentTarget)
+        setSearchFocused(false)
+      }}
+      onSelect={(event) => syncSearchCursorFromInput(event.currentTarget)}
+      onClick={(event) => syncSearchCursorFromInput(event.currentTarget)}
+      onKeyUp={(event) => syncSearchCursorFromInput(event.currentTarget)}
+      onCompositionStart={(event) => {
+        dispatchPopupChromeAction('search-composition-start')
+        popupSearchComposition.setState(event.currentTarget.value)
+      }}
+      onCompositionEnd={(event) => finishComposition(event.currentTarget)}
+      onKeyDown={handleSearchInputKeyDown}
+      onValueChange={(nextValue) => {
+        setSearchFocused(true)
+        if (popupSearchComposition.getState() !== null) {
+          popupSearchComposition.setState(nextValue)
+          return
+        }
+        commitQuery(nextValue)
+      }}
+      unstyled
+    />
+  )
+
   const commandPanelClassName = [
     commandPanelBaseClass,
     smartActive ? commandPanelSmartClass : commandPanelDefaultClass
@@ -475,7 +536,8 @@ export function PopupChromeHost({
             )}
           </div>
           {smartActive ? null : (
-            <div className={heroActionsClass}>
+            <div ref={heroActionsRef} className={heroActionsClass}>
+              <MenuHighlightTracker containerRef={heroActionsRef} selector="button:hover" followPointer className="hero-tool-highlight" />
               <PopupInboxTrigger />
               <PopupReadLaterTrigger />
               <PopupOpenTabsTrigger />
@@ -515,40 +577,7 @@ export function PopupChromeHost({
                     <div className="relative min-w-0 flex-1">
                     <label className={searchShellClass} htmlFor="search-input">
                       <Icon name="Search" className={searchIconClass} size={16} aria-hidden="true" />
-                      <Input
-                        ref={searchInputRef}
-                        id="search-input"
-                        className={searchInputClass}
-                        type="text"
-                        {...effectiveSearchAria}
-                        spellCheck={false}
-                        autoComplete="off"
-                        placeholder={state.search.placeholder}
-                        aria-label={state.search.ariaLabel}
-                        value={state.search.query}
-                        onFocus={(event) => {
-                          setSearchFocused(true)
-                          syncSearchCursorFromInput(event.currentTarget)
-                        }}
-                        onBlur={() => setSearchFocused(false)}
-                        onSelect={(event) => syncSearchCursorFromInput(event.currentTarget)}
-                        onClick={(event) => syncSearchCursorFromInput(event.currentTarget)}
-                        onKeyUp={(event) => syncSearchCursorFromInput(event.currentTarget)}
-                        onCompositionStart={() => { searchComposingRef.current = true }}
-                        onCompositionEnd={(event) => {
-                          searchComposingRef.current = false
-                          syncSearchCursorFromInput(event.currentTarget)
-                        }}
-                        onKeyDown={handleSearchInputKeyDown}
-                        onValueChange={(nextValue) => {
-                          lastLocalInputQueryRef.current = nextValue
-                          setSearchFocused(true)
-                          setDismissedTokenKey('')
-                          syncSearchCursorFromInput(searchInputRef.current, nextValue.length)
-                          dispatchPopupChromeAction('search-change', nextValue)
-                        }}
-                        unstyled
-                      />
+                      {searchInput}
                       <Button
                         id="clear-search"
                         className={clearSearchButtonClass}
@@ -605,40 +634,7 @@ export function PopupChromeHost({
                 <div className="relative min-w-0" inert={quicklinkOpen || undefined} aria-hidden={quicklinkOpen || undefined}>
                   <label className={searchShellClass} htmlFor="search-input">
                     <Icon name="Search" className={searchIconClass} size={16} aria-hidden="true" />
-                    <Input
-                      ref={searchInputRef}
-                      id="search-input"
-                      className={searchInputClass}
-                      type="text"
-                      {...effectiveSearchAria}
-                      spellCheck={false}
-                      autoComplete="off"
-                      placeholder={state.search.placeholder}
-                      aria-label={state.search.ariaLabel}
-                      value={state.search.query}
-                      onFocus={(event) => {
-                        setSearchFocused(true)
-                        syncSearchCursorFromInput(event.currentTarget)
-                      }}
-                      onBlur={() => setSearchFocused(false)}
-                      onSelect={(event) => syncSearchCursorFromInput(event.currentTarget)}
-                      onClick={(event) => syncSearchCursorFromInput(event.currentTarget)}
-                      onKeyUp={(event) => syncSearchCursorFromInput(event.currentTarget)}
-                      onCompositionStart={() => { searchComposingRef.current = true }}
-                      onCompositionEnd={(event) => {
-                        searchComposingRef.current = false
-                        syncSearchCursorFromInput(event.currentTarget)
-                      }}
-                      onKeyDown={handleSearchInputKeyDown}
-                      onValueChange={(nextValue) => {
-                        lastLocalInputQueryRef.current = nextValue
-                        setSearchFocused(true)
-                        setDismissedTokenKey('')
-                        syncSearchCursorFromInput(searchInputRef.current, nextValue.length)
-                        dispatchPopupChromeAction('search-change', nextValue)
-                      }}
-                      unstyled
-                    />
+                    {searchInput}
                     <Button
                       id="clear-search"
                       className={clearSearchButtonClass}

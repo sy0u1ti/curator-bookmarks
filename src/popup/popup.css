@@ -105,9 +105,15 @@ html:not([data-curator-surface="options"]) {
 .popup-activity-icon { inline-size: 26px; block-size: 26px; }
 
 .popup-activity-card[data-tone="error"] .popup-activity-icon,
-.popup-activity-dot[data-tone="error"] { color: var(--ds-danger-text); }
+.popup-activity-dot[data-tone="error"] {
+  background: var(--ds-danger-soft);
+  color: var(--ds-danger-text);
+}
 .popup-activity-card[data-tone="success"] .popup-activity-icon,
-.popup-activity-dot[data-tone="success"] { color: var(--ds-success-text); }
+.popup-activity-dot[data-tone="success"] {
+  background: var(--ds-success-soft);
+  color: var(--ds-success-text);
+}
 
 /* Other operations wait beside the badge as satellites; choosing one swaps
    it with the message in front. */
@@ -198,8 +204,8 @@ html:not([data-curator-surface="options"]) {
   min-width: 54px;
   min-height: 26px;
   padding: 4px 8px;
-  background: var(--ds-text-primary);
-  color: var(--ds-text-inverse);
+  background: transparent;
+  color: var(--ds-text-primary);
   font-weight: 600;
 }
 .popup-activity-action[aria-disabled="true"],
@@ -224,6 +230,7 @@ html:not([data-curator-surface="options"]) {
   outline-offset: 2px;
 }
 @media (hover: hover) and (pointer: fine) {
+  .popup-activity-action:not([aria-disabled="true"]):hover { background: var(--ds-hover); }
   .popup-activity-dismiss:hover { background: var(--ds-hover); color: var(--ds-text-primary); }
   .popup-activity-detail-trigger:hover { color: var(--ds-text-primary); }
   .popup-activity-dot:hover { background: var(--ds-surface-3); color: var(--ds-text-primary); }
@@ -355,7 +362,7 @@ html:not([data-curator-surface="options"]) {
   transform-origin: center;
 }
 
-.popup-t-skel.is-revealed .popup-skeleton-pulse {
+.popup-t-skel.is-revealed .t-skel-skeleton .popup-skeleton-pulse {
   transform: scale3d(0.96, 0.84, 1);
 }
 
@@ -432,23 +439,54 @@ html:not([data-curator-surface="options"]) body::after {
   content: none;
 }
 
-/* 阶段刻度由阶段权重推导（--smart-stage-*），不再手写 1/3、2/3，改权重时不会漂移。
-   这是 AI 三阶段管线特有的，不进共享的流光进度条样式。 */
-.smart-progress-track::before {
+.popup-smart-orb {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 64px;
+  height: 64px;
+}
+
+.popup-smart-orb .curator-ai-orb-halo { display: none; }
+
+/* One coordinate space for the glow and foreground, inside the fixed shell rim. */
+.popup-smart-content,
+.popup-smart-pulse {
   position: absolute;
-  top: 1px;
-  right: 0;
-  bottom: 1px;
-  left: 0;
-  z-index: 2;
-  background-image:
-    linear-gradient(90deg, var(--ds-progress-tick), var(--ds-progress-tick)),
-    linear-gradient(90deg, var(--ds-progress-tick), var(--ds-progress-tick));
-  background-position: var(--smart-stage-a, 20%) 0, var(--smart-stage-b, 86%) 0;
-  background-repeat: no-repeat;
-  background-size: 1px 100%, 1px 100%;
-  content: "";
+  inset: 0;
+}
+
+.popup-smart-content {
+  display: flex;
+  flex-direction: column;
+  gap: inherit;
+  padding: inherit;
+}
+
+.popup-smart-pulse {
+  overflow: clip;
   pointer-events: none;
+}
+
+.curator-ai-shockwave {
+  position: absolute;
+  translate: -50% -50%;
+  width: 800px;
+  aspect-ratio: 1;
+  /* Clip inside the transparent margin so rotation can't expose a mask seam. */
+  clip-path: circle(43%);
+  pointer-events: none;
+  opacity: 0;
+  background-color: #fff;
+  mask-image:
+    radial-gradient(closest-side, transparent 10%, rgb(0 0 0 / 5%) 36%, rgb(0 0 0 / 15%) 54%, rgb(0 0 0 / 24%) 60%, rgb(0 0 0 / 39%) 62%, rgb(0 0 0 / 12%) 67%, transparent 81%),
+    conic-gradient(#0008, #000f 13%, #000b 23%, #000e 33%, #0007 43%, #000e 51%, #0005 69%, #000b 83%, #0008);
+  mask-composite: intersect;
+}
+
+:root[data-theme="light"] .curator-ai-shockwave {
+  /* Offset the green cast of translucent gray over the warm Stone surface. */
+  background-color: #392f32;
 }
 
 :root[data-theme="light"] .hero-logo {
@@ -588,6 +626,80 @@ html:not([data-curator-surface="options"]) body::after {
   will-change: transform;
 }
 
+/* One marker travels with the selected folder. It shares the virtual row
+   layer's scroll transform and never changes the row's hit area. */
+.popup-current-folder {
+  position: absolute;
+  inset: 0 0 auto;
+  pointer-events: none;
+  background-color: var(--ds-selected);
+  border-radius: var(--ds-radius-sm);
+  box-shadow: inset 0 0.5px 0 var(--ds-rim-specular);
+}
+
+.popup-current-folder::before {
+  content: "";
+  position: absolute;
+  inset-block: 8px;
+  inset-inline-start: 1px;
+  width: 2px;
+  border-radius: 999px;
+  background: var(--ds-text-primary);
+}
+
+/* The left mark always identifies the open folder. Only one layer paints
+   a row background while the keyboard cursor moves through the tree. */
+:root[data-motion-input="keyboard"] .popup-workspace[data-keyboard-pane="folders"]:has(> .popup-active-result-indicator[data-visible="true"]) .popup-current-folder {
+  background: transparent;
+  box-shadow: none;
+}
+
+:root[data-motion-input="pointer"] .popup-workspace[data-keyboard-pane="folders"] > .popup-active-result-indicator {
+  visibility: hidden;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .popup-workspace[data-folder-motion="ready"]:not([data-folder-dragging]) .popup-current-folder {
+    transition: transform var(--ds-motion-state) var(--ds-ease-settle);
+  }
+}
+
+.popup-folder-card[aria-current="page"] > .popup-folder-branch {
+  border-color: var(--ds-text-primary);
+}
+
+.popup-folder-card[aria-current="page"][aria-level="1"] > .popup-folder-branch {
+  background: var(--ds-text-primary);
+}
+
+@media (hover: hover) and (pointer: fine) and (prefers-reduced-motion: no-preference) {
+  .popup-folder-card > .popup-folder-branch {
+    transition: border-color var(--ds-motion-fast);
+  }
+
+  .popup-folder-card:not([aria-level="1"]) > .popup-folder-branch::after {
+    content: "";
+    position: absolute;
+    bottom: -2px;
+    right: -2px;
+    width: 4px;
+    height: 4px;
+    border-radius: 50%;
+    background: var(--ds-text-primary);
+    scale: 0;
+    translate: -6px 0;
+    transition: scale var(--ds-motion-fast), translate var(--ds-motion-fast);
+  }
+
+  .popup-folder-card:hover > .popup-folder-branch {
+    border-color: var(--ds-text-primary);
+    &::after {
+      scale: 1;
+      translate: 0 0;
+    }
+  }
+}
+
 .popup-main-row {
   --popup-row-actions-button-size: 28px;
   --popup-row-actions-gap: 6px;
@@ -615,24 +727,6 @@ html:not([data-curator-surface="options"]) body::after {
   mask-size: 100% 100%;
 }
 
-.popup-main-row:hover:has(.popup-row-actions:not([data-collapsed="true"])) .popup-row-copy,
-.popup-main-row:focus-within:has(.popup-row-actions:not([data-collapsed="true"])) .popup-row-copy,
-.popup-main-row:has(.popup-row-actions[data-active="true"]:not([data-collapsed="true"])) .popup-row-copy,
-.popup-main-row:has(.popup-row-actions[data-open="true"]:not([data-collapsed="true"])) .popup-row-copy {
-  -webkit-mask-image: linear-gradient(
-    to right,
-    #000 0,
-    #000 calc(100% - var(--popup-row-copy-action-overlap) - var(--popup-row-copy-fade-width)),
-    transparent calc(100% - var(--popup-row-copy-action-overlap))
-  );
-  mask-image: linear-gradient(
-    to right,
-    #000 0,
-    #000 calc(100% - var(--popup-row-copy-action-overlap) - var(--popup-row-copy-fade-width)),
-    transparent calc(100% - var(--popup-row-copy-action-overlap))
-  );
-}
-
 .popup-row-actions {
   position: absolute;
   top: 0;
@@ -657,6 +751,49 @@ html:not([data-curator-surface="options"]) body::after {
   height: var(--popup-row-actions-button-size);
 }
 
+.hero-actions .hero-tool-highlight {
+  display: none;
+}
+
+@media (hover: hover) and (pointer: fine) and (prefers-reduced-motion: no-preference) {
+  :root:not([data-motion-input="keyboard"]) .hero-actions .hero-tool-highlight {
+    display: block;
+    z-index: -1;
+    border-radius: var(--ds-radius-sm);
+    background: linear-gradient(to bottom, var(--ds-rim-specular), transparent), var(--ds-hover);
+    box-shadow: inset 0 0 0 1px var(--ds-border-hover), var(--ds-shadow-control);
+  }
+
+  .hero-actions .hero-tool-highlight:not([data-snap="true"]) {
+    transition:
+      transform var(--ds-motion-fast) var(--ds-ease-standard),
+      width var(--ds-motion-fast) var(--ds-ease-settle),
+      opacity var(--ds-motion-feedback) ease-out;
+  }
+
+  :root:not([data-motion-input="keyboard"]) .hero-actions:has(.hero-tool-highlight[data-visible="true"])
+  button[data-variant="ghost"]:enabled:hover:not(:active, :focus-visible, [aria-expanded="true"]) {
+    background: transparent;
+    box-shadow: none;
+  }
+
+  /* Let the icons unfold from the ellipsis while their hit areas stay live. */
+  :root:not([data-motion-input="keyboard"]) .popup-main-row:hover
+  .popup-row-actions:not([data-collapsed="true"]) .popup-row-actions-menu > button {
+    &:nth-last-child(2) { --tool-delay: 20ms; }
+    &:nth-last-child(3) { --tool-delay: 40ms; }
+    &:nth-last-child(4) { --tool-delay: 60ms; }
+    &:nth-last-child(5) { --tool-delay: 80ms; }
+    & > svg, & > .t-icon-swap {
+      animation: popup-action-unfold var(--ds-motion-fast) var(--ds-ease-standard) var(--tool-delay, 0ms) backwards;
+    }
+  }
+}
+
+@keyframes popup-action-unfold {
+  from { transform: translateX(4px); opacity: .4; }
+}
+
 .popup-row-actions-menu {
   right: calc(var(--popup-row-actions-button-size) + var(--popup-row-actions-gap));
   display: inline-flex;
@@ -674,15 +811,6 @@ html:not([data-curator-surface="options"]) body::after {
     transform var(--ds-motion-fast) var(--resize-ease);
 }
 
-.popup-main-row:hover .popup-row-actions:not([data-collapsed="true"]) .popup-row-actions-menu,
-.popup-main-row:focus-within .popup-row-actions:not([data-collapsed="true"]) .popup-row-actions-menu,
-.popup-row-actions[data-active="true"]:not([data-collapsed="true"]) .popup-row-actions-menu,
-.popup-row-actions[data-open="true"]:not([data-collapsed="true"]) .popup-row-actions-menu {
-  opacity: 1;
-  pointer-events: auto;
-  transform: translateX(0);
-}
-
 .popup-row-actions-trigger {
   right: 0;
   pointer-events: auto;
@@ -693,13 +821,41 @@ html:not([data-curator-surface="options"]) body::after {
     transform var(--ds-motion-fast) var(--resize-ease);
 }
 
-.popup-main-row:hover .popup-row-actions:not([data-collapsed="true"]) .popup-row-actions-trigger,
-.popup-main-row:focus-within .popup-row-actions:not([data-collapsed="true"]) .popup-row-actions-trigger,
-.popup-row-actions[data-active="true"]:not([data-collapsed="true"]) .popup-row-actions-trigger,
-.popup-row-actions[data-open="true"]:not([data-collapsed="true"]) .popup-row-actions-trigger {
-  opacity: 1;
-  background: var(--ds-surface-3);
-  color: var(--ds-text-primary);
+/* The text fade and controls follow the same row when input changes. */
+:root:not([data-motion-input="keyboard"]) .popup-main-row:hover:has(.popup-row-actions:not([data-collapsed="true"])),
+:root:not([data-motion-input="pointer"]) .popup-main-row:has(.popup-row-actions[data-open="true"]),
+.popup-main-row:has(.popup-row-actions[data-pinned="true"]) {
+  .popup-row-copy {
+    -webkit-mask-image: linear-gradient(
+      to right,
+      #000 0,
+      #000 calc(100% - var(--popup-row-copy-action-overlap) - var(--popup-row-copy-fade-width)),
+      transparent calc(100% - var(--popup-row-copy-action-overlap))
+    );
+    mask-image: linear-gradient(
+      to right,
+      #000 0,
+      #000 calc(100% - var(--popup-row-copy-action-overlap) - var(--popup-row-copy-fade-width)),
+      transparent calc(100% - var(--popup-row-copy-action-overlap))
+    );
+
+    @container popup (max-width: 440px) {
+      -webkit-mask-image: none;
+      mask-image: none;
+    }
+  }
+
+  .popup-row-actions-menu {
+    opacity: 1;
+    pointer-events: auto;
+    transform: translateX(0);
+  }
+
+  .popup-row-actions-trigger {
+    opacity: 1;
+    background: var(--ds-surface-3);
+    color: var(--ds-text-primary);
+  }
 }
 
 @container popup (max-width: 440px) {
@@ -713,15 +869,6 @@ html:not([data-curator-surface="options"]) body::after {
 
   .popup-main-row .popup-row-actions-menu {
     display: none;
-  }
-
-  .popup-main-row .popup-row-copy,
-  .popup-main-row:hover:has(.popup-row-actions:not([data-collapsed="true"])) .popup-row-copy,
-  .popup-main-row:focus-within:has(.popup-row-actions:not([data-collapsed="true"])) .popup-row-copy,
-  .popup-main-row:has(.popup-row-actions[data-active="true"]:not([data-collapsed="true"])) .popup-row-copy,
-  .popup-main-row:has(.popup-row-actions[data-open="true"]:not([data-collapsed="true"])) .popup-row-copy {
-    -webkit-mask-image: none;
-    mask-image: none;
   }
 
 }
@@ -751,9 +898,10 @@ html:not([data-curator-surface="options"]) body::after {
   z-index: 0;
   height: calc(100% + var(--popup-edit-open-shift) * 2 + 2px);
   pointer-events: none;
-  border: 1px solid var(--ds-border);
+  border: 1px solid var(--ds-border-overlay);
   border-radius: inherit;
   background: var(--ds-surface-1);
+  box-shadow: var(--ds-shadow-dialog);
   /* Keep the expanded surface in the raster cache before it is revealed.
      Transitioning from fully transparent can defer its first raster until the
      opening frame, which shows up as a 50-90ms GPU hitch. */
@@ -882,10 +1030,6 @@ html:not([data-curator-surface="options"]) body::after {
   height: var(--popup-edit-panel-height, clamp(160px, calc(100% - var(--popup-edit-rest-height, 252px) - 32px), 320px));
 }
 
-.edit-folder-picker > label {
-  flex-shrink: 0;
-}
-
 /* PopupModalLayer owns its click-anchored scale transition on the inner dialog
    card. Keep the full-screen host panel stationary so Base UI's open/close
    lifecycle remains intact without double-scaling or skewing card coordinates. */
@@ -903,22 +1047,10 @@ html:not([data-curator-surface="options"]) body::after {
 }
 
 .popup-modal-host-panel.curator-overlay-panel[data-ending-style] {
-  opacity: 0.999;
+  opacity: 0.99;
   transform: none;
   will-change: auto;
   pointer-events: none;
-  transition: opacity var(--popup-modal-close-dur, 60ms) linear;
-}
-
-.t-modal-backdrop.popup-modal-backdrop-closing {
-  opacity: 0.01;
-  pointer-events: none;
-  transition: opacity var(--popup-modal-backdrop-close-dur, 160ms) var(--ds-ease-standard);
-}
-
-.t-modal-backdrop.popup-modal-backdrop-closing[data-ending-style] {
-  opacity: 0;
-  transition: opacity var(--popup-modal-close-dur, 60ms) linear;
 }
 
 .popup-modal-morph-shell {
@@ -958,8 +1090,9 @@ html:not([data-curator-surface="options"]) body::after {
   inset: -1px;
   z-index: 0;
   border-radius: inherit;
-  border: 1px solid var(--ds-border);
+  border: 1px solid var(--ds-border-overlay);
   background: var(--ds-surface-1);
+  box-shadow: var(--ds-shadow-dialog);
   opacity: 0;
   pointer-events: none;
   transform-origin: center center;
@@ -976,6 +1109,7 @@ html:not([data-curator-surface="options"]) body::after {
 .popup-folder-modal[data-folder-picker-animating="true"] {
   border-color: transparent;
   background-color: transparent;
+  box-shadow: none;
   overflow: visible;
 }
 
@@ -1183,10 +1317,17 @@ html:not([data-curator-surface="options"]) body::after {
     margin-inline-end var(--popup-select-close-dur) var(--ds-ease-standard);
 }
 
-/* The settings manager shows a 26px favicon per row; keeping it inside the slot
-   means opening multi-select shrinks one column instead of swapping two. */
+.popup-bookmark-favicon {
+  width: 26px;
+  height: 26px;
+  border-radius: var(--ds-radius-sm);
+  background: color-mix(in srgb, var(--ds-text-primary) 5%, transparent);
+}
+
+/* Crossfade the icon and checkbox in one slot during selection. */
 .popup-row-select-slot[data-slot-leading="true"] {
   inline-size: var(--popup-select-leading);
+  block-size: var(--popup-select-leading);
   margin-inline-end: 0;
 }
 
@@ -1214,6 +1355,7 @@ html:not([data-curator-surface="options"]) body::after {
 }
 
 .popup-row-select-slot[data-slot-open="true"] .popup-row-select-leading {
+  pointer-events: none;
   opacity: 0;
   transform: scale(0.62);
   transition:
@@ -1223,6 +1365,7 @@ html:not([data-curator-surface="options"]) body::after {
 
 .popup-row-checkbox {
   grid-area: 1 / 1;
+  pointer-events: none;
   display: inline-flex;
   flex: none;
   align-items: center;
@@ -1246,6 +1389,7 @@ html:not([data-curator-surface="options"]) body::after {
 }
 
 .popup-row-select-slot[data-slot-open="true"] .popup-row-checkbox {
+  pointer-events: auto;
   opacity: 1;
   transform: none;
   transition:
@@ -1275,6 +1419,19 @@ html:not([data-curator-surface="options"]) body::after {
   pointer-events: none;
 }
 
+@media (prefers-reduced-motion: no-preference) {
+  .popup-row-checkbox svg path {
+    stroke-dasharray: 1 2;
+    stroke-dashoffset: var(--check-len);
+    transition: stroke-dashoffset var(--check-uncheck) var(--check-ease);
+  }
+
+  .popup-row-checkbox[data-checked="true"] svg path {
+    stroke-dashoffset: 0;
+    transition-duration: var(--check-draw);
+  }
+}
+
 .popup-row-checkbox[data-checked="true"] {
   border-color: var(--ds-accent);
   background: var(--ds-accent);
@@ -1283,6 +1440,7 @@ html:not([data-curator-surface="options"]) body::after {
 
 .popup-selection-dock {
   position: absolute;
+  container: selection / inline-size;
   inset-inline: 10px;
   bottom: 10px;
   z-index: 16;
@@ -1292,11 +1450,10 @@ html:not([data-curator-surface="options"]) body::after {
   gap: 8px;
   min-block-size: 46px;
   padding: 6px 8px 6px 12px;
-  border-radius: var(--ds-radius-md);
-  border: 1px solid var(--ds-border-hover);
-  background: color-mix(in srgb, var(--ds-surface-2) 92%, transparent);
-  backdrop-filter: blur(14px);
-  box-shadow: var(--ds-shadow-floating);
+  border-radius: var(--ds-radius-menu);
+  border: 1px solid var(--ds-border-overlay);
+  background: var(--ds-surface-1);
+  box-shadow: var(--ds-shadow-popover);
   opacity: 1;
   transform: translate3d(0, 0, 0) scale(1);
   transform-origin: center bottom;
@@ -1329,6 +1486,100 @@ html:not([data-curator-surface="options"]) body::after {
   font-weight: 500;
   font-variant-numeric: tabular-nums;
   color: var(--ds-text-secondary);
+}
+
+.popup-selection-stack {
+  position: relative;
+  display: grid;
+  flex: none;
+  width: 27px;
+  height: 26px;
+  place-items: center;
+  isolation: isolate;
+}
+
+.curator-icon-flight[data-current-page-icon] {
+  box-shadow: var(--ds-shadow-badge);
+  outline: 1px solid var(--ds-border-hover);
+}
+
+.popup-selection-card,
+.popup-selection-stack::before,
+.popup-selection-stack::after {
+  width: 21px;
+  height: 21px;
+  border: 1px solid var(--ds-border-hover);
+  border-radius: 5px;
+  background: var(--ds-surface-1);
+  box-shadow: var(--ds-shadow-control);
+}
+
+.popup-selection-stack::before,
+.popup-selection-stack::after {
+  content: "";
+  position: absolute;
+  transform-origin: 50% 90%;
+  opacity: 0;
+  transition:
+    transform var(--ds-motion-standard) var(--ds-ease-standard),
+    opacity var(--ds-motion-fast) var(--ds-ease-standard);
+}
+
+.popup-selection-stack:is([data-layers="2"], [data-layers="3"])::before {
+  transform: translate(-2px, -1px) rotate(-12deg);
+  opacity: 1;
+}
+
+.popup-selection-stack[data-layers="3"]::after {
+  transform: translate(2px, -1px) rotate(12deg);
+  opacity: 1;
+}
+
+.popup-selection-card {
+  position: relative;
+  z-index: 1;
+  display: grid;
+  place-items: center;
+  border-color: var(--ds-accent);
+  background: var(--ds-accent);
+  color: var(--ds-accent-contrast);
+}
+
+.popup-selection-stack[data-layers="0"] .popup-selection-card {
+  color: var(--ds-text-secondary);
+  background: transparent;
+  border: 1px dashed var(--ds-border-hover);
+  box-shadow: none;
+}
+
+@container selection (width < 310px) {
+  .popup-selection-stack { display: none; }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  :root:not([data-motion-input="keyboard"]) .popup-selection-dock[data-dock-phase="open"] > div > button {
+    animation: popup-tool-arrive var(--ds-motion-fast) var(--ds-ease-standard) backwards;
+    &:nth-child(2) { animation-delay: 22ms; }
+    &:nth-child(3) { animation-delay: 44ms; }
+    &:nth-child(4) { animation-delay: 66ms; }
+    &:nth-child(5) { animation-delay: 88ms; }
+    &:nth-child(6) { animation-delay: 110ms; }
+    &:nth-child(7) { animation-delay: 132ms; }
+    &:nth-child(8) { animation-delay: 154ms; }
+  }
+}
+
+@keyframes popup-tool-arrive {
+  from { translate: 0 3px; opacity: .5; }
+}
+
+.popup-selection-total {
+  --text-swap-translate-y: 4px;
+  --text-swap-ease: var(--ds-ease-settle);
+  min-inline-size: 2ch;
+  text-align: center;
+  font-weight: 600;
+  color: var(--ds-text-primary);
 }
 
 .popup-selection-dock-btn {
@@ -1409,10 +1660,19 @@ html:not([data-curator-surface="options"]) body::after {
   .popup-selection-dock[data-dock-phase="closing"] {
     transition-duration: 220ms, var(--ds-motion-exit-opacity);
   }
+}
 
+@container selection (width < 540px) {
   .popup-selection-dock-btn {
     min-inline-size: 28px;
     padding: 0 6px;
+  }
+}
+
+@container selection (width < 350px) {
+  .popup-selection-dock-btn {
+    min-inline-size: 26px;
+    padding-inline: 4px;
   }
 }
 
@@ -1433,11 +1693,9 @@ html:not([data-curator-surface="options"]) body::after {
   outline: none;
 }
 
-@media (hover: hover) and (pointer: fine) {
-  .popup-folder-card:hover {
-    border-color: var(--ds-border-hover);
-    background: var(--ds-hover);
-  }
+.popup-folder-picker-row,
+.popup-folder-picker-card {
+  min-height: 32px;
 }
 
 .popup-folder-picker-card {
@@ -1589,20 +1847,14 @@ html:not([data-curator-surface="options"]) body::after {
 }
 
 .popup-saved-check path {
-  stroke: currentColor;
-  stroke-width: 1.8;
-  stroke-linecap: round;
-  stroke-linejoin: round;
-  fill: none;
-  /* path 总长 ≈ 13.5px，dasharray 取整加 1 余量避免预露/过描 */
-  stroke-dasharray: 14;
+  stroke-dasharray: 1 2;
   stroke-dashoffset: 0;
   animation: popup-saved-check-draw var(--check-draw) var(--check-ease) var(--duration-micro) backwards;
 }
 
 @keyframes popup-saved-check-draw {
   from {
-    stroke-dashoffset: 14;
+    stroke-dashoffset: var(--check-len);
   }
   to {
     stroke-dashoffset: 0;
@@ -1614,6 +1866,13 @@ html:not([data-curator-surface="options"]) body::after {
 }
 
 @media (prefers-reduced-motion: reduce) {
+  /* The first focus handoff runs as soon as the root becomes visible. A
+     visibility transition on any ancestor leaves the real input unfocusable. */
+  #popup-preboot-shell:not([hidden]) ~ #popup-root,
+  #popup-preboot-shell:not([hidden]) ~ #popup-root * {
+    transition-property: opacity, color, background-color, border-color !important;
+  }
+
   *,
   *::before,
   *::after {
@@ -1750,6 +2009,73 @@ html:not([data-curator-surface="options"]) body::after {
 .popup-smart-folder-option:nth-of-type(4) { --smart-option-idx: 3; }
 .popup-smart-folder-option:nth-of-type(5) { --smart-option-idx: 4; }
 .popup-smart-folder-option:nth-of-type(n + 6) { --smart-option-idx: 5; }
+
+.popup-smart-confidence {
+  display: grid;
+  min-width: 5ch;
+  gap: 4px;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.popup-smart-confidence::after,
+.popup-smart-confidence > span {
+  grid-area: 2 / 1;
+  height: 3px;
+  background: currentColor;
+  border-radius: var(--ds-radius-full);
+}
+
+.popup-smart-confidence::after {
+  content: "";
+  opacity: .15;
+}
+
+.popup-smart-confidence > span {
+  transform-origin: left;
+  opacity: .58;
+  transition: opacity var(--ds-motion-fast), transform var(--ds-motion-state) var(--ds-ease-settle);
+}
+
+.popup-smart-folder-option[aria-pressed="true"] .popup-smart-confidence {
+  color: var(--ds-text-primary);
+}
+
+.popup-smart-folder-option[aria-pressed="true"] .popup-smart-confidence > span { opacity: 1; }
+
+/* Reserve the same two lines for every choice so the save button stays put. */
+.popup-smart-reason {
+  display: grid;
+  align-items: center;
+  flex: none;
+  block-size: 36px;
+  margin-top: 8px;
+  padding-inline: 4px;
+  color: var(--ds-text-secondary);
+  font-size: 12px;
+  line-height: 18px;
+  overflow-wrap: anywhere;
+}
+
+@media (max-height: 480px) {
+  .popup-smart-reason { display: none; }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  :root:not([data-motion-input="keyboard"]) {
+    .popup-smart-confidence > span {
+      animation: popup-score-fill 360ms var(--ds-ease-settle) calc(160ms + var(--smart-option-idx) * 25ms) backwards;
+    }
+    .popup-smart-folder-option[aria-pressed="true"] .popup-smart-choice-check path {
+      stroke-dasharray: 24;
+      animation: popup-choice-check var(--ds-motion-state) var(--ds-ease-settle);
+    }
+    .popup-smart-reason p { animation: popup-overlay-row-enter var(--ds-motion-standard) var(--ds-ease-settle); }
+  }
+}
+
+@keyframes popup-score-fill { from { transform: scaleX(0); } }
+@keyframes popup-choice-check { from { stroke-dashoffset: 24; } }
 
 :root[data-motion-input="keyboard"] .popup-smart-folder-option {
   animation: none !important;

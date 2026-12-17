@@ -1,6 +1,9 @@
 // Runs only in the isolated HTTP fixture. Never installs an extension, accesses
 // the browser's real Chrome APIs, or performs a real bookmark/tab mutation.
 const params = new URL(document.baseURI).searchParams
+// A data: fixture has an opaque origin. Chromium exposes indexedDB there
+// but denies even databases(), so use the fixture's in-memory storage.
+if (location.protocol === 'data:') Object.defineProperty(window, 'indexedDB', { value: undefined })
 const count = Math.min(50000, Math.max(100, Number(params.get('count')) || 10000))
 const callbacks = new Map()
 const event = () => {
@@ -44,7 +47,7 @@ window.chrome = {
   runtime: {
     id: 'curator-navigation-fixture',
     getURL: path => window.__curatorFixtureIcon && /(?:_favicon|assets\/icon\d+\.png)/.test(path)
-      ? window.__curatorFixtureIcon : new URL(`/${path}`, document.baseURI).href,
+      ? window.__curatorFixtureIcon : new URL(path, document.baseURI).href,
     getManifest: () => ({ version: '1.5.3' }), onMessage: event(),
     sendMessage: (_, callback) => result({ ok: true }, callback)
   },

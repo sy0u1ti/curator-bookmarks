@@ -861,10 +861,21 @@ export async function syncBookmarkTagRecordUrl(
   })
 }
 
+export function checkManualMetadataRevision(
+  record: BookmarkTagRecord | undefined,
+  expected: { manualTags?: string[]; notes?: string }
+): void {
+  if ((expected.manualTags !== undefined && !areTagListsIdentical(record?.manualTags, expected.manualTags)) ||
+      (expected.notes !== undefined && normalizeBookmarkNotes(record?.notes) !== expected.notes)) {
+    throw new Error('标签或备注已在别处更改，已保留最新版本。')
+  }
+}
+
 export async function setBookmarkManualMetadata(
   target: BookmarkTagTargetInput | string,
   patch: BookmarkManualMetadataPatch,
-  now = Date.now()
+  now = Date.now(),
+  expected?: { manualTags?: string[]; notes?: string }
 ): Promise<BookmarkTagIndex> {
   const resolvedTarget = resolveBookmarkTagTarget(target)
   const hasManualTagsPatch = hasOwn(patch as Record<string, unknown>, 'manualTags')
@@ -881,6 +892,7 @@ export async function setBookmarkManualMetadata(
 
   return updateBookmarkTagIndex((current) => {
     const existingRecord = current.records[resolvedTarget.bookmarkId]
+    if (expected) checkManualMetadataRevision(existingRecord, expected)
     const url = resolvedTarget.url || existingRecord?.url || ''
     const wantsAnyValue = Boolean(nextManualTags?.length) || Boolean(nextNotes)
 

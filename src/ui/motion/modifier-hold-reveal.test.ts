@@ -233,6 +233,7 @@ test('controls-motion.css implements fine-pointer open-tabs reveal and neutral H
 test('open tabs lists and shortcut entry surfaces wire intent-reveal classes, inbox/options guards, and aria-hidden Alt keycaps', () => {
   const newtabLens = readFileSync('src/newtab/components/NewtabOpenTabsLens.tsx', 'utf8')
   const popupTabs = readFileSync('src/popup/components/PopupOpenTabsPanel.tsx', 'utf8')
+  const popupTabsTrigger = readFileSync('src/popup/components/PopupOpenTabsTrigger.tsx', 'utf8')
   const inboxBar = readFileSync('src/popup/components/PopupInboxBar.tsx', 'utf8')
   const smartClassifier = readFileSync('src/popup/components/PopupSmartClassifier.tsx', 'utf8')
   const newtabSearch = readFileSync('src/newtab/components/NewtabSearchWidget.tsx', 'utf8')
@@ -244,8 +245,8 @@ test('open tabs lists and shortcut entry surfaces wire intent-reveal classes, in
   assert.match(popupTabs, /open-tabs-row/)
   assert.match(popupTabs, /open-tabs-row-actions/)
   assert.match(popupTabs, /data-busy=/)
-  assert.match(popupTabs, /usePopupInboxOpen/)
-  assert.match(popupTabs, /data-alt-hint-key="O"[\s\S]*?data-alt-hint-disabled=\{inboxOpen \? 'true' : undefined\}/)
+  assert.match(popupTabsTrigger, /usePopupInboxOpen/)
+  assert.match(popupTabsTrigger, /data-alt-hint-key="O"[\s\S]*?data-alt-hint-disabled=\{inboxOpen \? 'true' : undefined\}/)
   assert.match(inboxBar, /data-alt-hint-key="B" aria-hidden="true">B</)
   assert.match(smartClassifier, /data-alt-hint-key="L"/)
   assert.match(newtabSearch, /useModifierHoldReveal/)

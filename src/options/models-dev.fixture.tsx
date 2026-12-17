@@ -6,7 +6,7 @@ import { normalizeAiNamingSettings } from './sections/ai-settings'
 import { actionFeedback, IDLE_ACTION_FEEDBACK } from '../shared/action-feedback'
 import { findModelsDevModel } from '../shared/models-dev'
 import { getModelsDevSnapshot, loadModelsDevSnapshot, subscribeModelsDevSnapshot } from '../shared/models-dev-cache'
-import { getModelReasoningProfile, getReasoningEffortOptions, resolveReasoningEffortForModel } from '../shared/ai-reasoning'
+import { resolveAiReasoning } from '../shared/ai-reasoning'
 import { STORAGE_KEYS } from '../shared/constants'
 
 const model = {
@@ -85,10 +85,8 @@ let modelsStatus = ''
 
 function publish() {
   const catalog = getModelsDevSnapshot()
-  const capability = settings.reasoningCapabilities[settings.model] ?? null
   const modelMetadata = findModelsDevModel(catalog.cache?.catalog, settings)
-  const context = { ...settings, modelMetadata }
-  const profile = getModelReasoningProfile(settings.model, capability, context)
+  const reasoning = resolveAiReasoning({ ...settings, modelMetadata })
   publishAiProviderSettings({
     apiKey: settings.apiKey, apiKeyPlaceholder: 'API Key', baseUrl: settings.baseUrl, apiStyle: settings.apiStyle,
     apiStyleOptions: [{ label: 'OpenAI Chat Completions', value: 'chat_completions' }],
@@ -96,9 +94,8 @@ function publish() {
     connectivityBusy: false, connectivityCopy: '', connectivityTone: 'muted', connectivityVisible: false,
     customModels: [], fieldsDisabled: probe.fetchModelsPending, hasRequiredConfig: true,
     modelToolsDisabled: probe.fetchModelsPending,
-    reasoningEffort: resolveReasoningEffortForModel(settings.model, settings.reasoningEffort, capability, context),
-    reasoningEffortOptions: getReasoningEffortOptions(settings.model, capability, context),
-    reasoningEffortNote: profile.note, reasoningEffortSupported: profile.supported,
+    reasoningEffort: reasoning.effort, reasoningEffortOptions: reasoning.options,
+    reasoningEffortNote: reasoning.profile.note, reasoningEffortSupported: reasoning.profile.supported,
     revealApiKey: false, saveDisabled: false, saveStatusText: '', showSaveSettingsButton: false,
     testButtonSecondary: false, testDisabled: false, testLabel: '测试连接', testingConnection: false, testFeedback: IDLE_ACTION_FEEDBACK,
     modelCatalog: {

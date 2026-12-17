@@ -136,7 +136,7 @@ import {
   isAiProviderConfigured,
   isAiProviderKeyConfigured
 } from '../shared/ai-provider-url.js'
-import { parseAiModelCatalogPage } from '../shared/ai-model-catalog.js'
+import { getAiModelRequestPolicy, parseAiModelCatalogPage } from '../shared/ai-model-catalog.js'
 import { validateAiBatchResults } from '../shared/ai-task-contracts.js'
 import {
   normalizeAiNamingSettings,
@@ -330,13 +330,7 @@ import { publishFeatureSettingsControls } from './components/feature-settings-st
 import type { FeatureSettingsChangeDetail } from './components/feature-settings-types.js'
 import type { AiProviderSettingsActionDetail } from './components/ai-provider-settings-types.js'
 import { publishAiProviderSettings } from './components/ai-provider-settings-store.js'
-import {
-  extractModelReasoningCapabilities,
-  getModelReasoningCapability,
-  getModelReasoningProfile,
-  getReasoningEffortOptions,
-  resolveReasoningEffortForModel
-} from '../shared/ai-reasoning.js'
+import { extractModelReasoningCapabilities, resolveAiReasoning } from '../shared/ai-reasoning.js'
 import { publishAiConfigLinkState } from './components/ai-config-link-store.js'
 import {
   publishAiAnalysisDecisionMetrics,
@@ -3973,6 +3967,7 @@ export function handleAiProviderSettingsAction(detail: AiProviderSettingsActionD
       reasoningEffort: String(detail.value || 'default')
     })
     aiNamingState.settingsDirty = true
+    resetAiNamingConnectivityState()
     renderAiNamingSection()
     return
   }
@@ -5511,22 +5506,9 @@ function renderAiProviderSettings(
     showSaveSettingsButton: boolean
   }
 ): void {
-  const reasoningCapability = getModelReasoningCapability(
-    settings.reasoningCapabilities,
-    settings.model
-  )
   const catalog = getModelsDevSnapshot()
   const modelMetadata = findModelsDevModel(catalog.cache?.catalog, settings)
-  const reasoningContext = {
-    baseUrl: settings.baseUrl,
-    apiStyle: settings.apiStyle,
-    modelMetadata
-  }
-  const reasoningProfile = getModelReasoningProfile(
-    settings.model,
-    reasoningCapability,
-    reasoningContext
-  )
+  const reasoning = resolveAiReasoning({ ...settings, modelMetadata })
   const fieldsDisabled = areAiProviderSettingsLocked()
   publishAiProviderSettings({
     apiKey: settings.apiKey,
@@ -5553,19 +5535,10 @@ function renderAiProviderSettings(
       lastError: catalog.settings.lastError,
       match: modelMetadata
     },
-    reasoningEffort: resolveReasoningEffortForModel(
-      settings.model,
-      settings.reasoningEffort,
-      reasoningCapability,
-      reasoningContext
-    ),
-    reasoningEffortNote: reasoningProfile.note,
-    reasoningEffortOptions: getReasoningEffortOptions(
-      settings.model,
-      reasoningCapability,
-      reasoningContext
-    ),
-    reasoningEffortSupported: reasoningProfile.supported,
+    reasoningEffort: reasoning.effort,
+    reasoningEffortNote: reasoning.profile.note,
+    reasoningEffortOptions: reasoning.options,
+    reasoningEffortSupported: reasoning.profile.supported,
     revealApiKey: managerState.aiRevealApiKey,
     saveDisabled: fieldsDisabled,
     saveError: aiNamingState.settingsError,
@@ -7082,6 +7055,9 @@ function validateAiNamingSettings(settings: unknown) {
   if (!normalized.model) {
     throw new Error('请填写 AI 模型名称。')
   }
+  const metadata = findModelsDevModel(getModelsDevSnapshot().cache?.catalog, normalized)
+  const { issue } = getAiModelRequestPolicy(normalized.model, metadata)
+  if (issue) throw new Error(issue)
 }
 
 function getAiNamingBadgeTone() {

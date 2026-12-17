@@ -179,18 +179,35 @@ export async function runAlmaUiChecks(page, origin, directory) {
     check('restored-disclosure/no-entrance', initial.marked && initial.height > 20 &&
       Math.abs(initial.height - restored.height) < 1 && restored.animations === 0, { initial, restored })
     await page.fill('input[aria-label="已保存的输入"]', '用户编辑的草稿')
+    // Layout commits immediately. Record both directions of the visual
+    // transition even if a short reversal finishes before the next probe.
+    await page.evaluate(() => {
+      const panel = document.getElementById('disclosure-panel')
+      window.__almaUi.disclosureTransitions = []
+      panel.addEventListener('transitionrun', event => {
+        if (event.target === panel) {
+          window.__almaUi.disclosureTransitions.push([panel.inert, event.propertyName])
+        }
+      })
+    })
     await page.click('#disclosure-trigger', { label: 'Collapse saved disclosure' })
     await frame()
     await page.click('#disclosure-trigger', { label: 'Reverse disclosure motion' })
     await frame()
-    check('restored-disclosure/user-toggle-animates', await page.evaluate(() => {
-      const panel = document.getElementById('disclosure-panel')
-      return !panel.hasAttribute('data-motion-initial') && panel.getAnimations().some(animation => animation.transitionProperty === 'grid-template-rows')
-    }))
-    check('restored-disclosure/draft-retained', await page.evaluate(() => document.querySelector('input[aria-label="已保存的输入"]').value === '用户编辑的草稿'))
-    // End the reversal test before targeting another control: its layout is
-    // still moving while the disclosure finishes opening.
     await page.waitForFunction(() => document.getElementById('disclosure-panel').getAnimations().every(animation => animation.playState !== 'running'))
+    const reopened = await page.evaluate(() => {
+      const panel = document.getElementById('disclosure-panel')
+      return {
+        transitions: window.__almaUi.disclosureTransitions,
+        open: !panel.inert && !panel.hasAttribute('data-motion-initial'),
+        height: panel.getBoundingClientRect().height,
+        opacity: getComputedStyle(panel).opacity
+      }
+    })
+    check('restored-disclosure/user-toggle-animates', reopened.open && reopened.opacity === '1' &&
+      Math.abs(reopened.height - restored.height) < 1 && [true, false].every(closing =>
+        reopened.transitions.some(([inert, property]) => inert === closing && property === 'transform')), reopened)
+    check('restored-disclosure/draft-retained', await page.evaluate(() => document.querySelector('input[aria-label="已保存的输入"]').value === '用户编辑的草稿'))
   })
 
   for (const requested of ['top', 'bottom', 'left', 'right']) {

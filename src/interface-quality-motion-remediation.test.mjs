@@ -207,7 +207,7 @@ assert.ok(
 
 assert.ok(
   tokens.includes('--page-slide-distance: var(--distance-base)') &&
-    /#newtab-settings-drawer \.settings-tab-panels > \.t-tabs-panel\s*\{[^}]*transform:\s*none;[^}]*transition:\s*none;/s.test(newtabCss) &&
+    /:is\(#newtab-settings-drawer,\s*\.newtab-reload-drawer\) \.settings-tab-panels > \.t-tabs-panel\s*\{[^}]*transform:\s*none;[^}]*transition:\s*none;/s.test(newtabCss) &&
     /#newtab-settings-drawer \.settings-tab-panels > \.t-tabs-panel\[data-ending-style\]\s*\{[^}]*display:\s*none;/s.test(newtabCss) &&
     !newtabCss.includes('transition: transform var(--tabs-dur) var(--tabs-ease)') &&
     globals.includes('translate: var(--active-tab-left, 0px) 0') &&

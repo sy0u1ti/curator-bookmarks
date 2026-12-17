@@ -31,7 +31,7 @@ const TRIGGER_CLASS = [
 
 const POPUP_CLASS = [
   'base-select-popup t-dropdown z-50 w-[var(--anchor-width)] max-w-[calc(100vw-32px)] overflow-y-auto overscroll-contain',
-  'rounded-ds-menu border border-ds-border bg-ds-surface-2 ds-inset-menu text-ds-text-primary [filter:var(--ds-filter-popover)] outline-none'
+  'rounded-ds-menu ds-popover-surface ds-inset-menu text-ds-text-primary outline-none'
 ].join(' ')
 
 const ITEM_CLASS = [

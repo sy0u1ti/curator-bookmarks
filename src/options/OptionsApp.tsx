@@ -27,6 +27,7 @@ import { ThemeProvider } from '../ui/theme/ThemeProvider'
 import { getMotionAwareScrollBehavior } from '../shared/motion'
 import { runIdle } from '../shared/idle'
 import { GeneralPanel } from './components/GeneralPanel'
+import { SectionIconContext } from './components/OptionPanelHeader'
 import { useInboxReviewData } from './components/inbox-review-store'
 import { useOptionsModalsState } from './components/options-modals-store'
 import { OptionsUndoToast } from './components/OptionsUndoToast'
@@ -225,6 +226,10 @@ const aiLinks: NavLink[] = [
 ]
 
 const availabilitySectionKeys = new Set(availabilityLinks.map((link) => link.section))
+const sectionIcons = new Map(
+  [...settingsLinks, ...bookmarkPrimaryLinks, ...availabilityLinks, ...bookmarkLinks, ...aiLinks]
+    .map(link => [link.section, link.icon] as const)
+)
 
 const navGroups: NavGroup[] = [
   {
@@ -766,13 +771,15 @@ export function OptionsApp() {
             tabIndex={-1}
           >
             <Suspense fallback={<OptionsPanelLoading />}>
-              <ActiveOptionsPanel
-                aiProviderAnchorRef={handleAiProviderAnchorRef}
-                aiProviderAttentionRequestId={aiProviderAttentionRequestId}
-                sectionAnchor={sectionAnchor}
-                sectionKey={sectionKey}
-                sectionRevision={sectionRevision}
-              />
+              <SectionIconContext.Provider value={sectionIcons.get(sectionKey)}>
+                <ActiveOptionsPanel
+                  aiProviderAnchorRef={handleAiProviderAnchorRef}
+                  aiProviderAttentionRequestId={aiProviderAttentionRequestId}
+                  sectionAnchor={sectionAnchor}
+                  sectionKey={sectionKey}
+                  sectionRevision={sectionRevision}
+                />
+              </SectionIconContext.Provider>
             </Suspense>
           </main>
         </div>

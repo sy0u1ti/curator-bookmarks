@@ -13,6 +13,7 @@ export interface NewtabDeleteToastView {
 
 export interface NewtabNoticeToastView {
   actionLabel?: string
+  countdownMs?: number
   detail: string
   onAction?: () => void
   title: string

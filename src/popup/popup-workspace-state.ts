@@ -5,6 +5,12 @@ export const setPopupKeyboardHelpOpen = (open: boolean) => help.setState(open)
 export const isPopupKeyboardHelpOpen = () => help.getState()
 export const usePopupKeyboardHelpOpen = () => useUiViewStoreSlice(help)
 
+// The input owns the unfinished text. The list only needs to know when to
+// suspend actions, so composing another syllable never rerenders its rows.
+export const popupSearchComposition = createUiViewStoreSlice<string | null>('popup', 'search-composition', null)
+export const usePopupSearchDraft = () => useUiViewStoreSlice(popupSearchComposition)
+export const usePopupSearchComposing = () => useUiViewStoreSlice(popupSearchComposition, draft => draft !== null)
+
 export interface PopupSearchAccessibility { query: string; activeId: string; count: number; pending: boolean }
 const empty: PopupSearchAccessibility = { query: '', activeId: '', count: 0, pending: false }
 const accessibility = createUiViewStoreSlice('popup', 'search-accessibility', empty)

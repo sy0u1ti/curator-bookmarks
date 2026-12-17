@@ -498,7 +498,66 @@ export async function runExtensionBookmarkManagementChecks(task, config) {
     const restoredArchive = await waitForSubfolderByTitle(page, '1', '归档中转站')
     const restoredChildren = await page.evaluate((id) => chrome.bookmarks.getChildren(id), restoredArchive.id)
     assert.ok(restoredChildren.some((child) => child.url === 'https://example.com/ext-dup'), 'Restored folder subtree must contain its bookmarks')
+    await page.waitForFunction(async (id) => {
+      const data = await chrome.storage.local.get('curatorBookmarkNewTabFolderSettings')
+      return data.curatorBookmarkNewTabFolderSettings?.selectedFolderIds.includes(id)
+    }, restoredArchive.id, { timeout: TIMEOUT })
     report.newtabDeleteFolderAndUndo = true
+
+    // Paste must preserve existing bookmarks and resume a partial save without duplicating its first write.
+    await page.evaluate(() => {
+      if (!window.__curatorQa) throw new Error('Expected isolated QA bookmarks')
+      const clipboardData = new DataTransfer()
+      clipboardData.setData('text/plain', [
+        'https://example.com/ext-alpha',
+        '[阅读笔记](https://example.com/paste-alpha)',
+        'https://example.com/paste-alpha',
+        'https://example.com/paste-beta'
+      ].join('\n'))
+      document.body.dispatchEvent(new ClipboardEvent('paste', { bubbles: true, cancelable: true, clipboardData }))
+    })
+    const saveTwo = 'loc=role:button[name="保存 2 个书签"]'
+    await page.waitForSelector(saveTwo, { state: 'visible', timeout: TIMEOUT })
+    await page.evaluate(() => {
+      const create = chrome.bookmarks.create
+      window.__curatorQa.restoreCreate = () => { chrome.bookmarks.create = create }
+      chrome.bookmarks.create = (input, callback) => {
+        if (input.url === 'https://example.com/paste-beta') throw new Error('模拟写入中断')
+        return create(input, callback)
+      }
+    })
+    try {
+      await page.click(saveTwo)
+      await page.waitForFunction(() => document.querySelector('#newtab-paste-dialog [role="alert"]')?.textContent.includes('模拟写入中断'), undefined, { timeout: TIMEOUT })
+    } finally {
+      await page.evaluate(() => {
+        window.__curatorQa.restoreCreate()
+        delete window.__curatorQa.restoreCreate
+      })
+    }
+    await page.click('loc=role:button[name="保存 1 个书签"]')
+    await page.waitForSelector('#newtab-paste-dialog', { state: 'hidden', timeout: TIMEOUT })
+    const pasted = await page.evaluate(async id => (await chrome.bookmarks.getChildren(id))
+      .filter(item => item.url?.startsWith('https://example.com/paste-'))
+      .map(item => [item.url, item.title]), seed.workspace.id)
+    assert.deepEqual(pasted, [['https://example.com/paste-alpha', '阅读笔记'], ['https://example.com/paste-beta', 'paste beta · example.com']])
+    report.newtabPasteRetry = true
+    await page.waitForSelector('loc=role:button[name="撤销收藏 2 个书签"]', { state: 'visible', timeout: TIMEOUT })
+    await page.evaluate(async id => {
+      const children = await chrome.bookmarks.getChildren(id)
+      const changed = children.find(item => item.url === 'https://example.com/paste-alpha')
+      await chrome.bookmarks.update(changed.id, { title: '另一处编辑' })
+      document.activeElement?.blur()
+    }, seed.workspace.id)
+    await page.keyboard.press('Control+z')
+    await page.waitForFunction(async id => {
+      const children = await chrome.bookmarks.getChildren(id)
+      return !children.some(item => item.url === 'https://example.com/paste-beta')
+    }, seed.workspace.id, { timeout: TIMEOUT })
+    const kept = await page.evaluate(id => chrome.bookmarks.getChildren(id), seed.workspace.id)
+    assert.ok(kept.some(item => item.title === '另一处编辑' && item.url === 'https://example.com/paste-alpha'))
+    assert.ok(kept.some(item => item.id === seed.bmAlpha.id))
+    report.newtabPasteUndoPreservesEdits = true
 
     // SettingsDrawer -> Sources tab stays focused on folder sources without redundant full-manager button
     await page.click('#newtab-settings-trigger')

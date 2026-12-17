@@ -19,6 +19,8 @@ export interface BookmarkTileRectLike {
 
 export interface BookmarkDragSlotRectLike extends BookmarkTileRectLike {
   id: string
+  /** Position in the complete folder when the grid is windowed. */
+  orderIndex?: number
 }
 
 export interface BackgroundFetchSizeCheck {
@@ -195,24 +197,26 @@ export function resolveBookmarkDragInsertIndex(
   draggedId: string,
   targetPoint: { x: number; y: number }
 ): number {
-  const normalizedDraggedId = String(draggedId || '').trim()
-  if (!normalizedDraggedId || !slotRects.length) {
-    return -1
-  }
+  return createBookmarkDragResolver(slotRects, draggedId)(targetPoint.x, targetPoint.y)
+}
 
-  const slotRows = groupBookmarkDragSlotRows(slotRects)
-  const targetRow = findBookmarkDragTargetRow(slotRows, targetPoint.y)
-  if (!targetRow.length) {
-    return -1
+/** Build row boundaries once per layout, outside the pointer-move loop. */
+export function createBookmarkDragResolver(
+  slots: BookmarkDragSlotRectLike[],
+  draggedId: string
+): (x: number, y: number) => number {
+  const id = String(draggedId || '').trim()
+  if (!id || !slots.some(slot => slot.id === id)) return () => -1
+  const rows = groupBookmarkDragSlotRows(slots).map(row => ({
+    slots: row,
+    top: Math.min(...row.map(slot => slot.top)),
+    bottom: Math.max(...row.map(slot => slot.top + slot.height))
+  }))
+  return (x, y) => {
+    const row = findBookmarkDragTargetRow(rows, y)
+    const target = row[resolveBookmarkDragTargetSlotIndex(row, x)]
+    return target.orderIndex ?? slots.indexOf(target)
   }
-
-  const targetSlotIndex = resolveBookmarkDragTargetSlotIndex(targetRow, targetPoint.x)
-  const slotIndex = slotRects.findIndex((slot) => slot.id === targetRow[targetSlotIndex].id)
-  if (slotIndex < 0) {
-    return -1
-  }
-
-  return slotIndexToBookmarkInsertIndex(slotRects, normalizedDraggedId, slotIndex)
 }
 
 function groupBookmarkDragSlotRows(
@@ -252,14 +256,12 @@ function findBookmarkDragSlotRow(
 }
 
 function findBookmarkDragTargetRow(
-  rows: BookmarkDragSlotRectLike[][],
+  rows: { slots: BookmarkDragSlotRectLike[]; top: number; bottom: number }[],
   targetY: number
 ): BookmarkDragSlotRectLike[] {
-  let closestRow: BookmarkDragSlotRectLike[] | null = null
+  let closestRow = rows[0].slots
   let closestDistance = Number.POSITIVE_INFINITY
-  for (const row of rows) {
-    const top = Math.min(...row.map((slot) => slot.top))
-    const bottom = Math.max(...row.map((slot) => slot.top + slot.height))
+  for (const { slots, top, bottom } of rows) {
     const centerY = (top + bottom) / 2
     const distance = targetY < top
       ? top - targetY
@@ -268,11 +270,11 @@ function findBookmarkDragTargetRow(
         : Math.abs(targetY - centerY) * 0.2
     if (distance < closestDistance) {
       closestDistance = distance
-      closestRow = row
+      closestRow = slots
     }
   }
 
-  return closestRow || []
+  return closestRow
 }
 
 function resolveBookmarkDragTargetSlotIndex(
@@ -296,19 +298,6 @@ function resolveBookmarkDragTargetSlotIndex(
   }
 
   return row.length - 1
-}
-
-function slotIndexToBookmarkInsertIndex(
-  slotRects: BookmarkDragSlotRectLike[],
-  draggedId: string,
-  slotIndex: number
-): number {
-  const draggedSlotIndex = slotRects.findIndex((slot) => slot.id === draggedId)
-  if (draggedSlotIndex < 0) {
-    return -1
-  }
-
-  return Math.max(0, Math.min(slotIndex, slotRects.length - 1))
 }
 
 function getLongestIncreasingSubsequenceIndexes(values: number[]): number[] {

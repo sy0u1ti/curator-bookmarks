@@ -7,6 +7,7 @@ import {
 } from '../shared-options/constants.js'
 import { createDefaultAiNamingSettings } from '../shared-options/state.js'
 import {
+  normalizeEffortId,
   normalizeModelReasoningCapabilityMap,
   type ModelReasoningCapabilityMap,
   type ReasoningEffortId
@@ -49,17 +50,6 @@ interface AiNamingSettingsSource {
   systemPrompt?: unknown
 }
 
-const REASONING_EFFORT_VALUES: readonly ReasoningEffortId[] = [
-  'default',
-  'none',
-  'minimal',
-  'low',
-  'medium',
-  'high',
-  'xhigh',
-  'max'
-]
-
 export function normalizeAiNamingSettings(rawSettings: unknown): AiNamingSettings {
   const defaults = createDefaultAiNamingSettings() as AiNamingSettings
   const source = rawSettings && typeof rawSettings === 'object'
@@ -69,7 +59,6 @@ export function normalizeAiNamingSettings(rawSettings: unknown): AiNamingSetting
   const timeoutMs = Number(source.timeoutMs)
   const hasLegacyDefaultTimeout = timeoutMs === AI_NAMING_LEGACY_DEFAULT_TIMEOUT_MS
   const batchSize = Number(source.batchSize)
-  const reasoningEffort = String(source.reasoningEffort ?? defaults.reasoningEffort ?? 'default').trim().toLowerCase()
 
   return {
     baseUrl: String(source.baseUrl || defaults.baseUrl).trim() || defaults.baseUrl,
@@ -85,9 +74,7 @@ export function normalizeAiNamingSettings(rawSettings: unknown): AiNamingSetting
     batchSize: Number.isFinite(batchSize)
       ? Math.max(1, Math.min(Math.round(batchSize), AI_NAMING_MAX_BATCH_SIZE))
       : defaults.batchSize,
-    reasoningEffort: REASONING_EFFORT_VALUES.includes(reasoningEffort as ReasoningEffortId)
-      ? reasoningEffort as ReasoningEffortId
-      : 'default',
+    reasoningEffort: normalizeEffortId(source.reasoningEffort) ?? defaults.reasoningEffort,
     autoSelectHighConfidence:
       typeof source.autoSelectHighConfidence === 'boolean'
         ? source.autoSelectHighConfidence
@@ -119,10 +106,11 @@ export function updateAiNamingSettingsField(
     })
   }
 
+  if (value.trim() === current.baseUrl) return current
   return normalizeAiNamingSettings({
     ...current,
     baseUrl: value,
-    fetchedModels: value.trim() !== current.baseUrl ? [] : current.fetchedModels,
+    fetchedModels: [],
     reasoningCapabilities: {}
   })
 }

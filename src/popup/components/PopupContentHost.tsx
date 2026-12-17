@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useSyncExternalStore } from 'react'
 import {
   dispatchPopupContentAction,
-  dispatchPopupContentResultHover,
   getPopupContentSnapshot,
   subscribePopupContentChange
 } from '../popup-controller-store'
@@ -29,6 +28,7 @@ import type {
   PopupContentViewModel
 } from './PopupViewModels'
 import { isPopupSyncOpen, usePopupSyncOpen } from '../popup-sync-state'
+import { usePopupSearchComposing } from '../popup-workspace-state'
 import { restoreBookmarkPosition } from '../popup-reload'
 import { useDelayedLoading } from '../../ui/motion/useDelayedLoading'
 
@@ -95,6 +95,7 @@ export function PopupContentHost() {
   const activeResultIndicatorRef = useRef<ActiveResultIndicatorGeometry>(HIDDEN_ACTIVE_RESULT_INDICATOR)
   const navigationStore = useMemo(() => createPopupNavigationViewStore(getPopupContentSnapshot()), [])
   const navigation = useSyncExternalStore(navigationStore.subscribe, navigationStore.getSnapshot, navigationStore.getSnapshot)
+  const composing = usePopupSearchComposing()
   // With rows on screen, the pane caption alone can report a slow search.
   // Replacing those rows with a skeleton would flash on every slow keystroke.
   const showPlaceholder = useDelayedLoading(Boolean(navigation.searchPlaceholder) && !navigation.state.mainRows?.length)
@@ -227,9 +228,6 @@ export function PopupContentHost() {
     },
     onRowFocus: (index) => {
       dispatchPopupContentAction({ action: 'set-active-result', index })
-    },
-    onResultHover: (index) => {
-      dispatchPopupContentResultHover(index)
     },
     onSelectionModeChange: (active) => {
       dispatchPopupContentAction({ action: active ? 'enter-selection-mode' : 'exit-selection-mode' })
@@ -593,7 +591,10 @@ export function PopupContentHost() {
       viewportHeight: metrics.height, viewportTop: readScrollTop(viewport)
     })
     if (nextScrollTop !== null) {
-      if (revealScrollBehavior === 'auto') {
+      // A search starts at its best match. Scrolling there from the previous
+      // list's offset would sweep unrelated results past the input.
+      const revealTopMatch = stateRef.current.mode === 'search' && index === 0
+      if (revealTopMatch || revealScrollBehavior === 'auto') {
         writeScrollTop(viewport, nextScrollTop)
         indicatorScrollRef.current.viewport = viewport
         indicatorScrollRef.current.top = nextScrollTop
@@ -756,7 +757,7 @@ export function PopupContentHost() {
         handlers={handlers}
         mainListRef={mainListRef}
         onRowsLayout={onRowsLayout}
-        retainingSearchRows={Boolean(navigation.searchPlaceholder) && !showPlaceholder}
+        retainingSearchRows={composing || (Boolean(navigation.searchPlaceholder) && !showPlaceholder)}
         revealActiveRow={shouldRevealActiveResultRef.current}
         heldDirection={heldDirectionRef.current}
         state={placeholder ?? navigation.presentation}

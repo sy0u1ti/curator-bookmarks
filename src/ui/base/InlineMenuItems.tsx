@@ -228,6 +228,7 @@ export function InlineMenuItems({
           {...props}
           type="button"
           aria-label={label}
+          data-danger={action.destructive ? 'true' : undefined}
           data-cascade-highlighted={highlighted(state.highlighted) || undefined}
         />
       )

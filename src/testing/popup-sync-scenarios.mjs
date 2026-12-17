@@ -17,6 +17,15 @@ export async function runPopupSyncChecks(task, config) {
   }, message)
   const finishMotion = () => page.evaluate(() => document.querySelector('.popup-sync-stage')?.getAnimations({ subtree: true })
     .filter(animation => animation.effect?.getTiming().iterations !== Infinity).forEach(animation => animation.finish()))
+  const syncIconPositions = () => page.evaluate(() =>
+    ['#popup-sync-toggle svg', '.popup-sync-header-icon'].map(selector => {
+      const rect = document.querySelector(selector).getBoundingClientRect()
+      return [rect.x + rect.width / 2, rect.y + rect.height / 2]
+    }))
+  const shellRim = () => page.evaluate(() => {
+    const rim = getComputedStyle(document.querySelector('.popup-sync-surface'), '::after')
+    return [rim.content, rim.boxShadow, rim.opacity, rim.pointerEvents]
+  })
   const shot = async name => {
     await finishMotion()
     const clip = await page.evaluate(() => {
@@ -80,6 +89,31 @@ export async function runPopupSyncChecks(task, config) {
     await page.waitForFunction(() => document.querySelector('.popup-workspace-reveal')?.classList.contains('is-revealed'))
     await page.snapshot()
     await shot('popup-resting')
+    const initialRim = await shellRim()
+    assert.notEqual(initialRim[0], 'none')
+    assert.match(initialRim[1], /inset/)
+    assert.deepEqual(initialRim.slice(2), ['1', 'none'])
+    await page.evaluate(() => {
+      const shell = document.querySelector('.popup-sync-surface')
+      const observer = new MutationObserver(() => {
+        const canvas = shell.querySelector('.popup-sync-dissolve')
+        if (!canvas) return
+        window.__syncTextDissolved = canvas.width > 0 && canvas.height > 0 &&
+          canvas.getAttribute('aria-hidden') === 'true' && getComputedStyle(canvas).pointerEvents === 'none'
+        observer.disconnect()
+      })
+      observer.observe(shell, { childList: true })
+    })
+    await page.click('#popup-sync-toggle')
+    await page.waitForSelector('.popup-sync-profile')
+    assert.equal(await page.evaluate(() => window.__syncTextDissolved), true)
+    await finishMotion()
+    await page.waitForFunction(() => !document.querySelector('.popup-sync-dissolve'))
+    assert.deepEqual(await shellRim(), initialRim)
+    await page.click('#popup-sync-collapse')
+    await finishMotion()
+    assert.deepEqual(await shellRim(), initialRim)
+    note('The island keeps one visible rim and retires its temporary text particles after opening')
     await page.fill('#search-input', 'Reference')
     await page.waitForFunction(() => document.querySelectorAll('[data-bookmark-id]').length > 5)
     const original = await page.evaluate(() => {
@@ -104,7 +138,9 @@ export async function runPopupSyncChecks(task, config) {
       [['下载一次', ''], ['上传一次', '']])
     note('Real popup sends WebDAV sync through MV3; icon-only one-shot actions keep their titles')
     await shot('popup-synced')
+    const restingIcons = await syncIconPositions()
     await page.keyboard.press('Escape')
+    assert.deepEqual(await syncIconPositions(), restingIcons, 'Closing sync must keep the icon inside the trigger')
     await finishMotion()
     assert.deepEqual(await page.evaluate(() => ({
       sameContent: window.__syncContentIdentity === document.getElementById('content'),
@@ -157,6 +193,8 @@ export async function runPopupSyncChecks(task, config) {
     assert.ok(pushMotion.translateY > 20, JSON.stringify(pushMotion))
     assert.ok(pushMotion.widthDelta < 0.5 && pushMotion.leftDelta < 0.5 && pushMotion.rightDelta < 0.5, JSON.stringify(pushMotion))
     assert.ok(pushMotion.gapDelta < 0.5, JSON.stringify(pushMotion))
+    assert.deepEqual(await shellRim(), initialRim)
+    assert.deepEqual(await syncIconPositions(), restingIcons, 'The header icon must appear in place when opening sync')
     await finishMotion()
     note('Opening sync pushes bookmarks straight down at full width with a locked 8px gap')
     await page.click('button[aria-label="下载一次：同步测试"]')

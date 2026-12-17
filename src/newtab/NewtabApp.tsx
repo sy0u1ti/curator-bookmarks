@@ -30,7 +30,8 @@ import {
   requestNewtabDeferredHosts,
   useNewtabDeferredHostsRequested
 } from './newtab-drag-layer-store'
-import { dispatchNewtabDocumentKeyDown } from './newtab-keyboard-store'
+import { dispatchNewtabDocumentKeyDown, dispatchNewtabPaste } from './newtab-keyboard-store'
+import { setBookmarkPasteRequest, useBookmarkPasteRequest } from './newtab-paste-store'
 import {
   dispatchNewtabPageHide,
   dispatchNewtabVisibilityChange
@@ -66,6 +67,7 @@ import { useWallpaperGalleryModalView } from './wallpaper-gallery-store'
 import { applyWallpaperAdjustments, getEffectiveWallpaperAdjustments } from './wallpaper-adjustments'
 
 const NewtabTextureLayer = lazy(() => import('./components/NewtabTextureLayer'))
+const NewtabPasteDialog = lazy(() => import('./components/NewtabPasteDialog'))
 
 const NEWTAB_REDUCED_MOTION_DESCENDANTS_CLASS = [
   'motion-reduce:[&_*]:![animation:none]',
@@ -203,6 +205,10 @@ function NewtabShell({ onOpenSettings }: { onOpenSettings: () => void }) {
   const appChromeAttributes = useNewtabAppChromeAttributes()
   const zenMode = useNewtabZenMode()
   const privacyMode = useNewtabPrivacyMode()
+  const pasteRequest = useBookmarkPasteRequest()
+  useEffect(() => {
+    if (privacyMode) setBookmarkPasteRequest(null)
+  }, [privacyMode])
   const wallpaperGalleryView = useWallpaperGalleryModalView()
   const shortcutsOpen = useNewtabShortcutsOpen()
   const autoHideSettingsTrigger = folderSource.general.hideSettingsTrigger
@@ -282,12 +288,14 @@ function NewtabShell({ onOpenSettings }: { onOpenSettings: () => void }) {
     const unsubscribeBookmarkEvents = subscribeToNewtabBookmarkEvents()
 
     document.addEventListener('keydown', dispatchNewtabDocumentKeyDown)
+    document.addEventListener('paste', dispatchNewtabPaste)
     document.addEventListener('visibilitychange', handleVisibilityChange)
     window.addEventListener('pagehide', dispatchNewtabPageHide)
     window.addEventListener('resize', dispatchNewtabWindowResize)
     return () => {
       unsubscribeBookmarkEvents()
       document.removeEventListener('keydown', dispatchNewtabDocumentKeyDown)
+      document.removeEventListener('paste', dispatchNewtabPaste)
       document.removeEventListener('visibilitychange', handleVisibilityChange)
       window.removeEventListener('pagehide', dispatchNewtabPageHide)
       window.removeEventListener('resize', dispatchNewtabWindowResize)
@@ -462,6 +470,11 @@ function NewtabShell({ onOpenSettings }: { onOpenSettings: () => void }) {
       <DeferredSettingsDrawerHost requested={settingsDrawerHostRequested || settingsDrawerRequested || settingsDrawerOpen} />
       <DeferredWallpaperGalleryHost requested={wallpaperGalleryRequested || wallpaperGalleryView.open} />
       <DeferredShortcutsModalHost requested={shortcutsRequested || shortcutsOpen} />
+      {pasteRequest && !privacyMode && (
+        <Suspense fallback={null}>
+          <NewtabPasteDialog request={pasteRequest} />
+        </Suspense>
+      )}
       <DeferredNewtabHosts />
     </div>
   )

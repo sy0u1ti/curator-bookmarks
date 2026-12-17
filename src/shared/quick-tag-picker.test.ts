@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import {
   collectQuickTagOptions,
+  collectTagInputCandidates,
   formatTagSearchToken,
   isTagFilterActiveInQuery,
   resolveQuickTagCreateCandidate,
@@ -79,6 +80,42 @@ test('resolveQuickTagCreateCandidate enforces 24-char limit, 12-tag limit, and s
   const valid = resolveQuickTagCreateCandidate('#架构设计', existing, ['React'])
   assert.equal(valid?.canCreate, true)
   assert.equal(valid?.tag, '架构设计')
+})
+
+test('collectTagInputCandidates searches full tag library, excludes added chips, and offers creation', () => {
+  const records: Record<string, BookmarkTagRecord> = {
+    b0: makeRecord('b0', ['设计'], ['前端'])
+  }
+  for (let i = 1; i <= 30; i++) {
+    records[`b${i}`] = makeRecord(`b${i}`, [`分类${i}`])
+  }
+  records.b31 = makeRecord('b31', ['设计资源', '设计系统'])
+  const index: BookmarkTagIndex = { version: 1, updatedAt: 1, records }
+
+  const partial = collectTagInputCandidates(index, records.b0, ['设计'], '设计')
+  assert.deepEqual(partial.candidates.map((item) => item.tag), ['设计系统', '设计资源'])
+  assert.equal(partial.alreadyAddedTag, '设计')
+  assert.equal(partial.createCandidate, null)
+  assert.equal(partial.limitReached, false)
+
+  const tailTag = collectTagInputCandidates(index, records.b0, ['设计'], '分类29')
+  assert.deepEqual(tailTag.candidates.map((item) => item.tag), ['分类29'])
+  assert.equal(tailTag.createCandidate, null)
+
+  const withCreate = collectTagInputCandidates(index, records.b0, ['设计'], '#设')
+  assert.deepEqual(withCreate.candidates.map((item) => item.tag), ['设计系统', '设计资源'])
+  assert.equal(withCreate.createCandidate?.canCreate, true)
+  assert.equal(withCreate.createCandidate?.tag, '设')
+
+  const brandNew = collectTagInputCandidates(index, records.b0, ['设计'], 'Rust')
+  assert.deepEqual(brandNew.candidates, [])
+  assert.equal(brandNew.createCandidate?.canCreate, true)
+  assert.equal(brandNew.createCandidate?.tag, 'Rust')
+
+  const twelve = Array.from({ length: 12 }, (_, idx) => `T${idx + 1}`)
+  const capped = collectTagInputCandidates(index, records.b0, twelve, '新标签')
+  assert.equal(capped.limitReached, true)
+  assert.equal(capped.createCandidate?.canCreate, false)
 })
 
 test('toggleQuickTagValue toggles tags cleanly and enforces 12-tag cap', () => {

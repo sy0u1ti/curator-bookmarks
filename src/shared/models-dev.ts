@@ -211,6 +211,10 @@ function canonicalKey(id: string): string {
   return modelKey(id).split('/').at(-1)!.replace(/^auto[-_]/, '').replace(/:(?:free|nitro)$/, '').replace(/[._]/g, '-')
 }
 
+function compactCanonicalKey(id: string): string {
+  return canonicalKey(id).replace(/-(?:free|nitro)$/, '').replace(/(?<!\d)-|-(?!\d)/g, '')
+}
+
 function exactOrUniqueModel(candidates: ModelsDevModel[], id: string): ModelsDevModel | null {
   const exact = candidates.filter((model) => model.id === id.trim())
   return exact.length === 1 ? exact[0] : !exact.length && candidates.length === 1 ? candidates[0] : null
@@ -220,6 +224,7 @@ interface CatalogIndex {
   endpoints: Map<string, ModelsDevProvider[]>
   labNames: Map<string, string>
   models: Map<string, ModelsDevModel[]>
+  compactModels: Map<string, ModelsDevModel[]>
   providerModels: Map<ModelsDevProvider, Map<string, ModelsDevModel[]>>
 }
 const indexes = new WeakMap<ModelsDevCatalog, CatalogIndex>()
@@ -227,7 +232,7 @@ const indexes = new WeakMap<ModelsDevCatalog, CatalogIndex>()
 function indexCatalog(catalog: ModelsDevCatalog): CatalogIndex {
   const existing = indexes.get(catalog)
   if (existing) return existing
-  const index: CatalogIndex = { endpoints: new Map(), labNames: new Map(), models: new Map(), providerModels: new Map() }
+  const index: CatalogIndex = { endpoints: new Map(), labNames: new Map(), models: new Map(), compactModels: new Map(), providerModels: new Map() }
   const providerNames = new Map(catalog.providers.map((provider) => [provider.id.toLowerCase(), provider.name]))
   for (const provider of catalog.providers) {
     const api = provider.api ?? (Object.hasOwn(OFFICIAL_APIS, provider.id) ? OFFICIAL_APIS[provider.id] : undefined)
@@ -243,6 +248,8 @@ function indexCatalog(catalog: ModelsDevCatalog): CatalogIndex {
   for (const model of catalog.models) {
     const key = canonicalKey(model.id)
     index.models.set(key, [...(index.models.get(key) ?? []), model])
+    const compact = compactCanonicalKey(model.id)
+    if (compact) index.compactModels.set(compact, [...(index.compactModels.get(compact) ?? []), model])
     const lab = labId(model.id)
     // Provider names may carry a region or domain suffix, e.g. "MiniMax (minimax.io)".
     if (lab && !index.labNames.has(lab)) index.labNames.set(lab, providerNames.get(lab)?.replace(/\s*\([^)]*\)\s*$/, '') || lab)
@@ -273,7 +280,10 @@ export function findModelsDevModel(catalog: ModelsDevCatalog | null | undefined,
   )
   if (exact) return { kind: 'model', model: exact }
   const canonical = index.models.get(canonicalKey(settings.model)) ?? []
-  return canonical.length === 1 ? { kind: 'model', model: canonical[0] } : null
+  if (canonical.length) return canonical.length === 1 ? { kind: 'model', model: canonical[0] } : null
+  const compactKey = compactCanonicalKey(settings.model)
+  const compact = compactKey ? index.compactModels.get(compactKey) ?? [] : []
+  return compact.length === 1 ? { kind: 'model', model: compact[0] } : null
 }
 
 /** The creator lab is the namespace of the canonical id, e.g. "minimax/MiniMax-M3.1-Flash". */
@@ -288,7 +298,9 @@ export function findModelsDevLab(catalog: ModelsDevCatalog | null | undefined, s
   })
   const canonical = index.models.get(canonicalKey(settings.model)) ?? []
   const exact = canonical.filter((model) => modelKey(model.id) === modelKey(String(settings.model)))
-  const candidates = providerIds.length ? providerIds : (exact.length ? exact : canonical).map((model) => model.id)
+  const compactKey = !canonical.length ? compactCanonicalKey(settings.model) : ''
+  const compact = compactKey ? index.compactModels.get(compactKey) ?? [] : []
+  const candidates = providerIds.length ? providerIds : (exact.length ? exact : canonical.length ? canonical : compact).map((model) => model.id)
   const labs = new Set(candidates.map(labId))
   const [lab] = labs
   return labs.size === 1 && lab ? { id: lab, name: index.labNames.get(lab) ?? lab } : null

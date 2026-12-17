@@ -121,18 +121,21 @@ export function BookmarkIconShell({
         fetchPriority={favicon.fetchpriority}
         referrerPolicy="no-referrer"
         ref={setFaviconRef}
-        onLoad={(event) => {
+        onLoad={async (event) => {
           const image = event.currentTarget
+          if (!customIcon && isChromeFaviconSource(source)) {
+            const placeholder = await matchesChromeDefaultFavicon(source, image)
+            if (!image.isConnected || image.getAttribute('src') !== source) return
+            if (placeholder) {
+              markNewtabFaviconNotReady(source)
+              setFailedSources(current => addSourceToSet(current, source))
+              resolveChromeSource(source)
+              return
+            }
+          }
           updateContrast(image)
           markNewtabFaviconReady(source)
           setLoadedSources((current) => addSourceToSet(current, source))
-          if (!customIcon && source === favicon.src) {
-            void matchesChromeDefaultFavicon(source, image).then((placeholder) => {
-              if (!placeholder || image.getAttribute('src') !== source) return
-              // Keep Chrome's loaded icon visible until the site's icon is ready.
-              resolveChromeSource(source)
-            })
-          }
         }}
         onError={() => {
           markNewtabFaviconNotReady(source)
@@ -148,7 +151,7 @@ export function BookmarkIconShell({
         }}
       />
       <span
-        className={cx(BOOKMARK_FALLBACK_CLASS, source && !missing ? 'opacity-0' : 'opacity-100')}
+        className={BOOKMARK_FALLBACK_CLASS}
         style={{ ...getBookmarkInitialStyle(fallbackLabel), fontSize: 'clamp(10px, calc(var(--icon-shell-size) * 0.43), 28px)' }}
         data-favicon-ready={loaded && !missing ? 'true' : undefined}
       >

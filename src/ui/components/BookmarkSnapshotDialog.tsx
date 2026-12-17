@@ -632,7 +632,7 @@ export function BookmarkSnapshotDialog({
       portalContainer={portalContainer ?? undefined}
       className={cx('fixed inset-0 z-[10100] flex items-center justify-center', compact ? 'p-2' : 'p-5')}
     >
-      <DialogBackdrop className={cx("absolute inset-0", hasSurfaceMaterial ? "bg-black/45" : "bg-ds-overlay")} />
+      <DialogBackdrop className="absolute inset-0 bg-ds-overlay" />
       <DialogPanel
         id="bookmark-snapshot-dialog"
         ref={panelRef}
@@ -640,11 +640,11 @@ export function BookmarkSnapshotDialog({
         onKeyDownCapture={handlePanelKeyDownCapture}
         onKeyDown={handlePanelKeyDown}
         className={cx(
-          '@container/snapshot relative z-10 flex min-h-0 w-full flex-col overflow-hidden border text-ds-text-primary shadow-ds-dialog outline-none',
-          hasSurfaceMaterial ? '' : 'border-ds-border bg-ds-surface-1',
+          '@container/snapshot relative z-10 flex min-h-0 w-full flex-col overflow-hidden text-ds-text-primary outline-none',
+          hasSurfaceMaterial ? 'border shadow-ds-dialog' : 'ds-modal-surface',
           compact
             ? 'h-full max-h-full min-w-0 max-w-full rounded-ds-md p-3'
-            : 'max-h-[min(86dvh,800px)] max-w-[min(740px,calc(100%_-_16px))] rounded-ds-dialog px-6 pb-5 pt-5'
+            : 'max-h-[min(86dvh,800px)] max-w-[min(740px,calc(100%_-_16px))] rounded-ds-workspace ds-inset-workspace'
         )}
       >
         <DialogHeader className="relative flex min-w-0 shrink-0 items-center justify-between gap-2 border-b border-ds-border-subtle pb-3 @max-[480px]/snapshot:flex-wrap @max-[480px]/snapshot:gap-y-1.5 @max-[480px]/snapshot:pb-2">

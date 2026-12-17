@@ -1,4 +1,3 @@
-import { connectDisclosureContent } from './disclosure-flow'
 import { Collapsible } from '@base-ui/react/collapsible'
 import { useState, type ReactNode } from 'react'
 import { cx } from '../base/utils'
@@ -20,7 +19,7 @@ export function MotionDisclosure({ open, children, className }: {
         inert={!open}
         aria-hidden={!open || undefined}
       >
-        <div ref={connectDisclosureContent} className="t-acc-panel-inner">{children}</div>
+        <div className="t-acc-panel-inner">{children}</div>
       </Collapsible.Panel>
     </Collapsible.Root>
   )

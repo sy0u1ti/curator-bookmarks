@@ -80,25 +80,37 @@ body {
 
 .options-nav-label {
   color: var(--ds-text-secondary);
-  transition:
-    color var(--ds-motion-feedback) var(--ds-ease-standard),
-    transform var(--ds-motion-fast) var(--ds-ease-standard);
+  transition: color var(--ds-motion-feedback) var(--ds-ease-standard);
 }
 
 .options-nav-link svg {
   transition:
     color var(--ds-motion-feedback) var(--ds-ease-standard),
-    transform var(--ds-motion-fast) var(--ds-ease-standard);
+    rotate var(--ds-motion-standard) var(--ds-ease-standard),
+    translate var(--ds-motion-fast) var(--ds-ease-standard);
 }
 
-.options-nav-link[aria-current="page"] svg {
-  transform: scale(1.06);
+.options-panel-header h1 {
+  display: flex;
+  align-items: center;
+  gap: 12px;
 }
 
-@media (hover: hover) and (pointer: fine) {
-  .options-nav-link:not([aria-current="page"]):hover .options-nav-label {
-    transform: translateX(1.5px);
-  }
+.options-section-emblem {
+  flex: none;
+  display: inline-grid;
+  width: 36px;
+  height: 36px;
+  place-items: center;
+  color: var(--ds-accent-contrast);
+  background: var(--ds-accent);
+  border-radius: var(--ds-radius-md);
+  box-shadow: var(--ds-shadow-badge);
+}
+
+@media (max-width: 760px) {
+  .options-panel-header h1 { gap: 9px; }
+  .options-section-emblem { width: 30px; height: 30px; }
 }
 
 .options-nav-label::after {
@@ -141,7 +153,7 @@ body {
   .options-nav-link:hover .options-nav-label,
   .options-nav-trigger:hover .options-nav-label {
     color: var(--ds-text-primary);
-    transition: color var(--ds-motion-fast) var(--ds-ease-standard);
+    transition-duration: var(--ds-motion-fast);
   }
 }
 
@@ -353,9 +365,15 @@ body {
   }
 }
 
-.options-shell .curator-button:not(.curator-reveal-input-toggle):not(.curator-reveal-input-paste):not(:disabled):not([aria-disabled="true"]):not([data-disabled]):active {
+.options-shell .curator-button:not(.curator-reveal-input-toggle, .curator-reveal-input-paste, [aria-haspopup], :disabled, [aria-disabled="true"], [data-disabled]):active {
   scale: 1;
   transform: translateY(1px) scale(var(--control-press-scale, var(--ds-press-scale)));
+}
+
+/* When the panel covers the run button, match the two aligned corners so
+   the bright button underneath cannot peek out through the rounded edge. */
+#availability-settings-popover[data-side="bottom"][data-align="end"] {
+  border-top-right-radius: var(--ds-radius-control);
 }
 
 .options-shell :where(
@@ -475,12 +493,10 @@ body {
   max-height: min(40dvh, 144px);
   overflow: auto;
   overscroll-behavior: contain;
-  border: var(--ds-stroke-width) solid var(--ds-border);
-  border-radius: var(--ds-radius-lg);
-  background: color-mix(in srgb, var(--ds-surface-2) 92%, transparent);
-  backdrop-filter: blur(14px);
-  box-shadow:
-    var(--ds-shadow-floating);
+  border: var(--ds-stroke-width) solid var(--ds-border-overlay);
+  border-radius: var(--ds-radius-menu);
+  background: var(--ds-surface-1);
+  box-shadow: var(--ds-shadow-popover);
   transform-origin: center bottom;
   opacity: 1;
   transform: translate3d(0, 0, 0) scale(1);
@@ -708,8 +724,8 @@ body {
     backdrop-filter: none !important;
   }
 
-  .options-modal-wide-panel {
-    background-color: var(--ds-surface-2) !important;
+  .options-modal-panel {
+    background-color: var(--ds-surface-1) !important;
   }
 }
 
@@ -816,7 +832,7 @@ body {
   min-width: 0;
   height: 100%;
   border: 0;
-  padding: 0;
+  padding: 0 24px 0 0;
   outline: 0;
   background: transparent;
   color: var(--ds-text-primary);
@@ -870,37 +886,13 @@ body {
   max-height: min(440px, var(--available-height));
   overflow: hidden;
   padding: 4px;
-  border: 1px solid var(--ds-border);
-  border-radius: var(--ds-radius-menu);
-  background: color-mix(in srgb, var(--ds-surface-2) 94%, transparent);
-  backdrop-filter: blur(14px);
   color: var(--ds-text-primary);
-  box-shadow:
-    inset 0 1px 0 var(--ds-rim-specular),
-    var(--ds-shadow-popover);
-  transform-origin: var(--transform-origin, top left);
-  opacity: 1;
-  transform: translateY(0) scale(1);
-  transition:
-    opacity var(--ds-motion-fast) var(--ds-ease-standard),
-    transform var(--ds-motion-fast) var(--ds-ease-standard);
-}
-
-.options-settings-search-popup[data-starting-style],
-.options-settings-search-popup[data-ending-style] {
-  opacity: 0;
-  transform: translateY(-4px) scale(0.975);
-}
-
-.options-settings-search-popup[data-ending-style] {
-  pointer-events: none;
-  transition-duration: 110ms;
+  --curator-overlay-opacity-out: 110ms;
 }
 
 @starting-style {
   .options-settings-search-popup {
     opacity: 0;
-    transform: translateY(-4px) scale(0.975);
   }
 }
 
@@ -1277,8 +1269,7 @@ html[data-curator-surface="options"] :is(#popup-root, [data-popup-embedded="opti
   min-height: 46px;
   height: auto;
   padding: 8px 8px 8px 12px;
-  border-radius: inherit;
-  background: var(--ds-surface-2);
+  border-radius: var(--ds-radius-menu);
 }
 
 html[data-curator-surface="options"] :is(#popup-root, [data-popup-embedded="options"]) .popup-embedded-activity-overlay .popup-activity-actions {

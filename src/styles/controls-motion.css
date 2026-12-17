@@ -128,6 +128,21 @@
   transition-timing-function: var(--ds-ease-standard);
 }
 
+/* Floating UI measures the live trigger rect on press and on release. Keep
+   anchors still even before aria-expanded changes, including native triggers
+   with their own active:scale utility. */
+[aria-haspopup]:not([aria-haspopup="false"]) {
+  --control-press-scale: 1;
+
+  &:active {
+    scale: 1;
+  }
+
+  &:where(button, [role="button"]):not(.curator-button, :disabled, [aria-disabled="true"], [data-disabled]):active {
+    background-color: var(--ds-active);
+  }
+}
+
 /* Full-width fields and rows should not squeeze their text on every press.
    Their highlight or background layer supplies the feedback. */
 :is(
@@ -165,21 +180,56 @@
     color var(--ds-motion-standard) var(--ds-ease-standard);
 }
 
+@media (prefers-reduced-motion: no-preference) {
+  :is(.popup-search-shell, .popup-folder-filter, .options-settings-search-field, .newtab-search) > [data-glyph="Search"] {
+    transition: color var(--ds-motion-fast) var(--ds-ease-standard);
+  }
+
+  :is(.popup-search-shell, .popup-folder-filter, .options-settings-search-field, .newtab-search):focus-within > [data-glyph="Search"] {
+    color: var(--ds-text-primary);
+  }
+
+  .popup-search-shell[data-focus-handoff="true"] > [data-glyph="Search"] {
+    transition: none;
+  }
+
+  .popup-search-shell,
+  .options-settings-search-field {
+    position: relative;
+  }
+
+  /* A single reflection follows the field's rim as the input takes focus. */
+  :root:not([data-motion-input="keyboard"]) :is(
+    .popup-search-shell:not([data-focus-handoff="true"]):focus-within,
+    .options-settings-search-field:focus-within,
+    .newtab-search-shell:focus-within .newtab-search-surface
+  )::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    padding: 1.5px;
+    border-radius: inherit;
+    pointer-events: none;
+    background: linear-gradient(110deg, transparent 30%, currentColor 50%, transparent 70%) 110% 0 / 240% 100%;
+    mask: linear-gradient(black, black) content-box, linear-gradient(black, black);
+    mask-composite: exclude;
+    opacity: 0;
+    animation: search-rim-light 680ms cubic-bezier(.24, .55, .38, 1);
+  }
+}
+
+@keyframes search-rim-light {
+  0% { background-position: 110% 0; opacity: 0; }
+  18%, 55% { opacity: .8; }
+  100% { background-position: -10% 0; opacity: 0; }
+}
+
+.t-toggle-thumb,
 .options-switch-thumb {
-  transform-origin: left center;
   transition:
     translate var(--toggle-dur) var(--toggle-ease),
-    scale var(--ds-motion-feedback) var(--ds-ease-standard),
     background-color var(--ds-motion-fast) var(--ds-ease-standard),
     box-shadow var(--ds-motion-fast) var(--ds-ease-standard);
-}
-
-.options-switch-control[data-checked] .options-switch-thumb {
-  transform-origin: right center;
-}
-
-.options-switch-control:not([data-disabled]):active .options-switch-thumb {
-  scale: 1.18 0.94;
 }
 
 @keyframes curator-disabled-shake {
@@ -432,6 +482,7 @@
     scale: 1 !important;
   }
 
+  .t-toggle-thumb,
   .options-switch-thumb,
   .base-slider-thumb {
     scale: 1 !important;
@@ -468,42 +519,6 @@
   padding: 0;
 }
 
-/* Cycle 5 Motion: Animated State-Based Icons (detail.design) */
-@media (prefers-reduced-motion: no-preference) {
-  button .lucide-refresh-cw,
-  button .lucide-rotate-ccw,
-  button .lucide-heart,
-  button .lucide-external-link,
-  button .lucide-arrow-up-right,
-  a .lucide-external-link,
-  a .lucide-arrow-up-right {
-    transition: transform 200ms var(--ds-ease-settle);
-  }
-
-  button:not(:disabled):hover .lucide-refresh-cw {
-    transform: rotate(36deg);
-  }
-
-  button:not(:disabled):hover .lucide-rotate-ccw {
-    transform: rotate(-32deg);
-  }
-
-  button:not(:disabled):hover .lucide-heart {
-    transform: scale(1.12);
-  }
-
-  button:not(:disabled):active .lucide-heart {
-    transform: scale(0.88);
-  }
-
-  button:not(:disabled):hover .lucide-external-link,
-  button:not(:disabled):hover .lucide-arrow-up-right,
-  a:hover .lucide-external-link,
-  a:hover .lucide-arrow-up-right {
-    transform: translate(1.5px, -1.5px);
-  }
-}
-
 /* Fade Edge Doesn't Override Scrollbar (detail.design): keep right 12px scrollbar unmasked */
 .model-selector-list,
 .popup-kbd-help-body {
@@ -522,12 +537,6 @@
   overscroll-behavior-x: contain;
 }
 
-/* Cycle 7 Motion: tactile thumb stretch while pressing switch */
-@media (prefers-reduced-motion: no-preference) {
-  .t-toggle:not([data-disabled]):active .t-toggle-thumb {
-    transform: scaleX(1.12) scaleY(0.95);
-  }
-}
 
 /* Warm Stone Light Mode tactile button bevels (matched specificity over dark rules) */
 :root[data-theme="light"] .curator-button[data-variant="primary"]:not(:disabled):not([aria-disabled="true"]):not([data-disabled]) {
@@ -693,7 +702,7 @@
     transform var(--ds-motion-feedback) var(--ds-ease-standard);
 }
 
-.curator-cascade-popup .curator-cascade-item:not([data-disabled]):active {
+.curator-cascade-popup .curator-cascade-item:not([data-disabled], [aria-haspopup]):active {
   transform: scale(0.985);
 }
 

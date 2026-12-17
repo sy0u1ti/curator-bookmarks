@@ -12,7 +12,7 @@ const MODEL_SELECTOR_TRIGGER_CLASS =
 const MODEL_SELECTOR_BACKDROP_CLASS =
   'model-selector-backdrop fixed inset-0 z-[1200] min-h-dvh bg-ds-overlay supports-[-webkit-touch-callout:none]:absolute'
 const MODEL_SELECTOR_CONTENT_CLASS =
-  'model-selector-content z-[1201] max-w-[520px] overflow-hidden rounded-ds-lg border border-ds-border bg-ds-surface-2 p-0 text-ds-text-primary shadow-[inset_0_1px_0_var(--ds-rim-specular)] [filter:var(--ds-filter-dialog)] outline-none'
+  'model-selector-content z-[1201] max-w-[520px] overflow-hidden rounded-ds-modal ds-modal-surface p-0 text-ds-text-primary outline-none'
 const MODEL_SELECTOR_COMMAND_CLASS = 'flex min-h-0 flex-col bg-ds-surface-2'
 const MODEL_SELECTOR_INPUT_WRAPPER_CLASS =
   'curator-dialog-header grid min-h-[50px] grid-cols-[18px_minmax(0,1fr)_auto] items-center gap-2.5 border-b border-ds-border-subtle px-4 text-ds-text-muted'
@@ -219,7 +219,7 @@ export type ModelSelectorListProps = Omit<
   className?: string
   flipSignature?: string
   highlightSyncKey?: string | number | boolean
-  filtering?: boolean
+  query?: string
 }
 
 export function ModelSelectorList({
@@ -227,7 +227,7 @@ export function ModelSelectorList({
   className,
   flipSignature = '',
   highlightSyncKey,
-  filtering = false,
+  query = '',
   ...props
 }: ModelSelectorListProps) {
   const listRef = useRef<HTMLDivElement | null>(null)
@@ -235,6 +235,7 @@ export function ModelSelectorList({
     idAttribute: 'data-ai-model-id',
     itemSelector: '[data-ai-model-id]',
     signature: flipSignature,
+    scope: query,
     disabled: !flipSignature,
     duration: 200,
     keyboardDuration: 120,
@@ -245,7 +246,7 @@ export function ModelSelectorList({
   return (
     <BaseCombobox.List
       ref={listRef}
-      data-filtering={filtering ? 'true' : undefined}
+      data-filtering={query.trim() ? 'true' : undefined}
       className={cx(MODEL_SELECTOR_LIST_CLASS, className)}
       {...props}
     >

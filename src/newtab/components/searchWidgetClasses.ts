@@ -13,6 +13,7 @@ export const SEARCH_SEPARATOR_CLASS = 'newtab-search-separator mx-px h-[min(22px
 const SEARCH_ICON_BUTTON_CLASS = 'curator-compact-hit-target inline-flex h-[var(--search-control-size)] min-h-0 w-[var(--search-control-size)] min-w-0 shrink-0 items-center justify-center rounded-[var(--ui-radius-control)] border-0 bg-transparent p-0 text-[var(--ui-text-secondary)] transition-[background-color,color,scale] duration-[var(--ui-motion-fast)] ease-[var(--ui-ease-standard)] hover:bg-[rgba(245,245,247,0.1)] hover:text-[var(--ui-text-primary)] focus-visible:bg-[rgba(245,245,247,0.1)] focus-visible:text-[var(--ui-text-primary)] focus-visible:[outline:2px_solid_var(--ui-focus-ring)] focus-visible:-outline-offset-1 active:scale-[var(--ui-press-scale)] disabled:cursor-default disabled:opacity-55 disabled:hover:bg-transparent disabled:hover:text-[var(--ui-text-secondary)] disabled:active:scale-100 motion-reduce:transition-colors motion-reduce:duration-[80ms] motion-reduce:active:scale-100'
 
 export const SEARCH_CLEAR_BUTTON_CLASS = cx('newtab-search-clear', SEARCH_ICON_BUTTON_CLASS)
+export const SEARCH_COMMAND_BUTTON_CLASS = cx('newtab-search-commands', SEARCH_ICON_BUTTON_CLASS)
 export const SEARCH_SUBMIT_BUTTON_CLASS = cx('newtab-search-submit', SEARCH_ICON_BUTTON_CLASS)
 export const SEARCH_SUBMIT_ICON_CLASS = 'newtab-search-submit-icon'
 
@@ -26,7 +27,7 @@ export const SEARCH_PANEL_CLASS = 'newtab-search-suggestions-panel relative z-[1
 export const SEARCH_CHIPS_CLASS = 'newtab-search-chips flex flex-wrap gap-[5px] px-1.5 py-0.5 empty:hidden'
 export const SEARCH_SECTION_LABEL_CLASS = 'newtab-search-section-label px-2 pt-1 pb-0.5 text-[11px] font-medium tracking-[0.02em] leading-[1.3] text-[rgba(245,245,247,0.64)] empty:hidden'
 export const SEARCH_SUGGESTIONS_CLASS = 'newtab-search-suggestions grid gap-1'
-export const SEARCH_HINT_CLASS = 'newtab-search-hint mt-1 border-t border-white/[0.06] px-2 pt-2 pb-0.5 text-[11px] font-normal leading-[1.4] text-[var(--ui-text-tertiary)] empty:hidden'
+export const SEARCH_HINT_CLASS = 'newtab-search-hint min-w-0 px-2 py-1 text-[11px] font-normal leading-[1.4] text-[var(--ui-text-secondary)] [overflow-wrap:anywhere] empty:hidden'
 const SEARCH_CHIP_CLASS = 'newtab-search-chip inline-flex h-[22px] min-h-[22px] shrink-0 max-w-[200px] items-center overflow-hidden text-ellipsis whitespace-nowrap rounded-[var(--ui-radius-pill)] border border-[var(--ui-divider)] bg-[var(--ui-surface-hover)] px-[7px] text-xs font-[680] leading-[1.2] text-[var(--ui-text-secondary)]'
 
 const SEARCH_SUGGESTION_ACTIVE_CLASS = '[&.active]:bg-[var(--newtab-glass-slider-fill)] [&.active]:text-[var(--ui-text-primary)] [&.active]:shadow-[inset_0_0_0_1px_var(--newtab-glass-slider-fill)] [&.active:hover]:bg-[var(--newtab-glass-slider-fill)] [&.active:focus-visible]:bg-[var(--newtab-glass-slider-fill)] [&_.newtab-search-suggestion-mark]:border-[rgba(245,245,247,0.24)] [&_.newtab-search-suggestion-mark]:bg-[rgba(245,245,247,0.14)] [&_.newtab-search-suggestion-mark]:text-[rgba(245,245,247,0.96)] [&_.newtab-search-suggestion-meta]:text-[rgba(245,245,247,0.86)]'

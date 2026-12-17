@@ -1,5 +1,5 @@
 import { useEffect, useRef, type RefObject } from 'react'
-import { prefersReducedMotion, shouldSkipMotion } from '../../shared/motion'
+import { shouldSkipMotion } from '../../shared/motion'
 
 export interface MenuHighlightTrackerProps {
   containerRef: RefObject<HTMLElement | null>
@@ -7,6 +7,8 @@ export interface MenuHighlightTrackerProps {
   selector?: string
   /** Optional key that forces an immediate re-sync (e.g., active index or open state). */
   syncKey?: string | number | boolean
+  /** Native toolbar hover changes without mutating a menu highlight attribute. */
+  followPointer?: boolean
   className?: string
 }
 
@@ -23,18 +25,22 @@ export function MenuHighlightTracker({
   containerRef,
   selector = DEFAULT_HIGHLIGHT_SELECTOR,
   syncKey,
+  followPointer = false,
   className = ''
 }: MenuHighlightTrackerProps) {
   const pillRef = useRef<HTMLSpanElement | null>(null)
-  const visibleRef = useRef(false)
+  const refreshRef = useRef<(() => void) | null>(null)
+
+  useEffect(() => {
+    refreshRef.current?.()
+  }, [syncKey])
 
   useEffect(() => {
     const container = containerRef.current
     const pill = pillRef.current
     if (!container || !pill) return
-    if (shouldSkipMotion() || container.closest('[data-filtering="true"]')) {
-      container.dataset.menuInteracted = ''
-    }
+    const finishEntrance = () => container.setAttribute('data-menu-interacted', '')
+    if (shouldSkipMotion() || container.closest('[data-filtering="true"]')) finishEntrance()
 
     const measureRelative = (target: HTMLElement) => {
       const width = target.offsetWidth
@@ -80,19 +86,17 @@ export function MenuHighlightTracker({
       }
     }
 
+    let lastPosition = ''
     const update = (instant = false) => {
       const target = container.querySelector<HTMLElement>(selector)
-      if (!target || target.hasAttribute('data-disabled') || target.hasAttribute('disabled')) {
-        visibleRef.current = false
-        pill.dataset.visible = 'false'
-        delete pill.dataset.tone
-        return
-      }
-
-      const metrics = measureRelative(target)
-      if (!metrics) {
-        visibleRef.current = false
-        pill.dataset.visible = 'false'
+      const metrics = target && !target.matches('[data-disabled], :disabled, [aria-disabled="true"]')
+        ? measureRelative(target) : null
+      if (!target || !metrics) {
+        if (pill.dataset.visible === 'true') {
+          pill.dataset.visible = 'false'
+          delete pill.dataset.tone
+          lastPosition = ''
+        }
         return
       }
 
@@ -101,45 +105,69 @@ export function MenuHighlightTracker({
         target.classList.contains('danger') ||
         target.classList.contains('text-ds-danger-text')
 
-      pill.dataset.tone = isDanger ? 'danger' : 'default'
-      pill.style.width = `${metrics.width}px`
-      pill.style.height = `${metrics.height}px`
+      const tone = isDanger ? 'danger' : 'default'
+      if (pill.dataset.tone !== tone) pill.dataset.tone = tone
+      const position = `translate3d(${metrics.x.toFixed(1)}px, ${metrics.y.toFixed(1)}px, 0)`
+      const width = `${metrics.width}px`
+      const height = `${metrics.height}px`
+      if (position === lastPosition && pill.style.width === width && pill.style.height === height) return
 
-      const shouldSnap = instant || !visibleRef.current || prefersReducedMotion()
-      if (shouldSnap) {
-        pill.dataset.snap = 'true'
-        pill.style.transform = `translate3d(${metrics.x.toFixed(1)}px, ${metrics.y.toFixed(1)}px, 0)`
-        void pill.offsetWidth
-        delete pill.dataset.snap
-      } else {
-        pill.style.transform = `translate3d(${metrics.x.toFixed(1)}px, ${metrics.y.toFixed(1)}px, 0)`
-      }
-
-      visibleRef.current = true
-      pill.dataset.visible = 'true'
+      // Keep the first position unanimated until the next move. Forcing layout
+      // here to remove the snap flag would interrupt every new highlight.
+      if (instant || !lastPosition || shouldSkipMotion()) pill.dataset.snap = 'true'
+      else delete pill.dataset.snap
+      pill.style.width = width
+      pill.style.height = height
+      pill.style.transform = position
+      if (!lastPosition) pill.dataset.visible = 'true'
+      lastPosition = position
     }
 
     update(true)
+    refreshRef.current = () => {
+      const filtering = Boolean(container.closest('[data-filtering="true"]'))
+      if (filtering && !container.hasAttribute('data-menu-interacted')) finishEntrance()
+      update(filtering)
+    }
 
-    const observer = new MutationObserver(() => update(false))
-    observer.observe(container, {
+    const observer = followPointer ? null : new MutationObserver(() => update(false))
+    observer?.observe(container, {
       subtree: true,
+      childList: true,
       attributes: true,
-      attributeFilter: ['data-highlighted', 'data-cascade-highlighted', 'data-active', 'data-popup-open', 'aria-selected']
+      attributeFilter: ['data-highlighted', 'data-cascade-highlighted', 'data-active', 'data-popup-open', 'data-disabled', 'data-danger', 'disabled', 'aria-disabled']
     })
     const resizeObserver = typeof ResizeObserver === 'function'
       ? new ResizeObserver(() => update(true))
       : null
     resizeObserver?.observe(container)
-    const onScroll = () => update(true)
-    container.addEventListener('scroll', onScroll, { passive: true })
+    const onPointerOver = (event: PointerEvent) => {
+      // Keep the previous position across the small gaps between tools.
+      if (event.pointerType !== 'mouse' || !(event.target instanceof Element)) return
+      const control = event.target.closest(selector)
+      if (!control || (event.relatedTarget instanceof Node && control.contains(event.relatedTarget))) return
+      update()
+    }
+    const onPointerLeave = () => update()
+    if (followPointer) {
+      container.addEventListener('pointerover', onPointerOver, { passive: true })
+      container.addEventListener('pointerleave', onPointerLeave)
+    }
+    // The pill belongs to the same scroll content as the highlighted row.
+    // Native scrolling already moves both by exactly the same distance.
+    container.addEventListener('pointermove', finishEntrance, { once: true, passive: true })
+    container.addEventListener('keydown', finishEntrance, { once: true })
 
     return () => {
-      observer.disconnect()
+      refreshRef.current = null
+      observer?.disconnect()
       resizeObserver?.disconnect()
-      container.removeEventListener('scroll', onScroll)
+      container.removeEventListener('pointerover', onPointerOver)
+      container.removeEventListener('pointerleave', onPointerLeave)
+      container.removeEventListener('pointermove', finishEntrance)
+      container.removeEventListener('keydown', finishEntrance)
     }
-  }, [containerRef, selector, syncKey])
+  }, [containerRef, followPointer, selector])
 
   return (
     <span

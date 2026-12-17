@@ -1,0 +1,18 @@
+/* Kubai Line icon defaults: bind the tint mix surface to the active theme so
+   outline, line-duo, fill, and solid-tint variants stay crisp in both Charcoal
+   dark and Warm Stone light modes without competing CSS transform hacks. */
+.kubai-line {
+  --kl-bg: var(--ds-surface-1);
+  flex-shrink: 0;
+  overflow: visible;
+}
+
+.kubai-line path {
+  vector-effect: none;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .kubai-line {
+    transition: color var(--ds-motion-fast) var(--ds-ease-standard);
+  }
+}

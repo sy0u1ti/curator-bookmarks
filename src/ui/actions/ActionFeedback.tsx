@@ -34,12 +34,13 @@ export function ActionFeedbackIcon({ status, icon, size = 14 }: {
     error: 'AlertTriangle'
   }
   return (
-    <span className="t-icon-swap curator-action-icon" data-feedback-state={status} aria-hidden="true">
+    <span className={`t-icon-swap curator-action-icon${status === 'success' ? ' curator-success-mark' : ''}`} data-feedback-state={status} aria-hidden="true">
       {(Object.keys(icons) as ActionStatus[]).map(state => (
         <span className="t-icon" data-visible={status === state} key={state}>
           <Icon
             name={icons[state]}
             size={size}
+            hover={state === 'error' ? status === 'error' : undefined}
             className={state === 'pending' && status === 'pending' ? 'curator-action-spinner' : undefined}
           />
         </span>

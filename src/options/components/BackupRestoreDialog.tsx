@@ -5,9 +5,9 @@ import { Button } from '../../ui/base/Button'
 import { CloseButton } from '../../ui/base/CloseButton'
 import { DialogBackdrop, DialogBody, DialogFooter, DialogHeader, DialogOverlay, DialogPanel } from '../../ui/base/Dialog'
 import { StatusMessage } from '../../ui/base/StatusMessage'
+import { Icon } from '../../ui/icons/Icon'
 import { NumberPop } from '../../ui/motion/NumberPop'
 import { BackupBookmarkPreview } from './BackupBookmarkPreview'
-import { BACKUP_ROW_ACTIONS_CLASS } from './BackupRow'
 import { ButtonBusyLoadingLabel } from './ButtonBusyLoadingLabel'
 import { OptionActionsMenu } from './OptionActionsMenu'
 import type { BackupActionDetail, BackupControlsState } from './backup-controls-types'
@@ -82,6 +82,7 @@ export function BackupRestoreDialog({ state, onAction }: {
   const safeFullMode = preview?.modes?.find((item) => item.mode === 'safeFull') || null
   const criticalWarnings = (preview?.warnings || []).filter((warning) => CRITICAL_WARNING_PATTERN.test(warning))
   const errorDetails = statusTone === 'error' ? parseRestoreErrorDetails(status) : null
+  const idle = !status && !busy
 
   return (
     <DialogOverlay className="pointer-events-none fixed inset-0 z-20 grid place-items-center p-5 max-[440px]:p-3"
@@ -91,20 +92,23 @@ export function BackupRestoreDialog({ state, onAction }: {
         aria-labelledby="backup-preview-title" aria-describedby="backup-preview-source">
         {preview ? <>
           <DialogHeader className="pb-4">
-            <div className="flex items-start justify-between gap-3">
-              <h2 id="backup-preview-title" className={OPTIONS_MODAL_TITLE_CLASS}>恢复预览</h2>
-              <CloseButton label="关闭恢复预览" variant="ghost" size="icon" disabled={busy} onClick={close} />
+            <div className="flex items-center justify-between gap-3">
+              <h2 id="backup-preview-title" className={`${OPTIONS_MODAL_TITLE_CLASS} flex items-center gap-2`}>
+                <Icon name="ArchiveRestore" size={18} aria-hidden="true" />
+                恢复预览
+              </h2>
+              <CloseButton label="关闭恢复预览" variant="ghost" size="icon-sm" disabled={busy} onClick={close} />
             </div>
-            <p id="backup-preview-source" className="mb-0 mt-2 text-[13px] leading-5 text-ds-text-secondary [overflow-wrap:anywhere]">
-              {preview.fileName || '已导入备份'}
-              {Number.isFinite(exportedAt) ? <span className="mt-1 block text-xs text-ds-text-muted">{formatDateTime(exportedAt)}</span> : null}
+            <p id="backup-preview-source" className="mb-0 mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-[13px] leading-5 text-ds-text-secondary [overflow-wrap:anywhere]">
+              <span>{preview.fileName || '已导入备份'}</span>
+              {Number.isFinite(exportedAt) ? <span className="text-xs text-ds-text-muted">{formatDateTime(exportedAt)}</span> : null}
             </p>
           </DialogHeader>
-          <DialogBody id="backup-restore-preview" aria-label="恢复预览" className="grid gap-5 pr-1">
-            <dl className="m-0 grid grid-cols-3 gap-x-6 gap-y-3 max-[440px]:grid-cols-2" aria-label="备份数据统计">
+          <DialogBody id="backup-restore-preview" aria-label="恢复预览" className="grid gap-4 pr-1">
+            <dl className="m-0 grid grid-cols-3 gap-3 border-y border-ds-border-subtle py-3 max-[440px]:gap-x-2" aria-label="备份数据统计">
               {metrics.map(({ label, value, note }) => (
-                <div key={label} className="min-w-0">
-                  <dd className="m-0 flex flex-wrap items-baseline gap-x-1.5 text-[18px] font-semibold leading-6 tracking-[-0.015em] tabular-nums text-ds-text-primary">
+                <div key={label} className="flex min-w-0 flex-wrap items-baseline gap-x-1.5 max-[440px]:block">
+                  <dd className="m-0 flex min-w-0 flex-wrap items-baseline gap-x-1.5 text-base font-semibold leading-6 tabular-nums text-ds-text-primary [overflow-wrap:anywhere]">
                     <NumberPop
                       key={`${previewKey}:${label}`}
                       animate
@@ -113,7 +117,7 @@ export function BackupRestoreDialog({ state, onAction }: {
                     />
                     {note ? <span className="text-xs font-normal text-ds-text-secondary">{note}</span> : null}
                   </dd>
-                  <dt className="mt-1 text-xs leading-4 text-ds-text-secondary">{label}</dt>
+                  <dt className="text-xs leading-4 text-ds-text-secondary">{label}</dt>
                 </div>
               ))}
             </dl>
@@ -132,10 +136,11 @@ export function BackupRestoreDialog({ state, onAction }: {
             ) : null}
             <BackupBookmarkPreview key={previewKey} bookmarks={preview.bookmarks} />
           </DialogBody>
-          <DialogFooter className="mt-4 grid gap-3 border-t border-ds-border-subtle pt-4">
+          <DialogFooter className={`mt-4 grid items-center gap-3 ${idle ? 'min-[560px]:grid-cols-[minmax(0,1fr)_auto]' : ''}`}>
             <StatusMessage
-              className="text-[13px] leading-5 text-ds-text-secondary"
+              className="text-xs leading-5 text-ds-text-secondary"
               lines={3}
+              reserve={idle ? [RESTORE_IDLE_NOTE] : undefined}
               tone={statusTone || 'neutral'}
             >
               {errorDetails?.items.length ? (
@@ -150,8 +155,8 @@ export function BackupRestoreDialog({ state, onAction }: {
               ) : (status || RESTORE_IDLE_NOTE)}
             </StatusMessage>
             {hasBackup ? (
-              <div className={`${BACKUP_ROW_ACTIONS_CLASS} max-[560px]:justify-end`}>
-                <OptionActionsMenu label="部分恢复" triggerLabel="部分恢复" disabled={busy} actions={[
+              <div className="flex min-w-0 flex-wrap items-center justify-end gap-2">
+                <OptionActionsMenu label="部分恢复" triggerLabel="部分恢复" popupWidthClass="w-[min(160px,calc(100vw_-_32px))]" disabled={busy} actions={[
                   { id: 'bookmarks', label: '书签与标签', onSelect: () => onAction({ action: 'restore', mode: 'bookmarksOnly' }) },
                   { id: 'tags', label: '仅标签数据', onSelect: () => onAction({ action: 'restore', mode: 'tagsOnly' }) },
                   { id: 'newtab', label: '仅新标签页设置', onSelect: () => onAction({ action: 'restore', mode: 'newTabOnly' }) }

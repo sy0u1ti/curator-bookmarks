@@ -251,7 +251,7 @@ function hasDescendantBookmarks(node: chrome.bookmarks.BookmarkTreeNode): boolea
   return (node.children || []).some((child) => Boolean(child.url) || hasDescendantBookmarks(child))
 }
 
-function hasExplicitFolderSelection(rawSettings: unknown): boolean {
+export function hasExplicitFolderSelection(rawSettings: unknown): boolean {
   return Boolean(
     rawSettings &&
     typeof rawSettings === 'object' &&

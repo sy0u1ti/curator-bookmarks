@@ -1,8 +1,11 @@
 import { NewtabGlassSurface } from './NewtabGlassSurface'
+import { EmptyFolder } from './NewtabBookmarkEmptyState'
 import { NewtabSourceFilterRail } from './NewtabSourceFilterRail'
 import {
+  createContext,
   memo,
   useCallback,
+  useContext,
   useEffect,
   useLayoutEffect,
   useMemo,
@@ -13,7 +16,7 @@ import {
 } from 'react'
 import { Icon } from '../../ui/icons/Icon'
 import { Button } from '../../ui/base/Button'
-import { getMotionAwareScrollBehavior } from '../../shared/motion'
+import { getMotionAwareScrollBehavior, shouldSkipMotion } from '../../shared/motion'
 import { NumberPop } from '../../ui/motion/NumberPop'
 import {
   CONTINUITY_EASE_SETTLE,
@@ -31,7 +34,6 @@ import {
   type BookmarkFolderSectionViewModel,
   type BookmarkNavigationViewModel,
   type BookmarkTileViewModel,
-  type EmptyFolderState,
   type FolderSectionHeaderState,
   type PortalPanelState,
   type QuickAccessPanelState,
@@ -59,6 +61,7 @@ import {
   getBookmarkTitleClass
 } from './bookmarkTileClasses'
 import { BookmarkFolderCard } from './NewtabBookmarkFolderCard'
+import { animateFolderIcons, readFolderIcons, revealBookmarkTiles, useBookmarkGlint } from './bookmarkMotion'
 import { getGridWindowPadding, useBookmarkGridWindow } from './useBookmarkGridWindow'
 import {
   FOLDER_SECTION_COUNT_CLASS,
@@ -71,20 +74,14 @@ import {
   getBookmarkGridClass,
   getNewtabContentClass
 } from './newtabLayoutClasses'
-import { getNewtabButtonClass } from './newtabButtonClass'
 
-const EMPTY_FOLDER_STATE_CLASS = 'bookmark-folder-empty-state grid justify-items-start gap-2.5'
 const BOOKMARK_PREBOOT_SNAPSHOT_LOAD_WAIT_MS = 500
 const BOOKMARK_NAVIGATION_CLASS = 'bookmark-navigation grid w-full content-start gap-3'
-const BOOKMARK_NAVIGATION_EMPTY_CLASS = 'bookmark-navigation-empty justify-self-start m-0 text-xs leading-[1.5] text-[var(--ui-text-primary)]'
 const BOOKMARK_BREADCRUMB_CLASS = 'bookmark-breadcrumb inline-flex max-w-full flex-wrap items-center gap-1 justify-self-start'
 const BOOKMARK_BREADCRUMB_LABEL_CLASS = 'bookmark-breadcrumb-label min-w-0 overflow-hidden text-ellipsis whitespace-nowrap text-xs font-[640] leading-none'
 const BOOKMARK_BREADCRUMB_SEP_CLASS = 'text-[var(--ui-text-secondary)]'
 const BOOKMARK_BREADCRUMB_BUTTON_BASE_CLASS = 'curator-motion-chip bookmark-breadcrumb-item inline-flex h-[26px] max-w-[min(200px,100%)] items-center gap-1 rounded-[var(--ui-radius-control)] border border-[var(--newtab-glass-stroke)] [border-width:var(--newtab-glass-stroke-width)] bg-[var(--newtab-glass-bg-fill)] px-2 leading-none text-[var(--ui-text-primary)] shadow-none [filter:var(--newtab-glass-drop)] [-webkit-backdrop-filter:var(--newtab-glass-backdrop-filter)] [backdrop-filter:var(--newtab-glass-backdrop-filter)] hover:border-[var(--newtab-glass-slider-fill)] hover:text-[var(--ui-text-primary)] focus-visible:border-[var(--newtab-glass-slider-fill)] focus-visible:text-[var(--ui-text-primary)] focus-visible:[outline:2px_solid_var(--ui-focus-ring-soft)] focus-visible:outline-offset-0'
 const BOOKMARK_BREADCRUMB_BUTTON_CURRENT_CLASS = 'border-[var(--newtab-glass-slider-fill)] bg-[var(--newtab-glass-slider-fill)] text-[var(--ui-text-primary)] cursor-default'
-const EMPTY_FOLDER_COPY_CLASS = 'bookmark-folder-empty justify-self-start mt-1 mb-0 text-xs leading-[1.5] text-[var(--ui-text-primary)]'
-const EMPTY_FOLDER_ACTIONS_CLASS = 'bookmark-folder-empty-actions flex flex-wrap gap-2'
-const EMPTY_FOLDER_BUTTON_CLASS = getNewtabButtonClass('secondary', '!min-h-[34px] !px-3 !text-xs')
 const FOLDER_SECTION_ADD_CLASS = 'curator-compact-hit-target curator-motion-chip folder-section-add inline-flex h-[22px] min-h-[22px] w-[22px] min-w-[22px] flex-none items-center justify-center gap-0 rounded-ds-sm border border-transparent [border-width:var(--newtab-glass-stroke-width)] bg-transparent p-0 leading-none text-[var(--ui-text-secondary)] opacity-35 cursor-pointer shadow-none transition-[opacity,background-color,border-color,color,transform] duration-ds-fast ease-ds-standard group-hover/bookmark-folder-section:opacity-100 hover:border-[var(--newtab-glass-stroke)] hover:bg-[var(--newtab-glass-bg-fill)] hover:text-[var(--ui-text-primary)] focus-visible:opacity-100 focus-visible:border-[var(--newtab-glass-slider-fill)] focus-visible:bg-[var(--newtab-glass-bg-fill)] focus-visible:text-[var(--ui-text-primary)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-[3px] focus-visible:outline-[var(--ui-focus-ring)]'
 // 曾用 CSS paint containment（content_visibility 占位 + intrinsic-size 估高）做离屏分组
 // 优化，但它让离屏分组首帧按 320px 假高占位、下一帧塌缩到真实高度，整页竖向重排——
@@ -103,7 +100,7 @@ const QUICK_ACCESS_CLASS = 'newtab-quick-access grid w-full content-stretch gap-
 const QUICK_GROUP_CLASS = 'newtab-quick-group grid min-w-0 grid-cols-[minmax(0,1fr)] items-start gap-2.5'
 const QUICK_HEADING_CLASS = 'newtab-quick-heading flex [min-height:auto] items-center whitespace-nowrap px-0.5 text-xs font-[700] leading-[1.2] text-[var(--ui-text-primary)]'
 const QUICK_LIST_CLASS = 'newtab-quick-list grid min-w-0 grid-cols-[repeat(auto-fill,minmax(136px,1fr))] auto-rows-[minmax(var(--portal-card-min-height),1fr)] gap-[var(--portal-card-gap)]'
-const QUICK_LINK_CLASS = 'newtab-quick-link grid min-h-[var(--portal-card-min-height)] min-w-0 grid-cols-[24px_minmax(0,1fr)] items-center gap-[7px] rounded-[var(--ui-radius-control)] border border-[var(--ui-divider)] bg-[rgba(21,21,22,0.64)] py-1 pr-2 pl-[5px] text-[var(--ui-text-primary)] no-underline shadow-[0_1px_2px_rgba(0,0,0,0.16),inset_0_1px_0_rgba(255,255,255,0.075)] [transform:none] [transition:border-color_var(--ui-motion-fast)_var(--ui-ease-standard),background-color_var(--ui-motion-fast)_var(--ui-ease-standard),color_var(--ui-motion-fast)_var(--ui-ease-standard),box-shadow_var(--ui-motion-fast)_var(--ui-ease-standard),top_var(--ui-motion-fast)_var(--ui-ease-standard),transform_var(--ui-motion-fast)_var(--ui-ease-standard)] hover:border-[var(--ui-divider-strong)] hover:bg-[rgba(31,32,35,0.72)] hover:text-[var(--ui-text-primary)] hover:no-underline focus-visible:border-[var(--ui-divider-strong)] focus-visible:bg-[rgba(31,32,35,0.72)] focus-visible:text-[var(--ui-text-primary)] focus-visible:no-underline focus-visible:outline-none'
+const QUICK_LINK_CLASS = 'newtab-quick-link grid min-h-[var(--portal-card-min-height)] min-w-0 grid-cols-[24px_minmax(0,1fr)] items-center gap-[7px] rounded-[var(--ui-radius-control)] border border-[var(--ui-divider)] bg-[rgba(21,21,22,0.64)] py-1 pr-2 pl-[5px] text-[var(--ui-text-primary)] no-underline shadow-[0_1px_2px_rgba(0,0,0,0.16),inset_0_1px_0_rgba(255,255,255,0.075)] transition-[border-color,background-color,color,box-shadow,translate,transform] duration-[var(--ui-motion-fast)] ease-[var(--ui-ease-standard)] hover:border-[var(--ui-divider-strong)] hover:bg-[rgba(31,32,35,0.72)] hover:text-[var(--ui-text-primary)] hover:no-underline focus-visible:border-[var(--ui-divider-strong)] focus-visible:bg-[rgba(31,32,35,0.72)] focus-visible:text-[var(--ui-text-primary)] focus-visible:no-underline focus-visible:outline-none'
 const QUICK_MARK_CLASS = 'newtab-quick-mark grid h-6 w-6 place-items-center rounded-ds-xs text-xs font-extrabold leading-none'
 const QUICK_MARK_DEFAULT_CLASS = 'bg-[var(--ui-surface-hover)] text-[var(--ui-text-primary)]'
 const QUICK_MARK_PINNED_CLASS = 'bg-[var(--ui-surface-selected)] text-[var(--ui-text-primary)]'
@@ -111,13 +108,29 @@ const QUICK_COPY_CLASS = 'newtab-quick-copy grid min-w-0 gap-0.5'
 const QUICK_COPY_TITLE_CLASS = 'min-w-0 overflow-hidden text-ellipsis whitespace-nowrap text-xs font-[720] leading-[1.15]'
 const QUICK_COPY_DETAIL_CLASS = 'newtab-quick-copy-detail min-w-0 overflow-hidden text-ellipsis whitespace-nowrap text-xs font-[560] leading-[1.25] text-[var(--ui-text-secondary)]'
 
+// One media listener for the grid. A tile only needs the control its primary
+// pointer can use, including when the device changes while the page is open.
+const CoarsePointerContext = createContext(false)
+
 export function NewtabBookmarkContent({ hasSearch = false }: { hasSearch?: boolean }) {
   const state = useNewtabBookmarkContentView()
+  const [pointerQuery] = useState(() => typeof window === 'undefined' ? null : window.matchMedia?.('(pointer: coarse)'))
+  const [coarsePointer, setCoarsePointer] = useState(() => Boolean(pointerQuery?.matches))
+  useEffect(() => {
+    if (!pointerQuery) return
+    const sync = () => setCoarsePointer(pointerQuery.matches)
+    pointerQuery.addEventListener('change', sync)
+    return () => pointerQuery.removeEventListener('change', sync)
+  }, [pointerQuery])
   if (!state) {
     return null
   }
 
-  return <BookmarkContent hasSearch={hasSearch} state={state} />
+  return (
+    <CoarsePointerContext.Provider value={coarsePointer}>
+      <BookmarkContent hasSearch={hasSearch} state={state} />
+    </CoarsePointerContext.Provider>
+  )
 }
 
 function BookmarkContent({
@@ -132,10 +145,11 @@ function BookmarkContent({
   const [prebootHandoffStatus, setPrebootHandoffStatus] = useState<'checking' | 'ready' | 'timeout'>('checking')
   const sectionsRootRef = useRef<HTMLDivElement | null>(null)
   const browseStageRef = useRef<HTMLDivElement | null>(null)
+  useBookmarkGlint(browseStageRef)
   const sectionRefs = useRef(new Map<string, HTMLElement>())
   const gridMetricsKey = useMemo(
-    () => `${state.content.columns}:${state.content.columnGap}:${state.content.rowGap}:${state.content.tileWidth}:${state.content.iconShellSize}:${state.content.titleLines}`,
-    [state.content.columns, state.content.columnGap, state.content.rowGap, state.content.tileWidth, state.content.iconShellSize, state.content.titleLines]
+    () => `${state.content.layoutMode}:${state.content.columns}:${state.content.columnGap}:${state.content.rowGap}:${state.content.tileWidth}:${state.content.iconShellSize}:${state.content.showTitles}:${state.content.titleLines}`,
+    [state.content.layoutMode, state.content.columns, state.content.columnGap, state.content.rowGap, state.content.tileWidth, state.content.iconShellSize, state.content.showTitles, state.content.titleLines]
   )
   const setSectionElement = useCallback((anchorId: string, element: HTMLElement | null) => {
     if (element) {
@@ -239,18 +253,29 @@ function BookmarkContent({
     }
   }, [prebootHandoffStatus, state])
 
-  const sectionsLayoutKey = useMemo(
-    () => `${state.sourceNavigation?.activeFolderId ?? 'all'}:${state.sections.map((section) => section.folderId).join(',')}`,
-    [state.sections, state.sourceNavigation?.activeFolderId]
+  // Filter from the pressed chip. Only reordering should move whole sections.
+  const sourceOrder = useMemo(
+    () => state.sourceNavigation ? ['__all__', ...state.sourceNavigation.items.map(item => item.id)] : [],
+    [state.sourceNavigation]
   )
+  const disableSectionMotion = prebootHandoffStatus === 'checking' || dragUi.folderOrderDragging || dragUi.bookmarkDragging
+  const activeSource = state.sourceNavigation?.activeFolderId
+  const previousSource = useRef(activeSource)
+  useLayoutEffect(() => {
+    const changed = previousSource.current !== activeSource
+    previousSource.current = activeSource
+    const sections = sectionsRootRef.current
+    if (!changed || !sections || disableSectionMotion || shouldSkipMotion()) return
+    const origin = readBoxRect(browseStageRef.current?.querySelector('[data-source-filter-id][aria-selected="true"]'))
+    if (!origin) return
+    const animations = revealBookmarkTiles(sections, origin)
+    return () => animations.forEach(animation => animation.cancel())
+  }, [activeSource, disableSectionMotion])
   useGridLayoutFlip(sectionsRootRef, {
     idAttribute: 'data-folder-section-id',
     itemSelector: ':scope > [data-folder-section-id]',
-    layoutKey: sectionsLayoutKey,
-    disabled:
-      prebootHandoffStatus === 'checking' ||
-      dragUi.folderOrderDragging ||
-      dragUi.bookmarkDragging,
+    layoutKey: (state.sourceNavigation ? sourceOrder : state.sections.map(section => section.folderId)).join(','),
+    disabled: disableSectionMotion || Boolean(state.sourceNavigation?.activeFolderId),
     duration: 240,
     keyboardDuration: 150
   })
@@ -401,13 +426,7 @@ function BookmarkFolderSection({
       {section.grid ? (
         <BookmarkFolderGrid dragUi={dragUi} fixedLayout={fixedLayout} grid={section.grid} metricsKey={metricsKey} showTitles={showTitles} title={section.title} />
       ) : (
-        <div className={EMPTY_FOLDER_STATE_CLASS}>
-          <EmptyFolder state={{
-            folderId: section.folderId,
-            onAddBookmark: section.onAddBookmark,
-            onOpenFolderSettings: section.onOpenFolderSettings
-          }} />
-        </div>
+        <EmptyFolder state={section} />
       )}
     </section>
   )
@@ -437,11 +456,9 @@ function BookmarkFolderGrid({
   }, [grid.folderId])
   const { gridWindow, setGridElement } = useBookmarkGridWindow({
     dragging: dragUi.bookmarkDragging || dragUi.folderOrderDragging,
-    fixedLayout,
     initialWindowSize: initialVisibleCount,
     metricsKey,
     onGridElement: registerGridNode,
-    showTitles,
     totalSlots: totalCount
   })
 
@@ -511,6 +528,7 @@ const BookmarkTile = memo(function BookmarkTile({
   state: BookmarkTileViewModel
   showTitles: boolean
 }) {
+  const coarsePointer = useContext(CoarsePointerContext)
   const setTileRef = useCallback((element: HTMLAnchorElement | null) => {
     setNewtabBookmarkTileNode(state.id, element)
   }, [state.id])
@@ -522,13 +540,6 @@ const BookmarkTile = memo(function BookmarkTile({
       state.onDragPointerDown(event)
     }
   }, [state])
-
-  useEffect(() => {
-    return () => {
-      setNewtabBookmarkTileNode(state.id, null)
-      setNewtabBookmarkTileIconNode(state.id, null)
-    }
-  }, [state.id])
 
   return (
     <NewtabGlassSurface as="a"
@@ -543,6 +554,7 @@ const BookmarkTile = memo(function BookmarkTile({
       draggable={false}
       data-bookmark-id={state.id}
       data-folder-id={state.folderId}
+      aria-haspopup={state.parameterized ? 'dialog' : undefined}
       aria-keyshortcuts="Alt+ArrowLeft Alt+ArrowRight Alt+Shift+ArrowLeft Alt+Shift+ArrowRight"
       aria-label={`${state.title}。按 Alt 加方向键调整顺序，按 Alt+Shift 加左右方向键移动到相邻来源文件夹`}
       onClick={state.onNavigate}
@@ -561,37 +573,23 @@ const BookmarkTile = memo(function BookmarkTile({
       />
       <span className={getBookmarkTitleClass()} hidden={!showTitles}>{state.title}</span>
       <span
-        className={BOOKMARK_MENU_TRIGGER_CLASS}
-        data-bookmark-menu-trigger=""
+        className={coarsePointer ? BOOKMARK_DRAG_HANDLE_CLASS : BOOKMARK_MENU_TRIGGER_CLASS}
+        data-bookmark-menu-trigger={coarsePointer ? undefined : ''}
+        data-bookmark-drag-handle={coarsePointer ? '' : undefined}
+        data-drag-pending={coarsePointer && pending ? 'true' : undefined}
         aria-hidden="true"
         onClick={(event) => {
           event.preventDefault()
           event.stopPropagation()
-          state.onOpenMenu(event)
+          if (!coarsePointer) state.onOpenMenu(event)
         }}
         onPointerDown={(event) => {
           event.preventDefault()
           event.stopPropagation()
+          if (coarsePointer) state.onDragPointerDown(event)
         }}
       >
-        <Icon name="MoreHorizontal" size={15} aria-hidden="true" />
-      </span>
-      <span
-        className={BOOKMARK_DRAG_HANDLE_CLASS}
-        data-bookmark-drag-handle=""
-        data-drag-pending={pending ? 'true' : undefined}
-        aria-hidden="true"
-        onClick={(event) => {
-          event.preventDefault()
-          event.stopPropagation()
-        }}
-        onPointerDown={(event) => {
-          event.preventDefault()
-          event.stopPropagation()
-          state.onDragPointerDown(event)
-        }}
-      >
-        <Icon name="Move" size={15} aria-hidden="true" />
+        <Icon name={coarsePointer ? 'Move' : 'MoreHorizontal'} size={15} aria-hidden="true" />
       </span>
     </NewtabGlassSurface>
   )
@@ -635,6 +633,7 @@ function BookmarkNavigationView({
     direction: 'enter' | 'back'
     folderId: string
     sourceRect: (BoxRect & { font: number }) | null
+    icons: ReturnType<typeof readFolderIcons>
   } | null>(null)
 
   const registerGridNode = useCallback((element: HTMLElement | null) => {
@@ -643,16 +642,28 @@ function BookmarkNavigationView({
       setNewtabBookmarkGridNode(navigation.folderId, element)
     }
   }, [navigation.folderId])
-  const { gridWindow, setGridElement } = useBookmarkGridWindow({
+  const { gridWindow: measuredWindow, setGridElement } = useBookmarkGridWindow({
     dragging:
       dragUi.bookmarkDragging ||
       dragUi.folderOrderDragging,
-    fixedLayout,
     initialWindowSize: folderCardCount + initialVisibleCount,
-    metricsKey,
+    metricsKey: `${navigation.folderId}:${metricsKey}`,
     onGridElement: registerGridNode,
-    showTitles,
     totalSlots
+  })
+  // A folder change replaces the entire slot list. The previous folder's
+  // scroll window cannot supply the destinations for the first frame.
+  const gridWindow = lastFolderIdRef.current === navigation.folderId
+    ? measuredWindow
+    : { ...measuredWindow, start: 0, end: folderCardCount + initialVisibleCount }
+
+  const navOrderKey = useMemo(() => navigation.folderId + ':' + navigation.items.map(item => item.id).join(','),
+    [navigation.folderId, navigation.items])
+  useGridLayoutFlip(navGridRef, {
+    idAttribute: 'data-bookmark-id',
+    itemSelector: ':scope > [data-bookmark-id]',
+    layoutKey: navOrderKey,
+    disabled: dragUi.bookmarkDragging || dragUi.previewInitializing || dragUi.folderOrderDragging
   })
 
   useEffect(() => {
@@ -678,15 +689,24 @@ function BookmarkNavigationView({
     const focus = target ?? root.querySelector<HTMLElement>('[data-breadcrumb-current], [data-folder-card-id], [data-bookmark-id]')
     focus?.focus({ preventScroll: true })
     focus?.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'instant' })
-    const { reduced, duration, delay } = getExpansionTiming()
+    const { reduced, duration } = getExpansionTiming()
     const animations: Animation[] = []
     const from = pending.sourceRect
     const label = folderLabel(target)
     const to = folderOrigin(target)
-    if (!reduced && target && label && from && to) {
+    const grid = navGridRef.current ?? root.querySelector<HTMLElement>('.bookmark-folder-empty-state')
+    if (shouldSkipMotion()) {
+      if (reduced && grid) {
+        const fade = grid.animate([{ opacity: .25 }, { opacity: 1 }], { duration })
+        return () => fade.cancel()
+      }
+      return
+    }
+    const destinations = readFolderIcons(entering ? grid : target, !entering)
+    if (target && label && from && to && label !== target) {
       const horizontal = from.left - to.left
       const vertical = from.top + from.height / 2 - to.top - to.height / 2
-      const scale = label === target ? 1 : from.font / to.font
+      const scale = from.font / to.font
       animations.push(label.animate([
         { transform: 'translate3d(' + horizontal + 'px, ' + vertical + 'px, 0) scale(' + scale + ')', transformOrigin: 'left center' },
         { transform: 'none', transformOrigin: 'left center' }
@@ -694,48 +714,42 @@ function BookmarkNavigationView({
       const elevated = { zIndex: 20, overflow: 'visible' }
       animations.push(target.animate([elevated, elevated], { duration }))
     }
-    const grid = navGridRef.current ?? root.querySelector<HTMLElement>('.bookmark-navigation-empty')
     if (grid) {
-      const contents = !reduced && target && grid.contains(target)
-        ? Array.from(grid.children).filter(child => child !== target).slice(0, 80)
-        : [grid]
-      for (const item of contents) {
-        animations.push(item.animate([{ opacity: 0 }, { opacity: 1 }], {
-          duration: duration - delay, delay, fill: 'backwards', easing: 'linear'
-        }))
+      const origin = entering ? from : to
+      if (origin && navGridRef.current) {
+        animations.push(...revealBookmarkTiles(grid, origin, target))
+      } else {
+        animations.push(grid.animate([{ opacity: 0 }, { opacity: 1 }], { duration }))
       }
     }
+    animations.push(...animateFolderIcons(pending.icons, destinations, entering, duration + 70))
     return () => animations.forEach(animation => animation.cancel())
   }, [navigation.folderId])
 
   const handleBeforeOpenFolder = useCallback((folderId: string, element: HTMLElement) => {
-    pendingNavTransitionRef.current = { direction: 'enter', folderId, sourceRect: folderOrigin(element) }
+    pendingNavTransitionRef.current = {
+      direction: 'enter', folderId, sourceRect: folderOrigin(element), icons: readFolderIcons(element, true)
+    }
   }, [])
 
   const handleBeforeBreadcrumbBack = (index: number) => {
     const folderId = navigation.breadcrumb[index + 1]?.folderId
     if (!folderId) return
     const crumb = navRootRef.current?.querySelector<HTMLElement>('[data-breadcrumb-id="' + CSS.escape(folderId) + '"]')
-    pendingNavTransitionRef.current = { direction: 'back', folderId, sourceRect: folderOrigin(crumb ?? null) }
+    pendingNavTransitionRef.current = {
+      direction: 'back', folderId, sourceRect: folderOrigin(crumb ?? null), icons: readFolderIcons(navGridRef.current, false)
+    }
   }
 
   const visibleFolderCards = useMemo(
     () => navigation.folderCards.slice(gridWindow.start, Math.min(gridWindow.end, folderCardCount)),
     [folderCardCount, gridWindow.end, gridWindow.start, navigation.folderCards]
   )
-  const navOrderKey = useMemo(() => navigation.folderId + ':' + navigation.items.map(item => item.id).join(','),
-    [navigation.folderId, navigation.items])
   const visibleItems = useMemo(() => {
     const start = Math.max(0, gridWindow.start - folderCardCount)
     const end = Math.max(0, gridWindow.end - folderCardCount)
     return navigation.items.slice(start, end)
   }, [folderCardCount, gridWindow.end, gridWindow.start, navigation.items])
-  useGridLayoutFlip(navGridRef, {
-    idAttribute: 'data-bookmark-id',
-    itemSelector: ':scope > [data-bookmark-id]',
-    layoutKey: navOrderKey,
-    disabled: dragUi.bookmarkDragging || dragUi.previewInitializing || dragUi.folderOrderDragging
-  })
   const isEmpty = folderCardCount === 0 && totalBookmarks === 0
 
   return (
@@ -753,7 +767,7 @@ function BookmarkNavigationView({
         </nav>
       ) : null}
       {isEmpty ? (
-        <p className={BOOKMARK_NAVIGATION_EMPTY_CLASS}>此文件夹为空。</p>
+        <EmptyFolder state={navigation} standalone />
       ) : (
         <nav
           className={getBookmarkGridClass({ fixedLayout })}
@@ -869,40 +883,6 @@ function getQuickAccessMarkClass(reason: string): string {
     : `${QUICK_MARK_CLASS} ${QUICK_MARK_DEFAULT_CLASS}`
 }
 
-function EmptyFolder({ state }: { state: EmptyFolderState }) {
-  return (
-    <>
-      <p className={EMPTY_FOLDER_COPY_CLASS}>
-        此文件夹还没有书签。你可以先添加一个书签，或改用已有的非空来源；选择来源只改变展示，不会移动或删除书签。
-      </p>
-      <div className={EMPTY_FOLDER_ACTIONS_CLASS}>
-        <Button
-          className={EMPTY_FOLDER_BUTTON_CLASS}
-          type="button"
-          data-add-bookmark-folder-id={state.folderId}
-          onClick={(event) => {
-            event.preventDefault()
-            event.stopPropagation()
-            state.onAddBookmark(event.currentTarget, state.folderId)
-          }}
-          unstyled
-        >
-          添加书签到这里
-        </Button>
-        <Button
-          className={EMPTY_FOLDER_BUTTON_CLASS}
-          type="button"
-          title="打开来源设置并选择已有文件夹"
-          onClick={state.onOpenFolderSettings}
-          unstyled
-        >
-          选择现有来源
-        </Button>
-      </div>
-    </>
-  )
-}
-
 function FolderSectionHeader({ pending, state }: { pending: boolean; state: FolderSectionHeaderState }) {
   const displayTitle = state.title || '未命名文件夹'
   const addTitle = `添加书签到「${displayTitle}」`
@@ -943,6 +923,7 @@ function FolderSectionHeader({ pending, state }: { pending: boolean; state: Fold
       <NewtabGlassSurface as={Button} tone="chip"
         className={FOLDER_SECTION_ADD_CLASS}
         type="button"
+        aria-haspopup="dialog"
         data-add-bookmark-folder-id={state.folderId}
         title={addTitle}
         aria-label={addTitle}

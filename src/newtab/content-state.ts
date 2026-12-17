@@ -11,7 +11,7 @@ import { extractDomain } from '../shared/text.js'
 import { parseSearchQuery, type ParsedSearchQuery } from '../shared/search-query.js'
 import { queryUsesStatusSetsFilter, type BookmarkSearchStatusSets } from '../shared/search-status-sets.js'
 import { isSearchContentForBookmark } from '../shared/search/content-identity.js'
-import type { PopupSearchBookmark } from '../popup/search.js'
+import type { PopupSearchBookmark, PopupSearchResult } from '../popup/search.js'
 import { requiresPinyinTokens } from '../shared/search/pinyin-query.js'
 import {
   invalidateSearchAccelerationForBookmarks,
@@ -178,6 +178,9 @@ export interface SearchBookmarkSuggestion {
   expandedUrl?: string
   folderTitle: string
   folderPath: string
+  titleMatches?: string[]
+  metaMatches?: string[]
+  matchedField?: string
   score: number
   order: number
 }
@@ -202,6 +205,7 @@ export interface BookmarkTreeSourceItem extends PortalBookmarkSourceItem {
 export interface MissingFolderViewOptions {
   creatingFolder: boolean
   reason: 'none-selected' | 'selected-unavailable'
+  onSaveFirstBookmark?: (url: string, title: string) => Promise<void>
   onCreateFolder: () => void
   onOpenFolderSettings: () => void
 }
@@ -705,7 +709,7 @@ function getSearchBookmarkSuggestionsFromIndex(
   applyBookmarkActivityFrecency(popupBookmarks, options.activityRecords, options.now)
   const results = searchBookmarksTopK(parsed, popupBookmarks, limit)
   return results
-    .map((result) => getSuggestionFromFallbackPopupResult(preparedIndex, result.id, result.score))
+    .map((result) => getSuggestionFromPopupResult(preparedIndex, result))
     .filter((suggestion): suggestion is SearchBookmarkSuggestion => Boolean(suggestion))
 }
 
@@ -752,7 +756,7 @@ export async function getPopupSearchBookmarkSuggestionsFromIndex(
   await ensurePopupBookmarksHavePinyinIfNeeded(parsed, preparedIndex, popupBookmarks)
 
   return searchBookmarksTopK(parsed, popupBookmarks, limit)
-    .map((result) => getSuggestionFromPopupResult(preparedIndex, result.id, result.score))
+    .map((result) => getSuggestionFromPopupResult(preparedIndex, result))
     .filter((suggestion): suggestion is SearchBookmarkSuggestion => Boolean(suggestion))
 }
 
@@ -778,7 +782,7 @@ export async function getNaturalSearchBookmarkSuggestionsFromIndex(
   applyBookmarkActivityFrecency(popupBookmarks, options.activityRecords, options.now)
   await ensurePopupBookmarksHavePinyinIfNeeded(plan.query, preparedIndex, popupBookmarks)
   return searchNaturalBookmarks(plan, popupBookmarks, limit)
-    .map((result) => getSuggestionFromPopupResult(preparedIndex, result.id, result.score))
+    .map((result) => getSuggestionFromPopupResult(preparedIndex, result))
     .filter((suggestion): suggestion is SearchBookmarkSuggestion => Boolean(suggestion))
     .slice(0, limit)
 }
@@ -881,12 +885,28 @@ async function ensurePopupBookmarksHavePinyinIfNeeded(
 
 function getSuggestionFromPopupResult(
   index: NewTabPreparedSearchIndex,
-  resultId: string,
-  score: number
+  { id, score, matchEvidence = [] }: PopupSearchResult
 ): SearchBookmarkSuggestion | null {
-  const entry = index.entriesById.get(resultId)
+  const entry = index.entriesById.get(id)
   if (!entry) {
     return null
+  }
+
+  // Retain the original characters found by the scorer, never the indexed
+  // document, notes or full search record in the suggestion cache.
+  const titleMatches = new Set<string>()
+  const metaMatches = new Set<string>()
+  let matchedField: string | undefined
+  for (const { field, text } of matchEvidence) {
+    if (field.startsWith('标题')) {
+      for (const match of text || []) titleMatches.add(match)
+    } else if (field.startsWith('文件夹') || field === '站点') {
+      for (const match of text || []) metaMatches.add(match)
+    } else if (field.startsWith('标签')) {
+      matchedField ??= '标签'
+    } else if (['备注', '摘要', '别名', '网页内容', '类型', '主题'].includes(field)) {
+      matchedField ??= field === '网页内容' ? '正文' : field
+    }
   }
 
   return {
@@ -895,27 +915,9 @@ function getSuggestionFromPopupResult(
     url: entry.url,
     folderTitle: entry.folderTitle,
     folderPath: entry.folderPath,
-    score,
-    order: entry.order
-  }
-}
-
-function getSuggestionFromFallbackPopupResult(
-  index: NewTabPreparedSearchIndex,
-  resultId: string,
-  score: number
-): SearchBookmarkSuggestion | null {
-  const entry = index.entriesById.get(resultId)
-  if (!entry) {
-    return null
-  }
-
-  return {
-    id: entry.id,
-    title: entry.title,
-    url: entry.url,
-    folderTitle: entry.folderTitle,
-    folderPath: entry.folderPath,
+    titleMatches: [...titleMatches],
+    metaMatches: [...metaMatches],
+    matchedField,
     score,
     order: entry.order
   }
@@ -1015,20 +1017,12 @@ export function createNewTabPage({ modules }: NewTabPageOptions): NewTabPageView
   }
 }
 
-export function createMissingFolderView({
-  creatingFolder,
-  reason,
-  onCreateFolder,
-  onOpenFolderSettings
-}: MissingFolderViewOptions): NewTabMissingFolderModule {
+export function createMissingFolderView(options: MissingFolderViewOptions): NewTabMissingFolderModule {
   return {
-    creatingFolder,
+    ...options,
     id: 'state',
     kind: 'missing-folder',
-    placement: 'primary',
-    reason,
-    onCreateFolder,
-    onOpenFolderSettings
+    placement: 'primary'
   }
 }
 

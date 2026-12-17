@@ -4,6 +4,7 @@ import { HoldConfirmButton } from '../../ui/actions/HoldConfirmButton'
 import { DialogBackdrop, DialogBody, DialogHeader, DialogOverlay, DialogPanel } from '../../ui/base/Dialog'
 import { CloseButton } from '../../ui/base/CloseButton'
 import { Input } from '../../ui/base/Input'
+import { Icon } from '../../ui/icons/Icon'
 import { cx } from '../../ui/base/utils'
 import { handleFolderPickerAction, handleOptionsModalAction } from '../options-controller'
 import { FolderPickerResults } from './FolderPickerResults.js'
@@ -196,7 +197,9 @@ function MoveModal() {
         </p>
         <label className={OPTIONS_MODAL_SEARCH_CLASS} htmlFor="move-search-input">
           <span className={OPTIONS_MODAL_SEARCH_LABEL_CLASS}>搜索目标文件夹</span>
+          <Icon name="Search" size={14} aria-hidden="true" />
           <Input
+            unstyled
             id="move-search-input"
             ref={moveSearchRef}
             className={OPTIONS_MODAL_SEARCH_INPUT_CLASS}
@@ -273,7 +276,9 @@ function ScopeModal() {
         </p>
         <label className={OPTIONS_MODAL_SEARCH_CLASS} htmlFor="scope-search-input">
           <span className={OPTIONS_MODAL_SEARCH_LABEL_CLASS}>搜索文件夹</span>
+          <Icon name="Search" size={14} aria-hidden="true" />
           <Input
+            unstyled
             id="scope-search-input"
             ref={scopeSearchRef}
             className={OPTIONS_MODAL_SEARCH_INPUT_CLASS}

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { buildDuplicateGroups } from '../options/sections/duplicates.js'
 import { shouldReuseBookmarkForSave } from '../service-worker/save-guards.js'
-import { normalizeBookmarkSaveUrl } from './bookmark-save-url.js'
+import { normalizeBookmarkInputUrl, normalizeBookmarkSaveUrl } from './bookmark-save-url.js'
 import { buildBookmarkCatalogSnapshot } from './bookmark-catalog.js'
 import { collectBookmarkIds, extractBookmarkData, extractBookmarkFolders, readBookmarkFolder } from './bookmark-tree.js'
 import { buildDuplicateKey } from './text.js'
@@ -34,6 +34,15 @@ test('URL identity still normalizes host case, default ports and the implicit ro
   assert.equal(normalizeBookmarkSaveUrl('example.com/Guide'), buildDuplicateKey('https://example.com/Guide'))
   assert.equal(shouldReuseBookmarkForSave('', ''), false)
   assert.notEqual(buildDuplicateKey('invalid/Case'), buildDuplicateKey('invalid/case'))
+})
+
+test('new tab bookmark inputs reject malformed hosts and preserve spaces in paths', () => {
+  for (const value of ['not a url', 'https://bad%20host', 'javascript:alert(1)', 'file:///tmp/readme']) {
+    assert.throws(() => normalizeBookmarkInputUrl(value), /请输入有效链接/)
+  }
+  assert.equal(normalizeBookmarkInputUrl('  example.com/docs/first page  '), 'https://example.com/docs/first%20page')
+  assert.equal(normalizeBookmarkInputUrl('localhost:8080/docs'), 'https://localhost:8080/docs')
+  assert.equal(normalizeBookmarkInputUrl('http://localhost:8080/'), 'http://localhost:8080/')
 })
 
 test('the real cleanup catalog groups exact URL copies without suggesting distinct resources for removal', () => {

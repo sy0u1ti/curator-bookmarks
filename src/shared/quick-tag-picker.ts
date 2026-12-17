@@ -20,6 +20,19 @@ export interface QuickTagCreateCandidate {
   error: string
 }
 
+export interface TagInputCandidate {
+  tag: string
+  aiSuggested: boolean
+  count: number
+}
+
+export interface TagInputCandidatesResult {
+  candidates: TagInputCandidate[]
+  createCandidate: QuickTagCreateCandidate | null
+  alreadyAddedTag: string
+  limitReached: boolean
+}
+
 export type QuickTagToggleResult =
   | {
       ok: true
@@ -207,6 +220,52 @@ export function resolveQuickTagCreateCandidate(
     normalizedTags: normalized,
     canCreate: true,
     error: ''
+  }
+}
+
+export function collectTagInputCandidates(
+  index: BookmarkTagIndex | null | undefined,
+  record: BookmarkTagRecord | null | undefined,
+  currentManualTags: readonly string[],
+  rawQuery = '',
+  limit = 40
+): TagInputCandidatesResult {
+  const normalizedManual = normalizeBookmarkTags(currentManualTags, BOOKMARK_TAG_TAGS_LIMIT)
+  const limitReached = normalizedManual.length >= BOOKMARK_TAG_TAGS_LIMIT
+  const cleaned = stripHashPrefix(rawQuery)
+  const cleanedLower = cleaned.toLowerCase()
+  const alreadyAddedTag = cleaned
+    ? normalizedManual.find((tag) => tag.toLowerCase() === cleanedLower) ?? ''
+    : ''
+
+  const allMatched = collectQuickTagOptions(
+    index,
+    record,
+    normalizedManual,
+    rawQuery,
+    Math.max(limit + normalizedManual.length, 60)
+  )
+
+  const candidates: TagInputCandidate[] = []
+  for (const option of allMatched) {
+    if (option.checked) continue
+    candidates.push({
+      tag: option.tag,
+      aiSuggested: option.aiSuggested,
+      count: option.count
+    })
+    if (candidates.length >= limit) break
+  }
+
+  const createCandidate = alreadyAddedTag
+    ? null
+    : resolveQuickTagCreateCandidate(rawQuery, allMatched, normalizedManual)
+
+  return {
+    candidates,
+    createCandidate,
+    alreadyAddedTag,
+    limitReached
   }
 }
 

@@ -5,10 +5,26 @@
 @import "./tailwind.css";
 @import "./corners.css";
 @import "./controls-motion.css";
+@import "./icon-motion.css";
 @import "../ui/base/error-state.css";
 
 .curator-react-root {
   isolation: isolate;
+}
+
+/* Keep the resting outline and the animated shell on the same native curve. */
+@supports (corner-shape: superellipse(1.25)) {
+  :is(.ds-modal-surface, .ds-popover-surface, .popup-modal-morph-shell, .curator-cascade-popup, .newtab-glass[data-glass-tone="panel"]),
+  .ds-modal-surface :is(.base-input, .popup-folder-picker-card, .popup-folder-picker-group, .popup-edit-surface, .popup-folder-surface, .popup-modal-action),
+  :is(.ds-modal-surface, .ds-popover-surface) .curator-button,
+  .ds-popover-surface :is(.curator-menu-item, .base-select-option, .bookmark-quick-tag-option, .popup-tag-candidate-option) {
+    corner-shape: superellipse(1.25);
+  }
+}
+
+/* The panel already provides elevation. Keep the keyboard focus ring. */
+:is(.ds-modal-surface, .ds-popover-surface) .curator-button:not(:focus-visible) {
+  box-shadow: none !important;
 }
 
 html {
@@ -154,9 +170,6 @@ body {
    continues from its current position and mounting a page stays still. */
 .t-toggle-thumb {
   translate: 0 0;
-  transition:
-    translate var(--toggle-dur) var(--toggle-ease),
-    background-color var(--ds-motion-fast) var(--ds-ease-standard);
 }
 
 .t-toggle[data-checked] .t-toggle-thumb {
@@ -180,10 +193,6 @@ body {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .t-toggle-thumb {
-    transition: none !important;
-  }
-
   .t-badge-pop {
     animation: curator-value-fade var(--duration-micro) linear both;
   }
@@ -309,60 +318,17 @@ body {
   transition-duration: 0s;
 }
 
-.curator-overlay-panel--menu,
-.curator-overlay-panel--popover {
-  --curator-overlay-enter-y: 4px;
-  --curator-overlay-enter-scale: var(--dropdown-pre-scale);
+.curator-overlay-panel--menu {
+  --curator-overlay-enter-scale: var(--scale-tiny);
   transform-origin: var(--transform-origin, top center);
 }
 
+/* Forms stay at their final size while fading, even when a click reverses
+   the transition or focuses a field during the first frame. */
 .curator-overlay-panel--popover {
-  --curator-overlay-open-duration: var(--popover-open-dur);
-  --curator-overlay-close-duration: var(--popover-close-dur);
-  --curator-overlay-opacity-in: var(--popover-open-dur);
   --curator-overlay-opacity-out: var(--popover-close-dur);
-}
-
-.curator-overlay-panel--menu[data-side="top"],
-.curator-overlay-panel--popover[data-side="top"] {
-  --curator-overlay-enter-y: 4px;
-  transform-origin: var(--transform-origin, bottom center);
-}
-
-.curator-overlay-panel--menu[data-side="bottom"],
-.curator-overlay-panel--popover[data-side="bottom"] {
-  --curator-overlay-enter-y: -4px;
   transform-origin: var(--transform-origin, top center);
-}
-
-.curator-overlay-panel--menu[data-side="left"],
-.curator-overlay-panel--popover[data-side="left"] {
-  --curator-overlay-enter-x: 4px;
-  --curator-overlay-enter-y: 0px;
-  transform-origin: var(--transform-origin, right center);
-}
-
-.curator-overlay-panel--menu[data-side="right"],
-.curator-overlay-panel--popover[data-side="right"] {
-  --curator-overlay-enter-x: -4px;
-  --curator-overlay-enter-y: 0px;
-  transform-origin: var(--transform-origin, left center);
-}
-
-:root:not([data-curator-surface="popup"]):not([data-curator-surface="sidepanel"]) :is(.curator-overlay-panel--menu, .curator-overlay-panel--popover)[data-side="top"][data-align="start"] {
-  transform-origin: var(--transform-origin, bottom left);
-}
-
-:root:not([data-curator-surface="popup"]):not([data-curator-surface="sidepanel"]) :is(.curator-overlay-panel--menu, .curator-overlay-panel--popover)[data-side="top"][data-align="end"] {
-  transform-origin: var(--transform-origin, bottom right);
-}
-
-:root:not([data-curator-surface="popup"]):not([data-curator-surface="sidepanel"]) :is(.curator-overlay-panel--menu, .curator-overlay-panel--popover)[data-side="bottom"][data-align="start"] {
-  transform-origin: var(--transform-origin, top left);
-}
-
-:root:not([data-curator-surface="popup"]):not([data-curator-surface="sidepanel"]) :is(.curator-overlay-panel--menu, .curator-overlay-panel--popover)[data-side="bottom"][data-align="end"] {
-  transform-origin: var(--transform-origin, top right);
+  transition: opacity var(--popover-open-dur) var(--ds-ease-standard);
 }
 
 .curator-overlay-panel[data-starting-style],
@@ -373,10 +339,6 @@ body {
     var(--curator-overlay-enter-y),
     0
   ) scale(var(--curator-overlay-enter-scale));
-}
-
-.curator-overlay-panel[data-starting-style],
-.curator-overlay-panel[data-ending-style] {
   will-change: opacity, transform;
 }
 
@@ -386,8 +348,7 @@ body {
   transition-timing-function: var(--ds-ease-standard), var(--curator-overlay-close-ease);
 }
 
-.curator-overlay-panel--menu[data-ending-style],
-.curator-overlay-panel--popover[data-ending-style] {
+.curator-overlay-panel--menu[data-ending-style] {
   --curator-overlay-enter-x: 0px;
   --curator-overlay-enter-y: 0px;
   --curator-overlay-enter-scale: var(--dropdown-closing-scale);
@@ -688,36 +649,69 @@ body {
 
 .t-acc-panel {
   display: grid;
+  grid-template-rows: 0fr;
+  transition: grid-template-rows var(--acc-collapse) var(--acc-ease);
+}
+.t-acc-panel[data-open] {
   grid-template-rows: 1fr;
-  opacity: 1;
-  transform: none;
-  transition: opacity var(--acc-fade-in) linear var(--acc-content-delay), transform var(--acc-expand) var(--acc-ease);
+  transition: grid-template-rows var(--acc-expand) var(--acc-ease);
 }
 .t-acc-panel-inner {
   min-height: 0;
   overflow: hidden;
+  opacity: 0;
+  transition: opacity var(--acc-fade-out) linear;
+}
+.t-acc-panel[data-open]:where(:not([data-starting-style]):not([data-ending-style]), [data-motion-initial]) > .t-acc-panel-inner {
+  opacity: 1;
+  transition: opacity var(--acc-fade-in) linear var(--acc-content-delay);
+}
+@starting-style {
+  .t-acc-panel[data-open]:not([data-motion-initial]) {
+    grid-template-rows: 0fr;
+  }
+  .t-acc-panel[data-open]:not([data-motion-initial]) > .t-acc-panel-inner {
+    opacity: 0;
+  }
 }
 .t-acc-panel[hidden],
 .t-acc-panel[data-starting-style]:not([data-motion-initial]),
 .t-acc-panel[data-ending-style] {
   grid-template-rows: 0fr;
-  opacity: 0;
-  transform: translate3d(0, calc(-1 * var(--acc-content-offset)), 0);
 }
 .t-acc-panel[data-ending-style] {
   pointer-events: none;
-  transition: opacity var(--acc-fade-out) linear, transform var(--acc-collapse) var(--acc-ease);
 }
-.t-acc-panel[data-ending-style] > .t-acc-panel-inner {
-  overflow: visible;
+.t-acc-panel[data-motion-initial],
+.t-acc-panel[data-motion-initial] > .t-acc-panel-inner {
+  transition: none;
 }
-.t-acc-panel[data-motion-initial] {
+.folder-index-disclosure-content {
+  transform: translate3d(0, calc(-1 * var(--acc-content-offset)), 0);
+  transition: transform var(--acc-collapse) var(--acc-ease);
+}
+.t-acc-panel[data-open]:where(:not([data-starting-style]):not([data-ending-style]), [data-motion-initial]) .folder-index-disclosure-content {
+  transform: none;
+  transition: transform var(--acc-expand) var(--acc-ease);
+}
+@starting-style {
+  .t-acc-panel[data-open]:not([data-motion-initial]) .folder-index-disclosure-content {
+    transform: translate3d(0, calc(-1 * var(--acc-content-offset)), 0);
+  }
+}
+.t-acc-panel[data-motion-initial] .folder-index-disclosure-content {
   transition: none;
 }
 @media (prefers-reduced-motion: reduce) {
   .t-acc-panel {
-    transform: none !important;
+    transition: none !important;
+  }
+  .t-acc-panel-inner {
     transition: opacity 150ms linear !important;
+  }
+  .folder-index-disclosure-content {
+    transform: none !important;
+    transition: none !important;
   }
 }
 
@@ -735,14 +729,17 @@ body {
 .t-dropdown[data-origin="bottom-left"]   { transform-origin: bottom left; }
 .t-dropdown[data-origin="bottom-center"] { transform-origin: bottom center; }
 .t-dropdown[data-origin="bottom-right"]  { transform-origin: bottom right; }
-.t-dropdown[data-side="bottom"] { transform-origin: var(--transform-origin, top center); }
-.t-dropdown[data-side="bottom"][data-align="start"] { transform-origin: var(--transform-origin, top left); }
-.t-dropdown[data-side="bottom"][data-align="end"] { transform-origin: var(--transform-origin, top right); }
-.t-dropdown[data-side="top"] { transform-origin: var(--transform-origin, bottom center); }
-.t-dropdown[data-side="top"][data-align="start"] { transform-origin: var(--transform-origin, bottom left); }
-.t-dropdown[data-side="top"][data-align="end"] { transform-origin: var(--transform-origin, bottom right); }
-.t-dropdown[data-side="right"] { transform-origin: var(--transform-origin, left center); }
-.t-dropdown[data-side="left"] { transform-origin: var(--transform-origin, right center); }
+/* Grow away from the aligned edge. Base UI updates side and align when a
+   menu flips near the viewport boundary. Pointer menus keep their own origin. */
+:is(.t-dropdown, .curator-overlay-panel--menu)[data-side] {
+  --menu-align: 50%;
+  &[data-align="start"] { --menu-align: 0%; }
+  &[data-align="end"] { --menu-align: 100%; }
+  &[data-side="bottom"] { transform-origin: var(--menu-align) top; }
+  &[data-side="top"] { transform-origin: var(--menu-align) bottom; }
+  &[data-side="right"] { transform-origin: left var(--menu-align); }
+  &[data-side="left"] { transform-origin: right var(--menu-align); }
+}
 .t-dropdown.is-open,
 .t-dropdown[data-open="true"],
 .t-dropdown:where([data-open]:not([data-open="false"])) {
@@ -752,34 +749,6 @@ body {
 }
 .base-select-popup {
   transform-origin: var(--transform-origin, top center);
-}
-@media (prefers-reduced-motion: no-preference) {
-  :root:not([data-curator-surface="popup"]):not([data-curator-surface="sidepanel"]) .base-select-popup {
-    translate: 0 0;
-    transition:
-      transform var(--dropdown-open-dur) var(--dropdown-open-ease),
-      translate var(--dropdown-open-dur) var(--dropdown-open-ease),
-      opacity   var(--ds-motion-enter-opacity) var(--ds-ease-standard);
-  }
-  :root:not([data-curator-surface="popup"]):not([data-curator-surface="sidepanel"]) .base-select-popup[data-side="bottom"][data-starting-style] {
-    translate: 0 -4px;
-  }
-  :root:not([data-curator-surface="popup"]):not([data-curator-surface="sidepanel"]) .base-select-popup[data-side="top"][data-starting-style] {
-    translate: 0 4px;
-  }
-  :root:not([data-curator-surface="popup"]):not([data-curator-surface="sidepanel"]) .base-select-popup[data-side="right"][data-starting-style] {
-    translate: -4px 0;
-  }
-  :root:not([data-curator-surface="popup"]):not([data-curator-surface="sidepanel"]) .base-select-popup[data-side="left"][data-starting-style] {
-    translate: 4px 0;
-  }
-  :root:not([data-curator-surface="popup"]):not([data-curator-surface="sidepanel"]) .base-select-popup:is(.is-closing, [data-ending-style]) {
-    translate: 0 0;
-    transition:
-      transform var(--dropdown-close-dur) var(--dropdown-ease),
-      translate var(--dropdown-close-dur) var(--dropdown-ease),
-      opacity   var(--ds-motion-exit-opacity) var(--ds-ease-standard);
-  }
 }
 .t-dropdown[data-starting-style] {
   transform: scale(var(--dropdown-pre-scale));
@@ -805,9 +774,7 @@ body {
 
 .base-select-popup {
   max-height: min(16rem, var(--available-height, 16rem), calc(100dvh - 32px));
-  box-shadow:
-    inset 0 1px 0 var(--ds-rim-specular),
-    var(--ds-shadow-popover);
+  box-shadow: var(--ds-shadow-popover);
 }
 
 .curator-skeleton-shimmer {
@@ -852,20 +819,6 @@ body {
   animation: curator-snapshot-pill-enter 140ms var(--ds-ease-settle) both;
 }
 
-@keyframes curator-ai-shockwave {
-  0% {
-    opacity: 0;
-    transform: translate3d(-50%, -50%, 0) scale(0.28);
-  }
-  18% {
-    opacity: 0.72;
-  }
-  100% {
-    opacity: 0;
-    transform: translate3d(-50%, -50%, 0) scale(2.85);
-  }
-}
-
 @keyframes curator-ai-orb-halo {
   0% {
     opacity: 0;
@@ -878,21 +831,6 @@ body {
     opacity: 0;
     transform: scale(1.62);
   }
-}
-
-.curator-ai-shockwave {
-  position: absolute;
-  top: 50%;
-  left: 50%;
-  width: 140px;
-  height: 140px;
-  border-radius: var(--ds-radius-full);
-  border: 1.5px solid var(--ds-accent-line);
-  box-shadow:
-    0 0 0 1px color-mix(in srgb, var(--ds-accent-line) 42%, transparent),
-    0 0 18px 0 color-mix(in srgb, var(--ds-focus) 28%, transparent);
-  pointer-events: none;
-  animation: curator-ai-shockwave 620ms var(--ds-ease-settle) 1 both;
 }
 
 .curator-ai-orb-halo {
@@ -1013,59 +951,69 @@ body {
 .t-toast {
   position: relative;
   overflow: hidden;
-  box-shadow:
-    inset 0 1px 0 var(--ds-rim-specular),
-    var(--ds-shadow-popover);
+  box-shadow: var(--ds-shadow-popover);
   transform-origin: bottom right;
   opacity: 1;
-  filter: blur(0px);
-  transform: translateY(0) scale(1);
+  transform: none;
   transition:
     transform var(--toast-open-dur) var(--toast-ease),
-    opacity   var(--toast-open-dur) var(--toast-ease),
-    filter    var(--toast-open-dur) var(--toast-ease);
+    opacity   var(--ds-motion-enter-opacity) var(--toast-ease);
 }
 .t-toast[data-starting-style] {
   opacity: 0;
-  filter: blur(5px);
   transform: translateY(var(--toast-offset-y)) scale(var(--toast-scale));
 }
 @starting-style {
   .t-toast {
     opacity: 0;
-    filter: blur(5px);
     transform: translateY(var(--toast-offset-y)) scale(var(--toast-scale));
   }
 }
 .t-toast[data-ending-style] {
   opacity: 0;
-  filter: blur(4px);
   pointer-events: none;
   transform: translateY(var(--toast-offset-y)) scale(var(--toast-scale));
   transition:
     transform var(--toast-close-dur) var(--toast-ease),
-    opacity   var(--toast-close-dur) var(--toast-ease),
-    filter    var(--toast-close-dur) var(--toast-ease);
+    opacity   var(--toast-close-dur) var(--toast-ease);
 }
 
-.t-toast[data-type="success"]::after {
-  content: "";
-  position: absolute;
-  inset: 0;
-  pointer-events: none;
-  transform: translate3d(-120%, 0, 0);
-  background-image: linear-gradient(
-    105deg,
-    transparent 25%,
-    var(--ds-toast-sheen) 50%,
-    transparent 75%
-  );
-  animation: curator-toast-sheen 620ms var(--ease-smooth-out) 80ms 1 both;
+.curator-success-mark {
+  position: relative;
 }
 
-@keyframes curator-toast-sheen {
-  from { transform: translate3d(-120%, 0, 0); }
-  to { transform: translate3d(120%, 0, 0); }
+@media (prefers-reduced-motion: no-preference) {
+  .curator-success-mark [data-glyph="Check"] path {
+    stroke-dasharray: 1 2;
+    animation: curator-check-draw var(--check-draw) var(--check-ease) backwards;
+  }
+
+  .curator-success-mark::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    border: 1px solid currentColor;
+    border-radius: 50%;
+    pointer-events: none;
+    opacity: 0;
+    animation: curator-check-ring var(--ds-motion-surface) var(--ds-ease-settle) var(--check-delay);
+  }
+
+  :root[data-motion-input="keyboard"] .curator-success-mark [data-glyph="Check"] path,
+  :root[data-motion-input="keyboard"] .curator-success-mark::after {
+    animation-duration: 0s;
+    animation-delay: 0s;
+  }
+}
+
+@keyframes curator-check-draw {
+  from { stroke-dashoffset: var(--check-len); }
+  to { stroke-dashoffset: 0; }
+}
+
+@keyframes curator-check-ring {
+  from { opacity: 0.5; transform: scale(0.65); }
+  to { opacity: 0; transform: scale(1.52); }
 }
 
 .t-toast-countdown {
@@ -1076,6 +1024,20 @@ body {
   pointer-events: none;
   background-color: var(--ds-accent-line);
   transform-origin: left center;
+  animation: curator-toast-countdown linear forwards;
+}
+
+@keyframes curator-toast-countdown {
+  from { transform: scaleX(1); }
+  to { transform: scaleX(0); }
+}
+
+/* Base UI pauses its timers together. Notices with an external deadline
+   continue to count down while the pointer rests on the viewport. */
+[data-toast-viewport]:is(:hover, :focus-within) .t-toast-countdown[data-pausable],
+:root[data-motion-paused] .t-toast-countdown[data-pausable],
+.t-toast[data-ending-style] .t-toast-countdown {
+  animation-play-state: paused;
 }
 
 .t-toast[data-type="success"] .t-toast-countdown {
@@ -1091,11 +1053,6 @@ body {
     transform: none !important;
     filter: none !important;
     transition: opacity 80ms linear !important;
-  }
-
-  .t-toast[data-type="success"]::after {
-    display: none;
-    animation: none !important;
   }
 
   .t-toast-countdown {
@@ -1206,8 +1163,8 @@ body {
       border-color var(--check-box) var(--check-ease);
   }
   .t-check svg path {
-    stroke-dasharray: var(--check-len, 15);
-    stroke-dashoffset: var(--check-len, 15);
+    stroke-dasharray: 1 2;
+    stroke-dashoffset: var(--check-len, 1.15);
     transition: stroke-dashoffset var(--check-uncheck) var(--check-ease);
   }
   .t-check[aria-checked="true"] svg path {
@@ -1434,28 +1391,20 @@ body {
 
 .curator-motion-popover {
   opacity: 1;
-  transform: translate3d(0, 0, 0) scale(1);
-  transform-origin: var(--transform-origin, var(--radix-popover-content-transform-origin, top right));
-  transition:
-    opacity var(--ds-motion-enter-opacity) var(--ds-ease-standard),
-    transform var(--dropdown-open-dur) var(--dropdown-open-ease);
+  transition: opacity var(--popover-open-dur) var(--ds-ease-standard);
 }
 
 .curator-motion-popover[data-ending-style],
 .curator-motion-popover.is-closing {
   opacity: 0;
-  transform: translate3d(0, -4px, 0) scale(var(--dropdown-closing-scale));
-  transition-duration: var(--ds-motion-exit-opacity), var(--dropdown-close-dur);
-  transition-timing-function: var(--ds-ease-standard), var(--dropdown-ease);
-  will-change: opacity, transform;
+  transition-duration: var(--popover-close-dur);
 }
 .curator-motion-popover[data-starting-style] {
   opacity: 0;
-  transform: translate3d(0, -4px, 0) scale(var(--dropdown-pre-scale));
 }
 
 @media (hover: hover) and (pointer: fine) {
-  .curator-motion-card:not(.curator-motion-disabled):not(.dragging):not(.bookmark-drag-ghost):hover {
+  .curator-motion-card:not(.curator-motion-disabled):not(.dragging):not(.bookmark-drag-ghost, [aria-haspopup]):hover {
     transform: translate3d(0, -1px, 0);
   }
 }
@@ -1495,8 +1444,13 @@ body {
 @starting-style {
   .curator-motion-popover {
     opacity: 0;
-    transform: translate3d(0, -4px, 0) scale(var(--dropdown-pre-scale));
   }
+}
+
+/* A vertical scrollbar can narrow the list before the highlight is measured
+   again. Its previous width must not create a temporary horizontal scrollbar. */
+:is(.curator-overlay-panel--menu, .base-select-popup).curator-menu-has-highlight {
+  overflow-x: hidden;
 }
 
 .curator-menu-highlight {
@@ -1508,9 +1462,9 @@ body {
   border-radius: var(--ds-radius-sm);
   background: var(--ds-hover);
   opacity: 0;
-  transform: translate3d(0, 0, 0);
+  box-shadow: inset 0 0.5px 0 var(--ds-rim-specular);
   transition:
-    transform 120ms ease-in-out,
+    transform var(--ds-motion-feedback) var(--ds-ease-standard),
     opacity 90ms var(--ds-ease-standard),
     background-color 110ms var(--ds-ease-standard);
 }
@@ -1535,8 +1489,8 @@ body {
 
 @keyframes curator-menu-item-stagger {
   from {
-    opacity: 0;
-    translate: 0 3px;
+    opacity: 0.58;
+    translate: 0 2px;
   }
   to {
     opacity: 1;
@@ -1544,28 +1498,23 @@ body {
   }
 }
 
-:is(.curator-overlay-panel--menu, .base-select-popup):not([data-starting-style], [data-ending-style], [data-filtering="true"]) :is(.curator-menu-item, .curator-cascade-item, .base-select-option),
-.bookmark-quick-tag-popover:not([data-starting-style], [data-ending-style], [data-filtering="true"]) .bookmark-quick-tag-option,
-.model-selector-content:not([data-starting-style], [data-ending-style]) .model-selector-list:not([data-filtering="true"]) .model-selector-group:nth-child(1 of .model-selector-group) .model-selector-item {
-  animation: curator-menu-item-stagger 140ms var(--ds-ease-settle) backwards;
-  animation-delay: calc(var(--dropdown-open-dur) * 0.5 + var(--menu-item-idx, 8) * 25ms);
+/* Keep every choice readable from frame one. Only the leading items follow
+   the panel in, and any actual interaction immediately settles the list. */
+:is(.curator-overlay-panel--menu, .base-select-popup, .bookmark-quick-tag-popover, .popup-tag-candidates):not([data-starting-style], [data-ending-style], [data-filtering="true"]) :is(.curator-menu-item, .curator-cascade-item, .base-select-option, .bookmark-quick-tag-option, .popup-tag-candidate-option):nth-child(-n + 4),
+.model-selector-content:not([data-starting-style], [data-ending-style]) .model-selector-list:not([data-filtering="true"]) .model-selector-group:nth-child(1 of .model-selector-group) .model-selector-item:nth-child(-n + 4) {
+  animation: curator-menu-item-stagger var(--ds-motion-fast) var(--ds-ease-settle) backwards;
+  &:nth-child(2) { animation-delay: 25ms; }
+  &:nth-child(3) { animation-delay: 50ms; }
+  &:nth-child(4) { animation-delay: 75ms; }
 }
 
-:nth-child(1 of :is(.curator-menu-item, .curator-cascade-item, .base-select-option, .bookmark-quick-tag-option, .model-selector-item)) { --menu-item-idx: 0; }
-:nth-child(2 of :is(.curator-menu-item, .curator-cascade-item, .base-select-option, .bookmark-quick-tag-option, .model-selector-item)) { --menu-item-idx: 1; }
-:nth-child(3 of :is(.curator-menu-item, .curator-cascade-item, .base-select-option, .bookmark-quick-tag-option, .model-selector-item)) { --menu-item-idx: 2; }
-:nth-child(4 of :is(.curator-menu-item, .curator-cascade-item, .base-select-option, .bookmark-quick-tag-option, .model-selector-item)) { --menu-item-idx: 3; }
-:nth-child(5 of :is(.curator-menu-item, .curator-cascade-item, .base-select-option, .bookmark-quick-tag-option, .model-selector-item)) { --menu-item-idx: 4; }
-:nth-child(6 of :is(.curator-menu-item, .curator-cascade-item, .base-select-option, .bookmark-quick-tag-option, .model-selector-item)) { --menu-item-idx: 5; }
-:nth-child(7 of :is(.curator-menu-item, .curator-cascade-item, .base-select-option, .bookmark-quick-tag-option, .model-selector-item)) { --menu-item-idx: 6; }
-:nth-child(8 of :is(.curator-menu-item, .curator-cascade-item, .base-select-option, .bookmark-quick-tag-option, .model-selector-item)) { --menu-item-idx: 7; }
-
 .curator-menu-has-highlight .bookmark-quick-tag-option[data-highlighted="true"],
+.curator-menu-has-highlight .popup-tag-candidate-option[data-highlighted="true"],
 .curator-menu-has-highlight .model-selector-item[data-highlighted] {
   background: transparent;
 }
 
-:is(:root[data-motion-input="keyboard"], [data-menu-interacted]) :is(.curator-menu-item, .curator-cascade-item, .base-select-option, .bookmark-quick-tag-option, .model-selector-item) {
+:is(:root[data-motion-input="keyboard"], [data-menu-interacted]) :is(.curator-menu-item, .curator-cascade-item, .base-select-option, .bookmark-quick-tag-option, .popup-tag-candidate-option, .model-selector-item) {
   animation: none !important;
 }
 
@@ -1577,6 +1526,7 @@ body {
   .curator-menu-has-highlight .curator-menu-item[data-highlighted],
   .curator-menu-has-highlight .base-select-option[data-highlighted],
   .curator-menu-has-highlight .bookmark-quick-tag-option[data-highlighted="true"],
+  .curator-menu-has-highlight .popup-tag-candidate-option[data-highlighted="true"],
   .curator-menu-has-highlight .model-selector-item[data-highlighted] {
     background: var(--ds-hover);
   }
@@ -1585,7 +1535,7 @@ body {
     background: var(--ds-danger-soft);
   }
 
-  :is(.curator-overlay-panel--menu, .base-select-popup, .bookmark-quick-tag-popover, .model-selector-content) :is(.curator-menu-item, .curator-cascade-item, .base-select-option, .bookmark-quick-tag-option, .model-selector-item) {
+  :is(.curator-overlay-panel--menu, .base-select-popup, .bookmark-quick-tag-popover, .popup-tag-candidates, .model-selector-content) :is(.curator-menu-item, .curator-cascade-item, .base-select-option, .bookmark-quick-tag-option, .popup-tag-candidate-option, .model-selector-item) {
     animation: none !important;
   }
 }
@@ -1594,6 +1544,35 @@ body {
   position: relative;
 }
 
+.curator-search-match {
+  background-image: linear-gradient(currentColor, currentColor);
+  background-repeat: no-repeat;
+  background-position: left bottom;
+  background-size: 0 1px;
+}
+
+[data-suggestion-key] .curator-search-match {
+  color: #fff;
+  background-color: rgb(255 255 255 / .13);
+}
+
+:is(.popup-main-row[data-active="true"], [role="option"][aria-selected="true"], [role="option"][data-highlighted]) .curator-search-match {
+  background-size: 100% 1px;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  :root:not([data-motion-input="keyboard"]) :is(.popup-main-row, [role="option"]):hover .curator-search-match {
+    background-size: 100% 1px;
+  }
+  @media (prefers-reduced-motion: no-preference) {
+    :root:not([data-motion-input="keyboard"]) :is(.popup-main-row, [role="option"]):hover .curator-search-match {
+      animation: curator-match-underline var(--ds-motion-fast) var(--ds-ease-standard);
+    }
+  }
+}
+
+@keyframes curator-match-underline { from { background-size: 0 1px; } }
+
 .curator-scroll-top-slot {
   pointer-events: none;
   transform: translate3d(0, calc(-1 * var(--scroll-top-lift, 0px)), 0);
@@ -1601,6 +1580,7 @@ body {
 }
 
 .curator-scroll-top-button {
+  position: relative;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -1639,15 +1619,17 @@ body {
   scale: var(--ds-press-scale);
 }
 
-.curator-scroll-top-icon {
-  transform: translate3d(0, 0, 0);
-  transition: transform var(--ds-motion-fast) var(--ds-ease-standard);
+.curator-scroll-top-meter {
+  position: absolute;
+  inset: 2px;
+  pointer-events: none;
+  opacity: .7;
+  background: conic-gradient(currentColor var(--scroll-progress, 0%), color-mix(in srgb, currentColor 17%, transparent) 0);
+  mask: radial-gradient(closest-side, transparent calc(100% - 1.75px), #000 calc(100% - 1px), #000 calc(100% - .5px), transparent 100%);
 }
 
-@media (hover: hover) and (pointer: fine) {
-  .curator-scroll-top-button[data-visible="true"]:hover .curator-scroll-top-icon {
-    transform: translate3d(0, -1.5px, 0);
-  }
+.curator-scroll-top-icon {
+  transform: translate3d(0, 0, 0);
 }
 
 @media (prefers-reduced-motion: reduce) {

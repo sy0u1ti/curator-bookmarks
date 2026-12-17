@@ -257,10 +257,10 @@ export function createNewtabOpenTabsLensController({
         return false
       }
       const entering = !active
+      if (entering || filterQuery !== parsed.filterQuery) activeIndex = 0
       active = true
       filterQuery = parsed.filterQuery
       if (entering) {
-        activeIndex = 0
         void fetchTabs()
       } else {
         publish()
@@ -268,7 +268,8 @@ export function createNewtabOpenTabsLensController({
       return true
     },
     moveActive: (delta: number) => {
-      if (!active || !filteredTabs.length) return false
+      if (!active) return false
+      if (loading || !filteredTabs.length) return true
       activeIndex =
         activeIndex < 0
           ? (delta > 0 ? 0 : filteredTabs.length - 1)
@@ -278,6 +279,7 @@ export function createNewtabOpenTabsLensController({
     },
     activateCurrent: () => {
       if (!active) return false
+      if (loading) return true
       const target = filteredTabs[activeIndex >= 0 ? activeIndex : 0]
       if (!target) return true
       void handleSwitchTab(target)

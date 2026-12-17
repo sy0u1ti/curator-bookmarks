@@ -1,19 +1,19 @@
 import { OPTIONS_REDUCED_MOTION_SURFACE_CLASS } from './options-motion-classes.js'
 
 export const OPTIONS_MODAL_BACKDROP_CLASS =
-  `options-modal-backdrop absolute inset-0 bg-ds-overlay backdrop-blur-[14px] ${OPTIONS_REDUCED_MOTION_SURFACE_CLASS}`
+  `options-modal-backdrop absolute inset-0 bg-ds-overlay ${OPTIONS_REDUCED_MOTION_SURFACE_CLASS}`
 
 const OPTIONS_MODAL_PANEL_BASE_CLASS =
-  `options-modal-panel pointer-events-auto relative z-10 w-full max-h-[calc(100dvh-32px)] overscroll-contain min-w-0 overflow-auto rounded-ds-dialog border border-ds-border ds-inset-dialog text-ds-text-primary shadow-[inset_0_1px_0_var(--ds-rim-specular),var(--ds-shadow-dialog)] outline-none max-[640px]:rounded-ds-card max-[640px]:ds-inset-card ${OPTIONS_REDUCED_MOTION_SURFACE_CLASS}`
+  `options-modal-panel ds-modal-surface pointer-events-auto relative z-10 w-full max-h-[calc(100dvh-32px)] overscroll-contain min-w-0 overflow-auto text-ds-text-primary outline-none ${OPTIONS_REDUCED_MOTION_SURFACE_CLASS}`
 
 export const OPTIONS_MODAL_PANEL_CLASS =
-  `${OPTIONS_MODAL_PANEL_BASE_CLASS} max-w-[420px] bg-ds-app`
+  `${OPTIONS_MODAL_PANEL_BASE_CLASS} max-w-[420px] rounded-ds-modal ds-inset-card`
 
 export const OPTIONS_MODAL_WIDE_PANEL_CLASS =
-  `${OPTIONS_MODAL_PANEL_BASE_CLASS} options-modal-wide-panel max-w-[620px] bg-ds-surface-2`
+  `${OPTIONS_MODAL_PANEL_BASE_CLASS} options-modal-wide-panel max-w-[560px] rounded-ds-workspace ds-inset-workspace max-[640px]:rounded-ds-modal max-[640px]:ds-inset-card`
 
 export const OPTIONS_MODAL_TITLE_CLASS =
-  'm-0 text-2xl font-[650] leading-[1.1] tracking-[-0.025em] text-ds-text-primary [overflow-wrap:anywhere]'
+  'm-0 text-[18px] font-semibold leading-6 text-ds-text-primary [overflow-wrap:anywhere]'
 
 export const OPTIONS_MODAL_COPY_CLASS =
   'm-0 mt-3.5 text-sm leading-[1.75] text-ds-text-secondary [overflow-wrap:anywhere]'
@@ -22,7 +22,7 @@ export const OPTIONS_MODAL_COPY_GROUP_CLASS =
   'm-0 mt-3 grid gap-2 text-sm leading-6 text-ds-text-secondary [overflow-wrap:anywhere]'
 
 export const OPTIONS_MODAL_ACTIONS_CLASS =
-  'mt-6 flex flex-wrap items-center justify-end gap-3 max-[640px]:flex-col-reverse max-[640px]:items-stretch'
+  'mt-4 flex flex-wrap items-center justify-end gap-2 max-[440px]:flex-col-reverse max-[440px]:items-stretch'
 
 export const OPTIONS_MODAL_BUTTON_CLASS = 'min-h-9 px-3'
 
@@ -33,16 +33,16 @@ export const OPTIONS_MODAL_DANGER_BUTTON_CLASS =
   ''
 
 export const OPTIONS_MODAL_SEARCH_CLASS =
-  'mt-5 grid gap-2'
+  'mt-3 flex items-center gap-2 rounded-t-ds-sm border border-ds-border-subtle bg-ds-app px-2.5 text-ds-text-muted transition-colors duration-ds-fast focus-within:border-ds-focus motion-reduce:transition-none'
 
 export const OPTIONS_MODAL_SEARCH_LABEL_CLASS =
-  'px-px text-xs font-semibold leading-normal text-ds-text-secondary'
+  'sr-only'
 
 export const OPTIONS_MODAL_SEARCH_INPUT_CLASS =
-  'folder-picker-search-input min-h-10 bg-ds-surface-3 placeholder:text-ds-text-muted focus:bg-ds-surface-3 focus-visible:bg-ds-surface-3'
+  'folder-picker-search-input h-[38px] min-w-0 flex-1 border-0 bg-transparent text-sm text-ds-text-primary placeholder:text-ds-text-muted outline-none'
 
 export const OPTIONS_MODAL_RESULTS_CLASS =
-  'ds-scrollbar mt-3 max-h-[360px] overflow-auto border-y border-ds-border-subtle py-1.5 pr-1 [scrollbar-gutter:stable]'
+  'ds-scrollbar max-h-[360px] overflow-auto rounded-b-ds-sm border border-t-0 border-ds-border-subtle bg-ds-app p-1 [scrollbar-gutter:stable]'
 
 export const FOLDER_PICKER_EMPTY_CLASS =
   'grid min-h-[92px] place-items-center rounded-ds-sm px-5 py-5 text-center text-sm leading-[1.6] text-ds-text-muted'

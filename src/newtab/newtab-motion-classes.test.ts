@@ -25,7 +25,7 @@ assert.ok(
 )
 assert.ok(
   bookmarkMenusHost.includes('curator-motion-popover'),
-  'Newtab bookmark menus should use origin-aware popover motion.'
+  'Newtab bookmark forms should use the shared in-place popover transition.'
 )
 
 console.log('Newtab motion class tests passed.')

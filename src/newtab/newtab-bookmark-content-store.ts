@@ -145,12 +145,11 @@ export interface BookmarkBreadcrumbItemViewModel {
 }
 
 // 导航模式的完整视图：面包屑 + 当前层级混排（文件夹卡片在前、直属书签在后）。
-export interface BookmarkNavigationViewModel {
+export interface BookmarkNavigationViewModel extends EmptyFolderState {
   ariaLabel: string
   breadcrumb: BookmarkBreadcrumbItemViewModel[]
   chunkSize: number
   folderCards: BookmarkFolderCardViewModel[]
-  folderId: string
   initialVisibleCount: number
   items: BookmarkTileViewModel[]
 }

@@ -63,7 +63,7 @@ export function Tooltip({
         >
           <BaseTooltip.Popup
             className={cx(
-              't-tooltip pointer-events-none max-w-[260px] select-none rounded-ds-sm border border-ds-border bg-ds-surface-2 px-2 py-1 text-xs font-medium leading-4 text-ds-text-primary [filter:var(--ds-filter-popover)]',
+              't-tooltip pointer-events-none max-w-[260px] select-none rounded-ds-sm ds-popover-surface px-2 py-1 text-xs font-medium leading-4 text-ds-text-primary',
               className
             )}
           >

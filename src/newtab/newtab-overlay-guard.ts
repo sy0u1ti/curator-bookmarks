@@ -10,6 +10,7 @@ import { getNewtabBookmarkInboxView } from './newtab-inbox-popover-store'
 import { getNewtabSettingsDrawerView } from './newtab-settings-drawer-store'
 import { isSettingsDrawerModalViewport } from './settings-drawer-mode'
 import { isNewtabShortcutsOpen } from './newtab-shortcuts-store'
+import { isBookmarkPasteOpen } from './newtab-paste-store'
 import { getWallpaperGalleryModalView } from './wallpaper-gallery-store'
 
 export interface NewtabBlockingOverlayOptions {
@@ -32,7 +33,7 @@ export function hasBlockingNewtabOverlay(
   if (getNewtabSettingsDrawerView().open && (!ignoreNonModalSettingsDrawer || isSettingsDrawerModalViewport())) {
     return true
   }
-  if (getNewtabBookmarkInboxView().open) {
+  if (getNewtabBookmarkInboxView().open || isBookmarkPasteOpen()) {
     return true
   }
   if (getWallpaperGalleryModalView().open) {

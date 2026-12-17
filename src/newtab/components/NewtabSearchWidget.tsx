@@ -11,14 +11,16 @@ import {
   type Ref
 } from 'react'
 import { Icon } from '../../ui/icons/Icon'
+import { BookmarkFavicon } from '../../ui/components/BookmarkFavicon'
 import { Collapsible as BaseCollapsible } from '@base-ui/react/collapsible'
 import { Button } from '../../ui/base/Button'
 import { HighlightedText } from '../../ui/base/HighlightedText'
 import { Input } from '../../ui/base/Input'
 import { NewtabGlassSurface } from './NewtabGlassSurface'
-import { NewtabOpenTabsLens } from './NewtabOpenTabsLens'
+import { getOpenTabOptionId, NewtabOpenTabsLens } from './NewtabOpenTabsLens'
 import { useModifierHoldReveal } from '../../ui/motion/useModifierHoldReveal'
-import { useListFlip } from '../../ui/motion/useListFlip'
+import { revealSearchResult } from '../../ui/motion/continuity'
+import { useSearchResultScroll } from '../../ui/motion/useSearchResultScroll'
 import { getNewtabPrivacyMode } from '../newtab-privacy-store'
 import { getNewtabZenMode } from '../newtab-zen-store'
 import { normalizeSearchHeight, SEARCH_WIDTH_MIN_PX } from '../search-layout'
@@ -32,6 +34,7 @@ import {
 import {
   SEARCH_CHIPS_CLASS,
   SEARCH_CLEAR_BUTTON_CLASS,
+  SEARCH_COMMAND_BUTTON_CLASS,
   SEARCH_FORM_CLASS,
   SEARCH_FORM_PANEL_OPEN_CLASS,
   SEARCH_HINT_CLASS,
@@ -84,6 +87,35 @@ export function NewtabSearchWidget({ view }: { view: NewtabSearchWidgetView }) {
     }
   })
   const shell = view.shell
+  // A low field can leave too little room even for one row and the footer.
+  // Measuring the fixed slot keeps the placement independent of the reveal.
+  useLayoutEffect(() => {
+    const slot = slotRef.current
+    if (!slot || !view.panel.panelVisible) return
+    const scroller = slot.closest('.newtab-shell')
+    const controls = document.getElementById('newtab-settings-trigger')?.parentElement
+    const updateAvailableHeight = () => {
+      const bounds = slot.getBoundingClientRect()
+      const below = window.innerHeight - bounds.bottom - 12
+      const toolbar = controls?.getBoundingClientRect()
+      const right = inputRef.current?.form?.getBoundingClientRect().right ?? bounds.right
+      const toolbarBottom = toolbar && right > toolbar.left ? toolbar.bottom : 0
+      const above = bounds.top - toolbarBottom - 12
+      const opensAbove = below < 152 && above > below
+      const room = Math.floor(opensAbove ? above : below)
+      slot.toggleAttribute('data-results-above', opensAbove)
+      slot.toggleAttribute('data-results-compact', room < 100)
+      slot.style.setProperty('--search-panel-room', `${room}px`)
+    }
+    updateAvailableHeight()
+    window.addEventListener('resize', updateAvailableHeight)
+    scroller?.addEventListener('scroll', updateAvailableHeight, { passive: true })
+    return () => {
+      window.removeEventListener('resize', updateAvailableHeight)
+      scroller?.removeEventListener('scroll', updateAvailableHeight)
+    }
+  }, [view.panel.panelVisible, shell.offsetY, shell.height, shell.width, shell.layoutReady])
+
   const slotStyle = useMemo(() => ({
     '--search-min-width': `${SEARCH_WIDTH_MIN_PX}px`,
     '--search-width': `${shell.width}vw`,
@@ -173,6 +205,17 @@ export function NewtabSearchWidget({ view }: { view: NewtabSearchWidgetView }) {
           <SearchWidgetClearButton view={view} />
           <SearchWidgetSeparator view={view} />
           <SearchWidgetNaturalButton view={view} />
+          <Button
+            className={SEARCH_COMMAND_BUTTON_CLASS}
+            type="button"
+            hidden={view.action.hasInputValue}
+            aria-label="浏览快捷命令"
+            title="浏览快捷命令（在搜索栏输入 /）"
+            onClick={view.interactions.onShowCommands}
+            unstyled
+          >
+            <kbd aria-hidden="true">/</kbd>
+          </Button>
           {view.webSearchEnabled ? <SearchWidgetSubmitButton view={view} /> : null}
         </form>
         <SearchWidgetSuggestionsPanel view={view} />
@@ -194,7 +237,8 @@ function SearchWidgetInput({
   inputRef: Ref<HTMLInputElement>
   view: NewtabSearchWidgetView
 }) {
-  const { combobox, interactions, shell } = view
+  const { combobox, interactions, shell, openTabsLens } = view
+  const activeTab = openTabsLens && !openTabsLens.loading && openTabsLens.tabs[openTabsLens.activeIndex]
 
   return (
     <Input
@@ -207,9 +251,9 @@ function SearchWidgetInput({
       role="combobox"
       aria-label={shell.inputAriaLabel}
       aria-autocomplete="list"
-      aria-controls="newtab-search-suggestions"
+      aria-controls={openTabsLens ? 'newtab-open-tabs-list' : 'newtab-search-suggestions'}
       aria-expanded={combobox.expanded}
-      aria-activedescendant={combobox.activeDescendantId || undefined}
+      aria-activedescendant={activeTab ? getOpenTabOptionId(activeTab.tabId) : combobox.activeDescendantId || undefined}
       onFocus={interactions.onInputFocus}
       onInput={interactions.onInputInput}
       onClick={interactions.onInputCursorChange}
@@ -258,14 +302,17 @@ function SearchWidgetSeparator({ view }: { view: NewtabSearchWidgetView }) {
 
 function SearchWidgetSubmitButton({ view }: { view: NewtabSearchWidgetView }) {
   const { canSubmit } = view.action
+  const label = view.openTabsLens ? '切换标签页'
+    : view.hint.type === 'keys' && view.hint.enter ? view.hint.enter : '提交搜索'
 
   return (
     <Button
       className={SEARCH_SUBMIT_BUTTON_CLASS}
       type="submit"
-      aria-label="搜索网页"
+      aria-label={label}
       aria-disabled={!canSubmit}
-      title="搜索网页"
+      title={label}
+      hidden={!view.action.hasInputValue}
       disabled={!canSubmit}
       unstyled
     >
@@ -316,53 +363,47 @@ function SearchWidgetSuggestionsPanel({ view }: { view: NewtabSearchWidgetView }
 // Keep the outgoing rows intact during the presence exit. The panel itself is
 // already inert/aria-hidden, so query and keyboard semantics still update now.
 const SearchWidgetSuggestionContent = memo(function SearchWidgetSuggestionContent({ view }: { view: NewtabSearchWidgetView }) {
-  const suggestionsRef = useRef<HTMLDivElement | null>(null)
-  const suggestionSignature = (view.suggestions ?? []).map((suggestion) => suggestion.id).join('|')
-  // Typing narrows or reorders the suggestions in place. Rows that survive
-  // travel to their new slot and removed rows leave as fading snapshots.
-  useListFlip(suggestionsRef, {
-    idAttribute: 'data-suggestion-key',
-    itemSelector: '[data-suggestion-key]',
-    signature: suggestionSignature,
-    disabled: !view.panel.panelVisible,
-    duration: 200,
-    keyboardDuration: 120,
-    exitDuration: 100
-  })
+  const activeIndex = view.suggestions.findIndex(suggestion => suggestion.active)
+  const panelRef = useSearchResultScroll(view.suggestionQuery, activeIndex, view.suggestionsPending)
+
   if (view.openTabsLens) {
     return (
-      <div className="newtab-search-panel-content">
+      <div className="newtab-search-panel-content grid-rows-1">
         <NewtabOpenTabsLens view={view.openTabsLens} />
       </div>
     )
   }
+  const hint = (
+    <output className={SEARCH_HINT_CLASS} aria-live="polite">
+      <SearchHint state={view.hint} />
+    </output>
+  )
   return (
-    <div className="newtab-search-panel-content">
-      <div className={SEARCH_CHIPS_CLASS} aria-label="当前搜索条件">
-        <SearchChips chips={view.chips} />
+    <div className="newtab-search-results grid min-h-0 min-w-0 grid-rows-[minmax(0,1fr)_auto]" inert={view.suggestionsPending}>
+      <div className="newtab-search-panel-content" ref={panelRef}>
+        <div className={SEARCH_CHIPS_CLASS} aria-label="当前搜索条件">
+          <SearchChips chips={view.chips} />
+        </div>
+        <div className={SEARCH_SECTION_LABEL_CLASS}>
+          <SearchSectionLabel label={view.sectionLabel} />
+        </div>
+        <div
+          id="newtab-search-suggestions"
+          role="listbox"
+          className={SEARCH_SUGGESTIONS_CLASS}
+          aria-label={view.sectionLabel || '匹配的书签'}
+          aria-busy={view.suggestionsPending || undefined}
+          inert={view.suggestionsPending}
+          hidden={!view.panel.suggestionsVisible}
+        >
+          <SearchSuggestions suggestions={view.suggestions} />
+        </div>
+        {!view.panel.suggestionsVisible ? hint : null}
       </div>
-      <div className={SEARCH_SECTION_LABEL_CLASS}>
-        <SearchSectionLabel label={view.sectionLabel} />
-      </div>
-      <div
-        id="newtab-search-suggestions"
-        role="listbox"
-        className={SEARCH_SUGGESTIONS_CLASS}
-        aria-label="匹配的书签"
-        aria-busy={view.suggestionsPending || undefined}
-        inert={view.suggestionsPending}
-        hidden={!view.panel.suggestionsVisible}
-        ref={suggestionsRef}
-      >
-        <SearchSuggestions suggestions={view.suggestions} />
-      </div>
-      <output className={SEARCH_HINT_CLASS} aria-live="polite">
-        <SearchHint state={view.hint} />
-      </output>
+      {view.panel.suggestionsVisible ? hint : null}
     </div>
   )
 }, (previous, next) => !next.view.panel.panelVisible || previous.view === next.view)
-
 
 function SearchChips({ chips }: { chips: SearchChipViewModel[] }) {
   if (!chips.length) {
@@ -420,7 +461,7 @@ function SearchSuggestions({ suggestions }: { suggestions: SearchSuggestionViewM
     <>
       {suggestions.map((suggestion) => {
         if (suggestion.compact) {
-          const highlightTerms = suggestion.highlightTerm ? [suggestion.highlightTerm] : []
+          const highlightTerms = suggestion.titleTerms ?? []
           return (
             <Button
               id={suggestion.elementId}
@@ -439,14 +480,14 @@ function SearchSuggestions({ suggestions }: { suggestions: SearchSuggestionViewM
               onPointerDown={(event) => {
                 event.preventDefault()
               }}
-              onClick={suggestion.onSelect}
+              onClick={() => suggestion.onSelect()}
               unstyled
               key={suggestion.id}
             >
               <span className="inline-flex size-4 items-center justify-center text-[rgba(245,245,247,0.68)]" aria-hidden="true">
                 {suggestion.icon ? <Icon name={suggestion.icon} size={13} aria-hidden="true" /> : suggestion.mark}
               </span>
-              <span className="flex min-w-0 items-center gap-1.5 overflow-hidden">
+              <span ref={revealSearchResult} className="flex min-w-0 items-center gap-1.5 overflow-hidden">
                 <span className="min-w-0 truncate font-medium text-current">
                   <HighlightedText terms={highlightTerms} text={suggestion.title} />
                 </span>
@@ -476,26 +517,73 @@ function SearchSuggestions({ suggestions }: { suggestions: SearchSuggestionViewM
             tabIndex={-1}
             aria-selected={suggestion.active}
             aria-label={suggestion.ariaLabel}
+            aria-description={suggestion.matchedField ? `${suggestion.matchedField}匹配 · ${suggestion.meta}` : suggestion.meta}
+            aria-keyshortcuts={suggestion.onOpenMenu ? 'Shift+F10' : undefined}
             data-suggestion-key={suggestion.id}
             onPointerDown={(event) => {
               event.preventDefault()
             }}
-            onClick={suggestion.onSelect}
+            onClick={event => suggestion.onSelect(event.ctrlKey || event.metaKey)}
+            onAuxClick={event => {
+              if (event.button === 1 && suggestion.bookmarkUrl) {
+                event.preventDefault()
+                suggestion.onSelect(true)
+              }
+            }}
+            onContextMenu={event => {
+              if (!suggestion.onOpenMenu) return
+              event.preventDefault()
+              event.stopPropagation()
+              suggestion.onOpenMenu(event.clientX, event.clientY)
+            }}
             unstyled
             key={suggestion.id}
           >
-            <span className={getSearchSuggestionMarkClass(Boolean(suggestion.command))} aria-hidden="true">
-              {suggestion.swatchColor ? (
-                <span
-                  className="inline-block size-3.5 shrink-0 rounded-full border border-ds-border-hover"
-                  style={{ backgroundColor: suggestion.swatchColor }}
-                />
-              ) : suggestion.mark}
+            {suggestion.bookmarkUrl ? (
+              <BookmarkFavicon
+                className={getSearchSuggestionMarkClass(false)}
+                title={suggestion.title}
+                url={suggestion.bookmarkUrl}
+                customIcon={suggestion.customIcon}
+              />
+            ) : (
+              <span className={getSearchSuggestionMarkClass(true)} aria-hidden="true">
+                {suggestion.swatchColor ? (
+                  <span
+                    className="inline-block size-3.5 shrink-0 rounded-full border border-ds-border-hover"
+                    style={{ backgroundColor: suggestion.swatchColor }}
+                  />
+                ) : suggestion.icon ? <Icon name={suggestion.icon} size={16} /> : suggestion.mark}
+              </span>
+            )}
+            <span className={SEARCH_SUGGESTION_COPY_CLASS} ref={revealSearchResult}>
+              <strong className={SEARCH_SUGGESTION_TITLE_CLASS}>
+                {suggestion.titleTerms?.length
+                  ? <HighlightedText terms={suggestion.titleTerms} text={suggestion.title} />
+                  : suggestion.title}
+              </strong>
+              <span className={SEARCH_SUGGESTION_META_CLASS}>
+                {suggestion.matchedField ? <span className="newtab-search-field">{suggestion.matchedField}匹配 · </span> : null}
+                {suggestion.metaTerms?.length
+                  ? <HighlightedText terms={suggestion.metaTerms} text={suggestion.meta} />
+                  : suggestion.meta}
+              </span>
             </span>
-            <span className={SEARCH_SUGGESTION_COPY_CLASS}>
-              <strong className={SEARCH_SUGGESTION_TITLE_CLASS}>{suggestion.title}</strong>
-              <span className={SEARCH_SUGGESTION_META_CLASS}>{suggestion.meta}</span>
-            </span>
+            {suggestion.onOpenMenu ? (
+              <span
+                className="newtab-search-more"
+                title="整理书签（Shift + F10）"
+                aria-hidden="true"
+                onClick={event => {
+                  event.preventDefault()
+                  event.stopPropagation()
+                  const rect = event.currentTarget.getBoundingClientRect()
+                  suggestion.onOpenMenu?.(rect.left, rect.bottom)
+                }}
+              >
+                <Icon name="MoreHorizontal" size={16} />
+              </span>
+            ) : null}
           </Button>
         )
       })}
@@ -510,6 +598,18 @@ function SearchSectionLabel({ label }: { label: string }) {
 function SearchHint({ state }: { state: SearchHintState }) {
   if (state.type === 'empty') {
     return null
+  }
+
+  if (state.type === 'keys') {
+    return (
+      <span className="newtab-search-keys">
+        <span><kbd>↑</kbd><kbd>↓</kbd>选择</span>
+        {state.enter ? <span><kbd>Enter</kbd>{state.enter}</span> : null}
+        {state.organize ? <span className="newtab-search-organize-key"><kbd>Shift</kbd><kbd>F10</kbd>整理</span> : null}
+        {state.web ? <span className="newtab-search-web-key"><kbd>{navigator.platform.startsWith('Mac') ? '⌘' : 'Ctrl'}</kbd><kbd>Enter</kbd>{state.web}</span> : null}
+        {state.status ? <span className="ml-auto truncate">{state.status}</span> : null}
+      </span>
+    )
   }
 
   if (state.type === 'webFallback') {

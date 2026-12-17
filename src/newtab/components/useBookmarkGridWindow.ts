@@ -1,6 +1,5 @@
 import {
   useCallback,
-  useEffect,
   useLayoutEffect,
   useRef,
   useState,
@@ -18,16 +17,12 @@ export interface BookmarkGridWindow {
   start: number
 }
 
-interface BookmarkGridMetrics {
-  columns: number
-  measuredTileHeight: number
-  pitch: number
-  rowGap: number
-}
+type BookmarkGridMetrics = Pick<BookmarkGridWindow, 'columns' | 'pitch' | 'rowGap'>
 
 interface ShellViewportSnapshot {
   clientHeight: number
   shellTop: number
+  scrollTop: number
 }
 
 interface ShellViewportCoordinator {
@@ -57,7 +52,8 @@ function subscribeShellViewport(
           const rect = shell.getBoundingClientRect()
           const snapshot: ShellViewportSnapshot = {
             clientHeight: shell.clientHeight || window.innerHeight || 800,
-            shellTop: rect.top
+            shellTop: rect.top,
+            scrollTop: shell.scrollTop
           }
           for (const subscriber of subscribers) {
             subscriber(snapshot)
@@ -68,6 +64,7 @@ function subscribeShellViewport(
     }
     shell.addEventListener('scroll', entry.schedule, { passive: true })
     window.addEventListener('resize', entry.schedule)
+    document.addEventListener('visibilitychange', entry.schedule)
     if (typeof ResizeObserver !== 'undefined') {
       entry.observer = new ResizeObserver(entry.schedule)
       entry.observer.observe(shell)
@@ -85,6 +82,7 @@ function subscribeShellViewport(
     }
     shell.removeEventListener('scroll', coordinator.schedule)
     window.removeEventListener('resize', coordinator.schedule)
+    document.removeEventListener('visibilitychange', coordinator.schedule)
     coordinator.observer?.disconnect()
     shellViewportCoordinators.delete(shell)
   }
@@ -97,19 +95,15 @@ function subscribeShellViewport(
  */
 export function useBookmarkGridWindow({
   dragging,
-  fixedLayout,
   initialWindowSize,
   metricsKey,
   onGridElement,
-  showTitles,
   totalSlots
 }: {
   dragging: boolean
-  fixedLayout: boolean
   initialWindowSize: number
   metricsKey: string
   onGridElement?: (element: HTMLElement | null) => void
-  showTitles: boolean
   totalSlots: number
 }): { gridWindow: BookmarkGridWindow; setGridElement: (element: HTMLElement | null) => void } {
   const elementRef = useRef<HTMLElement | null>(null)
@@ -123,47 +117,27 @@ export function useBookmarkGridWindow({
   }))
   const draggingRef = useRef(dragging)
 
-  useLayoutEffect(() => {
-    draggingRef.current = dragging
-  }, [dragging])
-
   const setGridElement = useCallback((element: HTMLElement | null) => {
     elementRef.current = element
     metricsRef.current = null
     onGridElement?.(element)
   }, [onGridElement])
 
-  const readMetrics = useCallback((element: HTMLElement, gridWidth: number): BookmarkGridMetrics => {
+  const readMetrics = useCallback((element: HTMLElement): BookmarkGridMetrics => {
     const cached = metricsRef.current
-    if (cached && cached.measuredTileHeight > 0) {
-      return cached
-    }
-    const firstTile = element.querySelector<HTMLElement>(':scope > .bookmark-tile:not(.bookmark-drag-ghost)')
-    const measuredTileHeight = firstTile?.offsetHeight || 0
-    if (cached && measuredTileHeight === 0) {
-      return cached
-    }
+    if (cached) return cached
+    // Use the resolved tracks, including auto-fill and narrow screen overrides.
+    // The same CSS row size applies even when all tiles are offscreen.
     const styles = getComputedStyle(element)
-    const configuredColumns = Math.max(1, Math.round(Number(styles.getPropertyValue('--icon-columns')) || 1))
+    const tracks = styles.gridTemplateColumns.split(/\s+/).map(Number.parseFloat).filter(Number.isFinite)
+    const columns = tracks.length || Number(styles.getPropertyValue('--icon-columns')) || 1
     const rowGap = Number.parseFloat(styles.rowGap) || 0
-    const shellSize = Number.parseFloat(styles.getPropertyValue('--icon-shell-size')) || 48
-    const pitch = (measuredTileHeight || shellSize + (showTitles ? 18 : 16)) + rowGap
-    const columnGap = Number.parseFloat(styles.getPropertyValue('--icon-column-gap')) || 0
-    const tileWidth = Number.parseFloat(styles.getPropertyValue('--icon-tile-width')) || 0
-    const columns = fixedLayout
-      ? configuredColumns
-      : Math.max(1, tileWidth > 0 && gridWidth > 0
-        ? Math.floor((gridWidth + columnGap) / (tileWidth + columnGap))
-        : configuredColumns)
-    const nextMetrics: BookmarkGridMetrics = {
-      columns,
-      measuredTileHeight,
-      pitch,
-      rowGap
-    }
+    const height = Number.parseFloat(styles.gridAutoRows) ||
+      (Number.parseFloat(styles.getPropertyValue('--icon-shell-size')) || 48) + 16
+    const nextMetrics = { columns, pitch: height + rowGap, rowGap }
     metricsRef.current = nextMetrics
     return nextMetrics
-  }, [fixedLayout, showTitles])
+  }, [])
 
   const measureWindow = useCallback((shellSnapshot?: ShellViewportSnapshot) => {
     const element = elementRef.current
@@ -171,9 +145,10 @@ export function useBookmarkGridWindow({
       return
     }
     const gridRect = element.getBoundingClientRect()
-    const { columns, pitch, rowGap } = readMetrics(element, gridRect.width)
+    const { columns, pitch, rowGap } = readMetrics(element)
     const totalRows = Math.max(1, Math.ceil(totalSlots / columns))
     let viewportHeight = shellSnapshot?.clientHeight || window.innerHeight || 800
+    let scrollTop = shellSnapshot?.scrollTop ?? 0
     let viewTop = 0
     let gridHeight = totalRows * pitch
     if (shellSnapshot) {
@@ -184,6 +159,7 @@ export function useBookmarkGridWindow({
       if (shell) {
         const shellRect = shell.getBoundingClientRect()
         viewportHeight = shell.clientHeight || viewportHeight
+        scrollTop = shell.scrollTop
         viewTop = shellRect.top - gridRect.top
         gridHeight = gridRect.height || gridHeight
       }
@@ -205,19 +181,21 @@ export function useBookmarkGridWindow({
         Math.ceil(Math.max(0, viewBottom) / pitch) + BOOKMARK_GRID_WINDOW_OVERSCAN_ROWS
       )
     }
-    let start = Math.max(0, Math.min(startRow * columns, totalSlots))
-    let end = Math.min(totalSlots, Math.max(start, endRow * columns))
-    if (initialWindowSize > 0) {
-      // The preboot snapshot covers the first rendered grid; keep its window
-      // pinned to the top so the handoff always finds matching tiles.
+    // An empty window must not reserve a final row or its trailing gap.
+    let start = startRow < endRow ? startRow * columns : 0
+    let end = startRow < endRow ? Math.min(totalSlots, endRow * columns) : 0
+    if (initialWindowSize > 0 && scrollTop === 0) {
+      // The snapshot needs the first tiles only at the top. Pinning start to
+      // zero during scrolling would mount every row the user has passed.
       start = 0
       end = Math.max(end, Math.min(totalSlots, initialWindowSize))
     }
     setGridWindow((previous) => {
-      const next: BookmarkGridWindow = draggingRef.current
+      const keepDragWindow = draggingRef.current && previous.end > previous.start
+      const next: BookmarkGridWindow = keepDragWindow
         // A drag keeps every tile it has mounted: insertion-index math walks
         // the rendered tiles, so the window may only grow until the drop.
-        ? { columns, end: Math.max(previous.end, end), pitch, rowGap, start: Math.min(previous.start, start) }
+        ? { columns, end: Math.max(previous.end, end), pitch, rowGap, start: end ? Math.min(previous.start, start) : previous.start }
         : { columns, end, pitch, rowGap, start }
       if (
         previous.start === next.start &&
@@ -233,23 +211,14 @@ export function useBookmarkGridWindow({
   }, [initialWindowSize, readMetrics, totalSlots])
 
   useLayoutEffect(() => {
+    const wasDragging = draggingRef.current
+    draggingRef.current = dragging
+    if (wasDragging && !dragging && initialWindowSize < totalSlots) measureWindow()
+  }, [dragging, initialWindowSize, measureWindow, totalSlots])
+
+  useLayoutEffect(() => {
     metricsRef.current = null
-    const allPinnedVisible = initialWindowSize >= totalSlots
-    if (allPinnedVisible) {
-      setGridWindow((previous) => {
-        if (previous.start === 0 && previous.end === totalSlots) {
-          return previous
-        }
-        return {
-          columns: previous.columns,
-          end: totalSlots,
-          pitch: previous.pitch,
-          rowGap: previous.rowGap,
-          start: 0
-        }
-      })
-      return
-    }
+    if (initialWindowSize >= totalSlots) return
     const element = elementRef.current
     if (!element) {
       return
@@ -277,7 +246,7 @@ export function useBookmarkGridWindow({
     const observer = typeof ResizeObserver === 'undefined'
       ? null
       : new ResizeObserver(scheduleElementResize)
-    observer?.observe(element)
+    observer?.observe(element, { box: 'border-box' })
     return () => {
       if (resizeFrame) {
         window.cancelAnimationFrame(resizeFrame)
@@ -290,11 +259,12 @@ export function useBookmarkGridWindow({
     }
   }, [initialWindowSize, measureWindow, metricsKey, totalSlots])
 
-  const pinnedEnd = Math.min(initialWindowSize, totalSlots)
-  if (pinnedEnd > 0 && (gridWindow.start !== 0 || gridWindow.end < pinnedEnd)) {
-    return { gridWindow: { ...gridWindow, start: 0, end: Math.max(gridWindow.end, pinnedEnd) }, setGridElement }
+  // Returning to a folder via the breadcrumb needs its cards in this commit
+  // so the navigation effect can restore the clicked card's focus.
+  return {
+    gridWindow: initialWindowSize >= totalSlots ? { ...gridWindow, start: 0, end: totalSlots } : gridWindow,
+    setGridElement
   }
-  return { gridWindow, setGridElement }
 }
 
 export function getGridWindowPadding(gridWindow: BookmarkGridWindow, totalSlots: number): CSSProperties | undefined {

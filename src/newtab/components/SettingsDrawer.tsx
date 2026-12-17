@@ -903,6 +903,7 @@ const SourceSettingsSection = memo(function SourceSettingsSection({
     idAttribute: 'data-folder-candidate-key',
     itemSelector: '[data-folder-candidate-key]',
     signature: candidateSignature,
+    scope: folderSource.candidateQuery,
     disabled: !candidatesExpanded || folderSource.candidates.type !== 'items',
     maxItems: 80,
     duration: 200,

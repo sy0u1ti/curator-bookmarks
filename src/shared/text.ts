@@ -18,6 +18,10 @@ export function normalizeText(value: unknown): string {
     : lowered
 }
 
+export function isBareWebAddress(value: string): boolean {
+  return /^(?:(?:[\p{L}\p{N}-]+\.)+[\p{L}]{2,}|localhost|\d{1,3}(?:\.\d{1,3}){3})(?::\d+)?(?:[/?#]\S*)?$/iu.test(value)
+}
+
 export function stripCommonUrlPrefix(value: unknown): string {
   if (!value) {
     return ''

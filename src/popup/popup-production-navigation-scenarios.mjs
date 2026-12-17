@@ -31,9 +31,11 @@ async function loadIsolatedProductionDocument(page, url, origin, surface) {
     fetch(`${origin}/${surface}.css`).then(response => response.text()),
     fetch(`${origin}/io.js`).then(response => response.text()),
     fetch(`${origin}/popup-production-navigation.fixture.js`).then(response => response.text()),
-    fetch(`${origin}/src/assets/icon128.png`).then(response => response.arrayBuffer())
+    fetch(`${origin}/src/assets/icon32.png`).then(response => response.arrayBuffer())
   ])
-  const image = `data:image/png;base64,${Buffer.from(icon).toString('base64')}`
+  // The favicon endpoint receives query parameters. Appending those to
+  // base64 breaks decoding, while percent-encoded PNG bytes remain readable.
+  const image = `data:image/png,${Buffer.from(icon).toString('hex').replace(/../g, '%$&')}`
   const inlineScript = `window.__curatorFixtureIcon=${JSON.stringify(image)};\n{${io}}\n${script}`
     .replaceAll('../assets/icon128.png', image).replaceAll('</script', '<\\/script')
   const document = html.replace(/<link rel="stylesheet" href="\/(?:popup|sidepanel)\.css">/,

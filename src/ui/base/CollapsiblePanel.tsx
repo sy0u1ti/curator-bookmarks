@@ -1,4 +1,3 @@
-import { connectDisclosureContent } from '../motion/disclosure-flow'
 import { Collapsible as BaseCollapsible } from '@base-ui/react/collapsible'
 import { forwardRef, useContext, type ComponentPropsWithoutRef, type ReactNode } from 'react'
 import { cx } from './utils'
@@ -16,7 +15,7 @@ export const CollapsiblePanel = forwardRef<HTMLDivElement, CollapsiblePanelProps
     const changed = useContext(CollapsibleMotionContext)
     return (
       <BaseCollapsible.Panel ref={ref} keepMounted={keepMounted} className="t-acc-panel" data-motion-initial={!changed || undefined} {...props}>
-        <div ref={connectDisclosureContent} className="t-acc-panel-inner">
+        <div className="t-acc-panel-inner">
           <div className={cx('t-acc-panel-content pt-2', className)}>
             {children}
           </div>

@@ -31,6 +31,8 @@ const SHORTCUT_SECTIONS: readonly ShortcutSection[] = [
     columns: 2,
     entries: [
       { id: 'focus-search', keys: ['/'], description: '聚焦搜索栏' },
+      { id: 'paste-links', keys: ['Ctrl / ⌘', 'V'], joiner: '+', description: '粘贴多行链接，预览后批量收藏' },
+      { id: 'undo-bookmark', keys: ['Ctrl / ⌘', 'Z'], joiner: '+', description: '撤销提示中的书签操作' },
       { id: 'toggle-zen', keys: ['Alt', 'Z'], joiner: '+', description: '切换禅意壁纸模式' },
       { id: 'toggle-privacy', keys: ['Alt', 'P'], joiner: '+', description: '切换演示隐私护盾' },
       { id: 'peek-bookmark', keys: ['Alt', 'I'], joiner: '+', description: '速览聚焦书签摘要与笔记' },
@@ -50,7 +52,7 @@ const SHORTCUT_SECTIONS: readonly ShortcutSection[] = [
         id: 'command-palette',
         keys: ['>', '/tabs', '/reminders'],
         joiner: '/',
-        description: '打开命令面板，或直达打开标签页与书签回看提醒'
+        description: '输入 / 或 > 浏览命令，也可直达标签页与回看提醒'
       },
       { id: 'site-bangs', keys: ['!gh', '!zh', '!mdn'], joiner: '/', description: '站内直搜（支持自定义）' },
       { id: 'math-unit-color', keys: ['128 * 3.5', '10km to mi', '#3b82f6'], joiner: '/', description: '计算与换算' },
@@ -67,14 +69,14 @@ const SHORTCUT_SECTIONS: readonly ShortcutSection[] = [
     entries: [
       { id: 'omnibox-search', keys: ['cb '], description: '地址栏输入 cb 全局拼音与备注搜书签' },
       { id: 'popup-filters', keys: ['site:', 'tag:', 'has:notes', 'after:7d'], joiner: '/', description: '弹窗支持多维语法筛选' },
-      { id: 'bookmark-context', keys: ['书签右键'], description: '一键加入稍后阅读、设置定期提醒或生成二维码' },
+      { id: 'bookmark-context', keys: ['Shift', 'F10'], description: '整理选中的搜索结果，也可右键书签加入稍后阅读或设置提醒' },
       { id: 'selection-quote', keys: ['划词右键'], description: '网页划词右键一键摘录原文到书签备注' }
     ]
   }
 ]
 
 const KEYCAP_CLASS =
-  'inline-flex max-w-full items-center break-all rounded-ds-sm border border-ds-border-subtle bg-ds-surface-2/90 px-1.5 py-0.5 font-mono text-[11px] font-medium leading-4 text-ds-text-primary shadow-[inset_0_-1px_0_var(--ds-border)]'
+  'inline-flex max-w-full items-center break-all rounded-ds-xs border border-ds-border-subtle bg-ds-app px-1.5 py-0.5 font-mono text-[11px] font-medium leading-4 text-ds-text-primary'
 
 function ShortcutKeyGroup({ keys, joiner }: Pick<ShortcutEntry, 'keys' | 'joiner'>) {
   return (
@@ -109,15 +111,15 @@ export function NewtabShortcutsModal() {
         keepMounted={false}
         className="fixed inset-0 z-[10100] flex items-center justify-center p-3 sm:p-4"
       >
-        <DialogBackdrop className="absolute inset-0 bg-black/45" />
+        <DialogBackdrop className="absolute inset-0 bg-ds-overlay" />
         <DialogPanel
           id="newtab-shortcuts-dialog"
           role="dialog"
           aria-modal="true"
           aria-label="快捷键与效率指令速查"
-          className="relative z-10 flex w-[min(94vw,740px)] max-h-[82vh] flex-col overflow-hidden rounded-ds-dialog border text-ds-text-primary shadow-ds-dialog outline-none"
+          className="relative z-10 flex w-[min(94vw,740px)] max-h-[82vh] flex-col overflow-hidden rounded-ds-workspace border text-ds-text-primary shadow-ds-dialog outline-none"
         >
-        <header className="flex shrink-0 items-center justify-between gap-3 border-b border-ds-border-subtle px-4 py-3.5 sm:px-5 sm:py-4">
+        <header className="flex shrink-0 items-center justify-between gap-3 px-4 pt-3 sm:px-5 sm:pt-4">
           <div className="flex min-w-0 items-center gap-2.5">
             <Icon name="Keyboard" size={16} className="shrink-0 text-ds-text-secondary" aria-hidden="true" />
             <h2
@@ -143,7 +145,7 @@ export function NewtabShortcutsModal() {
               aria-labelledby={`shortcuts-section-${section.id}`}
               className="py-3.5 first:pt-2 last:pb-2"
             >
-              <div className="mb-3 flex items-center gap-2">
+              <div className="mb-1.5 flex items-center gap-2">
                 <Icon
                   name={section.icon}
                   size={14}
@@ -161,14 +163,14 @@ export function NewtabShortcutsModal() {
               <ul
                 className={
                   section.columns === 2
-                    ? 'm-0 grid list-none grid-cols-1 gap-1.5 p-0 sm:grid-cols-2'
-                    : 'm-0 grid list-none grid-cols-1 gap-1.5 p-0'
+                    ? 'm-0 grid list-none grid-cols-1 gap-x-8 p-0 sm:grid-cols-2'
+                    : 'm-0 grid list-none grid-cols-1 p-0'
                 }
               >
                 {section.entries.map((entry) => (
                   <li
                     key={entry.id}
-                    className="flex min-w-0 flex-wrap items-center justify-between gap-x-3 gap-y-1.5 rounded-ds-sm border border-ds-border-subtle/60 bg-ds-surface-2/45 px-3 py-2"
+                    className="flex min-h-8 min-w-0 flex-wrap items-center justify-between gap-x-3 gap-y-1.5 py-1"
                   >
                     <ShortcutKeyGroup keys={entry.keys} joiner={entry.joiner} />
                     <span className="min-w-0 break-words text-xs leading-5 text-ds-text-secondary">

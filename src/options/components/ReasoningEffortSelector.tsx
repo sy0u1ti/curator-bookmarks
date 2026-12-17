@@ -51,8 +51,7 @@ const TRACK_HEIGHT_PX = 28
 const TRACK_CAP_INSET_PX = (KNOB_DIAMETER_PX - TRACK_HEIGHT_PX) / 2
 
 const PANEL_CLASS = cx(
-  'reasoning-effort-popover !block !w-[var(--anchor-width)] !min-w-0 !max-w-[calc(100vw-24px)] !overflow-hidden !rounded-ds-lg !border-ds-border !bg-ds-surface-2 !p-0',
-  '[filter:var(--ds-filter-popover)]',
+  'reasoning-effort-popover !block !w-[var(--anchor-width)] !min-w-0 !max-w-[calc(100vw-24px)] !overflow-hidden !p-0',
   OPTIONS_REDUCED_MOTION_SURFACE_CLASS
 )
 

@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState, type RefCallback } from 'react'
 import { shouldSkipMotion } from '../../shared/motion'
-import { CONTINUITY_EASE_REORDER, CONTINUITY_EASE_SETTLE, readBoxRect, type BoxRect } from './continuity'
+import { CONTINUITY_EASE_REORDER, CONTINUITY_EASE_SETTLE, readBoxRect, revealSearchResult, type BoxRect } from './continuity'
 import { reconcileListExit, type ListExitEntry } from './list-exit-state'
 
 export type { ListExitEntry } from './list-exit-state'
@@ -20,6 +20,8 @@ export function useListExit<T>(
   const callbacks = useRef(new Map<string, RefCallback<HTMLDivElement>>())
   const work = useRef(new Map<string, ExitWork<T>>())
   const layout = useRef(new Map<string, { rect: BoxRect }>())
+  const layoutScope = useRef(scope)
+  const previousInput = useRef(state.input)
   const resizeGuard = useRef(0)
   const widthRef = useRef(typeof window !== 'undefined' ? window.innerWidth : 0)
   const retain = !shouldSkipMotion()
@@ -99,6 +101,25 @@ export function useListExit<T>(
     }
     const previous = layout.current
     layout.current = next
+    // Removing a finished exit only changes the mounted rows. Their CSS grid
+    // has already closed the gap, so replaying the old positions would jump back.
+    const inputChanged = previousInput.current !== state.input
+    previousInput.current = state.input
+    if (!inputChanged) return
+    const scopeChanged = layoutScope.current !== state.scope
+    layoutScope.current = state.scope
+    // A new filter has its own positions. Only fresh matches need a reveal.
+    if (scopeChanged) {
+      const cancelReveals: Array<() => void> = []
+      for (const key of next.keys()) {
+        if (previous.has(key)) continue
+        const cancel = revealSearchResult(nodes.current.get(key) ?? null)
+        if (cancel) cancelReveals.push(cancel)
+      }
+      return () => {
+        for (const cancel of cancelReveals) cancel()
+      }
+    }
     if (!previous.size || now < resizeGuard.current || shouldSkipMotion()) return
 
     const keyboard = typeof document !== 'undefined' && document.documentElement.dataset.motionInput === 'keyboard'
@@ -134,7 +155,7 @@ export function useListExit<T>(
         { duration, easing: CONTINUITY_EASE_REORDER }
       )
     }
-  }, [state.entries])
+  }, [state.entries, state.input, state.scope])
 
   useEffect(() => () => {
     for (const task of work.current.values()) task.cancel()

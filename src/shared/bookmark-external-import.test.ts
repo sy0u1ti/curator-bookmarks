@@ -4,9 +4,41 @@ import { buildBookmarkHtmlExport, type BookmarkHtmlNode } from './bookmark-html.
 import { buildBookmarkMarkdownExport } from './bookmark-markdown.js'
 import {
   detectExternalBookmarkFormat,
-  parseExternalBookmarksFile
+  parseExternalBookmarksFile,
+  parsePastedBookmarks
 } from './bookmark-external-import.js'
 import { buildDuplicateKey } from './text.js'
+
+test('paste review merges exact URLs, keeps distinct routes and prefers a supplied link title', () => {
+  const result = parsePastedBookmarks([
+    'https://EXAMPLE.org:443/Guide#intro',
+    '- [阅读指南](https://example.org/Guide#intro) [第二章](https://example.org/Guide#two)',
+    '1. www.example.org/docs/%E8%AE%BE%E8%AE%A1',
+    '<https://example.org/Guide#intro>',
+    '[API \\[v2\\]](https://example.org/api(v2)?q=A)',
+    'https://example.org/api(v2)?q=a',
+    'https://例子.测试/'
+  ].join('\r\n'))
+  assert.deepEqual(result.items.slice(0, 4), [
+    { title: '阅读指南', url: 'https://example.org/Guide#intro' },
+    { title: '第二章', url: 'https://example.org/Guide#two' },
+    { title: '设计 · example.org', url: 'https://www.example.org/docs/%E8%AE%BE%E8%AE%A1' },
+    { title: 'API [v2]', url: 'https://example.org/api(v2)?q=A' }
+  ])
+  assert.equal(result.items.length, 6)
+  assert.equal(result.repeats, 2)
+  assert.equal(result.skipped, 0)
+})
+
+test('paste review skips credentials, scripts, code, images, and malformed addresses', () => {
+  const result = parsePastedBookmarks([
+    '# Links', '```', 'https://example.org/code', '```',
+    '> https://example.org/quote', '[bad](javascript:alert(1))', 'https://a:b@example.org',
+    '![image](https://example.org/image.png)', 'http://no host/', 'plain text', 'example.org'
+  ].join('\n'))
+  assert.deepEqual(result.items, [{ title: 'example.org', url: 'https://example.org/' }])
+  assert.equal(result.skipped, 5)
+})
 
 test('parses Netscape bookmark HTML with nested folders, TAGS, DD notes, entities, and skips non-http URLs', () => {
   const html = [

@@ -1347,7 +1347,7 @@ function testModelReasoningProfiles(): void {
     resolveReasoningEffortForModel('group/auto-deepseek-v4-1-flash', 'xhigh') === 'high',
     'DeepSeek V4.1 Flash xhigh alias should canonicalize to high'
   )
-  assert(getModelReasoningProfile('qwen3-max').supported, 'unknown gateways should retain explicit compatible effort controls')
+  assert(!getModelReasoningProfile('qwen3-max').supported, 'unknown gateways must not invent Qwen effort controls')
   assert(getModelReasoningProfile('grok-4.3').supported, 'grok 4.3 should support effort')
   assert(!getModelReasoningProfile('grok-4').supported, 'legacy grok-4 rejects reasoning_effort')
   assert(getModelReasoningProfile('claude-sonnet-5').supported, 'claude via openrouter maps effort')
@@ -1360,7 +1360,7 @@ function testModelReasoningProfiles(): void {
       getModelReasoningProfile('claude-sonnet-4-6').levels.includes('max'),
     'claude sonnet 4.6 should expose max without xhigh'
   )
-  assert(getModelReasoningProfile('my-house-model').supported, 'unknown models fall back to standard levels')
+  assert(getModelReasoningProfile('my-house-model').levels.join(',') === 'default', 'custom models without metadata keep provider defaults')
   assert(getReasoningEffortOptions('gpt-5').length === 4, 'gpt-5 should expose four actual strength levels')
   assert(getReasoningEffortOptions('gpt-5.6-sol').length === 6, 'gpt-5.6 should expose off plus five strength levels')
   assert(resolveReasoningEffortForModel('gpt-4o', 'high') === 'default', 'unsupported model resolves to default')
@@ -1647,8 +1647,8 @@ function testModelReasoningProfiles(): void {
   for (const model of ['gemini-5-pro', 'deepseek-v5', 'grok-5', 'glm-6']) {
     const profile = getModelReasoningProfile(model)
     assert(
-      profile.supported && profile.source === 'fallback',
-      `unlisted future model ${model} should fall back to adjustable levels instead of being disabled`
+      !profile.supported && profile.source === 'fallback' && profile.levels.join(',') === 'default',
+      `unlisted future model ${model} should not advertise guessed effort levels`
     )
   }
 
@@ -2451,7 +2451,7 @@ async function testSharedRequestDeadline(): Promise<void> {
 async function testReasoningEffortInjection(): Promise<void> {
   const chatCalls: Array<Record<string, any>> = []
   await requestStructuredAiOutput<Record<string, unknown>>({
-    settings: { ...getSettings('chat_completions'), reasoningEffort: 'low' },
+    settings: { ...getSettings('chat_completions'), model: 'gpt-5', reasoningEffort: 'low' },
     schema: SAMPLE_SCHEMA,
     schemaName: 'sample',
     systemPrompt: 'system',
@@ -2465,7 +2465,7 @@ async function testReasoningEffortInjection(): Promise<void> {
 
   const responsesCalls: Array<Record<string, any>> = []
   await requestStructuredAiOutput<Record<string, unknown>>({
-    settings: { ...getSettings('responses'), reasoningEffort: 'high' },
+    settings: { ...getSettings('responses'), model: 'gpt-5', reasoningEffort: 'high' },
     schema: SAMPLE_SCHEMA,
     schemaName: 'sample',
     systemPrompt: 'system',
@@ -2516,7 +2516,7 @@ async function testReasoningEffortRejection(): Promise<void> {
   const calls: Array<Record<string, any>> = []
   const error = await assertRejectsKind(async () => {
     await requestStructuredAiOutput<Record<string, unknown>>({
-      settings: { ...getSettings('chat_completions'), reasoningEffort: 'medium' },
+      settings: { ...getSettings('chat_completions'), model: 'gpt-5', reasoningEffort: 'medium' },
       schema: SAMPLE_SCHEMA,
       schemaName: 'sample',
       systemPrompt: 'system',

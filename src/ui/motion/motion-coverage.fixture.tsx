@@ -6,6 +6,7 @@ import { CheckboxControl } from '../base/Checkbox'
 import { CollapsiblePanel, CollapsibleRoot, CollapsibleTrigger } from '../base/Collapsible'
 import { DialogBackdrop, DialogClose, DialogOverlay, DialogPanel, DialogTitle } from '../base/Dialog'
 import { InlineMenu } from '../base/InlineMenu'
+import { Popover } from '../base/Popover'
 import { Select } from '../base/Select'
 import { SliderControl } from '../base/Slider'
 import { SwitchControl } from '../base/Switch'
@@ -29,6 +30,10 @@ function Fixture() {
         { value: 'disabled', label: 'Disabled choice', disabled: true }
       ]} />
       <Select ariaLabel="Disabled select" disabled options={[{ value: 'alpha', label: 'Alpha' }]} defaultValue="alpha" />
+      <Popover id="motion-popover" align="end" sideOffset={10} triggerId="popover-trigger"
+        trigger={<Button size="sm" style={{ width: 276 }}>Settings</Button>}>
+        <label style={{ width: 280 }}>Concurrency <input type="number" defaultValue={2} /></label>
+      </Popover>
       <div style={{ display: 'flex', flexWrap: 'wrap', gap: 24, alignItems: 'center' }}>
         <Button id="motion-button">Press</Button>
         <Button unstyled id="motion-unstyled-button" className="rounded-ds-sm bg-ds-surface-3 px-3 py-2">Unstyled</Button>

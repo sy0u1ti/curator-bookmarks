@@ -162,8 +162,8 @@ test('icons route through src/ui/icons/Icon.tsx with decorative chevrons exclude
     const rel = norm(file)
     const source = await readFile(file, 'utf8')
     assert.doesNotMatch(source, /\bChevron(?:Down|Up|Left|Right)\b/, `${rel} must not use decorative chevron icons`)
-    if (rel !== 'src/ui/icons/icon-map.ts') {
-      assert.doesNotMatch(source, /from\s+['"](?:lucide-react|reicon-react)['"]/, `${rel} must import Icon from src/ui/icons/Icon instead of direct icon libraries`)
+    if (!rel.startsWith('src/ui/icons/')) {
+      assert.doesNotMatch(source, /from\s+['"](?:lucide-react|reicon-react|kubai-icons(?:-react)?(?:\/[^'"]*)?)['"]/, `${rel} must import Icon from src/ui/icons/Icon instead of direct icon libraries`)
     }
   }
   const selectSrc = await read('src/ui/base/Select.tsx')

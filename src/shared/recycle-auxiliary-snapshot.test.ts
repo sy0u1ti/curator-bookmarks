@@ -201,6 +201,76 @@ function createRecycleEnvironment(initialStore: Record<string, unknown>, initial
   }
 }
 
+test('folder deletion rechecks nested contents after staging and rolls back only its own recycle records', async () => {
+  const previous = { recycleId: 'older', deletedAt: Date.now(), url: 'https://example.test/older' }
+  const env = createRecycleEnvironment({ [STORAGE_KEYS.recycleBin]: [previous] }, {
+    id: '0', title: '', syncing: false, children: [{
+      id: '1', parentId: '0', title: '书签栏', syncing: false, children: [{
+        id: 'folder', parentId: '1', title: '资料', syncing: false, children: [{
+          id: 'nested', parentId: 'folder', title: '文档', syncing: false, children: [
+            { id: 'initial', parentId: 'nested', title: '初稿', syncing: false, url: 'https://example.test/doc' }
+          ]
+        }]
+      }]
+    }]
+  })
+  try {
+    const folder = env.findBookmarkById('folder')!
+    const initial = structuredClone(folder)
+    const nested = env.findBookmarkById('nested')!
+    env.setFailSetPredicate(payload => {
+      const records = payload[STORAGE_KEYS.recycleBin]
+      if (Array.isArray(records) && records.length > 1) {
+        nested.children!.push({ id: 'added', parentId: 'nested', title: '新增', syncing: false, url: 'https://example.test/new' })
+      }
+      return null
+    })
+    await assert.rejects(deleteFolderTreeToRecycle(initial), /文件夹内容或位置已变化/)
+    assert.deepEqual(env.collectBookmarkIds('folder'), ['initial', 'added'])
+    assert.deepEqual(await loadRecycleBinEntries(), [previous])
+
+    env.setFailSetPredicate(null)
+    const beforeEdit = structuredClone(folder)
+    env.findBookmarkById('initial')!.url = 'https://example.test/revised'
+    await assert.rejects(deleteFolderTreeToRecycle(beforeEdit), /文件夹内容或位置已变化/)
+    assert.deepEqual(await loadRecycleBinEntries(), [previous])
+    const removed = await deleteFolderTreeToRecycle(structuredClone(folder))
+    assert.equal(removed.bookmarkCount, 2)
+    assert.equal(env.findBookmarkById('folder'), null)
+    env.store[STORAGE_KEYS.newTabFolderSettings] = {
+      selectedFolderIds: ['nested', '1', 'folder'], browseMode: 'navigation'
+    }
+    const restored = await restoreFolderTreeFromUndo(removed.blueprint)
+    const restoredNested = env.findBookmarkById(restored.id)!.children![0]
+    assert.deepEqual(env.store[STORAGE_KEYS.newTabFolderSettings], {
+      selectedFolderIds: [restoredNested.id, '1', restored.id], browseMode: 'navigation'
+    })
+  } finally {
+    env.restoreChrome()
+  }
+})
+
+test('moving or renaming a bookmark after selection cancels a stale single deletion', async () => {
+  const url = 'https://example.test/doc'
+  const env = createRecycleEnvironment({}, {
+    id: '0', title: '', syncing: false, children: [{
+      id: '1', parentId: '0', title: '书签栏', syncing: false, children: [
+        { id: 'doc', parentId: '1', title: '新标题', syncing: false, url }
+      ]
+    }]
+  })
+  try {
+    const entry = { bookmarkId: 'doc', url, recycleId: 'stale', deletedAt: Date.now() }
+    for (const fields of [{ parentId: '1', title: '旧标题' }, { parentId: '2', title: '新标题' }]) {
+      assert.equal(await deleteBookmarkToRecycle('doc', { ...entry, ...fields }, { expectedUrl: url }), false)
+      assert.deepEqual(await loadRecycleBinEntries(), [])
+      assert.equal(env.findBookmarkById('doc')?.title, '新标题')
+    }
+  } finally {
+    env.restoreChrome()
+  }
+})
+
 test('single delete and undo restore rebinds reminders, alarm, workspace pins at index, and read-later link', async () => {
   const futureRemindAt = Date.now() + 3_600_000
   const remindersInit = upsertBookmarkReminder(

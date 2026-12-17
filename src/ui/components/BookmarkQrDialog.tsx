@@ -266,13 +266,13 @@ export function BookmarkQrDialog({
       portalContainer={resolvedPortalContainer}
       className="fixed inset-0 z-[10100] flex items-center justify-center"
     >
-      <DialogBackdrop className={cx('absolute inset-0', hasSurfaceMaterial ? 'bg-black/45' : 'bg-ds-overlay')} />
+      <DialogBackdrop className="absolute inset-0 bg-ds-overlay" />
       <DialogPanel
         id="bookmark-qr-dialog"
         ref={panelRef}
         className={cx(
-          'relative z-10 flex max-h-[calc(100%_-_24px)] w-full flex-col overflow-hidden border ds-inset-card text-ds-text-primary shadow-ds-dialog outline-none',
-          hasSurfaceMaterial ? 'rounded-ds-dialog' : 'rounded-ds-card border-ds-border bg-ds-surface-2',
+          'relative z-10 flex max-h-[calc(100%_-_24px)] w-full flex-col overflow-hidden rounded-ds-modal ds-inset-card text-ds-text-primary outline-none',
+          hasSurfaceMaterial ? 'border shadow-ds-dialog' : 'ds-modal-surface',
           compact
             ? 'max-w-[min(320px,calc(100%_-_24px))]'
             : 'max-w-[min(352px,calc(100%_-_24px))]'

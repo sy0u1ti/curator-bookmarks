@@ -437,7 +437,9 @@ assert.ok(
 
 assert.ok(
   /const \[startup, customIcons\] = await Promise\.all\(\[\s*consumeNewtabStartupData\(\)/.test(controller) &&
-    controller.includes('const stored = settingsPersistence.hydrate({ ...startup.stored, ...newTabRefreshStorageChanges })') &&
+    controller.includes('const rawSettings = { ...startup.stored, ...newTabRefreshStorageChanges }') &&
+    controller.includes('const stored = settingsPersistence.hydrate(rawSettings)') &&
+    controller.includes('!hasExplicitFolderSelection(rawSettings[STORAGE_KEYS.newTabFolderSettings])') &&
     newtabStartupData.indexOf('reconcilePendingNewtabSettings()') < newtabStartupData.indexOf('.then(() => getLocalStorage') &&
     controller.includes('preloadBackgroundSettings(stored[STORAGE_KEYS.newTabBackgroundSettings])') &&
     /useLayoutEffect\(\(\) => \{\s*return scheduleNewtabBookmarkPrebootHandoff\(\{[\s\S]+?onFinish:/.test(bookmarkContent) &&

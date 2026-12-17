@@ -51,9 +51,9 @@ export interface BookmarkQuickTagPopoverProps {
 }
 
 const POPUP_SURFACE_CLASS =
-  'bookmark-quick-tag-popover grid w-[min(232px,calc(100vw_-_20px))] gap-2 rounded-ds-md border border-ds-border bg-ds-surface-2 p-2.5 text-ds-text-primary shadow-ds-popover outline-none'
+  'bookmark-quick-tag-popover ds-popover-surface grid w-[min(240px,calc(100vw_-_20px))] gap-2 rounded-ds-menu ds-inset-panel text-ds-text-primary outline-none'
 const NEWTAB_SURFACE_CLASS =
-  'bookmark-quick-tag-popover grid w-[min(240px,calc(100vw_-_24px))] gap-2 rounded-ds-lg border border-[var(--newtab-glass-stroke)] p-2.5 text-[var(--ui-text-primary)] shadow-[var(--ui-shadow-panel)] outline-none'
+  'bookmark-quick-tag-popover grid w-[min(240px,calc(100vw_-_24px))] gap-2 rounded-ds-menu border border-[var(--newtab-glass-stroke)] ds-inset-panel text-[var(--ui-text-primary)] shadow-ds-popover outline-none'
 const HEADER_CLASS = 'flex min-w-0 items-center justify-between gap-1.5'
 const HEADER_COPY_CLASS = 'flex min-w-0 flex-1 items-center gap-1.5'
 const TITLE_CLASS = 'truncate text-xs font-semibold leading-tight text-current'
@@ -61,12 +61,12 @@ const COUNT_CLASS = 'min-w-[4.5ch] shrink-0 text-right font-mono text-[10px] lea
 const CLOSE_BTN_CLASS =
   'inline-flex h-6 w-6 shrink-0 cursor-pointer items-center justify-center rounded-ds-sm border-0 bg-transparent p-0 text-ds-text-muted outline-none transition-colors duration-ds-fast hover:bg-ds-hover hover:text-ds-text-primary focus-visible:outline focus-visible:outline-2 focus-visible:outline-ds-focus'
 const INPUT_CLASS =
-  'h-7 w-full min-w-0 rounded-ds-sm border border-ds-border bg-ds-page px-2 text-xs text-ds-text-primary placeholder:text-ds-text-muted outline-none focus:border-ds-accent focus:shadow-[inset_0_0_0_2px_var(--ds-accent-soft)]'
-const LIST_CLASS = 'relative curator-menu-has-highlight ds-scrollbar grid max-h-[192px] gap-0.5 overflow-y-auto [scrollbar-gutter:stable]'
+  'h-8 w-full min-w-0 rounded-ds-sm border border-ds-border-subtle bg-ds-app pr-2 pl-7 text-xs text-ds-text-primary placeholder:text-ds-text-muted outline-none transition-colors duration-ds-fast focus:border-ds-focus motion-reduce:transition-none'
+const LIST_CLASS = 'relative curator-menu-has-highlight ds-scrollbar grid max-h-[clamp(54px,calc(var(--available-height,320px)_-_120px),178px)] gap-0.5 overflow-y-auto [scrollbar-gutter:stable]'
 const OPTION_CLASS =
-  'bookmark-quick-tag-option relative z-[1] flex h-7 w-full min-w-0 cursor-pointer items-center gap-2 rounded-ds-sm border-0 bg-transparent px-1.5 text-left text-xs text-ds-text-primary outline-none transition-colors duration-ds-fast data-[highlighted=true]:bg-ds-hover disabled:cursor-default disabled:opacity-50'
-const CHECKBOX_CLASS =
-  'inline-flex h-3.5 w-3.5 shrink-0 items-center justify-center rounded-ds-xs border border-ds-border bg-transparent text-transparent transition-colors duration-ds-fast data-[checked=true]:border-ds-accent data-[checked=true]:bg-ds-accent data-[checked=true]:text-ds-accent-contrast'
+  'bookmark-quick-tag-option relative z-[1] flex h-7 w-full min-w-0 cursor-pointer items-center gap-2 rounded-ds-sm border-0 bg-transparent px-1.5 text-left text-xs text-ds-text-primary outline-none transition-colors duration-ds-fast data-[checked=true]:bg-ds-hover data-[highlighted=true]:bg-ds-hover disabled:cursor-default disabled:opacity-50'
+const CHECK_CLASS =
+  'inline-flex size-3.5 shrink-0 items-center justify-center text-transparent transition-colors duration-ds-fast data-[checked=true]:text-ds-text-primary'
 
 function BookmarkQuickTagBody({
   target,
@@ -183,6 +183,7 @@ function BookmarkQuickTagBody({
     idAttribute: 'data-quick-tag-flip-key',
     itemSelector: '[data-quick-tag-flip-key]',
     signature: listSignature,
+    scope: query,
     disabled: closing || loading,
     duration: 200,
     keyboardDuration: 120,
@@ -341,30 +342,33 @@ function BookmarkQuickTagBody({
         </button>
       </div>
 
-      <input
-        ref={inputRef}
-        id="bookmark-quick-tag-input"
-        type="text"
-        value={query}
-        maxLength={32}
-        autoComplete="off"
-        spellCheck={false}
-        placeholder="搜索或新建标签"
-        aria-label="搜索或新建标签"
-        className={INPUT_CLASS}
-        onChange={(event) => {
-          setQuery(event.target.value)
-          setActiveIndex(0)
-          if (error) setError('')
-        }}
-        onCompositionStart={() => {
-          composingRef.current = true
-        }}
-        onCompositionEnd={() => {
-          composingRef.current = false
-        }}
-        onKeyDown={handleInputKeyDown}
-      />
+      <div className="relative flex min-w-0 items-center">
+        <Icon name="Search" size={13} aria-hidden="true" className="pointer-events-none absolute left-2 text-ds-text-muted" />
+        <input
+          ref={inputRef}
+          id="bookmark-quick-tag-input"
+          type="text"
+          value={query}
+          maxLength={32}
+          autoComplete="off"
+          spellCheck={false}
+          placeholder="搜索或新建标签"
+          aria-label="搜索或新建标签"
+          className={INPUT_CLASS}
+          onChange={(event) => {
+            setQuery(event.target.value)
+            setActiveIndex(0)
+            if (error) setError('')
+          }}
+          onCompositionStart={() => {
+            composingRef.current = true
+          }}
+          onCompositionEnd={() => {
+            composingRef.current = false
+          }}
+          onKeyDown={handleInputKeyDown}
+        />
+      </div>
 
       <div ref={listRef} role="listbox" aria-label="书签标签列表" className={LIST_CLASS}>
         <MenuHighlightTracker
@@ -392,8 +396,8 @@ function BookmarkQuickTagBody({
               onMouseDown={(event) => event.preventDefault()}
               onClick={() => handleToggleTag(option.tag)}
             >
-              <span className={CHECKBOX_CLASS} data-checked={option.checked ? 'true' : undefined} aria-hidden="true">
-                <Icon name="Check" size={10} aria-hidden="true" />
+              <span className={CHECK_CLASS} data-checked={option.checked ? 'true' : undefined} aria-hidden="true">
+                <Icon name="Check" size={13} aria-hidden="true" />
               </span>
               <span className="min-w-0 flex-1 truncate">#{option.tag}</span>
               {option.aiSuggested ? (
@@ -434,13 +438,15 @@ function BookmarkQuickTagBody({
         ) : null}
       </div>
 
-      <StatusMessage
-        lines={1}
-        tone={error || (createCandidate && !createCandidate.canCreate) ? 'error' : 'neutral'}
-        className="text-[11px] leading-4 text-ds-text-muted"
-      >
-        {error || (createCandidate && !createCandidate.canCreate ? createCandidate.error : '回车切换或新建标签')}
-      </StatusMessage>
+      <div className="border-t border-ds-border-subtle px-1 pt-1.5">
+        <StatusMessage
+          lines={1}
+          tone={error || (createCandidate && !createCandidate.canCreate) ? 'error' : 'neutral'}
+          className="text-[11px] leading-4 text-ds-text-muted"
+        >
+          {error || (createCandidate && !createCandidate.canCreate ? createCandidate.error : '回车切换或新建标签')}
+        </StatusMessage>
+      </div>
     </>
   )
 

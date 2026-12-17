@@ -14,7 +14,7 @@ export function getPopupSearchAutocompleteOptionId(index: number): string {
 
 const listboxClass = [
   'popup-search-autocomplete curator-menu-has-highlight absolute inset-x-0 top-[calc(100%+4px)] z-40 grid gap-0.5',
-  'rounded-ds-md border border-ds-border bg-ds-surface-2 p-1 shadow-ds-popover'
+  'rounded-ds-menu ds-popover-surface ds-inset-menu'
 ].join(' ')
 
 const optionBaseClass = [

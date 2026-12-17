@@ -61,9 +61,9 @@ type WaybackRescueState =
   | { phase: 'replaced'; nextUrl: string; message: string; warning?: string }
 
 const POPUP_SURFACE_CLASS =
-  'bookmark-peek-popover grid w-[min(324px,calc(100vw_-_20px))] gap-3 rounded-ds-md border border-ds-border bg-ds-surface-2 p-4 text-ds-text-primary shadow-ds-popover outline-none @max-[400px]/popup:w-[min(296px,calc(100vw_-_16px))] @max-[400px]/popup:gap-2.5 @max-[400px]/popup:p-3'
+  'bookmark-peek-popover grid w-[min(324px,calc(100vw_-_20px))] gap-3 rounded-ds-menu ds-popover-surface ds-inset-card text-ds-text-primary outline-none @max-[400px]/popup:w-[min(296px,calc(100vw_-_16px))] @max-[400px]/popup:gap-2.5 @max-[400px]/popup:p-3'
 const NEWTAB_SURFACE_CLASS =
-  'bookmark-peek-popover grid w-[min(340px,calc(100vw_-_24px))] gap-3 rounded-ds-lg border border-[var(--newtab-glass-stroke)] p-4 text-[var(--ui-text-primary)] shadow-[var(--ui-shadow-panel)] outline-none'
+  'bookmark-peek-popover grid w-[min(340px,calc(100vw_-_24px))] gap-3 rounded-ds-menu border border-[var(--newtab-glass-stroke)] ds-inset-card text-[var(--ui-text-primary)] shadow-ds-popover outline-none'
 const CLOSE_BTN_CLASS =
   'inline-flex h-6 w-6 shrink-0 cursor-pointer items-center justify-center rounded-ds-sm border-0 bg-transparent p-0 text-ds-text-muted opacity-65 outline-none transition-[opacity,background-color,color] duration-ds-fast hover:bg-ds-hover hover:text-ds-text-primary hover:opacity-100 focus-visible:opacity-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-ds-focus'
 const PILL_HIT_AREA_CLASS =

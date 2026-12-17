@@ -70,6 +70,7 @@ export interface BookmarkAddMenuViewModel {
   onCloseRequest: () => void
   onExpand: () => void | Promise<void>
   onExpandFolder?: () => void | Promise<void>
+  onPasteLinks?: () => void
   onOpenManager?: () => void
   x: number
   y: number

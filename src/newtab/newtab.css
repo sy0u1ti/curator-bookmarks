@@ -456,7 +456,7 @@ html[data-newtab-solid] .newtab-solid-background-noise {
   }
 
   .newtab-solid-background-noise,
-  .newtab-solid-background-noise[data-active="true"] {
+  html[data-newtab-solid] .newtab-solid-background-noise {
     transition: none;
   }
 }
@@ -565,57 +565,73 @@ html[data-newtab-solid] .newtab-solid-background-noise {
   border-width: var(--newtab-glass-stroke-width);
 }
 
+.newtab-bookmark-stack {
+  display: grid;
+  place-items: center;
+  height: 74px;
+  padding-bottom: 5px;
+  color: var(--ds-text-secondary);
+}
+
+.newtab-bookmark-stack > span {
+  grid-area: 1 / 1;
+  display: grid;
+  place-items: center;
+  width: 48px;
+  height: 58px;
+  border: 1px solid var(--ds-border);
+  border-radius: var(--ds-radius-md);
+  background: var(--ds-surface-2);
+  box-shadow: var(--ds-shadow-surface-card);
+  transform-origin: center bottom;
+  transform: translateX(calc(var(--side) * 22px)) rotate(calc(var(--side) * 17deg));
+  transition: transform var(--ds-motion-surface) var(--ds-ease-spring);
+}
+
+.newtab-bookmark-stack > span:first-child { --side: -1; }
+.newtab-bookmark-stack > span:nth-child(2) { --side: 1; }
+.newtab-bookmark-stack > span:last-child {
+  transform: translateY(-3px);
+  background: var(--stone-100);
+  color: var(--charcoal-850);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  :root:not([data-motion-input="keyboard"]) .newtab-state:focus-within .newtab-bookmark-stack > span,
+  :root:not([data-motion-input="keyboard"]) .newtab-bookmark-stack:hover > span {
+    transform: translateX(calc(var(--side) * 29px)) rotate(calc(var(--side) * 24deg));
+  }
+
+  :root:not([data-motion-input="keyboard"]) .newtab-state:focus-within .newtab-bookmark-stack > span:last-child,
+  :root:not([data-motion-input="keyboard"]) .newtab-bookmark-stack:hover > span:last-child {
+    transform: translateY(-8px);
+  }
+
+  @starting-style {
+    .newtab-bookmark-stack > span {
+      transform: translateY(3px) scale(0.92);
+    }
+  }
+}
+
 .bookmark-menu-surface {
   --bookmark-control-bg: rgba(245, 245, 247, 0.065);
   --bookmark-control-bg-hover: rgba(245, 245, 247, 0.09);
   --bookmark-control-border: var(--ds-border);
   --bookmark-control-border-focus: var(--ds-focus);
   min-height: 46px;
+  max-width: calc(100vw - 32px);
+  max-height: calc(100dvh - 32px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scroll-padding-block: var(--ds-inset-panel);
   padding: calc(var(--ds-inset-panel) - var(--newtab-glass-stroke-width));
   border-color: var(--newtab-glass-border);
   background: var(--newtab-glass-surface-fill, var(--newtab-glass-bg));
   box-shadow: var(--newtab-glass-inset);
   filter: var(--newtab-glass-drop);
-  transform-origin: var(--transform-origin, top left);
-  transition:
-    opacity var(--ds-motion-enter-opacity) var(--ds-ease-standard),
-    transform var(--dropdown-open-dur) var(--dropdown-open-ease),
-    border-color var(--ds-motion-fast) var(--dropdown-ease),
-    background-color var(--ds-motion-fast) var(--dropdown-ease);
   -webkit-backdrop-filter: var(--newtab-glass-filter);
   backdrop-filter: var(--newtab-glass-filter);
-}
-
-.bookmark-menu-surface[data-starting-style] {
-  opacity: 0;
-  transform: translate3d(
-    var(--bookmark-menu-enter-x, 0px),
-    var(--bookmark-menu-enter-y, -4px),
-    0
-  ) scale(var(--dropdown-pre-scale));
-}
-
-.bookmark-menu-surface[data-ending-style],
-.bookmark-menu-surface.is-closing {
-  opacity: 0;
-  transform: translate3d(
-    calc(var(--bookmark-menu-enter-x, 0px) * 0.5),
-    calc(var(--bookmark-menu-enter-y, -4px) * 0.5),
-    0
-  ) scale(var(--dropdown-closing-scale));
-  transition-duration: var(--ds-motion-exit-opacity), var(--dropdown-close-dur);
-  transition-timing-function: var(--ds-ease-standard), var(--dropdown-ease);
-}
-
-@starting-style {
-  .bookmark-menu-surface {
-    opacity: 0;
-    transform: translate3d(
-      var(--bookmark-menu-enter-x, 0px),
-      var(--bookmark-menu-enter-y, -4px),
-      0
-    ) scale(var(--dropdown-pre-scale));
-  }
 }
 
 .bookmark-edit-menu,
@@ -652,28 +668,8 @@ html[data-newtab-solid] .newtab-solid-background-noise {
   gap: 7px;
 }
 
-.bookmark-add-menu-content {
-  opacity: 1;
-  transform: translateY(0);
-  transform-origin: var(--transform-origin, top left);
-}
-
 .bookmark-add-menu-content.is-collapsed {
   gap: 0;
-}
-
-.bookmark-add-menu[data-expanded="true"] .bookmark-add-menu-content.is-expanded {
-  /* A transition (not keyframes) so a quick re-expand retargets mid-flight. */
-  transition:
-    opacity var(--ds-motion-enter-opacity) var(--ds-ease-standard),
-    transform var(--ds-motion-fast) var(--ds-ease-settle);
-}
-
-@starting-style {
-  .bookmark-add-menu[data-expanded="true"] .bookmark-add-menu-content.is-expanded {
-    opacity: 0;
-    transform: translateY(4px);
-  }
 }
 
 .bookmark-menu-surface .bookmark-menu-row {
@@ -1046,12 +1042,6 @@ html[data-newtab-solid] .newtab-solid-background-noise {
   transition: transform var(--ds-motion-state) var(--ds-ease-settle);
 }
 
-@media (hover: hover) and (pointer: fine) {
-  #newtab-settings-trigger:hover svg {
-    transform: rotate(24deg);
-  }
-}
-
 #newtab-settings-trigger[aria-expanded="true"] svg {
   transform: rotate(45deg);
 }
@@ -1070,6 +1060,24 @@ html[data-newtab-solid] .newtab-solid-background-noise {
   filter: var(--newtab-glass-drop);
   -webkit-backdrop-filter: var(--newtab-glass-filter);
   backdrop-filter: var(--newtab-glass-filter);
+}
+
+/* The virtual grid uses this same track size for its offscreen spacers. */
+.bookmark-grid {
+  position: relative;
+  grid-auto-rows: calc(var(--icon-shell-size) + 2 * var(--ds-inset-panel));
+}
+
+.newtab-content[data-icon-show-titles="true"] .bookmark-grid {
+  grid-auto-rows: calc(max(var(--icon-shell-size), var(--icon-title-lines) * 17px) + 2 * var(--ds-inset-panel));
+}
+
+.newtab-content[data-icon-show-titles="false"] .bookmark-tile[data-folder-card-id] > .bookmark-folder-card-count {
+  position: absolute;
+  inset: auto 4px 4px auto;
+  height: 16px;
+  font-size: 11px;
+  background: var(--ui-surface-raised);
 }
 
 /* Lumno-inspired bookmark cards: a restrained physical lift and layered shadow,
@@ -1141,6 +1149,99 @@ html[data-newtab-solid] .newtab-solid-background-noise {
   transition: color var(--bookmark-hover-duration, 0ms) var(--ui-ease-standard);
 }
 
+@media (pointer: fine) {
+  .bookmark-tile[data-bookmark-id]:is(:hover, :focus-within):not(.curator-motion-disabled, .dragging) .bookmark-title {
+    mask-image: linear-gradient(to right, black calc(100% - 42px), transparent calc(100% - 25px));
+  }
+
+  .bookmark-tile:is(.curator-motion-disabled, .dragging, .bookmark-drag-ghost) .bookmark-menu-trigger {
+    opacity: 0;
+    pointer-events: none;
+  }
+}
+
+/* The four site marks sit inside a small frosted folder. Its tab and front
+   edge are part of the icon and never change the enclosing grid metrics. */
+.bookmark-folder-card-icon:has([data-folder-preview-grid]) {
+  border-radius: 3px 6px 6px 6px;
+  background: linear-gradient(to bottom, rgb(255 255 255 / .18), rgb(255 255 255 / .04));
+}
+
+.bookmark-folder-card-icon:has([data-folder-preview-grid])::before {
+  content: "";
+  position: absolute;
+  bottom: 100%;
+  left: -1px;
+  width: 53%;
+  height: 4px;
+  background: rgb(255 255 255 / .31);
+  border-radius: 4px 5px 0 0;
+  transform: skewX(18deg);
+  transform-origin: bottom left;
+}
+
+.bookmark-folder-card-icon:has([data-folder-preview-grid])::after {
+  content: "";
+  position: absolute;
+  inset: 42% -1px -1px;
+  border: 1px solid rgb(255 255 255 / .26);
+  border-radius: 3px 3px 6px 6px;
+  background: linear-gradient(rgb(255 255 255 / .1), rgb(255 255 255 / .22));
+  transform-origin: center bottom;
+}
+
+.curator-icon-flight[data-preview-bookmark] {
+  max-width: none;
+  max-height: none;
+  box-shadow: var(--ds-shadow-badge);
+}
+
+@media (hover: hover) and (pointer: fine) and (prefers-reduced-motion: no-preference) {
+  /* The lens slides underneath the text, inside the existing clipped card. */
+  :root:not([data-motion-input="keyboard"]) .bookmark-tile:not(.curator-motion-disabled, .dragging, .bookmark-drag-ghost, :active):hover::after {
+    content: "";
+    position: absolute;
+    top: -48px;
+    left: -85px;
+    width: 170px;
+    height: 96px;
+    pointer-events: none;
+    translate: var(--glint-position, 85px 24px);
+    background: radial-gradient(ellipse, rgb(255 255 255 / .11), rgb(255 255 255 / .04) 44%, transparent 72%);
+    transition: translate var(--ds-motion-feedback) ease-out;
+    animation: bookmark-glint-in var(--ds-motion-fast) ease-out;
+  }
+
+  .bookmark-folder-card-icon::after,
+  [data-folder-preview-grid] > span {
+    transition: transform var(--ds-motion-standard) var(--ds-ease-standard);
+  }
+
+  :root:not([data-motion-input="keyboard"]) .bookmark-tile[data-folder-card-id]:is(:hover, [data-drop-over="true"]):not(.curator-motion-disabled, .dragging) {
+    & .bookmark-folder-card-icon::after { transform: perspective(48px) rotateX(-36deg); }
+    & [data-folder-preview-grid] > [data-preview-bookmark]:nth-child(-n+2) { transform: translateY(-3px); }
+    & [data-folder-preview-grid] > [data-preview-bookmark]:nth-child(n+3) { transform: translateY(-1px); }
+  }
+
+  .bookmark-menu-trigger circle {
+    transition: transform var(--ds-motion-standard) var(--ds-ease-settle);
+  }
+
+  .bookmark-tile:not(:hover, :focus-within) .bookmark-menu-trigger {
+    & circle:nth-child(2) { transform: translateX(-6px); }
+    & circle:nth-child(3) { transform: translateX(6px); }
+  }
+
+  .bookmark-menu-trigger:hover {
+    border-color: var(--newtab-glass-border-hover);
+    background-color: var(--newtab-glass-bg-popup);
+  }
+}
+
+@keyframes bookmark-glint-in {
+  from { opacity: 0; scale: .5; }
+}
+
 .newtab-quick-link,
 .bookmark-grid-placeholder {
   border-color: var(--newtab-glass-border);
@@ -1159,7 +1260,9 @@ html[data-newtab-solid] .newtab-solid-background-noise {
     --bookmark-hover-duration: var(--ui-motion-standard);
     border-color: var(--newtab-glass-border-hover);
     --newtab-bookmark-current-shadow: var(--newtab-bookmark-hover-shadow);
-    translate: 0 var(--newtab-bookmark-hover-lift);
+    &:where(:not([aria-haspopup])) {
+      translate: 0 var(--newtab-bookmark-hover-lift);
+    }
   }
 
   .bookmark-tile:not(.curator-motion-disabled):not(.dragging):hover::before {
@@ -1186,16 +1289,9 @@ html[data-newtab-solid] .newtab-solid-background-noise {
   }
 }
 
-/* Lift with `top` like bookmark tiles; a transform lift re-snaps glyphs and
-   favicons when it settles. The icon shell follows the card's own timing. */
-.newtab-quick-link {
-  --bookmark-hover-duration: var(--ui-motion-fast);
-  top: 0;
-}
-
-@media (hover: hover) and (pointer: fine) {
+@media (hover: hover) and (pointer: fine) and (prefers-reduced-motion: no-preference) {
   .newtab-quick-link:not(.curator-motion-disabled):not(.dragging):hover {
-    top: var(--ds-hover-lift);
+    translate: 0 var(--ds-hover-lift);
   }
 }
 
@@ -1237,15 +1333,16 @@ html[data-newtab-solid] .newtab-solid-background-noise {
   transform: none;
 }
 
-.bookmark-tile:not(.curator-motion-disabled):not(.dragging):active {
+/* A press on the nested menu button also activates its parent link. */
+.bookmark-tile:not(.curator-motion-disabled, [aria-haspopup]):not(.dragging):active:not(:has(> [data-bookmark-menu-trigger]:active)) {
   --newtab-bookmark-current-shadow: var(--newtab-bookmark-active-shadow);
-  top: 0;
-  transform: translateY(0) scale(var(--ui-press-scale));
+  translate: 0 0;
+  transform: scale(var(--ui-press-scale));
   transition-duration: var(--ds-motion-feedback, 80ms);
 }
 
 .newtab-quick-link:not(.curator-motion-disabled):not(.dragging):active {
-  top: 0;
+  translate: 0 0;
   transform: scale(var(--ui-press-scale));
   transition-duration: var(--ds-motion-feedback, 80ms);
 }
@@ -1284,6 +1381,7 @@ html[data-newtab-solid] .newtab-solid-background-noise {
 .source-navigation-label[data-active="true"],
 .source-navigation-link[data-active="true"] {
   border-color: var(--ds-accent-line);
+  background: var(--ds-selected);
   color: var(--ui-text-primary);
 }
 
@@ -1571,32 +1669,127 @@ html[data-newtab-solid] .newtab-solid-background-noise {
   pointer-events: auto;
   grid-template-rows: 1fr;
   opacity: 1;
-  transition: opacity var(--acc-fade-in) linear var(--acc-content-delay), transform var(--acc-expand) var(--acc-ease);
+  transition: grid-template-rows var(--acc-expand) var(--acc-ease), opacity var(--acc-fade-in) var(--acc-ease);
 }
 .newtab-search-suggestions-panel[data-starting-style],
 .newtab-search-suggestions-panel[data-ending-style] {
+  grid-template-rows: 0fr;
   opacity: 0;
-  transform: translateY(calc(-1 * var(--acc-content-offset)));
 }
 .newtab-search-suggestions-panel[data-ending-style] {
   pointer-events: none;
-  transition: opacity var(--acc-fade-out) linear, transform var(--acc-collapse) var(--acc-ease);
+  transition: grid-template-rows var(--acc-collapse) var(--acc-ease), opacity var(--ds-motion-exit-opacity) linear;
 }
 .newtab-search-presence-clip {
   min-height: 0;
   overflow: hidden;
 }
+.newtab-search-slot[data-results-above] {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+  align-items: end;
+}
+.newtab-search-slot[data-results-above] .newtab-search-shell {
+  display: flex;
+  flex-direction: column-reverse;
+}
+.newtab-search-slot[data-results-above] .newtab-search.is-panel-open {
+  border-top: 1px solid var(--ui-divider);
+  border-bottom: 0;
+}
+.newtab-search-slot[data-results-compact] .newtab-search-hint:has(.newtab-search-keys) {
+  display: none;
+}
 .newtab-search,
 .newtab-search-engine-menu-positioner {
   pointer-events: auto;
 }
+.newtab-search-results,
+.newtab-search-panel-content {
+  min-width: 0;
+  max-height: clamp(68px, var(--search-panel-room, calc(100dvh - 180px)), 374px);
+}
+.newtab-search-results > .newtab-search-hint {
+  padding: 8px 16px;
+  border-top: 1px solid var(--ui-divider);
+}
 .newtab-search-panel-content {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  min-height: 0;
   gap: var(--ds-inset-control);
-  max-height: min(312px, calc(100vh - 180px));
   overflow-y: auto;
   overscroll-behavior: contain;
   padding: var(--search-control-inset, var(--ds-inset-panel));
+}
+.newtab-search-suggestion:has(.newtab-search-more) {
+  grid-template-columns: 30px minmax(0, 1fr) 28px;
+}
+.newtab-search-more {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  color: var(--ui-text-secondary);
+  border-radius: var(--ds-radius-sm);
+  transition: opacity var(--ds-motion-fast) var(--ds-ease-standard),
+    background-color var(--ds-motion-fast) var(--ds-ease-standard),
+    color var(--ds-motion-fast) var(--ds-ease-standard);
+}
+.newtab-search-more:hover {
+  color: var(--ui-text-primary);
+  background: var(--ui-surface-selected);
+}
+@media (prefers-reduced-motion: reduce) {
+  .newtab-search-more {
+    transition-duration: var(--duration-micro);
+  }
+}
+@media (hover: hover) and (pointer: fine) {
+  .newtab-search-suggestion:not(:hover, .active, :focus-visible) .newtab-search-more {
+    opacity: 0.42;
+  }
+}
+.newtab-search-field {
+  color: var(--ui-text-primary);
+}
+.newtab-search-keys,
+.newtab-search-keys > span {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  white-space: nowrap;
+}
+.newtab-search-keys > span {
+  gap: 4px;
+}
+.newtab-search-keys kbd,
+.newtab-search-commands kbd {
+  display: inline-grid;
+  place-items: center;
+  min-width: 19px;
+  height: 19px;
+  padding-inline: 4px;
+  border-radius: var(--ds-radius-xs);
+  border: 1px solid var(--ui-divider-strong);
+  background: var(--ui-surface-hover);
+  font: inherit;
+  line-height: 1;
+}
+.newtab-search-commands kbd {
+  color: var(--ui-text-primary);
+  font-size: 12px;
+}
+@container newtab-search (max-width: 530px) {
+  .newtab-search-keys > .newtab-search-web-key {
+    display: none;
+  }
+}
+@container newtab-search (max-width: 360px) {
+  .newtab-search-keys > .newtab-search-organize-key {
+    display: none;
+  }
 }
 @container newtab-search (max-width: 400px) {
   .newtab-search {
@@ -1627,8 +1820,10 @@ html[data-newtab-solid] .newtab-solid-background-noise {
     top: 0;
     transition: none;
   }
-  .newtab-search-suggestions-panel {
-    transform: none;
+  .newtab-search-suggestions-panel,
+  .newtab-search-suggestions-panel[data-starting-style],
+  .newtab-search-suggestions-panel[data-ending-style] {
+    grid-template-rows: 1fr;
     transition: opacity 80ms linear;
   }
 }
@@ -1643,8 +1838,7 @@ html[data-newtab-solid] .newtab-solid-background-noise {
     translate: none;
   }
 
-  .newtab-quick-link:hover,
-  .newtab-quick-link:focus-visible {
+  :is(.bookmark-tile, .newtab-quick-link):not(.dragging):not(.curator-motion-disabled):active {
     transform: none;
   }
 }
@@ -1740,10 +1934,6 @@ html[data-newtab-solid] .newtab-solid-background-noise {
     width: 34px;
     padding-inline: 0;
   }
-
-  .newtab-search-panel-content {
-    max-height: min(360px, calc(100vh - 220px));
-  }
 }
 
 @media (max-width: 520px) and (max-height: 800px) {
@@ -1783,12 +1973,14 @@ html[data-newtab-solid] .newtab-solid-background-noise {
   }
 }
 
+.bookmark-menu-surface::-webkit-scrollbar,
 .newtab-search-panel-content::-webkit-scrollbar,
 .newtab-shell::-webkit-scrollbar {
   width: 8px;
   height: 8px;
 }
 
+.bookmark-menu-surface::-webkit-scrollbar-button,
 .newtab-search-panel-content::-webkit-scrollbar-button,
 .newtab-shell::-webkit-scrollbar-button {
   display: none;
@@ -1796,11 +1988,13 @@ html[data-newtab-solid] .newtab-solid-background-noise {
   height: 0;
 }
 
+.bookmark-menu-surface::-webkit-scrollbar-track,
 .newtab-search-panel-content::-webkit-scrollbar-track,
 .newtab-shell::-webkit-scrollbar-track {
   background: transparent;
 }
 
+.bookmark-menu-surface::-webkit-scrollbar-thumb,
 .newtab-search-panel-content::-webkit-scrollbar-thumb,
 .newtab-shell::-webkit-scrollbar-thumb {
   border: 2px solid transparent;
@@ -1809,6 +2003,7 @@ html[data-newtab-solid] .newtab-solid-background-noise {
   background-clip: padding-box;
 }
 
+.bookmark-menu-surface::-webkit-scrollbar-thumb:hover,
 .newtab-search-panel-content::-webkit-scrollbar-thumb:hover,
 .newtab-shell::-webkit-scrollbar-thumb:hover {
   background: rgba(245, 245, 247, 0.36);
@@ -1827,14 +2022,14 @@ html[data-newtab-solid] .newtab-solid-background-noise {
   display: flex;
   width: min(360px, calc(100vw - 36px));
   align-items: center;
-  gap: 12px;
+  gap: 9px;
   border: var(--newtab-glass-stroke-width) solid var(--newtab-glass-border);
-  border-radius: var(--ds-radius-lg);
+  border-radius: var(--ds-radius-menu);
   background: var(--newtab-glass-surface-fill, var(--newtab-glass-bg-fill));
   box-shadow: var(--newtab-glass-inset);
   filter: var(--newtab-glass-drop);
   color: var(--ds-text-primary);
-  padding: calc(var(--ds-inset-panel) - var(--newtab-glass-stroke-width));
+  padding: calc(var(--ds-inset-panel) - var(--newtab-glass-stroke-width)) 10px 7px 12px;
   pointer-events: auto;
   -webkit-backdrop-filter: var(--newtab-glass-backdrop-filter);
   backdrop-filter: var(--newtab-glass-backdrop-filter);
@@ -1893,14 +2088,14 @@ html[data-newtab-solid] .newtab-solid-background-noise {
   min-height: 30px;
   align-items: center;
   justify-content: center;
-  border: 1px solid var(--ds-border);
+  border: 1px solid transparent;
   border-radius: var(--ds-radius-sm);
-  background: var(--ds-hover);
+  background: transparent;
   color: var(--ds-text-primary);
   font-size: 12px;
   font-weight: 650;
   line-height: 1;
-  padding: 0 9px;
+  padding: 0 6px;
   transition:
     transform var(--ds-motion-control) var(--ds-ease-standard),
     scale var(--ds-motion-control) var(--ds-ease-standard),

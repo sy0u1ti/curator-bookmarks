@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useState, type CSSProperties, type ReactNode } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { AiThinkingOrb } from '../../ui/ai/AiThinkingOrb'
 import { Button } from '../../ui/base/Button'
 import { ErrorState } from '../../ui/base/ErrorState'
@@ -15,12 +15,14 @@ import {
 import { Toolbar } from '../../ui/base/Toolbar'
 import { cx } from '../../ui/base/utils'
 import { Icon } from '../../ui/icons/Icon'
+import { readBoxRect } from '../../ui/motion/continuity'
+import { flyIcon } from '../../ui/motion/icon-flight'
 import { prefersReducedMotion } from '../../shared/motion'
 import { usePopupInboxOpen } from '../popup-inbox-state'
 import { usePopupOpenTabsOpen } from '../popup-open-tabs-state'
 import { usePopupReadLaterOpen } from '../popup-read-later-state'
 import { usePopupSyncStatus } from '../popup-sync-state'
-import { getSmartDisplayProgress, getSmartLoadingOrbState, SMART_LOADING_STAGE_STARTS } from '../smart-loading-progress.js'
+import { getSmartDisplayProgress, getSmartLoadingOrbState } from '../smart-loading-progress.js'
 import { isSidePanelSurface } from '../../shared/extension-surfaces'
 import type { PopupSmartClassifierViewModel, PopupSmartPageViewModel } from './PopupViewModels'
 
@@ -40,7 +42,7 @@ const pageMainClass = 'grid min-w-0 grid-cols-[26px_minmax(0,1fr)] items-center 
 const pageIconClass =
   'grid h-[26px] w-[26px] place-items-center overflow-hidden rounded-ds-sm border-0 bg-ds-surface-2 text-sm font-bold leading-none text-ds-text-primary'
 const pageFaviconClass = 'block h-full w-full object-cover'
-const pageCopyClass = 'min-w-0'
+const pageCopyClass = 'popup-page-copy min-w-0'
 const pageTitleClass = 'm-0 min-w-0 truncate text-[13px] font-semibold leading-tight text-ds-text-primary'
 const pageStatusClass = 'mt-0.5 mb-0 min-w-0 truncate text-xs leading-4 text-ds-text-secondary'
 const placeholderPageCardClass = 'text-ds-text-secondary'
@@ -151,7 +153,7 @@ const manualButtonClass = [
   'focus-visible:bg-ds-hover focus-visible:text-ds-text-primary focus-visible:outline focus-visible:outline-2 focus-visible:outline-ds-focus focus-visible:outline-offset-1',
   'active:scale-[var(--ds-press-scale)]'
 ].join(' ')
-const manualButtonSlotClass = 'mt-auto flex justify-center pt-4'
+const manualButtonSlotClass = 'mt-auto flex justify-center pt-2'
 const folderIconClass = 'h-3.5 w-3.5 flex-none text-ds-text-secondary'
 
 const permissionCardClass = cx(panelCardClass, 'flex h-full min-h-0 flex-col overflow-hidden px-4 py-4')
@@ -168,13 +170,10 @@ const buttonDotLoaderClass = 'h-3.5 w-3.5'
 const loadingCardClass = cx(panelCardClass, 'flex h-full min-h-0 flex-col overflow-hidden px-4 py-4')
 const loadingStageClass = 'flex min-h-0 flex-1 items-center justify-center pb-8'
 const loadingBodyClass = 'grid w-full max-w-[590px] grid-cols-[64px_minmax(0,1fr)] items-center gap-4 @max-[430px]/popup:grid-cols-[minmax(0,1fr)] @max-[430px]/popup:justify-items-center @max-[430px]/popup:text-center'
-const loadingLoaderClass = 'opacity-90'
-const loadingContentClass = 'min-w-0'
+const loadingContentClass = 'min-w-0 w-full'
 const loadingCopyClass =
   'mb-2.5 mt-0 flex items-center justify-between gap-3 text-[13px] font-[650] text-ds-text-primary'
 const loadingStepClass = 'min-w-[4ch] text-right text-xs font-medium tabular-nums text-ds-text-secondary'
-const progressTrackClass = cx('smart-progress-track', SHEEN_PROGRESS_TRACK_CLASS)
-const progressBarClass = SHEEN_PROGRESS_BAR_CLASS
 
 const resultCardClass = cx(panelCardClass, 'flex h-full min-h-0 flex-col overflow-hidden px-4 py-4')
 const titleRowClass = 'mb-3.5 grid grid-cols-[minmax(0,1fr)] gap-2'
@@ -184,7 +183,7 @@ const titleInputClass = [
   'placeholder:text-ds-text-muted hover:border-ds-border-hover focus:border-ds-focus focus:bg-ds-hover'
 ].join(' ')
 const recommendationsClass =
-  'ds-scrollbar flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto pr-0.5 [scrollbar-gutter:stable]'
+  'ds-scrollbar flex min-h-0 flex-col gap-2 overflow-y-auto pr-0.5 [scrollbar-gutter:stable]'
 const folderOptionBaseClass = [
   'popup-smart-folder-option grid min-h-[50px] w-full shrink-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-2.5 rounded-ds-sm border px-3 py-2.5 text-left outline-none',
   'transition-[border-color,background-color,color,scale] duration-ds-fast ease-ds-standard',
@@ -197,10 +196,10 @@ const folderOptionSelectedClass =
 const folderMainClass = 'grid min-w-0 gap-1'
 const folderHeadClass = 'flex min-w-0 items-center gap-2'
 const folderNameClass = 'min-w-0 truncate text-[13px] font-bold leading-tight text-ds-text-primary'
-const folderPathClass = 'ml-[22px] min-w-0 [overflow-wrap:anywhere] text-xs leading-snug text-ds-text-secondary'
+const folderPathClass = 'ml-[22px] min-w-0 break-keep [overflow-wrap:anywhere] text-xs leading-snug text-ds-text-secondary'
 const folderMetaClass =
   'flex items-center gap-2 whitespace-nowrap text-xs font-[650] text-ds-text-secondary'
-const checkIconClass = 'h-3.5 w-3.5 text-ds-text-primary'
+const checkIconClass = 'popup-smart-choice-check h-3.5 w-3.5 text-ds-text-primary'
 const newBadgeClass =
   'inline-flex min-h-[18px] items-center rounded-full border border-ds-border bg-ds-surface-2 px-1.5 text-xs font-extrabold text-ds-text-secondary'
 const compactStateClass =
@@ -394,7 +393,7 @@ function PopupSmartPageCardContent({
   return (
     <>
       <div className={pageMainClass}>
-        <span className={pageIconClass} aria-hidden="true">
+        <span className={pageIconClass} aria-hidden="true" data-current-page-icon="">
           {page.favicon ? <img className={pageFaviconClass} src={page.favicon} alt="" width={26} height={26} /> : page.fallbackIcon}
         </span>
         <div className={pageCopyClass}>
@@ -501,6 +500,27 @@ function PopupCurrentPageReadLaterButton({
   const readLaterOpen = usePopupReadLaterOpen()
   const inboxOpen = usePopupInboxOpen()
   const altHintDisabled = pending || openTabsOpen || readLaterOpen || inboxOpen
+  const requested = useRef<boolean | null>(null)
+  useLayoutEffect(() => {
+    if (pending || requested.current === null) return
+    const confirmed = queued === requested.current
+    requested.current = null
+    if (!confirmed) return
+    const icon = document.querySelector<HTMLElement>('[data-current-page-icon]')
+    const clock = document.querySelector('#popup-read-later-toggle svg')
+    const pageRect = readBoxRect(icon)
+    const clockRect = readBoxRect(clock)
+    if (!icon || !clock || !pageRect || !clockRect) return
+    const flight = flyIcon(icon, queued ? pageRect : clockRect, queued ? clockRect : pageRect, {
+      duration: 350,
+      tilt: queued ? -8 : 8,
+      onLand: () => (queued ? clock : icon).animate(
+        [{ translate: '0 0' }, { translate: '0 1px', offset: .35 }, { translate: '0 0' }],
+        { duration: 160, easing: 'ease-out' }
+      )
+    })
+    return () => flight?.cancel()
+  }, [pending, queued])
 
   return (
     <Button
@@ -510,7 +530,10 @@ function PopupCurrentPageReadLaterButton({
       aria-label={queued ? '从稍后阅读清单移除当前页' : '将当前页加入稍后阅读清单'}
       title={queued ? '已在稍后阅读，点击移除 (Alt+L)' : '加入稍后阅读 (Alt+L)'}
       disabled={pending}
-      onClick={(event) => onClick(event.currentTarget)}
+      onClick={(event) => {
+        requested.current = !queued
+        onClick(event.currentTarget)
+      }}
       className={queued ? readLaterButtonActiveClass : readLaterButtonIdleClass}
       unstyled
     >
@@ -702,43 +725,40 @@ function PopupSmartLoading({
 }) {
   const loadingProgress = getSmartDisplayProgress(state.loadingProgress, state.loadingStep)
   const loadingPercent = Math.round(loadingProgress)
-
   return (
     <article className={loadingCardClass}>
       <div className={panelHeaderLargeMarginClass}>
         <p className={panelHeaderTitleClass}>智能分类</p>
         <PopupSmartExitButton handlers={handlers} />
       </div>
-      <div className={cx(loadingStageClass, 'relative overflow-hidden')}>
-        <span className="curator-ai-shockwave" aria-hidden="true" />
-        <div className={cx(loadingBodyClass, 'relative z-[1]')}>
-          <AiThinkingOrb
-            state={getSmartLoadingOrbState(state.loadingStep)}
-            size={64}
-            className={loadingLoaderClass}
-          />
+      <div className={loadingStageClass}>
+        <div className={loadingBodyClass}>
+          <div className="popup-smart-orb">
+            <AiThinkingOrb state={getSmartLoadingOrbState(state.loadingStep)} size={64} className="opacity-90" />
+          </div>
           <div className={loadingContentClass}>
             <p className={loadingCopyClass}>
-              <span className="t-shimmer" data-text={state.loadingLabel}>{state.loadingLabel}</span>
-              <small className={loadingStepClass}>
+              <span>{state.loadingLabel}</span>
+              <small className={loadingStepClass} aria-hidden="true">
                 <span className="tabular-nums">{loadingPercent}%</span>
               </small>
             </p>
             <Progress
-              className={progressTrackClass}
-              indicatorClassName={progressBarClass}
+              className={SHEEN_PROGRESS_TRACK_CLASS}
+              indicatorClassName={SHEEN_PROGRESS_BAR_CLASS}
               indicatorProps={{ 'data-smart-progress-target': loadingProgress } as Record<string, string | number>}
               indicatorStyle={getSheenProgressBarStyle(loadingProgress)}
               label="智能分类进度"
               value={loadingProgress}
-              style={{
-                ...getSheenProgressTrackStyle(loadingProgress),
-                '--smart-stage-a': `${SMART_LOADING_STAGE_STARTS[1]}%`,
-                '--smart-stage-b': `${SMART_LOADING_STAGE_STARTS[2]}%`
-              } as CSSProperties}
+              style={getSheenProgressTrackStyle(loadingProgress)}
               aria-valuetext={`${state.loadingLabel} 第 ${state.loadingStep}/${state.loadingStepCount} 阶段，已完成 ${loadingPercent}%`}
               unstyled
             />
+            {state.page?.title && (
+              <p className="mt-2.5 mb-0 truncate text-left text-xs text-ds-text-muted" title={state.page.title}>
+                {state.page.title}
+              </p>
+            )}
           </div>
         </div>
       </div>
@@ -806,7 +826,10 @@ function PopupSmartResult({
                   className={cx(checkIconClass, 'transition-opacity duration-ds-fast ease-ds-standard', !recommendation.selected && 'opacity-0')}
                   aria-hidden="true"
                 />
-                <span className="min-w-[4ch] text-right tabular-nums" title={recommendation.scoreLabel}>{recommendation.confidence}%</span>
+                <span className="popup-smart-confidence" title={recommendation.scoreLabel}>
+                  {recommendation.confidence}%
+                  <span aria-hidden="true" style={{ transform: `scaleX(${recommendation.confidence / 100})` }} />
+                </span>
               </span>
             </Button>
           ))
@@ -814,6 +837,15 @@ function PopupSmartResult({
           <div className={compactStateClass}>暂无推荐</div>
         )}
       </div>
+      {state.recommendations.some(item => item.reason) && (
+        <div className="popup-smart-reason">
+          {selected?.reason && (
+            <p className="m-0 line-clamp-2" key={selected.id} title={selected.reason}>
+              {selected.reason}
+            </p>
+          )}
+        </div>
+      )}
       <div className={manualButtonSlotClass}>
         <PopupSmartManualButton handlers={handlers} />
       </div>
@@ -844,9 +876,7 @@ function PopupSmartResult({
             </span>
             <span className="col-start-1 row-start-1 invisible pointer-events-none" aria-hidden="true">
               <span className="popup-save-action-label">
-                <svg className="popup-saved-check" viewBox="0 0 16 16" aria-hidden="true">
-                  <path d="M3.5 8.5 L6.5 11.5 L12.5 4.5" />
-                </svg>
+                <Icon name="Check" size={14} className="popup-saved-check" trigger="none" aria-hidden="true" />
                 <span>已保存</span>
               </span>
             </span>
@@ -861,9 +891,7 @@ function PopupSmartResult({
               ) : (
                 <span className="popup-save-action-label">
                   {state.saved ? (
-                    <svg className="popup-saved-check" viewBox="0 0 16 16" aria-hidden="true">
-                      <path d="M3.5 8.5 L6.5 11.5 L12.5 4.5" />
-                    </svg>
+                    <Icon name="Check" size={14} className="popup-saved-check" aria-hidden="true" />
                   ) : null}
                   <span>{state.saved ? '已保存' : saveLabel}</span>
                 </span>

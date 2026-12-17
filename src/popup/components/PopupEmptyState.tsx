@@ -51,10 +51,6 @@ export function PopupEmptyState({
     return null
   }
 
-  if (state.kind === 'message') {
-    return <EmptyState size="inline" align="center" icon={inferPopupEmptyIcon(state.message)} title={state.message} />
-  }
-
   if (state.kind === 'natural-setup') {
     return (
       <AiSetupPrompt
@@ -94,7 +90,7 @@ export function PopupEmptyState({
       title={state.title}
       description={state.hint}
       live
-      className="max-w-[320px] p-0"
+      className="w-full max-w-[320px] p-0 [overflow-wrap:anywhere]"
       actions={
         state.actions.length ? (
           <>

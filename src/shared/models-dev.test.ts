@@ -108,6 +108,34 @@ test('gateway aliases match canonical information, never another route price or 
   }
 })
 
+test('compact gateway aliases with hyphenated tier suffixes match unique canonical models without blurring versions', () => {
+  const raw = fixturePayload() as any
+  raw.models['tencent/hy4-flash'] = {
+    id: 'tencent/hy4-flash', name: 'Hy4 flash', reasoning: true, limit: { context: 1048576, output: 65536 }
+  }
+  raw.models['tencent/hy4.1-flash'] = {
+    id: 'tencent/hy4.1-flash', name: 'Hy4.1 flash', reasoning: true, limit: { context: 1048576, output: 65536 }
+  }
+  raw.models['lab/demo'] = { id: 'lab/demo', name: 'Demo', limit: { context: 32000 } }
+  raw.models['lab/demo-free'] = { id: 'lab/demo-free', name: 'Demo Free', limit: { context: 16000 } }
+  const catalog = parseModelsDevCatalog(raw)
+  const proxy = 'https://magpie.example/v1'
+  for (const model of ['auto/hy4flash-free', 'auto/hy4-flash-free', 'hy4flash-nitro', 'hy4flash']) {
+    const match = findModelsDevModel(catalog, { baseUrl: proxy, model })
+    assert.equal(match?.kind, 'model')
+    assert.equal(match?.model.id, 'tencent/hy4-flash')
+    assert.equal(match?.model.cost, undefined)
+    assert.equal(resolveModelLab(catalog, { baseUrl: proxy, model })?.id, 'tencent')
+  }
+  assert.equal(resolveModelLab(null, { baseUrl: proxy, model: 'auto/hy4flash-free' })?.id, 'tencent')
+  assert.equal(findModelsDevModel(catalog, { baseUrl: proxy, model: 'auto/hy41-flash-free' }), null)
+  assert.equal(findModelsDevModel(catalog, { baseUrl: proxy, model: 'auto/hy4.1flash-free' })?.model.id, 'tencent/hy4.1-flash')
+  assert.equal(findModelsDevModel(catalog, { baseUrl: proxy, model: 'lab/demo-free' })?.model.context, 16000)
+  assert.equal(findModelsDevModel(catalog, { baseUrl: proxy, model: 'auto/demo-free' })?.model.context, 16000)
+  raw.models['other/hy4-flash'] = { id: 'other/hy4-flash', name: 'Other Hy4 flash' }
+  assert.equal(findModelsDevModel(parseModelsDevCatalog(raw), { baseUrl: proxy, model: 'auto/hy4flash-free' }), null)
+})
+
 test('shared endpoints and duplicate canonical aliases remain ambiguous', () => {
   const raw = fixturePayload() as any
   raw.providers.subscription = { ...raw.providers.deepseek, id: 'subscription', name: 'Subscription' }

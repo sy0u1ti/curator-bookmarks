@@ -110,7 +110,9 @@ export interface PopupState {
   moveCreateSaving: boolean
   folderDialogMode: 'create' | 'rename' | 'delete' | null
   folderDialogTargetId: string
+  folderDeleteSnapshot: chrome.bookmarks.BookmarkTreeNode | null
   folderDialogInitialTargetId: string
+  folderDialogInitialTitle: string
   folderDialogTitle: string
   folderDialogError: string
   folderDialogSaving: boolean
@@ -264,7 +266,9 @@ export const state: PopupState = {
   moveCreateSaving: false,
   folderDialogMode: null,
   folderDialogTargetId: '',
+  folderDeleteSnapshot: null,
   folderDialogInitialTargetId: '',
+  folderDialogInitialTitle: '',
   folderDialogTitle: '',
   folderDialogError: '',
   folderDialogSaving: false,

@@ -109,13 +109,13 @@ export const AI_PROVIDER_DIALOG_BACKDROP_CLASS =
   `options-modal-backdrop ai-provider-dialog-backdrop fixed inset-0 z-30 grid place-items-center bg-ds-overlay p-5 ${OPTIONS_REDUCED_MOTION_SURFACE_CLASS}`
 
 export const AI_PROVIDER_DIALOG_CLASS =
-  `options-modal-panel ai-provider-dialog-panel z-40 max-w-[520px] rounded-ds-dialog border border-ds-border-subtle bg-ds-app ds-inset-dialog text-ds-text-primary shadow-none max-[640px]:rounded-ds-card max-[640px]:ds-inset-card ${OPTIONS_REDUCED_MOTION_SURFACE_CLASS}`
+  `options-modal-panel ai-provider-dialog-panel ds-modal-surface z-40 max-w-[520px] rounded-ds-workspace ds-inset-workspace text-ds-text-primary max-[640px]:rounded-ds-modal max-[640px]:ds-inset-card ${OPTIONS_REDUCED_MOTION_SURFACE_CLASS}`
 
 export const AI_PROVIDER_DIALOG_EYEBROW_CLASS =
   'm-0 text-xs font-medium leading-4 text-ds-text-secondary'
 
 export const AI_PROVIDER_DIALOG_TITLE_CLASS =
-  'm-0 mt-2 text-2xl font-semibold leading-[1.15] tracking-[-0.025em] text-ds-text-primary'
+  'm-0 mt-2 text-[18px] font-semibold leading-6 text-ds-text-primary'
 
 export const AI_PROVIDER_DIALOG_COPY_CLASS =
   'm-0 mt-3 text-sm leading-[1.7] text-ds-text-secondary'

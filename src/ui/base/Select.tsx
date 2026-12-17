@@ -89,7 +89,7 @@ export function Select({
   const resolvedDefaultValue = defaultValue ?? null
   const [valueState, setValueState] = useState<string | null>(() => value !== undefined ? value : resolvedDefaultValue)
   const [disabledState, setDisabledState] = useState(() => Boolean(disabledProp))
-  const [portalMounted, setPortalMounted] = useState(false)
+  const [portalState, setPortalState] = useState<'closed' | 'open' | 'closing'>('closed')
   const [searchQuery, setSearchQuery] = useState('')
   const inputElementRef = useRef<HTMLInputElement | null>(null)
   const popupRef = useRef<HTMLDivElement | null>(null)
@@ -204,14 +204,11 @@ export function Select({
       disabled={disabled}
       modal={modal}
       onOpenChange={(nextOpen) => {
-        if (nextOpen) {
-          setPortalMounted(true)
-        } else {
-          setSearchQuery('')
-        }
+        setPortalState(nextOpen ? 'open' : 'closing')
+        if (!nextOpen) setSearchQuery('')
       }}
       onOpenChangeComplete={(nextOpen) => {
-        if (!nextOpen) setPortalMounted(false)
+        if (!nextOpen) setPortalState('closed')
       }}
       onValueChange={(nextValue) => handleValueChange(nextValue)}
     >
@@ -232,13 +229,15 @@ export function Select({
           </BaseSelect.Value>
         </BaseSelect.Trigger>
       </div>
-      {portalMounted ? (
+      {portalState !== 'closed' ? (
         <BaseSelect.Portal container={portalContainer}>
+          {/* An exiting dialog can scale the trigger while its menu is still fading out. */}
           <BaseSelect.Positioner
             className={cx('z-[10040]', positionerClassName)}
             sideOffset={sideOffset}
             collisionPadding={collisionPadding}
             alignItemWithTrigger={false}
+            disableAnchorTracking={portalState === 'closing'}
           >
             <BaseSelect.Popup
               ref={popupRef}
@@ -246,13 +245,13 @@ export function Select({
               render={<SurfaceMaterial />}
               {...popupAttributes}
               className={unstyled ? cx('base-select-popup t-dropdown overflow-y-auto overscroll-contain curator-menu-has-highlight relative', popupClassName) : cx(
-                'base-select-popup t-dropdown z-50 max-h-64 min-w-[var(--anchor-width)] overflow-y-auto overscroll-contain rounded-ds-menu border border-ds-border bg-ds-surface-2 ds-inset-menu text-ds-text-primary [filter:var(--ds-filter-popover)] outline-none curator-menu-has-highlight relative',
+                'base-select-popup t-dropdown z-50 max-h-64 min-w-[var(--anchor-width)] overflow-y-auto overscroll-contain rounded-ds-menu ds-popover-surface ds-inset-menu text-ds-text-primary outline-none curator-menu-has-highlight relative',
                 popupClassName
               )}
             >
               <MenuHighlightTracker containerRef={popupRef} selector="[data-highlighted]" syncKey={searchQuery} />
               {(searchable === true || (searchable === 'auto' && options.length >= 10)) ? (
-                <div className="sticky top-0 z-10 mb-1 border-b border-ds-border-subtle bg-ds-surface-2 pb-1">
+                <div className="sticky top-0 z-10 mb-1 border-b border-ds-border-subtle bg-ds-surface-1 pb-1">
                   <div className="relative flex items-center">
                     <Icon name="Search" size={13} className="pointer-events-none absolute left-2.5 text-ds-text-muted" aria-hidden="true" />
                     <input
@@ -266,7 +265,7 @@ export function Select({
                       }}
                       placeholder={searchPlaceholder}
                       aria-label={searchPlaceholder}
-                      className="h-8 w-full rounded-ds-sm border border-ds-border-subtle bg-ds-surface-1 pl-7 pr-2 text-xs text-ds-text-primary outline-none placeholder:text-ds-text-muted focus:border-ds-border-hover"
+                      className="h-8 w-full rounded-ds-sm border border-ds-border-subtle bg-ds-app pl-7 pr-2 text-xs text-ds-text-primary outline-none placeholder:text-ds-text-muted focus:border-ds-border-hover"
                     />
                   </div>
                 </div>
@@ -293,7 +292,7 @@ export function Select({
                       value={option.value}
                       disabled={option.disabled}
                       className={itemClassNameResolver ?? cx(
-                        'base-select-option relative z-[1] flex cursor-default items-center justify-between gap-3 rounded-ds-sm px-3 py-2 text-sm outline-none transition-colors duration-ds-fast ease-ds-standard data-[disabled]:opacity-45 motion-reduce:transition-none',
+                        'base-select-option relative z-[1] flex min-h-8 cursor-default items-center justify-between gap-3 rounded-ds-sm px-2.5 py-1.5 text-sm outline-none transition-colors duration-ds-fast ease-ds-standard data-[disabled]:opacity-45 motion-reduce:transition-none',
                         itemClassName
                       )}
                     >

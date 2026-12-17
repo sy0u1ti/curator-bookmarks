@@ -1,5 +1,6 @@
 import { useCallback, useState, type MouseEvent as ReactMouseEvent } from 'react'
 import { Icon } from '../../ui/icons/Icon'
+import { getBookmarkInitialStyle, matchesChromeDefaultFavicon } from '../../shared/favicon-cache'
 import { NumberPop } from '../../ui/motion/NumberPop'
 import type { BookmarkFolderCardViewModel } from '../newtab-bookmark-content-store'
 import {
@@ -76,9 +77,9 @@ export function BookmarkFolderCard({
               }
               const failed = !icon.src || failedSources.has(icon.src)
               return (
-                <span className={FOLDER_PREVIEW_CELL_CLASS} key={icon.id || `slot-${slotIndex}`}>
+                <span className={FOLDER_PREVIEW_CELL_CLASS} data-preview-bookmark={icon.id} key={icon.id || `slot-${slotIndex}`}>
                   {failed ? (
-                    <span className={FOLDER_PREVIEW_FALLBACK_CLASS} data-folder-preview-fallback="true">
+                    <span className={FOLDER_PREVIEW_FALLBACK_CLASS} style={getBookmarkInitialStyle(icon.fallbackLabel)} data-folder-preview-fallback="true">
                       {icon.fallbackLabel}
                     </span>
                   ) : (
@@ -92,6 +93,9 @@ export function BookmarkFolderCard({
                       loading="lazy"
                       decoding="async"
                       referrerPolicy="no-referrer"
+                      onLoad={async event => {
+                        if (await matchesChromeDefaultFavicon(icon.src, event.currentTarget)) markFailed(icon.src)
+                      }}
                       onError={() => {
                         markFailed(icon.src)
                       }}

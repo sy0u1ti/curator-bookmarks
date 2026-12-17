@@ -1,5 +1,7 @@
 import { createDragVelocity, dragScale, dragTransform, rowWrapFrames } from '../ui/motion/drag-motion.js'
+import { highlightRestoredItem } from '../ui/motion/restore-highlight.js'
 import { flushSync } from 'react-dom'
+import type { IconName } from '../ui/icons/icon-map.js'
 import { actionFeedback, IDLE_ACTION_FEEDBACK } from '../shared/action-feedback.js'
 import { formatBytes } from '../shared/format.js'
 import type {
@@ -16,7 +18,7 @@ import {
   findBookmarksBar
 } from '../shared/bookmark-tree.js'
 import { buildBookmarkCatalogSnapshot, type BookmarkCatalogSnapshot } from '../shared/bookmark-catalog.js'
-import { createTab } from '../shared/bookmarks-api.js'
+import { checkBookmarkRevision, createTab, getBookmarkById as readLiveBookmark, getFolderForSortUndo, getFreshBookmarkSubtree } from '../shared/bookmarks-api.js'
 import {
   collectFolderBookmarkEntries,
   formatBookmarkAsMarkdown,
@@ -73,6 +75,8 @@ import {
 import { BOOKMARK_REMINDERS_STORAGE_KEY } from '../shared/bookmark-reminders.js'
 import { READ_LATER_STORAGE_KEY } from '../shared/read-later.js'
 import { parseSearchQuery, removeSearchChipFromQuery } from '../shared/search-query.js'
+import { findSearchRecovery, SEARCH_RECOVERY_DELAY_MS } from '../shared/search-recovery.js'
+import { normalizeBookmarkInputUrl } from '../shared/bookmark-save-url.js'
 import {
   applySearchAutocompleteItem,
   buildSearchAutocompleteSource,
@@ -164,7 +168,8 @@ import {
   getFolderBookmarkCounts,
   normalizeFolderIds,
   normalizeFolderSettings,
-  normalizeFolderSettingsWithDefault
+  normalizeFolderSettingsWithDefault,
+  hasExplicitFolderSelection
 } from './folder-settings.js'
 import {
   clearActiveFaviconSource,
@@ -181,7 +186,7 @@ import {
   applyBookmarkMoveOperationsToChildren,
   buildBookmarkOrderAfterInsert,
   buildMinimalBookmarkMoveOperations,
-  resolveBookmarkDragInsertIndex,
+  createBookmarkDragResolver,
   type BookmarkMoveOperation,
   type BookmarkDragSlotRectLike,
   validateBackgroundBlobSize,
@@ -247,6 +252,8 @@ import {
   openWallpaperGalleryModal
 } from './wallpaper-gallery-store.js'
 import { hasBlockingNewtabOverlay } from './newtab-overlay-guard.js'
+import { isBookmarkPasteOpen, setBookmarkPasteRequest } from './newtab-paste-store.js'
+import { isBareWebAddress } from '../shared/text.js'
 import { parseOpenTabsLensQuery } from '../shared/open-tabs-workspace.js'
 import { createNewtabOpenTabsLensController } from './open-tabs-search.js'
 import {
@@ -536,6 +543,7 @@ interface NewTabCommandSuggestion {
   title: string
   subtitle: string
   keywords: string[]
+  icon?: IconName
   mark?: string
   swatchColor?: string
   keepInputOpen?: boolean
@@ -698,6 +706,10 @@ interface LastDeletedBookmarkState {
 type NewTabUndoActionState =
   | ({ kind: 'delete-bookmark' } & LastDeletedBookmarkState)
   | {
+      kind: 'paste-bookmarks'
+      entries: import('../shared/recycle-bin.js').BatchRecycleBookmarkInput[]
+    }
+  | {
       kind: 'delete-folder'
       folderTitle: string
       undoEntry: import('../shared/recycle-bin.js').DeletedFolderBlueprint
@@ -709,6 +721,7 @@ type NewTabUndoActionState =
       bookmarkLabel: string
       fromParentId: string
       fromIndex: number
+      toParentId: string
       toFolderTitle: string
     }
   | {
@@ -717,7 +730,8 @@ type NewTabUndoActionState =
       bookmarkLabel: string
       previousTitle: string
       previousUrl: string
-      nextUrl?: string
+      nextTitle: string
+      nextUrl: string
       urlSyncRollback?: import('../shared/bookmark-url-sync.js').BookmarkUrlSyncRollback
     }
   | {
@@ -732,6 +746,7 @@ type NewTabUndoActionState =
       folderTitle: string
       fromParentId: string
       fromIndex: number
+      toParentId: string
       toFolderTitle: string
     }
   | {
@@ -740,6 +755,7 @@ type NewTabUndoActionState =
       folderTitle: string
       sortLabel: string
       previousDirectBookmarkIds: string[]
+      sortedIds: string[]
     }
 
 interface BackgroundDisplayCss {
@@ -778,6 +794,7 @@ const state = {
   menuY: 0,
   editTitle: '',
   editUrl: '',
+  editBase: { title: '', url: '' },
   menuBusy: false,
   menuError: '',
   menuStatus: '',
@@ -803,9 +820,10 @@ const state = {
   folderMenuX: 0,
   folderMenuY: 0,
   folderMenuTitle: '',
+  folderMenuInitialTitle: '',
   folderMenuSubfolderExpanded: false,
   folderMenuSubfolderTitle: '',
-  folderMenuDeleteArmed: false,
+  folderDeleteSnapshot: null as chrome.bookmarks.BookmarkTreeNode | null,
   folderMenuBusy: false,
   folderMenuError: '',
   folderMenuStatus: '',
@@ -889,6 +907,7 @@ const settingsPersistence = createNewtabSettingsPersistence({
 })
 
 let onboardingCompleted = false
+let awaitingDefaultFolder = false
 
 let backgroundApplyToken = 0
 let backgroundUploadVersion = 0
@@ -932,8 +951,16 @@ let backgroundSettingsHydrated = false
 let backgroundSettingsMutationVersion = 0
 let backgroundMediaMutationVersion = 0
 let backgroundUiAppliedFromPreload = false
-let bookmarkDragSlotRects = new Map<string, DOMRect>()
-let bookmarkDragSlotOrderIds: string[] = []
+type BookmarkDragSlot = BookmarkDragSlotRectLike & { orderIndex: number }
+interface BookmarkDragLayout {
+  grid: HTMLElement
+  origin: DOMRect
+  slots: BookmarkDragSlot[]
+  byId: Map<string, BookmarkDragSlot>
+  insertIndexAt: (x: number, y: number) => number
+  disconnect: () => void
+}
+let bookmarkDragLayout: BookmarkDragLayout | null = null
 let newTabDomContentLoadedRecorded = false
 let newTabSkeletonRenderRecorded = false
 let newTabFirstRenderRecorded = false
@@ -1232,6 +1259,11 @@ function handleNewTabStorageChanged(
     }
   }
   settingsPersistence.handleStorageChanges(changes, areaName)
+  if (areaName === 'local' && changes[STORAGE_KEYS.newTabFolderSettings]) {
+    awaitingDefaultFolder = !state.folderSettings.selectedFolderIds.length &&
+      !hasExplicitFolderSelection(changes[STORAGE_KEYS.newTabFolderSettings].newValue)
+    scheduleRender()
+  }
   if (areaName === 'local' && [
     STORAGE_KEYS.contentSnapshotIndex,
     STORAGE_KEYS.detectionHistory,
@@ -1406,7 +1438,7 @@ function scheduleNewTabSearchIndexRebuild(): void {
     searchIndexRebuildScheduled = false
 
     rebuildNewTabSearchIndex()
-  })
+  }, { timeout: 500 })
 }
 
 function recordNewTabDomContentLoaded(): void {
@@ -1537,7 +1569,8 @@ function bindEvents(): void {
   unregisterNewtabContentLayoutResize = subscribeNewtabContentLayoutResize(scheduleAdaptiveNewTabLayoutUpdate)
   unregisterNewtabKeyboardActions()
   unregisterNewtabKeyboardActions = registerNewtabKeyboardActions({
-    onDocumentKeyDown: handleDocumentKeydown
+    onDocumentKeyDown: handleDocumentKeydown,
+    onDocumentPaste: handleDocumentPaste
   })
   unregisterNewtabLifecycleActions()
   unregisterNewtabLifecycleActions = registerNewtabLifecycleActions({
@@ -1715,7 +1748,57 @@ function handleBookmarkContextMenu(
   openBookmarkMenu(normalizedBookmarkId, event.clientX, event.clientY, event.currentTarget)
 }
 
+function openBookmarkPaste(text = '', targetFolderId = ''): void {
+  if (getNewtabPrivacyMode() || getNewtabZenMode() || hasBlockingNewtabOverlay()) return
+  if (!state.folderData) {
+    publishNewTabNotice('正在读取书签', '请稍后再粘贴链接。', 'error')
+    return
+  }
+  const session = newTabControllerGeneration
+  const folderId = targetFolderId || state.bookmarkNavigationPath.at(-1) || state.folderSections[0]?.id || findBookmarksBar(state.rootNode)?.id || ''
+  setBookmarkPasteRequest({
+    text,
+    folderId,
+    library: state.folderData,
+    onSaved(entries) {
+      if (session !== newTabControllerGeneration || !newTabControllerStarted || getNewtabPrivacyMode()) return
+      publishNewTabUndoAction({ kind: 'paste-bookmarks', entries })
+      if (!onboardingCompleted) void completeNewTabOnboarding()
+      void refreshNewTab({ showLoading: false }).then(() => {
+        if (session === newTabControllerGeneration && !getNewtabPrivacyMode()) highlightRestoredItem(entries[0].bookmarkId)
+      })
+    }
+  })
+}
+
+function handleDocumentPaste(event: ClipboardEvent): void {
+  if (event.defaultPrevented || !event.clipboardData || state.loading || state.draggingBookmarkId ||
+      state.draggingFolderId || getNewtabPrivacyMode() || getNewtabZenMode() || hasBlockingNewtabOverlay()) return
+  const target = event.target
+  const editable = isEditableEventTarget(target)
+  if (editable && target !== getNewtabSearchWidgetNodes().input &&
+      !(target instanceof HTMLInputElement && target.id === 'newtab-first-bookmark-url')) return
+  if (target instanceof HTMLInputElement && target.value) return
+
+  const text = event.clipboardData.getData('text/plain').trim()
+  if (!text) return
+  // Keep normal paste and Enter navigation for a single plain URL in a text field.
+  const multiline = /[\r\n]/.test(text)
+  let links = 0
+  for (const line of text.split(/\r\n?|\n/)) {
+    const value = line.trim().replace(/^(?:[-*+]|\d+[.)])\s+/, '')
+    const markdown = /^\[.*?\]\(\s*<?https?:\/\//i.test(value)
+    if (!multiline && editable && !markdown) return
+    if (markdown || /^<?https?:\/\//i.test(value) || isBareWebAddress(value)) links++
+    if (links >= 2) break
+  }
+  if (links < (multiline ? 2 : 1)) return
+  event.preventDefault()
+  openBookmarkPaste(text)
+}
+
 function handleDocumentKeydown(event: KeyboardEvent): void {
+  if (isBookmarkPasteOpen()) return
   const composing = event.isComposing || event.keyCode === 229
   const isAltZ =
     !composing &&
@@ -1844,6 +1927,14 @@ function handleDocumentKeydown(event: KeyboardEvent): void {
   }
 
   const hasBlockingOverlay = hasBlockingNewtabOverlay()
+
+  if (state.lastUndoAction && !composing && !event.repeat && !event.defaultPrevented &&
+      !hasBlockingOverlay && !isEditableEventTarget(event.target) && !getNewtabPrivacyMode() &&
+      (event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey && event.code === 'KeyZ') {
+    event.preventDefault()
+    void undoLastDeletedBookmark()
+    return
+  }
 
   if (isAltZ) {
     if (!hasBlockingOverlay && !isEditableEventTarget(event.target)) {
@@ -3012,6 +3103,7 @@ function openBookmarkMenu(bookmarkId: string, clientX: number, clientY: number, 
   state.menuY = clientY
   state.editTitle = String(bookmark.title || '').trim() || String(bookmark.url || '')
   state.editUrl = String(bookmark.url || '').trim()
+  state.editBase = { title: bookmark.title, url: bookmark.url }
   state.editIconMode = state.customIcons[bookmarkId] ? 'custom' : 'website'
   state.pendingCustomIconDataUrl = ''
   state.menuBusy = false
@@ -3095,10 +3187,11 @@ function openFolderMenu(folderId: string, clientX: number, clientY: number, anch
   state.activeMenuFolderId = folderId
   state.folderMenuX = clientX
   state.folderMenuY = clientY
-  state.folderMenuTitle = String(folder.title || '').trim() || '未命名文件夹'
+  state.folderMenuInitialTitle = folder.title
+  state.folderMenuTitle = state.folderMenuInitialTitle.trim() || '未命名文件夹'
   state.folderMenuSubfolderExpanded = false
   state.folderMenuSubfolderTitle = ''
-  state.folderMenuDeleteArmed = false
+  state.folderDeleteSnapshot = null
   state.folderMenuBusy = false
   state.folderMenuError = ''
   state.folderMenuStatus = ''
@@ -3114,7 +3207,7 @@ function closeFolderMenu({ animate = true, restoreFocus = false } = {}): void {
   state.activeMenuFolderId = ''
   state.folderMenuSubfolderExpanded = false
   state.folderMenuSubfolderTitle = ''
-  state.folderMenuDeleteArmed = false
+  state.folderDeleteSnapshot = null
   state.folderMenuBusy = false
   state.folderMenuError = ''
   state.folderMenuStatus = ''
@@ -3283,7 +3376,6 @@ function beginBookmarkDrag(): void {
   dispatchNewtabDragUiView({ bookmarkDragging: true, bookmarkPendingId: '' })
   createBookmarkDragGhost(sourceTile)
   captureBookmarkDragLayout()
-  patchBookmarkTileDraggingState(state.draggingBookmarkId, true)
   dispatchNewtabDragUiView({ previewInitializing: true })
   syncBookmarkDragVisualPreview()
   window.requestAnimationFrame(() => {
@@ -3324,9 +3416,13 @@ function handleBookmarkPointerMove(event: PointerEvent): void {
 
   event.preventDefault()
   updateBookmarkDragGhost()
+  updateBookmarkDropTarget()
+}
+
+function updateBookmarkDropTarget(): void {
   const folderDropTarget = findBookmarkFolderDropTarget(
-    event.clientX,
-    event.clientY,
+    state.dragClientX,
+    state.dragClientY,
     state.draggingBookmarkFolderId
   )
   setActiveFolderDropOverElement(
@@ -3338,8 +3434,14 @@ function handleBookmarkPointerMove(event: PointerEvent): void {
     setBookmarkDragPendingInsertIndex(-1)
     return
   }
-  const insertIndex = getBookmarkInsertIndex(event.clientX, event.clientY)
+  const insertIndex = getBookmarkInsertIndex(state.dragClientX, state.dragClientY)
   setBookmarkDragPendingInsertIndex(insertIndex)
+}
+
+function getBookmarkInsertIndex(x: number, y: number): number {
+  if (!bookmarkDragLayout) return -1
+  const { origin, insertIndexAt } = bookmarkDragLayout
+  return insertIndexAt(x - origin.left, y - origin.top)
 }
 
 async function finishBookmarkDrag(event: PointerEvent): Promise<void> {
@@ -3353,37 +3455,29 @@ async function finishBookmarkDrag(event: PointerEvent): Promise<void> {
   window.cancelAnimationFrame(bookmarkDragGhostFrame)
   bookmarkDragGhostFrame = 0
 
-  const wasDragging = Boolean(state.dragOriginalOrderIds.length)
-  const generation = bookmarkDragGeneration
-  const bookmarkId = state.draggingBookmarkId
-  const folderId = state.draggingBookmarkFolderId
-  const dropTarget = wasDragging
-    ? (activeBookmarkFolderDropTarget || findBookmarkFolderDropTarget(event.clientX, event.clientY, folderId))
-    : null
-  clearActiveBookmarkFolderDropTarget()
-  if (wasDragging && dropTarget) {
-    await commitBookmarkDragMoveToFolder(bookmarkId, folderId, dropTarget.folderId)
-    return
-  }
-  const originalOrderIds = [...state.dragOriginalOrderIds]
-  const pendingInsertIndex = state.dragPendingInsertIndex >= 0
-    ? state.dragPendingInsertIndex
-    : getBookmarkInsertIndex(event.clientX, event.clientY)
-  const finalOrderIds = wasDragging && pendingInsertIndex >= 0
-    ? buildBookmarkOrderAfterInsert(
-        getActiveBookmarkFolderBookmarks().map((bookmark) => String(bookmark.id)),
-        state.draggingBookmarkId,
-        pendingInsertIndex
-      )
-    : getActiveBookmarkFolderBookmarks().map((bookmark) => String(bookmark.id))
-  if (wasDragging) {
-    await settleBookmarkDragGhost(finalOrderIds)
-  }
-  if (generation !== bookmarkDragGeneration) return
-  if (!wasDragging) {
+  if (!state.dragOriginalOrderIds.length) {
     clearBookmarkDragState()
     return
   }
+
+  const generation = bookmarkDragGeneration
+  const bookmarkId = state.draggingBookmarkId
+  const folderId = state.draggingBookmarkFolderId
+  const dropTarget = findBookmarkFolderDropTarget(event.clientX, event.clientY, folderId)
+  clearActiveBookmarkFolderDropTarget()
+  if (dropTarget) {
+    await commitBookmarkDragMoveToFolder(bookmarkId, folderId, dropTarget.folderId)
+    return
+  }
+  const originalOrderIds = state.dragOriginalOrderIds
+  if (bookmarkDragLayout) bookmarkDragLayout.origin = bookmarkDragLayout.grid.getBoundingClientRect()
+  const pendingInsertIndex = getBookmarkInsertIndex(event.clientX, event.clientY)
+  const currentOrderIds = getActiveBookmarkFolderBookmarks().map(bookmark => String(bookmark.id))
+  const finalOrderIds = pendingInsertIndex >= 0
+    ? buildBookmarkOrderAfterInsert(currentOrderIds, bookmarkId, pendingInsertIndex)
+    : currentOrderIds
+  await settleBookmarkDragGhost(finalOrderIds)
+  if (generation !== bookmarkDragGeneration) return
 
   // Publish the order only after the preview settles. An intervening render
   // must not combine the new DOM order with the old preview offsets.
@@ -3472,6 +3566,7 @@ async function commitBookmarkDragMoveToFolder(
       bookmarkLabel,
       fromParentId,
       fromIndex,
+      toParentId: targetFolderId,
       toFolderTitle: targetFolderTitle
     })
   } catch (error) {
@@ -3498,9 +3593,11 @@ function clearBookmarkDragState({
       bookmarkDragging: true,
       previewInitializing: true
     })
-  } else {
-    patchBookmarkTileDraggingState(state.draggingBookmarkId, false)
+  } else if (bookmarkDragLayout) {
+    patchBookmarkTilePreviewStyles()
   }
+  bookmarkDragLayout?.disconnect()
+  bookmarkDragLayout = null
   state.draggingBookmarkId = ''
   state.dragPointerId = 0
   state.dragLongPressTimer = 0
@@ -3515,12 +3612,8 @@ function clearBookmarkDragState({
   state.dragOriginalOrderIds = []
   state.dragPendingInsertIndex = -1
   syncDragWindowListeners()
-  if (deferVisualReset) {
-    bookmarkDragSlotRects = new Map()
-    bookmarkDragSlotOrderIds = []
-  } else {
+  if (!deferVisualReset) {
     removeBookmarkDragGhost()
-    clearBookmarkDragVisualPreview()
     dispatchNewtabDragUiView({
       bookmarkPendingId: '',
       bookmarkDragging: false,
@@ -3561,73 +3654,6 @@ function finishPendingBookmarkDropVisualCommit(): void {
     bookmarkPendingId: '',
     bookmarkDragging: false,
     previewInitializing: false
-  })
-}
-
-function patchBookmarkTileDraggingState(bookmarkId: string, dragging: boolean): void {
-  const normalizedBookmarkId = String(bookmarkId || '').trim()
-  if (!normalizedBookmarkId) {
-    return
-  }
-
-  patchNewtabBookmarkContentView((view) => {
-    let changed = false
-    const sections = view.sections.map((section) => {
-      if (!section.grid) {
-        return section
-      }
-
-      const items = section.grid.items.map((item) => {
-        if (String(item.id) !== normalizedBookmarkId || item.dragging === dragging) {
-          return item
-        }
-        changed = true
-        return {
-          ...item,
-          dragging
-        }
-      })
-      if (items === section.grid.items) {
-        return section
-      }
-      return {
-        ...section,
-        grid: {
-          ...section.grid,
-          items
-        }
-      }
-    })
-
-    let navigation = view.navigation
-    if (navigation) {
-      let navChanged = false
-      const items = navigation.items.map((item) => {
-        if (String(item.id) !== normalizedBookmarkId || item.dragging === dragging) {
-          return item
-        }
-        navChanged = true
-        return {
-          ...item,
-          dragging
-        }
-      })
-      if (navChanged) {
-        changed = true
-        navigation = {
-          ...navigation,
-          items
-        }
-      }
-    }
-
-    return changed
-      ? {
-          ...view,
-          navigation,
-          sections
-        }
-      : view
   })
 }
 
@@ -3738,7 +3764,7 @@ function removeBookmarkDragGhost(): void {
 }
 
 function setBookmarkDragPendingInsertIndex(insertIndex: number): void {
-  const nextInsertIndex = hasBookmarkInsertChange(insertIndex) ? insertIndex : -1
+  const nextInsertIndex = state.dragOriginalOrderIds[insertIndex] === state.draggingBookmarkId ? -1 : insertIndex
   if (state.dragPendingInsertIndex === nextInsertIndex) {
     return
   }
@@ -3781,58 +3807,58 @@ function setActiveBookmarkFolderBookmarks(bookmarks: chrome.bookmarks.BookmarkTr
   }
 }
 
-function getBookmarkInsertIndex(clientX: number, clientY: number): number {
-  const folderId = state.draggingBookmarkFolderId
-  if (!folderId) {
-    return -1
-  }
-
-  const slots = getBookmarkDragLayoutSlots()
-  if (!slots.length) {
-    return -1
-  }
-
-  return resolveBookmarkDragInsertIndex(
-    slots,
-    state.draggingBookmarkId,
-    getBookmarkDragTargetPoint(clientX, clientY)
-  )
-}
-
-function hasBookmarkInsertChange(insertIndex: number): boolean {
-  if (insertIndex < 0 || !state.draggingBookmarkId) {
-    return false
-  }
-
-  const currentOrderIds = getActiveBookmarkFolderBookmarks().map((bookmark) => String(bookmark.id))
-  const finalOrderIds = buildBookmarkOrderAfterInsert(
-    currentOrderIds,
-    state.draggingBookmarkId,
-    insertIndex
-  )
-  return !areStringArraysEqual(currentOrderIds, finalOrderIds)
-}
-
-function getPreviewBookmarkOrderIds(): string[] {
-  const currentOrderIds = getActiveBookmarkFolderBookmarks().map((bookmark) => String(bookmark.id))
-  if (state.dragPendingInsertIndex < 0 || !state.draggingBookmarkId) {
-    return currentOrderIds
-  }
-
-  return buildBookmarkOrderAfterInsert(
-    currentOrderIds,
-    state.draggingBookmarkId,
-    state.dragPendingInsertIndex
-  )
+function getPreviewBookmarkOrderIds(slots: BookmarkDragSlot[]): string[] {
+  const mountedIds = slots.map(slot => slot.id)
+  const target = slots.findIndex(slot => slot.orderIndex === state.dragPendingInsertIndex)
+  return target < 0 ? mountedIds : buildBookmarkOrderAfterInsert(mountedIds, state.draggingBookmarkId, target)
 }
 
 function captureBookmarkDragLayout(): void {
-  bookmarkDragSlotRects = new Map()
-  bookmarkDragSlotOrderIds = []
+  const grid = getActiveBookmarkGrid()
+  if (!grid) return
+  const slots: BookmarkDragSlot[] = []
+  const byId = new Map<string, BookmarkDragSlot>()
+  const order = new Map(state.dragOriginalOrderIds.map((id, index) => [id, index]))
+  const shell = grid.closest('.newtab-shell')
 
-  for (const { bookmarkId, tile } of getBookmarkTileEntries()) {
-    bookmarkDragSlotOrderIds.push(bookmarkId)
-    bookmarkDragSlotRects.set(bookmarkId, tile.getBoundingClientRect())
+  // Grid-relative offsets ignore the transforms of tiles sliding into place.
+  // Read them again only when scrolling mounts another group of rows.
+  const readSlots = () => {
+    slots.length = 0
+    byId.clear()
+    for (const tile of grid.querySelectorAll<HTMLElement>(':scope > [data-bookmark-id]')) {
+      const id = tile.dataset.bookmarkId!
+      const orderIndex = order.get(id)
+      if (orderIndex === undefined) continue
+      const slot = {
+        id, orderIndex, left: tile.offsetLeft, top: tile.offsetTop,
+        width: tile.offsetWidth, height: tile.offsetHeight
+      }
+      slots.push(slot)
+      byId.set(id, slot)
+    }
+    return createBookmarkDragResolver(slots, state.draggingBookmarkId)
+  }
+  const onScroll = () => {
+    if (!bookmarkDragLayout || !state.dragPointerId) return
+    bookmarkDragLayout.origin = grid.getBoundingClientRect()
+    updateBookmarkDropTarget()
+  }
+  const observer = new MutationObserver(() => {
+    if (!bookmarkDragLayout || !state.dragPointerId) return
+    bookmarkDragLayout.insertIndexAt = readSlots()
+    onScroll()
+  })
+  observer.observe(grid, { childList: true })
+  shell?.addEventListener('scroll', onScroll, { passive: true })
+  bookmarkDragLayout = {
+    grid, slots, byId,
+    origin: grid.getBoundingClientRect(),
+    insertIndexAt: readSlots(),
+    disconnect() {
+      observer.disconnect()
+      shell?.removeEventListener('scroll', onScroll)
+    }
   }
 }
 
@@ -3844,93 +3870,19 @@ function getActiveBookmarkGrid(): HTMLElement | null {
   return getNewtabBookmarkContentNodes().grids.get(state.draggingBookmarkFolderId) || null
 }
 
-function getBookmarkTileEntries(): Array<{ bookmarkId: string; tile: HTMLElement }> {
-  const folderId = state.draggingBookmarkFolderId
-  if (!folderId) {
-    return []
-  }
-
-  const nodes = getNewtabBookmarkContentNodes()
-  const content = getNewtabBookmarkContentView()
-  const activeViewSection = content?.sections.find((viewSection) => viewSection.folderId === folderId) || null
-  const orderedIds = content?.navigation && content.navigation.folderId === folderId
-    ? content.navigation.items.map((item) => String(item.id))
-    : activeViewSection?.grid
-      ? activeViewSection.grid.items.map((item) => String(item.id))
-      : getActiveBookmarkFolderBookmarks().map((bookmark) => String(bookmark.id || ''))
-
-  return orderedIds
-    .map((bookmarkId) => {
-      const tile = nodes.tiles.get(bookmarkId)
-      return tile ? { bookmarkId, tile } : null
-    })
-    .filter((entry): entry is { bookmarkId: string; tile: HTMLElement } => Boolean(entry))
-}
-
-function getBookmarkDragLayoutSlots(): BookmarkDragSlotRectLike[] {
-  if (bookmarkDragSlotOrderIds.length && bookmarkDragSlotRects.size) {
-    return bookmarkDragSlotOrderIds
-      .map((bookmarkId) => {
-        const rect = bookmarkDragSlotRects.get(bookmarkId)
-        return rect ? {
-          id: bookmarkId,
-          left: rect.left,
-          top: rect.top,
-          width: rect.width,
-          height: rect.height
-        } : null
-      })
-      .filter((slot): slot is BookmarkDragSlotRectLike => Boolean(slot))
-  }
-
-  return getBookmarkTileEntries()
-    .map(({ bookmarkId, tile }) => {
-      const rect = tile.getBoundingClientRect()
-      return {
-        id: bookmarkId,
-        left: rect.left,
-        top: rect.top,
-        width: rect.width,
-        height: rect.height
-      }
-    })
-}
-
-function getBookmarkDragTargetPoint(
-  clientX: number,
-  clientY: number
-): { x: number; y: number } {
-  // The pointer is kept at the favicon center, so it matches the point users steer visually.
-  return { x: clientX, y: clientY }
-}
-
 function syncBookmarkDragVisualPreview(): void {
-  const grid = getActiveBookmarkGrid()
-  if (!grid || !bookmarkDragSlotOrderIds.length) {
+  if (!bookmarkDragLayout) {
     return
   }
 
-  const targetSlotByBookmarkId = new Map<string, DOMRect>()
-  const targetOrderIds = getPreviewBookmarkOrderIds()
-  if (targetOrderIds.length !== bookmarkDragSlotOrderIds.length) {
-    return
-  }
-
-  for (let index = 0; index < targetOrderIds.length; index += 1) {
-    const slotBookmarkId = bookmarkDragSlotOrderIds[index]
-    const targetRect = bookmarkDragSlotRects.get(slotBookmarkId)
-    if (!targetRect) {
-      return
-    }
-    targetSlotByBookmarkId.set(targetOrderIds[index], targetRect)
-  }
-
+  const { slots, byId } = bookmarkDragLayout
+  const targetOrderIds = getPreviewBookmarkOrderIds(slots)
   const previewStyleByBookmarkId = new Map<string, CSSProperties | undefined>()
   const tiles = getNewtabBookmarkContentNodes().tiles
   const duration = prefersReducedMotion() ? 0 : getMotionDurationMs('--drag-settle-dur', 160)
-  for (const bookmarkId of targetOrderIds) {
-    const originalRect = bookmarkDragSlotRects.get(bookmarkId)
-    const targetRect = targetSlotByBookmarkId.get(bookmarkId)
+  for (const [index, bookmarkId] of targetOrderIds.entries()) {
+    const originalRect = byId.get(bookmarkId)
+    const targetRect = slots[index]
     if (!originalRect || !targetRect) {
       continue
     }
@@ -3985,83 +3937,35 @@ function buildBookmarkPreviewTransform(deltaX: number, deltaY: number, isDragged
   return isDraggedTile ? `${translate} scale(${dragScale()})` : translate
 }
 
-function clearBookmarkDragVisualPreview(): void {
-  patchBookmarkTilePreviewStyles(new Map())
-  bookmarkDragSlotRects = new Map()
-  bookmarkDragSlotOrderIds = []
-}
-
-function patchBookmarkTilePreviewStyles(previewStyleByBookmarkId: Map<string, CSSProperties | undefined>): void {
-  patchNewtabBookmarkContentView((view) => {
-    let changed = false
-    const sections = view.sections.map((section) => {
-      if (!section.grid) {
-        return section
-      }
-
-      let sectionChanged = false
-      const items = section.grid.items.map((item) => {
-        const itemId = String(item.id)
-        const style = previewStyleByBookmarkId.has(itemId)
-          ? mergeDragPreviewStyle(item.style, previewStyleByBookmarkId.get(itemId))
-          : clearDragPreviewStyle(item.style)
-        if (style === item.style) {
-          return item
-        }
-        sectionChanged = true
-        return {
-          ...item,
-          style
-        }
-      })
-
-      if (sectionChanged) {
-        changed = true
-      }
-      return sectionChanged
-        ? {
-            ...section,
-            grid: {
-              ...section.grid,
-              items
-            }
-          }
-        : section
-    })
-
-    let navigation = view.navigation
-    if (navigation) {
-      let navChanged = false
-      const items = navigation.items.map((item) => {
-        const itemId = String(item.id)
-        const style = previewStyleByBookmarkId.has(itemId)
-          ? mergeDragPreviewStyle(item.style, previewStyleByBookmarkId.get(itemId))
-          : clearDragPreviewStyle(item.style)
-        if (style === item.style) {
-          return item
-        }
-        navChanged = true
-        return {
-          ...item,
-          style
-        }
-      })
-      if (navChanged) {
-        changed = true
-        navigation = {
-          ...navigation,
-          items
-        }
-      }
+function patchBookmarkTilePreviewStyles(previewStyles?: Map<string, CSSProperties | undefined>): void {
+  const folderId = state.draggingBookmarkFolderId
+  const draggedId = previewStyles ? state.draggingBookmarkId : ''
+  const patchItems = (items: BookmarkTileViewModel[]) => {
+    let updated = items
+    for (const slot of bookmarkDragLayout?.slots ?? []) {
+      const item = items[slot.orderIndex]
+      if (item?.id !== slot.id) continue
+      const dragging = item.id === draggedId
+      const style = mergeDragPreviewStyle(item.style, previewStyles?.get(item.id))
+      if (item.dragging === dragging && item.style === style) continue
+      if (updated === items) updated = items.slice()
+      updated[slot.orderIndex] = { ...item, dragging, style }
     }
-
-    return changed
-      ? {
-          ...view,
-          navigation,
-          sections
-        }
-      : view
+    return updated
+  }
+  patchNewtabBookmarkContentView((view) => {
+    if (view.navigation?.folderId === folderId) {
+      const items = patchItems(view.navigation.items)
+      return items === view.navigation.items ? view : { ...view, navigation: { ...view.navigation, items } }
+    }
+    const index = view.sections.findIndex(section => section.folderId === folderId)
+    const section = view.sections[index]
+    if (!section?.grid) return view
+    const items = patchItems(section.grid.items)
+    if (items === section.grid.items) return view
+    const sections = view.sections.slice()
+    sections[index] = { ...section, grid: { ...section.grid, items } }
+    return { ...view, sections }
   })
 }
 
@@ -4140,6 +4044,9 @@ function mergeDragPreviewStyle(
   baseStyle: CSSProperties | undefined,
   previewStyle: CSSProperties | undefined
 ): CSSProperties | undefined {
+  if (baseStyle?.transform === previewStyle?.transform && baseStyle?.zIndex === previewStyle?.zIndex) {
+    return baseStyle
+  }
   const next = clearDragPreviewStyle(baseStyle)
   const merged = { ...(next || {}) } as CSSProperties
   if (previewStyle?.transform) {
@@ -4317,13 +4224,15 @@ function syncBookmarkReorderBusyState(): void {
 }
 
 async function settleBookmarkDragGhost(finalOrderIds: string[]): Promise<void> {
+  if (!bookmarkDragLayout) return
   const finalIndex = finalOrderIds.indexOf(state.draggingBookmarkId)
-  const slotId = bookmarkDragSlotOrderIds[finalIndex]
-  const targetRect = slotId ? bookmarkDragSlotRects.get(slotId) : null
+  const slotId = state.dragOriginalOrderIds[finalIndex]
+  const { byId, origin } = bookmarkDragLayout
+  const targetRect = slotId ? byId.get(slotId) : null
   if (!targetRect) {
     return
   }
-  await settleNewtabDragGhost('.bookmark-drag-ghost', targetRect.left, targetRect.top)
+  await settleNewtabDragGhost('.bookmark-drag-ghost', origin.left + targetRect.left, origin.top + targetRect.top)
 }
 
 function handleBookmarkReorderKeyDown(
@@ -5007,12 +4916,18 @@ function handleBookmarkCreated(
   bookmark: chrome.bookmarks.BookmarkTreeNode
 ): void {
   bookmarkTreeEventVersion += 1
-  if (state.reorderingBookmarks) {
+  if (state.reorderingBookmarks || isBookmarkPasteOpen()) {
     scheduleBookmarkChangeRefresh()
     return
   }
 
   const createdBookmark = Boolean(bookmark?.url)
+  if (createdBookmark && awaitingDefaultFolder && !state.folderSettings.selectedFolderIds.length) {
+    // The first bookmark may have been saved in the popup or another tab.
+    // Re-evaluate the default source against the updated tree, including new parents.
+    scheduleBookmarkChangeRefresh()
+    return
+  }
   const insertedLocally = createdBookmark ? insertBookmarkInPlace(bookmark) : false
   const result = getBookmarkCreationIncrementalResult({
     createdBookmark,
@@ -5405,6 +5320,13 @@ async function flushBookmarkChangeRefresh(): Promise<void> {
     state.folderNodeMap = buildFolderNodeMap(state.rootNode)
     state.bookmarkCatalog = null
     state.folderData = refreshBookmarkCatalog().extracted
+    if (awaitingDefaultFolder && !state.folderSettings.selectedFolderIds.length) {
+      const defaults = normalizeFolderSettingsWithDefault(undefined, state.rootNode)
+      if (defaults.selectedFolderIds.length) {
+        state.folderSettings = { ...state.folderSettings, selectedFolderIds: defaults.selectedFolderIds }
+        awaitingDefaultFolder = false
+      }
+    }
     state.folderSections = buildNewTabFolderSections(state.rootNode, state.folderSettings)
     refreshDerivedBookmarkState()
     markSearchIndexDirty({ force: true })
@@ -5492,17 +5414,25 @@ async function saveBookmarkMenuChanges(): Promise<void> {
   const controllerSession = newTabControllerGeneration
   let bookmarkSaved = false
   try {
-    const previousTitle = String(bookmark.title || '').trim()
-    const previousUrl = String(bookmark.url || '').trim()
-    const title = state.editTitle.trim() || state.editUrl.trim()
-    const url = normalizeBookmarkInputUrl(state.editUrl)
+    const { title: previousTitle, url: previousUrl } = state.editBase
+    const draftTitle = state.editTitle.trim() || state.editUrl.trim()
+    const title = draftTitle === (previousTitle.trim() || previousUrl) ? previousTitle : draftTitle
+    const url = state.editUrl.trim() === previousUrl ? previousUrl : normalizeBookmarkInputUrl(state.editUrl)
     const customIcon = getCustomIconChoice(bookmark.id)
     state.menuBusy = true
     state.menuError = ''
     state.menuStatus = ''
     renderBookmarkMenu()
 
-    await updateBookmarkLazy(bookmark.id, { title, url })
+    const current = await readLiveBookmark(bookmark.id)
+    checkBookmarkRevision(current, { title: previousTitle, url: previousUrl })
+    if (previousTitle !== title || previousUrl !== url) {
+      await updateBookmarkLazy(bookmark.id, {
+        ...(title !== previousTitle ? { title } : {}),
+        ...(url !== previousUrl ? { url } : {})
+      })
+      if (isCurrentBookmarkMenuSession(session)) state.editBase = { title, url }
+    }
     bookmarkSaved = true
     let urlSyncRollback: import('../shared/bookmark-url-sync.js').BookmarkUrlSyncRollback | undefined
     let urlSyncWarning = ''
@@ -5530,6 +5460,7 @@ async function saveBookmarkMenuChanges(): Promise<void> {
         bookmarkLabel: title || url,
         previousTitle,
         previousUrl,
+        nextTitle: title,
         nextUrl: url,
         urlSyncRollback
       })
@@ -5721,6 +5652,7 @@ async function moveActiveMenuBookmark(folderId: string): Promise<void> {
   state.menuStatus = ''
   renderBookmarkMenu({ focusFirst: false })
   try {
+    checkBookmarkRevision(await readLiveBookmark(bookmark.id), { parentId: fromParentId })
     await moveBookmarkLazy(bookmark.id, folderId)
     await recordNewtabRecentTargetFolder(folderId)
     // Native bookmark events update the tree without rehydrating settings or
@@ -5735,6 +5667,7 @@ async function moveActiveMenuBookmark(folderId: string): Promise<void> {
         bookmarkLabel: getBookmarkDisplayTitle(bookmark),
         fromParentId,
         fromIndex,
+        toParentId: folderId,
         toFolderTitle: targetFolderTitle
       })
     }
@@ -5779,7 +5712,7 @@ async function deleteActiveMenuBookmark(): Promise<void> {
       expectedUrl: bookmark.url
     })
     if (!deleted) {
-      throw new Error('书签地址已变化，已取消删除。')
+      throw new Error('书签已更改或移动，已取消删除。')
     }
     const deletedCustomIcon = state.customIcons[bookmark.id]
     if (deletedCustomIcon) {
@@ -5840,6 +5773,7 @@ function clearNoticeToastAutoDismiss(): void {
 
 function publishNewTabUndoAction(action: NewTabUndoActionState): void {
   clearUndoToastAutoDismiss()
+  requestNewtabDeferredHosts()
   state.lastUndoAction = action
   state.deleteToastBusy = false
   state.deleteToastStatus = ''
@@ -5866,6 +5800,7 @@ function publishNewTabNotice(
   clearNoticeToastAutoDismiss()
   requestNewtabDeferredHosts()
   const noticeView: NewtabNoticeToastView = {
+    countdownMs: tone === 'error' && action ? undefined : 4500,
     title,
     detail,
     tone,
@@ -5873,7 +5808,7 @@ function publishNewTabNotice(
   }
   activeNoticeToast = noticeView
   dispatchNewtabNoticeToastView(noticeView)
-  if (tone === 'error' && action) {
+  if (!noticeView.countdownMs) {
     return
   }
   noticeToastAutoDismissTimer = window.setTimeout(() => {
@@ -5882,7 +5817,7 @@ function publishNewTabNotice(
       activeNoticeToast = null
       dispatchNewtabNoticeToastView(null)
     }
-  }, 4500)
+  }, noticeView.countdownMs)
 }
 
 function dismissNewTabDeleteToast(): void {
@@ -5919,22 +5854,59 @@ async function undoLastDeletedBookmark(): Promise<void> {
   renderDeleteToast()
 
   try {
-    let restoredBookmark: chrome.bookmarks.BookmarkTreeNode | null = null
-    if (action.kind === 'delete-bookmark') {
-      restoredBookmark = await restoreBookmarkFromRecycleEntryLazy(action.recycleId)
+    let restored: chrome.bookmarks.BookmarkTreeNode | null = null
+    if (action.kind === 'paste-bookmarks') {
+      const { deleteBookmarksBatchToRecycle } = await import('../shared/recycle-bin.js')
+      const result = await deleteBookmarksBatchToRecycle(action.entries, '撤销批量收藏', {
+        requireSelectedParent: true,
+        requireSelectedTitle: true
+      })
+      if (session !== newTabControllerGeneration || !newTabControllerStarted) return
+      const skipped = action.entries.length - result.deletedIds.length
+      if (result.failedCount && !result.deletedIds.length) throw new Error('无法撤销收藏，请稍后重试。')
+      const detail = [
+        skipped ? `保留了 ${skipped} 个已修改或无法移除的书签` : '',
+        result.recycleSyncPending ? '回收站记录待同步' : ''
+      ].filter(Boolean).join(' · ')
+      publishNewTabNotice(
+        result.deletedIds.length ? `已将 ${result.deletedIds.length} 个书签移入回收站` : '书签已变化',
+        detail,
+        result.failedCount || result.recycleSyncPending ? 'error' : 'success'
+      )
+    } else if (action.kind === 'delete-bookmark') {
+      restored = await restoreBookmarkFromRecycleEntryLazy(action.recycleId)
     } else if (action.kind === 'delete-folder') {
-      await restoreFolderTreeFromUndoLazy(action.undoEntry)
-    } else if (action.kind === 'move-bookmark') {
-      await moveBookmarkLazy(action.bookmarkId, action.fromParentId, action.fromIndex)
+      restored = await restoreFolderTreeFromUndoLazy(action.undoEntry, {
+        onReferenceWarning: detail => {
+          if (session === newTabControllerGeneration && newTabControllerStarted) {
+            publishNewTabNotice('文件夹已恢复，部分设置需要重新选择文件夹', detail, 'error')
+          }
+        }
+      })
+    } else if (action.kind === 'move-bookmark' || action.kind === 'move-folder') {
+      const id = action.kind === 'move-bookmark' ? action.bookmarkId : action.folderId
+      const current = await readLiveBookmark(id)
+      checkBookmarkRevision(current, { parentId: action.toParentId })
+      await moveBookmarkLazy(id, action.fromParentId, action.fromIndex)
     } else if (action.kind === 'edit-bookmark') {
-      await updateBookmarkLazy(action.bookmarkId, { title: action.previousTitle, url: action.previousUrl })
+      const current = await readLiveBookmark(action.bookmarkId)
+      const titleChanged = action.previousTitle !== action.nextTitle
+      const urlChanged = action.previousUrl !== action.nextUrl
+      checkBookmarkRevision(current, {
+        title: titleChanged ? action.nextTitle : undefined,
+        url: urlChanged ? action.nextUrl : undefined
+      })
+      await updateBookmarkLazy(action.bookmarkId, {
+        ...(titleChanged ? { title: action.previousTitle } : {}),
+        ...(urlChanged ? { url: action.previousUrl } : {})
+      })
       if (action.previousUrl !== action.nextUrl) {
         try {
           if (action.urlSyncRollback) {
             await rollbackBookmarkUrlSyncLazy(action.urlSyncRollback, { bookmarkIds: [action.bookmarkId] })
           } else {
             await syncBookmarkUrlChangesLazy(
-              [{ bookmarkId: action.bookmarkId, previousUrl: action.nextUrl, nextUrl: action.previousUrl, title: action.previousTitle }],
+              [{ bookmarkId: action.bookmarkId, previousUrl: action.nextUrl, nextUrl: action.previousUrl, title: titleChanged ? action.previousTitle : current.title }],
               { mode: 'manual-edit' }
             )
           }
@@ -5948,14 +5920,11 @@ async function undoLastDeletedBookmark(): Promise<void> {
         }
       }
     } else if (action.kind === 'rename-folder') {
+      const current = await readLiveBookmark(action.folderId)
+      checkBookmarkRevision(current, { title: action.nextTitle })
       await updateBookmarkLazy(action.folderId, { title: action.previousTitle })
-    } else if (action.kind === 'move-folder') {
-      await moveBookmarkLazy(action.folderId, action.fromParentId, action.fromIndex)
     } else if (action.kind === 'sort-folder') {
-      const folderNode = state.folderNodeMap.get(action.folderId)
-      if (!folderNode) {
-        throw new Error('文件夹已不存在，无法恢复排序。')
-      }
+      const folderNode = await getFolderForSortUndo(action.folderId, action.sortedIds)
       const moves = planDirectBookmarkSortMoves(folderNode.children || [], action.previousDirectBookmarkIds)
       for (const move of moves) {
         await moveBookmarkLazy(move.bookmarkId, action.folderId, move.index)
@@ -5970,12 +5939,14 @@ async function undoLastDeletedBookmark(): Promise<void> {
     // The bookmark already exists in Chrome; insert it now instead of leaving
     // the grid stale until the background refresh lands, so the restore never
     // reads as a stalled toast.
-    if (restoredBookmark) {
-      insertBookmarkInPlace(restoredBookmark)
+    if (restored && action.kind === 'delete-bookmark') {
+      insertBookmarkInPlace(restored)
       render()
     }
     renderDeleteToast()
     await refreshNewTab({ showLoading: false })
+    if (session !== newTabControllerGeneration || !newTabControllerStarted) return
+    if (restored) highlightRestoredItem(restored.id)
   } catch (error) {
     if (session !== newTabControllerGeneration || !newTabControllerStarted) return
     state.deleteToastBusy = false
@@ -6255,8 +6226,8 @@ async function saveFolderMenuRename(): Promise<void> {
     renderFolderMenu({ focusFirst: false })
     return
   }
-  const previousTitle = String(folder.title || '').trim()
-  if (validation.title === previousTitle) {
+  const previousTitle = state.folderMenuInitialTitle
+  if (validation.title === previousTitle.trim()) {
     closeFolderMenu({ restoreFocus: true })
     return
   }
@@ -6267,6 +6238,7 @@ async function saveFolderMenuRename(): Promise<void> {
   state.folderMenuStatus = ''
   renderFolderMenu({ focusFirst: false })
   try {
+    checkBookmarkRevision(await readLiveBookmark(folder.id), { title: previousTitle })
     await updateBookmarkLazy(folder.id, { title: validation.title })
     if (controllerSession !== newTabControllerGeneration || !newTabControllerStarted) return
     publishNewTabUndoAction({
@@ -6342,7 +6314,6 @@ async function sortActiveMenuFolder(mode: PopupFolderSortMode): Promise<void> {
   const session = folderMenuSession
   const controllerSession = newTabControllerGeneration
   const option = getPopupFolderSortOption(mode)
-  const previousDirectBookmarkIds = directBookmarks.map((bookmark) => String(bookmark.id))
   state.folderMenuBusy = true
   state.folderMenuError = ''
   state.folderMenuStatus = ''
@@ -6360,8 +6331,12 @@ async function sortActiveMenuFolder(mode: PopupFolderSortMode): Promise<void> {
         // Fall back to in-memory activity records if repository read fails.
       }
     }
-    const { orderedIds } = computeSortedDirectBookmarkIds(directBookmarks, mode, activityByBookmarkId)
-    const moves = planDirectBookmarkSortMoves(folder.children || [], orderedIds)
+    const latest = await getFreshBookmarkSubtree(folder.id)
+    if (!latest || latest.url) throw new Error('目标文件夹已不可用。')
+    const bookmarks = getDirectBookmarks(latest)
+    const previousDirectBookmarkIds = bookmarks.map(bookmark => bookmark.id)
+    const { orderedIds } = computeSortedDirectBookmarkIds(bookmarks, mode, activityByBookmarkId)
+    const moves = planDirectBookmarkSortMoves(latest.children || [], orderedIds)
     if (!moves.length) {
       if (isCurrentFolderMenuSession(session)) {
         state.folderMenuBusy = false
@@ -6379,7 +6354,8 @@ async function sortActiveMenuFolder(mode: PopupFolderSortMode): Promise<void> {
       folderId: folder.id,
       folderTitle: String(folder.title || '未命名文件夹'),
       sortLabel: option.label,
-      previousDirectBookmarkIds
+      previousDirectBookmarkIds,
+      sortedIds: orderedIds
     })
     if (isCurrentFolderMenuSession(session)) closeFolderMenu()
     await refreshNewTab({ showLoading: false })
@@ -6422,6 +6398,7 @@ async function moveActiveMenuFolder(targetParentId: string): Promise<void> {
   state.folderMenuStatus = ''
   renderFolderMenu({ focusFirst: false })
   try {
+    checkBookmarkRevision(await readLiveBookmark(folder.id), { parentId: fromParentId })
     await moveBookmarkLazy(folder.id, targetParentId)
     await recordNewtabRecentTargetFolder(targetParentId)
     if (controllerSession !== newTabControllerGeneration || !newTabControllerStarted) return
@@ -6432,6 +6409,7 @@ async function moveActiveMenuFolder(targetParentId: string): Promise<void> {
         folderTitle: String(folder.title || '未命名文件夹'),
         fromParentId,
         fromIndex,
+        toParentId: targetParentId,
         toFolderTitle: targetFolderTitle
       })
     }
@@ -6457,9 +6435,10 @@ async function deleteActiveMenuFolder(): Promise<void> {
     renderFolderMenu({ focusFirst: false, focusAction: 'delete-folder' })
     return
   }
-  const counts = countFolderSubtreeContents(folder)
-  if (!state.folderMenuDeleteArmed) {
-    state.folderMenuDeleteArmed = true
+  const snapshot = state.folderDeleteSnapshot
+  if (!snapshot || snapshot.id !== folder.id) {
+    const counts = countFolderSubtreeContents(folder)
+    state.folderDeleteSnapshot = structuredClone(folder)
     state.folderMenuError = ''
     const summaryParts = [
       counts.subfolderCount > 0 ? `${counts.subfolderCount} 个子文件夹` : '',
@@ -6480,7 +6459,7 @@ async function deleteActiveMenuFolder(): Promise<void> {
   state.folderMenuStatus = `正在删除文件夹「${folderTitle}」...`
   renderFolderMenu({ focusFirst: false, focusAction: 'delete-folder' })
   try {
-    const deleted = await deleteFolderTreeToRecycleLazy(folder, {
+    const deleted = await deleteFolderTreeToRecycleLazy(snapshot, {
       source: '新标签页删除文件夹',
       path: folderPath
     })
@@ -6500,7 +6479,7 @@ async function deleteActiveMenuFolder(): Promise<void> {
   } catch (error) {
     if (!isCurrentFolderMenuSession(session)) return
     state.folderMenuBusy = false
-    state.folderMenuDeleteArmed = false
+    state.folderDeleteSnapshot = null
     state.folderMenuStatus = ''
     state.folderMenuError = error instanceof Error ? `删除失败：${error.message}` : '删除文件夹失败，请稍后重试。'
     renderFolderMenu({ focusFirst: false, focusAction: 'delete-folder' })
@@ -6548,7 +6527,7 @@ function renderFolderMenu({ focusFirst = true, focusAction = '' } = {}): void {
       () => {
         state.folderMenuSubfolderExpanded = !state.folderMenuSubfolderExpanded
         state.folderMenuError = ''
-        state.folderMenuDeleteArmed = false
+        state.folderDeleteSnapshot = null
         renderFolderMenu({ focusFirst: state.folderMenuSubfolderExpanded })
       },
       {
@@ -6609,13 +6588,13 @@ function renderFolderMenu({ focusFirst = true, focusAction = '' } = {}): void {
       )
     },
     createMenuActionViewModel(
-      state.folderMenuDeleteArmed ? '确认删除文件夹' : '删除文件夹',
+      state.folderDeleteSnapshot ? '确认删除文件夹' : '删除文件夹',
       'trash',
       deleteActiveMenuFolder,
       {
         actionId: 'delete-folder',
         variant: 'danger',
-        ariaLabel: `${state.folderMenuDeleteArmed ? '确认删除文件夹' : '删除文件夹'}：${folderTitle}`,
+        ariaLabel: `${state.folderDeleteSnapshot ? '确认删除文件夹' : '删除文件夹'}：${folderTitle}`,
         disabled: state.folderMenuBusy || isProtected,
         separatorBefore: true
       }
@@ -6641,7 +6620,7 @@ function renderFolderMenu({ focusFirst = true, focusAction = '' } = {}): void {
       }),
       onCloseRequest: () => closeFolderMenu({ restoreFocus: true }),
       status: state.folderMenuStatus,
-      statusTone: state.folderMenuDeleteArmed ? 'warning' : '',
+      statusTone: state.folderDeleteSnapshot ? 'warning' : '',
       subfolderAction: createMenuActionViewModel('创建子文件夹', 'folder-plus', createActiveMenuSubfolder, {
         actionId: 'create-subfolder',
         ariaLabel: `创建子文件夹到：${folderTitle}`,
@@ -6762,7 +6741,8 @@ async function refreshNewTab({ showLoading = true }: RefreshNewTabOptions = {}):
         hideNewtabBookmarkPreboot({ clearSnapshot: true })
       }
     }
-    const stored = settingsPersistence.hydrate({ ...startup.stored, ...newTabRefreshStorageChanges })
+    const rawSettings = { ...startup.stored, ...newTabRefreshStorageChanges }
+    const stored = settingsPersistence.hydrate(rawSettings)
     applyNewtabPrivacyModeFromStartup(stored[NEWTAB_PRIVACY_MODE_STORAGE_KEY])
     if (backgroundMutationVersionAtStart === backgroundSettingsMutationVersion) {
       preloadBackgroundSettings(stored[STORAGE_KEYS.newTabBackgroundSettings])
@@ -6784,6 +6764,8 @@ async function refreshNewTab({ showLoading = true }: RefreshNewTabOptions = {}):
     state.folderData = folderData
     state.folderNodeMap = folderNodeMap
     state.folderSettings = folderSettings
+    // Hydration supplies selectedFolderIds: [] even when no choice was made.
+    awaitingDefaultFolder = !folderSettings.selectedFolderIds.length && !hasExplicitFolderSelection(rawSettings[STORAGE_KEYS.newTabFolderSettings])
     state.folderSections = folderSections
     refreshDerivedBookmarkState()
     if (customIcons && iconVersion === customIconLoadVersion) state.customIcons = customIcons
@@ -6833,7 +6815,7 @@ async function refreshNewTab({ showLoading = true }: RefreshNewTabOptions = {}):
     if (settingsRecoveryError) setSettingsSaveStatus('error', settingsRecoveryError)
     runIdle(() => {
       void hydrateNewTabSearchAndTags(refreshVersion)
-    })
+    }, { timeout: 500 })
     runIdle(() => {
       void runIdleDailyWallpaperRotation(refreshVersion)
     }, { timeout: 2500 })
@@ -6937,6 +6919,22 @@ function preloadBackgroundSettings(rawSettings: unknown): typeof DEFAULT_BACKGRO
     recordNewTabBackgroundReady()
     return preloadedBackgroundSettings
   }
+}
+
+async function saveFirstBookmark(rawUrl: string, title: string): Promise<void> {
+  const url = normalizeBookmarkInputUrl(rawUrl)
+  const session = newTabControllerGeneration
+  const bookmark = await createBookmarkLazy({
+    parentId: findBookmarksBar(state.rootNode)?.id || BOOKMARKS_BAR_ID,
+    title: title.trim() || new URL(url).hostname.replace(/^www\./i, ''),
+    url
+  })
+  if (session !== newTabControllerGeneration || !newTabControllerStarted) return
+  if (!onboardingCompleted) await completeNewTabOnboarding()
+  if (session !== newTabControllerGeneration || !newTabControllerStarted) return
+  await refreshNewTab({ showLoading: false })
+  if (session !== newTabControllerGeneration || !newTabControllerStarted) return
+  window.requestAnimationFrame(() => focusBookmarkTile(bookmark.id))
 }
 
 async function createNewTabFolder(): Promise<void> {
@@ -7066,6 +7064,7 @@ function createContentStateView(contentState: NewTabContentState): NewTabContent
     return createNewTabLayout(createMissingFolderView({
       creatingFolder: state.creatingFolder,
       reason: contentState.reason,
+      onSaveFirstBookmark: awaitingDefaultFolder && !state.allBookmarks.length ? saveFirstBookmark : undefined,
       onCreateFolder: () => {
         void createNewTabFolder()
       },
@@ -7157,6 +7156,21 @@ function renderDeleteToast(): void {
   const action = state.lastUndoAction
   if (!action) {
     dispatchNewtabDeleteToastView(null)
+    return
+  }
+  if (action.kind === 'paste-bookmarks') {
+    const { entries } = action
+    const folders = new Set(entries.map(entry => entry.parentId))
+    const destination = folders.size > 1 ? `${folders.size} 个文件夹` : entries[0].path
+    dispatchNewtabDeleteToastView({
+      bookmarkLabel: destination,
+      busy: state.deleteToastBusy,
+      detail: state.deleteToastStatus || destination,
+      showRecycleAction: false,
+      title: state.deleteToastTitle || `已收藏 ${entries.length} 个书签`,
+      tone: state.deleteToastTone,
+      undoAriaLabel: `撤销收藏 ${entries.length} 个书签`
+    })
     return
   }
   if (action.kind === 'delete-bookmark') {
@@ -7612,7 +7626,7 @@ function createNewTabLayout(primaryContent: NewTabPageModule): NewTabContentView
     return createNewTabPage({ modules })
   }
 
-  const onboarding = createNewTabOnboardingStrip()
+  const onboarding = primaryContent.kind === 'bookmarks' ? createNewTabOnboardingStrip() : null
   if (onboarding) {
     modules.push(onboarding)
   }
@@ -7703,6 +7717,7 @@ function initializeSearchWidget(): boolean {
   let searchSuggestionListVisible = true
   let searchSuggestions: NewTabSearchSuggestion[] = []
   let activeSuggestionIndex = -1
+  let returnToResult: { query: string; id: string } | null = null
   let searchInputComposing = false
   let suggestionDebounceTimer = 0
   let suggestionRequestId = 0
@@ -7933,6 +7948,11 @@ function initializeSearchWidget(): boolean {
   const syncSearchWidgetInteractions = () => {
     patchNewtabSearchWidgetView({
       interactions: {
+        onShowCommands: () => {
+          const input = getSearchInput()
+          if (!ownsWidget() || !input || input.value || searchInputComposing) return
+          fillSearchInputWithPrefix('/')
+        },
         onClear: () => {
           const input = getSearchInput()
           if (!input) {
@@ -7985,6 +8005,17 @@ function initializeSearchWidget(): boolean {
           if (searchInputComposing || event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return
           const input = getSearchInput()
           if (!input) {
+            return
+          }
+          if (!event.altKey && !event.metaKey && !event.ctrlKey &&
+            (event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10'))) {
+            const selected = searchSuggestions[activeSuggestionIndex]
+            if (selected && isBookmarkSuggestion(selected) && !getNewtabPrivacyMode()) {
+              event.preventDefault()
+              const row = document.getElementById(getSearchSuggestionElementId(activeSuggestionIndex))
+              const rect = (row || input).getBoundingClientRect()
+              openSearchBookmarkMenu(selected, input.value, rect.right - 24, rect.top + rect.height / 2)
+            }
             return
           }
           if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
@@ -8280,7 +8311,7 @@ function initializeSearchWidget(): boolean {
     input.value = ''
     syncSearchInputActions(input)
     hideSuggestions()
-    openSearchSuggestion(commandSuggestion)
+    commandSuggestion.command.run()
   }
 
   const tryOpenFastPathQuicklinkFromSearch = (rawQuery: string, forceNewTab = false): boolean => {
@@ -8300,9 +8331,22 @@ function initializeSearchWidget(): boolean {
     return true
   }
 
+  const openSearchBookmarkMenu = (bookmark: SearchBookmarkSuggestion, query: string, x: number, y: number) => {
+    const input = getSearchInput()
+    if (!input || !ownsWidget() || input.value !== query || visibleSuggestionQuery !== query ||
+        searchInputComposing || !searchPanelVisible || getNewtabPrivacyMode() || getNewtabZenMode() ||
+        visibleSuggestionIndex !== state.preparedSearchIndex || !state.searchIndexReady ||
+        !searchSuggestions.includes(bookmark) || !getBookmarkById(bookmark.id)?.url) return
+
+    returnToResult = { query, id: bookmark.id }
+    hideSuggestions()
+    requestNewtabDeferredHosts()
+    openBookmarkMenu(bookmark.id, x, y, input)
+  }
+
   const activateSearchSuggestion = (
     selectedSuggestion: NewTabSearchSuggestion,
-    options: { expectedQuery?: string } = {}
+    options: { expectedQuery?: string; newTab?: boolean } = {}
   ): boolean => {
     const currentInput = getSearchInput()
     if (!currentInput || !ownsWidget()) {
@@ -8359,10 +8403,11 @@ function initializeSearchWidget(): boolean {
       runCommandSuggestion(commandSuggestion, currentInput)
       return true
     }
+    if (!isBookmarkSuggestion(selectedSuggestion) || getNewtabPrivacyMode()) return false
     currentInput.value = selectedSuggestion.title
     syncSearchInputActions(currentInput)
     hideSuggestions()
-    openSearchSuggestion(selectedSuggestion)
+    openBookmarkSuggestion(selectedSuggestion, options.newTab)
     return true
   }
 
@@ -8385,8 +8430,22 @@ function initializeSearchWidget(): boolean {
     const trimmedQuery = String(query || '').trim()
     if (!ownsWidget() || input.value !== query) return
     const previousActive = preserveActive && activeSuggestionIndex >= 0 ? searchSuggestions[activeSuggestionIndex] : null
-    const advancedSearch = isNewTabAdvancedSearchQuery(trimmedQuery)
-    const chips = createNewTabSearchChips(query, applyRemovedChipQuery)
+    const parsed = parseSearchQuery(query)
+    const chips = createNewTabSearchChips(query, applyRemovedChipQuery, parsed.chips)
+    const advancedSearch = chips.length > 0 || isNewTabAdvancedSearchQuery(trimmedQuery)
+    if (!suggestionList.length && !advancedSearch && !getNewtabPrivacyMode()) {
+      const address = getSavableWebAddress(trimmedQuery)
+      if (address) {
+        suggestionList = [createCommandSuggestion({
+          id: 'save-address',
+          title: '收藏此网址',
+          subtitle: address,
+          keywords: [],
+          icon: 'BookmarkPlus',
+          run: () => openBookmarkPaste(address)
+        })]
+      }
+    }
     searchSuggestions = suggestionList
     const firstSyntaxSuggestion = suggestionList.find(isSyntaxAutocompleteSuggestion)
     lastRenderedSyntaxTokenKey = firstSyntaxSuggestion ? firstSyntaxSuggestion.activeToken.key : ''
@@ -8396,6 +8455,7 @@ function initializeSearchWidget(): boolean {
       activeSuggestionIndex = -1
       patchNewtabSearchWidgetView({
         chips,
+        suggestionQuery: query,
         suggestions: []
       })
       setSearchSuggestionsListVisible(false)
@@ -8448,17 +8508,26 @@ function initializeSearchWidget(): boolean {
 
     setSearchSuggestionsListVisible(true)
     const privacyModeActive = getNewtabPrivacyMode()
-    const sectionLabel = privacyModeActive
-      ? '快捷命令'
-      : searchSuggestions.some(isSyntaxAutocompleteSuggestion)
-        ? '语法补全'
-        : searchSuggestions.some(isCommandSuggestion)
-          ? '书签与命令'
-          : advancedSearch
-            ? '语法搜索匹配'
-            : '关键词书签匹配'
+    const hasCommands = searchSuggestions.some(isCommandSuggestion)
+    const hasBookmarks = searchSuggestions.some(isBookmarkSuggestion)
+    let sectionLabel = advancedSearch ? '筛选结果' : '书签'
+    if (hasCommands) sectionLabel = hasBookmarks ? '书签与命令' : '快捷命令'
+    if (isCommandSuggestion(searchSuggestions[0]) && searchSuggestions[0].command.id === 'save-address') {
+      sectionLabel = '网址'
+    }
+    if (firstSyntaxSuggestion) sectionLabel = '语法补全'
+    if (searchSuggestions.every(item => isCommandSuggestion(item) && item.instantItem)) {
+      sectionLabel = searchSuggestions[0].folderTitle
+    }
     activeSuggestionIndex = previousActive
       ? searchSuggestions.findIndex(item => getSearchSuggestionKey(item) === getSearchSuggestionKey(previousActive)) : -1
+    if (returnToResult && hasBookmarks) {
+      if (returnToResult.query === query) {
+        const id = returnToResult.id
+        activeSuggestionIndex = searchSuggestions.findIndex(item => isBookmarkSuggestion(item) && item.id === id)
+      }
+      returnToResult = null
+    }
     if (
       activeSuggestionIndex < 0 &&
       searchSuggestions[0] &&
@@ -8468,23 +8537,28 @@ function initializeSearchWidget(): boolean {
       activeSuggestionIndex = 0
     }
 
-    const onSelectSuggestion = (selectedSuggestion: NewTabSearchSuggestion) => {
-      activateSearchSuggestion(selectedSuggestion, { expectedQuery: query })
+    const onSelectSuggestion = (selectedSuggestion: NewTabSearchSuggestion, newTab?: boolean) => {
+      activateSearchSuggestion(selectedSuggestion, { expectedQuery: query, newTab })
     }
 
+    const titleTerms = [...parsed.textTerms, ...parsed.literalTerms]
+    const metaTerms = [...titleTerms, ...parsed.folderFilters, ...parsed.siteFilters, ...parsed.urlFilters]
+    const recovery = searchSuggestions.length === 1 && isCommandSuggestion(searchSuggestions[0]) &&
+      searchSuggestions[0].command.id === 'relax-filter'
     patchNewtabSearchWidgetView({
       chips,
-      hint: {
-        type: 'text',
-        text: privacyModeActive ? getPrivacyCommandHintText() : getSearchSuggestionHintText()
-      },
-      sectionLabel,
+      suggestionQuery: query,
+      hint: getSearchActionHint(searchSuggestions[activeSuggestionIndex], searchSuggestions[0], trimmedQuery, privacyModeActive),
+      sectionLabel: recovery ? '调整书签筛选' : sectionLabel,
       suggestions: searchSuggestions.map((suggestion, index) =>
         createSearchSuggestionViewModel(
           suggestion,
           index,
           index === activeSuggestionIndex,
-          onSelectSuggestion
+          onSelectSuggestion,
+          (bookmark, x, y) => openSearchBookmarkMenu(bookmark, query, x, y),
+          titleTerms,
+          metaTerms
         )
       )
     })
@@ -8498,30 +8572,65 @@ function initializeSearchWidget(): boolean {
     }
   }
 
+  const scheduleFilterRecovery = (query: string, isCurrent: () => boolean) => {
+    if (searchSuggestions.length || parseBangQueryInput(query) || !parseSearchQuery(query).chips.length) return
+    const canSuggest = () => isCurrent() && searchPanelVisible && !getNewtabPrivacyMode() && !searchInputComposing
+    suggestionDebounceTimer = window.setTimeout(() => {
+      suggestionDebounceTimer = 0
+      void findSearchRecovery({
+        query,
+        limit: SEARCH_SUGGESTION_LIMIT,
+        isCurrent: canSuggest,
+        search: getSearchBookmarkSuggestions
+      }).then(recovery => {
+        if (!recovery || !canSuggest() || searchSuggestions.length) return
+        const suggestion = createCommandSuggestion({
+          id: 'relax-filter',
+          title: recovery.actionLabel,
+          subtitle: recovery.description,
+          icon: 'ListFilter',
+          keywords: [],
+          keepInputOpen: true,
+          privacySensitive: true,
+          run: () => {
+            if (canSuggest()) applyRemovedChipQuery(recovery.query)
+          }
+        })
+        renderSuggestions([suggestion], { query })
+      }).catch(() => {
+        // An optional preview can fail without replacing the existing search hint.
+      })
+    }, SEARCH_RECOVERY_DELAY_MS)
+  }
+
   const scheduleSuggestionsRender = ({ preserveActive = false, immediate = false, passive = false } = {}) => {
     const input = getSearchInput()
     if (!input) {
       return
     }
     const query = input.value
+    if (returnToResult && (returnToResult.query !== query || getNewtabPrivacyMode())) returnToResult = null
     if (passive && dismissedSearchQuery === query) return
     if (!passive) dismissedSearchQuery = null
     const requestId = suggestionRequestId + 1
     suggestionRequestId = requestId
     window.clearTimeout(suggestionDebounceTimer)
     abortNewTabNaturalSearchRequest()
-    if (!query.trim()) {
+    if (!query.trim() && !searchInputComposing) {
       openTabsLens.clear()
       hideSuggestions()
       return
     }
-    if (visibleSuggestionQuery !== query) {
-      const keepRows = searchPanelVisible && visibleSuggestionQuery && !searchInputComposing && !getNewtabPrivacyMode()
+    const keepRows = searchPanelVisible && searchSuggestionListVisible && !getNewtabPrivacyMode() &&
+      Boolean(getNewtabSearchWidgetView()?.suggestions.length)
+    if (visibleSuggestionQuery !== query || searchInputComposing) {
       searchSuggestions = []
       activeSuggestionIndex = -1
       setActiveSearchDescendant('')
-      patchNewtabSearchWidgetView({
-        ...(keepRows ? { suggestionsPending: true } : { suggestions: [] }),
+      // Keep the last complete panel in place through IME composition and
+      // asynchronous lookups. Its actions stay inert until the new rows commit.
+      patchNewtabSearchWidgetView(keepRows ? { suggestionsPending: true } : {
+        suggestions: [],
         hint: { type: 'empty' },
         chips: createNewTabSearchChips(query, applyRemovedChipQuery)
       })
@@ -8598,7 +8707,7 @@ function initializeSearchWidget(): boolean {
         if (preReadySuggestions.length > 0) {
           renderSuggestions(preReadySuggestions, { preserveActive, query })
         } else {
-          renderSearchIndexPreparingState(query)
+          renderPendingSuggestions(query, keepRows, '正在准备索引…')
         }
         void state.searchIndexReadyPromise.then(() => {
           const latestInput = getSearchInput()
@@ -8612,11 +8721,7 @@ function initializeSearchWidget(): boolean {
       }
 
       if (query.trim() && state.preparedSearchIndex.fullTextEnabled && !state.preparedSearchIndex.fullTextReady) {
-        searchSuggestions = []
-        activeSuggestionIndex = -1
-        setActiveSearchDescendant('')
-        patchNewtabSearchWidgetView({ suggestions: [], hint: { type: 'text', text: '正在检索本地书签与正文…' } })
-        showSearchPanel()
+        renderPendingSuggestions(query, keepRows, '正在检索本地书签与正文…')
       }
       void getSearchBookmarkSuggestions(query).then((directSuggestions) => {
         if (!isCurrent()) {
@@ -8631,6 +8736,7 @@ function initializeSearchWidget(): boolean {
           { preserveActive, query }
         )
         if (!shouldLoadNaturalSearchSuggestions(query, directSuggestions)) {
+          scheduleFilterRecovery(query, isCurrent)
           return
         }
 
@@ -8663,7 +8769,11 @@ function initializeSearchWidget(): boolean {
         if (!isCurrent()) {
           return
         }
-        patchNewtabSearchWidgetView({ suggestions: [], hint: { type: 'text', text: '本地索引暂时无法读取，请重新输入以重试。' } })
+        patchNewtabSearchWidgetView({
+          chips: createNewTabSearchChips(query, applyRemovedChipQuery),
+          suggestions: [],
+          hint: { type: 'text', text: '本地索引暂时无法读取，请重新输入以重试。' }
+        })
         showSearchPanel()
       })
     }
@@ -8672,29 +8782,18 @@ function initializeSearchWidget(): boolean {
     renderCurrentSuggestions()
   }
 
-  const renderSearchIndexPreparingState = (query: string) => {
-    const input = getSearchInput()
-    const trimmedQuery = String(query || '').trim()
-    if (!input) {
-      return
-    }
-    if (!trimmedQuery) {
-      hideSuggestions()
-      return
-    }
-
+  const renderPendingSuggestions = (query: string, keepRows: boolean, text: string) => {
     searchSuggestions = []
     activeSuggestionIndex = -1
     patchNewtabSearchWidgetView({
-      chips: createNewTabSearchChips(query, applyRemovedChipQuery),
-      hint: {
-        type: 'text',
-        text: '正在准备索引…'
-      },
-      sectionLabel: '书签匹配',
-      suggestions: []
+      ...(keepRows ? { suggestionsPending: true } : {
+        chips: createNewTabSearchChips(query, applyRemovedChipQuery),
+        sectionLabel: '书签匹配',
+        suggestions: []
+      }),
+      hint: { type: 'text', text }
     })
-    setSearchSuggestionsListVisible(false)
+    setSearchSuggestionsListVisible(keepRows)
     showSearchPanel()
     openSearchCombobox()
     setActiveSearchDescendant('')
@@ -8871,12 +8970,13 @@ function initializeSearchWidget(): boolean {
   return true
 
   function createSearchWebFallbackState(query: string): SearchHintState {
-    const label = '未找到书签；按 Enter 用 Chrome 默认搜索引擎搜索网页'
+    const directUrl = getDirectNavigationUrl(query)
+    const label = directUrl ? '按 Enter 打开网址' : '未找到书签，按 Enter 搜索网页'
     return {
       type: 'webFallback',
       ariaLabel: label,
       label,
-      title: `搜索「${query}」`,
+      title: directUrl || `搜索「${query}」`,
       onSelect: () => {
         const currentInput = getSearchInput()
         if (!ownsWidget() || !currentInput || currentInput.value.trim() !== query) {
@@ -8922,21 +9022,42 @@ function initializeSearchWidget(): boolean {
     }
   }
 
-  function getSearchSuggestionHintText(): string {
-    const mode = state.searchSettings.naturalSearchEnabled
-      ? state.naturalSearchError ? '本地回退' : 'AI 改写'
-      : '关键词匹配'
-    const fallback = state.naturalSearchError ? `；${state.naturalSearchError}` : ''
-    const webShortcut = state.searchSettings.webSearchEnabled === false
-      ? '' : '；Cmd/Ctrl+Enter 在新标签页搜索网页'
-    return `按 ↓ 选择书签，选中后 Enter 打开${webShortcut}；${mode}${fallback}`
-  }
+}
 
-  function getPrivacyCommandHintText(): string {
-    const webShortcut = state.searchSettings.webSearchEnabled === false
-      ? '' : '；Cmd/Ctrl+Enter 在新标签页搜索网页'
-    return `按 ↓ 选择快捷命令，Enter 执行${webShortcut}；隐私护盾已隐藏本地书签`
+function getSearchActionHint(
+  selected: NewTabSearchSuggestion | undefined,
+  first: NewTabSearchSuggestion,
+  query: string,
+  privacy: boolean
+): SearchHintState {
+  const canSearchWeb = state.searchSettings.webSearchEnabled !== false && !parseBangQueryInput(query)
+  const hint: SearchHintState = { type: 'keys' }
+  if (privacy) hint.status = '隐私护盾'
+  else if (state.searchSettings.naturalSearchEnabled) hint.status = state.naturalSearchError ? '已用本地搜索' : '语义搜索'
+
+  const item = selected || first
+  if (isSyntaxAutocompleteSuggestion(item)) hint.enter = '补全'
+  else if (isCommandSuggestion(item)) {
+    const instant = item.instantItem
+    if (instant?.kind === 'copy' && (selected || instant.submitOnEnter !== false)) hint.enter = '复制结果'
+    else if (instant?.kind === 'bang' && instant.url) hint.enter = '站内搜索'
+    else if (instant?.kind === 'bang-help' && selected) hint.enter = '填入'
+    else if (item.command.id === 'relax-filter' && selected) hint.enter = '应用'
+    else if (item.command.id === 'save-address' && selected) hint.enter = '预览收藏'
+    else if (selected) hint.enter = '执行'
+    else if (/^[:：/>》]/.test(query)) hint.enter = '执行首条'
+  } else if (selected) {
+    hint.enter = '打开书签'
+    hint.organize = true
   }
+  if (canSearchWeb) {
+    const directUrl = getDirectNavigationUrl(query)
+    hint.enter ??= directUrl ? '打开网址' : '搜索网页'
+    hint.web = selected && isBookmarkSuggestion(item) && item.expandedUrl
+      ? '新标签页打开书签'
+      : directUrl ? '新标签页打开网址' : '网页搜索'
+  }
+  return hint
 }
 
 let cachedNewTabSyntaxSource: {
@@ -8992,10 +9113,11 @@ function getNewTabSyntaxAutocompleteSource(): SearchAutocompleteSource {
 
 function createNewTabSearchChips(
   query: string,
-  onApplyQuery?: (nextQuery: string) => void
+  onApplyQuery?: (nextQuery: string) => void,
+  chips = parseSearchQuery(query).chips
 ): SearchChipViewModel[] {
   const rawQuery = String(query || '')
-  return parseSearchQuery(rawQuery).chips.map((chip, index) => {
+  return chips.map((chip, index) => {
     const nextQuery = onApplyQuery ? removeSearchChipFromQuery(rawQuery, index) : rawQuery
     return {
       kind: chip.kind,
@@ -9010,10 +9132,6 @@ function isNewTabAdvancedSearchQuery(query: string): boolean {
   const value = String(query || '').trim()
   if (!value) {
     return false
-  }
-
-  if (parseSearchQuery(value).chips.length > 0) {
-    return true
   }
 
   return /\b(?:site|domain|url|folder|path|type|kind):\s*\S/i.test(value) ||
@@ -9076,7 +9194,10 @@ function createSearchSuggestionViewModel(
   suggestion: NewTabSearchSuggestion,
   index: number,
   active: boolean,
-  onSelect: (suggestion: NewTabSearchSuggestion) => void
+  onSelect: (suggestion: NewTabSearchSuggestion, newTab?: boolean) => void,
+  onOpenMenu: (bookmark: SearchBookmarkSuggestion, x: number, y: number) => void,
+  titleTerms: string[],
+  metaTerms: string[]
 ): SearchSuggestionViewModel {
   if (isSyntaxAutocompleteSuggestion(suggestion)) {
     return {
@@ -9089,10 +9210,9 @@ function createSearchSuggestionViewModel(
       compact: true,
       count: suggestion.item.count,
       elementId: getSearchSuggestionElementId(index),
-      highlightTerm: suggestion.item.highlightTerm,
+      titleTerms: suggestion.item.highlightTerm ? [suggestion.item.highlightTerm] : [],
       icon: suggestion.item.icon,
       id: getSearchSuggestionKey(suggestion),
-      mark: '',
       meta: '',
       onSelect: () => onSelect(suggestion),
       title: suggestion.title
@@ -9109,12 +9229,17 @@ function createSearchSuggestionViewModel(
     ariaLabel: `${command ? '执行命令' : '打开书签'}：${suggestion.title}`,
     command,
     elementId: getSearchSuggestionElementId(index),
+    icon: command ? suggestion.command.icon : undefined,
+    bookmarkUrl: command ? undefined : suggestion.url,
+    customIcon: command ? undefined : state.customIcons[suggestion.id],
     id: getSearchSuggestionKey(suggestion),
-    mark: command ? (suggestion.command.mark || '>') : getBookmarkInitial(suggestion.title),
+    mark: command ? suggestion.command.mark : undefined,
     meta,
-    onSelect: () => {
-      onSelect(suggestion)
-    },
+    matchedField: command ? undefined : suggestion.matchedField,
+    titleTerms: command ? undefined : [...new Set([...titleTerms, ...(suggestion.titleMatches || [])])],
+    metaTerms: command ? undefined : [...new Set([...metaTerms, ...(suggestion.metaMatches || [])])],
+    onSelect: (newTab) => onSelect(suggestion, newTab),
+    onOpenMenu: command ? undefined : (x, y) => onOpenMenu(suggestion, x, y),
     swatchColor: command ? suggestion.command.swatchColor : undefined,
     title: suggestion.title
   }
@@ -9249,19 +9374,41 @@ function mergeNewTabCommandSuggestions(
     return bookmarkSuggestions
   }
 
-  const limit = /^[:：/>》]$/.test(normalizeNewTabSearchText(query))
+  const normalized = normalizeNewTabSearchText(query)
+  const limit = /^[:：/>》]$/.test(normalized)
     ? NEWTAB_COMMAND_SUGGESTIONS.length
     : SEARCH_SUGGESTION_LIMIT + NEWTAB_COMMAND_SUGGESTION_LIMIT
-  return [
-    ...commandSuggestions,
-    ...bookmarkSuggestions
-  ].slice(0, limit)
+  // Explicit commands and instant answers own Enter. For ordinary searches
+  // keep the first arrow press on the best matching bookmark.
+  const commandsFirst = /^[:：/>》]/.test(normalized) || Boolean(commandSuggestions[0].instantItem)
+  return (commandsFirst
+    ? [...commandSuggestions, ...bookmarkSuggestions]
+    : [...bookmarkSuggestions, ...commandSuggestions]
+  ).slice(0, limit)
+}
+
+function createCommandSuggestion(
+  command: NewTabCommandSuggestion,
+  score = 0,
+  order = 0
+): NewTabCommandSearchSuggestion {
+  return {
+    suggestionType: 'command',
+    id: `command:${command.id}`,
+    title: command.title,
+    url: '',
+    folderTitle: '命令',
+    folderPath: command.subtitle,
+    score: NEWTAB_COMMAND_SCORE - score,
+    order,
+    command
+  }
 }
 
 function getNewTabCommandSuggestions(
   query: string,
   existingInstantItems?: readonly NewtabInstantSearchItem[]
-): NewTabSearchSuggestion[] {
+): NewTabCommandSearchSuggestion[] {
   const normalizedQuery = normalizeNewTabSearchText(query)
   if (!normalizedQuery) {
     return []
@@ -9273,6 +9420,7 @@ function getNewTabCommandSuggestions(
   const instantSuggestions = instantItems.map((item, order) =>
     createInstantSearchCommandSuggestion(item, order)
   )
+  if (/^[a-z0-9]$/.test(normalizedQuery)) return instantSuggestions
 
   const isCommandPaletteTrigger = /^[:：/>》]$/.test(normalizedQuery)
   const privacyModeActive = getNewtabPrivacyMode()
@@ -9285,17 +9433,7 @@ function getNewTabCommandSuggestions(
       if (score < 0) {
         return null
       }
-      return {
-        suggestionType: 'command' as const,
-        id: `command:${command.id}`,
-        title: command.title,
-        url: '',
-        folderTitle: '命令',
-        folderPath: command.subtitle,
-        score: NEWTAB_COMMAND_SCORE - score,
-        order: instantSuggestions.length + order,
-        command
-      }
+      return createCommandSuggestion(command, score, instantSuggestions.length + order)
     })
     .filter((suggestion): suggestion is NewTabCommandSearchSuggestion => Boolean(suggestion))
     .sort((left, right) => left.score - right.score || left.order - right.order)
@@ -9389,22 +9527,18 @@ function fillSearchInputWithPrefix(prefix: string): void {
 }
 
 async function copyInstantSearchResult(copyValue: string): Promise<void> {
+  const view = getNewtabSearchWidgetView()
+  const query = getNewtabSearchWidgetNodes().input?.value
+  let text = '已复制到剪贴板'
   try {
     await writeClipboardText(copyValue)
-    patchNewtabSearchWidgetView({
-      hint: {
-        type: 'text',
-        text: `已复制到剪贴板：${copyValue}`
-      }
-    })
   } catch {
-    patchNewtabSearchWidgetView({
-      hint: {
-        type: 'text',
-        text: '复制失败，请手动选中复制。'
-      }
-    })
+    text = '复制失败，请重试。'
   }
+  const current = getNewtabSearchWidgetView()
+  if (!current?.panel.panelVisible || current.suggestionsPending || current.suggestions !== view?.suggestions ||
+      getNewtabSearchWidgetNodes().input?.value !== query) return
+  patchNewtabSearchWidgetView({ hint: { type: 'text', text } })
 }
 
 function launchNewtabQuickSlotBookmark(slotIndex: number): boolean {
@@ -9484,17 +9618,27 @@ const naturalSearchSuggestionCache = new Map<string, SearchSuggestionCacheEntry>
 const NEWTAB_COMMAND_SUGGESTIONS: NewTabCommandSuggestion[] = [
   {
     id: 'open-bookmark-manager',
+    icon: 'FolderOpen',
     title: '打开书签管理',
     subtitle: '在全页浏览目录树、多选批量整理和排序书签',
     keywords: ['bookmarks', 'manager', '书签管理', '全部书签', '整理书签', '管理', '文件夹', '多选', '排序'],
     run: () => openOptionsHash('#bookmarks')
   },
   {
+    id: 'paste-bookmarks',
+    icon: 'ClipboardPaste',
+    title: '粘贴链接，批量收藏',
+    subtitle: '逐行粘贴网址或 Markdown 链接，选好文件夹再保存',
+    keywords: ['paste', 'import', '批量收藏', '粘贴', '添加书签', '链接', '导入', 'markdown'],
+    privacySensitive: true,
+    run: () => openBookmarkPaste()
+  },
+  {
     id: 'open-random-bookmark',
     title: '随机重温一条书签',
-    subtitle: '从书签库随机打开一条久未访问的收藏，重新发现好内容',
+    subtitle: '随机打开一条书签，优先选择最近 30 天没打开过的网页',
     keywords: ['random', 'serendipity', '随机', '重温', '漫游', '逛书签', '惊喜'],
-    mark: '↻',
+    icon: 'RotateCcw',
     privacySensitive: true,
     run: () => openRandomNewtabBookmark()
   },
@@ -9503,7 +9647,7 @@ const NEWTAB_COMMAND_SUGGESTIONS: NewTabCommandSuggestion[] = [
     title: '切换专注壁纸模式',
     subtitle: '隐藏页面元素欣赏壁纸，快捷键 Alt+Z 或按 Esc 恢复',
     keywords: ['zen', '禅', '壁纸模式', '隐藏', '专注壁纸', '清净'],
-    mark: '✦',
+    icon: 'Maximize2',
     run: () => {
       toggleNewtabZenMode()
     }
@@ -9513,7 +9657,7 @@ const NEWTAB_COMMAND_SUGGESTIONS: NewTabCommandSuggestion[] = [
     title: '切换演示隐私护盾',
     subtitle: '共享屏幕时一键遮蔽个人书签、私人小组件与本地搜索建议，快捷键 Alt+P',
     keywords: ['privacy', 'shield', 'mask', 'demo', 'share', '隐私', '护盾', '遮蔽', '防偷窥', '演示', '共享屏幕', '老板键'],
-    mark: '🛡',
+    icon: 'EyeOff',
     run: () => {
       void toggleNewtabPrivacyMode()
     }
@@ -9523,7 +9667,7 @@ const NEWTAB_COMMAND_SUGGESTIONS: NewTabCommandSuggestion[] = [
     title: '打开精选壁纸图库',
     subtitle: '浏览必应 4K、Windows 聚焦、二次元风景/插画与星空自然壁纸',
     keywords: ['wallpaper', 'gallery', 'anime', 'bing', '壁纸', '图库', '精选图库', '二次元', '动漫', '换壁纸'],
-    mark: '🖼',
+    icon: 'Monitor',
     run: () => {
       void openCuratedWallpaperGalleryFromCommand()
     }
@@ -9533,13 +9677,14 @@ const NEWTAB_COMMAND_SUGGESTIONS: NewTabCommandSuggestion[] = [
     title: '随机换一张精选壁纸',
     subtitle: '手气不错：立刻切换一张高清精选壁纸',
     keywords: ['random', 'wallpaper', '随机壁纸', '换一张', '手气不错', '换背景'],
-    mark: '✨',
+    icon: 'Sparkles',
     run: () => {
       void applyRandomCuratedWallpaperFromCommand()
     }
   },
   {
     id: 'open-url-cleaner',
+    icon: 'ListFilter',
     title: '打开链接与目录净化',
     subtitle: '清理书签里的 utm 等追踪参数，或整理空文件夹与套娃目录',
     keywords: ['clean', 'utm', 'tracking', '净化', '追踪参数', '链接清理', '目录瘦身'],
@@ -9547,6 +9692,7 @@ const NEWTAB_COMMAND_SUGGESTIONS: NewTabCommandSuggestion[] = [
   },
   {
     id: 'open-routing-rules',
+    icon: 'ListChecks',
     title: '打开自动归类规则',
     subtitle: '按域名、标题或网址规则自动整理书签与标签',
     keywords: ['rules', 'auto', '规则', '自动归类', '自动分类'],
@@ -9554,6 +9700,7 @@ const NEWTAB_COMMAND_SUGGESTIONS: NewTabCommandSuggestion[] = [
   },
   {
     id: 'open-settings',
+    icon: 'Settings',
     title: '打开设置',
     subtitle: '调整来源、布局、背景、搜索栏和 AI 设置',
     keywords: ['settings', '设置', '选项', 'options', '配置', '打开设置'],
@@ -9561,6 +9708,7 @@ const NEWTAB_COMMAND_SUGGESTIONS: NewTabCommandSuggestion[] = [
   },
   {
     id: 'open-inbox',
+    icon: 'Inbox',
     title: '打开书签收件箱 · 待整理',
     subtitle: '打开右上角书签收件箱，快速分拣待整理书签',
     keywords: ['inbox', '收件箱', '待整理', '未分类', '临时收藏', '稍后整理'],
@@ -9572,6 +9720,7 @@ const NEWTAB_COMMAND_SUGGESTIONS: NewTabCommandSuggestion[] = [
   },
   {
     id: 'open-read-later',
+    icon: 'Clock',
     title: '打开书签收件箱 · 稍后阅读',
     subtitle: '查看和管理稍后阅读队列，支持暂存与转存为书签',
     keywords: ['readlater', 'read-later', 'reading', 'queue', '稍后阅读', '待读', '阅读队列'],
@@ -9583,6 +9732,7 @@ const NEWTAB_COMMAND_SUGGESTIONS: NewTabCommandSuggestion[] = [
   },
   {
     id: 'open-reminders',
+    icon: 'Bell',
     title: '打开书签收件箱 · 定时回看提醒',
     subtitle: '查看和管理定时回看提醒，支持新建、推迟与标记完成',
     keywords: ['reminder', 'reminders', 'alarm', 'schedule', '提醒', '定时', '回看', '闹钟'],
@@ -9597,7 +9747,7 @@ const NEWTAB_COMMAND_SUGGESTIONS: NewTabCommandSuggestion[] = [
     title: '切换极简时钟显示',
     subtitle: '开启或隐藏新标签页顶部的极简时间与问候',
     keywords: ['clock', 'time', '时钟', '时间', '问候'],
-    mark: '⏱',
+    icon: 'Timer',
     run: () => handleModuleSettingToggle('clock', !state.moduleSettings.clock)
   },
   {
@@ -9605,7 +9755,7 @@ const NEWTAB_COMMAND_SUGGESTIONS: NewTabCommandSuggestion[] = [
     title: '打开快捷键与指令速查表',
     subtitle: '查看新标签页快捷键、搜索栏开发者小工具与全局效率指令（快捷键 ?）',
     keywords: ['shortcuts', 'keys', 'help', 'cheat', '快捷键', '帮助', '速查', '?'],
-    mark: '⌨',
+    icon: 'Keyboard',
     run: () => {
       shortcutsModalReturnFocusElement = captureActiveFocusElement()
       closeSettingsDrawer()
@@ -9617,7 +9767,7 @@ const NEWTAB_COMMAND_SUGGESTIONS: NewTabCommandSuggestion[] = [
     title: '打开书签标签管理中心',
     subtitle: '查看全库手动与 AI 标签，支持一键重命名、合并与批量删除',
     keywords: ['tags', 'tag-manager', 'rename', 'merge', '标签管理', '重命名标签', '合并标签'],
-    mark: '#',
+    icon: 'Tag',
     run: () => openOptionsHash('#tags')
   },
   {
@@ -9625,7 +9775,7 @@ const NEWTAB_COMMAND_SUGGESTIONS: NewTabCommandSuggestion[] = [
     title: '以标签页组打开固定入口',
     subtitle: '一键将当前工作区全部固定入口在新标签页组中打开',
     keywords: ['speeddial', 'group', 'tabs', '固定入口', '标签页组', '打开全部', '批量打开'],
-    mark: '⊞',
+    icon: 'Layers',
     privacySensitive: true,
     run: () => {
       void openSpeedDialBookmarksInTabGroup({ showNotice: true })
@@ -9636,7 +9786,7 @@ const NEWTAB_COMMAND_SUGGESTIONS: NewTabCommandSuggestion[] = [
     title: '保存当前窗口标签页到书签',
     subtitle: '将当前浏览器窗口的所有网页标签页归档为书签快照文件夹',
     keywords: ['save', 'tabs', 'window', 'session', 'snapshot', '保存标签页', '当前窗口', '标签页快照'],
-    mark: '⤓',
+    icon: 'Save',
     run: () => {
       void saveCurrentWindowTabsFromNewtab()
     }
@@ -9648,16 +9798,14 @@ function openRandomNewtabBookmark(): void {
     return
   }
   const httpBookmarks = state.allBookmarks.filter(
-    (bookmark) => typeof bookmark.url === 'string' && /^https?:\/\//i.test(bookmark.url)
+    (bookmark) => bookmark.url && /^https?:\/\//i.test(bookmark.url) && !isParameterizedBookmarkUrl(bookmark.url)
   )
   if (!httpBookmarks.length) {
+    publishNewTabNotice('暂无可重温的书签', '先收藏一个可以直接打开的网页。', 'error')
     return
   }
-  const openedRecords = state.activity.records || {}
-  const stalePool = httpBookmarks.filter((bookmark) => {
-    const record = openedRecords[String(bookmark.id)]
-    return !record || record.openCount === 0
-  })
+  const cutoff = Date.now() - 30 * 24 * 60 * 60 * 1000
+  const stalePool = httpBookmarks.filter(bookmark => (state.activity.records[bookmark.id]?.lastOpenedAt || 0) < cutoff)
   const pool = stalePool.length > 0 ? stalePool : httpBookmarks
   const picked = pool[Math.floor(Math.random() * pool.length)]
   if (!picked?.url) {
@@ -10241,16 +10389,8 @@ function isCommandSuggestion(suggestion: NewTabSearchSuggestion): suggestion is 
   return suggestion.suggestionType === 'command'
 }
 
-function openSearchSuggestion(suggestion: NewTabSearchSuggestion): void {
-  if (isSyntaxAutocompleteSuggestion(suggestion)) {
-    return
-  }
-  if (isCommandSuggestion(suggestion)) {
-    suggestion.command.run()
-    return
-  }
-
-  openBookmarkSuggestion(suggestion)
+function isBookmarkSuggestion(suggestion: NewTabSearchSuggestion): suggestion is SearchBookmarkSuggestion {
+  return !isSyntaxAutocompleteSuggestion(suggestion) && !isCommandSuggestion(suggestion)
 }
 
 function prependNewTabFastPathQuicklinkSuggestion(
@@ -10330,14 +10470,14 @@ function openNewTabQuicklinkPopover(
   })
 }
 
-function openBookmarkSuggestion(suggestion: SearchBookmarkSuggestion): void {
+function openBookmarkSuggestion(suggestion: SearchBookmarkSuggestion, forceNewTab = false): void {
   const bookmark = state.allBookmarkMap.get(String(suggestion.id)) || getBookmarkById(suggestion.id)
   if (!bookmark) {
     return
   }
   if (suggestion.expandedUrl) {
     void recordBookmarkOpen(bookmark)
-    openSearchTarget(suggestion.expandedUrl)
+    openSearchTarget(suggestion.expandedUrl, forceNewTab)
     return
   }
   const rawUrl = String(bookmark.url || suggestion.url || '')
@@ -10347,13 +10487,13 @@ function openBookmarkSuggestion(suggestion: SearchBookmarkSuggestion): void {
     openNewTabQuicklinkPopover(bookmark, template, {
       anchorElement: searchInput,
       returnFocusElement: searchInput,
-      openInNewTab: state.generalSettings.openBookmarksInNewTab
+      openInNewTab: forceNewTab || state.generalSettings.openBookmarksInNewTab
     })
     return
   }
 
   void recordBookmarkOpen(bookmark)
-  openSearchTarget(rawUrl)
+  openSearchTarget(rawUrl, forceNewTab)
 }
 
 function createBookmarkSections(sections: NewTabFolderSection[]): NewTabBookmarksModule {
@@ -10480,6 +10620,8 @@ function createBookmarkNavigationModule(): NewTabBookmarksModule {
     chunkSize: BOOKMARK_TILE_RENDER_CHUNK_SIZE,
     folderCards,
     folderId: level.folderId,
+    onAddBookmark: openAddBookmarkMenuForElement,
+    onOpenFolderSettings: openFolderSourceSettings,
     initialVisibleCount,
     items
   }
@@ -10888,6 +11030,7 @@ function createBookmarkTileViewModel(
 }
 
 function cleanupNewTabController(): void {
+  setBookmarkPasteRequest(null)
   searchWidgetGeneration += 1
   dismissedSearchQuery = null
   clearUndoToastAutoDismiss()
@@ -11685,6 +11828,11 @@ function renderAddBookmarkMenu({ focusFirst = true } = {}): void {
       onCloseRequest: closeAddBookmarkMenu,
       onExpand: expandAddBookmarkMenu,
       onExpandFolder: expandAddFolderMenu,
+      onPasteLinks: getNewtabPrivacyMode() || getNewtabZenMode() ? undefined : () => {
+        const target = state.addFolderId
+        closeAddBookmarkMenu({ animate: false })
+        openBookmarkPaste('', target)
+      },
       onOpenManager: () => {
         closeAddBookmarkMenu({ animate: false })
         openOptionsHash('#bookmarks')
@@ -11801,25 +11949,6 @@ function createMenuActionViewModel(
     separatorBefore,
     onSelect: action,
     variant
-  }
-}
-
-function normalizeBookmarkInputUrl(value: string): string {
-  const rawUrl = String(value || '').trim()
-  if (!rawUrl) {
-    throw new Error('链接不能为空。')
-  }
-
-  const candidate = /^[a-z][a-z\d+\-.]*:/i.test(rawUrl) ? rawUrl : `https://${rawUrl}`
-
-  try {
-    const parsedUrl = new URL(candidate)
-    if (!['http:', 'https:'].includes(parsedUrl.protocol)) {
-      throw new Error('unsupported protocol')
-    }
-    return parsedUrl.href
-  } catch {
-    throw new Error('请输入有效链接。')
   }
 }
 
@@ -13490,6 +13619,7 @@ async function saveFolderSettings(): Promise<void> {
   await saveSettingsWithFeedback({
     [STORAGE_KEYS.newTabFolderSettings]: state.folderSettings
   })
+  awaitingDefaultFolder = false
 }
 
 function setFolderReorderStatus(message: string, tone: 'success' | 'error'): void {
@@ -13732,6 +13862,14 @@ async function submitSearch(value: string, forceNewTab = false): Promise<void> {
   }
 
   await searchWithBrowserDefault(query, forceNewTab || state.searchSettings.openInNewTab)
+}
+
+function getSavableWebAddress(value: string): string {
+  if (!/^https?:\/\//i.test(value) && !isBareWebAddress(value)) return ''
+  const address = getDirectNavigationUrl(value)
+  if (!address) return ''
+  const parsed = new URL(address)
+  return parsed.username || parsed.password ? '' : address
 }
 
 function getDirectNavigationUrl(value: string): string {

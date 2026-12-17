@@ -1,4 +1,5 @@
-import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
+import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
+import { SkeletonList } from '../../ui/base/SkeletonList'
 import { cx } from '../../ui/base/utils'
 import {
   computeTriggerOriginMetrics,
@@ -8,8 +9,11 @@ import {
   type TriggerOriginMetrics
 } from '../../ui/motion/continuity'
 import { PopupInboxTriagePanel } from './PopupInboxBar'
-import { PopupOpenTabsPanel } from './PopupOpenTabsPanel'
 import { PopupReadLaterPanel } from './PopupReadLaterBar'
+
+const PopupOpenTabsPanel = lazy(() =>
+  import('./PopupOpenTabsPanel').then(module => ({ default: module.PopupOpenTabsPanel }))
+)
 
 export type PopupWorkspaceOverlayKind = 'inbox' | 'open-tabs' | 'read-later'
 
@@ -172,7 +176,11 @@ export function PopupWorkspaceOverlayHost({
       return <PopupInboxTriagePanel className="h-full w-full" onOpenFullInbox={onOpenFullInbox} />
     }
     if (kind === 'open-tabs') {
-      return <PopupOpenTabsPanel className="h-full w-full" />
+      return (
+        <Suspense fallback={<SkeletonList variant="compact-rows" rows={5} label="读取窗口标签页…" className="p-2" />}>
+          <PopupOpenTabsPanel className="h-full w-full" />
+        </Suspense>
+      )
     }
     return <PopupReadLaterPanel className="h-full w-full" />
   }

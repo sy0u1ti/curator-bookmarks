@@ -4,11 +4,13 @@ import {
   createBookmark,
   getBookmarkById,
   getBookmarkTree,
+  getFreshBookmarkSubtree,
   getFreshBookmarkTree,
   removeBookmark,
   removeBookmarkTree
 } from './bookmarks-api.js'
 import { findBookmarksBar, findNodeById } from './bookmark-tree.js'
+import { migrateFolderReferencesAfterCleanup } from './folder-reference-sync.js'
 import { loadBookmarkTagIndex, normalizeBookmarkTagRecord, restoreBookmarkTagIndexSnapshot, saveBookmarkTagIndex, type BookmarkTagIndex, type BookmarkTagRecord } from './bookmark-tags.js'
 import { normalizeCustomIconEntries, prepareCustomIconReferences, setBookmarkCustomIcon } from './repositories/custom-icon-repository.js'
 import {
@@ -58,6 +60,7 @@ export interface DeletedFolderBlueprintBookmark {
 
 export interface DeletedFolderBlueprintFolder {
   kind: 'folder'
+  folderId?: string
   title: string
   children: DeletedFolderBlueprintChild[]
 }
@@ -108,7 +111,7 @@ function observeRecycleSelection(ids: string[]) {
   } }
 }
 
-async function checkRecycleCandidate(item: { bookmarkId: string; expectedUrl: string; entry: { parentId: string } },
+async function checkRecycleCandidate(item: { bookmarkId: string; expectedUrl: string; expectedTitle?: string; entry: { parentId: string } },
   remove: boolean, guard?: ReturnType<typeof observeRecycleSelection>): Promise<'match' | 'changed' | 'unreadable' | 'remove-failed'> {
   if (guard && !item.entry.parentId) return 'unreadable'
   for (let attempt = 0; attempt < 3; attempt++) {
@@ -117,6 +120,7 @@ async function checkRecycleCandidate(item: { bookmarkId: string; expectedUrl: st
     try { node = await getBookmarkById(item.bookmarkId) } catch { return 'unreadable' }
     if (guard && guard.versions.get(item.bookmarkId) !== version) continue
     if (!node) return 'changed'
+    if (item.expectedTitle !== undefined && (node.title || '未命名书签') !== item.expectedTitle) return 'changed'
     if (guard && (node.id !== item.bookmarkId || typeof node.parentId !== 'string' || !node.parentId)) return 'unreadable'
     if (guard ? node.url !== item.expectedUrl || node.parentId !== item.entry.parentId : String(node.url || '').trim() !== item.expectedUrl) return 'changed'
     if (remove) {
@@ -211,7 +215,9 @@ export async function deleteBookmarkToRecycle(
       const normalizedExpectedUrl = String(expectedUrl || '').trim()
       if (normalizedExpectedUrl) {
         const latestBookmark = await getBookmarkById(normalizedBookmarkId)
-        if (String(latestBookmark?.url || '') !== normalizedExpectedUrl) {
+        if (!latestBookmark || latestBookmark.url !== normalizedExpectedUrl ||
+            (entry.parentId && entry.parentId !== latestBookmark.parentId) ||
+            (entry.title && entry.title !== (latestBookmark.title || '未命名书签'))) {
           await replaceRecycleEntriesWithoutLock(previousEntries, transaction)
           recycleEntryAppended = false
           return false
@@ -239,7 +245,10 @@ export async function deleteBookmarkToRecycle(
 export async function deleteBookmarksBatchToRecycle(
   items: readonly BatchRecycleBookmarkInput[],
   source = '弹窗批量删除',
-  { requireSelectedParent = false }: { requireSelectedParent?: boolean } = {}
+  { requireSelectedParent = false, requireSelectedTitle = false }: {
+    requireSelectedParent?: boolean
+    requireSelectedTitle?: boolean
+  } = {}
 ): Promise<BatchRecycleResult> {
   const normalizedItems = items.filter((item) => String(item?.bookmarkId || '').trim() && String(item?.url || '').trim())
   if (!normalizedItems.length) {
@@ -254,6 +263,7 @@ export async function deleteBookmarksBatchToRecycle(
     return {
       bookmarkId,
       expectedUrl: String(item.url || '').trim(),
+      expectedTitle: requireSelectedTitle ? item.title || '未命名书签' : undefined,
       entry: {
         recycleId,
         bookmarkId,
@@ -439,6 +449,17 @@ export async function restoreBookmarksBatchFromRecycle(
   }
 }
 
+function matchesDeletionSnapshot(
+  expected: chrome.bookmarks.BookmarkTreeNode,
+  current: chrome.bookmarks.BookmarkTreeNode | null | undefined
+): boolean {
+  if (!current || expected.id !== current.id || expected.parentId !== current.parentId ||
+      expected.title !== current.title || expected.url !== current.url) return false
+  const children = expected.children || []
+  return children.length === (current.children?.length || 0) &&
+    children.every((child, index) => matchesDeletionSnapshot(child, current.children?.[index]))
+}
+
 export async function deleteFolderTreeToRecycle(
   folderNode: chrome.bookmarks.BookmarkTreeNode,
   {
@@ -507,6 +528,7 @@ export async function deleteFolderTreeToRecycle(
         const childPath = currentPath ? `${currentPath} / ${childTitle}` : childTitle
         result.push({
           kind: 'folder',
+          folderId: child.id,
           title: childTitle,
           children: captureChildren(child.children, childPath)
         })
@@ -555,7 +577,14 @@ export async function deleteFolderTreeToRecycle(
         await appendRecycleEntriesWithoutLock(enrichedEntries, transaction)
         entriesAppended = true
       }
-      await removeBookmarkTree(folderId)
+      // Storage writes can take long enough for another tab or sync to change
+      // the subtree. Check the exact, ordered contents at the last possible point.
+      const current = await getFreshBookmarkSubtree(folderId)
+      if (!matchesDeletionSnapshot(folderNode, current)) {
+        throw new Error('文件夹内容或位置已变化。请重新打开菜单，核对后再删除。')
+      }
+      if (blueprint.children.length) await removeBookmarkTree(folderId)
+      else await removeBookmark(folderId)
     } catch (error) {
       if (entriesAppended) {
         try {
@@ -595,6 +624,7 @@ export interface RestoreFolderTreeUndoPreparedRoot {
 }
 
 export interface RestoreFolderTreeUndoOptions {
+  onReferenceWarning?: (message: string) => void
   progressKey?: object
   deferCleanupErrorFormatting?: boolean
   requireExactParent?: boolean
@@ -746,6 +776,7 @@ export async function restoreFolderTreeFromUndo(
     getBookmarkTree: getFreshBookmarkTree
   }
   const rootState = createLevelRestoreState()
+  const recreatedFolders = new Map<string, string>([[blueprint.folderId, restoredRoot.id]])
 
   try {
     const existingRecycleIds = new Set((await loadRecycleBinEntries()).map((entry) => String(entry.recycleId)))
@@ -783,6 +814,7 @@ export async function restoreFolderTreeFromUndo(
             const cachedFolderId = progress.folderIdByPath.get(childPath)
             const targetFolderId = cachedFolderId ?? (await createBookmark({ parentId, title: childTitle })).id
             progress.folderIdByPath.set(childPath, targetFolderId)
+            if (child.folderId) recreatedFolders.set(child.folderId, targetFolderId)
             const subState = createLevelRestoreState()
             try {
               await restoreChildren(targetFolderId, child.children, childPath, [...anchorIds, targetFolderId], subState)
@@ -849,7 +881,6 @@ export async function restoreFolderTreeFromUndo(
 
     await restoreChildren(restoredRoot.id, blueprint.children, '', [parent.id, restoredRoot.id], rootState)
     restoreUndoProgressMap.delete(progressKey)
-    return restoredRoot
   } catch (restoreError) {
     const totalRestored = progress.restoredLeafIds.size
     const allFailedCleanups: CleanupFailureDetail[] = [...rootState.failedCleanups]
@@ -890,6 +921,17 @@ export async function restoreFolderTreeFromUndo(
     }
     throw restoreError
   }
+
+  // Chrome assigns new IDs even to folders restored to the same path. Migrate
+  // only references still pointing at the deleted IDs, including nested sources.
+  // A settings failure must never roll back the restored bookmarks.
+  if (!options.prepareRootSessionFolder) {
+    const { errors } = await migrateFolderReferencesAfterCleanup({
+      mappings: Array.from(recreatedFolders, ([fromFolderId, toFolderId]) => ({ fromFolderId, toFolderId }))
+    }).catch(error => ({ errors: [formatRecycleBinError(error)] }))
+    if (errors.length) options.onReferenceWarning?.(errors.join('；'))
+  }
+  return restoredRoot
 }
 
 export async function restoreBookmarkFromRecycleEntry(

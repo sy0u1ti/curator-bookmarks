@@ -12,7 +12,7 @@ import { NewtabGlassSurface } from './NewtabGlassSurface'
 import type { NewtabBookmarkQuicklinkTarget } from '../newtab-bookmark-menu-store'
 
 const POPOVER_SURFACE_CLASS = [
-  'newtab-quicklink-popover grid w-[min(360px,calc(100vw_-_24px))] gap-2 rounded-ds-lg border border-[var(--newtab-glass-stroke)] p-3 text-[var(--ui-text-primary)] shadow-[var(--ui-shadow-panel)] outline-none'
+  'newtab-quicklink-popover grid w-[min(360px,calc(100vw_-_24px))] gap-2 rounded-ds-menu border border-[var(--newtab-glass-stroke)] p-3 text-[var(--ui-text-primary)] shadow-ds-popover outline-none'
 ].join(' ')
 const POPOVER_HEADER_CLASS = 'flex min-w-0 items-center justify-between gap-2'
 const POPOVER_TITLE_GROUP_CLASS = 'flex min-w-0 items-center gap-2'

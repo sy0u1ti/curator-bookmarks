@@ -34,7 +34,7 @@ function measureEditor({ surface, width, height, suggestions }) {
     'unexpected surface/viewport: ' + [document.documentElement.dataset.curatorSurface, innerWidth, innerHeight])
   check(Math.abs(host.width - width) <= 1 && Math.abs(host.height - height) <= 1, 'wrong popup container: ' + JSON.stringify(host))
   const parent = modal.parentElement, padding = getComputedStyle(parent)
-  const expectedWidth = Math.min(528, parent.clientWidth - 32)
+  const expectedWidth = Math.min(480, parent.clientWidth - 32)
   check(Math.abs(parent.getBoundingClientRect().width - host.width) <= 2, 'dialog parent does not span the popup container')
   check(padding.paddingLeft === '16px' && padding.paddingRight === '16px', 'wrong parent insets: ' + [padding.paddingLeft, padding.paddingRight])
   check(Math.abs(card.width - expectedWidth) <= 1 && card.left >= 15 && card.right <= width - 15 && card.top >= 0 && card.bottom <= height,
@@ -55,8 +55,9 @@ function measureEditor({ surface, width, height, suggestions }) {
 
   const fields = ['edit-modal-title', 'edit-title-input', 'edit-url-input', 'edit-tags-input', 'edit-notes-input', 'cancel-edit', 'save-edit']
   const controls = fields.map(id => [id, modal.querySelector('#' + id)])
-  const buttons = [...modal.querySelectorAll('[aria-label="可选已有标签"] button')]
-  for (const tag of suggestions) controls.push([tag, buttons.find(button => button.textContent.trim() === tag)])
+  check(!modal.querySelector('[aria-label="可选已有标签"]'), 'inline tag suggestion row must not render')
+  check(!document.getElementById('edit-tag-candidates-listbox')?.checkVisibility({ opacityProperty: true, visibilityProperty: true }),
+    'tag candidate dropdown must stay closed while idle')
   for (const [name, element] of controls) {
     if (!element?.checkVisibility({ opacityProperty: true, visibilityProperty: true })) {
       issues.push(name + ' missing or invisible')
@@ -104,7 +105,7 @@ export async function checkPopupEditLayout(page, { baseUrl, screenshots, setView
       await page.waitForFunction(() => !document.getElementById('bookmark-peek-popover')?.checkVisibility(), undefined, { timeout: 5000 })
       await page.click('#popup-search-result-' + bookmark.id, { button: 'right', label: '打开书签操作菜单' })
       await page.click('#popup-bookmark-context-menu [data-bookmark-context-action="edit"]', { label: '编辑测试书签' })
-      await page.waitForSelector('#edit-modal [aria-label="可选已有标签"] button:enabled', { state: 'visible' })
+      await page.waitForSelector('#edit-tags-input:enabled', { state: 'visible' })
       await settleUi(page)
     }
     const save = async () => {
@@ -116,6 +117,15 @@ export async function checkPopupEditLayout(page, { baseUrl, screenshots, setView
     await openEditor()
     if (screenshots) await page.screenshot({ path: path.join(screenshots, surface + '-' + width + 'x' + height + '.png') })
     report.push(await page.evaluate(measureEditor, { ...size, suggestions }))
+    await page.click('#edit-tags-input', { label: '聚焦标签输入框' })
+    await page.fill('#edit-tags-input', '参')
+    await page.waitForSelector('#edit-tag-candidates-listbox [data-edit-tag-candidate="参考"]', { state: 'visible' })
+    await page.waitForSelector('#edit-tag-candidates-listbox [data-edit-tag-create="true"]', { state: 'visible' })
+    await page.keyboard.press('Escape')
+    await page.waitForSelector('#edit-tag-candidates-listbox', { state: 'hidden' })
+    assert.equal(await page.evaluate(() => Boolean(document.getElementById('edit-modal')?.checkVisibility())), true,
+      surface + ': first Escape must close only tag candidates')
+    await page.fill('#edit-tags-input', '')
     const title = bookmark.title + ' 改名'
     await page.fill('#edit-title-input', title)
     await save()

@@ -10,7 +10,9 @@ export async function runAvailabilityWorkflowScenarios(page, url, output) {
       await document.fonts.ready
       await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))
     })
+    // The undo countdown runs for the entire time the action is available.
     await page.waitForFunction(() => document.getAnimations().every(animation =>
+      animation.animationName === 'curator-toast-countdown' ||
       animation.effect?.getTiming().iterations === Infinity || animation.playState !== 'running'), undefined, { timeout: 5000 })
   }
   const getState = () => page.evaluate(() => window.__availabilityQA.state())

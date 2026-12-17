@@ -12,7 +12,17 @@ const directory = path.resolve(option('--output') || `.tmp/newtab-search-expansi
 await mkdir(directory, { recursive: true })
 const root = path.resolve('dist')
 const io = await readFile('src/newtab/glass-browser-fixture.mjs', 'utf8')
-const html = (await readFile('dist/src/newtab/newtab.html', 'utf8')).replace('<head>', `<head><script>${io}</script>`)
+const holdIndex = `
+if (location.search === '?defer-index') {
+  const idle = window.requestIdleCallback
+  const work = []
+  window.requestIdleCallback = (...args) => work.push(args)
+  window.__releaseIdle = () => {
+    window.requestIdleCallback = idle
+    for (const args of work) window.requestIdleCallback(...args)
+  }
+}`
+const html = (await readFile('dist/src/newtab/newtab.html', 'utf8')).replace('<head>', `<head><script>${io}\n${holdIndex}</script>`)
 const icon = await readFile('dist/src/assets/icon128.png')
 const server = createServer(async (request, response) => {
   const url = new URL(request.url, 'http://127.0.0.1')

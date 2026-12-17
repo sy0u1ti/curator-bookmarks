@@ -63,6 +63,7 @@ export function FolderPickerResults({
     idAttribute: 'data-folder-picker-row-key',
     itemSelector: '[data-folder-picker-row-key]',
     signature: listSignature,
+    scope: state.query,
     disabled: !open || options.length === 0,
     maxItems: 80,
     duration: 200,

@@ -171,3 +171,19 @@ test('options sidebar nav labels reserve semibold width via ::after data-text wi
   assert.ok(app.includes('data-text={label}') && app.includes('data-text={group.collapsible.trigger}'))
   assert.match(css, /\.options-nav-label::after\s*\{[\s\S]*?content:\s*attr\(data-text\)[\s\S]*?grid-area:\s*1\s*\/\s*1[\s\S]*?font-weight:\s*600[\s\S]*?visibility:\s*hidden/)
 })
+
+test('disclosures animate grid-template-rows cleanly and FolderIndexStatus expands smoothly on load', () => {
+  const globals = read('src/styles/globals.css')
+  const collapsiblePanel = read('src/ui/base/CollapsiblePanel.tsx')
+  const motionDisclosure = read('src/ui/motion/MotionDisclosure.tsx')
+  const folderIndex = read('src/ui/ai/FolderIndexStatus.tsx')
+
+  assert.match(globals, /\.t-acc-panel\[data-open\]\s*\{[\s\S]*?transition:\s*grid-template-rows\s+var\(--acc-expand\)\s+var\(--acc-ease\)/)
+  assert.ok(!collapsiblePanel.includes('connectDisclosureContent'), 'CollapsiblePanel must rely on grid-template-rows instead of partial sibling shifts')
+  assert.ok(!motionDisclosure.includes('connectDisclosureContent'), 'MotionDisclosure must rely on grid-template-rows instead of partial sibling shifts')
+  assert.ok(folderIndex.includes('<MotionDisclosure open={Boolean(counts)}>'))
+  assert.ok(folderIndex.includes('<MotionDisclosure open={Boolean(note)}>'))
+  assert.ok(folderIndex.includes('<MotionDisclosure open={recoveryOpen}'))
+  assert.ok(folderIndex.includes('<MotionDisclosure open={resultOpen}>'))
+  assert.ok(folderIndex.includes('<TextSwap animate={statusChanged}'))
+})

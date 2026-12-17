@@ -1,9 +1,12 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react'
+import { shouldSkipMotion } from '../../shared/motion'
 import { Button } from '../../ui/base/Button'
 import { Tooltip } from '../../ui/base/Tooltip'
 import { Icon } from '../../ui/icons/Icon'
-import { isKeyboardMotionInput, waitForElementAnimations } from '../../ui/motion/continuity'
-import type { PopupSelectionViewModel } from './PopupViewModels'
+import { NumberPop } from '../../ui/motion/NumberPop'
+import { isKeyboardMotionInput, readBoxRect, waitForElementAnimations } from '../../ui/motion/continuity'
+import { flyIcon } from '../../ui/motion/icon-flight'
+import type { PopupContentMainRowViewModel, PopupSelectionViewModel } from './PopupViewModels'
 
 export interface PopupSelectionDockHandlers {
   onBatchAddReadLaterSelected?: () => void
@@ -25,11 +28,92 @@ const exitIconActionClass = [
   'disabled:cursor-default disabled:opacity-45'
 ].join(' ')
 
+interface SelectionList {
+  listRef: RefObject<HTMLElement | null>
+  visibleRows: readonly PopupContentMainRowViewModel[]
+}
+
+function SelectionStack({ count, listRef, visibleRows }: SelectionList & { count: number }) {
+  const cardRef = useRef<HTMLSpanElement>(null)
+  const previous = useRef({ count, visibleRows })
+  const flights = useRef(new Set<Animation>())
+  const landing = useRef<Animation | null>(null)
+
+  useLayoutEffect(() => () => {
+    for (const animation of flights.current) animation.cancel()
+    landing.current?.cancel()
+  }, [])
+
+  useLayoutEffect(() => {
+    const before = previous.current
+    previous.current = { count, visibleRows }
+    if (before.count === count || shouldSkipMotion()) return
+    const card = cardRef.current
+    const list = listRef.current
+    if (!card || !list) return
+
+    const adding = count > before.count
+    const target = readBoxRect(card)
+    const bounds = readBoxRect(list)
+    if (!target || !bounds || target.width === 0) return
+    // A scroll can replace the entire virtual window without changing the
+    // count. Only visit the DOM for rows that actually changed selection.
+    const origins = []
+    for (const [index, row] of visibleRows.entries()) {
+      const prior = before.visibleRows[index]
+      if (prior?.bookmarkId !== row.bookmarkId || Boolean(row.selected) !== adding || Boolean(prior.selected) === adding) continue
+      const checkbox = list.querySelector(`[data-popup-row-key="${CSS.escape(row.bookmarkId)}"] .popup-row-checkbox`)
+      const rect = readBoxRect(checkbox)
+      if (!rect || rect.top < bounds.top) continue
+      if (rect.top >= target.top || rect.top > bounds.top + bounds.height) break
+      origins.push(rect)
+      if (origins.length === 3) break
+    }
+    const land = () => {
+      landing.current?.cancel()
+      landing.current = card.animate([
+        { transform: 'translateY(-2px)' },
+        { transform: 'none' }
+      ], { duration: 155, easing: 'ease-out' })
+    }
+    if (!adding) land()
+    origins.forEach((origin, index) => {
+      // Keep swipe selection bounded even when the pointer crosses many rows.
+      for (const flight of flights.current) {
+        if (flights.current.size < 4) break
+        flight.cancel()
+        flights.current.delete(flight)
+      }
+      const flight = flyIcon(card, adding ? origin : target, adding ? target : origin, {
+        duration: adding ? 300 : 240,
+        delay: index * 36,
+        tilt: adding ? 8 : -8,
+        onLand: adding && index === origins.length - 1 ? land : undefined
+      })
+      if (!flight) return
+      flights.current.add(flight)
+      const forget = () => flights.current.delete(flight)
+      flight.addEventListener('finish', forget, { once: true })
+      flight.addEventListener('cancel', forget, { once: true })
+    })
+  }, [count, listRef, visibleRows])
+
+  return (
+    <span className="popup-selection-stack" aria-hidden="true" data-layers={Math.min(count, 3)}>
+      <span className="popup-selection-card" ref={cardRef}>
+        <Icon name="Bookmark" size={13} strokeWidth={2} />
+      </span>
+    </span>
+  )
+}
+
 export function PopupSelectionDock({
   handlers,
+  listRef,
   open = true,
-  selection
-}: {
+  selection,
+  visibleRows
+}: SelectionList & {
   handlers?: PopupSelectionDockHandlers
   open?: boolean
   selection: PopupSelectionViewModel | null | undefined
@@ -79,21 +163,22 @@ export function PopupSelectionDock({
       inert={closing || undefined}
       aria-hidden={closing || undefined}
     >
+      <SelectionStack count={activeSelection.selectedCount} listRef={listRef} visibleRows={visibleRows} />
       <span className="popup-selection-dock-count tabular-nums" aria-live="polite">
         {hasSelected ? (
           <>
-            <span className="@max-[480px]/popup:hidden">已选 </span>
-            <strong className="t-number-value inline-block min-w-[2ch] text-center font-semibold tabular-nums text-ds-text-primary">{activeSelection.selectedCount}</strong>
-            <span className="@max-[480px]/popup:hidden"> 项</span>
+            <span className="@max-[460px]/selection:hidden">已选 </span>
+            <NumberPop animate className="popup-selection-total" text={activeSelection.selectedCount} />
+            <span className="@max-[460px]/selection:hidden"> 项</span>
           </>
         ) : (
           <>
-            <span className="@max-[480px]/popup:hidden">点选或拖滑选择</span>
-            <span className="hidden min-w-[2ch] text-center tabular-nums @max-[480px]/popup:inline-block">0</span>
+            <span className="@max-[460px]/selection:hidden">点选或拖滑选择</span>
+            <span className="hidden min-w-[2ch] text-center tabular-nums @max-[460px]/selection:inline-block">0</span>
           </>
         )}
       </span>
-      <div className="flex flex-none items-center gap-1.5 @max-[480px]/popup:gap-1">
+      <div className="flex flex-none items-center gap-1.5 @max-[540px]/selection:gap-1 @max-[350px]/selection:gap-0.5">
         <Tooltip content={activeSelection.allSelected ? '取消全选' : '全选当前列表'} side="top">
           <Button
             id="popup-selection-toggle-all"
@@ -118,7 +203,7 @@ export function PopupSelectionDock({
             unstyled
           >
             <Icon name="Layers" size={13} aria-hidden="true" />
-            <span className="@max-[860px]/popup:hidden">成组打开</span>
+            <span className="@max-[720px]/selection:hidden">成组打开</span>
           </Button>
         </Tooltip>
         <Tooltip content="批量加入稍后阅读" side="top">
@@ -132,7 +217,7 @@ export function PopupSelectionDock({
             unstyled
           >
             <Icon name="Clock" size={13} aria-hidden="true" />
-            <span className="@max-[860px]/popup:hidden">稍后读</span>
+            <span className="@max-[720px]/selection:hidden">稍后读</span>
           </Button>
         </Tooltip>
         <Tooltip content="复制已选书签为 Markdown" side="top">
@@ -146,7 +231,7 @@ export function PopupSelectionDock({
             unstyled
           >
             <Icon name="FileText" size={13} aria-hidden="true" />
-            <span className="@max-[860px]/popup:hidden">复制 MD</span>
+            <span className="@max-[720px]/selection:hidden">复制 MD</span>
           </Button>
         </Tooltip>
         <Tooltip content="批量添加标签" side="top">
@@ -160,7 +245,7 @@ export function PopupSelectionDock({
             unstyled
           >
             <Icon name="Tag" size={13} aria-hidden="true" />
-            <span className="@max-[860px]/popup:hidden">标签</span>
+            <span className="@max-[720px]/selection:hidden">标签</span>
           </Button>
         </Tooltip>
         <Tooltip content="移动到文件夹…" side="top">
@@ -174,7 +259,7 @@ export function PopupSelectionDock({
             unstyled
           >
             <Icon name="Move" size={13} aria-hidden="true" />
-            <span className="@max-[480px]/popup:hidden">移动</span>
+            <span className="@max-[460px]/selection:hidden">移动</span>
           </Button>
         </Tooltip>
         <Tooltip content="删除已选书签" side="top">
@@ -188,7 +273,7 @@ export function PopupSelectionDock({
             unstyled
           >
             <Icon name="Trash2" size={13} aria-hidden="true" />
-            <span className="@max-[480px]/popup:hidden">删除</span>
+            <span className="@max-[460px]/selection:hidden">删除</span>
           </Button>
         </Tooltip>
         <Tooltip content="退出多选 (Esc)" side="top">

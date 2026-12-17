@@ -56,7 +56,7 @@ export function PopupMoveRecommendations({
       id="move-recommended-folders"
       role="group"
       aria-label="推荐目标文件夹"
-      className="flex min-w-0 shrink-0 flex-wrap items-center gap-1.5"
+      className="ds-scrollbar flex max-h-[82px] min-w-0 shrink-0 flex-wrap items-center gap-1.5 overflow-y-auto border-b border-ds-border-subtle p-2"
     >
       {items.map((item, index) => (
         <Button

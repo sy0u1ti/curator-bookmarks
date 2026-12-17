@@ -21,12 +21,11 @@ declare module '../popup-controller-store' {
 
 export type PopupEmptyStateViewModel =
   | { kind: 'none' }
-  | { kind: 'message'; message: string }
   | { kind: 'natural-setup' }
   | {
       actions: PopupEmptyActionViewModel[]
       hint: string
-      kind: 'search'
+      kind: 'search' | 'library'
       title: string
     }
 

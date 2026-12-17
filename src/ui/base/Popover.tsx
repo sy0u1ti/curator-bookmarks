@@ -77,14 +77,14 @@ export function Popover({
           <MotionPanel
             variant="popover"
             className={cx(
-              'z-50 grid max-h-[min(var(--available-height,calc(100dvh-32px)),calc(100dvh-32px))] max-w-80 gap-2 overflow-y-auto overscroll-contain rounded-ds-card border border-ds-border bg-ds-surface-2 ds-inset-card text-sm text-ds-text-primary [filter:var(--ds-filter-popover)] outline-none',
+              'z-50 grid max-h-[min(var(--available-height,calc(100dvh-32px)),calc(100dvh-32px))] max-w-80 gap-2 overflow-y-auto overscroll-contain rounded-ds-menu ds-popover-surface ds-inset-card text-sm text-ds-text-primary outline-none',
               popupClassName,
               className
             )}
           />
         }
       >
-        {showArrow ? <BasePopover.Arrow className="fill-ds-surface-2 text-ds-surface-2" /> : null}
+        {showArrow ? <BasePopover.Arrow className="fill-ds-surface-1 text-ds-surface-1" /> : null}
         {title ? <BasePopover.Title className="font-semibold">{title}</BasePopover.Title> : null}
         {children}
       </BasePopover.Popup>

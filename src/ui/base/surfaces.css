@@ -14,7 +14,7 @@
   }
 
   .curator-surface-panel {
-    border-radius: var(--ds-radius-dialog);
+    border-radius: var(--ds-radius-workspace);
   }
 
   .curator-ai-card,

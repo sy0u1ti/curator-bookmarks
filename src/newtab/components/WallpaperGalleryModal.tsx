@@ -1728,11 +1728,11 @@ export function WallpaperGalleryModal({
       keepMounted={false}
       className="fixed inset-0 z-[10100] flex items-center justify-center p-4"
     >
-      <DialogBackdrop className="absolute inset-0 bg-ds-page/60" />
+      <DialogBackdrop className="absolute inset-0 bg-ds-overlay" />
       <DialogPanel
         id="wallpaper-gallery-dialog"
         aria-labelledby="wallpaper-gallery-title"
-        className="relative z-10 flex h-[min(84vh,720px)] w-[min(94vw,960px)] flex-col overflow-hidden rounded-ds-dialog border border-ds-border-subtle bg-ds-surface-1 text-ds-text-primary shadow-ds-dialog outline-none"
+        className="relative z-10 flex h-[min(84vh,720px)] w-[min(94vw,960px)] flex-col overflow-hidden rounded-ds-workspace border border-ds-border-subtle bg-ds-surface-1 text-ds-text-primary shadow-ds-dialog outline-none"
       >
         <header className="flex h-[60px] shrink-0 items-center justify-between gap-3 border-b border-ds-border-subtle px-5 max-sm:h-auto max-sm:min-h-[60px] max-sm:flex-wrap max-sm:py-3">
           <div className="flex min-w-0 flex-1 items-center gap-3 max-sm:basis-full">

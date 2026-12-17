@@ -978,7 +978,7 @@ chrome.runtime.onMessage.addListener((message: RuntimeMessage, sender, sendRespo
     }
     const parsedUndo = parseInboxUndoMessage(message)
     if ('error' in parsedUndo) {
-      sendResponse({ ok: false, error: parsedUndo.error })
+      sendResponse({ ok: false, error: parsedUndo.error, undoUnavailable: true })
       return undefined
     }
     undoLastInboxAutoMove(parsedUndo.value.type === 'inbox:undo-move' ? { moveId: parsedUndo.value.moveId } : undefined)

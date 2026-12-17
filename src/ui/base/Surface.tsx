@@ -12,7 +12,7 @@ export interface SurfaceProps extends HTMLAttributes<HTMLElement> {
 const variantClass: Record<SurfaceVariant, string> = {
   plain: 'bg-transparent text-ds-text-primary',
   group: 'curator-surface-group bg-ds-surface-1 text-ds-text-primary shadow-none',
-  panel: 'curator-surface-panel border border-ds-border bg-ds-surface-2 text-ds-text-primary [filter:var(--ds-filter-dialog)]',
+  panel: 'curator-surface-panel ds-modal-surface text-ds-text-primary',
   row: 'border-ds-border bg-transparent text-ds-text-primary'
 }
 

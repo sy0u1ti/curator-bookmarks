@@ -13,7 +13,8 @@ const KNOWN_LAB_PREFIXES: ReadonlyArray<readonly [RegExp, ModelsDevLab]> = [
   [/^sonar/, { id: 'perplexity', name: 'Perplexity' }],
   [/^(?:kimi|moonshot)/, { id: 'moonshotai', name: 'Moonshot AI' }],
   [/^minimax/, { id: 'minimax', name: 'MiniMax' }],
-  [/^glm/, { id: 'zhipuai', name: 'Zhipu AI' }]
+  [/^glm/, { id: 'zhipuai', name: 'Zhipu AI' }],
+  [/^(?:hunyuan|hy-?\d|hy-mt)/, { id: 'tencent', name: 'Tencent' }]
 ]
 
 /** models.dev decides; the model family prefix is only an offline fallback. Routing prefixes such as "auto/" are not labs. */

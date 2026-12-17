@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import {
   AiRuntimeError, requestStructuredAiOutput, clearAiProviderCompatibilityCache,
-  requestAiProviderConnectivityTest, type AiProviderSettings, type AiStructuredRequest
+  requestAiProviderConnectivityTest, buildAiProviderConnectivityRequestBody, type AiProviderSettings, type AiStructuredRequest
 } from './ai-runtime.js'
 import {
   getAiProviderEndpoint, getAiProviderModelsEndpoint, getAiProviderAuthHeaders,
@@ -11,7 +11,7 @@ import { buildClassificationRequest } from './ai-bookmark-classification.js'
 import { normalizeAiOutput } from './ai-output-normalization.js'
 import { extractJsonPayloadText } from './ai-response.js'
 import { parseAiModelCatalogPage } from './ai-model-catalog.js'
-import { extractModelReasoningCapabilities, getReasoningEffortOptions } from './ai-reasoning.js'
+import { extractModelReasoningCapabilities, getReasoningEffortOptions, resolveAiReasoning } from './ai-reasoning.js'
 import {
   BOOKMARK_CLASSIFICATION_SCHEMA, validateAiClassificationResult,
   validateAiBatchResults, meetsAiConfidenceThreshold
@@ -187,6 +187,25 @@ test('native Gemini thinking fields match the selected API', async () => {
       assert.equal(body.reasoning_effort, undefined)
       return jsonResponse(envelope(apiStyle, valid))
     } })
+})
+
+test('native Gemini only offers mapped budgets and applies the provider range before sending', () => {
+  const model = 'gemini-2.5-pro'
+  const provider: AiProviderSettings = {
+    ...settings, baseUrl: 'https://generativelanguage.googleapis.com', apiStyle: 'auto', model, reasoningEffort: 'max'
+  }
+  const restricted: AiProviderSettings = { ...provider, modelMetadata: { kind: 'provider', model: {
+    id: model, name: 'Gemini', reasoningOptions: [{ type: 'budget_tokens', min: 2048, max: 10000 }]
+  } } }
+  const selection = resolveAiReasoning(restricted)
+  assert.deepEqual(selection.options.map(option => option.id), ['default', 'medium'])
+  assert.equal(selection.effort, 'medium')
+  const config = buildAiProviderConnectivityRequestBody(restricted).generationConfig
+  assert.equal(config?.responseMimeType, 'application/json')
+  assert.ok(config?.responseJsonSchema)
+  assert.deepEqual(config.thinkingConfig, { thinkingBudget: 8192 })
+  const mismatched = { ...provider, reasoningCapabilities: { [model]: { levels: ['none', 'medium', 'max'] } } }
+  assert.deepEqual(resolveAiReasoning(mismatched).options.map(option => option.id), ['default', 'medium'])
 })
 
 test('complete URLs, Azure version queries and model endpoints', () => {
@@ -674,6 +693,94 @@ test('combined repair and compatibility failures have an absolute attempt limit'
     throw new Error('Exceeded request budget')
   } }), 'provider', 429)
   assert.equal(calls, 8)
+})
+
+test('switching models applies only advertised levels without overwriting the saved preference', async () => {
+  const reasoningCapabilities = extractModelReasoningCapabilities({ data: [
+    { id: 'custom-text', reasoning: { supported_efforts: ['low', 'high', 'none'], mandatory: true } },
+    { id: 'gpt-5', reasoning: false, supported_reasoning_efforts: ['high'] },
+    { id: 'disabled', capabilities: { reasoning: { supported: false, efforts: ['high'] } } },
+    { id: 'unlisted', reasoning: { supported_efforts: null } },
+    { id: 'flags', capabilities: { effort: { none: true, high: { supported: true }, low: false } } }
+  ] })
+  const saved = normalizeAiNamingSettings({ ...settings, reasoningCapabilities, reasoningEffort: 'high' })
+  for (const [model, available, selected] of [
+    ['custom-text', ['default', 'low', 'high'], 'high'],
+    ['gpt-5', ['default'], 'default'],
+    ['disabled', ['default'], 'default'],
+    ['unlisted', ['default'], 'default'],
+    ['flags', ['default', 'none', 'high'], 'high'],
+    ['custom-text', ['default', 'low', 'high'], 'high']
+  ] as const) {
+    const current = { ...saved, model }
+    const selection = resolveAiReasoning(current)
+    assert.deepEqual(selection.options.map(option => option.id), available)
+    assert.equal(selection.profile.supported, available.length > 1)
+    assert.equal(selection.effort, selected)
+    const preview = buildAiProviderConnectivityRequestBody(current)
+    const expected = selected === 'default' ? undefined : selected
+    assert.equal(preview.reasoning_effort, expected)
+    await request({ settings: current, fetchImpl: async (_url, init) => {
+      const body = JSON.parse(String(init?.body))
+      assert.equal(body.reasoning_effort, expected)
+      assert.equal(body.reasoning, undefined)
+      return jsonResponse(envelope('chat_completions', valid))
+    } })
+  }
+  assert.equal(saved.reasoningEffort, 'high')
+})
+
+test('known incompatible input, output and invalid parameters never reach a provider', async () => {
+  let calls = 0
+  const fetchImpl = async () => { calls += 1; return jsonResponse({}) }
+  const model = { id: settings.model, name: 'Custom' }
+  const invalid: AiProviderSettings[] = [
+    { ...settings, modelMetadata: { kind: 'provider', model: { ...model, inputModalities: ['image'] } } },
+    { ...settings, modelMetadata: { kind: 'provider', model: { ...model, outputModalities: ['audio'] } } },
+    { ...settings, reasoningEffort: 'typo' as AiProviderSettings['reasoningEffort'] }
+  ]
+  for (const current of invalid) {
+    assert.throws(() => buildAiProviderConnectivityRequestBody(current), { kind: 'configuration' })
+    await rejects(() => request({ settings: current, fetchImpl }), 'configuration')
+    await rejects(() => requestAiProviderConnectivityTest(current, { fetchImpl }), 'configuration')
+  }
+  assert.equal(calls, 0)
+  const catalog = parseAiModelCatalogPage({ data: [
+    { id: 'image-only', input_modalities: ['image'] }, { id: 'text-and-image', input_modalities: ['text', 'image'] }, { id: 'unknown' }
+  ] }, settings)
+  assert.deepEqual(catalog.ids, ['text-and-image', 'unknown'])
+})
+
+test('provider-specific format limits apply on the first call, retries and cached routes', async () => {
+  const model = { id: settings.model, name: 'Custom', structuredOutput: false }
+  const provider: AiProviderSettings = { ...settings, apiStyle: 'auto', modelMetadata: { kind: 'provider', model } }
+  assert.equal(buildAiProviderConnectivityRequestBody(provider).response_format, undefined)
+  let calls = 0
+  const fetchImpl: typeof fetch = async (_url, init) => {
+    calls += 1
+    const body = JSON.parse(String(init?.body))
+    assert.equal(body.response_format, undefined)
+    assert.equal(body.text, undefined)
+    assert.match(JSON.stringify(body.messages ?? body.input), /existing_folders/)
+    if (calls === 1) return jsonResponse({ error: { message: 'Not Found' } }, 404)
+    return jsonResponse(envelope('responses', valid))
+  }
+  const first = await request({ settings: provider, fetchImpl })
+  assert.equal(first.metadata.structuredOutputMode, 'prompt')
+  assert.equal(first.metadata.attempts, 2)
+  assert.equal((await request({ settings: provider, fetchImpl })).metadata.attempts, 1)
+  assert.equal(calls, 3)
+  await rejects(() => request({ settings: provider, retry: false,
+    fetchImpl: async () => jsonResponse(envelope('responses', { existing_folders: [] })) }), 'schema')
+})
+
+test('canonical or stale metadata cannot disable a custom endpoint', () => {
+  const model = { id: settings.model, name: 'Custom', structuredOutput: false, outputModalities: ['audio'] }
+  for (const modelMetadata of [
+    { kind: 'model', model }, { kind: 'provider', model: { ...model, id: 'previous' } }
+  ] as const) {
+    assert.ok(buildAiProviderConnectivityRequestBody({ ...settings, modelMetadata }).response_format)
+  }
 })
 
 test('clearly non-text models fail before making a provider request', async () => {

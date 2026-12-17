@@ -207,7 +207,20 @@ try {
       backgroundColor: style.backgroundColor
     }
   })
-  assert.notEqual(hoveredFolderStyle.borderColor, 'rgba(0, 0, 0, 0)', 'real pointer hover must retain the folder border')
+  assert.equal(hoveredFolderStyle.borderColor, 'rgba(0, 0, 0, 0)', 'folder hover must keep the border transparent')
+  assert.equal(hoveredFolderStyle.backgroundColor, 'rgba(0, 0, 0, 0)', 'folder hover must leave the row transparent')
+
+  const currentFolder = tree.locator('[aria-current="page"]')
+  const keyboardFolder = tree.locator('[aria-selected="true"]')
+  const currentBeforePress = await currentFolder.innerText()
+  const keyboardBeforePress = await keyboardFolder.innerText()
+  await page.mouse.down()
+  await tree.locator('[role="treeitem"]').nth(3).hover()
+  await page.mouse.up()
+  assert.equal(await currentFolder.innerText(), currentBeforePress, 'releasing off the row must keep the open folder')
+  assert.equal(await keyboardFolder.innerText(), keyboardBeforePress, 'a canceled press must not move keyboard selection')
+  assert.equal(await page.locator('.t-skel-content .popup-active-result-indicator').isVisible(), false,
+    'only the current folder should be highlighted during pointer use')
 
   // ← walks bookmarks → folders → filter, and ↑↓ keep focus in the field while
   // the tree highlight moves across the matches.

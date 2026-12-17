@@ -9,10 +9,6 @@ const controllerSource = readFileSync(
   resolve(process.cwd(), 'src/popup/popup-controller.ts'),
   'utf8'
 )
-const popupCssSource = readFileSync(
-  resolve(process.cwd(), 'src/popup/popup.css'),
-  'utf8'
-)
 const smartClassifierSource = readFileSync(
   resolve(process.cwd(), 'src/popup/smart-classifier.ts'),
   'utf8'
@@ -72,17 +68,10 @@ for (const [label, path] of [
     `${label} progress should not keep its own pre-sheen track styling`
   )
 }
+const smartProgress = componentSource.match(/<Progress\b[\s\S]*?\/>/)?.[0] || ''
 assert(
-  popupCssSource.includes('var(--smart-stage-a'),
-  'first smart progress divider should follow the stage weights'
-)
-assert(
-  popupCssSource.includes('var(--smart-stage-b'),
-  'second smart progress divider should follow the stage weights'
-)
-assert(
-  componentSource.includes("'--smart-stage-a': `${SMART_LOADING_STAGE_STARTS[1]}%`"),
-  'stage dividers must be driven by the stage table instead of hardcoded thirds'
+  smartProgress.includes('className={SHEEN_PROGRESS_TRACK_CLASS}') && !/\bdivisions=/.test(smartProgress),
+  'smart classification should use one continuous progress track without stage dividers'
 )
 assert(controllerSource.includes('startSmartProgressTicker(runId)'), 'smart progress should keep creeping while loading')
 assert(

@@ -1,6 +1,6 @@
 import type { FocusEvent, FormEvent, KeyboardEvent } from 'react'
 import type { NewtabOpenTabsLensView } from './open-tabs-search.js'
-import type { SearchAutocompleteIconName } from '../shared/search-autocomplete.js'
+import type { IconName } from '../ui/icons/icon-map.js'
 import { createUiViewStoreSlice, useUiViewStoreSlice } from '../shared/ui-view-store.js'
 
 const noop = () => undefined
@@ -57,6 +57,7 @@ export interface SearchWidgetComboboxState {
 
 export interface SearchWidgetInteractionState {
   onClear: () => void
+  onShowCommands: () => void
   onInputCursorChange?: () => void
   onInputFocus: () => void
   onInputInput: () => void
@@ -82,12 +83,17 @@ export interface SearchSuggestionViewModel {
   compact?: boolean
   count?: number
   elementId: string
-  highlightTerm?: string
-  icon?: SearchAutocompleteIconName
+  titleTerms?: string[]
+  metaTerms?: string[]
+  icon?: IconName
+  bookmarkUrl?: string
+  customIcon?: string
+  matchedField?: string
   id: string
-  mark: string
+  mark?: string
   meta: string
-  onSelect: () => void
+  onSelect: (newTab?: boolean) => void
+  onOpenMenu?: (x: number, y: number) => void
   swatchColor?: string
   title: string
 }
@@ -95,6 +101,7 @@ export interface SearchSuggestionViewModel {
 export type SearchHintState =
   | { type: 'empty' }
   | { type: 'text'; text: string }
+  | { type: 'keys'; enter?: string; web?: string; organize?: boolean; status?: string }
   | { type: 'webFallback'; ariaLabel: string; label: string; onSelect: () => void; title: string }
 
 export interface NewtabSearchWidgetNodes {
@@ -115,6 +122,7 @@ export interface NewtabSearchWidgetView {
   sectionLabel: string
   shell: SearchWidgetShellState
   suggestions: SearchSuggestionViewModel[]
+  suggestionQuery?: string
   suggestionsPending?: boolean
   webSearchEnabled: boolean
   webSearchError: string
@@ -130,6 +138,7 @@ let searchWidgetNodes: NewtabSearchWidgetNodes = createEmptySearchWidgetNodes()
 export function createDefaultSearchWidgetInteractionState(): SearchWidgetInteractionState {
   return {
     onClear: noop,
+    onShowCommands: noop,
     onInputFocus: noop,
     onInputInput: noop,
     onInputKeyDown: noop,

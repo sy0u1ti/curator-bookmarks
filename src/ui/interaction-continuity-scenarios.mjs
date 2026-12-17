@@ -39,6 +39,39 @@ export async function runContinuityScenarios(page, origin, directory) {
     await page.screenshot({ path: file })
     report.screenshots.push(file)
   }
+  const assertStableFilter = async (input, selector, first, second) => {
+    const showResult = async query => {
+      await page.fill(input, query)
+      await page.waitForFunction(({ selector, query }) => {
+        const rows = document.querySelectorAll(selector)
+        return rows.length === 1 && rows[0].textContent.includes(query)
+      }, { selector, query })
+      await settle()
+    }
+    await showResult(first)
+    await page.evaluate(selector => {
+      const stats = { frames: 0, blank: 0, shifted: 0, ghosts: 0 }
+      let frame
+      const sample = () => {
+        const row = document.querySelector(selector)
+        const style = row && getComputedStyle(row)
+        stats.frames++
+        if (!style || Number(style.opacity) < 0.75) stats.blank++
+        if (style && style.transform !== 'none') stats.shifted++
+        if (document.querySelector('.curator-list-exit-ghost')) stats.ghosts++
+        frame = requestAnimationFrame(sample)
+      }
+      sample()
+      window.__continuity.stopSampling = () => {
+        cancelAnimationFrame(frame)
+        return stats
+      }
+    }, selector)
+    await showResult(second)
+    const stats = await page.evaluate(() => window.__continuity.stopSampling())
+    assert.ok(stats.frames > 1 && !stats.blank && !stats.shifted && !stats.ghosts,
+      `A replacement match stays visible in its final position: ${JSON.stringify(stats)}`)
+  }
 
   for (const width of [1440, 768, 390]) {
     await check(`model-search/${width}`, async () => {
@@ -55,9 +88,7 @@ export async function runContinuityScenarios(page, origin, directory) {
       const empty = await rect(input)
       await screenshot(`model-search-${width}-empty`)
       unchanged(before, empty, 'Typing must not move the search field')
-      await page.fill(input, 'fixture-01')
-      await page.waitForFunction(() => document.querySelectorAll('[data-ai-model-id]').length === 1)
-      await settle()
+      await assertStableFilter(input, '[data-ai-model-id]', 'fixture-01', 'fixture-02')
       unchanged(before, await rect(input), 'A single result keeps the same search anchor')
       await page.fill(input, '')
       await page.waitForFunction(() => document.querySelectorAll('[data-ai-model-id]').length === 40)
@@ -89,6 +120,7 @@ export async function runContinuityScenarios(page, origin, directory) {
         await screenshot(`folder-${kind}-${width}-empty`)
         unchanged(before, empty, 'Folder filtering must not recenter the dialog')
         unchanged(closeBefore, await rect(closeControl), 'Cancellation stays beside the title across filtering')
+        await assertStableFilter(input, '[data-folder-picker-row-key]', '01', '02')
         await page.fill(input, '')
         await settle()
         unchanged(before, await rect(input), 'Folder results return below the stationary input')
@@ -171,6 +203,30 @@ export async function runContinuityScenarios(page, origin, directory) {
     assert.deepEqual(during, { same: true, connected: true, inert: true, removed: [] })
     await page.waitForFunction(() => !document.querySelector('[data-list-key="two"]'))
     return during
+  })
+
+  await check('list-closes-the-gap-once', async () => {
+    await open('list', 1440)
+    await page.hover('#remove-middle')
+    const movement = await page.evaluate(async () => {
+      const middle = document.querySelector('[data-list-key="two"]')
+      const next = document.querySelector('[data-list-key="three"]')
+      const top = middle.getBoundingClientRect().top
+      const positions = [next.getBoundingClientRect().top]
+      document.getElementById('remove-middle').click()
+      do {
+        await new Promise(requestAnimationFrame)
+        positions.push(next.getBoundingClientRect().top)
+      } while (middle.isConnected && positions.length < 240)
+      await new Promise(requestAnimationFrame)
+      positions.push(next.getBoundingClientRect().top)
+      return {
+        settled: !middle.isConnected && Math.abs(positions.at(-1) - top) < 1,
+        jump: Math.max(...positions.slice(1).map((y, index) => y - positions[index]))
+      }
+    })
+    assert.ok(movement.settled && movement.jump < 1, `The following row must stay in place after collapse: ${JSON.stringify(movement)}`)
+    return movement
   })
 
   await check('list-exit-can-reverse-without-remount', async () => {

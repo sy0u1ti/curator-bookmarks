@@ -15,7 +15,9 @@ if (!root) {
 // processing the prefetched catalog and search index.
 preparePopupShellPaint(root)
 startPopupController()
-createRoot(root).render(<PopupApp portalContainer={root} />)
+// Chrome measures the popup from an 800 × 600 paint-contained root. Portals
+// outside that root can position against the visible viewport at browser zoom.
+createRoot(root).render(<PopupApp portalContainer={document.body} />)
 
 installPopupCloseSurfaceGuard(root)
 void revealPopupWhenStylesAreReady(root)

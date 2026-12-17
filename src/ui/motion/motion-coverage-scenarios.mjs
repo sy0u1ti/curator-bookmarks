@@ -190,6 +190,50 @@ export async function runMotionCoverage(page) {
   assert.equal(repeatedInputWrites, 0, 'Repeated pointer input must not invalidate styles on the entire document')
   passed('buttons', 'small actions share one press and release; wide rows stay still; no stacked scales')
 
+  // Floating UI reads the trigger during the press, including when a second
+  // click closes the popup. A final screenshot would miss the return motion.
+  const bounds = selector => page.evaluate(selector => {
+    const rect = document.querySelector(selector).getBoundingClientRect()
+    return [rect.left, rect.top, rect.right, rect.bottom]
+  }, selector)
+  const pressAnchor = async selector => {
+    await page.hover(selector)
+    await settle(selector)
+    const before = await bounds(selector)
+    await page.mouse.move((before[0] + before[2]) / 2, (before[1] + before[3]) / 2)
+    await page.mouse.down()
+    try {
+      await settle(selector)
+      assert.deepEqual(await bounds(selector), before, `Press displaced ${selector}`)
+    } finally {
+      await page.mouse.up()
+    }
+  }
+  await page.evaluate(() => {
+    window.__popoverFrames = []
+    const measure = () => {
+      const box = document.getElementById('motion-popover')?.getBoundingClientRect()
+      if (box?.width) window.__popoverFrames.push([box.left, box.top, box.right, box.bottom])
+      window.__popoverFrame = requestAnimationFrame(measure)
+    }
+    measure()
+  })
+  try {
+    await pressAnchor('#popover-trigger')
+    await settle('#motion-popover[data-open]')
+    const trigger = await bounds('#popover-trigger')
+    const popup = await bounds('#motion-popover')
+    assert.ok(Math.abs(trigger[2] - popup[2]) < 1 && Math.abs(trigger[3] + 10 - popup[1]) < 1)
+    await pressAnchor('#popover-trigger')
+    await page.waitForFunction(() => !document.querySelector('#motion-popover:is([data-open], [data-ending-style])'))
+    const frames = await page.evaluate(() => window.__popoverFrames)
+    assert.ok(frames.length > 1)
+    for (const frame of frames) assert.deepEqual(frame, popup, 'The settings popover moved during a press or transition')
+  } finally {
+    await page.evaluate(() => cancelAnimationFrame(window.__popoverFrame))
+  }
+  passed('popover', 'right-aligned settings keep a fixed anchor on both presses')
+
   await page.click('[aria-label="Motion checkbox"]')
   await page.waitForFunction(() => document.querySelector('[aria-label="Motion checkbox"]').getAttribute('aria-checked') === 'true')
   await page.waitForFunction(() => getComputedStyle(document.querySelector('[aria-label="Motion checkbox"] svg path')).strokeDashoffset === '0px')
@@ -294,10 +338,12 @@ export async function runMotionCoverage(page) {
   assert.ok((await log('#motion-clear')).some(event => event.property === 'opacity'))
   passed('clear', 'mounted clear control enters and exits without delaying text input')
 
-  await page.click('#menu-trigger')
+  await pressAnchor('#menu-trigger')
   await settle('[aria-label="Motion menu"][data-open]')
   await page.hover('text=Nested menu')
   await settle('.curator-cascade-popup[data-open]')
+  await pressAnchor('[aria-label="Motion menu"] [aria-haspopup="menu"]')
+  assert.ok(await page.evaluate(() => Boolean(document.querySelector('.curator-cascade-popup[data-open]'))))
   assert.ok(usesEasing(await log('.curator-overlay-panel--menu'), tokens.surfaceEasing, 'transform'))
   await page.keyboard.press('Escape')
   await page.waitForFunction(() => !document.querySelector('.curator-cascade-popup[data-open]'))

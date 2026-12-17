@@ -351,6 +351,17 @@ test('setBookmarkNotes and setBookmarkManualMetadata persist, preserve AI fields
   assert.equal((await loadBookmarkTagIndex()).records['bm-2'], undefined)
 })
 
+test('undo checks only the metadata fields being restored inside the storage transaction', async () => {
+  setupIsolatedTagStorage()
+  const bookmark = { id: 'doc', title: '文档', url: 'https://example.test/doc' }
+  await setBookmarkManualMetadata(bookmark, { notes: '新备注', manualTags: ['新标签'] }, 1000)
+  await assert.rejects(setBookmarkManualMetadata(bookmark, { notes: '' }, 1100, { notes: '旧备注' }), /已在别处更改/)
+  await assert.rejects(setBookmarkManualMetadata(bookmark, { manualTags: [] }, 1200, { manualTags: [] }), /已在别处更改/)
+  const updated = await setBookmarkManualMetadata(bookmark, { manualTags: ['已还原'] }, 1300, { manualTags: ['新标签'] })
+  assert.equal(updated.records.doc.notes, '新备注')
+  assert.deepEqual(updated.records.doc.manualTags, ['已还原'])
+})
+
 test('tag import preserves newer local notes and accepts newer imported notes', () => {
   const url = 'https://notes-merge.example/doc'
   const currentRecord = buildRecord('25', url, {

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { buildMinimalBookmarkMoveOperations } from './interactions.js'
+import { buildBookmarkOrderAfterInsert, buildMinimalBookmarkMoveOperations, createBookmarkDragResolver, resolveBookmarkDragInsertIndex } from './interactions.js'
 
 function permutations(values: string[]): string[][] {
   if (values.length < 2) return [values]
@@ -32,4 +32,20 @@ for (let mask = 0; mask < 32; mask += 1) {
 assert.equal(buildMinimalBookmarkMoveOperations(original, ['d', 'a', 'b', 'c'], 'parent').length, 1,
   'Dragging one bookmark must retain the minimal single Chrome move.')
 assert.deepEqual(buildMinimalBookmarkMoveOperations(['a'], ['missing'], 'parent'), [])
+
+// A scrolled grid only mounts part of the folder. Dragging across a row break
+// must preserve the hidden prefix and suffix in both directions.
+const folder = Array.from({ length: 18 }, (_, i) => String(i))
+const slots = folder.slice(8, 12).map((id, i) => ({
+  id, orderIndex: 8 + i, left: (i % 2) * 120, top: Math.floor(i / 2) * 60, width: 100, height: 48
+}))
+const insertAt = createBookmarkDragResolver(slots, '9')
+assert.equal(insertAt(175, 24), 9)
+assert.deepEqual(buildBookmarkOrderAfterInsert(folder, '9', insertAt(50, 85)), [
+  ...folder.slice(0, 9), '10', '9', ...folder.slice(11)
+])
+assert.equal(createBookmarkDragResolver(slots, '11')(30, 12), 8)
+assert.equal(createBookmarkDragResolver(slots, 'missing')(50, 24), -1)
+const fullGrid = slots.map(({ orderIndex, ...slot }) => slot)
+assert.equal(resolveBookmarkDragInsertIndex(fullGrid, '9', { x: 50, y: 85 }), 2)
 console.log('New Tab mixed-sibling bookmark ordering tests passed (768 permutations).')

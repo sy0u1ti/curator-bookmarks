@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { normalizeBookmarkTagRecord } from './bookmark-tags.js'
 import { matchesParsedSearchQuery, parseSearchQuery } from './search-query.js'
+import { findSearchRecovery } from './search-recovery.js'
 import { buildDuplicateKey, extractDomain, normalizeText } from './text.js'
 import type { BookmarkRecord } from './types.js'
 import { buildLocalNaturalSearchPlan } from '../popup/natural-search.js'
@@ -70,6 +71,43 @@ function createIndexedBookmark(options: {
       : null
   return indexBookmarkForSearch(record, tagRecord)
 }
+
+test('empty search offers one verified edit and keeps quotes, exclusions, and ordering', async () => {
+  const bookmarks = [
+    createIndexedBookmark({ id: 'a', title: 'React Guide', url: 'https://docs.example.com', dateAdded: 1 }),
+    createIndexedBookmark({ id: 'b', title: 'React Guide Video', url: 'https://clips.example.com', dateAdded: 2 })
+  ]
+  const query = 'site:wrong.test "React Guide" -video sort:new'
+  const search = async (value: string) => searchBookmarksTopK(parseSearchQuery(value), bookmarks, 6)
+  const options = { query, limit: 6, isCurrent: () => true, search }
+  const recovery = await findSearchRecovery(options)
+  assert.equal(recovery?.query, '"React Guide" -video sort:new')
+  assert.equal(recovery.clearFolder, false)
+  assert.match(recovery.description, /wrong\.test.*1 条/)
+  assert.deepEqual((await search(recovery.query)).map(item => item.id), ['a'])
+  assert.equal(await findSearchRecovery({ ...options, query: 'site:wrong.test -video sort:new' }), null)
+  assert.equal(await findSearchRecovery({ ...options, query: 'site:wrong.test no-such-title' }), null)
+  const elsewhere = await findSearchRecovery({ ...options, query: 'React -video', inFolder: true })
+  assert.equal(elsewhere?.clearFolder, true)
+  assert.equal(elsewhere.query, 'React -video')
+})
+
+test('a superseded search drops its pending recovery and skips further probes', async () => {
+  let current = true
+  let calls = 0
+  const suggestion = await findSearchRecovery({
+    query: 'site:wrong.test folder:docs React',
+    limit: 6,
+    isCurrent: () => current,
+    search: async () => {
+      calls++
+      current = false
+      return [{ id: 'superseded' }]
+    }
+  })
+  assert.equal(suggestion, null)
+  assert.equal(calls, 1)
+})
 
 test('tag and 标签 operators parse filters, emit tag chips, and match case-insensitively', () => {
   const englishParsed = parseSearchQuery('tag:Frontend')

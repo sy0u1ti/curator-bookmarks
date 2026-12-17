@@ -338,6 +338,7 @@ try {
   controller.setSearchQuery('alpha document', { immediate: true })
   controller.setSearchQuery('beta manual')
   pressEnter(true)
+  pressEnter(false, { keyCode: 229 })
   assert.deepEqual(openedUrls, [], 'IME confirmation must not trigger bookmark activation')
   assert.equal(state.debouncedQuery, 'beta manual', 'IME confirmation must not activate the applied query')
 
@@ -378,8 +379,18 @@ try {
   controller.setSearchQuery('', { immediate: true })
 
   installBookmarks([oldBookmark, newBookmark])
+  state.naturalSearchEnabled = true
+  controller.setSearchQuery('alpha')
+  assert.equal(state.contentRenderedViewModel.mainState?.kind, 'loading',
+    'The first semantic query suspends actions on the old bookmark list during debounce')
+  state.naturalSearchEnabled = false
   controller.setSearchQuery('alpha document', { immediate: true })
   state.naturalSearchEnabled = true
+  controller.setSearchQuery('alpha documents')
+  controller.setSearchQuery('alpha document')
+  assert.equal(controller.isPopupSearchPending(), true, 'Backspacing to the last query still has a scheduled search')
+  assert.equal(state.contentRenderedViewModel.mainState?.kind, 'loading',
+    'Backspacing during debounce must not flash an empty result')
   state.searchCache.set(controller.getSearchCacheKey(`natural:${controller.getNaturalSearchDateBucket()}:beta manual`),
     controller.searchBookmarks('beta manual', state.allBookmarks))
   controller.setSearchQuery('beta manual')

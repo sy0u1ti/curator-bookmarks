@@ -937,7 +937,7 @@ export function PopupSyncWorkspace({ active, onBackToBookmarks, onHeaderModeChan
     <DialogOverlay open={Boolean(confirmation && active)} onOpenChange={next => { if (!next) setConfirmation(null) }}
       keepMounted={false} modal className="fixed inset-0 z-[10100] grid place-items-center p-3" data-popup-sync-overlay>
       <DialogBackdrop className="absolute inset-0 bg-ds-overlay" />
-      <DialogPanel className="popup-sync-confirm relative" aria-labelledby="popup-sync-confirm-title" initialFocus={() => document.getElementById('popup-sync-confirm-cancel')}>
+      <DialogPanel className="popup-sync-confirm relative rounded-ds-modal ds-modal-surface ds-inset-card" aria-labelledby="popup-sync-confirm-title" initialFocus={() => document.getElementById('popup-sync-confirm-cancel')}>
         <h2 id="popup-sync-confirm-title">{copy?.title}</h2>
         <p>{confirmation?.mode === 'download' && confirmation.profile.data.localRoot === SYNC_TABS_ROOT
           ? '服务器上的窗口和标签组会覆盖本机普通窗口，可能关闭当前标签页。隐身窗口不受影响。' : copy?.text}</p>

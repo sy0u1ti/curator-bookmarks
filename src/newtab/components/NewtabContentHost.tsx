@@ -7,15 +7,19 @@ import {
   useEffect,
   useLayoutEffect,
   useRef,
+  useState,
   type CSSProperties,
   type ErrorInfo,
+  type FormEvent,
   type ReactNode,
   type RefObject
 } from 'react'
 import { Button } from '../../ui/base/Button'
 import { ErrorState } from '../../ui/base/ErrorState'
+import { Input } from '../../ui/base/Input'
 import { StableLabel } from '../../ui/base/StatusMessage'
 import { cx } from '../../ui/base/utils'
+import { Icon } from '../../ui/icons/Icon'
 import {
   type NewTabContentView,
   type NewTabMissingFolderModule,
@@ -32,6 +36,7 @@ import { hideNewtabBookmarkPreboot } from '../newtab-bookmark-preboot'
 import { isPrivacySensitiveNewTabModule } from '../newtab-privacy'
 import { useNewtabPrivacyMode } from '../newtab-privacy-store'
 import { NewtabBookmarkContent } from './NewtabBookmarkContent'
+import { NewtabBookmarkStack } from './NewtabBookmarkEmptyState'
 import { NewtabSearchWidget } from './NewtabSearchWidget'
 import {
   getNewtabPageClass,
@@ -50,7 +55,7 @@ const LazyNewtabClockModule = lazy(() =>
 const STATE_BASE_CLASS = 'newtab-state grid justify-items-center gap-4 rounded-ds-dialog px-6 py-7 text-center'
 const STATE_HAS_SEARCH_CLASS = 'mt-2.5'
 const STATE_DEFAULT_WIDTH_CLASS = 'w-[min(520px,100%)]'
-const STATE_MISSING_CLASS = 'folder-missing w-[min(560px,100%)]'
+const STATE_MISSING_CLASS = 'folder-missing w-[min(456px,100%)] min-w-0 grid-cols-[minmax(0,1fr)]'
 const STATE_ACTIONS_CLASS = 'newtab-state-actions flex flex-wrap justify-center gap-2.5'
 const STATE_TITLE_CLASS = 'm-0 text-xl font-bold leading-[1.25] text-[var(--ui-text-primary)]'
 const STATE_COPY_CLASS = 'm-0 max-w-[440px] text-sm leading-[1.7] text-ds-text-secondary [text-wrap:pretty]'
@@ -456,7 +461,7 @@ function OnboardingStrip({ module }: { module: NewTabOnboardingModule }) {
   return (
     <NewtabGlassSurface as="section" tone="panel" className={ONBOARDING_STRIP_CLASS} aria-label="Curator 首次使用引导">
       <div className={ONBOARDING_COPY_CLASS}>
-        <strong className={ONBOARDING_TITLE_CLASS}>Curator 已将新标签页设为书签搜索和快捷入口</strong>
+        <strong className={ONBOARDING_TITLE_CLASS}>已载入浏览器书签，选择常用文件夹放在新标签页</strong>
       </div>
       <div className={ONBOARDING_ACTIONS_CLASS}>
         <Button className={ONBOARDING_BUTTON_CLASS} type="button" onClick={module.onOpenFolderSettings} unstyled>
@@ -479,31 +484,105 @@ function LoadingState({ hasSearch, label }: { hasSearch: boolean; label: string 
   )
 }
 
+function FirstBookmarkForm({ onSave, onChoose }: {
+  onSave: NonNullable<NewTabMissingFolderModule['onSaveFirstBookmark']>
+  onChoose: () => void
+}) {
+  const urlRef = useRef<HTMLInputElement>(null)
+  const [url, setUrl] = useState('')
+  const [title, setTitle] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    if (busy || !url.trim()) return
+    setBusy(true)
+    setError('')
+    try {
+      await onSave(url, title)
+    } catch (cause) {
+      setBusy(false)
+      setError(cause instanceof Error ? cause.message : '保存失败，请重试。')
+      urlRef.current?.focus()
+    }
+  }
+
+  return (
+    <form className="grid w-full min-w-0 max-w-[344px] gap-2" onSubmit={submit} aria-labelledby="newtab-missing-folder-title">
+      <Input
+        id="newtab-first-bookmark-url"
+        aria-label="书签网址"
+        aria-describedby={error ? 'newtab-first-bookmark-error' : undefined}
+        aria-invalid={Boolean(error)}
+        autoComplete="off"
+        inputMode="url"
+        placeholder="粘贴网址，也可以一次粘贴多行"
+        readOnly={busy}
+        ref={urlRef}
+        spellCheck={false}
+        value={url}
+        onValueChange={(value) => {
+          setUrl(value)
+          setError('')
+        }}
+      />
+      <Input
+        aria-label="书签标题（选填）"
+        autoComplete="off"
+        placeholder="标题（选填）"
+        readOnly={busy}
+        value={title}
+        onValueChange={setTitle}
+      />
+      {error ? <p role="alert" id="newtab-first-bookmark-error" className="m-0 text-left text-xs text-ds-danger-text [overflow-wrap:anywhere]">{error}</p> : null}
+      <div className="mt-2 flex flex-wrap items-center justify-center gap-2">
+        <Button type="submit" variant="primary" disabled={!url.trim() || busy}>
+          <Icon name="BookmarkPlus" aria-hidden="true" />
+          <StableLabel text={busy ? '正在保存' : '保存书签'} reserve={['正在保存', '保存书签']} />
+        </Button>
+        <Button type="button" variant="ghost" disabled={busy} onClick={onChoose}>选择文件夹</Button>
+      </div>
+    </form>
+  )
+}
+
 function MissingFolderState({ hasSearch, module }: { hasSearch: boolean; module: NewTabMissingFolderModule }) {
+  const unavailable = module.reason === 'selected-unavailable'
   return (
     <NewtabGlassSurface as="section" tone="panel" className={cx(STATE_BASE_CLASS, STATE_MISSING_CLASS, hasSearch && STATE_HAS_SEARCH_CLASS)} aria-labelledby="newtab-missing-folder-title">
-      <h1 id="newtab-missing-folder-title" className={STATE_TITLE_CLASS}>
-        {module.reason === 'selected-unavailable' ? '已选书签来源不可用' : '当前没有显示来源'}
-      </h1>
-      <p className={STATE_COPY_CLASS}>
-        {module.reason === 'selected-unavailable'
-          ? '之前选择的文件夹可能已被删除或移动。请打开设置里的“书签来源”，重新选择要显示的文件夹。'
-          : '没有找到可直接展示的非空文件夹。你可以选择已有来源，或新建专用文件夹后添加书签。'}
-      </p>
-      <div className={STATE_ACTIONS_CLASS}>
-        <Button className={getNewtabButtonClass()} type="button" onClick={module.onOpenFolderSettings} unstyled>
-          选择现有来源
-        </Button>
-        <Button
-          className={getNewtabButtonClass('secondary')}
-          type="button"
-          disabled={module.creatingFolder}
-          onClick={module.onCreateFolder}
-          unstyled
-        >
-          <StableLabel text={module.creatingFolder ? '正在创建' : '新建专用文件夹'} reserve={['正在创建', '新建专用文件夹']} />
-        </Button>
+      <NewtabBookmarkStack />
+      <div className="grid gap-2">
+        <h1 id="newtab-missing-folder-title" className={STATE_TITLE_CLASS}>
+          {module.onSaveFirstBookmark ? '收藏第一个网页' : unavailable ? '找不到原来的文件夹' : '选择要显示的书签'}
+        </h1>
+        <p className={STATE_COPY_CLASS}>
+          {module.onSaveFirstBookmark
+            ? '保存到书签栏，下次打开新标签页就能看到。'
+            : unavailable
+              ? '原来的书签来源已失效。选择另一个文件夹继续。'
+              : '把常用文件夹放在新标签页，随时打开里面的网页。'}
+        </p>
       </div>
+      {module.onSaveFirstBookmark ? (
+        <FirstBookmarkForm onSave={module.onSaveFirstBookmark} onChoose={module.onOpenFolderSettings} />
+      ) : (
+        <div className={STATE_ACTIONS_CLASS}>
+          <Button variant="primary" type="button" onClick={module.onOpenFolderSettings}>
+            <Icon name="FolderOpen" aria-hidden="true" />
+            选择文件夹
+          </Button>
+          <Button
+            className={getNewtabButtonClass('secondary')}
+            type="button"
+            disabled={module.creatingFolder}
+            onClick={module.onCreateFolder}
+            unstyled
+          >
+            <StableLabel text={module.creatingFolder ? '正在创建' : '新建专用文件夹'} reserve={['正在创建', '新建专用文件夹']} />
+          </Button>
+        </div>
+      )}
     </NewtabGlassSurface>
   )
 }

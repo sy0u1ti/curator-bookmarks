@@ -32,7 +32,7 @@ async function checkVisibleToken(page, kind, expected, index = 0, allowEllipsis 
   return token
 }
 
-async function checkEscapeExit(page, input, anchor, reduced) {
+async function checkEscapeExit(page, input, anchor, reduced, anchored = false) {
   await page.waitForFunction(selector => {
     const panel = document.querySelector(selector)?.closest('[data-quicklink-state], .curator-overlay-panel--popover')
     return panel && getComputedStyle(panel).opacity === '1' && !panel.getAnimations().some(animation => animation.playState === 'running')
@@ -81,10 +81,11 @@ async function checkEscapeExit(page, input, anchor, reduced) {
   assert.ok(trace.trustedEscape && trace.closing && trace.frame, 'Missing keyboard exit: ' + JSON.stringify(trace))
   const frame = trace.frame
   assert.equal(frame.mode, 'keyboard'); assert.equal(frame.shift, 0)
-  assert.deepEqual(frame.properties, reduced ? ['opacity'] : ['opacity', 'transform'])
+  assert.deepEqual(frame.properties, reduced || anchored ? ['opacity'] : ['opacity', 'transform'])
   assert.ok(frame.durations.every(duration => duration === (reduced ? 80 : 150)))
   assert.ok(frame.opacity > 0 && frame.opacity < 1)
-  if (reduced) { assert.deepEqual(frame.matrix, [1, 0]); assert.equal(frame.easing, 'linear') }
+  if (reduced) assert.equal(frame.easing, 'linear')
+  if (reduced || anchored) assert.deepEqual(frame.matrix, [1, 0])
   else assert.ok(frame.matrix[0] > 0 && frame.matrix[0] < 1)
   return frame
 }
@@ -219,7 +220,7 @@ export async function checkEditingPreviews(task, { extension, output }) {
         await target.fill(newtabInput, 'ENG-42')
         await checkVisibleToken(target, 'value', 'ENG-42')
         if (!reduced) await target.screenshot({ path: path.join(output, 'quicklink-' + width + '.png') })
-        newtabMotion.push(await checkEscapeExit(target, newtabInput, '.newtab-search-input', reduced))
+        newtabMotion.push(await checkEscapeExit(target, newtabInput, '.newtab-search-input', reduced, true))
       }
       if (width === 390) { await media('no-preference'); await checkPairQuicklink(target, 'newtab', output) }
       report.push({ width, anchorShift: 0, motion, newtabMotion, shortcuts: ['Ctrl+Alt', 'Meta+Alt'] })

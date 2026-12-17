@@ -310,13 +310,13 @@ export function BookmarkReminderDialog({
       portalContainer={resolvedPortalContainer}
       className="fixed inset-0 z-[10100] flex items-center justify-center"
     >
-      <DialogBackdrop className={cx('absolute inset-0', hasSurfaceMaterial ? 'bg-black/45' : 'bg-ds-overlay')} />
+      <DialogBackdrop className="absolute inset-0 bg-ds-overlay" />
       <DialogPanel
         id="bookmark-reminder-dialog"
         ref={panelRef}
         className={cx(
-          'relative z-10 flex max-h-[calc(100%_-_24px)] w-full flex-col overflow-hidden border ds-inset-card text-ds-text-primary shadow-ds-dialog outline-none',
-          hasSurfaceMaterial ? 'rounded-ds-dialog' : 'rounded-ds-card border-ds-border bg-ds-surface-2',
+          'relative z-10 flex max-h-[calc(100%_-_24px)] w-full flex-col overflow-hidden rounded-ds-modal ds-inset-card text-ds-text-primary outline-none',
+          hasSurfaceMaterial ? 'border shadow-ds-dialog' : 'ds-modal-surface',
           compact
             ? 'max-w-[min(336px,calc(100%_-_24px))]'
             : 'max-w-[min(380px,calc(100%_-_24px))]'
@@ -433,7 +433,7 @@ export function BookmarkReminderDialog({
                       setErrorText('')
                       setCustomDateTime(event.currentTarget.value)
                     }}
-                    className="bg-ds-surface-1 text-xs"
+                    className="text-xs"
                   />
                 </MotionDisclosure>
 
@@ -455,18 +455,24 @@ export function BookmarkReminderDialog({
                       userEditedRef.current = true
                       setNote(event.currentTarget.value)
                     }}
-                    className="bg-ds-surface-1 text-xs"
+                    className="text-xs"
                   />
                 </div>
-
-                <p className="m-0 text-xs tabular-nums text-ds-text-muted">
-                  预计提醒：{previewTimeLabel}
-                </p>
               </>
             )}
           </DialogBody>
 
-          <DialogFooter className="flex shrink-0 flex-col gap-1.5 pt-1">
+          <DialogFooter className="flex shrink-0 flex-col gap-3">
+            <p
+              role={errorText ? 'alert' : 'status'}
+              aria-live="polite"
+              className={cx(
+                'm-0 min-h-[18px] text-xs leading-[18px] tabular-nums [overflow-wrap:anywhere] empty:hidden',
+                errorText ? 'text-ds-danger-text' : 'text-ds-text-muted'
+              )}
+            >
+              {errorText || (safeUrl ? `预计提醒：${previewTimeLabel}` : '')}
+            </p>
             <div className="flex items-center justify-end gap-2">
               <Button
                 type="button"
@@ -484,16 +490,6 @@ export function BookmarkReminderDialog({
                 />
               </Button>
             </div>
-            <p
-              role={errorText ? 'alert' : 'status'}
-              aria-live="polite"
-              className={cx(
-                'm-0 min-h-[18px] truncate text-right text-xs leading-[18px]',
-                errorText ? 'text-ds-danger-text' : 'text-ds-text-muted'
-              )}
-            >
-              {errorText}
-            </p>
           </DialogFooter>
         </form>
       </DialogPanel>

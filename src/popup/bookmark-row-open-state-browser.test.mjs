@@ -56,6 +56,92 @@ async function checkAndDismissHelp(page, surface, selector, screenshots) {
   assert.equal(await page.evaluate(() => window.__curatorQa.closed), false, surface + ': Escape must close just the help layer')
 }
 
+async function checkSearchComposition(page, [liveId, closedId]) {
+  await page.focus('#search-input')
+  await page.evaluate(() => {
+    document.querySelector('#search-input').select()
+    window.__rowAudit.beforeComposition = [...document.querySelectorAll('#popup-search-results [role="row"]')]
+  })
+  for (const text of ['she', 'sheji']) {
+    await page.cdp('Input.imeSetComposition', { text, selectionStart: text.length, selectionEnd: text.length })
+    assert.ok(await page.evaluate(async text => {
+      await new Promise(requestAnimationFrame)
+      const input = document.querySelector('#search-input')
+      const list = document.querySelector('#popup-search-results')
+      const rows = [...list.querySelectorAll('[role="row"]')]
+      return input.value === text && !input.hasAttribute('aria-activedescendant') && list.inert &&
+        rows.length === 2 && rows.every((row, index) => row === window.__rowAudit.beforeComposition[index])
+    }, text), 'IME preedit must preserve the visible rows and suspend their actions')
+  }
+  await page.cdp('Input.insertText', { text: '设计' })
+  await page.waitForFunction(({ liveId, closedId }) => {
+    return document.querySelector('#search-input').value === '设计' && !document.querySelector('#popup-search-results').inert &&
+      !document.getElementById('popup-search-result-' + liveId) && document.getElementById('popup-search-result-' + closedId)
+  }, { liveId, closedId })
+  assert.equal(await page.evaluate(() => window.__curatorQa.createdTabs.length), 0)
+}
+
+async function checkSearchRefresh(page, [liveId, closedId]) {
+  await page.fill('#search-input', 'url:live')
+  await page.waitForSelector('#popup-search-result-' + liveId)
+  await page.evaluate(() => {
+    const list = document.getElementById('popup-search-results')
+    const audit = window.__rowAudit
+    audit.unstableFrames = 0
+    const sample = () => {
+      const row = list.querySelector('[role="row"]')
+      if (!row || getComputedStyle(row).transform !== 'none' || Number(getComputedStyle(row).opacity) < 0.5 ||
+        Number(getComputedStyle(row.querySelector('.popup-row-copy')).opacity) < 0.5 ||
+        document.querySelector('.curator-list-exit-ghost')) audit.unstableFrames++
+      audit.frame = requestAnimationFrame(sample)
+    }
+    sample()
+  })
+  await page.fill('#search-input', 'url:cl')
+  await page.waitForSelector('#popup-search-result-' + closedId)
+  await page.evaluate(() => {
+    window.__rowAudit.match = document.querySelector('#popup-search-results [role="row"]')
+  })
+  await page.keyboard.type('osed')
+  const refresh = await page.evaluate(async () => {
+    await new Promise(resolve => requestAnimationFrame(resolve))
+    const audit = window.__rowAudit
+    cancelAnimationFrame(audit.frame)
+    return { unstableFrames: audit.unstableFrames, sameRow: audit.match.isConnected }
+  })
+  assert.equal(refresh.unstableFrames, 0, 'Replacing all matches must show the new result immediately at its final position')
+  assert.equal(refresh.sameRow, true, 'Refining a match must keep the row mounted')
+
+  // Pause the first status-filter read to check both sides of the loading delay.
+  await page.evaluate(() => {
+    const list = document.getElementById('popup-search-results')
+    const audit = window.__rowAudit
+    const read = chrome.storage.local.get.bind(chrome.storage.local)
+    chrome.storage.local.get = (keys, ...args) => {
+      if (!Array.isArray(keys) || !keys.includes('curatorBookmarkDetectionHistory')) return read(keys, ...args)
+      chrome.storage.local.get = read
+      requestAnimationFrame(() => {
+        audit.retained = list.inert && audit.match.isConnected && !document.getElementById('view-caption').textContent
+      })
+      return new Promise(resolve => { audit.resumeStatus = () => resolve(read(keys)) })
+    }
+  })
+  await page.fill('#search-input', 'url:live -is:broken')
+  await page.waitForFunction(() => document.getElementById('view-caption').textContent.includes('搜索中'))
+  assert.equal(await page.evaluate(() => window.__rowAudit.retained), true, 'Short waits must retain inert rows without a progress flash')
+  const retained = await page.evaluate(() => document.getElementById('popup-search-results').inert &&
+    window.__rowAudit.match.isConnected && !document.querySelector('#popup-search-results [aria-label="搜索中"]'))
+  assert.ok(retained, 'A slow lookup should report progress in the header without replacing the last match')
+  await page.press('#search-input', 'Enter')
+  assert.equal(await page.evaluate(() => window.__curatorQa.createdTabs.length), 0)
+  await page.evaluate(() => window.__rowAudit.resumeStatus())
+  await page.waitForFunction(() => window.__curatorQa.createdTabs.length === 1)
+  assert.deepEqual(await page.evaluate(() => [
+    window.__curatorQa.createdTabs[0].url, document.getElementById('view-caption').textContent,
+    document.getElementById('popup-search-results').inert
+  ]), ['https://qa.example.test/live', '', false])
+}
+
 export async function verifyBookmarkRows(task, { extension, output, screenshots, reuseSpace }) {
   const management = reuseSpace ? await task.newPage() : task.page('p1')
   let extensionId, page
@@ -72,7 +158,7 @@ export async function verifyBookmarkRows(task, { extension, output, screenshots,
       if (firstFolder.title !== 'QA Bookmarks Bar' || !chrome.runtime.getManifest().name.startsWith('Curator QA ')) throw Error('QA bookmark isolation missing')
       await chrome.storage.local.set({ curatorBookmarkOnboardingState: { completed: true }, curatorBookmarkPopupPreferences: { naturalSearchEnabled: false } })
       const live = await chrome.bookmarks.create({ parentId: '1', title: 'QA Row Open', url: 'https://qa.example.test/live' })
-      const closed = await chrome.bookmarks.create({ parentId: '1', title: 'QA Row Closed', url: 'https://qa.example.test/closed' })
+      const closed = await chrome.bookmarks.create({ parentId: '1', title: 'QA Row Closed 设计', url: 'https://qa.example.test/closed' })
       await chrome.storage.local.set({ curatorBookmarkNewTabActivity: { pinnedIds: [], records: { [live.id]: { bookmarkId: live.id, title: live.title, url: live.url, openCount: 3, firstOpenedAt: Date.now(), lastOpenedAt: Date.now() } } } })
       return [live.id, closed.id]
     })
@@ -98,6 +184,7 @@ export async function verifyBookmarkRows(task, { extension, output, screenshots,
       await page.waitForSelector('#popup-search-result-' + ids[0], { state: 'visible' })
       await page.waitForSelector('#popup-search-result-' + ids[1], { state: 'visible' })
       const search = await readRow(); assert.equal(search.badge, false); assert.equal(search.queries, 0); assert.equal(search.insets[0], search.insets[1]); assert.equal(search.copyWidths[0], search.copyWidths[1]); assert.equal(search.actionOffsets[0], search.actionOffsets[1])
+      await checkSearchComposition(page, ids)
       await page.evaluate(() => { window.__rowAudit.allowed = false })
       await page.click('#search-help-toggle')
       await page.waitForSelector('#popup-status-filter-pills', { state: 'visible' })
@@ -113,11 +200,45 @@ export async function verifyBookmarkRows(task, { extension, output, screenshots,
       await page.waitForFunction(ids => window.__rowAudit.scans > 0 && document.querySelector('#popup-search-result-' + ids[0]) && !document.querySelector('#popup-search-result-' + ids[1]), ids)
       await page.click('#popup-search-result-' + ids[0] + ' .popup-row-actions-trigger')
       assert.equal(await page.evaluate(() => Boolean(document.querySelector('.popup-row-actions-trigger[aria-expanded="true"]'))), true)
-      await page.click('#popup-open-tabs-toggle'); await page.waitForSelector('[data-open-tab-row="71"] [data-open-tab-switch="71"]', { state: 'visible' }); await page.click('#popup-open-tabs-close')
+      // In the narrow side panel the menu can cover the toolbar.
+      await page.waitForSelector('#popup-bookmark-context-menu')
+      await page.keyboard.press('Escape')
+      await page.waitForSelector('#popup-bookmark-context-menu', { state: 'hidden' })
+      await page.click('#popup-open-tabs-toggle')
+      await page.waitForSelector('[data-open-tab-row="71"] [data-open-tab-switch="71"]', { state: 'visible' })
+      await page.press('#popup-open-tabs-filter', 'ArrowUp')
+      assert.ok(await page.evaluate(() => {
+        const input = document.querySelector('#popup-open-tabs-filter')
+        const list = document.getElementById(input.getAttribute('aria-controls'))
+        const active = document.getElementById(input.getAttribute('aria-activedescendant'))
+        const bounds = list?.getBoundingClientRect()
+        const row = active?.getBoundingClientRect()
+        return document.activeElement === input && active?.dataset.openTabRow === '95' &&
+          list.scrollTop > 0 && row.top >= bounds.top && row.bottom <= bounds.bottom
+      }), surface + ': wrapping to the last tab must show the whole row and keep focus in the filter')
+      await page.keyboard.press('ArrowDown')
+      assert.ok(await page.evaluate(() => document.querySelector('#popup-open-tabs-list').scrollTop === 0 &&
+        document.querySelector('[data-open-tab-row="71"]').getAttribute('aria-selected') === 'true'))
+      await page.fill('#popup-open-tabs-filter', 'QA Row')
+      await page.click('#popup-open-tabs-filter')
+      await page.evaluate(() => document.querySelector('#popup-open-tabs-filter').select())
+      await page.cdp('Input.insertText', { text: 'Window tab' })
+      await page.waitForSelector('[data-open-tab-row="72"]')
+      const readable = await page.evaluate(() => {
+        const row = document.querySelector('[data-open-tab-row="72"]').closest('.t-list-exit')
+        return Number(getComputedStyle(row).opacity) >= 0.75 && getComputedStyle(row).transform === 'none'
+      })
+      assert.ok(readable, surface + ': replacing the filter by paste must keep results visible')
+      await page.click('#popup-open-tabs-close')
       await page.click('#popup-search-result-' + ids[0] + ' > [role="gridcell"]:first-child > button')
       await page.waitForFunction(() => window.__curatorQa.createdTabs.some(tab => tab.active && tab.url === 'https://qa.example.test/live'))
       assert.equal(await page.evaluate(() => window.__curatorQa.updatedTabs.length), 0)
-      results.push({ surface, width, view, search, openFilter: true, normalOpen: true, tabPanel: true })
+      const refresh = new URL(base + entry)
+      refresh.searchParams.set('case', 'refresh')
+      await page.goto(refresh.href)
+      await page.waitForSelector(liveRow)
+      await checkSearchRefresh(page, ids)
+      results.push({ surface, width, view, search, composition: true, refresh: true, openFilter: true, normalOpen: true, tabPanel: true })
     }
     for (const [query, expected] of [['has:open', 1], ['-has:open', 0]]) {
       await page.goto(base + 'popup/popup.html?case=' + expected)
@@ -163,10 +284,15 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
     if (!chrome.runtime.getManifest().name.startsWith('Curator QA ')) throw Error('Expected QA extension')
     window.__rowAudit = { scans: 0, allowed: true }
     const tab = { id: 71, windowId: 1, active: true, index: 0, title: 'QA Row Open', url: 'https://qa.example.test/live' }
+    const extraTabs = Array.from({ length: 24 }, (_, index) => ({
+      id: 72 + index, windowId: 1, active: false, index: index + 1,
+      title: `Window tab ${index}`, url: `https://qa.example.test/tab/${index}`
+    }))
     const respond = (value, callback) => { if (callback) queueMicrotask(() => callback(value)); return Promise.resolve(value) }
     const contains = chrome.permissions.contains.bind(chrome.permissions)
     chrome.permissions.contains = (permissions, callback) => permissions.permissions?.includes('tabs') ? respond(window.__rowAudit.allowed, callback) : contains(permissions, callback)
     chrome.tabs.query = (query, callback) => {
+      if (query.currentWindow && !query.active) return respond([tab, ...extraTabs], callback)
       if (!Object.keys(query).length) {
         window.__rowAudit.scans++
         if (window.__rowAudit.hold) return new Promise(resolve => {
