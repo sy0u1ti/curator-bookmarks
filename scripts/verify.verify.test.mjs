@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
+import { generateKeyPairSync } from 'node:crypto'
 import { existsSync } from 'node:fs'
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
@@ -442,22 +443,50 @@ test('build stage injects isolated env and rejects dist/manifest.json with leake
   })
 })
 
-test('vite.config.ts ignores local .env.local when CURATOR_IGNORE_LOCAL_ENV=1', async () => {
+test('vite.config.ts ignores local .env.local completely when CURATOR_IGNORE_LOCAL_ENV=1', async () => {
   await withFixtureWorkspace(async (fixtureRoot) => {
+    const { publicKey } = generateKeyPairSync('rsa', { modulusLength: 2048 })
+    const testPublicKey = publicKey.export({ type: 'spki', format: 'der' }).toString('base64')
+    const sentinelValue = 'local-vite-verify-sentinel'
     await writeFixtureFile(
       fixtureRoot,
       ['.env.local'],
-      'CURATOR_EXTENSION_PUBLIC_KEY=not-a-valid-der-key\n'
+      [
+        `CURATOR_EXTENSION_PUBLIC_KEY=${testPublicKey}`,
+        `VITE_VERIFY_SENTINEL=${sentinelValue}`
+      ].join('\n') + '\n'
     )
+
     const viteEntryUrl = import.meta.resolve('vite')
     const viteConfigPath = path.join(REPO_ROOT, 'vite.config.ts')
     const probeScript = await writeFixtureFile(
       fixtureRoot,
       ['probe-vite-config.mjs'],
       [
-        `import { loadConfigFromFile } from ${JSON.stringify(viteEntryUrl)}`,
-        `const loaded = await loadConfigFromFile({ command: 'build', mode: 'production' }, ${JSON.stringify(viteConfigPath)})`,
-        "if (!loaded?.config) throw new Error('expected vite config')"
+        "import fs from 'node:fs'",
+        "import { writeFile } from 'node:fs/promises'",
+        "import path from 'node:path'",
+        'let envLocalReads = 0',
+        'const originalReadFileSync = fs.readFileSync',
+        'fs.readFileSync = function patchedReadFileSync(filePath, ...rest) {',
+        "  if (typeof filePath === 'string' && path.basename(filePath) === '.env.local') envLocalReads += 1",
+        '  return originalReadFileSync.call(this, filePath, ...rest)',
+        '}',
+        `const { resolveConfig } = await import(${JSON.stringify(viteEntryUrl)})`,
+        `const resolved = await resolveConfig({ configFile: ${JSON.stringify(viteConfigPath)}, logLevel: 'silent' }, 'build', 'production')`,
+        "const crxManifest = resolved.plugins.find((plugin) => plugin.name === 'crx:optionsProvider')?.api?.crx?.options?.manifest",
+        'const buildEnvLocalReads = envLocalReads',
+        `const devResolved = await resolveConfig({ configFile: ${JSON.stringify(viteConfigPath)}, logLevel: 'silent' }, 'serve', 'development')`,
+        'const outputPath = process.argv[2]',
+        'await writeFile(outputPath, JSON.stringify({',
+        '  envDir: resolved.envDir,',
+        '  devEnvDir: devResolved.envDir,',
+        "  hasViteSentinel: Object.hasOwn(resolved.env, 'VITE_VERIFY_SENTINEL'),",
+        '  viteSentinel: resolved.env.VITE_VERIFY_SENTINEL ?? null,',
+        "  hasManifestKey: Boolean(crxManifest && Object.hasOwn(crxManifest, 'key')),",
+        '  manifestKey: crxManifest?.key ?? null,',
+        '  envLocalReads: buildEnvLocalReads',
+        '}), \'utf8\')'
       ].join('\n')
     )
 
@@ -468,20 +497,38 @@ test('vite.config.ts ignores local .env.local when CURATOR_IGNORE_LOCAL_ENV=1', 
     delete cleanEnv.CURATOR_GOOGLE_CLIENT_ID
     delete cleanEnv.CURATOR_GOOGLE_CLIENT_SECRET
     delete cleanEnv.CURATOR_DROPBOX_CLIENT_ID
+    delete cleanEnv.VITE_VERIFY_SENTINEL
 
-    const unisolated = await runCommand(process.execPath, [probeScript], {
+    const unisolatedOut = path.join(fixtureRoot, 'unisolated.json')
+    const unisolatedRun = await runCommand(process.execPath, [probeScript, unisolatedOut], {
       cwd: fixtureRoot,
       env: cleanEnv,
       stdio: 'pipe'
     })
-    assert.notEqual(unisolated.code, 0)
+    assert.equal(unisolatedRun.code, 0)
+    const unisolated = JSON.parse(await readFile(unisolatedOut, 'utf8'))
+    assert.notEqual(unisolated.envDir, false)
+    assert.notEqual(unisolated.devEnvDir, false)
+    assert.equal(unisolated.hasViteSentinel, true)
+    assert.equal(unisolated.viteSentinel, sentinelValue)
+    assert.equal(unisolated.hasManifestKey, true)
+    assert.equal(unisolated.manifestKey, testPublicKey)
+    assert.ok(unisolated.envLocalReads > 0)
 
-    const isolated = await runCommand(process.execPath, [probeScript], {
+    const isolatedOut = path.join(fixtureRoot, 'isolated.json')
+    const isolatedRun = await runCommand(process.execPath, [probeScript, isolatedOut], {
       cwd: fixtureRoot,
-      env: { ...cleanEnv, ...ISOLATED_BUILD_ENV },
+      env: { ...cleanEnv, CURATOR_IGNORE_LOCAL_ENV: '1' },
       stdio: 'pipe'
     })
-    assert.equal(isolated.code, 0)
+    assert.equal(isolatedRun.code, 0)
+    const isolated = JSON.parse(await readFile(isolatedOut, 'utf8'))
+    assert.equal(isolated.envDir, false)
+    assert.equal(isolated.hasViteSentinel, false)
+    assert.equal(isolated.viteSentinel, null)
+    assert.equal(isolated.hasManifestKey, false)
+    assert.equal(isolated.manifestKey, null)
+    assert.equal(isolated.envLocalReads, 0)
   })
 })
 

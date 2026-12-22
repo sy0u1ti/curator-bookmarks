@@ -386,12 +386,14 @@ function sharedSearchChunks(id: string): string | undefined {
 
 export default defineConfig(({ mode }) => {
   const debugSourcemap = mode === 'debug' || process.env.CURATOR_DEBUG_SOURCEMAP === '1'
+  const ignoreLocalEnv = process.env.CURATOR_IGNORE_LOCAL_ENV === '1'
   const buildId = randomUUID()
-  const syncOAuthEnv = process.env.CURATOR_IGNORE_LOCAL_ENV === '1' ? {} : loadEnv(mode, process.cwd(), 'CURATOR_')
+  const syncOAuthEnv = ignoreLocalEnv ? {} : loadEnv(mode, process.cwd(), 'CURATOR_')
   const { publicKey, oauth } = resolveSyncOAuthBuild(syncOAuthEnv, { release: mode === 'release' })
   const buildManifest = { ...manifest, ...(publicKey ? { key: publicKey } : {}) }
 
   return {
+    ...(ignoreLocalEnv ? { envDir: false } : {}),
     define: {
       __CURATOR_BUILD_ID__: JSON.stringify(buildId),
       __CURATOR_BADGE_COLORS__: JSON.stringify(readBadgeColors())
