@@ -1,0 +1,510 @@
+import assert from 'node:assert/strict'
+import { existsSync } from 'node:fs'
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import path from 'node:path'
+import { test } from 'node:test'
+import { fileURLToPath } from 'node:url'
+import {
+  ISOLATED_BUILD_ENV,
+  assertIsolatedBuildManifest,
+  discoverScriptVerifyTests,
+  discoverVerifyTests,
+  resolveNpmCommand,
+  runCommand,
+  runStages,
+  runVerify,
+  toPosixRelative
+} from './verify.mjs'
+
+const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
+const TMP_TEST_ROOT = path.join(REPO_ROOT, '.tmp-test')
+
+async function withFixtureWorkspace(callback) {
+  await mkdir(TMP_TEST_ROOT, { recursive: true })
+  const fixtureRoot = await mkdtemp(path.join(TMP_TEST_ROOT, 'verify-fixture-'))
+  try {
+    return await callback(fixtureRoot)
+  } finally {
+    await rm(fixtureRoot, { recursive: true, force: true })
+  }
+}
+
+async function writeFixtureFile(rootDir, segments, content) {
+  const target = path.join(rootDir, ...segments)
+  await mkdir(path.dirname(target), { recursive: true })
+  await writeFile(target, content, 'utf8')
+  return target
+}
+
+async function writeCleanManifest(rootDir, extra = {}) {
+  return writeFixtureFile(
+    rootDir,
+    ['dist', 'manifest.json'],
+    JSON.stringify({ manifest_version: 3, name: 'Curator', version: '1.0.0', ...extra })
+  )
+}
+
+test('runStages stops immediately on non-zero exit code and propagates it', async () => {
+  for (const failingIndex of [0, 2, 5]) {
+    const called = []
+    const expectedCode = failingIndex + 2
+    const stages = Array.from({ length: 6 }, (_, index) => ({
+      name: `stage-${index + 1}`,
+      async run() {
+        called.push(index)
+        return index === failingIndex ? expectedCode : 0
+      }
+    }))
+
+    const result = await runStages(stages, { log: () => {} })
+    assert.equal(result.ok, false)
+    assert.equal(result.exitCode, expectedCode)
+    assert.equal(result.failedStage, `stage-${failingIndex + 1}`)
+    assert.deepEqual(
+      called,
+      Array.from({ length: failingIndex + 1 }, (_, index) => index)
+    )
+  }
+})
+
+test('runVerify runs all 6 stages in strict order and skips lint duplicate typecheck', async () => {
+  await withFixtureWorkspace(async (fixtureRoot) => {
+    await mkdir(path.join(fixtureRoot, 'src'), { recursive: true })
+    await mkdir(path.join(fixtureRoot, 'scripts'), { recursive: true })
+    const invocations = []
+    const logs = []
+
+    const result = await runVerify({
+      rootDir: fixtureRoot,
+      log: (line) => logs.push(line),
+      exec: async (command, args, options) => {
+        invocations.push({ command, args, cwd: options.cwd, env: options.env })
+        if (args.at(-1) === 'build') await writeCleanManifest(fixtureRoot)
+        return { code: 0, signal: null }
+      }
+    })
+
+    assert.equal(result.ok, true)
+    assert.equal(result.exitCode, 0)
+    assert.deepEqual(result.executedStages, [
+      'format-and-lint',
+      'typecheck',
+      'build',
+      'test',
+      'real-run',
+      'mechanical-rules'
+    ])
+    assert.ok(
+      logs.includes(
+        '[verify] format: skipped (N/A — no formatter configured; LF enforced via .gitattributes)'
+      )
+    )
+    assert.ok(logs.includes('[verify] real-run: pending T02 integration'))
+    assert.equal(invocations.length, 8)
+    assert.equal(
+      toPosixRelative(fixtureRoot, invocations[0].args[0]),
+      'src/styles/corners.test.mjs'
+    )
+    assert.equal(
+      toPosixRelative(fixtureRoot, invocations[1].args[0]),
+      'src/styles/design-contracts.test.mjs'
+    )
+    assert.equal(
+      toPosixRelative(fixtureRoot, invocations[2].args[0]),
+      'src/ui/motion/continuity-contracts.test.mjs'
+    )
+    assert.deepEqual(invocations[3].args.slice(-2), ['run', 'typecheck'])
+    assert.deepEqual(invocations[4].args.slice(-2), ['run', 'build'])
+    assert.deepEqual(invocations[5].args.slice(-1), ['test'])
+    assert.deepEqual(invocations[6].args.slice(-2), ['run', 'test:search'])
+    assert.equal(
+      toPosixRelative(fixtureRoot, invocations[7].args[0]),
+      'scripts/check-worker-size.mjs'
+    )
+  })
+})
+
+test('runVerify aborts remaining stages when a stage command fails', async () => {
+  await withFixtureWorkspace(async (fixtureRoot) => {
+    await mkdir(path.join(fixtureRoot, 'src'), { recursive: true })
+    const seen = []
+
+    const result = await runVerify({
+      rootDir: fixtureRoot,
+      log: () => {},
+      exec: async (_command, args) => {
+        seen.push(args.join(' '))
+        if (args.includes('typecheck')) return { code: 3, signal: null }
+        return { code: 0, signal: null }
+      }
+    })
+
+    assert.equal(result.ok, false)
+    assert.equal(result.exitCode, 3)
+    assert.equal(result.failedStage, 'typecheck')
+    assert.deepEqual(result.executedStages, ['format-and-lint', 'typecheck'])
+    assert.equal(seen.length, 4)
+  })
+})
+
+test('scanner and verify never scan or execute .cindy-worktrees or skipped directories', async () => {
+  await withFixtureWorkspace(async (fixtureRoot) => {
+    const sentinelMarker = path.join(fixtureRoot, 'sentinel-executed.flag')
+    const sentinelSource = [
+      "import { writeFileSync } from 'node:fs'",
+      `writeFileSync(${JSON.stringify(sentinelMarker)}, 'ran')`,
+      "throw new Error('sentinel must never execute')"
+    ].join('\n')
+
+    await writeFixtureFile(
+      fixtureRoot,
+      ['.cindy-worktrees', '_verify-sentinel', 'bad.verify.test.mjs'],
+      sentinelSource
+    )
+    await writeFixtureFile(
+      fixtureRoot,
+      ['src', '.cindy-worktrees', '_verify-sentinel', 'bad.verify.test.mjs'],
+      sentinelSource
+    )
+    await writeFixtureFile(
+      fixtureRoot,
+      ['scripts', '.cindy-worktrees', '_verify-sentinel', 'bad.verify.test.mjs'],
+      sentinelSource
+    )
+    await writeFixtureFile(
+      fixtureRoot,
+      ['scripts', 'nested', 'ignored.verify.test.mjs'],
+      sentinelSource
+    )
+    for (const skipped of ['node_modules', 'dist', '.git', '.tmp-test', 'vendor']) {
+      await writeFixtureFile(
+        fixtureRoot,
+        ['src', skipped, 'nested', 'ignored.verify.test.mjs'],
+        sentinelSource
+      )
+      await writeFixtureFile(
+        fixtureRoot,
+        ['src', skipped, 'nested', 'ignored.verify.browser.test.mjs'],
+        sentinelSource
+      )
+    }
+
+    const okMarker = path.join(fixtureRoot, 'ok-ran.flag')
+    const okTestPath = await writeFixtureFile(
+      fixtureRoot,
+      ['src', 'feature', 'ok.verify.test.mjs'],
+      [
+        "import assert from 'node:assert/strict'",
+        "import { writeFileSync } from 'node:fs'",
+        'assert.equal(1 + 1, 2)',
+        `writeFileSync(${JSON.stringify(okMarker)}, 'ok')`
+      ].join('\n')
+    )
+    const scriptMarker = path.join(fixtureRoot, 'script-ok-ran.flag')
+    const scriptTestPath = await writeFixtureFile(
+      fixtureRoot,
+      ['scripts', 'gate.verify.test.mjs'],
+      [
+        "import assert from 'node:assert/strict'",
+        "import { writeFileSync } from 'node:fs'",
+        'assert.equal(2 + 2, 4)',
+        `writeFileSync(${JSON.stringify(scriptMarker)}, 'ok')`
+      ].join('\n')
+    )
+
+    const rootScan = await discoverVerifyTests(fixtureRoot, fixtureRoot)
+    assert.deepEqual(
+      rootScan.unitTests.map((file) => toPosixRelative(fixtureRoot, file)),
+      ['scripts/gate.verify.test.mjs', 'scripts/nested/ignored.verify.test.mjs', 'src/feature/ok.verify.test.mjs']
+    )
+    assert.deepEqual(rootScan.browserTests, [])
+
+    const scriptsScan = await discoverScriptVerifyTests(path.join(fixtureRoot, 'scripts'), fixtureRoot)
+    assert.deepEqual(scriptsScan, [scriptTestPath])
+
+    const srcScan = await discoverVerifyTests(path.join(fixtureRoot, 'src'), fixtureRoot)
+    assert.deepEqual(srcScan.unitTests, [okTestPath])
+    assert.deepEqual(srcScan.browserTests, [])
+
+    const seenExecArgs = []
+    const result = await runVerify({
+      rootDir: fixtureRoot,
+      log: () => {},
+      exec: async (command, args, options) => {
+        seenExecArgs.push(...args)
+        if (args.at(-1) === 'build') {
+          await writeCleanManifest(fixtureRoot)
+          return { code: 0, signal: null }
+        }
+        const target = args[0] ?? ''
+        if (
+          command === process.execPath &&
+          (target.endsWith('.verify.test.mjs') || target.endsWith('.verify.browser.test.mjs'))
+        ) {
+          return runCommand(command, args, { ...options, stdio: 'pipe' })
+        }
+        return { code: 0, signal: null }
+      }
+    })
+
+    assert.equal(result.ok, true)
+    assert.equal(result.exitCode, 0)
+    assert.equal(existsSync(okMarker), true)
+    assert.equal(existsSync(scriptMarker), true)
+    assert.equal(existsSync(sentinelMarker), false)
+    assert.equal(
+      seenExecArgs.some((arg) => {
+        const rel = toPosixRelative(fixtureRoot, arg)
+        return rel.includes('.cindy-worktrees') || rel.includes('_verify-sentinel')
+      }),
+      false
+    )
+  })
+})
+
+test('discovery sorts scripts, src unit, and src browser verify tests stably with zero overlap and injects CURATOR_HEADLESS', async () => {
+  await withFixtureWorkspace(async (fixtureRoot) => {
+    const runOrder = []
+    const headlessMarker = path.join(fixtureRoot, 'headless-value.txt')
+
+    await writeFixtureFile(
+      fixtureRoot,
+      ['scripts', 'z-check.verify.test.mjs'],
+      "import assert from 'node:assert/strict'\nassert.equal(3, 3)\n"
+    )
+    await writeFixtureFile(
+      fixtureRoot,
+      ['scripts', 'a-check.verify.test.mjs'],
+      "import assert from 'node:assert/strict'\nassert.equal(1, 1)\n"
+    )
+    await writeFixtureFile(
+      fixtureRoot,
+      ['scripts', 'regular.test.mjs'],
+      'throw new Error("skip")\n'
+    )
+    await writeFixtureFile(
+      fixtureRoot,
+      ['src', 'z', 'last.verify.test.mjs'],
+      "import assert from 'node:assert/strict'\nassert.equal(2, 2)\n"
+    )
+    await writeFixtureFile(
+      fixtureRoot,
+      ['src', 'a', 'first.verify.test.mjs'],
+      "import assert from 'node:assert/strict'\nassert.equal(1, 1)\n"
+    )
+    await writeFixtureFile(
+      fixtureRoot,
+      ['src', 'b', 'second.verify.browser.test.mjs'],
+      "import assert from 'node:assert/strict'\nassert.equal(process.env.CURATOR_HEADLESS, '1')\n"
+    )
+    await writeFixtureFile(
+      fixtureRoot,
+      ['src', 'a', 'first.verify.browser.test.mjs'],
+      [
+        "import assert from 'node:assert/strict'",
+        "import { writeFileSync } from 'node:fs'",
+        "assert.equal(process.env.CURATOR_HEADLESS, '1')",
+        `writeFileSync(${JSON.stringify(headlessMarker)}, String(process.env.CURATOR_HEADLESS))`
+      ].join('\n')
+    )
+    await writeFixtureFile(fixtureRoot, ['src', 'a', 'regular.test.mjs'], 'throw new Error("skip")\n')
+
+    const scriptTests = await discoverScriptVerifyTests(path.join(fixtureRoot, 'scripts'), fixtureRoot)
+    const { unitTests, browserTests } = await discoverVerifyTests(
+      path.join(fixtureRoot, 'src'),
+      fixtureRoot
+    )
+    const scriptRels = scriptTests.map((file) => toPosixRelative(fixtureRoot, file))
+    const unitRels = unitTests.map((file) => toPosixRelative(fixtureRoot, file))
+    const browserRels = browserTests.map((file) => toPosixRelative(fixtureRoot, file))
+
+    assert.deepEqual(scriptRels, ['scripts/a-check.verify.test.mjs', 'scripts/z-check.verify.test.mjs'])
+    assert.deepEqual(unitRels, ['src/a/first.verify.test.mjs', 'src/z/last.verify.test.mjs'])
+    assert.deepEqual(browserRels, [
+      'src/a/first.verify.browser.test.mjs',
+      'src/b/second.verify.browser.test.mjs'
+    ])
+    const allRels = [...scriptRels, ...unitRels, ...browserRels]
+    assert.equal(new Set(allRels).size, allRels.length)
+
+    const discoveredSet = new Set([...scriptTests, ...unitTests, ...browserTests])
+    const result = await runVerify({
+      rootDir: fixtureRoot,
+      log: () => {},
+      exec: async (command, args, options) => {
+        if (args.at(-1) === 'build') {
+          await writeCleanManifest(fixtureRoot)
+          return { code: 0, signal: null }
+        }
+        if (command === process.execPath && discoveredSet.has(args[0])) {
+          runOrder.push(toPosixRelative(fixtureRoot, args[0]))
+          return runCommand(command, args, { ...options, stdio: 'pipe' })
+        }
+        return { code: 0, signal: null }
+      }
+    })
+
+    assert.equal(result.ok, true)
+    assert.deepEqual(runOrder, [
+      'scripts/a-check.verify.test.mjs',
+      'scripts/z-check.verify.test.mjs',
+      'src/a/first.verify.test.mjs',
+      'src/z/last.verify.test.mjs',
+      'src/a/first.verify.browser.test.mjs',
+      'src/b/second.verify.browser.test.mjs'
+    ])
+    assert.equal(existsSync(headlessMarker), true)
+  })
+})
+
+test('a failing *.verify.test.mjs causes verify to fail with non-zero exit code and abort later tests', async () => {
+  await withFixtureWorkspace(async (fixtureRoot) => {
+    const laterMarker = path.join(fixtureRoot, 'later-ran.flag')
+    const failingTest = await writeFixtureFile(
+      fixtureRoot,
+      ['src', 'a', 'failing.verify.test.mjs'],
+      [
+        "import assert from 'node:assert/strict'",
+        "import { test } from 'node:test'",
+        "test('intentional failure', () => { assert.equal(1, 2) })"
+      ].join('\n')
+    )
+    const laterTest = await writeFixtureFile(
+      fixtureRoot,
+      ['src', 'z', 'later.verify.test.mjs'],
+      [
+        "import { writeFileSync } from 'node:fs'",
+        `writeFileSync(${JSON.stringify(laterMarker)}, 'should-not-run')`
+      ].join('\n')
+    )
+
+    const discoveredSet = new Set([failingTest, laterTest])
+    const result = await runVerify({
+      rootDir: fixtureRoot,
+      log: () => {},
+      exec: async (command, args, options) => {
+        if (args.at(-1) === 'build') {
+          await writeCleanManifest(fixtureRoot)
+          return { code: 0, signal: null }
+        }
+        if (command === process.execPath && discoveredSet.has(args[0])) {
+          return runCommand(command, args, { ...options, stdio: 'pipe' })
+        }
+        return { code: 0, signal: null }
+      }
+    })
+
+    assert.equal(result.ok, false)
+    assert.notEqual(result.exitCode, 0)
+    assert.equal(result.failedStage, 'test')
+    assert.deepEqual(result.executedStages, ['format-and-lint', 'typecheck', 'build', 'test'])
+    assert.equal(existsSync(laterMarker), false)
+  })
+})
+
+test('build stage injects isolated env and rejects dist/manifest.json with leaked key', async () => {
+  await withFixtureWorkspace(async (fixtureRoot) => {
+    await mkdir(path.join(fixtureRoot, 'src'), { recursive: true })
+    let capturedBuildEnv = null
+
+    const leakedResult = await runVerify({
+      rootDir: fixtureRoot,
+      env: {
+        ...process.env,
+        CURATOR_EXTENSION_PUBLIC_KEY: 'leaked-public-key',
+        CURATOR_DEVELOPMENT_EXTENSION_ID: 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+        CURATOR_GOOGLE_CLIENT_ID: 'leaked.apps.googleusercontent.com',
+        CURATOR_GOOGLE_CLIENT_SECRET: 'leaked-secret',
+        CURATOR_DROPBOX_CLIENT_ID: 'leakedDropbox'
+      },
+      log: () => {},
+      exec: async (_command, args, options) => {
+        if (args.at(-1) === 'build') {
+          capturedBuildEnv = options.env
+          await writeCleanManifest(fixtureRoot, { key: 'LEAKED_KEY_VALUE' })
+        }
+        return { code: 0, signal: null }
+      }
+    })
+
+    assert.ok(capturedBuildEnv)
+    for (const [name, expected] of Object.entries(ISOLATED_BUILD_ENV)) {
+      assert.equal(capturedBuildEnv[name], expected, `build env ${name} must be isolated`)
+    }
+    assert.equal(leakedResult.ok, false)
+    assert.equal(leakedResult.exitCode, 1)
+    assert.equal(leakedResult.failedStage, 'build')
+    assert.deepEqual(leakedResult.executedStages, ['format-and-lint', 'typecheck', 'build'])
+
+    await assert.rejects(() => assertIsolatedBuildManifest(fixtureRoot), /must not contain "key"/)
+    await writeCleanManifest(fixtureRoot)
+    await assert.doesNotReject(() => assertIsolatedBuildManifest(fixtureRoot))
+  })
+})
+
+test('vite.config.ts ignores local .env.local when CURATOR_IGNORE_LOCAL_ENV=1', async () => {
+  await withFixtureWorkspace(async (fixtureRoot) => {
+    await writeFixtureFile(
+      fixtureRoot,
+      ['.env.local'],
+      'CURATOR_EXTENSION_PUBLIC_KEY=not-a-valid-der-key\n'
+    )
+    const viteEntryUrl = import.meta.resolve('vite')
+    const viteConfigPath = path.join(REPO_ROOT, 'vite.config.ts')
+    const probeScript = await writeFixtureFile(
+      fixtureRoot,
+      ['probe-vite-config.mjs'],
+      [
+        `import { loadConfigFromFile } from ${JSON.stringify(viteEntryUrl)}`,
+        `const loaded = await loadConfigFromFile({ command: 'build', mode: 'production' }, ${JSON.stringify(viteConfigPath)})`,
+        "if (!loaded?.config) throw new Error('expected vite config')"
+      ].join('\n')
+    )
+
+    const cleanEnv = { ...process.env }
+    delete cleanEnv.CURATOR_IGNORE_LOCAL_ENV
+    delete cleanEnv.CURATOR_EXTENSION_PUBLIC_KEY
+    delete cleanEnv.CURATOR_DEVELOPMENT_EXTENSION_ID
+    delete cleanEnv.CURATOR_GOOGLE_CLIENT_ID
+    delete cleanEnv.CURATOR_GOOGLE_CLIENT_SECRET
+    delete cleanEnv.CURATOR_DROPBOX_CLIENT_ID
+
+    const unisolated = await runCommand(process.execPath, [probeScript], {
+      cwd: fixtureRoot,
+      env: cleanEnv,
+      stdio: 'pipe'
+    })
+    assert.notEqual(unisolated.code, 0)
+
+    const isolated = await runCommand(process.execPath, [probeScript], {
+      cwd: fixtureRoot,
+      env: { ...cleanEnv, ...ISOLATED_BUILD_ENV },
+      stdio: 'pipe'
+    })
+    assert.equal(isolated.code, 0)
+  })
+})
+
+test('resolveNpmCommand resolves npm cross-platform without hardcoded shell prefixes', async () => {
+  await withFixtureWorkspace(async (fixtureRoot) => {
+    const fakeNpmCli = await writeFixtureFile(fixtureRoot, ['npm-cli.js'], '// stub\n')
+    const viaEnv = resolveNpmCommand(
+      ['run', 'build'],
+      { npm_execpath: fakeNpmCli },
+      'win32',
+      process.execPath
+    )
+    assert.deepEqual(viaEnv, {
+      command: process.execPath,
+      args: [fakeNpmCli, 'run', 'build'],
+      shell: false
+    })
+
+    const missingExec = path.join(fixtureRoot, 'missing-node', 'node')
+    const posixFallback = resolveNpmCommand(['test'], {}, 'linux', missingExec)
+    assert.deepEqual(posixFallback, { command: 'npm', args: ['test'], shell: false })
+
+    const winFallback = resolveNpmCommand(['test'], {}, 'win32', missingExec)
+    assert.deepEqual(winFallback, { command: 'npm.cmd', args: ['test'], shell: true })
+  })
+})

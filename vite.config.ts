@@ -387,7 +387,8 @@ function sharedSearchChunks(id: string): string | undefined {
 export default defineConfig(({ mode }) => {
   const debugSourcemap = mode === 'debug' || process.env.CURATOR_DEBUG_SOURCEMAP === '1'
   const buildId = randomUUID()
-  const { publicKey, oauth } = resolveSyncOAuthBuild(loadEnv(mode, process.cwd(), 'CURATOR_'), { release: mode === 'release' })
+  const syncOAuthEnv = process.env.CURATOR_IGNORE_LOCAL_ENV === '1' ? {} : loadEnv(mode, process.cwd(), 'CURATOR_')
+  const { publicKey, oauth } = resolveSyncOAuthBuild(syncOAuthEnv, { release: mode === 'release' })
   const buildManifest = { ...manifest, ...(publicKey ? { key: publicKey } : {}) }
 
   return {
