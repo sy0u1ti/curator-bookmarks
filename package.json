@@ -22,6 +22,7 @@
   "scripts": {
     "dev": "vite",
     "verify": "node scripts/verify.mjs",
+    "test:verify-concurrency": "node scripts/verify-concurrent-worktrees.mjs",
     "lint": "npm run typecheck && node src/styles/corners.test.mjs && node src/styles/design-contracts.test.mjs && node src/ui/motion/continuity-contracts.test.mjs",
     "test:search": "node src/popup/search-accuracy.test.mjs && node src/popup/search-plan-regressions.test.mjs && node src/popup/popup-search-regressions.test.mjs",
     "bench:search": "node src/popup/search-benchmark.mjs",

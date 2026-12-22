@@ -77,6 +77,11 @@ test('runVerify runs all 6 stages in strict order and skips lint duplicate typec
 
     const result = await runVerify({
       rootDir: fixtureRoot,
+      env: {
+        ...process.env,
+        EGO_LITE_EXECUTABLE: '/custom/ego-lite',
+        CURATOR_ALLOW_CHROMIUM_FALLBACK: '1'
+      },
       log: (line) => logs.push(line),
       exec: async (command, args, options) => {
         invocations.push({ command, args, cwd: options.cwd, env: options.env })
@@ -100,8 +105,7 @@ test('runVerify runs all 6 stages in strict order and skips lint duplicate typec
         '[verify] format: skipped (N/A — no formatter configured; LF enforced via .gitattributes)'
       )
     )
-    assert.ok(logs.includes('[verify] real-run: pending T02 integration'))
-    assert.equal(invocations.length, 8)
+    assert.equal(invocations.length, 9)
     assert.equal(
       toPosixRelative(fixtureRoot, invocations[0].args[0]),
       'src/styles/corners.test.mjs'
@@ -120,8 +124,48 @@ test('runVerify runs all 6 stages in strict order and skips lint duplicate typec
     assert.deepEqual(invocations[6].args.slice(-2), ['run', 'test:search'])
     assert.equal(
       toPosixRelative(fixtureRoot, invocations[7].args[0]),
+      'scripts/verify-real-run.mjs'
+    )
+    assert.equal(invocations[7].env.CURATOR_HEADLESS, '1')
+    assert.equal(invocations[7].env.EGO_LITE_EXECUTABLE, '/custom/ego-lite')
+    assert.equal(invocations[7].env.CURATOR_ALLOW_CHROMIUM_FALLBACK, '1')
+    assert.equal(
+      toPosixRelative(fixtureRoot, invocations[8].args[0]),
       'scripts/check-worker-size.mjs'
     )
+  })
+})
+
+test('runVerify aborts mechanical-rules when real-run stage fails', async () => {
+  await withFixtureWorkspace(async (fixtureRoot) => {
+    await mkdir(path.join(fixtureRoot, 'src'), { recursive: true })
+    await mkdir(path.join(fixtureRoot, 'scripts'), { recursive: true })
+    const invocations = []
+
+    const result = await runVerify({
+      rootDir: fixtureRoot,
+      log: () => {},
+      exec: async (_command, args) => {
+        invocations.push(args)
+        if (args.at(-1) === 'build') await writeCleanManifest(fixtureRoot)
+        if (toPosixRelative(fixtureRoot, args[0] ?? '') === 'scripts/verify-real-run.mjs') {
+          return { code: 4, signal: null }
+        }
+        return { code: 0, signal: null }
+      }
+    })
+
+    assert.equal(result.ok, false)
+    assert.equal(result.exitCode, 4)
+    assert.equal(result.failedStage, 'real-run')
+    assert.deepEqual(result.executedStages, [
+      'format-and-lint',
+      'typecheck',
+      'build',
+      'test',
+      'real-run'
+    ])
+    assert.equal(invocations.length, 8)
   })
 })
 

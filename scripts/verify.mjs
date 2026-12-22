@@ -258,10 +258,11 @@ function createVerifyStages({
     },
     {
       name: 'real-run',
-      async run() {
-        log('[verify] real-run: pending T02 integration')
-        return 0
-      }
+      run: () =>
+        runNodeScript(path.join(rootDir, 'scripts', 'verify-real-run.mjs'), {
+          ...env,
+          CURATOR_HEADLESS: '1'
+        })
     },
     {
       name: 'mechanical-rules',
