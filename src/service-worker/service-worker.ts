@@ -1291,9 +1291,13 @@ function withAvailabilityMutationLock<T>(
 }
 
 function scheduleBackupRestoreRecoveryAlarm(): void {
-  chrome.alarms.create(BACKUP_RESTORE_RECOVERY_ALARM, {
-    delayInMinutes: 1
-  })
+  chrome.alarms.create(
+    BACKUP_RESTORE_RECOVERY_ALARM,
+    { delayInMinutes: 1 },
+    () => {
+      void chrome.runtime.lastError
+    }
+  )
 }
 
 function clearBackupRestoreRecoveryAlarm(): Promise<void> {
@@ -2078,9 +2082,13 @@ function scheduleCommandFeedbackBadgeClear(): void {
     return
   }
 
-  chrome.alarms.create(COMMAND_FEEDBACK_BADGE_CLEAR_ALARM, {
-    delayInMinutes: Math.max(0.1, COMMAND_FEEDBACK_BADGE_TTL_MS / 60000)
-  })
+  chrome.alarms.create(
+    COMMAND_FEEDBACK_BADGE_CLEAR_ALARM,
+    { delayInMinutes: Math.max(0.1, COMMAND_FEEDBACK_BADGE_TTL_MS / 60000) },
+    () => {
+      void chrome.runtime.lastError
+    }
+  )
 }
 
 chrome.bookmarks.onCreated.addListener((bookmarkId, node) => {
@@ -3674,9 +3682,13 @@ function scheduleAutoAnalyzeQueueAlarm(delayMs: number): void {
     return
   }
 
-  chrome.alarms.create(AUTO_ANALYZE_QUEUE_ALARM, {
-    delayInMinutes: Math.max(0.1, delayMs / 60000)
-  })
+  chrome.alarms.create(
+    AUTO_ANALYZE_QUEUE_ALARM,
+    { delayInMinutes: Math.max(0.1, delayMs / 60000) },
+    () => {
+      void chrome.runtime.lastError
+    }
+  )
 }
 
 function clearAutoAnalyzeQueueAlarm(): void {
@@ -4732,9 +4744,13 @@ function scheduleAutoAnalyzeStatusClear(expiresAt: number): void {
     return
   }
 
-  chrome.alarms.create(AUTO_ANALYZE_STATUS_CLEAR_ALARM, {
-    delayInMinutes: Math.max(0.1, (expiresAt - Date.now()) / 60000)
-  })
+  chrome.alarms.create(
+    AUTO_ANALYZE_STATUS_CLEAR_ALARM,
+    { delayInMinutes: Math.max(0.1, (expiresAt - Date.now()) / 60000) },
+    () => {
+      void chrome.runtime.lastError
+    }
+  )
 }
 
 function clearAutoAnalyzeStatusAlarm(): void {
@@ -4821,7 +4837,7 @@ async function syncRssAutoInboxAlarm(): Promise<void> {
       return
     }
     const periodInMinutes = Math.max(15, Math.min(240, Number(feedsState.refreshMinutes) || 30))
-    chrome.alarms.create(RSS_AUTO_INBOX_ALARM, { periodInMinutes })
+    await chrome.alarms.create(RSS_AUTO_INBOX_ALARM, { periodInMinutes })
   } catch (error) {
     console.warn('[Curator] 同步 RSS 自动拉取定时器失败', error)
   }

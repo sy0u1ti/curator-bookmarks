@@ -344,6 +344,29 @@ assert.match(
 assert.doesNotMatch(runAnalysis, /loadAiFolderEvidence|createAiFolderProfileIndex/)
 assert.match(source, /await lookupAiFolders\(folders,/)
 assert.match(runAnalysis, /pageContext\.extractionStatus === 'failed' \|\| pageContext\.extractionStatus === 'fallback'\s*\? null/)
+
+// MV3 chrome.alarms.create returns a Promise when no callback is passed and rejects during shutdown.
+const unawaitedAlarmCreates = []
+for (const match of source.matchAll(/(?<!await\s)chrome\.alarms\.create\(/g)) {
+  let depth = 1
+  let cursor = match.index + match[0].length
+  while (cursor < source.length && depth > 0) {
+    const ch = source[cursor]
+    if (ch === '(') depth += 1
+    else if (ch === ')') depth -= 1
+    cursor += 1
+  }
+  const callText = source.slice(match.index, cursor)
+  const trailing = source.slice(cursor, cursor + 16)
+  if (!callText.includes('=>') && !trailing.includes('.catch(')) {
+    unawaitedAlarmCreates.push(callText)
+  }
+}
+assert.deepEqual(
+  unawaitedAlarmCreates,
+  [],
+  'chrome.alarms.create calls must handle Promise rejection or pass a callback to avoid shutdown unhandledrejection'
+)
 await import('./auto-analysis-flow.test.mjs')
 
 console.log('Service worker auto-analysis boundary contract tests passed.')
