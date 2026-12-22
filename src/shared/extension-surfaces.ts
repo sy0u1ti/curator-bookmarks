@@ -105,3 +105,8 @@ export function openPageArchiveWorkspace(): Promise<void> {
     })
   })
 }
+
+export async function openBundleArchiveWorkspace(): Promise<void> {
+  await chrome.tabs.create({ url: chrome.runtime.getURL('src/archive/archive.html?mode=bundle') })
+  closeTransientPopup()
+}

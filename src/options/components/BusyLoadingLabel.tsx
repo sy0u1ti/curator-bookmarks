@@ -1,5 +1,6 @@
 import { DotMatrixLoader } from '../../ui/base/DotMatrixLoader'
 import { cx } from '../../ui/base/utils'
+import { TextSwap } from '../../ui/motion/TextSwap'
 import {
   LOADING_LABEL_STATUS_LOADER_CLASS,
   LOADING_LABEL_STATUS_WRAPPER_CLASS
@@ -28,7 +29,7 @@ export function BusyLoadingLabel({
   return (
     <span className={getLoadingLabelWrapperClassName(wrapperClassName)}>
       <DotMatrixLoader variant={variant} className={getLoadingLabelLoaderClassName(loaderClassName)} />
-      <span>{label}</span>
+      <TextSwap animate text={label} />
     </span>
   )
 }

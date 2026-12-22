@@ -7,7 +7,10 @@ import {
   getDirectPageFetchOriginPattern
 } from '../options/sections/content-extraction.js'
 import {
+  captureLiveTabBookmarkSnapshot,
   captureSingleBookmarkSnapshot,
+  type CaptureLiveTabBookmarkSnapshotInput,
+  type CaptureLiveTabBookmarkSnapshotResult,
   type CaptureSingleBookmarkSnapshotInput,
   type CaptureSingleBookmarkSnapshotResult,
   type SnapshotCapturePermissionsApi
@@ -61,6 +64,7 @@ export interface ArchiveLibraryDeps {
   loadAutoCleanEnabled?: () => Promise<boolean>
   withSuppressedMutations?: <T>(operation: () => Promise<T>) => Promise<T>
   captureSnapshot?: (input: CaptureSingleBookmarkSnapshotInput) => Promise<CaptureSingleBookmarkSnapshotResult>
+  captureLiveTabSnapshot?: (input: CaptureLiveTabBookmarkSnapshotInput) => Promise<CaptureLiveTabBookmarkSnapshotResult>
 }
 
 export interface ArchiveLibrarySyncResult {
@@ -438,6 +442,7 @@ export async function syncArchiveSourceToLibrary(
   source: {
     url: string
     title?: string
+    tabId?: number | null
     existingBookmarkId?: string
     originPermission?: ArchiveOriginPermissionDecision | null
   },
@@ -460,7 +465,6 @@ export async function syncArchiveSourceToLibrary(
   }
 
   try {
-    const capture = deps.captureSnapshot ?? captureSingleBookmarkSnapshot
     const originDecision = source.originPermission
     const permissionsApi: SnapshotCapturePermissionsApi | undefined = originDecision
       ? {
@@ -474,6 +478,35 @@ export async function syncArchiveSourceToLibrary(
           }
         }
       : undefined
+
+    // Prefer reading live rendered DOM from the open source tab when available
+    // so logged-in and dynamic pages get full-text local snapshots without 401/403 errors.
+    if (typeof source.tabId === 'number' && Number.isInteger(source.tabId) && source.tabId >= 0) {
+      const liveCapture = deps.captureLiveTabSnapshot ?? captureLiveTabBookmarkSnapshot
+      try {
+        const liveCaptured = await liveCapture({
+          bookmarkId: ensured.bookmarkId,
+          tabId: source.tabId,
+          title: ensured.title,
+          url: ensured.url,
+          requireOriginPermission: Boolean(originDecision && !originDecision.granted),
+          ...(permissionsApi ? { permissionsApi } : null)
+        })
+        return {
+          ok: true,
+          stage: 'done',
+          bookmarkId: ensured.bookmarkId,
+          bookmarkCreated: ensured.created,
+          folderPath: ensured.folderPath,
+          snapshotRecord: liveCaptured.record,
+          error: ''
+        }
+      } catch (liveError) {
+        console.warn('[Curator] 离线存档直抓当前页正文失败，回退公开抓取', liveError)
+      }
+    }
+
+    const capture = deps.captureSnapshot ?? captureSingleBookmarkSnapshot
     const captured = await capture({
       bookmarkId: ensured.bookmarkId,
       title: ensured.title,

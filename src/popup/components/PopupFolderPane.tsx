@@ -1,3 +1,4 @@
+import { useScrollAreaRef } from '../../ui/base/scroll-area'
 import {
   memo,
   useCallback,
@@ -112,6 +113,7 @@ export function PopupFolderPane({
   tempExpandedForDrag?: boolean
   children: ReactNode
 }) {
+  const treeScrollRef = useScrollAreaRef(folderTreeRef)
   const sidePanel = isSidePanelSurface()
   const [collapsed, setCollapsed] = useState(() => sidePanel && collapsedPreference)
   const navigation = usePopupNavigationStore()
@@ -203,7 +205,7 @@ export function PopupFolderPane({
       <div
         className={folderTreeClass}
         role="tree"
-        ref={folderTreeRef}
+        ref={treeScrollRef}
         id={sidePanel ? 'sidepanel-folder-tree' : undefined}
         hidden={sidePanel && effectiveCollapsed}
         inert={sidePanel && effectiveCollapsed}

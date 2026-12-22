@@ -88,6 +88,72 @@ function subscribeShellViewport(
   }
 }
 
+export interface ComputeBookmarkGridWindowInput {
+  columns: number
+  pitch: number
+  rowGap: number
+  totalSlots: number
+  initialWindowSize: number
+  viewTop: number
+  viewportHeight: number
+  gridHeight: number
+  scrollTop: number
+  dragging?: boolean
+  previous?: BookmarkGridWindow | null
+}
+
+/** Pure windowing solver shared by ResizeObserver / scroll updates and unit tests. */
+export function computeBookmarkGridWindow({
+  columns: rawColumns,
+  pitch,
+  rowGap,
+  totalSlots,
+  initialWindowSize,
+  viewTop,
+  viewportHeight,
+  gridHeight,
+  scrollTop,
+  dragging = false,
+  previous = null
+}: ComputeBookmarkGridWindowInput): BookmarkGridWindow {
+  const columns = Math.max(1, Math.floor(rawColumns) || 1)
+  if (totalSlots <= 0 || pitch <= 0) {
+    return { columns, start: 0, end: 0, pitch: Math.max(0, pitch), rowGap: Math.max(0, rowGap) }
+  }
+  const totalRows = Math.max(1, Math.ceil(totalSlots / columns))
+  const effectiveGridHeight = gridHeight > 0 ? gridHeight : totalRows * pitch
+  const viewBottom = viewTop + viewportHeight
+  const margin = BOOKMARK_GRID_WINDOW_MARGIN_PX
+  let startRow: number
+  let endRow: number
+  if (viewBottom < -margin || viewTop > effectiveGridHeight + margin) {
+    startRow = 0
+    endRow = 0
+  } else {
+    startRow = Math.max(0, Math.floor(Math.max(0, viewTop) / pitch) - BOOKMARK_GRID_WINDOW_OVERSCAN_ROWS)
+    endRow = Math.min(
+      totalRows,
+      Math.ceil(Math.max(0, viewBottom) / pitch) + BOOKMARK_GRID_WINDOW_OVERSCAN_ROWS
+    )
+  }
+  let start = startRow < endRow ? startRow * columns : 0
+  let end = startRow < endRow ? Math.min(totalSlots, endRow * columns) : 0
+  if (initialWindowSize > 0 && scrollTop === 0) {
+    start = 0
+    end = Math.max(end, Math.min(totalSlots, initialWindowSize))
+  }
+  if (dragging && previous && previous.end > previous.start) {
+    return {
+      columns,
+      end: Math.max(previous.end, end),
+      pitch,
+      rowGap,
+      start: end ? Math.min(previous.start, start) : previous.start
+    }
+  }
+  return { columns, end, pitch, rowGap, start }
+}
+
 /** Row-level windowing for a bookmark grid: only the rows around the viewport
  * stay mounted, and spacer padding keeps the page height exact so scrolling
  * never jumps. Replaces the old grow-only incremental renderer, which kept
@@ -164,39 +230,20 @@ export function useBookmarkGridWindow({
         gridHeight = gridRect.height || gridHeight
       }
     }
-    const viewBottom = viewTop + viewportHeight
-    // A small margin mounts the next grid just before it scrolls into view
-    // without rendering whole screens of off-screen tiles at startup.
-    const margin = BOOKMARK_GRID_WINDOW_MARGIN_PX
-    let startRow: number
-    let endRow: number
-    if (viewBottom < -margin || viewTop > gridHeight + margin) {
-      // Far outside the viewport: keep the layout height, mount no tiles.
-      startRow = 0
-      endRow = 0
-    } else {
-      startRow = Math.max(0, Math.floor(Math.max(0, viewTop) / pitch) - BOOKMARK_GRID_WINDOW_OVERSCAN_ROWS)
-      endRow = Math.min(
-        totalRows,
-        Math.ceil(Math.max(0, viewBottom) / pitch) + BOOKMARK_GRID_WINDOW_OVERSCAN_ROWS
-      )
-    }
-    // An empty window must not reserve a final row or its trailing gap.
-    let start = startRow < endRow ? startRow * columns : 0
-    let end = startRow < endRow ? Math.min(totalSlots, endRow * columns) : 0
-    if (initialWindowSize > 0 && scrollTop === 0) {
-      // The snapshot needs the first tiles only at the top. Pinning start to
-      // zero during scrolling would mount every row the user has passed.
-      start = 0
-      end = Math.max(end, Math.min(totalSlots, initialWindowSize))
-    }
     setGridWindow((previous) => {
-      const keepDragWindow = draggingRef.current && previous.end > previous.start
-      const next: BookmarkGridWindow = keepDragWindow
-        // A drag keeps every tile it has mounted: insertion-index math walks
-        // the rendered tiles, so the window may only grow until the drop.
-        ? { columns, end: Math.max(previous.end, end), pitch, rowGap, start: end ? Math.min(previous.start, start) : previous.start }
-        : { columns, end, pitch, rowGap, start }
+      const next = computeBookmarkGridWindow({
+        columns,
+        pitch,
+        rowGap,
+        totalSlots,
+        initialWindowSize,
+        viewTop,
+        viewportHeight,
+        gridHeight,
+        scrollTop,
+        dragging: draggingRef.current,
+        previous
+      })
       if (
         previous.start === next.start &&
         previous.end === next.end &&
@@ -236,6 +283,7 @@ export function useBookmarkGridWindow({
     measureWindow()
     const unsubscribeShell = shell
       ? subscribeShellViewport(shell, (snapshot) => {
+          metricsRef.current = null
           measureWindow(snapshot)
         })
       : null

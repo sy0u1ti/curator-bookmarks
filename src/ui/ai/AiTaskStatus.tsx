@@ -70,7 +70,15 @@ export function AiTaskStatus({
       <div className="flex items-center justify-between gap-3">
         <div className="flex min-w-0 items-center gap-2">
           {label ? <span className={AI_TASK_STATUS_LABEL_CLASS}>{label}</span> : null}
-          {status === 'running' ? <DotMatrixLoader variant="spiral" className="size-4 text-ds-text-secondary" /> : null}
+          <span
+            aria-hidden="true"
+            className={cx(
+              'inline-flex shrink-0 items-center justify-center overflow-hidden transition-[width,opacity,margin] duration-ds-fast ease-ds-standard motion-reduce:transition-none',
+              status === 'running' ? 'w-4 opacity-100' : 'w-0 opacity-0 -mr-2'
+            )}
+          >
+            {status === 'running' ? <DotMatrixLoader variant="spiral" className="size-4 text-ds-text-secondary" /> : null}
+          </span>
           {typeof title === 'string' ? <strong className="text-sm">{title}</strong> : title}
         </div>
         {statusNode || <Badge tone={toneByStatus[status]}>{labelByStatus[status]}</Badge>}

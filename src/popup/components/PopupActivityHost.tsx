@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 're
 import { Button } from '../../ui/base/Button'
 import { Popover } from '../../ui/base/Popover'
 import { Icon } from '../../ui/icons/Icon'
+import { TextSwap } from '../../ui/motion/TextSwap'
 import {
   dispatchPopupActivityAction, usePopupAutoAnalyzeStatusView, usePopupChromeView, usePopupModalsView, usePopupSearchChips
 } from '../popup-controller-store'
@@ -188,7 +189,7 @@ export function PopupActivityHost({ state, handlers, suspended, covered = false,
                   }}
                   unstyled
                 >
-                  {active.type === 'pending' ? '处理中' : active.actionLabel || '查看'}
+                  <TextSwap animate text={active.type === 'pending' ? '处理中' : active.actionLabel || '查看'} className="t-text-swap--center" />
                 </Button>
               ) : null}
               <Button
@@ -329,7 +330,7 @@ export function PopupEmbeddedActivityOverlay() {
                 }}
                 unstyled
               >
-                {active.type === 'pending' ? '处理中' : active.actionLabel || '查看'}
+                <TextSwap animate text={active.type === 'pending' ? '处理中' : active.actionLabel || '查看'} className="t-text-swap--center" />
               </Button>
             ) : null}
             <Button

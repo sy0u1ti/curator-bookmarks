@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import type { GlobalFolderIndexStatus } from '../../shared/ai-folder-index-store.js'
 import { Button } from '../base/Button'
 import { MotionDisclosure } from '../motion/MotionDisclosure'
+import { RollingNumber } from '../motion/RollingNumber'
 import { TextSwap } from '../motion/TextSwap'
 import { folderIndexStatusNote, observeFolderIndexStatus, type FolderIndexRecovery, type FolderRecoveryResult } from './folder-index-status-state.js'
 
@@ -33,10 +34,6 @@ export function FolderIndexStatus({ allowRecovery }: { allowRecovery: boolean })
   const [retainedCounts, setRetainedCounts] = useState<GlobalFolderIndexStatus['counts']>(null)
   if (counts && counts !== retainedCounts) setRetainedCounts(counts)
   const displayCounts = counts ?? retainedCounts
-  const metrics = displayCounts && [
-    ['已处理', displayCounts.processed + '/' + displayCounts.total],
-    ['待处理', displayCounts.pending], ['有正文或摘要', displayCounts.withContent ?? '待核对']
-  ] as const
   const [retainedNote, setRetainedNote] = useState('')
   if (note && note !== retainedNote) setRetainedNote(note)
   const displayNote = note || retainedNote
@@ -60,11 +57,28 @@ export function FolderIndexStatus({ allowRecovery }: { allowRecovery: boolean })
         <span role="status"><TextSwap animate={statusChanged} text={labels[state]} /></span>
       </div>
       <MotionDisclosure open={Boolean(counts)}>
-        {metrics && <div className="folder-index-disclosure-content pt-1">
+        {displayCounts && <div className="folder-index-disclosure-content pt-1">
           <dl className="m-0 flex flex-wrap gap-x-4 gap-y-1 tabular-nums">
-            {metrics.map(([label, value]) => <div key={label} className="inline-flex items-baseline gap-1">
-              <dt>{label}</dt><dd className="m-0 font-semibold text-ds-text-primary">{value}</dd>
-            </div>)}
+            <div className="inline-flex items-baseline gap-1">
+              <dt>已处理</dt>
+              <dd className="m-0 font-semibold text-ds-text-primary">
+                <RollingNumber text={displayCounts.processed} />/<RollingNumber text={displayCounts.total} />
+              </dd>
+            </div>
+            <div className="inline-flex items-baseline gap-1">
+              <dt>待处理</dt>
+              <dd className="m-0 font-semibold text-ds-text-primary">
+                <RollingNumber text={displayCounts.pending} />
+              </dd>
+            </div>
+            <div className="inline-flex items-baseline gap-1">
+              <dt>有正文或摘要</dt>
+              <dd className="m-0 font-semibold text-ds-text-primary">
+                {typeof displayCounts.withContent === 'number'
+                  ? <RollingNumber text={displayCounts.withContent} />
+                  : <TextSwap animate text="待核对" />}
+              </dd>
+            </div>
           </dl>
         </div>}
       </MotionDisclosure>

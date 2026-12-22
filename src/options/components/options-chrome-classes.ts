@@ -4,7 +4,7 @@ export const optionsHeaderClass =
   'options-header sticky top-0 z-20 col-[1] row-[1] grid h-32 w-[244px] min-w-0 content-start gap-3 m-0 bg-ds-app px-4 pt-4 pb-0 shadow-none pointer-events-auto max-[1180px]:w-[220px] max-[920px]:z-40 max-[920px]:mx-auto max-[920px]:h-auto max-[920px]:w-full max-[920px]:grid-cols-[minmax(0,1fr)_auto] max-[920px]:items-center max-[920px]:border-b max-[920px]:border-ds-border-subtle max-[920px]:bg-ds-page max-[920px]:px-0 max-[920px]:py-3'
 
 export const optionsSidebarClass =
-  'options-sidebar sticky top-0 z-[9] isolate self-stretch h-auto w-full max-w-[244px] max-[1180px]:max-w-[220px] min-h-screen max-h-screen mt-0 pt-36 pr-2 pb-5 pl-4 overflow-auto bg-ds-app border-0 pointer-events-auto rounded-none shadow-none max-[920px]:hidden'
+  'options-sidebar sticky top-0 z-[9] isolate self-stretch h-auto w-full max-w-[244px] max-[1180px]:max-w-[220px] min-h-0 mt-32 px-4 pt-4 pb-5 overflow-auto bg-ds-app border-0 pointer-events-auto rounded-none shadow-none max-[920px]:hidden'
 
 export const optionsMobileSidebarClass =
   'options-sidebar options-mobile-sidebar relative isolate h-full w-full min-w-0 overflow-y-auto overscroll-contain bg-ds-app px-3 pb-8 pt-3 [scrollbar-gutter:stable]'

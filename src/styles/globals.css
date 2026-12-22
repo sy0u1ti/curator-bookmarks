@@ -7,6 +7,7 @@
 @import "./controls-motion.css";
 @import "./icon-motion.css";
 @import "../ui/base/error-state.css";
+@import "../ui/base/scroll-area.css";
 
 .curator-react-root {
   isolation: isolate;
@@ -130,22 +131,57 @@ body {
 .t-text-swap,
 .t-text-swap-value,
 .t-number,
-.t-number-value {
+.t-number-value,
+.t-rolling-number {
   display: inline-block;
   line-height: inherit;
   vertical-align: baseline;
   white-space: nowrap;
 }
 
+.t-text-swap {
+  overflow-x: visible;
+  overflow-y: clip;
+  padding-block: 0.14em;
+  margin-block: -0.14em;
+}
+
+.t-text-swap-value {
+  position: relative;
+}
+
 .t-number,
-.t-number-value {
+.t-number-value,
+.t-rolling-number {
   font-variant-numeric: tabular-nums;
   font-feature-settings: "tnum" 1;
 }
 
-.t-text-swap--animate .t-text-swap-value,
 .t-number--animate .t-number-value {
   animation: curator-value-arrive var(--text-swap-dur) var(--text-swap-ease) both;
+}
+
+.t-text-swap--animate .t-text-swap-value[data-swap="true"] {
+  animation: curator-text-enter var(--text-swap-dur) var(--text-swap-ease) both;
+}
+
+.t-text-swap--animate .t-text-swap-value[data-swap="true"][data-prev]::before {
+  content: attr(data-prev);
+  content: attr(data-prev) / "";
+  position: absolute;
+  inset-block-start: 0;
+  inset-inline-start: 0;
+  white-space: nowrap;
+  pointer-events: none;
+  user-select: none;
+  opacity: 0;
+  animation: curator-text-leave var(--text-swap-dur) var(--text-swap-ease) both;
+}
+
+.t-text-swap--center.t-text-swap--animate .t-text-swap-value[data-swap="true"][data-prev]::before {
+  inset-inline-start: auto;
+  left: 50%;
+  translate: -50% 0;
 }
 
 @keyframes curator-value-arrive {
@@ -159,10 +195,134 @@ body {
   }
 }
 
+@keyframes curator-text-enter {
+  from {
+    opacity: 0;
+    transform: translate3d(0, var(--text-swap-translate-y), 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes curator-text-leave {
+  from {
+    opacity: 0.9;
+    transform: translate3d(0, 0, 0);
+  }
+  to {
+    opacity: 0;
+    transform: translate3d(0, calc(var(--text-swap-translate-y) * -1), 0);
+  }
+}
+
+.t-roll-visual,
+.t-roll-affix {
+  display: inline;
+}
+
+.t-roll-cell {
+  position: relative;
+  display: inline-block;
+  overflow: clip;
+  padding-block: 0.14em;
+  margin-block: -0.14em;
+  vertical-align: baseline;
+  perspective: 240px;
+}
+
+.t-roll-current {
+  display: inline-block;
+  transform-origin: 50% 50%;
+  backface-visibility: hidden;
+}
+
+.t-roll-cell[data-roll][data-prev]::before {
+  content: attr(data-prev);
+  content: attr(data-prev) / "";
+  position: absolute;
+  inset-inline: 0;
+  top: 0.14em;
+  text-align: center;
+  pointer-events: none;
+  user-select: none;
+  opacity: 0;
+  transform-origin: 50% 50%;
+  backface-visibility: hidden;
+}
+
+.t-roll-cell[data-roll="up"] > .t-roll-current {
+  animation: curator-roll-in-up var(--roll-digit-dur) var(--roll-digit-ease) var(--roll-delay, 0ms) both;
+}
+
+.t-roll-cell[data-roll="up"][data-prev]::before {
+  animation: curator-roll-out-up var(--roll-digit-dur) var(--roll-digit-ease) var(--roll-delay, 0ms) both;
+}
+
+.t-roll-cell[data-roll="down"] > .t-roll-current {
+  animation: curator-roll-in-down var(--roll-digit-dur) var(--roll-digit-ease) var(--roll-delay, 0ms) both;
+}
+
+.t-roll-cell[data-roll="down"][data-prev]::before {
+  animation: curator-roll-out-down var(--roll-digit-dur) var(--roll-digit-ease) var(--roll-delay, 0ms) both;
+}
+
+@keyframes curator-roll-in-up {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 108%, 0) rotateX(-42deg);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) rotateX(0deg);
+  }
+}
+
+@keyframes curator-roll-out-up {
+  from {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) rotateX(0deg);
+  }
+  to {
+    opacity: 0;
+    transform: translate3d(0, -108%, 0) rotateX(42deg);
+  }
+}
+
+@keyframes curator-roll-in-down {
+  from {
+    opacity: 0;
+    transform: translate3d(0, -108%, 0) rotateX(42deg);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) rotateX(0deg);
+  }
+}
+
+@keyframes curator-roll-out-down {
+  from {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) rotateX(0deg);
+  }
+  to {
+    opacity: 0;
+    transform: translate3d(0, 108%, 0) rotateX(-42deg);
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
-  .t-text-swap--animate .t-text-swap-value,
-  .t-number--animate .t-number-value {
+  .t-text-swap--animate .t-text-swap-value[data-swap="true"],
+  .t-number--animate .t-number-value,
+  .t-roll-cell[data-roll] > .t-roll-current {
     animation: curator-value-fade var(--duration-micro) linear both;
+  }
+
+  .t-text-swap--animate .t-text-swap-value[data-swap="true"][data-prev]::before,
+  .t-roll-cell[data-roll][data-prev]::before {
+    display: none !important;
+    animation: none !important;
   }
 }
 
@@ -352,81 +512,6 @@ body {
   --curator-overlay-enter-x: 0px;
   --curator-overlay-enter-y: 0px;
   --curator-overlay-enter-scale: var(--dropdown-closing-scale);
-}
-
-@supports not selector(::-webkit-scrollbar) {
-  .ds-scrollbar,
-  .curator-dialog-body,
-  .base-select-popup,
-  .curator-overlay-panel--popover,
-  .curator-overlay-panel--menu {
-    scrollbar-width: thin;
-    scrollbar-color: var(--ds-scrollbar-thumb) transparent;
-  }
-}
-
-.ds-scrollbar::-webkit-scrollbar,
-.curator-dialog-body::-webkit-scrollbar,
-.base-select-popup::-webkit-scrollbar,
-.curator-overlay-panel--popover::-webkit-scrollbar,
-.curator-overlay-panel--menu::-webkit-scrollbar {
-  width: 8px;
-  height: 8px;
-}
-
-.ds-scrollbar::-webkit-scrollbar-button,
-.curator-dialog-body::-webkit-scrollbar-button,
-.base-select-popup::-webkit-scrollbar-button,
-.curator-overlay-panel--popover::-webkit-scrollbar-button,
-.curator-overlay-panel--menu::-webkit-scrollbar-button {
-  display: none;
-  width: 0;
-  height: 0;
-}
-
-.ds-scrollbar::-webkit-scrollbar-track,
-.curator-dialog-body::-webkit-scrollbar-track,
-.base-select-popup::-webkit-scrollbar-track,
-.curator-overlay-panel--popover::-webkit-scrollbar-track,
-.curator-overlay-panel--menu::-webkit-scrollbar-track {
-  background: transparent;
-}
-
-.ds-scrollbar::-webkit-scrollbar-thumb,
-.curator-dialog-body::-webkit-scrollbar-thumb,
-.base-select-popup::-webkit-scrollbar-thumb,
-.curator-overlay-panel--popover::-webkit-scrollbar-thumb,
-.curator-overlay-panel--menu::-webkit-scrollbar-thumb,
-.options-modal-panel::-webkit-scrollbar-thumb {
-  border: 2px solid transparent;
-  border-radius: var(--ds-radius-full);
-  background: var(--ds-scrollbar-thumb);
-  background-clip: padding-box;
-}
-
-.options-modal-panel::-webkit-scrollbar {
-  width: 8px;
-  height: 8px;
-}
-
-.options-modal-panel::-webkit-scrollbar-button {
-  display: none;
-  width: 0;
-  height: 0;
-}
-
-.options-modal-panel::-webkit-scrollbar-track {
-  background: transparent;
-}
-
-.ds-scrollbar::-webkit-scrollbar-thumb:hover,
-.curator-dialog-body::-webkit-scrollbar-thumb:hover,
-.base-select-popup::-webkit-scrollbar-thumb:hover,
-.curator-overlay-panel--popover::-webkit-scrollbar-thumb:hover,
-.curator-overlay-panel--menu::-webkit-scrollbar-thumb:hover,
-.options-modal-panel::-webkit-scrollbar-thumb:hover {
-  background: var(--ds-scrollbar-thumb-hover);
-  background-clip: padding-box;
 }
 
 ::selection {
@@ -1236,6 +1321,7 @@ body {
 }
 .t-shimmer::before {
   content: attr(data-text);
+  content: attr(data-text) / "";
   position: absolute;
   inset: 0;
   pointer-events: none;
@@ -1675,7 +1761,22 @@ body {
   scroll-behavior: auto !important;
 }
 
-:root[data-motion-input="keyboard"] :is(.t-text-swap-value, .t-number-value, .t-badge-pop, .t-status-icon) {
+:root[data-motion-input="keyboard"] :is(
+  .t-text-swap-value,
+  .t-number-value,
+  .t-roll-current,
+  .curator-stable-label-text,
+  .curator-status-message-content,
+  .t-badge-pop,
+  .t-status-icon
+) {
+  animation: none !important;
+}
+
+:root[data-motion-input="keyboard"] .t-text-swap-value::before,
+:root[data-motion-input="keyboard"] .t-roll-cell::before,
+:root[data-motion-input="keyboard"] .curator-stable-label-text::before {
+  display: none !important;
   animation: none !important;
 }
 

@@ -23,6 +23,7 @@ import { BACKUP_CARD_COPY_CLASS } from './BackupRow.js'
 import { OptionActionsMenu } from './OptionActionsMenu.js'
 import { AutoBackupPoints } from './AutoBackupPoints.js'
 import { BackupRestoreDialog } from './BackupRestoreDialog.js'
+import { ExternalMigrationDialog } from './ExternalMigrationDialog'
 import { StorageManagement } from './StorageManagement.js'
 import { SyncCard } from './SyncCard.js'
 
@@ -72,6 +73,7 @@ function BackupCard({ state }: { state: BackupControlsState }) {
   const backupImportInput = useRef<HTMLInputElement | null>(null)
   const externalImportInput = useRef<HTMLInputElement | null>(null)
   const [activity, setActivity] = useState<BackupActionDetail['action']>('export-backup')
+  const [migrationDialogOpen, setMigrationDialogOpen] = useState(false)
   const { backup, tagData } = state
   const busy = backup.busy || tagData.busy
   const dispatch = (detail: BackupActionDetail) => {
@@ -130,7 +132,9 @@ function BackupCard({ state }: { state: BackupControlsState }) {
               <OptionActionsMenu label="其他备份操作" iconOnly disabled={busy} actions={[
                 { id: 'html', label: '导出 HTML 书签', icon: 'Globe', onSelect: () => dispatch({ action: 'export-html' }) },
                 { id: 'markdown', label: '导出 Markdown 书签', icon: 'FileText', onSelect: () => dispatch({ action: 'export-markdown' }) },
-                { id: 'external', label: '导入 HTML / CSV / Markdown', icon: 'Upload', separatorBefore: true,
+                { id: 'migration', label: '从其他工具迁移（Pocket / Omnivore / Karakeep）', icon: 'Sparkles', separatorBefore: true,
+                  onSelect: () => setMigrationDialogOpen(true) },
+                { id: 'external', label: '快速导入 HTML / CSV / Markdown / JSON', icon: 'Upload',
                   onSelect: () => externalImportInput.current?.click() },
                 { id: 'tags-export', label: '导出标签数据', icon: 'Tag', disabled: !tagData.hasRecords, separatorBefore: true,
                   onSelect: () => dispatch({ action: 'export-tags' }) },
@@ -145,7 +149,7 @@ function BackupCard({ state }: { state: BackupControlsState }) {
                 event.currentTarget.value = ''
               }} />
             <Input ref={externalImportInput} aria-label="导入外部书签文件" type="file"
-              accept=".html,.htm,.csv,.md,.markdown,text/html,text/csv,text/markdown" hidden
+              accept=".json,.html,.htm,.csv,.md,.markdown,application/json,text/html,text/csv,text/markdown" hidden
               onChange={event => {
                 dispatch({ action: 'import-external', file: event.currentTarget.files?.[0] })
                 event.currentTarget.value = ''
@@ -165,6 +169,12 @@ function BackupCard({ state }: { state: BackupControlsState }) {
         <AutoBackupPoints busy={busy} onPreview={backupId => dispatch({ action: 'preview-auto-backup', backupId })} />
       </AiProviderCard>
       <BackupRestoreDialog state={state} onAction={dispatch} />
+      <ExternalMigrationDialog
+        open={migrationDialogOpen}
+        onOpenChange={setMigrationDialogOpen}
+        busy={busy}
+        onConfirmFile={(file) => dispatch({ action: 'import-external', file })}
+      />
     </>
   )
 }

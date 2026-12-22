@@ -3,6 +3,7 @@ import { describe, test } from 'node:test'
 import {
   NEWTAB_SEARCH_BANGS,
   convertColorLiteral,
+  convertNumberBase,
   convertOfflineUnit,
   decodeBase64Utf8,
   encodeBase64Utf8,
@@ -94,6 +95,19 @@ describe('evaluateSafeMathExpression', () => {
     assert.equal(evaluateSafeMathExpression('min(9, 2, 5)')?.formatted, '2')
     assert.equal(evaluateSafeMathExpression('max(9, 2, 5)')?.formatted, '9')
     assert.equal(evaluateSafeMathExpression('sin(pi / 2)')?.formatted, '1')
+    assert.equal(evaluateSafeMathExpression('log2(1024)')?.formatted, '10')
+    assert.equal(evaluateSafeMathExpression('cbrt(27)')?.formatted, '3')
+    assert.equal(evaluateSafeMathExpression('2 ** 10')?.formatted, '1024')
+    assert.equal(evaluateSafeMathExpression('2 ** 3 ** 2')?.formatted, '512')
+    assert.equal(evaluateSafeMathExpression('2(3 + 4)')?.formatted, '14')
+    assert.equal(evaluateSafeMathExpression('(2 + 3)(4 + 5)')?.formatted, '45')
+    assert.equal(evaluateSafeMathExpression('3sqrt(16)')?.formatted, '12')
+    assert.equal(evaluateSafeMathExpression('2pi')?.formatted, '6.28318530718')
+    assert.equal(evaluateSafeMathExpression('5!')?.formatted, '120')
+    assert.equal(evaluateSafeMathExpression('0!')?.formatted, '1')
+    assert.equal(evaluateSafeMathExpression('1_000_000 / 250_000')?.formatted, '4')
+    assert.equal(evaluateSafeMathExpression('(-5)!'), null)
+    assert.equal(evaluateSafeMathExpression('171!'), null)
   })
 
   test('rejects bare numbers, bare constants, invalid syntax, division by zero, and arbitrary text', () => {
@@ -183,6 +197,26 @@ describe('convertOfflineUnit', () => {
       fromLabel: '1500 ms',
       toLabel: '1.5 s',
       copyValue: '1.5 s'
+    })
+    assert.deepEqual(convertOfflineUnit('100km/h to mph'), {
+      fromLabel: '100 km/h',
+      toLabel: '62.1371 mph',
+      copyValue: '62.1371 mph'
+    })
+    assert.deepEqual(convertOfflineUnit('100m2 to ft2'), {
+      fromLabel: '100 m²',
+      toLabel: '1076.391 ft²',
+      copyValue: '1076.391 ft²'
+    })
+    assert.deepEqual(convertOfflineUnit('1gal to l'), {
+      fromLabel: '1 gal',
+      toLabel: '3.7854 L',
+      copyValue: '3.7854 L'
+    })
+    assert.deepEqual(convertOfflineUnit('5公斤 转 磅'), {
+      fromLabel: '5 kg',
+      toLabel: '11.0231 lb',
+      copyValue: '11.0231 lb'
     })
   })
 
@@ -597,6 +631,28 @@ describe('resolveNewtabInstantSearch', () => {
     assert.deepEqual(resolveNewtabInstantSearch('b64d abc'), [])
     assert.deepEqual(resolveNewtabInstantSearch('b64d ===='), [])
     assert.deepEqual(resolveNewtabInstantSearch('b64d //8='), [])
+
+    // Base64url (RFC 4648 §5, e.g. JWT payloads without "=" padding)
+    assert.equal(decodeBase64Utf8('eyJzdWIiOiIxMjM0In0'), '{"sub":"1234"}')
+    assert.equal(decodeBase64Utf8('aGVsbG8td29ybGQ'), 'hello-world')
+    const jwtItems = resolveNewtabInstantSearch('b64d eyJzdWIiOiIxMjM0In0')
+    assert.equal(jwtItems.length, 1)
+    if (jwtItems[0].kind === 'copy') {
+      assert.equal(jwtItems[0].copyValue, '{"sub":"1234"}')
+    }
+
+    // Radix / number base conversion
+    assert.equal(convertNumberBase('255 to hex')?.copyValue, '0xff')
+    assert.equal(convertNumberBase('255 转 二进制')?.copyValue, '0b11111111')
+    assert.equal(convertNumberBase('0xff to dec')?.copyValue, '255')
+    assert.equal(convertNumberBase('0o755')?.copyValue, '493')
+    assert.equal(convertNumberBase('255 to dec'), null)
+    const hexItems = resolveNewtabInstantSearch('0xff')
+    assert.equal(hexItems.length, 1)
+    if (hexItems[0].kind === 'copy') {
+      assert.equal(hexItems[0].copyValue, '255')
+      assert.equal(hexItems[0].submitOnEnter, false)
+    }
 
     const urlEncodedItems = resolveNewtabInstantSearch('url hello world&q=中文')
     assert.equal(urlEncodedItems.length, 1)

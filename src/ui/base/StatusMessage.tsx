@@ -7,14 +7,34 @@ type StatusMessageProps = HTMLAttributes<HTMLDivElement> & {
   /** Resting copy that sizes the slot at the current width instead of a fixed line count. */
   reserve?: readonly ReactNode[]
   tone?: 'neutral' | 'error' | 'warning' | 'success'
+  /** Smoothly transition when message text changes after initial mount. Defaults to true. */
+  animate?: boolean
+}
+
+function getStatusContentKey(children: ReactNode, tone: string): string {
+  if (children === null || children === undefined || children === false || children === '') {
+    return ''
+  }
+  if (typeof children === 'string' || typeof children === 'number') {
+    return `${tone}:${String(children)}`
+  }
+  return `${tone}:__node__`
 }
 
 /** Feedback has a stable footprint; long failures remain readable and scrollable. */
 export function StatusMessage({
-  children, className, lines = 2, reserve, tone = 'neutral', role, style, ...props
+  children, className, lines = 2, reserve, tone = 'neutral', animate = true, role, style, ...props
 }: StatusMessageProps) {
   const ref = useRef<HTMLDivElement>(null)
   const [overflow, setOverflow] = useState(false)
+  const contentKey = getStatusContentKey(children, tone)
+  const [swap, setSwap] = useState(() => ({ key: contentKey, gen: 0 }))
+  if (swap.key !== contentKey) {
+    setSwap({
+      key: contentKey,
+      gen: animate && Boolean(contentKey) ? swap.gen + 1 : 0
+    })
+  }
   useLayoutEffect(() => {
     const node = ref.current
     if (!node) return
@@ -24,6 +44,16 @@ export function StatusMessage({
     observer.observe(node)
     return () => observer.disconnect()
   }, [children])
+
+  const renderedChildren = children ? (
+    <span
+      key={swap.gen}
+      className="curator-status-message-content"
+      data-swap={animate && swap.gen > 0 ? 'true' : undefined}
+    >
+      {children}
+    </span>
+  ) : children
 
   if (reserve?.length) {
     return (
@@ -41,7 +71,7 @@ export function StatusMessage({
           <span key={index} aria-hidden="true" className="curator-status-message-reserve">{copy}</span>
         ))}
         <div ref={ref} className="curator-status-message-live" tabIndex={overflow ? 0 : undefined}>
-          {children}
+          {renderedChildren}
         </div>
       </div>
     )
@@ -59,18 +89,39 @@ export function StatusMessage({
       tabIndex={overflow ? 0 : undefined}
       style={{ ...style, '--status-message-lines': lines } as CSSProperties}
     >
-      {children}
+      {renderedChildren}
     </div>
   )
 }
 
-export function StableLabel({ text, reserve, className, leadingIcon, align = 'center' }: {
+export function StableLabel({ text, reserve, className, leadingIcon, align = 'center', animate = true }: {
   text: string
   reserve: readonly string[]
   className?: string
   leadingIcon?: ReactNode
   align?: 'center' | 'start'
+  animate?: boolean
 }) {
+  const [swap, setSwap] = useState(() => ({ text, prevText: '', gen: 0 }))
+  if (swap.text !== text) {
+    setSwap({
+      text,
+      prevText: swap.text,
+      gen: animate ? swap.gen + 1 : 0
+    })
+  }
+  const swapping = animate && swap.gen > 0
+  const labelNode = (
+    <span
+      key={swap.gen}
+      className="curator-stable-label-text"
+      data-swap={swapping ? 'true' : undefined}
+      data-prev={swapping && swap.prevText ? swap.prevText : undefined}
+    >
+      {swap.text}
+    </span>
+  )
+
   return (
     <span
       className={cx('curator-stable-label', className)}
@@ -86,7 +137,9 @@ export function StableLabel({ text, reserve, className, leadingIcon, align = 'ce
           {leadingIcon ?? null}
         </span>
       ))}
-      <span>{leadingIcon ? <>{leadingIcon}<span>{text}</span></> : text}</span>
+      <span className="curator-stable-label-active">
+        {leadingIcon ? <>{leadingIcon}{labelNode}</> : labelNode}
+      </span>
     </span>
   )
 }

@@ -18,6 +18,7 @@
     "declarativeNetRequest",
     "favicon",
     "notifications",
+    "scripting",
     "search",
     "sidePanel",
     "storage",

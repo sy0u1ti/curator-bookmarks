@@ -1,5 +1,6 @@
 import { useRef } from 'react'
 import { Button } from '../../ui/base/Button'
+import { RollingNumber } from '../../ui/motion/RollingNumber'
 import { useSlidingPillIndicator } from '../../ui/motion/useSlidingPillIndicator'
 import { handleAvailabilityPanelAction } from '../options-controller'
 import { useAvailabilityFilters } from './availability-overview-store.js'
@@ -44,7 +45,7 @@ export function AvailabilityFilterBar() {
           })}
         >
           <span>{item.label}</span>
-          <span className="tabular-nums opacity-70">{item.count}</span>
+          <RollingNumber text={item.count} className="opacity-70" />
         </Button>
       ))}
     </div>

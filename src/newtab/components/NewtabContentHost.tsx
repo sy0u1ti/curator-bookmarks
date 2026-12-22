@@ -17,7 +17,7 @@ import {
 import { Button } from '../../ui/base/Button'
 import { ErrorState } from '../../ui/base/ErrorState'
 import { Input } from '../../ui/base/Input'
-import { StableLabel } from '../../ui/base/StatusMessage'
+import { StableLabel, StatusMessage } from '../../ui/base/StatusMessage'
 import { cx } from '../../ui/base/utils'
 import { Icon } from '../../ui/icons/Icon'
 import {
@@ -535,7 +535,14 @@ function FirstBookmarkForm({ onSave, onChoose }: {
         value={title}
         onValueChange={setTitle}
       />
-      {error ? <p role="alert" id="newtab-first-bookmark-error" className="m-0 text-left text-xs text-ds-danger-text [overflow-wrap:anywhere]">{error}</p> : null}
+      <StatusMessage
+        id="newtab-first-bookmark-error"
+        tone="error"
+        lines={1}
+        className="m-0 text-left text-xs"
+      >
+        {error}
+      </StatusMessage>
       <div className="mt-2 flex flex-wrap items-center justify-center gap-2">
         <Button type="submit" variant="primary" disabled={!url.trim() || busy}>
           <Icon name="BookmarkPlus" aria-hidden="true" />

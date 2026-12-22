@@ -43,16 +43,16 @@ export function isCuratorDataDbAvailable(): boolean {
 export async function readCuratorDataStore<T extends object>(
   storeName: CuratorDataStoreName
 ): Promise<T[]> {
-  const db = await openCuratorDataDb()
-  return runCuratorDataValueRequest<T[]>(db, storeName, 'readonly', (store) => store.getAll())
+  return withCuratorDataDb((db) =>
+    runCuratorDataValueRequest<T[]>(db, storeName, 'readonly', (store) => store.getAll())
+  )
 }
 
 export async function readCuratorDataStoreWithMeta<T extends object>(
   storeName: CuratorDataStoreName,
   metaKey: string
 ): Promise<{ meta: CuratorDataStoreMeta | null; records: T[]; storedCount: number }> {
-  const db = await openCuratorDataDb()
-  return new Promise<{ meta: CuratorDataStoreMeta | null; records: T[]; storedCount: number }>((resolve, reject) => {
+  return withCuratorDataDb((db) => new Promise<{ meta: CuratorDataStoreMeta | null; records: T[]; storedCount: number }>((resolve, reject) => {
     const transaction = db.transaction([storeName, CURATOR_DATA_STORES.metadata], 'readonly')
     const metaRequest = transaction.objectStore(CURATOR_DATA_STORES.metadata).get(metaKey)
     const recordsRequest = transaction.objectStore(storeName).getAll() as IDBRequest<T[]>
@@ -72,7 +72,7 @@ export async function readCuratorDataStoreWithMeta<T extends object>(
     transaction.addEventListener('abort', () => {
       reject(transaction.error || new Error('数据仓库读取中断。'))
     })
-  })
+  }))
 }
 
 export async function readExistingCuratorDataStoreWithMeta<T extends object>(
@@ -193,8 +193,7 @@ export async function replaceCuratorDataStoreWithMeta<T extends object>(
   meta: CuratorDataStoreMeta
 ): Promise<CuratorDataStoreMeta> {
   const keyPath = STORE_KEY_PATHS[storeName]
-  const db = await openCuratorDataDb()
-  return new Promise<CuratorDataStoreMeta>((resolve, reject) => {
+  return withCuratorDataDb((db) => new Promise<CuratorDataStoreMeta>((resolve, reject) => {
     const transaction = db.transaction(
       [storeName, CURATOR_DATA_STORES.metadata],
       'readwrite'
@@ -239,7 +238,7 @@ export async function replaceCuratorDataStoreWithMeta<T extends object>(
     transaction.addEventListener('abort', () => {
       reject(transaction.error || new Error('数据仓库写入中断。'))
     })
-  })
+  }))
 }
 
 export async function applyCuratorDataStoreDeltaWithMeta<T extends object>(
@@ -249,8 +248,7 @@ export async function applyCuratorDataStoreDeltaWithMeta<T extends object>(
   meta: CuratorDataStoreMeta
 ): Promise<CuratorDataStoreMeta> {
   const keyPath = STORE_KEY_PATHS[storeName]
-  const db = await openCuratorDataDb()
-  return new Promise<CuratorDataStoreMeta>((resolve, reject) => {
+  return withCuratorDataDb((db) => new Promise<CuratorDataStoreMeta>((resolve, reject) => {
     const transaction = db.transaction(
       [storeName, CURATOR_DATA_STORES.metadata],
       'readwrite'
@@ -328,36 +326,69 @@ export async function applyCuratorDataStoreDeltaWithMeta<T extends object>(
     transaction.addEventListener('abort', () => {
       reject(transaction.error || new Error('数据仓库写入中断。'))
     })
-  })
+  }))
 }
 
 export async function readCuratorDataStoreMeta(key: string): Promise<CuratorDataStoreMeta | null> {
-  const db = await openCuratorDataDb()
-  const meta = await runCuratorDataValueRequest<CuratorDataStoreMeta | undefined>(
-    db,
-    CURATOR_DATA_STORES.metadata,
-    'readonly',
-    (store) => store.get(key)
+  const meta = await withCuratorDataDb((db) =>
+    runCuratorDataValueRequest<CuratorDataStoreMeta | undefined>(
+      db,
+      CURATOR_DATA_STORES.metadata,
+      'readonly',
+      (store) => store.get(key)
+    )
   )
   return meta && typeof meta === 'object' ? meta : null
 }
 
 export async function readCuratorRecordsById<T>(name: 'bookmarkTags' | 'contentSnapshots', ids: string[], marker: {recordCount?: number; revision?: string; updatedAt?: number}) {
-  const db = await openCuratorDataDb()
-  const tx = db.transaction([name, CURATOR_DATA_STORES.metadata], 'readonly')
-  const store = tx.objectStore(name), meta = tx.objectStore(CURATOR_DATA_STORES.metadata).get(name)
-  const count = store.count(), reads = ids.map(id => store.get(id))
-  return new Promise<T[]>((resolve, reject) => {
-    tx.oncomplete = () => {
-      const current: CuratorDataStoreMeta | undefined = meta.result
-      if (!current || current.recordCount !== count.result || (marker.revision && marker.revision !== current.revision) ||
-        (marker.recordCount !== undefined && marker.recordCount !== count.result) || (marker.updatedAt || 0) > current.updatedAt) {
-        reject(new Error('源数据索引正在更新。')); return
+  return withCuratorDataDb((db) => {
+    const tx = db.transaction([name, CURATOR_DATA_STORES.metadata], 'readonly')
+    const store = tx.objectStore(name), meta = tx.objectStore(CURATOR_DATA_STORES.metadata).get(name)
+    const count = store.count(), reads = ids.map(id => store.get(id))
+    return new Promise<T[]>((resolve, reject) => {
+      tx.oncomplete = () => {
+        const current: CuratorDataStoreMeta | undefined = meta.result
+        if (!current || current.recordCount !== count.result || (marker.revision && marker.revision !== current.revision) ||
+          (marker.recordCount !== undefined && marker.recordCount !== count.result) || (marker.updatedAt || 0) > current.updatedAt) {
+          reject(new Error('源数据索引正在更新。')); return
+        }
+        resolve(reads.flatMap(read => read.result ? [read.result as T] : []))
       }
-      resolve(reads.flatMap(read => read.result ? [read.result as T] : []))
-    }
-    tx.onerror = tx.onabort = () => reject(tx.error || new Error('未能读取书签索引。'))
+      tx.onerror = tx.onabort = () => reject(tx.error || new Error('未能读取书签索引。'))
+    })
   })
+}
+
+function isClosedConnectionError(error: unknown): boolean {
+  if (!error || typeof error !== 'object') return false
+  const name = String((error as { name?: unknown }).name || '')
+  const message = String((error as { message?: unknown }).message || '').toLowerCase()
+  return name === 'InvalidStateError' && (message.includes('closing') || message.includes('closed') || message.includes('database'))
+}
+
+/**
+ * Dexie-inspired stale connection recovery:
+ * if Chrome MV3 hibernation closes the cached IDBDatabase handle right before
+ * db.transaction() runs, invalidate the handle once and transparently retry.
+ */
+async function withCuratorDataDb<T>(operation: (db: IDBDatabase) => Promise<T>): Promise<T> {
+  const db = await openCuratorDataDb()
+  try {
+    return await operation(db)
+  } catch (error) {
+    if (!isClosedConnectionError(error)) {
+      throw error
+    }
+    try {
+      db.close()
+    } catch {
+      // Already closing/closed.
+    }
+    curatorDataDbPromise = null
+    const freshDb = await openCuratorDataDb()
+    return operation(freshDb)
+  }
 }
 
 export function resetCuratorDataDbForTest(): void {

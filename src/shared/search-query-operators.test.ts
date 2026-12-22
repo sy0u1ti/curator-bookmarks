@@ -363,3 +363,99 @@ test('popup search handles tag, has, date bounds, OR presets, and structured-onl
 
   assert.deepEqual(runOnBoth('site:github.com'), ['github-untagged'])
 })
+
+test('diacritic folding matches accented Latin titles while preserving Japanese kana voicing marks', () => {
+  const accentedBookmarks = [
+    createIndexedBookmark({
+      id: 'cafe-resume',
+      title: 'Pokémon Café & Résumé — Straße',
+      url: 'https://cafe.example.test/menu',
+      dateAdded: 100
+    }),
+    createIndexedBookmark({
+      id: 'jp-kana',
+      title: '学校ガイド',
+      url: 'https://jp.example.test/school',
+      dateAdded: 200
+    })
+  ]
+
+  assert.deepEqual(
+    searchBookmarksTopK(parseSearchQuery('pokemon cafe resume'), accentedBookmarks, 10).map((item) => item.id),
+    ['cafe-resume']
+  )
+  assert.deepEqual(
+    searchBookmarksTopK(parseSearchQuery('strasse'), accentedBookmarks, 10).map((item) => item.id),
+    ['cafe-resume']
+  )
+  // Japanese voiced kana ガ must not collapse into unvoiced カ
+  assert.deepEqual(
+    searchBookmarksTopK(parseSearchQuery('カイド'), accentedBookmarks, 10).map((item) => item.id),
+    []
+  )
+  assert.deepEqual(
+    searchBookmarksTopK(parseSearchQuery('ガイド'), accentedBookmarks, 10).map((item) => item.id),
+    ['jp-kana']
+  )
+})
+
+test('bilingual relative date expressions and quarters parse cleanly without false positives', () => {
+  const fixedNow = new Date(2026, 4, 15, 12, 0, 0).getTime() // 2026-05-15 (Q2)
+
+  const last7Days = parseSearchQuery('last 7 days react', fixedNow)
+  assert.deepEqual(last7Days.textTerms, ['react'])
+  assert.equal(last7Days.dateRange?.label, '最近 7 天')
+
+  const within3DaysZh = parseSearchQuery('3天内 react', fixedNow)
+  assert.deepEqual(within3DaysZh.textTerms, ['react'])
+  assert.equal(within3DaysZh.dateRange?.label, '最近 3 天')
+
+  const past2Weeks = parseSearchQuery('past 2 weeks docs', fixedNow)
+  assert.deepEqual(past2Weeks.textTerms, ['docs'])
+  assert.equal(past2Weeks.dateRange?.label, '最近 2 周')
+
+  const thisQuarter = parseSearchQuery('本季度 react', fixedNow)
+  assert.equal(thisQuarter.dateRange?.from, new Date(2026, 3, 1).getTime())
+  assert.equal(thisQuarter.dateRange?.label, '本季度')
+
+  const lastQuarter = parseSearchQuery('last quarter react', fixedNow)
+  assert.equal(lastQuarter.dateRange?.from, new Date(2026, 0, 1).getTime())
+  assert.equal(lastQuarter.dateRange?.to, new Date(2026, 3, 1).getTime())
+
+  const threeDaysAgo = parseSearchQuery('3 days ago react', fixedNow)
+  assert.equal(threeDaysAgo.dateRange?.from, new Date(2026, 4, 12).getTime())
+  assert.equal(threeDaysAgo.dateRange?.to, new Date(2026, 4, 13).getTime())
+})
+
+test('zero-result recovery relaxes standalone quotes and trailing extra keywords', async () => {
+  const bookmarks = [
+    createIndexedBookmark({
+      id: 'react-docs',
+      title: 'React Server Components Architecture Guide',
+      url: 'https://react.dev/rsc',
+      dateAdded: 10
+    })
+  ]
+  const search = async (value: string) => searchBookmarksTopK(parseSearchQuery(value), bookmarks, 6)
+
+  // Standalone quoted phrase fails exact match -> relaxes quotes and finds the bookmark
+  const quoteRelax = await findSearchRecovery({
+    query: '"React Guide"',
+    limit: 6,
+    isCurrent: () => true,
+    search
+  })
+  assert.equal(quoteRelax?.query, 'React Guide')
+  assert.equal(quoteRelax?.actionLabel, '放宽精确短语')
+
+  // Multi-word query with one extra unmatched trailing word -> drops that single term
+  const termRelax = await findSearchRecovery({
+    query: 'React Architecture nonexistentword',
+    limit: 6,
+    isCurrent: () => true,
+    search
+  })
+  assert.equal(termRelax?.query, 'React Architecture')
+  assert.equal(termRelax?.actionLabel, '放宽关键词并查看')
+  assert.match(termRelax?.description || '', /nonexistentword/)
+})

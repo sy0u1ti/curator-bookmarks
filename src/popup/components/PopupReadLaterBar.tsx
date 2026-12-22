@@ -1,3 +1,4 @@
+import { useScrollAreaRef } from '../../ui/base/scroll-area'
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react'
 import { getSnapshotFaviconSrc, isSafeSnapshotExternalUrl } from '../../shared/content-snapshot-reader'
 import { closeTransientPopup } from '../../shared/extension-surfaces'
@@ -9,7 +10,7 @@ import { StatusMessage } from '../../ui/base/StatusMessage'
 import { Tooltip } from '../../ui/base/Tooltip'
 import { cx } from '../../ui/base/utils'
 import { Icon } from '../../ui/icons/Icon'
-import { NumberPop } from '../../ui/motion/NumberPop'
+import { RollingNumber } from '../../ui/motion/RollingNumber'
 import { useListExit } from '../../ui/motion/useListExit'
 import { useSlidingPillIndicator } from '../../ui/motion/useSlidingPillIndicator'
 import { useTabSlideDirection } from '../../ui/motion/useTabSlideDirection'
@@ -121,7 +122,7 @@ export function PopupReadLaterPill() {
     >
       <Icon name="Clock" size={12} aria-hidden="true" className="shrink-0" />
       <span>待读 ·</span>
-      <NumberPop text={unreadCount} />
+      <RollingNumber text={unreadCount} />
     </button>
   )
 }
@@ -148,7 +149,7 @@ export function PopupReadLaterTrigger() {
           aria-hidden="true"
           className="pointer-events-none absolute top-0 right-0 inline-flex h-[15px] min-w-[15px] items-center justify-center rounded-full bg-ds-accent px-1 text-[10px] font-semibold leading-none tabular-nums text-ds-accent-contrast"
         >
-          {badgeText}
+          <RollingNumber text={badgeText} numericValue={unreadCount} />
         </span>
       ) : null}
     </Button>
@@ -164,6 +165,7 @@ export function PopupReadLaterPanel({ className }: { className?: string }) {
   const retryActionRef = useRef<(() => void) | null>(null)
   const panelRef = useRef<HTMLElement | null>(null)
   const listRef = useRef<HTMLDivElement | null>(null)
+  const listAreaRef = useScrollAreaRef(listRef)
   const mountedRef = useRef(true)
   const initialFocusedRef = useRef(false)
 
@@ -471,7 +473,7 @@ export function PopupReadLaterPanel({ className }: { className?: string }) {
           <Icon name="Clock" size={14} className="shrink-0 text-ds-text-secondary" aria-hidden="true" />
           <span className="truncate text-xs font-semibold text-ds-text-primary">稍后阅读</span>
           <span className="inline-flex h-5 min-w-[2.5ch] shrink-0 items-center justify-center rounded-full bg-ds-surface-2 px-2 text-[11px] font-medium tabular-nums text-ds-text-secondary">
-            <NumberPop text={counts.unreadCount} />
+            <RollingNumber text={counts.unreadCount} />
           </span>
         </div>
 
@@ -549,7 +551,7 @@ export function PopupReadLaterPanel({ className }: { className?: string }) {
       <div className="relative flex min-h-0 flex-1 flex-col">
         <div
           key={tabSlide.key}
-          ref={listRef}
+          ref={listAreaRef}
           role="list"
           data-tab-direction={tabSlide.direction}
           className="curator-tab-content-directional ds-scrollbar flex min-h-0 flex-1 flex-col overflow-y-auto p-2 [scrollbar-gutter:stable] @max-[420px]/popup:p-1"
@@ -576,7 +578,7 @@ export function PopupReadLaterPanel({ className }: { className?: string }) {
             <div className="flex items-center gap-2">
               {filterMode === 'unread' && counts.completedCount > 0 ? (
                 <Button type="button" size="sm" variant="secondary" onClick={() => setFilterMode('all')}>
-                  查看已读（{counts.completedCount}）
+                  查看已读（<RollingNumber text={counts.completedCount} />）
                 </Button>
               ) : null}
               <Button type="button" size="sm" variant="secondary" onClick={() => closePanel(true)}>

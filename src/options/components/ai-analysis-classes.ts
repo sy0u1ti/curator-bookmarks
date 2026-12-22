@@ -22,7 +22,7 @@ export const AI_ANALYSIS_METRIC_LABEL_CLASS =
   'block text-xs font-medium leading-4 text-ds-text-secondary'
 
 export const AI_ANALYSIS_STATUS_BADGE_CLASS =
-  'inline-flex min-h-6 flex-none items-center justify-center whitespace-nowrap rounded-full border px-2.5 text-xs font-medium leading-none tracking-[0]'
+  'inline-flex min-h-6 flex-none items-center justify-center whitespace-nowrap rounded-full border px-2.5 text-xs font-medium leading-none tracking-[0] transition-colors duration-ds-standard ease-ds-standard motion-reduce:transition-none'
 
 const AI_ANALYSIS_STATUS_TONE_CLASS: Record<string, string> = {
   danger: 'border-ds-danger/35 bg-ds-danger-soft text-ds-danger-text',

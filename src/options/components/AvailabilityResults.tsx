@@ -16,6 +16,7 @@ import { StableLabel } from '../../ui/base/StatusMessage'
 import { Icon } from '../../ui/icons/Icon'
 import type { IconName } from '../../ui/icons/icon-map'
 import { cx } from '../../ui/base/utils'
+import { TextSwap } from '../../ui/motion/TextSwap'
 import { useListExit } from '../../ui/motion/useListExit'
 import {
   handleAvailabilityResultAction,
@@ -30,7 +31,7 @@ import { OptionActionsMenu, type OptionMenuAction } from './OptionActionsMenu.js
 import type { AvailabilityResultCardViewModel, AvailabilityResultPanelKind } from './availability-results-types.js'
 
 const CARD_CLASS = `${OPTION_LIST_ROW_CLASS} data-[selected=true]:bg-ds-selected`
-const BADGE_CLASS = 'inline-flex min-h-6 max-w-full items-center rounded-full border px-2.5 py-1 text-xs font-medium leading-4'
+const BADGE_CLASS = 'inline-flex min-h-6 max-w-full items-center rounded-full border px-2.5 py-1 text-xs font-medium leading-4 transition-colors duration-ds-standard ease-ds-standard motion-reduce:transition-none'
 const TONES: Record<string, string> = {
   danger: 'border-ds-danger/35 bg-ds-danger-soft text-ds-danger-text',
   warning: 'border-ds-warning/35 bg-ds-warning-soft text-ds-warning-text',
@@ -318,7 +319,9 @@ function AvailabilityResultCard({ kind, result, hasSnapshot, onOpenSnapshot }: {
         <div className="min-w-0 flex-1">
           <div className="flex min-w-0 flex-wrap items-start justify-between gap-x-3 gap-y-1.5">
             <strong className="min-w-0 flex-1 text-[15px] font-semibold leading-6 text-ds-text-primary [overflow-wrap:anywhere]">{result.title || '未命名书签'}</strong>
-            <span className={cx(BADGE_CLASS, TONES[result.tone] || TONES.muted)}>{result.badgeText || result.statusLabel}</span>
+            <span className={cx(BADGE_CLASS, TONES[result.tone] || TONES.muted)}>
+              <TextSwap animate text={result.badgeText || result.statusLabel} />
+            </span>
           </div>
           {result.url ? (
             <a className="mt-1 block truncate text-[13px] leading-5 text-ds-text-secondary underline-offset-4 hover:text-ds-text-primary hover:underline focus-visible:rounded-ds-xs focus-visible:outline focus-visible:outline-2 focus-visible:outline-ds-focus"
@@ -337,7 +340,8 @@ function AvailabilityResultCard({ kind, result, hasSnapshot, onOpenSnapshot }: {
         actions={<>
           {result.selectable ? <Button size="sm" variant="secondary" disabled={result.retestDisabled} aria-label={(result.retestLabel || '重新检测') + '：' + result.title}
             onClick={() => handleAvailabilityResultAction({ action: 'retest', bookmarkId: result.bookmarkId, panel: kind })}>
-            <Icon name="RefreshCw" size={14} aria-hidden="true" />{result.retestLabel || '重新检测'}
+            <Icon name="RefreshCw" size={14} aria-hidden="true" />
+            <StableLabel text={result.retestLabel || '重新检测'} reserve={['重新检测', '重新检测中…', '授权并重测']} />
           </Button> : null}
           {result.url ? <Button size="sm" variant="ghost" aria-label={result.openLabel} render={<a aria-label={result.openLabel} href={result.url} target="_blank" rel="noreferrer noopener" />}>
             <Icon name="ExternalLink" size={14} aria-hidden="true" />打开

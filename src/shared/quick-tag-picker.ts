@@ -5,6 +5,9 @@ import {
   type BookmarkTagIndex,
   type BookmarkTagRecord
 } from './bookmark-tags.js'
+import { findPinyinMatchIndex } from './search/pinyin-match.js'
+import { buildPinyinTokensSync } from './search/pinyin.js'
+import { foldSearchDiacritics, normalizeSearchTextCompact } from './text.js'
 
 export interface QuickTagOption {
   tag: string
@@ -50,6 +53,27 @@ function stripHashPrefix(raw: unknown): string {
   return String(raw || '').trim().replace(/^#+/, '').trim()
 }
 
+function matchesQuickTagPinyin(label: string, compactQuery: string): boolean {
+  if (!/^[a-z]{2,}$/.test(compactQuery)) return false
+  const tokens = buildPinyinTokensSync([label])
+  for (const run of tokens.runs || []) {
+    if (findPinyinMatchIndex(run.full, compactQuery, run.syllableStarts) >= 0) return true
+    if (findPinyinMatchIndex(run.initials, compactQuery, null) >= 0) return true
+  }
+  return false
+}
+
+function matchesQuickTagInitials(label: string, compactQuery: string): boolean {
+  if (!/^[a-z0-9]{2,12}$/.test(compactQuery)) return false
+  const words = foldSearchDiacritics(label)
+    .replace(/([a-z])([A-Z])/g, '$1 $2')
+    .toLowerCase()
+    .match(/[a-z0-9]+/g)
+  if (!words || words.length < 2) return false
+  const initials = words.map((word) => word[0]).join('')
+  return initials.startsWith(compactQuery) || initials.includes(compactQuery)
+}
+
 export function collectQuickTagOptions(
   index: BookmarkTagIndex | null | undefined,
   record: BookmarkTagRecord | null | undefined,
@@ -57,7 +81,10 @@ export function collectQuickTagOptions(
   rawQuery = '',
   limit = 40
 ): QuickTagOption[] {
-  const query = stripHashPrefix(rawQuery).toLowerCase()
+  const query = foldSearchDiacritics(stripHashPrefix(rawQuery)).toLowerCase()
+  const compactQuery = normalizeSearchTextCompact(stripHashPrefix(rawQuery))
+  const pinyinEligible = /^[a-z]{2,}$/.test(compactQuery)
+  const initialsEligible = /^[a-z0-9]{2,12}$/.test(compactQuery)
   const checkedKeys = new Set<string>()
   const normalizedManual = normalizeBookmarkTags(currentManualTags, BOOKMARK_TAG_TAGS_LIMIT)
   for (const tag of normalizedManual) {
@@ -118,12 +145,14 @@ export function collectQuickTagOptions(
 
   const options: Array<QuickTagOption & { manualCount: number; matchRank: number }> = []
   for (const [key, entry] of stats.entries()) {
-    const lower = entry.label.toLowerCase()
+    const lower = foldSearchDiacritics(entry.label).toLowerCase()
     let matchRank = 0
     if (query) {
-      if (lower === query) matchRank = 3
-      else if (lower.startsWith(query)) matchRank = 2
-      else if (lower.includes(query)) matchRank = 1
+      if (lower === query) matchRank = 4
+      else if (lower.startsWith(query)) matchRank = 3
+      else if (lower.includes(query)) matchRank = 2
+      else if (pinyinEligible && matchesQuickTagPinyin(entry.label, compactQuery)) matchRank = 1
+      else if (initialsEligible && matchesQuickTagInitials(entry.label, compactQuery)) matchRank = 1
       else continue
     }
     const checked = checkedKeys.has(key)

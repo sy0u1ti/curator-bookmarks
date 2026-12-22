@@ -1,3 +1,4 @@
+import { scrollAreaRef } from '../../../ui/base/scroll-area'
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react'
 import { STORAGE_KEYS } from '../../../shared/constants'
 import {
@@ -551,7 +552,7 @@ export function DigestInboxTab({
                   {isAnalyzing ? (
                     <span
                       className={cx(
-                        'inline-flex h-5 items-center gap-1 rounded-full px-2 text-[11px] font-medium leading-none',
+                        'inline-flex h-5 items-center gap-1 rounded-full px-2 text-[11px] font-medium leading-none animate-[curator-value-fade_var(--text-swap-dur)_var(--text-swap-ease)_both] motion-reduce:animate-none transition-colors duration-ds-fast motion-reduce:transition-none',
                         statusMeta.toneClass
                       )}
                     >
@@ -636,7 +637,7 @@ export function DigestInboxTab({
                         className="h-7 text-xs"
                         autoFocus
                       />
-                      <div className="ds-scrollbar flex max-h-[168px] flex-col gap-0.5 overflow-y-auto [scrollbar-gutter:stable]">
+                      <div ref={scrollAreaRef} className="ds-scrollbar flex max-h-[168px] flex-col gap-0.5 overflow-y-auto [scrollbar-gutter:stable]">
                         {foldersLoading ? (
                           <SkeletonList variant="tags" rows={3} label="读取目录…" className="px-1" />
                         ) : foldersError ? (

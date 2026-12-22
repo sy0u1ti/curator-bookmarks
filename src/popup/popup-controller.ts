@@ -44,6 +44,13 @@ import {
 import { publishPopupLiveBookmarksSnapshot, resetPopupLiveBookmarksSnapshot } from './popup-live-bookmarks-store.js'
 import { isPopupBookmarkQrOpen } from './popup-qr-store.js'
 import {
+  clearPopupAiContextPackPayload,
+  closePopupAiContextPack,
+  isPopupAiContextPackOpen,
+  openPopupAiContextPack,
+  restorePopupAiContextPackFocus
+} from './popup-ai-context-store.js'
+import {
   AUTO_ANALYZE_STATUS_ACTIVE_EXPIRE_MS,
   AUTO_ANALYZE_STATUS_FINAL_EXPIRE_MS,
   BOOKMARKS_BAR_ID,
@@ -292,7 +299,6 @@ import {
 } from './popup-bookmark-reorder.js'
 import {
   collectFolderDescendantIds,
-  computeMultiSelectSwipeRange,
   computeMultiSelectToggle,
   computeSortedDirectBookmarkIds,
   countFolderSubtreeContents,
@@ -301,6 +307,7 @@ import {
   planDirectBookmarkSortMoves,
   pruneSelectionToVisibleIds,
   validateFolderTitle,
+  type PopupBookmarkSelection,
   type PopupFolderSortMode
 } from './popup-folder-management.js'
 import type { DeletedFolderBlueprint } from '../shared/recycle-bin.js'
@@ -789,6 +796,7 @@ export function applyPopupBookmarkManagerTarget(target: BookmarkManagerTarget): 
   }
   setPopupInboxOpen(false)
   setPopupReadLaterOpen(false)
+  closePopupAiContextPack()
   pendingBookmarkManagerTarget = {
     ...(folderId ? { folderId } : null),
     ...(bookmarkId ? { bookmarkId } : null),
@@ -945,6 +953,7 @@ function openPopupQuicklinkBar(
   setPopupInboxOpen(false)
   setPopupOpenTabsOpen(false)
   setPopupReadLaterOpen(false)
+  closePopupAiContextPack()
   closePopupQuickTag()
   dispatchPopupQuicklinkView({
     bookmarkId,
@@ -1386,6 +1395,7 @@ function handleChromeAction(detail: PopupChromeActionDetail) {
     setPopupInboxOpen(false)
     setPopupOpenTabsOpen(false)
     setPopupReadLaterOpen(false)
+    closePopupAiContextPack()
     setSearchQuery(String(detail?.value || ''))
     return
   }
@@ -1394,6 +1404,7 @@ function handleChromeAction(detail: PopupChromeActionDetail) {
     setPopupInboxOpen(false)
     setPopupOpenTabsOpen(false)
     setPopupReadLaterOpen(false)
+    closePopupAiContextPack()
     setSearchQuery(String(detail?.value || ''), { immediate: true })
     focusSearchInput()
     return
@@ -1403,6 +1414,7 @@ function handleChromeAction(detail: PopupChromeActionDetail) {
     setPopupInboxOpen(false)
     setPopupOpenTabsOpen(false)
     setPopupReadLaterOpen(false)
+    closePopupAiContextPack()
     setSearchQuery('', { immediate: true })
     showViewNotice('已清空搜索')
     focusSearchInput()
@@ -1412,6 +1424,7 @@ function handleChromeAction(detail: PopupChromeActionDetail) {
     setPopupInboxOpen(false)
     setPopupOpenTabsOpen(false)
     setPopupReadLaterOpen(false)
+    closePopupAiContextPack()
     void toggleNaturalLanguageSearch(detail.returnFocusElement || null)
     return
   }
@@ -2175,6 +2188,8 @@ function cleanupPopupController() {
   setPopupKeyboardHelpOpen(false)
   setPopupOpenTabsOpen(false)
   setPopupReadLaterOpen(false)
+  closePopupAiContextPack()
+  clearPopupAiContextPackPayload()
   resetPopupQuickTagState()
   resetPopupLiveBookmarksSnapshot()
   publishPopupSearchAccessibility({ query: '', count: 0, activeId: '', pending: false })
@@ -2372,6 +2387,9 @@ function setSearchQuery(value: string, { immediate = false } = {}) {
   }
   if (String(value || '').trim() && isPopupReadLaterOpen()) {
     setPopupReadLaterOpen(false)
+  }
+  if (String(value || '').trim() && isPopupAiContextPackOpen()) {
+    closePopupAiContextPack()
   }
   if (String(value || '').trim() !== state.debouncedQuery) {
     state.searchRunId += 1
@@ -2947,7 +2965,7 @@ function flushPendingSearchActivation(): void {
   if (!intent) return
   if (
     intent.query !== state.searchQuery.trim() || intent.query !== state.debouncedQuery ||
-    intent.folderId !== state.selectedFolderFilterId || hasOpenModal() || isPopupKeyboardHelpOpen() || isPopupSyncOpen() || isPopupInboxOpen() || isPopupReadLaterOpen() || hasBlockingPopupActionPending()
+    intent.folderId !== state.selectedFolderFilterId || hasOpenModal() || isPopupKeyboardHelpOpen() || isPopupSyncOpen() || isPopupInboxOpen() || isPopupReadLaterOpen() || isPopupAiContextPackOpen() || hasBlockingPopupActionPending()
   ) {
     cancelPendingSearchActivation()
     return
@@ -3415,7 +3433,7 @@ function renderMainContent({ preserveScroll, navigation }: { preserveScroll?: bo
   // There is no scroll position to preserve until real content has appeared.
   // Reading scrollTop on the empty shell forces layout during controller boot.
   const shouldPreserveScroll = state.hasPresentedContent &&
-    (preserveScroll ?? (isPopupSyncOpen() || isPopupInboxOpen() || !hasQuery || Boolean(state.isLoading)))
+    (preserveScroll ?? (isPopupSyncOpen() || isPopupInboxOpen() || isPopupAiContextPackOpen() || !hasQuery || Boolean(state.isLoading)))
   const hasSearchRows = hasQuery && !state.isLoading && !mainState
   const activeSearchResult = hasSearchRows ? state.searchResults[state.activeResultIndex] : null
   publishPopupSearchAccessibility({
@@ -3738,6 +3756,7 @@ function getPopupSelectionViewModel(
   return {
     active: Boolean(state.selectionMode && !reorderActive),
     allSelected: totalCount > 0 && selectedCount === totalCount,
+    anchorId: state.selectionAnchorBookmarkId,
     busy: state.batchActionBusy,
     canEnter: !reorderActive && totalCount > 0,
     selectedCount,
@@ -4293,6 +4312,7 @@ function renderModals() {
     closePopupQuickTag()
     setPopupOpenTabsOpen(false)
     setPopupReadLaterOpen(false)
+    closePopupAiContextPack()
   }
   const viewModel = getPopupModalsViewModel()
   // Release focus before React makes the outgoing surface inert and Base UI
@@ -5573,6 +5593,7 @@ function handleCurrentPageQuickAction(action: string, returnFocusElement: HTMLEl
     setPopupInboxOpen(false)
     setPopupOpenTabsOpen(false)
     setPopupReadLaterOpen(false)
+    closePopupAiContextPack()
     closePopupQuicklinkBar({ restoreFocus: false })
     closePopupQuickTag()
     setSearchQuery(nextQuery, { immediate: true })
@@ -5637,12 +5658,7 @@ function handleContentAction(detail: PopupContentActionDetail) {
     return
   }
   if (detail.action === 'swipe-select-bookmarks') {
-    applyBookmarkSwipeSelection(
-      detail.startBookmarkId || '',
-      detail.bookmarkId || '',
-      Boolean(detail.targetSelected),
-      Array.isArray(detail.baseSelectedIds) ? detail.baseSelectedIds : []
-    )
+    if (detail.swipeSelection) applyBookmarkSwipeSelection(detail.swipeSelection)
     return
   }
   if (detail.action === 'toggle-select-all') {
@@ -5660,6 +5676,7 @@ function handleContentAction(detail: PopupContentActionDetail) {
     setPopupInboxOpen(false)
     setPopupOpenTabsOpen(false)
     setPopupReadLaterOpen(false)
+    closePopupAiContextPack()
     closePopupQuicklinkBar({ restoreFocus: false })
     closePopupQuickTag()
     setSearchQuery(nextQuery, { immediate: true })
@@ -5686,6 +5703,10 @@ function handleContentAction(detail: PopupContentActionDetail) {
     void addSelectedBookmarksToReadLater()
     return
   }
+  if (detail.action === 'batch-ai-context-selected') {
+    openSelectedBookmarksAiContextPack()
+    return
+  }
   if (detail.action === 'batch-copy-markdown-selected') {
     void copySelectedBookmarksMarkdown()
     return
@@ -5696,6 +5717,10 @@ function handleContentAction(detail: PopupContentActionDetail) {
   }
   if (detail.action === 'folder-open-tab-group') {
     void openFolderBookmarksInTabGroup(detail.folderId || '')
+    return
+  }
+  if (detail.action === 'folder-ai-context') {
+    openFolderBookmarksAiContextPack(detail.folderId || '')
     return
   }
   if (detail.action === 'folder-copy-markdown') {
@@ -6463,6 +6488,7 @@ function handleDocumentKeydown(event: KeyboardEvent) {
       if (nextOpen) {
         setPopupInboxOpen(false)
         setPopupReadLaterOpen(false)
+        closePopupAiContextPack()
         closePopupQuickTag()
       }
       setPopupOpenTabsOpen(nextOpen)
@@ -6489,6 +6515,17 @@ function handleDocumentKeydown(event: KeyboardEvent) {
       String(event.key || '').toLowerCase() === 'k'
     if (isCommandSearch && handleSearchFocusShortcut(event)) {
       setPopupReadLaterOpen(false)
+    }
+    return
+  }
+  if (isPopupAiContextPackOpen()) {
+    const isCommandSearch =
+      (event.ctrlKey || event.metaKey) &&
+      !event.altKey &&
+      !event.shiftKey &&
+      String(event.key || '').toLowerCase() === 'k'
+    if (isCommandSearch && handleSearchFocusShortcut(event)) {
+      closePopupAiContextPack()
     }
     return
   }
@@ -6549,6 +6586,7 @@ function handleDocumentKeydown(event: KeyboardEvent) {
     !state.bookmarkReorderMode &&
     !isPopupInboxOpen() &&
     !isPopupReadLaterOpen() &&
+    !isPopupAiContextPackOpen() &&
     !isPopupSyncOpen() &&
     !isPopupKeyboardHelpOpen() &&
     !isPopupQuickTagOpen() &&
@@ -6675,6 +6713,17 @@ function handleEscapeAction() {
   if (isPopupReadLaterOpen()) {
     setPopupReadLaterOpen(false)
     restorePopupReadLaterFocus()
+    return true
+  }
+  if (isPopupAiContextPackOpen()) {
+    const keepSearchFocus =
+      typeof document !== 'undefined' &&
+      document.activeElement instanceof HTMLElement &&
+      Boolean(document.activeElement.closest('#search-input'))
+    closePopupAiContextPack()
+    if (!keepSearchFocus) {
+      restorePopupAiContextPackFocus()
+    }
     return true
   }
   if (isPopupQuickTagOpen()) {
@@ -8794,28 +8843,10 @@ function toggleBookmarkSelection(bookmarkId: string, shiftKey = false): void {
   renderMainContent({ preserveScroll: true })
 }
 
-function applyBookmarkSwipeSelection(
-  startBookmarkId: string,
-  endBookmarkId: string,
-  targetSelected: boolean,
-  baseSelectedIds: readonly string[]
-): void {
+function applyBookmarkSwipeSelection(result: PopupBookmarkSelection): void {
   if (!state.selectionMode || state.batchActionBusy) {
     return
   }
-  const visibleIds = getVisibleSelectionBookmarkIds()
-  const startIndex = visibleIds.indexOf(String(startBookmarkId || ''))
-  const endIndex = visibleIds.indexOf(String(endBookmarkId || ''))
-  if (startIndex < 0 || endIndex < 0) {
-    return
-  }
-  const result = computeMultiSelectSwipeRange(
-    new Set(baseSelectedIds),
-    visibleIds,
-    startIndex,
-    endIndex,
-    targetSelected
-  )
   if (
     result.selectedIds.size === state.selectedBookmarkIds.size &&
     [...result.selectedIds].every((id) => state.selectedBookmarkIds.has(id)) &&
@@ -10586,6 +10617,113 @@ async function addSelectedBookmarksToReadLater(): Promise<void> {
       renderMainContent({ preserveScroll: true })
     }
   }
+}
+
+function toAiContextPackItems(
+  bookmarks: readonly { id?: string; title?: string; url?: string; path?: string; dateAdded?: number }[]
+) {
+  return bookmarks
+    .filter((bookmark) => Boolean(bookmark?.url && /^https?:\/\//i.test(String(bookmark.url))))
+    .map((bookmark) => ({
+      id: String(bookmark.id || ''),
+      title: String(bookmark.title || ''),
+      url: String(bookmark.url || ''),
+      path: bookmark.path ? String(bookmark.path) : undefined,
+      dateAdded: bookmark.dateAdded
+    }))
+}
+
+function openSelectedBookmarksAiContextPack(): void {
+  const orderedBookmarks = getVisibleSelectionBookmarkIds()
+    .filter((id) => state.selectedBookmarkIds.has(id))
+    .map((id) => state.bookmarkMap.get(id))
+    .filter((bookmark): bookmark is PopupSearchBookmark => Boolean(bookmark?.url))
+  const items = toAiContextPackItems(orderedBookmarks)
+  if (!items.length) {
+    showViewNotice('请先选择要打包给 AI 的书签')
+    return
+  }
+  closePopupQuicklinkBar({ restoreFocus: false })
+  openPopupAiContextPack({
+    scopeLabel: `已选 ${items.length} 条书签`,
+    bookmarks: items
+  })
+}
+
+function openFolderBookmarksAiContextPack(folderId: string): void {
+  const folderNode = folderId ? findNodeById(state.rawTreeRoot, folderId) : null
+  if (!folderNode) {
+    showViewNotice('当前文件夹没有可打包的书签')
+    return
+  }
+  const entries = collectFolderBookmarkEntries(folderNode, { recursive: true })
+  const items = toAiContextPackItems(
+    entries.map((entry) => {
+      const mapped = entry.id ? state.bookmarkMap.get(String(entry.id)) : null
+      return {
+        id: String(entry.id || mapped?.id || ''),
+        title: entry.title || mapped?.title || '',
+        url: entry.url || mapped?.url || '',
+        path: mapped?.path || ''
+      }
+    })
+  )
+  if (!items.length) {
+    showViewNotice('当前文件夹没有可打包的书签')
+    return
+  }
+  const folderTitle = String(folderNode.title || '当前文件夹').trim() || '当前文件夹'
+  closePopupQuicklinkBar({ restoreFocus: false })
+  openPopupAiContextPack({
+    scopeLabel: `文件夹「${folderTitle}」`,
+    bookmarks: items
+  })
+}
+
+export function openCurrentPopupViewAiContextPack(): void {
+  if (state.selectionMode && state.selectedBookmarkIds.size > 0) {
+    openSelectedBookmarksAiContextPack()
+    return
+  }
+  const query = String(state.searchQuery || '').trim()
+  if (query) {
+    const visibleIds = getVisibleSelectionBookmarkIds()
+    const visibleItems = toAiContextPackItems(
+      visibleIds
+        .map((id) => state.bookmarkMap.get(id))
+        .filter((bookmark): bookmark is PopupSearchBookmark => Boolean(bookmark?.url))
+    )
+    if (!visibleItems.length) {
+      showViewNotice('当前搜索结果里没有可打包的书签')
+      return
+    }
+    closePopupQuicklinkBar({ restoreFocus: false })
+    openPopupAiContextPack({
+      scopeLabel: `搜索「${query}」`,
+      bookmarks: visibleItems
+    })
+    return
+  }
+  if (state.selectedFolderFilterId) {
+    openFolderBookmarksAiContextPack(state.selectedFolderFilterId)
+    return
+  }
+  const visibleIds = getVisibleSelectionBookmarkIds()
+  const fallbackBookmarks = visibleIds.length > 0
+    ? visibleIds
+        .map((id) => state.bookmarkMap.get(id))
+        .filter((bookmark): bookmark is PopupSearchBookmark => Boolean(bookmark?.url))
+    : Array.from(state.bookmarkMap.values())
+  const items = toAiContextPackItems(fallbackBookmarks)
+  if (!items.length) {
+    showViewNotice('当前列表没有可打包的书签')
+    return
+  }
+  closePopupQuicklinkBar({ restoreFocus: false })
+  openPopupAiContextPack({
+    scopeLabel: '当前书签列表',
+    bookmarks: items
+  })
 }
 
 async function copySelectedBookmarksMarkdown(): Promise<void> {

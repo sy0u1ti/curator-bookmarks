@@ -1,3 +1,4 @@
+import { useScrollAreaRef } from './scroll-area'
 import { Dialog as BaseDialog } from '@base-ui/react/dialog'
 import {
   createContext,
@@ -234,8 +235,9 @@ export function DialogHeader({ className, ...props }: ComponentPropsWithoutRef<'
   return <div className={cx('curator-dialog-header', className)} {...props} />
 }
 
-export function DialogBody({ className, ...props }: ComponentPropsWithRef<'div'>) {
-  return <div className={cx('curator-dialog-body', className)} {...props} />
+export function DialogBody({ className, ref, ...props }: ComponentPropsWithRef<'div'>) {
+  const scrollRef = useScrollAreaRef(ref)
+  return <div className={cx('curator-dialog-body', className)} ref={scrollRef} {...props} />
 }
 
 export function DialogFooter({ className, ...props }: ComponentPropsWithoutRef<'div'>) {

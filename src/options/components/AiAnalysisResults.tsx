@@ -6,6 +6,7 @@ import { AiClassificationResult } from '../../ui/ai/AiClassificationResult'
 import { Button } from '../../ui/base/Button'
 import { CheckboxControl } from '../../ui/base/Checkbox'
 import { CONTINUITY_EASE_SETTLE, isKeyboardMotionInput } from '../../ui/motion/continuity'
+import { TextSwap } from '../../ui/motion/TextSwap'
 import { useListExit } from '../../ui/motion/useListExit'
 import { useListFlip } from '../../ui/motion/useListFlip'
 import { OptionDetails } from './OptionDetails.js'
@@ -167,7 +168,7 @@ function AiNamingResultCard({ result }: { result: AiNamingResultCardViewModel })
         <span aria-hidden="true">{result.selectable ? '选择' : '不可直接应用'}</span>
       </label>
       <span className={`${AI_ANALYSIS_STATUS_BADGE_CLASS} ${aiAnalysisToneClass(result.badgeTone)}`}>
-        {result.statusLabel}
+        <TextSwap animate text={result.statusLabel} />
       </span>
     </div>
   ), [

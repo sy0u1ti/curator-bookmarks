@@ -9,10 +9,27 @@ import {
 } from '../shared/popup-preferences.js'
 import {
   canDropBookmarksIntoFolder,
+  formatPopupFolderDropAnnouncement,
   hitTestPopupFolderDropTarget,
+  resolvePopupBookmarkDragIntent,
   resolvePopupFolderDragBookmarkIds,
   resolveSidepanelAutoExpandOnDrag
 } from './popup-folder-drop.js'
+
+test('bookmark swipes and folder drags have a single intent even on checked rows', () => {
+  const selected = { selectionMode: true, selected: true, checkbox: false, touch: false }
+  assert.equal(resolvePopupBookmarkDragIntent(-4, 3, selected), 'pending')
+  assert.equal(resolvePopupBookmarkDragIntent(-2, -15, selected), 'swipe')
+  assert.equal(resolvePopupBookmarkDragIntent(8, 8, selected), 'swipe')
+  assert.equal(resolvePopupBookmarkDragIntent(-8, -6, selected), 'swipe')
+  assert.equal(resolvePopupBookmarkDragIntent(-7, 5, selected), 'pending')
+  assert.equal(resolvePopupBookmarkDragIntent(-19, 4, selected), 'folder')
+  assert.equal(resolvePopupBookmarkDragIntent(-12, 5, selected), 'folder')
+  assert.equal(resolvePopupBookmarkDragIntent(-19, 8, { ...selected, checkbox: true }), 'swipe')
+  assert.equal(resolvePopupBookmarkDragIntent(0, 16, { ...selected, selectionMode: false }), 'folder')
+  assert.equal(resolvePopupBookmarkDragIntent(0, 16, { ...selected, touch: true }), 'scroll')
+  assert.equal(resolvePopupBookmarkDragIntent(0, 16, { ...selected, touch: true, checkbox: true }), 'swipe')
+})
 
 test('popup preferences normalize sidepanel collapse and height bounds safely', () => {
   const defaults = normalizePopupPreferences(null)
@@ -108,4 +125,12 @@ test('hitTestPopupFolderDropTarget only matches topmost unoccluded folder rows',
   } finally {
     globalThis.document = originalDocument
   }
+})
+
+test('formatPopupFolderDropAnnouncement produces clear screen-reader text across drag lifecycle', () => {
+  assert.match(formatPopupFolderDropAnnouncement('start', { count: 1, title: 'React Docs' }), /React Docs.*Esc 取消/)
+  assert.match(formatPopupFolderDropAnnouncement('start', { count: 3, title: 'React Docs' }), /3 条书签.*Esc 取消/)
+  assert.equal(formatPopupFolderDropAnnouncement('hover', { targetTitle: '前端资料' }), '松手可移动到文件夹「前端资料」')
+  assert.equal(formatPopupFolderDropAnnouncement('drop', { count: 2, targetTitle: '前端资料' }), '已将 2 条书签移动到「前端资料」')
+  assert.equal(formatPopupFolderDropAnnouncement('cancel'), '已取消拖动书签')
 })

@@ -15,6 +15,7 @@ import {
 } from '../shared/read-later.js'
 import { createUiViewStoreSlice, useUiViewStoreSlice } from '../shared/ui-view-store.js'
 import { isSafeHttpUrl } from '../shared/safe-url.js'
+import { closePopupAiContextPack } from './popup-ai-context-store.js'
 import { setPopupInboxOpen } from './popup-inbox-state.js'
 import type { PopupLiveBookmarkLike, PopupLiveBookmarksSnapshot } from './popup-live-bookmarks-store.js'
 import { setPopupOpenTabsOpen } from './popup-open-tabs-state.js'
@@ -76,6 +77,7 @@ export function setPopupReadLaterOpen(open: boolean): void {
   if (open) {
     setPopupInboxOpen(false)
     setPopupOpenTabsOpen(false)
+    closePopupAiContextPack()
     for (const hook of openExclusiveHooks) {
       hook()
     }

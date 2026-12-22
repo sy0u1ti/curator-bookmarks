@@ -5,8 +5,9 @@ export class AiEventStreamError extends Error {
 }
 
 export function parseAiEventStream(rawBody: string): unknown | null {
-  if (!/^(?:data|event):/m.test(rawBody)) return null
-  const frames = rawBody.replace(/\r\n?/g, '\n').split(/\n\n+/)
+  const normalized = rawBody.replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n')
+  if (!/^(?:data|event):/m.test(normalized)) return null
+  const frames = normalized.split(/\n\n+/)
   if (frames.length > 25000) throw new AiEventStreamError('AI 事件流过长，已停止解析。')
   let kind = ''
   let complete = false
@@ -21,20 +22,28 @@ export function parseAiEventStream(rawBody: string): unknown | null {
     const dataLines: string[] = []
     let event = ''
     for (const line of frame.split('\n')) {
-      if (line.startsWith('data:')) dataLines.push(line.slice(5).trimStart())
-      else if (line.startsWith('event:')) event = line.slice(6).trim()
+      // RFC 8895 / OpenRouter / Anthropic SSE keepalive comments start with ':'
+      if (!line || line.startsWith(':')) continue
+      if (line.startsWith('data:')) {
+        const rest = line.slice(5)
+        dataLines.push(rest.startsWith(' ') ? rest.slice(1) : rest)
+      } else if (line.startsWith('event:')) {
+        event = line.slice(6).trim()
+      }
     }
+    if (event === 'ping' || event === 'keepalive') continue
     const data = dataLines.join('\n').trim()
     if (!data) continue
-    if (data === '[DONE]') { complete = true; continue }
+    if (data === '[DONE]' || data.toUpperCase() === '[DONE]') { complete = true; continue }
     let payload: Record<string, any>
     try { payload = JSON.parse(data) } catch { throw new AiEventStreamError('AI 事件流内容不完整或格式无效。') }
     if (!payload || typeof payload !== 'object') continue
     event = event || String(payload.type || '')
+    if (event === 'ping') continue
     if (payload.error || event === 'error' || event === 'response.failed') {
       return payload.response || (payload.error ? payload : { error: { message: payload.message || 'AI 事件流返回错误。', code: payload.code } })
     }
-    if (event === 'response.completed' || event === 'response.incomplete') {
+    if (event === 'response.completed' || event === 'response.done' || event === 'response.incomplete') {
       if (payload.response) finalPayload = payload.response
       complete = true
       kind = 'responses'

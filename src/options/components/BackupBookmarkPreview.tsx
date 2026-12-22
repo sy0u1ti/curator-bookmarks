@@ -1,8 +1,10 @@
+import { scrollAreaRef } from '../../ui/base/scroll-area'
 import { useMemo, useState } from 'react'
 import type { BackupRestorePreview } from '../../shared/backup'
 import { Button } from '../../ui/base/Button'
 import { Input } from '../../ui/base/Input'
 import { Icon } from '../../ui/icons/Icon'
+import { RollingNumber } from '../../ui/motion/RollingNumber'
 
 const PAGE_SIZE = 40
 
@@ -33,7 +35,7 @@ export function BackupBookmarkPreview({ bookmarks }: { bookmarks: BackupRestoreP
         <Button size="sm" variant="secondary" aria-pressed={missingOnly} onClick={() => { setMissingOnly(!missingOnly); setPage(0) }}>只看当前缺失</Button>
       </div>
       {filtered.length ? (
-        <ul className="ds-scrollbar m-0 grid max-h-[clamp(136px,20dvh,224px)] list-none divide-y divide-ds-border-subtle overflow-y-auto px-3 [scrollbar-gutter:stable]" aria-label="备份书签预览列表">
+        <ul ref={scrollAreaRef} className="ds-scrollbar m-0 grid max-h-[clamp(136px,20dvh,224px)] list-none divide-y divide-ds-border-subtle overflow-y-auto px-3 [scrollbar-gutter:stable]" aria-label="备份书签预览列表">
           {filtered.slice(currentPage * PAGE_SIZE, (currentPage + 1) * PAGE_SIZE).map(bookmark => (
             <li key={bookmark.id} className="min-w-0 py-2">
               <div className="flex flex-wrap items-start justify-between gap-2">
@@ -47,7 +49,12 @@ export function BackupBookmarkPreview({ bookmarks }: { bookmarks: BackupRestoreP
         </ul>
       ) : <p className="m-0 p-3 text-sm text-ds-text-secondary">没有符合条件的书签。</p>}
       <div className="flex min-h-8 flex-wrap items-center justify-end gap-2 border-t border-ds-border-subtle px-3 py-1 text-xs text-ds-text-secondary">
-        <span role="status" className="tabular-nums">共 {filtered.length} 条{pageCount > 1 ? ` · ${currentPage + 1} / ${pageCount}` : ''}</span>
+        <span role="status" className="tabular-nums">
+          共 <RollingNumber text={filtered.length} /> 条
+          {pageCount > 1 ? (
+            <> · <RollingNumber text={currentPage + 1} /> / <RollingNumber text={pageCount} /></>
+          ) : null}
+        </span>
         {pageCount > 1 ? <>
           <Button size="sm" variant="secondary" disabled={currentPage === 0} onClick={() => setPage(currentPage - 1)}>上一页</Button>
           <Button size="sm" variant="secondary" disabled={currentPage === pageCount - 1} onClick={() => setPage(currentPage + 1)}>下一页</Button>

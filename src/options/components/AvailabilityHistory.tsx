@@ -2,7 +2,10 @@ import { useState } from 'react'
 import { OptionDetails } from './OptionDetails.js'
 import { displayUrl } from '../../shared/text.js'
 import { Button } from '../../ui/base/Button'
+import { StableLabel } from '../../ui/base/StatusMessage'
 import { cx } from '../../ui/base/utils'
+import { MotionDisclosure } from '../../ui/motion/MotionDisclosure'
+import { RollingNumber } from '../../ui/motion/RollingNumber'
 import { handleHistoryControlAction } from '../options-controller'
 import { formatDateTime } from '../shared-options/utils.js'
 import { OPTION_SURFACE_CLASS } from './option-layout-classes.js'
@@ -127,12 +130,15 @@ export function AvailabilityHistory() {
                 variant="secondary"
                 onClick={() => handleHistoryControlAction('toggle-logs')}
               >
-                {state.controls.logToggleLabel}
+                <StableLabel
+                  text={state.controls.logToggleLabel}
+                  reserve={['展开日志', '收起日志']}
+                />
               </Button>
             ) : null}
           </div>
         </header>
-        {showLogList ? (
+        <MotionDisclosure open={showLogList}>
           <div className={HISTORY_DIVIDED_LIST_CLASS}>
             <AvailabilityHistoryLogList
               emptyCopy={state.log.emptyCopy}
@@ -140,7 +146,7 @@ export function AvailabilityHistory() {
               runs={state.log.runs}
             />
           </div>
-        ) : null}
+        </MotionDisclosure>
       </section>
       {hasHistory || hasRecovered ? (
         <section className={HISTORY_SECTION_SURFACE_CLASS} aria-label="最近一次已恢复">
@@ -190,24 +196,24 @@ function AvailabilityHistoryControls({ state }: { state: AvailabilityHistoryCont
       <div className={HISTORY_METRIC_BAR_CLASS}>
         <div className={HISTORY_METRIC_CELL_CLASS}>
           <span className={HISTORY_METRIC_LABEL_ROW_CLASS}>
-            <span className={cx('size-1.5 rounded-full', newCount > 0 ? 'bg-ds-warning' : 'bg-ds-border-hover')} aria-hidden="true" />
+            <span className={cx('size-1.5 rounded-full transition-colors duration-ds-fast motion-reduce:transition-none', newCount > 0 ? 'bg-ds-warning' : 'bg-ds-border-hover')} aria-hidden="true" />
             新增异常
           </span>
-          <strong className={HISTORY_METRIC_VALUE_CLASS}>{state.metrics.newCount}</strong>
+          <strong className={HISTORY_METRIC_VALUE_CLASS}><RollingNumber text={state.metrics.newCount} /></strong>
         </div>
         <div className={HISTORY_METRIC_CELL_CLASS}>
           <span className={HISTORY_METRIC_LABEL_ROW_CLASS}>
-            <span className={cx('size-1.5 rounded-full', persistentCount > 0 ? 'bg-ds-danger' : 'bg-ds-border-hover')} aria-hidden="true" />
+            <span className={cx('size-1.5 rounded-full transition-colors duration-ds-fast motion-reduce:transition-none', persistentCount > 0 ? 'bg-ds-danger' : 'bg-ds-border-hover')} aria-hidden="true" />
             持续异常
           </span>
-          <strong className={HISTORY_METRIC_VALUE_CLASS}>{state.metrics.persistentCount}</strong>
+          <strong className={HISTORY_METRIC_VALUE_CLASS}><RollingNumber text={state.metrics.persistentCount} /></strong>
         </div>
         <div className={HISTORY_METRIC_CELL_CLASS}>
           <span className={HISTORY_METRIC_LABEL_ROW_CLASS}>
-            <span className={cx('size-1.5 rounded-full', recoveredCount > 0 ? 'bg-ds-success' : 'bg-ds-border-hover')} aria-hidden="true" />
+            <span className={cx('size-1.5 rounded-full transition-colors duration-ds-fast motion-reduce:transition-none', recoveredCount > 0 ? 'bg-ds-success' : 'bg-ds-border-hover')} aria-hidden="true" />
             已恢复
           </span>
-          <strong className={HISTORY_METRIC_VALUE_CLASS}>{state.metrics.recoveredCount}</strong>
+          <strong className={HISTORY_METRIC_VALUE_CLASS}><RollingNumber text={state.metrics.recoveredCount} /></strong>
         </div>
       </div>
     </>

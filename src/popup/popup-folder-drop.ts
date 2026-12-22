@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type RefObject } from 'react'
+import { useCallback, useEffect, useRef, useState, type RefObject } from 'react'
+
 export interface PopupFolderDropMainRowLike {
   bookmarkId: string
   displayUrl?: string
@@ -9,11 +10,34 @@ export interface PopupFolderDropMainRowLike {
 }
 
 export const POPUP_FOLDER_DRAG_THRESHOLD_PX = 6
+export const POPUP_FOLDER_HORIZONTAL_DRAG_THRESHOLD_PX = 10
+const POPUP_FOLDER_HORIZONTAL_DRAG_RATIO = 1.6
 export const POPUP_FOLDER_HOVER_EXPAND_DELAY_MS = 520
 const FOLDER_TREE_AUTO_SCROLL_EDGE_PX = 32
 const FOLDER_TREE_AUTO_SCROLL_MAX_PX = 10
 const FOLDER_TREE_AUTO_SCROLL_DWELL_MS = 180
-const IGNORED_DRAG_START_SELECTOR = '.popup-row-actions, .popup-row-action-button, .popup-row-checkbox, [data-popup-tag-chip]'
+
+export function resolvePopupBookmarkDragIntent(
+  deltaX: number,
+  deltaY: number,
+  options: { selectionMode: boolean; selected: boolean; checkbox: boolean; touch: boolean }
+) {
+  const horizontal = Math.abs(deltaX)
+  const vertical = Math.abs(deltaY)
+  const threshold = options.touch && !options.checkbox ? 10 : POPUP_FOLDER_DRAG_THRESHOLD_PX
+  if (Math.max(horizontal, vertical) < threshold) return 'pending'
+  if (options.touch && !options.checkbox) return 'scroll'
+  if (!options.selectionMode) return 'folder'
+  if (
+    options.selected &&
+    !options.checkbox &&
+    horizontal >= POPUP_FOLDER_HORIZONTAL_DRAG_THRESHOLD_PX &&
+    horizontal > vertical * POPUP_FOLDER_HORIZONTAL_DRAG_RATIO
+  ) {
+    return 'folder'
+  }
+  return vertical >= threshold ? 'swipe' : 'pending'
+}
 
 export interface PopupFolderDragBookmarkLike {
   bookmarkId: string
@@ -40,17 +64,10 @@ export interface PopupFolderDragPreview {
 }
 
 interface PopupFolderDragSession {
-  activated: boolean
   bookmarkIds: string[]
   draggedBookmarks: Array<{ bookmarkId: string; parentId?: string }>
-  pointerId: number
-  pointerType: string
-  startX: number
-  startY: number
   clientX: number
   clientY: number
-  title: string
-  url: string
   dropTargetFolderId: string | null
   hoverExpandFolderId: string | null
 }
@@ -132,9 +149,32 @@ export function resolveSidepanelAutoExpandOnDrag(
   return Boolean(isSidepanel && persistedCollapsed && dragging)
 }
 
+export type PopupFolderDropAnnouncementPhase = 'start' | 'hover' | 'drop' | 'cancel'
+
+export function formatPopupFolderDropAnnouncement(
+  phase: PopupFolderDropAnnouncementPhase,
+  options: { count?: number; title?: string; targetTitle?: string } = {}
+): string {
+  const count = Math.max(1, Math.floor(Number(options.count) || 1))
+  const title = String(options.title || '书签').trim() || '书签'
+  const targetTitle = String(options.targetTitle || '').trim()
+  switch (phase) {
+    case 'start':
+      return count > 1
+        ? `已开始拖动 ${count} 条书签，拖到目标文件夹松手归档，按 Esc 取消。`
+        : `已开始拖动「${title}」，拖到目标文件夹松手归档，按 Esc 取消。`
+    case 'hover':
+      return targetTitle ? `松手可移动到文件夹「${targetTitle}」` : ''
+    case 'drop':
+      return targetTitle
+        ? (count > 1 ? `已将 ${count} 条书签移动到「${targetTitle}」` : `已将「${title}」移动到「${targetTitle}」`)
+        : ''
+    case 'cancel':
+      return '已取消拖动书签'
+  }
+}
+
 export function usePopupBookmarkFolderDrop({
-  busy,
-  enabled,
   folderRows,
   folderTreeRef,
   mainRows,
@@ -142,8 +182,6 @@ export function usePopupBookmarkFolderDrop({
   onExpandFolder,
   selectionMode
 }: {
-  busy: boolean
-  enabled: boolean
   folderRows: readonly PopupFolderDropTargetLike[]
   folderTreeRef?: RefObject<HTMLDivElement | null>
   mainRows: readonly PopupFolderDropMainRowLike[]
@@ -153,8 +191,6 @@ export function usePopupBookmarkFolderDrop({
 }) {
   const sessionRef = useRef<PopupFolderDragSession | null>(null)
   const ghostElementRef = useRef<HTMLDivElement | null>(null)
-  const mainRowsRef = useRef(mainRows)
-  mainRowsRef.current = mainRows
   const folderRowMapRef = useRef(new Map<string, PopupFolderDropTargetLike>())
   folderRowMapRef.current = new Map(folderRows.map((row) => [row.folderId, row]))
   const onDropRef = useRef(onDropBookmarks)
@@ -165,9 +201,8 @@ export function usePopupBookmarkFolderDrop({
   const autoScrollFrameRef = useRef(0)
   const autoScrollDwellTimerRef = useRef(0)
   const autoScrollEdgeDirRef = useRef<-1 | 0 | 1>(0)
-  const suppressClickCleanupRef = useRef<(() => void) | null>(null)
-  const [listening, setListening] = useState(false)
   const [preview, setPreview] = useState<PopupFolderDragPreview | null>(null)
+  const [announcement, setAnnouncement] = useState('')
 
   const clearHoverExpandTimer = useCallback(() => {
     if (hoverExpandTimerRef.current) {
@@ -187,57 +222,6 @@ export function usePopupBookmarkFolderDrop({
     }
     autoScrollEdgeDirRef.current = 0
   }, [])
-
-  const armSuppressTrailingClick = useCallback((waitForPointerUp = false) => {
-    suppressClickCleanupRef.current?.()
-    let timerId = 0
-    const cleanup = () => {
-      window.removeEventListener('click', handleClickCapture, true)
-      window.removeEventListener('pointerdown', cleanup, true)
-      window.removeEventListener('pointerup', handlePointerRelease, true)
-      window.removeEventListener('pointercancel', handlePointerRelease, true)
-      if (timerId) {
-        window.clearTimeout(timerId)
-        timerId = 0
-      }
-      if (suppressClickCleanupRef.current === cleanup) {
-        suppressClickCleanupRef.current = null
-      }
-    }
-    const scheduleCleanup = () => {
-      if (!timerId) {
-        timerId = window.setTimeout(cleanup, 0)
-      }
-    }
-    const handlePointerRelease = () => {
-      scheduleCleanup()
-    }
-    const handleClickCapture = (event: MouseEvent) => {
-      event.preventDefault()
-      event.stopPropagation()
-      cleanup()
-    }
-    window.addEventListener('click', handleClickCapture, true)
-    window.addEventListener('pointerdown', cleanup, true)
-    if (waitForPointerUp) {
-      window.addEventListener('pointerup', handlePointerRelease, true)
-      window.addEventListener('pointercancel', handlePointerRelease, true)
-    } else {
-      scheduleCleanup()
-    }
-    suppressClickCleanupRef.current = cleanup
-  }, [])
-
-  const endSession = useCallback((suppressClick: boolean, waitForPointerUp = false) => {
-    clearHoverExpandTimer()
-    stopAutoScroll()
-    sessionRef.current = null
-    setListening(false)
-    setPreview(null)
-    if (suppressClick) {
-      armSuppressTrailingClick(waitForPointerUp)
-    }
-  }, [armSuppressTrailingClick, clearHoverExpandTimer, stopAutoScroll])
 
   const updateDropTargetAtPoint = useCallback((session: PopupFolderDragSession, clientX: number, clientY: number) => {
     const hit = hitTestPopupFolderDropTarget(clientX, clientY, folderTreeRef?.current ?? null)
@@ -263,6 +247,9 @@ export function usePopupBookmarkFolderDrop({
     if (session.dropTargetFolderId !== validTargetId) {
       session.dropTargetFolderId = validTargetId
       const targetTitle = validTargetId ? (folderRow?.title || '') : ''
+      if (targetTitle) {
+        setAnnouncement(formatPopupFolderDropAnnouncement('hover', { targetTitle }))
+      }
       setPreview((current) => current ? {
         ...current,
         dropTargetFolderId: validTargetId,
@@ -274,7 +261,7 @@ export function usePopupBookmarkFolderDrop({
   const scheduleAutoScroll = useCallback(() => {
     const session = sessionRef.current
     const tree = folderTreeRef?.current
-    if (!session || !session.activated || !tree || tree.hidden) {
+    if (!session || !tree || tree.hidden) {
       stopAutoScroll()
       return
     }
@@ -294,7 +281,7 @@ export function usePopupBookmarkFolderDrop({
       autoScrollFrameRef.current = 0
       const activeSession = sessionRef.current
       const activeTree = folderTreeRef?.current
-      if (!activeSession || !activeSession.activated || !activeTree || activeTree.hidden) {
+      if (!activeSession || !activeTree || activeTree.hidden) {
         stopAutoScroll()
         return
       }
@@ -335,177 +322,90 @@ export function usePopupBookmarkFolderDrop({
     // Dwell before scrolling so sweeping across the Sidepanel bottom edge does not jump rows away.
     autoScrollDwellTimerRef.current = window.setTimeout(() => {
       autoScrollDwellTimerRef.current = 0
-      if (autoScrollEdgeDirRef.current === edgeDir && sessionRef.current?.activated) {
+      if (autoScrollEdgeDirRef.current === edgeDir && sessionRef.current) {
         autoScrollFrameRef.current = window.requestAnimationFrame(tick)
       }
     }, FOLDER_TREE_AUTO_SCROLL_DWELL_MS)
   }, [folderTreeRef, stopAutoScroll, updateDropTargetAtPoint])
 
-  useEffect(() => {
-    if (!enabled || busy) {
-      if (sessionRef.current) {
-        endSession(false)
-      }
-    }
-  }, [busy, enabled, endSession])
-
   useEffect(() => () => {
     clearHoverExpandTimer()
     stopAutoScroll()
-    suppressClickCleanupRef.current?.()
   }, [clearHoverExpandTimer, stopAutoScroll])
 
-  useLayoutEffect(() => {
-    if (!listening) {
-      return
+  const move = useCallback((clientX: number, clientY: number) => {
+    const session = sessionRef.current
+    if (!session) return
+    session.clientX = clientX
+    session.clientY = clientY
+    if (ghostElementRef.current) {
+      ghostElementRef.current.style.transform = `translate3d(${Math.round(clientX + 14)}px, ${Math.round(clientY + 12)}px, 0)`
     }
-    const handlePointerMove = (event: PointerEvent) => {
-      const session = sessionRef.current
-      if (!session || event.pointerId !== session.pointerId) {
-        return
-      }
-      if (session.pointerType === 'mouse' && (event.buttons & 1) === 0) {
-        endSession(session.activated, false)
-        return
-      }
-      session.clientX = event.clientX
-      session.clientY = event.clientY
-      if (!session.activated) {
-        const distance = Math.hypot(event.clientX - session.startX, event.clientY - session.startY)
-        if (distance < POPUP_FOLDER_DRAG_THRESHOLD_PX) {
-          return
-        }
-        session.activated = true
-        setPreview({
-          bookmarkIds: session.bookmarkIds,
-          count: session.bookmarkIds.length,
-          title: session.title,
-          url: session.url,
-          initialX: event.clientX,
-          initialY: event.clientY,
-          dropTargetFolderId: null,
-          dropTargetTitle: ''
-        })
-      }
-      event.preventDefault()
-      if (ghostElementRef.current) {
-        ghostElementRef.current.style.transform = `translate3d(${Math.round(event.clientX + 14)}px, ${Math.round(event.clientY + 12)}px, 0)`
-      }
-      updateDropTargetAtPoint(session, event.clientX, event.clientY)
-      scheduleAutoScroll()
-    }
-    const handlePointerUp = (event: PointerEvent) => {
-      const session = sessionRef.current
-      if (!session || event.pointerId !== session.pointerId) {
-        return
-      }
-      if (!session.activated) {
-        endSession(false)
-        return
-      }
-      event.preventDefault()
-      updateDropTargetAtPoint(session, event.clientX, event.clientY)
-      const targetFolderId = session.dropTargetFolderId
-      const bookmarkIds = [...session.bookmarkIds]
-      endSession(true)
-      if (targetFolderId && bookmarkIds.length > 0) {
-        onDropRef.current?.(bookmarkIds, targetFolderId)
-      }
-    }
-    const handlePointerCancel = (event: PointerEvent) => {
-      const session = sessionRef.current
-      if (!session || event.pointerId !== session.pointerId) {
-        return
-      }
-      endSession(session.activated, false)
-    }
-    const handleKeyDown = (event: KeyboardEvent) => {
-      const session = sessionRef.current
-      if (!session || event.key !== 'Escape') {
-        return
-      }
-      if (session.activated) {
-        event.preventDefault()
-        event.stopPropagation()
-      }
-      endSession(session.activated, true)
-    }
-    const handleBlur = () => {
-      if (sessionRef.current) {
-        endSession(sessionRef.current.activated, true)
-      }
-    }
-    window.addEventListener('pointermove', handlePointerMove, { passive: false })
-    window.addEventListener('pointerup', handlePointerUp)
-    window.addEventListener('pointercancel', handlePointerCancel)
-    window.addEventListener('keydown', handleKeyDown, true)
-    window.addEventListener('blur', handleBlur)
-    return () => {
-      window.removeEventListener('pointermove', handlePointerMove)
-      window.removeEventListener('pointerup', handlePointerUp)
-      window.removeEventListener('pointercancel', handlePointerCancel)
-      window.removeEventListener('keydown', handleKeyDown, true)
-      window.removeEventListener('blur', handleBlur)
-    }
-  }, [endSession, listening, scheduleAutoScroll, updateDropTargetAtPoint])
+    updateDropTargetAtPoint(session, clientX, clientY)
+    scheduleAutoScroll()
+  }, [scheduleAutoScroll, updateDropTargetAtPoint])
 
-  const onListPointerDown = useCallback((event: ReactPointerEvent<HTMLDivElement>) => {
-    if (!enabled || busy || event.button !== 0 || event.pointerType === 'touch') {
-      return
-    }
-    if (event.shiftKey || event.ctrlKey || event.metaKey || event.altKey) {
-      return
-    }
-    const target = event.target instanceof Element ? event.target : null
-    if (!target || target.closest(IGNORED_DRAG_START_SELECTOR)) {
-      return
-    }
-    const rowElement = target.closest<HTMLElement>('[data-bookmark-id][data-popup-row-index]')
-    if (!rowElement) {
-      return
-    }
-    const rowIndex = Number(rowElement.dataset.popupRowIndex)
-    const bookmarkId = String(rowElement.dataset.bookmarkId || '')
-    const currentRows = mainRowsRef.current
-    if (!Number.isInteger(rowIndex) || rowIndex < 0 || rowIndex >= currentRows.length) {
-      return
-    }
-    const row = currentRows[rowIndex]
-    if (!row || row.bookmarkId !== bookmarkId) {
-      return
-    }
-    if (selectionMode && !row.selected) {
-      return
-    }
-    const bookmarkIds = resolvePopupFolderDragBookmarkIds(row, selectionMode, currentRows)
+  const start = useCallback((row: PopupFolderDropMainRowLike, clientX: number, clientY: number) => {
+    const bookmarkIds = resolvePopupFolderDragBookmarkIds(row, selectionMode, mainRows)
     const idSet = new Set(bookmarkIds)
-    const draggedBookmarks = currentRows
-      .filter((item) => idSet.has(item.bookmarkId))
-      .map((item) => ({ bookmarkId: item.bookmarkId, parentId: item.parentId }))
-
+    const draggedBookmarks = mainRows
+      .filter(item => idSet.has(item.bookmarkId))
+      .map(item => ({ bookmarkId: item.bookmarkId, parentId: item.parentId }))
     sessionRef.current = {
-      activated: false,
       bookmarkIds,
-      draggedBookmarks: draggedBookmarks.length ? draggedBookmarks : [{ bookmarkId: row.bookmarkId, parentId: row.parentId }],
-      pointerId: event.pointerId,
-      pointerType: event.pointerType || 'mouse',
-      startX: event.clientX,
-      startY: event.clientY,
-      clientX: event.clientX,
-      clientY: event.clientY,
-      title: row.title || row.displayUrl || '书签',
-      url: row.url || '',
+      draggedBookmarks,
+      clientX,
+      clientY,
       dropTargetFolderId: null,
       hoverExpandFolderId: null
     }
-    setListening(true)
-  }, [busy, enabled, selectionMode])
+    setPreview({
+      bookmarkIds,
+      count: bookmarkIds.length,
+      title: row.title || row.displayUrl || '书签',
+      url: row.url || '',
+      initialX: clientX,
+      initialY: clientY,
+      dropTargetFolderId: null,
+      dropTargetTitle: ''
+    })
+    setAnnouncement(formatPopupFolderDropAnnouncement('start', {
+      count: bookmarkIds.length,
+      title: row.title || row.displayUrl || '书签'
+    }))
+    move(clientX, clientY)
+  }, [mainRows, move, selectionMode])
+
+  const finish = useCallback((commit: boolean) => {
+    const session = sessionRef.current
+    clearHoverExpandTimer()
+    stopAutoScroll()
+    sessionRef.current = null
+    const targetFolderTitle = session?.dropTargetFolderId
+      ? (folderRowMapRef.current.get(session.dropTargetFolderId)?.title || '')
+      : ''
+    const previousTitle = preview?.title || '书签'
+    setPreview(null)
+    if (commit && session?.dropTargetFolderId) {
+      setAnnouncement(formatPopupFolderDropAnnouncement('drop', {
+        count: session.bookmarkIds.length,
+        title: previousTitle,
+        targetTitle: targetFolderTitle
+      }))
+      onDropRef.current?.(session.bookmarkIds, session.dropTargetFolderId)
+    } else if (!commit && session) {
+      setAnnouncement(formatPopupFolderDropAnnouncement('cancel'))
+    }
+  }, [clearHoverExpandTimer, preview?.title, stopAutoScroll])
 
   return {
+    announcement,
     dragging: preview !== null,
     dropTargetFolderId: preview?.dropTargetFolderId ?? null,
     ghostElementRef,
-    onListPointerDown,
+    start,
+    move,
+    finish,
     preview
   }
 }

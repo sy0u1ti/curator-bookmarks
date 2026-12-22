@@ -5,9 +5,10 @@ import {
   type FastPathQuicklinkMatch
 } from '../shared/parameterized-bookmark.js'
 import { matchesSearchSiteFilter, parseSearchQuery, type ParsedSearchQuery } from '../shared/search-query.js'
+import { findChineseTitleFragment, findTitleAbbreviation, getTitleWords } from '../shared/search/fuzzy-title.js'
 import { findPinyinMatchIndex } from '../shared/search/pinyin-match.js'
 import { buildPinyinTokensSync, getPinyinHighlightTerms, type PinyinTokens } from '../shared/search/pinyin.js'
-import { normalizeSearchTextCompact } from '../shared/text.js'
+import { foldSearchDiacritics, normalizeSearchTextCompact } from '../shared/text.js'
 import { compareByFrecency, computeOmniboxFrecencyBoost, resolveBookmarkFrecencyBoost } from '../shared/search/frecency.js'
 
 export interface OmniboxBookmarkCandidate {
@@ -58,6 +59,7 @@ export interface PreparedOmniboxCandidate {
   headingsLower: string
   notesText: string
   notesLower: string
+  titleWords: string[] | null
   titlePinyin: PinyinTokens | null
   tagPinyin: PinyinTokens | null
   strictTagPinyin: PinyinTokens | null
@@ -153,12 +155,18 @@ function buildLowerIndexMap(text: string): { lowerText: string; charStarts: numb
   const charStarts: number[] = []
   const charEnds: number[] = []
   for (let index = 0; index < text.length; index += 1) {
-    const lowerChar = text[index].toLowerCase()
-    for (let offset = 0; offset < lowerChar.length; offset += 1) {
+    const foldedChar = foldSearchDiacritics(text[index]).toLowerCase()
+    if (foldedChar.length === 0) {
+      for (let back = charEnds.length - 1; back >= 0 && charEnds[back] === index; back -= 1) {
+        charEnds[back] = index + 1
+      }
+      continue
+    }
+    for (let offset = 0; offset < foldedChar.length; offset += 1) {
       charStarts.push(index)
       charEnds.push(index + 1)
     }
-    lowerText += lowerChar
+    lowerText += foldedChar
   }
   return { lowerText, charStarts, charEnds }
 }
@@ -262,21 +270,22 @@ export function prepareOmniboxCandidate(
     dateAdded: Number.isFinite(candidate.dateAdded) ? Number(candidate.dateAdded) : 0,
     isParameterized,
     titleText,
-    titleLower: titleText.toLowerCase(),
+    titleLower: foldSearchDiacritics(titleText).toLowerCase(),
     folderText,
-    folderLower: folderText.toLowerCase(),
+    folderLower: foldSearchDiacritics(folderText).toLowerCase(),
     urlLower: content.toLowerCase(),
     domainLower: parsedUrl.hostname.replace(/^www\./i, '').toLowerCase(),
     tagValues,
-    tagLowerValues: tagValues.map(entry => entry.toLowerCase()),
+    tagLowerValues: tagValues.map(entry => foldSearchDiacritics(entry).toLowerCase()),
     strictTagValues,
-    strictTagLowerValues: strictTagValues.map(entry => entry.toLowerCase()),
+    strictTagLowerValues: strictTagValues.map(entry => foldSearchDiacritics(entry).toLowerCase()),
     summaryText,
-    summaryLower: summaryText.toLowerCase(),
+    summaryLower: foldSearchDiacritics(summaryText).toLowerCase(),
     headingsText,
-    headingsLower: headingsText.toLowerCase(),
+    headingsLower: foldSearchDiacritics(headingsText).toLowerCase(),
     notesText,
-    notesLower: notesText.toLowerCase(),
+    notesLower: foldSearchDiacritics(notesText).toLowerCase(),
+    titleWords: null,
     titlePinyin: shouldPrecomputePinyin ? buildPinyinTokensSync([titleText]) : null,
     tagPinyin: shouldPrecomputePinyin ? buildPinyinTokensSync(tagValues) : null,
     strictTagPinyin: shouldPrecomputePinyin ? buildPinyinTokensSync(strictTagValues) : null,
@@ -326,6 +335,7 @@ function scorePreparedCandidateForTerms(
     notesLower
   } = prepared
 
+  const getTitleWordsLazy = () => (prepared.titleWords ??= getTitleWords(titleText))
   const getTitlePinyin = () => (prepared.titlePinyin ??= buildPinyinTokensSync([titleText]))
   const getTagPinyin = () => (prepared.tagPinyin ??= buildPinyinTokensSync(tagValues))
   const getFolderPinyin = () => (prepared.folderPinyin ??= buildPinyinTokensSync([folderText]))
@@ -336,7 +346,7 @@ function scorePreparedCandidateForTerms(
   let totalScore = 0
 
   for (const rawTerm of rawTerms) {
-    const termLower = rawTerm.toLowerCase()
+    const termLower = foldSearchDiacritics(rawTerm).toLowerCase()
     const compactTerm = normalizeSearchTextCompact(rawTerm)
     const pinyinEligible = isPinyinQueryTerm(compactTerm)
 
@@ -352,14 +362,27 @@ function scorePreparedCandidateForTerms(
         titleScore = 100
       } else if (titleIndex >= 0) {
         titleScore = isWordBoundaryMatch(titleLower, titleIndex) ? 84 : 80
-      } else if (pinyinEligible) {
-        const pinyinQuality = matchPinyinTokens(getTitlePinyin(), compactTerm)
-        if (pinyinQuality === 'exact') {
-          titleScore = 75
-        } else if (pinyinQuality === 'prefix') {
-          titleScore = 70
-        } else if (pinyinQuality === 'substring') {
-          titleScore = 65
+      } else {
+        if (pinyinEligible) {
+          const pinyinQuality = matchPinyinTokens(getTitlePinyin(), compactTerm)
+          if (pinyinQuality === 'exact') {
+            titleScore = 75
+          } else if (pinyinQuality === 'prefix') {
+            titleScore = 70
+          } else if (pinyinQuality === 'substring') {
+            titleScore = 65
+          }
+        }
+        if (titleScore === 0 && compactTerm.length >= 3) {
+          const abbr = findTitleAbbreviation(getTitleWordsLazy(), compactTerm)
+          if (abbr) {
+            titleScore = Math.max(56, Math.round(64 - Math.min(8, Math.max(0, abbr.cost - 2) * 3)))
+          } else {
+            const cnFrag = findChineseTitleFragment(titleLower, compactTerm)
+            if (cnFrag) {
+              titleScore = Math.max(56, Math.round(63 - Math.min(7, Math.max(0, cnFrag.cost - 1) * 3)))
+            }
+          }
         }
       }
     }
@@ -470,15 +493,32 @@ function scorePreparedCandidateForTerms(
 
 function buildTitleHighlightTerms(title: string, rawTerms: string[]): string[] {
   const collected = new Set<string>()
+  const foldedTitleLower = foldSearchDiacritics(title).toLowerCase()
+  let cachedWords: string[] | null = null
   for (const rawTerm of rawTerms) {
     if (rawTerm) {
       collected.add(rawTerm)
     }
+    const foldedTermLower = foldSearchDiacritics(rawTerm).toLowerCase()
     const compactTerm = normalizeSearchTextCompact(rawTerm)
+    let matchedPinyin = false
     if (isPinyinQueryTerm(compactTerm)) {
       for (const hanziMatch of getPinyinHighlightTerms(title, rawTerm)) {
         if (hanziMatch) {
           collected.add(hanziMatch)
+          matchedPinyin = true
+        }
+      }
+    }
+    if (!matchedPinyin && foldedTermLower && !foldedTitleLower.includes(foldedTermLower) && compactTerm.length >= 3) {
+      cachedWords ??= getTitleWords(title)
+      const abbr = findTitleAbbreviation(cachedWords, compactTerm)
+      if (abbr) {
+        for (const word of abbr.terms) collected.add(word)
+      } else {
+        const cnFrag = findChineseTitleFragment(foldedTitleLower, compactTerm)
+        if (cnFrag) {
+          for (const chunk of cnFrag.terms) collected.add(chunk)
         }
       }
     }
@@ -543,28 +583,30 @@ function scoreOmniboxStructuredFilters(prepared: PreparedOmniboxCandidate, parse
   if (parsed.folderFilters.length > 0) {
     const folderPinyin = () => (prepared.folderPinyin ??= buildPinyinTokensSync([prepared.folderText]))
     const matched = parsed.folderFilters.some((f) => {
-      if (prepared.folderLower.includes(f)) return true
+      const folded = foldSearchDiacritics(f)
+      if (prepared.folderLower.includes(folded)) return true
       const compact = normalizeSearchTextCompact(f)
       return isPinyinQueryTerm(compact) && Boolean(matchPinyinTokens(folderPinyin(), compact))
     })
     if (!matched) return 0
     filterScore += 60
   }
-  if (parsed.excludedFolderFilters?.some((f) => prepared.folderLower.includes(f))) return 0
+  if (parsed.excludedFolderFilters?.some((f) => prepared.folderLower.includes(foldSearchDiacritics(f)))) return 0
   if (parsed.tagFilters.length > 0) {
     const tagPinyin = () => (prepared.strictTagPinyin ??= buildPinyinTokensSync(prepared.strictTagValues))
     const allMatched = parsed.tagFilters.every((f) => {
-      if (prepared.strictTagLowerValues.some((tag) => tag.includes(f))) return true
+      const folded = foldSearchDiacritics(f)
+      if (prepared.strictTagLowerValues.some((tag) => tag.includes(folded))) return true
       const compact = normalizeSearchTextCompact(f)
       return isPinyinQueryTerm(compact) && Boolean(matchPinyinTokens(tagPinyin(), compact))
     })
     if (!allMatched) return 0
-    filterScore += 60 + (parsed.tagFilters.some((f) => prepared.strictTagLowerValues.includes(f)) ? 10 : 0)
+    filterScore += 60 + (parsed.tagFilters.some((f) => prepared.strictTagLowerValues.includes(foldSearchDiacritics(f))) ? 10 : 0)
   }
-  if (parsed.excludedTagFilters?.some((f) => prepared.strictTagLowerValues.some((tag) => tag.includes(f)))) return 0
+  if (parsed.excludedTagFilters?.some((f) => prepared.strictTagLowerValues.some((tag) => tag.includes(foldSearchDiacritics(f))))) return 0
   if (parsed.excludedTerms.length > 0) {
     const combined = [prepared.titleLower, prepared.urlLower, prepared.folderLower, prepared.tagLowerValues.join(' '), prepared.summaryLower, prepared.headingsLower, prepared.notesLower].join(' ')
-    if (parsed.excludedTerms.some((term) => combined.includes(term))) return 0
+    if (parsed.excludedTerms.some((term) => combined.includes(foldSearchDiacritics(term)))) return 0
   }
   return filterScore > 0 ? filterScore : 40
 }
@@ -593,7 +635,7 @@ export function escapeOmniboxXml(value: string): string {
 export function formatOmniboxHighlightedText(text: string, terms: string[]): string {
   const sanitizedText = sanitizeOmniboxText(text)
   if (!sanitizedText) return ''
-  const needles = [...new Set((terms || []).map(term => sanitizeOmniboxText(term).trim().toLowerCase()).filter(Boolean))]
+  const needles = [...new Set((terms || []).map(term => foldSearchDiacritics(sanitizeOmniboxText(term).trim()).toLowerCase()).filter(Boolean))]
   if (needles.length === 0) return escapeOmniboxXml(sanitizedText)
   const { lowerText, charStarts, charEnds } = buildLowerIndexMap(sanitizedText)
   const ranges: HighlightRange[] = []
@@ -641,7 +683,7 @@ export function searchBookmarksForOmniboxWithCount(
   const parsedQuery = cleanedQuery ? parseSearchQuery(cleanedQuery) : null
   const hasStructuredFilters = Boolean(parsedQuery && hasOmniboxStructuredFilters(parsedQuery))
   const rawTerms = !cleanedQuery ? [] : hasStructuredFilters ? parsedQuery!.textTerms.filter(Boolean) : cleanedQuery.split(/\s+/).filter(Boolean)
-  const fullQueryLower = hasStructuredFilters ? rawTerms.join(' ').toLowerCase() : cleanedQuery.toLowerCase()
+  const fullQueryLower = foldSearchDiacritics(hasStructuredFilters ? rawTerms.join(' ') : cleanedQuery).toLowerCase()
   const highlightTerms = hasStructuredFilters ? [...rawTerms, ...parsedQuery!.siteFilters, ...parsedQuery!.folderFilters] : rawTerms
 
   const preparedList: PreparedOmniboxCandidate[] = []

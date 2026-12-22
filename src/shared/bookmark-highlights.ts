@@ -6,6 +6,7 @@ import {
   type BookmarkTagIndex,
   type BookmarkTagRecord
 } from './bookmark-tags.js'
+import { foldSearchDiacritics, parseSimpleFilterQuery } from './text.js'
 import type { BookmarkRecord } from './types.js'
 
 export interface BookmarkHighlightClip {
@@ -502,7 +503,8 @@ export function filterBookmarkHighlightEntries(
   entries: readonly BookmarkHighlightEntry[],
   options: HighlightsFilterOptions
 ): BookmarkHighlightEntry[] {
-  const normalizedQuery = String(options.query ?? '').trim().toLowerCase()
+  const { include, exclude } = parseSimpleFilterQuery(options.query)
+  const hasQuery = include.length > 0 || exclude.length > 0
   const normalizedTag = String(options.tag ?? '').trim()
 
   const filtered = entries.filter((entry) => {
@@ -518,7 +520,7 @@ export function filterBookmarkHighlightEntries(
     if (normalizedTag && !entry.tags.includes(normalizedTag)) {
       return false
     }
-    if (normalizedQuery) {
+    if (hasQuery) {
       const searchableFields = [
         entry.title,
         entry.url,
@@ -526,11 +528,11 @@ export function filterBookmarkHighlightEntries(
         entry.path,
         entry.notes,
         ...entry.tags
-      ]
-      const hasMatch = searchableFields.some((fieldValue) =>
-        fieldValue.toLowerCase().includes(normalizedQuery)
-      )
-      if (!hasMatch) {
+      ].map((fieldValue) => foldSearchDiacritics(fieldValue).toLowerCase())
+      if (exclude.some((term) => searchableFields.some((field) => field.includes(term)))) {
+        return false
+      }
+      if (!include.every((term) => searchableFields.some((field) => field.includes(term)))) {
         return false
       }
     }

@@ -53,6 +53,8 @@ export interface BookmarkEditMenuViewModel {
   onCustomIconFileSelect: (file: File | null) => void | Promise<void>
   onCloseRequest: () => void
   onIconModeChange: (value: BookmarkIconMode) => void | Promise<void>
+  onRefreshIcon?: () => void | Promise<void>
+  refreshIconLabel?: string
   status: string
   statusTone?: 'warning' | ''
   x: number

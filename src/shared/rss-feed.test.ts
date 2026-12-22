@@ -5,12 +5,15 @@ import {
   applyRssFeedDiscoveredMetadata,
   createDefaultRssFeedsState,
   decodeXmlEntities,
+  discoverRssFeedUrlsFromHtml,
   fetchAndParseRssFeed,
   markRssItemRead,
   markRssItemsReadBatch,
   MAX_RSS_FEEDS,
+  normalizeRssCacheState,
   normalizeRssFeedsState,
   parseRssOrAtomFeed,
+  parseRssRetryAfterMs,
   removeRssFeedSubscription,
   RSS_CACHE_STORAGE_KEY,
   RSS_FEEDS_STORAGE_KEY,
@@ -399,4 +402,96 @@ test('applyRssFeedDiscoveredMetadata updates auto-named feeds while preserving e
     500
   )
   assert.equal(customAfterFetch.feed?.title, '我的前端精读')
+})
+
+test('fetchAndParseRssFeed supports HTTP 304 conditional GET, Retry-After backoff, and HTML feed auto-discovery', async () => {
+  let receivedHeaders: Record<string, string> = {}
+  const conditionalFetch = (async (_url: string | URL | Request, init?: RequestInit) => {
+    receivedHeaders = (init?.headers as Record<string, string>) || {}
+    return new Response(null, {
+      status: 304,
+      headers: { ETag: '"v2"', 'Last-Modified': 'Mon, 01 Dec 2026 00:00:00 GMT' }
+    })
+  }) as typeof fetch
+
+  const notModified = await fetchAndParseRssFeed('https://example.org/feed.xml', {
+    fetchImpl: conditionalFetch,
+    etag: '"v1"',
+    lastModified: 'Sun, 30 Nov 2026 00:00:00 GMT'
+  })
+  assert.equal(receivedHeaders['If-None-Match'], '"v1"')
+  assert.equal(receivedHeaders['If-Modified-Since'], 'Sun, 30 Nov 2026 00:00:00 GMT')
+  assert.equal(notModified.ok, true)
+  if (notModified.ok) {
+    assert.equal(notModified.notModified, true)
+    assert.equal(notModified.etag, '"v2"')
+    assert.equal(notModified.lastModified, 'Mon, 01 Dec 2026 00:00:00 GMT')
+  }
+
+  // Retry-After on HTTP 429
+  assert.equal(parseRssRetryAfterMs('120'), 120_000)
+  assert.equal(parseRssRetryAfterMs('Mon, 21 Dec 2026 05:00:00 GMT', Date.parse('Mon, 21 Dec 2026 04:55:00 GMT')), 300_000)
+  const rateLimited = await fetchAndParseRssFeed('https://example.org/feed.xml', {
+    fetchImpl: (async () => new Response('slow down', { status: 429, headers: { 'Retry-After': '90' } })) as typeof fetch
+  })
+  assert.equal(rateLimited.ok, false)
+  if (!rateLimited.ok) {
+    assert.equal(rateLimited.status, 429)
+    assert.equal(rateLimited.retryAfterMs, 90_000)
+  }
+
+  // HTML <link rel="alternate"> feed auto-discovery (blocks private SSRF targets)
+  const discovered = discoverRssFeedUrlsFromHtml(
+    `<html><head>
+      <link rel="alternate" type="application/rss+xml" title="Local Bad" href="http://127.0.0.1/feed.xml" />
+      <link rel="alternate" type="application/atom+xml" title="Main Atom" href="/blog/atom.xml" />
+    </head></html>`,
+    'https://docs.example.org/blog/'
+  )
+  assert.deepEqual(discovered, [
+    { url: 'https://docs.example.org/blog/atom.xml', title: 'Main Atom', type: 'application/atom+xml' }
+  ])
+
+  const autoDiscovered = await fetchAndParseRssFeed('https://docs.example.org/blog/', {
+    discoverFromHtml: true,
+    fetchImpl: (async (url: string | URL | Request) => {
+      if (String(url).endsWith('/blog/')) {
+        return new Response('<html><head><link rel="alternate" type="application/rss+xml" href="/blog/rss.xml"></head></html>', {
+          status: 200,
+          headers: { 'Content-Type': 'text/html' }
+        })
+      }
+      return new Response('<rss version="2.0"><channel><title>Discovered Blog</title><link>https://docs.example.org/blog/</link><item><title>Hello</title><link>https://docs.example.org/blog/hello</link></item></channel></rss>', {
+        status: 200,
+        headers: { ETag: '"rss-1"' }
+      })
+    }) as typeof fetch
+  })
+  assert.equal(autoDiscovered.ok, true)
+  if (autoDiscovered.ok && autoDiscovered.document) {
+    assert.equal(autoDiscovered.discoveredFeedUrl, 'https://docs.example.org/blog/rss.xml')
+    assert.equal(autoDiscovered.document.title, 'Discovered Blog')
+    assert.equal(autoDiscovered.etag, '"rss-1"')
+  }
+
+  // Cache normalization keeps etag / lastModified / retryAfterAt
+  const normalizedCache = normalizeRssCacheState({
+    version: 1,
+    entries: {
+      f1: {
+        feedId: 'f1',
+        feedTitle: 'Blog',
+        siteUrl: 'https://example.org',
+        fetchedAt: 1000,
+        items: [],
+        error: '',
+        etag: '"abc"',
+        lastModified: 'Mon, 01 Dec 2026 00:00:00 GMT',
+        retryAfterAt: 2000
+      }
+    }
+  })
+  assert.equal(normalizedCache.entries.f1?.etag, '"abc"')
+  assert.equal(normalizedCache.entries.f1?.lastModified, 'Mon, 01 Dec 2026 00:00:00 GMT')
+  assert.equal(normalizedCache.entries.f1?.retryAfterAt, 2000)
 })

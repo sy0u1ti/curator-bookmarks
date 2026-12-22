@@ -1,3 +1,6 @@
+import { findTitleAbbreviation, getTitleWords } from './search/fuzzy-title.js'
+import { foldSearchDiacritics, parseSimpleFilterQuery } from './text.js'
+
 export const NEWTAB_SNIPPETS_STORAGE_KEY = 'curatorNewtabSnippetsState'
 
 export const SNIPPET_CATEGORIES = ['all', 'command', 'template', 'prompt', 'other'] as const
@@ -220,6 +223,8 @@ export function sortSnippets(items: readonly NewtabSnippetItem[]): NewtabSnippet
   })
 }
 
+const SNIPPET_ACRONYM_TERM_RE = /^[a-z][a-z0-9]{1,23}$/
+
 export function filterSnippets(
   items: readonly NewtabSnippetItem[],
   category: 'all' | SnippetCategory,
@@ -228,18 +233,71 @@ export function filterSnippets(
   const activeCategory: SnippetCategoryFilter = isSnippetCategoryFilter(category)
     ? category
     : 'all'
-  const normalizedQuery = cleanSnippetTitle(query).toLowerCase()
-  const queryTokens = normalizedQuery ? normalizedQuery.split(' ').filter(Boolean) : []
+  const { include, exclude } = parseSimpleFilterQuery(cleanSnippetTitle(query))
+  const hasQuery = include.length > 0 || exclude.length > 0
 
-  return items.filter((item) => {
+  const matched: Array<{ item: NewtabSnippetItem; score: number; index: number }> = []
+  for (let index = 0; index < items.length; index += 1) {
+    const item = items[index]
     if (activeCategory !== 'all' && item.category !== activeCategory) {
-      return false
+      continue
     }
-    if (queryTokens.length === 0) {
-      return true
+    if (!hasQuery) {
+      matched.push({ item, score: 0, index })
+      continue
     }
-    const categoryLabel = SNIPPET_CATEGORY_LABELS[item.category]
-    const searchableText = `${item.title}\n${item.content}\n${categoryLabel}`.toLowerCase()
-    return queryTokens.every((token) => searchableText.includes(token))
-  })
+    const titleFolded = foldSearchDiacritics(item.title).toLowerCase()
+    const contentFolded = foldSearchDiacritics(item.content).toLowerCase()
+    const categoryFolded = `${SNIPPET_CATEGORY_LABELS[item.category]} ${item.category}`.toLowerCase()
+    const haystack = `${titleFolded}\n${contentFolded}\n${categoryFolded}`
+    if (exclude.some((term) => haystack.includes(term))) {
+      continue
+    }
+    let score = 0
+    let titleWords: string[] | null = null
+    let titleInitials = ''
+    let ok = true
+    for (const term of include) {
+      if (titleFolded === term) {
+        score += 120
+      } else if (titleFolded.startsWith(term)) {
+        score += 90
+      } else if (titleFolded.includes(term)) {
+        score += 60
+      } else if (categoryFolded.includes(term)) {
+        score += 45
+      } else if (contentFolded.includes(term)) {
+        score += 25
+      } else if (SNIPPET_ACRONYM_TERM_RE.test(term)) {
+        if (!titleWords) {
+          titleWords = getTitleWords(item.title)
+          titleInitials = titleWords.length >= 2 ? titleWords.map((word) => word[0]).join('') : ''
+        }
+        if (titleInitials && titleInitials === term) {
+          score += 40
+        } else if (titleInitials && titleInitials.startsWith(term)) {
+          score += 32
+        } else {
+          const abbr = term.length >= 3 ? findTitleAbbreviation(titleWords, term) : null
+          if (abbr) {
+            score += Math.max(15, 36 - abbr.cost * 4)
+          } else {
+            ok = false
+            break
+          }
+        }
+      } else {
+        ok = false
+        break
+      }
+    }
+    if (ok) {
+      matched.push({ item, score, index })
+    }
+  }
+
+  if (include.length > 0) {
+    matched.sort((left, right) => right.score - left.score || left.index - right.index)
+  }
+  return matched.map((entry) => entry.item)
 }

@@ -5,6 +5,7 @@ import type { BookmarkRoutingRule } from './domain-rules.js'
 import {
   collectWritableFoldersFromTree,
   computeRecommendedFolders,
+  extractRegistrableDomain,
   loadRecentTargetFolderIds,
   normalizeRecentTargetFolderIds,
   recordRecentTargetFolder,
@@ -190,4 +191,60 @@ test('recordRecentTargetFolder deduplicates, prepends, ignores root, and caps at
   } finally {
     ;(globalThis as { chrome?: unknown }).chrome = prevChrome
   }
+})
+
+test('extractRegistrableDomain groups first-party subdomains while isolating multi-tenant hosts and ccTLD suffixes', () => {
+  assert.equal(extractRegistrableDomain('docs.github.com'), 'github.com')
+  assert.equal(extractRegistrableDomain('www.api.stripe.com'), 'stripe.com')
+  assert.equal(extractRegistrableDomain('news.bbc.co.uk'), 'bbc.co.uk')
+  assert.equal(extractRegistrableDomain('alice.github.io'), 'alice.github.io')
+  assert.equal(extractRegistrableDomain('bob.github.io'), 'bob.github.io')
+  assert.equal(extractRegistrableDomain('app.demo.vercel.app'), 'demo.vercel.app')
+  assert.equal(extractRegistrableDomain('localhost'), 'localhost')
+  assert.equal(extractRegistrableDomain('192.168.1.10'), '192.168.1.10')
+})
+
+test('recommends parent root-domain folder for sibling subdomains while preferring exact host and smoothing tiny folders', () => {
+  const allBookmarks = [
+    // Folder 11 has 9/10 github.com bookmarks (mature dedicated GitHub folder)
+    ...Array.from({ length: 9 }, (_, i) => ({ id: `gh-${i}`, url: `https://github.com/org/repo-${i}`, parentId: '11' })),
+    { id: 'gh-other', url: 'https://example.org/x', parentId: '11' },
+    // Folder 12 has only 2/2 docs.github.com bookmarks (small exact-host folder)
+    { id: 'docs-1', url: 'https://docs.github.com/en/actions', parentId: '12' },
+    { id: 'docs-2', url: 'https://docs.github.com/en/rest', parentId: '12' },
+    // Folder 13 has alice.github.io bookmarks (must NOT leak to bob.github.io)
+    { id: 'pages-1', url: 'https://alice.github.io/post-1', parentId: '13' },
+    { id: 'pages-2', url: 'https://alice.github.io/post-2', parentId: '13' }
+  ]
+
+  // Saving gist.github.com recommends the dedicated github.com folder via sibling registrable domain
+  const gistRecs = computeRecommendedFolders({
+    targets: [{ id: 't-gist', url: 'https://gist.github.com/user/123', parentId: '1' }],
+    folders: FOLDERS,
+    allBookmarks,
+    rules: [],
+    recentFolderIds: []
+  })
+  assert.equal(gistRecs[0]?.folderId, '11')
+  assert.equal(gistRecs[0]?.reason, 'domain')
+
+  // Saving docs.github.com still ranks exact host match (12) alongside sibling github.com (11)
+  const docsRecs = computeRecommendedFolders({
+    targets: [{ id: 't-docs', url: 'https://docs.github.com/en/pages', parentId: '1' }],
+    folders: FOLDERS,
+    allBookmarks,
+    rules: [],
+    recentFolderIds: []
+  })
+  assert.deepEqual(docsRecs.map((item) => item.folderId), ['12', '11'])
+
+  // Multi-tenant isolation: bob.github.io must NOT recommend alice.github.io's folder
+  const bobRecs = computeRecommendedFolders({
+    targets: [{ id: 't-bob', url: 'https://bob.github.io/notes', parentId: '1' }],
+    folders: FOLDERS,
+    allBookmarks,
+    rules: [],
+    recentFolderIds: []
+  })
+  assert.deepEqual(bobRecs, [])
 })

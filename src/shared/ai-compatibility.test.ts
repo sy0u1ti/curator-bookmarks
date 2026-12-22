@@ -459,13 +459,36 @@ test('JSON extraction ignores prose braces and handles escaped mixed brackets', 
   const json = JSON.stringify(data)
   assert.deepEqual(JSON.parse(extractJsonPayloadText('\uFEFF参考 {not json}\n' + json + '\n完成')), data)
   assert.deepEqual(JSON.parse(extractJsonPayloadText('<THINK>ignore {bad}</THINK>\n' + json)), data)
+  assert.deepEqual(JSON.parse(extractJsonPayloadText('<reasoning>step 1 {draft}</reasoning>\n<thought>check</thought>\n' + json)), data)
   assert.deepEqual(JSON.parse(extractJsonPayloadText('说明\n\x60\x60\x60JSON\n' + json + '\n\x60\x60\x60')), data)
+  assert.deepEqual(JSON.parse(extractJsonPayloadText('说明\n\x60\x60\x60json\n' + json)), data)
+
+  // jsonrepair-inspired recovery: trailing commas, JS comments, and unescaped newlines inside strings
+  const messyJson = `{
+    // line comment with "quotes"
+    "title": "https://example.com//keep-url-slashes\n第二行", /* block comment */
+    "items": [
+      { "id": "101", },
+    ],
+  }`
+  assert.deepEqual(JSON.parse(extractJsonPayloadText(messyJson)), {
+    title: 'https://example.com//keep-url-slashes\n第二行',
+    items: [{ id: '101' }]
+  })
 })
 
 const sse = (...events: unknown[]) => events.map((event) => 'data: ' + (typeof event === 'string' ? event : JSON.stringify(event)) + '\n\n').join('')
-test('completed Chat SSE is accepted but interrupted streams are not repaired as JSON', async () => {
+test('completed Chat SSE is accepted (including gateway keepalive comments and pings) while interrupted streams still fail', async () => {
   const json = JSON.stringify(valid)
-  const stream = sse({ choices: [{ delta: { content: json.slice(0, 10) } }] }, { choices: [{ delta: { content: json.slice(10) }, finish_reason: 'stop' }] }, '[DONE]')
+  const stream =
+    ': OPENROUTER PROCESSING\n\n' +
+    'event: ping\ndata: {"type":"ping"}\n\n' +
+    sse(
+      { choices: [{ delta: { content: json.slice(0, 10) } }] },
+      { choices: [] },
+      { choices: [{ delta: { content: json.slice(10) }, finish_reason: 'stop' }] },
+      '[DONE]'
+    )
   const result = await request({ fetchImpl: async () => new Response(stream, { headers: { 'content-type': 'text/event-stream' } }) })
   assert.equal(result.data.title, valid.title)
   await rejects(() => request({ retry: false, fetchImpl: async () => new Response(sse({ choices: [{ delta: { content: json } }] })) }), 'network')

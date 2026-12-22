@@ -134,12 +134,16 @@ function extractSingleToolArguments(calls: unknown): string {
   return typeof value === 'string' ? value : value && typeof value === 'object' ? JSON.stringify(value) : ''
 }
 
+const THINKING_CLOSE_TAG_PATTERN = /<\/(?:think|thought|reasoning)>/gi
+const THINKING_BLOCK_PATTERN = /<(?:think|thought|reasoning)>[\s\S]*?<\/(?:think|thought|reasoning)>/gi
+
 /**
  * 从任意模型的自由文本输出中萃取 JSON 载荷：
- * 1. 剥离推理模型的 <think>…</think> 思考段（含只有闭合标签的变体）
- * 2. 优先取 markdown 代码围栏内容（允许围栏前后有说明文字）
+ * 1. 剥离推理模型的 <think>/<thought>/<reasoning> 思考段（含只有闭合标签的变体）
+ * 2. 优先取 markdown 代码围栏内容（允许围栏前后有说明文字，也兼容结尾未闭合围栏）
  * 3. 兜底做括号平衡扫描，截取首个完整的 JSON 对象/数组
- * 提取失败时原样返回修剪后的文本，让上层 JSON.parse 给出错误。
+ * 4. 仅在严格 JSON.parse 失败时执行安全容错修复（去注释、去尾逗号、转义字符串内裸换行），
+ *    类似 jsonrepair / Vercel AI SDK，避免因微小格式瑕疵白跑一次修复请求。
  */
 export function extractJsonPayloadText(text: unknown): string {
   let value = String(text ?? '').replace(/^\uFEFF/, '')
@@ -147,25 +151,140 @@ export function extractJsonPayloadText(text: unknown): string {
     return value.trim()
   }
 
-  const closeThinkIndex = value.toLowerCase().lastIndexOf('</think>')
-  if (closeThinkIndex !== -1) {
-    value = value.slice(closeThinkIndex + '</think>'.length)
+  let lastCloseEnd = -1
+  THINKING_CLOSE_TAG_PATTERN.lastIndex = 0
+  let closeMatch: RegExpExecArray | null
+  while ((closeMatch = THINKING_CLOSE_TAG_PATTERN.exec(value)) !== null) {
+    lastCloseEnd = closeMatch.index + closeMatch[0].length
+  }
+  if (lastCloseEnd !== -1) {
+    value = value.slice(lastCloseEnd)
   } else {
-    value = value.replace(/<think>[\s\S]*?<\/think>/g, '')
+    value = value.replace(THINKING_BLOCK_PATTERN, '')
   }
 
   const fencedMatches = [...value.matchAll(/```(?:json[c5]?|javascript)?\s*\n?([\s\S]*?)```/gi)]
   for (const match of fencedMatches.reverse()) {
-    if (isJsonText(match[1].trim())) return match[1].trim()
+    const parsed = resolveValidOrRepairedJson(match[1].trim())
+    if (parsed !== null) return parsed
+  }
+
+  // Handle an unclosed trailing markdown code fence (e.g. ```json\n{...})
+  const unclosedFence = /```(?:json[c5]?|javascript)?\s*\n([\s\S]+)$/i.exec(value)
+  if (unclosedFence) {
+    const parsed = resolveValidOrRepairedJson(unclosedFence[1].trim())
+    if (parsed !== null) return parsed
   }
 
   const trimmed = value.trim()
-  if (isJsonText(trimmed)) {
-    return trimmed
+  const direct = resolveValidOrRepairedJson(trimmed)
+  if (direct !== null) {
+    return direct
   }
 
   const balanced = extractBalancedJsonSlice(trimmed)
   return balanced ?? trimmed
+}
+
+function resolveValidOrRepairedJson(candidate: string): string | null {
+  if (!looksLikeJsonPayload(candidate)) return null
+  if (isJsonText(candidate)) return candidate
+  const repaired = repairCommonLlmJsonSyntax(candidate)
+  return repaired !== null && isJsonText(repaired) ? repaired : null
+}
+
+/**
+ * String-aware lightweight JSON syntax repair inspired by jsonrepair:
+ * - Strips // and /* ... *\/ comments outside double-quoted strings
+ * - Removes trailing commas immediately before } or ]
+ * - Escapes raw control newlines/tabs inside double-quoted string literals
+ * Never alters valid JSON strings or escapes.
+ */
+function repairCommonLlmJsonSyntax(input: string): string | null {
+  let out = ''
+  let inString = false
+  let escaped = false
+  let changed = false
+
+  for (let i = 0; i < input.length; i += 1) {
+    const ch = input[i]
+    if (inString) {
+      if (escaped) {
+        out += ch
+        escaped = false
+        continue
+      }
+      if (ch === '\\') {
+        out += ch
+        escaped = true
+        continue
+      }
+      if (ch === '"') {
+        out += ch
+        inString = false
+        continue
+      }
+      if (ch === '\n') { out += '\\n'; changed = true; continue }
+      if (ch === '\r') { out += '\\r'; changed = true; continue }
+      if (ch === '\t') { out += '\\t'; changed = true; continue }
+      out += ch
+      continue
+    }
+
+    if (ch === '"') {
+      inString = true
+      out += ch
+      continue
+    }
+    // Strip // single-line comment outside strings
+    if (ch === '/' && input[i + 1] === '/') {
+      changed = true
+      i += 2
+      while (i < input.length && input[i] !== '\n') i += 1
+      if (i < input.length) out += '\n'
+      continue
+    }
+    // Strip /* ... */ block comment outside strings
+    if (ch === '/' && input[i + 1] === '*') {
+      const closeIndex = input.indexOf('*/', i + 2)
+      if (closeIndex === -1) return null
+      changed = true
+      i = closeIndex + 1
+      continue
+    }
+    out += ch
+  }
+
+  // Remove trailing commas before closing } or ] outside strings
+  let cleaned = ''
+  inString = false
+  escaped = false
+  for (let i = 0; i < out.length; i += 1) {
+    const ch = out[i]
+    if (inString) {
+      cleaned += ch
+      if (escaped) escaped = false
+      else if (ch === '\\') escaped = true
+      else if (ch === '"') inString = false
+      continue
+    }
+    if (ch === '"') {
+      inString = true
+      cleaned += ch
+      continue
+    }
+    if (ch === ',') {
+      let next = i + 1
+      while (next < out.length && /\s/.test(out[next])) next += 1
+      if (out[next] === '}' || out[next] === ']') {
+        changed = true
+        continue
+      }
+    }
+    cleaned += ch
+  }
+
+  return changed ? cleaned.trim() : null
 }
 
 function isJsonText(text: string): boolean {
@@ -203,7 +322,8 @@ function extractBalancedJsonSlice(text: string): string | null {
       if (stack.pop() !== char) { stack.length = 0; start = -1; continue }
       if (!stack.length && start >= 0) {
         const candidate = text.slice(start, index + 1)
-        if (isJsonText(candidate)) return candidate
+        const resolved = resolveValidOrRepairedJson(candidate)
+        if (resolved !== null) return resolved
         start = -1
       }
     }

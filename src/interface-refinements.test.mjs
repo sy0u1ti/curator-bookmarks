@@ -6,6 +6,7 @@ const { outputFiles } = await build({
     contents: `
       export * from './src/popup/popup-row-presentation'
       export * from './src/newtab/favicon-contrast'
+      export * from './src/shared/favicon-cache'
       export * from './src/newtab/icon-settings'
       export * from './src/options/sections/feature-settings-view'
       export { splitHighlightText } from './src/ui/base/HighlightedText'
@@ -44,7 +45,7 @@ assert.equal(scoped.folder, '')
 assert.deepEqual(subject.splitHighlightText(card.title, scoped.titleTerms).filter(part => part.highlight).map(part => part.text), ['PriceAI'])
 const hiddenFields = subject.buildPopupSearchRowPresentation({ ...card, query: '市场 deep', matchReasons: ['命中：文件夹 市场', '命中：网址 deep', '命中：网页内容 市场'] })
 assert.deepEqual(hiddenFields.reasonTokens, ['上级目录命中', '网址命中', '正文命中'])
-assert.equal(hiddenFields.rowHeight, 68)
+assert.equal(hiddenFields.rowHeight, 60, 'hidden-field reasons stay inline at the uniform 60px row height')
 const tagged = subject.buildPopupSearchRowPresentation({ ...card, query: '界面', matchReasons: ['命中：标签 界面', '命中：主题 界面'] })
 assert.deepEqual(tagged.reasonTokens, ['标签命中'], 'tags and topics explain the same hidden field once')
 
@@ -83,6 +84,16 @@ globalThis.document = { createElement: () => ({ getContext: () => ({
 }) }) }
 assert.equal(subject.readFaviconContrast({ complete: true, naturalWidth: 32, naturalHeight: 32 }, 'https://remote.example/favicon.ico'), 'neutral-backdrop', 'unreadable pixels need a usable plate, not a false original classification')
 assert.equal(subject.getCachedFaviconContrast('https://remote.example/favicon.ico'), 'neutral-backdrop')
+const missingSource = 'chrome-extension://id/_favicon/?pageUrl=https%3A%2F%2Fmissing.example%2F&size=32'
+const missingAt = 10_000
+subject.markFaviconMissing(missingSource, missingAt)
+assert.equal(subject.isFaviconKnownMissing(missingSource, missingAt + 1), true)
+assert.equal(subject.isFaviconKnownMissing(missingSource, missingAt + subject.FAVICON_FAILURE_TTL_MS - 1), true)
+assert.equal(subject.isFaviconKnownMissing(missingSource, missingAt + subject.FAVICON_FAILURE_TTL_MS), false)
+subject.markFaviconMissing(missingSource, missingAt)
+subject.clearFaviconMissing(missingSource)
+assert.equal(subject.isFaviconKnownMissing(missingSource, missingAt + 1), false)
+
 delete globalThis.document
 
 const input = {

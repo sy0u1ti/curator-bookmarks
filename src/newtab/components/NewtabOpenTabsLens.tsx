@@ -1,3 +1,4 @@
+import { useScrollAreaRef } from '../../ui/base/scroll-area'
 import { useMemo, useState, type MouseEvent as ReactMouseEvent } from 'react'
 import { getSnapshotFaviconSrc } from '../../shared/content-snapshot-reader'
 import { StableLabel, StatusMessage } from '../../ui/base/StatusMessage'
@@ -5,7 +6,9 @@ import { cx } from '../../ui/base/utils'
 import { EmptyState } from '../../ui/base/EmptyState'
 import { SkeletonList } from '../../ui/base/SkeletonList'
 import { Icon } from '../../ui/icons/Icon'
+import { VirtualList } from '../../ui/base/VirtualList'
 import { MenuHighlightTracker } from '../../ui/motion/MenuHighlightTracker'
+import { RollingNumber } from '../../ui/motion/RollingNumber'
 import { useListFlip } from '../../ui/motion/useListFlip'
 import { useSearchResultScroll } from '../../ui/motion/useSearchResultScroll'
 import type { NewtabOpenTabsLensView } from '../open-tabs-search'
@@ -40,6 +43,7 @@ export function getOpenTabOptionId(tabId: number) {
 
 export function NewtabOpenTabsLens({ view }: { view: NewtabOpenTabsLensView }) {
   const listRef = useSearchResultScroll(view.filterQuery, view.activeIndex, view.loading)
+  const listAreaRef = useScrollAreaRef(listRef)
   const tabsSignature = useMemo(() => view.tabs.map((tab) => String(tab.tabId)).join('|'), [view.tabs])
   useListFlip(listRef, {
     idAttribute: 'data-newtab-open-tab',
@@ -63,7 +67,7 @@ export function NewtabOpenTabsLens({ view }: { view: NewtabOpenTabsLensView }) {
           <Icon name="Layers" size={13} className="shrink-0 text-[var(--ui-accent-text)]" aria-hidden="true" />
           <span className="truncate">当前窗口标签页</span>
           <span className="font-mono text-[11px] tabular-nums text-[var(--ui-text-tertiary)]">
-            {view.tabs.length}
+            <RollingNumber text={view.tabs.length} />
           </span>
         </span>
         {view.permissionGranted && view.tabs.length > 0 ? (
@@ -124,20 +128,21 @@ export function NewtabOpenTabsLens({ view }: { view: NewtabOpenTabsLensView }) {
           live={Boolean(view.filterQuery)}
         />
       ) : (
-        <div
-          ref={listRef}
+        <VirtualList
+          scrollRef={listAreaRef}
           id="newtab-open-tabs-list"
           role="listbox"
-          aria-label="当前窗口标签页"
-          className="relative curator-menu-has-highlight ds-scrollbar grid max-h-[280px] gap-0.5 overflow-y-auto [scrollbar-gutter:stable]"
-        >
-          <MenuHighlightTracker
-            containerRef={listRef}
-            selector='[data-active="true"]'
-            syncKey={`${view.activeIndex}:${tabsSignature}`}
-            className="newtab-open-tabs-highlight"
-          />
-          {view.tabs.map((tab, idx) => {
+          ariaLabel="当前窗口标签页"
+          ariaActiveDescendant={view.tabs[view.activeIndex] ? getOpenTabOptionId(view.tabs[view.activeIndex].tabId) : undefined}
+          className="relative curator-menu-has-highlight ds-scrollbar max-h-[280px] overflow-y-auto [scrollbar-gutter:stable]"
+          innerClassName="relative grid gap-0.5"
+          items={view.tabs}
+          getItemKey={(tab) => tab.tabId}
+          estimateSize={46}
+          itemGap={2}
+          enabled={view.tabs.length > 60}
+          scrollToIndex={view.activeIndex}
+          renderItem={(tab, idx) => {
             const active = idx === view.activeIndex
             const isBusy = view.busyTabId === tab.tabId || view.archiving
             return (
@@ -146,6 +151,8 @@ export function NewtabOpenTabsLens({ view }: { view: NewtabOpenTabsLensView }) {
                 id={getOpenTabOptionId(tab.tabId)}
                 role="option"
                 aria-selected={active}
+                aria-setsize={view.tabs.length}
+                aria-posinset={idx + 1}
                 aria-label={`${tab.title} · ${tab.domain || tab.url}`}
                 data-newtab-open-tab={tab.tabId}
                 data-active={active ? 'true' : undefined}
@@ -224,8 +231,15 @@ export function NewtabOpenTabsLens({ view }: { view: NewtabOpenTabsLensView }) {
                 </div>
               </div>
             )
-          })}
-        </div>
+          }}
+        >
+          <MenuHighlightTracker
+            containerRef={listRef}
+            selector='[data-active="true"]'
+            syncKey={`${view.activeIndex}:${tabsSignature}`}
+            className="newtab-open-tabs-highlight"
+          />
+        </VirtualList>
       )}
     </div>
   )

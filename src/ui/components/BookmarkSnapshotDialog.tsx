@@ -3,10 +3,13 @@ import { decideDirectPageFetch } from '../../options/sections/content-extraction
 import { writeClipboardText } from '../../shared/clipboard'
 import {
   appendSnapshotSelectionHighlight,
-  captureSingleBookmarkSnapshot,
   SNAPSHOT_HIGHLIGHT_MAX_CHARS,
   SNAPSHOT_HIGHLIGHT_MIN_CHARS
 } from '../../shared/content-snapshot-capture'
+import {
+  findMatchingOpenTabForUrl,
+  type MatchingOpenTab
+} from '../../shared/live-tab-capture'
 import {
   extractSnapshotHighlightTerms,
   findMatchedParagraphIds,
@@ -17,9 +20,10 @@ import {
   type BookmarkSnapshotDetail,
   type SnapshotHeadingAnchor
 } from '../../shared/content-snapshot-reader'
-import { closeTransientPopup, isOptionsSurface } from '../../shared/extension-surfaces'
+import { closeTransientPopup } from '../../shared/extension-surfaces'
 import { getMotionAwareScrollBehavior } from '../../shared/motion'
 import { useCardDialogTransition } from '../motion/useCardDialogTransition'
+import { RollingNumber } from '../motion/RollingNumber'
 import { extractDomain } from '../../shared/text'
 import { Button } from '../base/Button'
 import { CloseButton } from '../base/CloseButton'
@@ -35,7 +39,15 @@ import { useHorizontalRailOverflow } from '../motion/useHorizontalRailOverflow'
 import {
   CaptureActionButton,
   computeSelectionPillPlacement,
+  executeDialogSnapshotCapture,
+  formatSnapshotError,
+  handleSnapshotReaderKeyDown,
+  openSnapshotAiSettings,
+  readSavedFontScale,
   SnapshotParagraphContent,
+  useSnapshotReadingProgress,
+  writeSavedFontScale,
+  type ReaderFontScale,
   type SelectionPillState
 } from './BookmarkSnapshotParts'
 import { useSnapshotVisibleSections } from './useSnapshotVisibleSections'
@@ -59,118 +71,46 @@ type LoadState =
   | { phase: 'loaded'; detail: BookmarkSnapshotDetail }
   | { phase: 'error'; message: string }
 
-type ReaderFontScale = 'normal' | 'large'
 interface StatusNoticeState { tone: 'success' | 'error'; message: string }
 
-const FONT_SCALE_STORAGE_KEY = 'curator:snapshot-reader-font-scale'
 const NOTICE_RESET_MS = 2200
 
-function readSavedFontScale(): ReaderFontScale {
-  try {
-    return typeof window !== 'undefined' && window.localStorage?.getItem(FONT_SCALE_STORAGE_KEY) === 'large' ? 'large' : 'normal'
-  } catch {
-    return 'normal'
-  }
-}
-
-function writeSavedFontScale(scale: ReaderFontScale): void {
-  try {
-    if (typeof window !== 'undefined') window.localStorage?.setItem(FONT_SCALE_STORAGE_KEY, scale)
-  } catch {
-    // Ignore storage write restriction in sandboxed frames.
-  }
-}
-
-function formatSnapshotError(error: unknown, fallback = '读取本地快照失败，请重试。'): string {
-  if (error instanceof Error && error.message.trim()) return error.message.trim()
-  const text = String(error || '').trim()
-  return text || fallback
-}
-
-function openSnapshotAiSettings(): void {
-  if (isOptionsSurface() && typeof window !== 'undefined') {
-    window.location.hash = '#general:full-text'
-    return
-  }
-  if (typeof chrome !== 'undefined' && typeof chrome.runtime?.getURL === 'function') {
-    const targetUrl = chrome.runtime.getURL('src/options/options.html#general:full-text')
-    if (typeof chrome.tabs?.create === 'function') {
-      void chrome.tabs.create({ url: targetUrl })
-      closeTransientPopup()
-      return
-    }
-    window.open(targetUrl, '_blank', 'noopener,noreferrer')
-  }
-}
-
 function SnapshotHeadingNav({
-  anchors,
-  compact,
-  visibleIndexSet,
-  primaryIndex,
-  navRef,
-  placeholder = null,
-  onSelectAnchor
+  anchors, compact, visibleIndexSet, primaryIndex, navRef, placeholder = null, onSelectAnchor
 }: {
   anchors: readonly SnapshotHeadingAnchor[]
   compact: boolean
   visibleIndexSet: ReadonlySet<number>
   primaryIndex: number | null
   navRef: RefObject<HTMLElement | null>
-  /** Filler pills that keep the rail's row height identical before anchors exist. */
   placeholder?: 'skeleton' | 'invisible' | null
   onSelectAnchor: (paragraphId: string | null) => void
 }) {
   const railContentKey = useMemo(
-    () => `${compact ? 1 : 0}:${anchors.map((anchor) => `${anchor.index}:${anchor.label}`).join('|')}`,
+    () => `${compact ? 1 : 0}:${anchors.map((a) => `${a.index}:${a.label}`).join('|')}`,
     [anchors, compact]
   )
   useHorizontalRailOverflow(navRef, railContentKey)
-  const fillers = anchors.length === 0 && placeholder
-    ? (placeholder === 'skeleton' ? [0, 1, 2] : [0])
-    : []
-
+  const fillers = anchors.length === 0 && placeholder ? (placeholder === 'skeleton' ? [0, 1, 2] : [0]) : []
   return (
-    <nav
-      ref={navRef}
-      aria-label="快照章节锚点"
-      aria-hidden={anchors.length === 0 || undefined}
-      className="curator-scroll-rail-fade flex shrink-0 items-center gap-2 overflow-x-auto py-2 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
-    >
+    <nav ref={navRef} aria-label="快照章节锚点" aria-hidden={anchors.length === 0 || undefined}
+      className="curator-scroll-rail-fade flex shrink-0 items-center gap-2 overflow-x-auto py-2 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
       {fillers.map((index) => (
-        <span
-          key={`filler-${index}`}
-          aria-hidden="true"
-          className={cx(
-            'h-6 shrink-0 rounded-full',
-            placeholder === 'skeleton'
-              ? cx('curator-skeleton-shimmer bg-ds-surface-3/55', index === 0 ? 'w-16' : index === 1 ? 'w-24' : 'w-20')
-              : 'invisible w-16'
-          )}
-        />
+        <span key={`filler-${index}`} aria-hidden="true" className={cx('h-6 shrink-0 rounded-full',
+          placeholder === 'skeleton' ? cx('curator-skeleton-shimmer bg-ds-surface-3/55', index === 0 ? 'w-16' : index === 1 ? 'w-24' : 'w-20') : 'invisible w-16')} />
       ))}
       {anchors.map((anchor) => {
         const isVisible = Boolean(anchor.paragraphId) && visibleIndexSet.has(anchor.index)
         const isPrimary = Boolean(anchor.paragraphId) && primaryIndex === anchor.index
         return (
-          <button
-            key={`${anchor.index}:${anchor.label}`}
-            type="button"
-            disabled={!anchor.paragraphId}
-            data-snapshot-toc-index={anchor.index}
-            data-section-visible={isVisible ? 'true' : undefined}
-            aria-current={isPrimary ? 'location' : undefined}
-            onClick={() => onSelectAnchor(anchor.paragraphId)}
-            className={cx(
-              'inline-flex h-6 shrink-0 items-center rounded-full border text-xs font-medium leading-normal outline-none transition-[background-color,border-color,color,opacity] duration-ds-fast ease-ds-standard motion-reduce:duration-[80ms] motion-reduce:ease-linear',
+          <button key={`${anchor.index}:${anchor.label}`} type="button" disabled={!anchor.paragraphId}
+            data-snapshot-toc-index={anchor.index} data-section-visible={isVisible ? 'true' : undefined}
+            aria-current={isPrimary ? 'location' : undefined} onClick={() => onSelectAnchor(anchor.paragraphId)}
+            className={cx('inline-flex h-6 shrink-0 items-center rounded-full border text-xs font-medium leading-normal outline-none transition-[background-color,border-color,color,opacity] duration-ds-fast ease-ds-standard motion-reduce:duration-[80ms] motion-reduce:ease-linear',
               compact ? 'px-2' : 'px-3',
-              isVisible
-                ? 'cursor-pointer border-ds-accent-line bg-ds-accent-soft text-ds-text-primary focus-visible:shadow-ds-focus'
-                : anchor.paragraphId
-                  ? 'cursor-pointer border-transparent bg-ds-hover/65 text-ds-text-secondary hover:bg-ds-hover hover:text-ds-text-primary focus-visible:shadow-ds-focus'
-                  : 'cursor-default border-transparent bg-ds-hover/35 text-ds-text-muted'
-            )}
-          >
+              isVisible ? 'cursor-pointer border-ds-accent-line bg-ds-accent-soft text-ds-text-primary focus-visible:shadow-ds-focus'
+                : anchor.paragraphId ? 'cursor-pointer border-transparent bg-ds-hover/65 text-ds-text-secondary hover:bg-ds-hover hover:text-ds-text-primary focus-visible:shadow-ds-focus'
+                  : 'cursor-default border-transparent bg-ds-hover/35 text-ds-text-muted')}>
             <span className="max-w-[160px] truncate">{anchor.label}</span>
           </button>
         )
@@ -215,6 +155,7 @@ export function BookmarkSnapshotDialog({
   const [statusNotice, setStatusNotice] = useState<StatusNoticeState | null>(null)
   const [selectionPill, setSelectionPill] = useState<SelectionPillState | null>(null)
   const [savingHighlight, setSavingHighlight] = useState(false)
+  const [matchingOpenTab, setMatchingOpenTab] = useState<MatchingOpenTab | null>(null)
 
   const noticeTimerRef = useRef<number | null>(null)
   const panelRef = useRef<HTMLDivElement | null>(null)
@@ -298,20 +239,39 @@ export function BookmarkSnapshotDialog({
   const detail = loadState.phase === 'loaded' ? loadState.detail : null
   const displayTitle = detail?.title || activeTitle || activeUrl || '本地快照'
   const displayUrl = detail?.url || activeUrl || ''
+
+  useEffect(() => {
+    if (!open || !displayUrl || !isSafeSnapshotExternalUrl(displayUrl)) {
+      setMatchingOpenTab(null)
+      return
+    }
+    let cancelled = false
+    void findMatchingOpenTabForUrl(displayUrl)
+      .then((found) => {
+        if (!cancelled) setMatchingOpenTab(found)
+      })
+      .catch(() => {
+        if (!cancelled) setMatchingOpenTab(null)
+      })
+    return () => { cancelled = true }
+  }, [open, displayUrl, reloadNonce])
+
   const domainLabel = useMemo(() => extractDomain(displayUrl), [displayUrl])
+  const sourceLabel = detail?.sourceLabel || ''
   const extractedDateLabel = detail?.extractedDateLabel || ''
   const estimatedReadMinutes = detail?.estimatedReadMinutes || 0
   const subtitleParts = useMemo(
-    () => [domainLabel, extractedDateLabel, estimatedReadMinutes > 0 ? `约 ${estimatedReadMinutes} 分钟` : ''].filter(Boolean),
-    [domainLabel, extractedDateLabel, estimatedReadMinutes]
+    () => [domainLabel, sourceLabel, extractedDateLabel, estimatedReadMinutes > 0 ? `约 ${estimatedReadMinutes} 分钟` : ''].filter(Boolean),
+    [domainLabel, sourceLabel, extractedDateLabel, estimatedReadMinutes]
   )
 
   const effectiveBookmarkId = activeBookmarkId || promotedBookmarkId
   const canOpenExternal = isSafeSnapshotExternalUrl(displayUrl)
   const fetchDecision = useMemo(() => (canOpenExternal ? decideDirectPageFetch(displayUrl, true) : null), [canOpenExternal, displayUrl])
   const isPublicSnapshotUrl = Boolean(canOpenExternal && fetchDecision?.allowed)
+  const canLiveTabCapture = Boolean(canOpenExternal && matchingOpenTab && (effectiveBookmarkId || onPromoteBookmark))
   const needsPromoteBeforeCapture = Boolean(!effectiveBookmarkId && onPromoteBookmark)
-  const canCapture = Boolean(isPublicSnapshotUrl && (effectiveBookmarkId || onPromoteBookmark))
+  const canCapture = Boolean((isPublicSnapshotUrl || canLiveTabCapture) && (effectiveBookmarkId || onPromoteBookmark))
   const copyPayload = detail?.copyText || ''
   const faviconSrc = useMemo(() => getSnapshotFaviconSrc(displayUrl), [displayUrl])
   const showFavicon = Boolean(faviconSrc && failedFaviconSrc !== faviconSrc)
@@ -337,12 +297,23 @@ export function BookmarkSnapshotDialog({
 
   useEffect(() => { setActiveMatchIndex(0) }, [findQuery, activeBookmarkId])
 
-  const syncScrollProgress = useCallback(() => {
+  const syncScrollProgress = useCallback((): number => {
     const container = bodyRef.current
-    if (!container) { setScrollProgress(0); return }
+    if (!container) { setScrollProgress(0); return 0 }
     const maxScroll = container.scrollHeight - container.clientHeight
-    setScrollProgress(maxScroll <= 1 ? 0 : Math.max(0, Math.min(1, container.scrollTop / maxScroll)))
+    const ratio = maxScroll <= 1 ? 0 : Math.max(0, Math.min(1, container.scrollTop / maxScroll))
+    setScrollProgress(ratio)
+    return ratio
   }, [])
+
+  const { recordScrollProgress } = useSnapshotReadingProgress({
+    open,
+    bookmarkId: detail?.bookmarkId || '',
+    hasContent: Boolean(detail && detail.paragraphs.length > 0),
+    hasSearchQuery: Boolean(findQuery.trim()),
+    bodyRef,
+    onRestored: syncScrollProgress
+  })
 
   useEffect(() => {
     if (!open || !detail) return
@@ -436,37 +407,26 @@ export function BookmarkSnapshotDialog({
     window.open(displayUrl, '_blank', 'noopener,noreferrer')
   }, [canOpenExternal, displayUrl])
 
-  const handleCaptureSnapshot = useCallback(async () => {
-    if (!canCapture || capturing) return
+  const handleCaptureSnapshot = useCallback(async (mode: 'auto' | 'live-tab' | 'direct-fetch' = 'auto') => {
+    const preferLiveTab = mode === 'live-tab' || (mode === 'auto' && Boolean(matchingOpenTab))
+    if ((!canCapture && !preferLiveTab) || capturing) return
     const generation = sessionGenerationRef.current
     setCapturing(true)
     setCaptureError('')
     setStatusNotice(null)
     try {
-      let targetBookmarkId = effectiveBookmarkId
-      if (!targetBookmarkId) {
-        if (!onPromoteBookmark) {
-          throw new Error('缺少书签标识，无法保存本地快照。')
-        }
-        const createdId = String((await onPromoteBookmark()) || '').trim()
-        if (sessionGenerationRef.current !== generation) return
-        if (!createdId) {
-          throw new Error('转存书签失败，无法保存本地快照。')
-        }
-        targetBookmarkId = createdId
-        setPromotedBookmarkId(createdId)
-      }
-      await captureSingleBookmarkSnapshot({ bookmarkId: targetBookmarkId, title: displayTitle, url: displayUrl })
+      const captured = await executeDialogSnapshotCapture({
+        mode, matchingOpenTab, effectiveBookmarkId, displayTitle, displayUrl, onPromoteBookmark
+      })
       if (sessionGenerationRef.current !== generation) return
-      const refreshed = await loadBookmarkSnapshotDetail(targetBookmarkId, {
-        highlightQuery: findQuery,
-        fallbackTitle: displayTitle,
-        fallbackUrl: displayUrl
+      if (captured.promotedBookmarkId) setPromotedBookmarkId(captured.promotedBookmarkId)
+      const refreshed = await loadBookmarkSnapshotDetail(captured.bookmarkId, {
+        highlightQuery: findQuery, fallbackTitle: displayTitle, fallbackUrl: displayUrl
       })
       if (sessionGenerationRef.current !== generation) return
       setLoadState({ phase: 'loaded', detail: refreshed })
       setCaptureError('')
-      showNotice({ tone: 'success', message: '已更新正文快照' })
+      showNotice({ tone: 'success', message: captured.capturedViaLiveTab ? '已从打开的页面直接更新正文快照' : '已更新正文快照' })
     } catch (error) {
       if (sessionGenerationRef.current !== generation) return
       const message = formatSnapshotError(error, '抓取网页正文失败，请打开原网页查看。')
@@ -475,7 +435,7 @@ export function BookmarkSnapshotDialog({
     } finally {
       if (sessionGenerationRef.current === generation) setCapturing(false)
     }
-  }, [canCapture, capturing, detail, displayTitle, displayUrl, effectiveBookmarkId, findQuery, onPromoteBookmark, showNotice])
+  }, [canCapture, capturing, detail, displayTitle, displayUrl, effectiveBookmarkId, findQuery, matchingOpenTab, onPromoteBookmark, showNotice])
 
   const clearSelectionPill = useCallback(() => {
     setSelectionPill(null)
@@ -599,14 +559,17 @@ export function BookmarkSnapshotDialog({
   }, [clearSelectionPill, closeFindBar, findOpen, selectionPill])
 
   const handlePanelKeyDown = useCallback((event: ReactKeyboardEvent<HTMLDivElement>) => {
-    if (event.nativeEvent.isComposing) return
-    if ((event.ctrlKey || event.metaKey) && !event.altKey && event.key.toLowerCase() === 'f' && detail && detail.paragraphs.length > 0) {
-      event.preventDefault()
-      event.stopPropagation()
-      setFindOpen(true)
-      focusFindInput()
-    }
-  }, [detail, focusFindInput])
+    handleSnapshotReaderKeyDown(event, {
+      hasParagraphs: Boolean(detail && detail.paragraphs.length > 0),
+      hasMatches: matchedParagraphIds.length > 0,
+      anchors: anchorHeadings,
+      primarySectionIndex,
+      bodyRef,
+      openFind: () => { setFindOpen(true); focusFindInput() },
+      stepMatch: handleStepMatch,
+      scrollToHeading: (paragraphId) => scrollToParagraph(paragraphId, 'start')
+    })
+  }, [anchorHeadings, detail, focusFindInput, handleStepMatch, matchedParagraphIds.length, primarySectionIndex, scrollToParagraph])
 
   useCardDialogTransition({
     open,
@@ -684,9 +647,9 @@ export function BookmarkSnapshotDialog({
                   Aa
                 </Button>
               </Tooltip>
-              <Tooltip content="抓取最新网页正文" side="bottom">
-                <Button id="snapshot-reader-refresh" type="button" size="icon-sm" variant="ghost" disabled={!canCapture || capturing} aria-label="抓取更新正文" onClick={() => void handleCaptureSnapshot()}>
-                  <Icon name={capturing ? 'LoaderCircle' : 'RefreshCw'} size={14} className={capturing ? 'animate-spin motion-reduce:animate-none' : undefined} aria-hidden="true" />
+              <Tooltip content={matchingOpenTab ? '从已打开页面直接抓取最新正文（支持登录/动态页）' : '抓取最新网页正文'} side="bottom">
+                <Button id="snapshot-reader-refresh" type="button" size="icon-sm" variant="ghost" disabled={!canCapture || capturing} aria-label={matchingOpenTab ? '从已打开页面抓取正文' : '抓取更新正文'} onClick={() => void handleCaptureSnapshot(matchingOpenTab ? 'live-tab' : 'direct-fetch')}>
+                  <Icon name={capturing ? 'LoaderCircle' : matchingOpenTab ? 'Monitor' : 'RefreshCw'} size={14} className={capturing ? 'animate-spin motion-reduce:animate-none' : undefined} aria-hidden="true" />
                 </Button>
               </Tooltip>
               <Tooltip content="复制全文" side="bottom">
@@ -736,7 +699,11 @@ export function BookmarkSnapshotDialog({
               className="h-7 min-w-0 flex-1 rounded-ds-sm border border-ds-border-subtle bg-ds-surface-2 px-2 text-xs text-ds-text-primary placeholder:text-ds-text-muted outline-none focus:border-ds-accent"
             />
             <span data-snapshot-match-counter="true" className="min-w-[34px] shrink-0 text-right text-xs tabular-nums text-ds-text-secondary">
-              {matchedParagraphIds.length > 0 ? `${safeMatchIndex + 1}/${matchedParagraphIds.length}` : findQuery.trim() ? '0/0' : ''}
+              {matchedParagraphIds.length > 0 ? (
+                <>
+                  <RollingNumber text={safeMatchIndex + 1} />/<RollingNumber text={matchedParagraphIds.length} />
+                </>
+              ) : findQuery.trim() ? '0/0' : ''}
             </span>
             <Tooltip content="上一处（Shift+Enter）" side="bottom">
               <Button id="snapshot-reader-match-prev" type="button" size="icon-sm" variant="ghost" disabled={matchedParagraphIds.length === 0} aria-label="上一处匹配" onClick={() => handleStepMatch(-1)}>
@@ -797,7 +764,8 @@ export function BookmarkSnapshotDialog({
           ref={bodyRef}
           data-snapshot-scroll-body="true"
           onScroll={() => {
-            syncScrollProgress()
+            const ratio = syncScrollProgress()
+            recordScrollProgress(ratio)
             if (selectionPill && Math.abs((bodyRef.current?.scrollTop ?? 0) - selectionPill.scrollTop) > 1) setSelectionPill(null)
           }}
           style={compact ? { flex: '1 1 0%' } : undefined}
@@ -847,19 +815,30 @@ export function BookmarkSnapshotDialog({
                   <div role="status" className="flex flex-col items-center gap-3 text-xs text-ds-text-secondary">
                     <Icon name="FileText" size={20} className="text-ds-text-muted" aria-hidden="true" />
                     <span>
-                      {!isPublicSnapshotUrl && displayUrl
-                        ? (fetchDecision?.warning || '仅支持公开的 http/https 网页抓取本地快照')
-                        : needsPromoteBeforeCapture
-                          ? '该条目尚未转存书签，可一键转存并抓取本地快照'
-                          : '该书签尚无本地快照'}
+                      {matchingOpenTab
+                        ? '检测到该网页正在浏览器中打开，可直接提取当前可见正文（支持登录页和动态渲染页）'
+                        : !isPublicSnapshotUrl && displayUrl
+                          ? (fetchDecision?.warning || '仅支持公开的 http/https 网页抓取本地快照；若需抓取登录页，请先打开该网页。')
+                          : needsPromoteBeforeCapture
+                            ? '该条目尚未转存书签，可一键转存并抓取本地快照'
+                            : '该书签尚无本地快照'}
                     </span>
                     <div className="flex flex-wrap items-center justify-center gap-2">
                       {canCapture ? (
                         <CaptureActionButton
                           capturing={capturing}
-                          label={needsPromoteBeforeCapture ? '转存书签并抓取快照' : '立即抓取正文'}
-                          busyLabel={needsPromoteBeforeCapture ? '正在转存并抓取…' : '正在抓取正文…'}
-                          onClick={() => void handleCaptureSnapshot()}
+                          icon={matchingOpenTab ? 'Monitor' : 'RefreshCw'}
+                          label={
+                            matchingOpenTab
+                              ? (needsPromoteBeforeCapture ? '转存并从当前页抓取' : '从已打开页面抓取')
+                              : (needsPromoteBeforeCapture ? '转存书签并抓取快照' : '立即抓取正文')
+                          }
+                          busyLabel={
+                            matchingOpenTab
+                              ? '正在读取页面正文…'
+                              : (needsPromoteBeforeCapture ? '正在转存并抓取…' : '正在抓取正文…')
+                          }
+                          onClick={() => void handleCaptureSnapshot(matchingOpenTab ? 'live-tab' : 'direct-fetch')}
                         />
                       ) : null}
                       {canOpenExternal ? (

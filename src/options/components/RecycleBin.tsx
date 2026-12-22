@@ -5,6 +5,7 @@ import { Input } from '../../ui/base/Input'
 import { Button } from '../../ui/base/Button'
 import { StatusMessage } from '../../ui/base/StatusMessage'
 import { CheckboxControl } from '../../ui/base/Checkbox'
+import { RollingNumber } from '../../ui/motion/RollingNumber'
 import { useListExit, type MountedListEntry } from '../../ui/motion/useListExit'
 import { handleRecycleAction } from '../options-controller'
 import { formatDateTime } from '../shared-options/utils.js'
@@ -95,7 +96,9 @@ export function RecycleBin() {
         {state.entries.length && !filtered.length ? <p className="m-0 px-5 py-5 text-[13px] text-ds-text-secondary max-[760px]:px-4">没有匹配的回收记录。</p> : null}
         {pageCount > 1 ? <div className="flex items-center justify-between gap-3 border-t border-ds-border-subtle px-5 py-3 max-[760px]:px-4">
           <Button size="sm" variant="secondary" disabled={currentPage === 0} onClick={() => setPage(currentPage - 1)}>上一页</Button>
-          <span className="text-xs tabular-nums text-ds-text-secondary">第 {currentPage + 1} / {pageCount} 页，共 {filtered.length} 条</span>
+          <span className="text-xs tabular-nums text-ds-text-secondary">
+            第 <RollingNumber text={currentPage + 1} /> / <RollingNumber text={pageCount} /> 页，共 <RollingNumber text={filtered.length} /> 条
+          </span>
           <Button size="sm" variant="secondary" disabled={currentPage + 1 >= pageCount} onClick={() => setPage(currentPage + 1)}>下一页</Button>
         </div> : null}
       </div>

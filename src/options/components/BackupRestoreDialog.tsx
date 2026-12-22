@@ -6,7 +6,7 @@ import { CloseButton } from '../../ui/base/CloseButton'
 import { DialogBackdrop, DialogBody, DialogFooter, DialogHeader, DialogOverlay, DialogPanel } from '../../ui/base/Dialog'
 import { StatusMessage } from '../../ui/base/StatusMessage'
 import { Icon } from '../../ui/icons/Icon'
-import { NumberPop } from '../../ui/motion/NumberPop'
+import { RollingNumber } from '../../ui/motion/RollingNumber'
 import { BackupBookmarkPreview } from './BackupBookmarkPreview'
 import { ButtonBusyLoadingLabel } from './ButtonBusyLoadingLabel'
 import { OptionActionsMenu } from './OptionActionsMenu'
@@ -109,12 +109,7 @@ export function BackupRestoreDialog({ state, onAction }: {
               {metrics.map(({ label, value, note }) => (
                 <div key={label} className="flex min-w-0 flex-wrap items-baseline gap-x-1.5 max-[440px]:block">
                   <dd className="m-0 flex min-w-0 flex-wrap items-baseline gap-x-1.5 text-base font-semibold leading-6 tabular-nums text-ds-text-primary [overflow-wrap:anywhere]">
-                    <NumberPop
-                      key={`${previewKey}:${label}`}
-                      animate
-                      className="[--text-swap-dur:180ms] [--text-swap-translate-y:4px]"
-                      text={value}
-                    />
+                    <RollingNumber text={value} />
                     {note ? <span className="text-xs font-normal text-ds-text-secondary">{note}</span> : null}
                   </dd>
                   <dt className="text-xs leading-4 text-ds-text-secondary">{label}</dt>

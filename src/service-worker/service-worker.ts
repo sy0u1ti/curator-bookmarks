@@ -160,6 +160,8 @@ import {
   removeContentSnapshotsForBookmarks,
   saveContentSnapshotFromContext
 } from '../shared/content-snapshots.js'
+import { loadRssFeedsState, RSS_FEEDS_STORAGE_KEY } from '../shared/rss-feed.js'
+import { runRssAutoInboxSync } from '../shared/rss-auto-inbox.js'
 import {
   applyAutoRoutingForBookmark,
   loadAutoCleanOnCreateEnabled,
@@ -2146,6 +2148,114 @@ chrome.bookmarks.onCreated.addListener((bookmarkId, node) => {
       )
       if (routingResult.movedToFolderId) {
         markBookmarkAutoRoutedByRule(createdBookmarkId)
+      }
+      if (routingResult.autoAddToReadLater) {
+        void enqueueUrlToReadLater({
+          url: effectiveUrl,
+          title: String(node.title || effectiveUrl)
+        }).catch((error) => {
+          console.warn('[Curator] 规则自动加入稍后阅读失败', error)
+        })
+      }
+      if (routingResult.autoCaptureSnapshot) {
+        void (async () => {
+          try {
+            const latest = await getBookmarkById(createdBookmarkId)
+            if (!latest?.url || !/^https?:\/\//i.test(latest.url)) return
+            const record = buildAutoBookmarkRecord(latest)
+            let pageContext: PageContentContext | null = null
+
+            // Prefer live-tab DOM capture if this exact URL is currently open and permitted (handles logged-in / SPA pages).
+            const originPattern = getDirectPageFetchOriginPattern(latest.url)
+            if (
+              originPattern &&
+              typeof chrome.scripting?.executeScript === 'function' &&
+              (await containsHostPermission(originPattern))
+            ) {
+              try {
+                const targetKey = normalizeUrlForBookmarkMatch(latest.url)
+                const openTabs = await new Promise<chrome.tabs.Tab[]>((resolve) => {
+                  chrome.tabs.query({}, (tabs) => resolve(Array.isArray(tabs) ? tabs : []))
+                })
+                const matchedTab = openTabs.find(
+                  (tab) =>
+                    typeof tab.id === 'number' &&
+                    typeof tab.url === 'string' &&
+                    normalizeUrlForBookmarkMatch(tab.url) === targetKey
+                )
+                if (matchedTab && typeof matchedTab.id === 'number') {
+                  const injected = await chrome.scripting.executeScript({
+                    target: { tabId: matchedTab.id },
+                    func: () => {
+                      const root = document.querySelector('article, main, [role="main"]') || document.body
+                      const headings = Array.from(document.querySelectorAll('h1, h2, h3'))
+                        .map((el) => (el.textContent || '').replace(/\s+/g, ' ').trim())
+                        .filter((text) => text.length >= 2)
+                        .slice(0, 24)
+                      const description =
+                        document.querySelector('meta[name="description"]')?.getAttribute('content')?.trim() ||
+                        document.querySelector('meta[property="og:description"]')?.getAttribute('content')?.trim() ||
+                        ''
+                      const mainText = String((root as HTMLElement | null)?.innerText || root?.textContent || '')
+                        .replace(/\r\n?/g, '\n')
+                        .trim()
+                        .slice(0, 36_000)
+                      return {
+                        title: document.title || '',
+                        description,
+                        headings,
+                        mainText,
+                        finalUrl: location.href
+                      }
+                    }
+                  })
+                  const live = injected?.[0]?.result
+                  if (live && (live.mainText.trim() || live.description.trim())) {
+                    pageContext = normalizePageContentContext({
+                      finalUrl: live.finalUrl || latest.url,
+                      title: live.title || latest.title || latest.url,
+                      description: live.description,
+                      ogTitle: '',
+                      ogDescription: live.description,
+                      canonicalUrl: live.finalUrl || latest.url,
+                      lang: '',
+                      headings: live.headings,
+                      mainText: live.mainText,
+                      contentType: 'text/html',
+                      source: 'live-tab',
+                      extractionStatus: 'ok',
+                      contentLength: live.mainText.length,
+                      warnings: []
+                    })
+                  }
+                }
+              } catch {
+                // Fall back to background direct fetch below.
+              }
+            }
+
+            if (!pageContext) {
+              const aiSettings = await loadAutoAnalyzeSettings()
+              pageContext = await buildAutoPageContext(record, {
+                ...aiSettings,
+                allowRemoteParsing: false
+              })
+            }
+            if (!pageContext.mainText.trim() && !pageContext.description.trim()) return
+            const snapshotSettings = await loadContentSnapshotSettings()
+            await saveContentSnapshotFromContext({
+              bookmark: record,
+              context: pageContext,
+              settings: {
+                ...snapshotSettings,
+                enabled: true,
+                saveFullText: true
+              }
+            })
+          } catch (error) {
+            console.warn('[Curator] 规则分级自动快照失败', error)
+          }
+        })()
       }
     } catch (error) {
       console.warn('[Curator] 离线规则自动归类失败', error)
@@ -4699,13 +4809,57 @@ function refreshRestingActionBadge(options: { skipTabBadgeRefresh?: boolean } = 
   return badgeRefresh
 }
 
+const RSS_AUTO_INBOX_ALARM = 'curator-rss-auto-inbox'
+
+async function syncRssAutoInboxAlarm(): Promise<void> {
+  if (!chrome.alarms?.create) return
+  try {
+    const feedsState = await loadRssFeedsState()
+    const hasAutoFeed = feedsState.feeds.some((feed) => feed.autoCaptureToInbox === true)
+    if (!hasAutoFeed) {
+      await new Promise<void>((resolve) => chrome.alarms.clear(RSS_AUTO_INBOX_ALARM, () => resolve()))
+      return
+    }
+    const periodInMinutes = Math.max(15, Math.min(240, Number(feedsState.refreshMinutes) || 30))
+    chrome.alarms.create(RSS_AUTO_INBOX_ALARM, { periodInMinutes })
+  } catch (error) {
+    console.warn('[Curator] 同步 RSS 自动拉取定时器失败', error)
+  }
+}
+
+void syncRssAutoInboxAlarm()
+
 chrome.storage.onChanged.addListener((changes, area) => {
   if (area === 'local' && (changes[SYNC_ACCOUNTS_STORAGE_KEY] || changes[STORAGE_KEYS.autoAnalyzeStatus])) {
     void refreshRestingActionBadge().catch(() => {})
   }
+  if (area === 'local' && changes[RSS_FEEDS_STORAGE_KEY]) {
+    void syncRssAutoInboxAlarm()
+  }
 })
 chrome.alarms.onAlarm.addListener(alarm => {
   if (alarm.name === SYNC_CHECK_ALARM) void refreshRestingActionBadge().catch(() => {})
+  if (alarm.name === RSS_AUTO_INBOX_ALARM) {
+    void backupRestoreRecoveryReady
+      .then(() =>
+        runRssAutoInboxSync(
+          { interactive: false },
+          {
+            captureToInbox: async ({ url, title }) => {
+              const captured = await captureUrlToInboxTarget(
+                { url, title },
+                'rss-auto-inbox',
+                { respectEnabledSetting: false, silent: true }
+              )
+              return { ok: Boolean(captured) }
+            }
+          }
+        )
+      )
+      .catch((error) => {
+        console.warn('[Curator] 后台 RSS 自动入库失败', error)
+      })
+  }
 })
 
 function setActionBadgeText(text: string): Promise<void> {

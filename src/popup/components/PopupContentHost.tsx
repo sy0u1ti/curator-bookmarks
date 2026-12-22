@@ -116,17 +116,14 @@ export function PopupContentHost() {
     onBookmarkToggleSelect: (bookmarkId, shiftKey) => {
       dispatchPopupContentAction({ action: 'toggle-select-bookmark', bookmarkId, shiftKey })
     },
-    onBookmarkSwipeSelect: (startBookmarkId, endBookmarkId, targetSelected, baseSelectedIds) => {
-      dispatchPopupContentAction({
-        action: 'swipe-select-bookmarks',
-        bookmarkId: endBookmarkId,
-        startBookmarkId,
-        targetSelected,
-        baseSelectedIds
-      })
+    onBookmarkSwipeSelect: (swipeSelection) => {
+      dispatchPopupContentAction({ action: 'swipe-select-bookmarks', swipeSelection })
     },
     onBatchAddReadLaterSelected: () => {
       dispatchPopupContentAction({ action: 'batch-read-later-selected' })
+    },
+    onBatchAiContextSelected: () => {
+      dispatchPopupContentAction({ action: 'batch-ai-context-selected' })
     },
     onBatchCopyMarkdownSelected: () => {
       dispatchPopupContentAction({ action: 'batch-copy-markdown-selected' })
@@ -154,6 +151,9 @@ export function PopupContentHost() {
     },
     onTagIndexChange: (tagIndex) => {
       dispatchPopupContentAction({ action: 'tag-index-updated', tagIndex })
+    },
+    onFolderAiContext: (folderId) => {
+      dispatchPopupContentAction({ action: 'folder-ai-context', folderId })
     },
     onFolderCopyMarkdown: (folderId) => {
       dispatchPopupContentAction({ action: 'folder-copy-markdown', folderId })

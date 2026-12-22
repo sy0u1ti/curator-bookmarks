@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { Button } from '../../ui/base/Button'
 import { Select } from '../../ui/base/Select'
 import { StatusMessage } from '../../ui/base/StatusMessage'
+import { RollingNumber } from '../../ui/motion/RollingNumber'
 import { handleDuplicateAction } from '../options-controller'
 import { useDuplicateControlsState } from './duplicate-controls-store.js'
 
@@ -35,19 +36,19 @@ export function DuplicateControls() {
     <dl className={SUMMARY_GRID_CLASS}>
       <div className={SUMMARY_PRIMARY_CLASS}>
         <dt className={SUMMARY_LABEL_ROW_CLASS}>重复分组</dt>
-        <dd className={SUMMARY_PRIMARY_VALUE_CLASS}>{state.summary.totalGroups}</dd>
+        <dd className={SUMMARY_PRIMARY_VALUE_CLASS}><RollingNumber text={state.summary.totalGroups} /></dd>
       </div>
       <div className={SUMMARY_PRIMARY_CLASS}>
         <dt className={SUMMARY_LABEL_ROW_CLASS}>可清理副本</dt>
-        <dd className={`${SUMMARY_PRIMARY_VALUE_CLASS} ${state.summary.deleteCandidates > 0 ? 'text-ds-warning-text' : ''}`}>{state.summary.deleteCandidates}</dd>
+        <dd className={`${SUMMARY_PRIMARY_VALUE_CLASS} ${state.summary.deleteCandidates > 0 ? 'text-ds-warning-text' : ''}`}><RollingNumber text={state.summary.deleteCandidates} /></dd>
       </div>
       <div className={SUMMARY_PRIMARY_CLASS}>
         <dt className={SUMMARY_LABEL_ROW_CLASS}>跨文件夹</dt>
-        <dd className={SUMMARY_PRIMARY_VALUE_CLASS}>{state.summary.crossFolderGroups}</dd>
+        <dd className={SUMMARY_PRIMARY_VALUE_CLASS}><RollingNumber text={state.summary.crossFolderGroups} /></dd>
       </div>
       <div className={SUMMARY_PRIMARY_CLASS}>
         <dt className={SUMMARY_LABEL_ROW_CLASS}>标题不同</dt>
-        <dd className={SUMMARY_PRIMARY_VALUE_CLASS}>{state.summary.titleVariantGroups}</dd>
+        <dd className={SUMMARY_PRIMARY_VALUE_CLASS}><RollingNumber text={state.summary.titleVariantGroups} /></dd>
       </div>
     </dl>
   )

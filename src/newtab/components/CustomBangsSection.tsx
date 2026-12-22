@@ -1,3 +1,4 @@
+import { scrollAreaRef } from '../../ui/base/scroll-area'
 import {
   memo,
   useCallback,
@@ -15,6 +16,7 @@ import { StableLabel, StatusMessage } from '../../ui/base/StatusMessage'
 import { Surface } from '../../ui/base/Surface'
 import { cx } from '../../ui/base/utils'
 import { Icon } from '../../ui/icons/Icon'
+import { RollingNumber } from '../../ui/motion/RollingNumber'
 import { useListExit } from '../../ui/motion/useListExit'
 import {
   CUSTOM_BANGS_STORAGE_KEY,
@@ -492,7 +494,7 @@ export const CustomBangsSection = memo(function CustomBangsSection() {
         <h2 id="settings-custom-bangs-title" className={TITLE_CLASS}>
           自定义快捷搜索 (!bang)
         </h2>
-        <span className={COUNT_CLASS}>{`${records.length}/${MAX_CUSTOM_BANGS}`}</span>
+        <span className={COUNT_CLASS}><RollingNumber text={records.length} />/{MAX_CUSTOM_BANGS}</span>
       </div>
 
       <Surface className={CARD_CLASS} variant="plain">
@@ -603,6 +605,7 @@ export const CustomBangsSection = memo(function CustomBangsSection() {
 
         {loaded && recordEntries.length > 0 ? (
           <ul
+            ref={scrollAreaRef}
             className={LIST_CLASS}
             style={{ '--list-exit-gap': '6px' } as CSSProperties}
             aria-label="已保存的自定义快捷搜索"

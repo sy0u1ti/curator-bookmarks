@@ -1,6 +1,13 @@
-import { useCallback, useState, type MouseEvent as ReactMouseEvent } from 'react'
+import { useCallback, useEffect, useRef, useState, type MouseEvent as ReactMouseEvent } from 'react'
 import { Icon } from '../../ui/icons/Icon'
-import { getBookmarkInitialStyle, matchesChromeDefaultFavicon } from '../../shared/favicon-cache'
+import {
+  clearFaviconMissing,
+  FAVICON_FAILURE_TTL_MS,
+  getBookmarkInitialStyle,
+  isFaviconKnownMissing,
+  markFaviconMissing,
+  matchesChromeDefaultFavicon
+} from '../../shared/favicon-cache'
 import { NumberPop } from '../../ui/motion/NumberPop'
 import type { BookmarkFolderCardViewModel } from '../newtab-bookmark-content-store'
 import {
@@ -29,15 +36,32 @@ export function BookmarkFolderCard({
   showTitles: boolean
 }) {
   const [failedSources, setFailedSources] = useState<ReadonlySet<string>>(() => new Set())
+  const failureTimers = useRef(new Map<string, ReturnType<typeof setTimeout>>())
   const markFailed = useCallback((src: string) => {
+    markFaviconMissing(src)
     setFailedSources((current) => {
-      if (current.has(src)) {
-        return current
-      }
+      if (current.has(src)) return current
       const next = new Set(current)
       next.add(src)
       return next
     })
+    const previous = failureTimers.current.get(src)
+    if (previous) clearTimeout(previous)
+    const timer = setTimeout(() => {
+      failureTimers.current.delete(src)
+      clearFaviconMissing(src)
+      setFailedSources((current) => {
+        if (!current.has(src)) return current
+        const next = new Set(current)
+        next.delete(src)
+        return next
+      })
+    }, FAVICON_FAILURE_TTL_MS)
+    failureTimers.current.set(src, timer)
+  }, [])
+  useEffect(() => () => {
+    for (const timer of failureTimers.current.values()) clearTimeout(timer)
+    failureTimers.current.clear()
   }, [])
 
   const previewIcons = folder.previewIcons || []
@@ -75,7 +99,7 @@ export function BookmarkFolderCard({
                   </span>
                 )
               }
-              const failed = !icon.src || failedSources.has(icon.src)
+              const failed = !icon.src || failedSources.has(icon.src) || isFaviconKnownMissing(icon.src)
               return (
                 <span className={FOLDER_PREVIEW_CELL_CLASS} data-preview-bookmark={icon.id} key={icon.id || `slot-${slotIndex}`}>
                   {failed ? (
@@ -94,7 +118,9 @@ export function BookmarkFolderCard({
                       decoding="async"
                       referrerPolicy="no-referrer"
                       onLoad={async event => {
-                        if (await matchesChromeDefaultFavicon(icon.src, event.currentTarget)) markFailed(icon.src)
+                        if (await matchesChromeDefaultFavicon(icon.src, event.currentTarget)) {
+                          markFailed(icon.src)
+                        }
                       }}
                       onError={() => {
                         markFailed(icon.src)

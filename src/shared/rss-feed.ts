@@ -6,6 +6,8 @@ export const RSS_CACHE_STORAGE_KEY = 'curatorNewtabRssCache'
 export const MAX_RSS_FEEDS = 12
 export const MAX_RSS_ITEMS_PER_FEED = 20
 export const MAX_RSS_READ_IDS = 500
+export const MAX_RSS_AUTO_COLLECTED_IDS = 600
+export const MAX_RSS_KEYWORD_FILTER_LENGTH = 160
 export const DEFAULT_RSS_REFRESH_MINUTES = 30
 export const MIN_RSS_REFRESH_MINUTES = 10
 export const MAX_RSS_REFRESH_MINUTES = 240
@@ -25,6 +27,9 @@ export interface RssFeedSubscription {
   siteUrl: string
   addedAt: number
   hasCustomTitle?: boolean
+  autoCaptureToInbox?: boolean
+  keywordFilter?: string
+  autoAddToReadLater?: boolean
 }
 
 export interface RssFeedsState {
@@ -33,6 +38,7 @@ export interface RssFeedsState {
   refreshMinutes: number
   feeds: RssFeedSubscription[]
   readItemIds: string[]
+  autoCollectedItemIds?: string[]
 }
 
 export interface RssFeedItem {
@@ -52,6 +58,9 @@ export interface RssFeedCacheEntry {
   fetchedAt: number
   items: RssFeedItem[]
   error: string
+  etag?: string
+  lastModified?: string
+  retryAfterAt?: number
 }
 
 export interface RssFeedCacheState {
@@ -137,16 +146,116 @@ export interface ParsedRssFeedDocument {
   }>
 }
 
+export interface RssFeedFetchSuccess {
+  ok: true
+  notModified?: false
+  document: ParsedRssFeedDocument
+  etag?: string
+  lastModified?: string
+  discoveredFeedUrl?: string
+}
+
+export interface RssFeedFetchNotModified {
+  ok: true
+  notModified: true
+  document?: undefined
+  etag?: string
+  lastModified?: string
+}
+
+export interface RssFeedFetchFailure {
+  ok: false
+  error: string
+  aborted?: boolean
+  status?: number
+  retryAfterMs?: number
+}
+
 export type RssFeedFetchResult =
-  | {
-      ok: true
-      document: ParsedRssFeedDocument
+  | RssFeedFetchSuccess
+  | RssFeedFetchNotModified
+  | RssFeedFetchFailure
+
+export interface FetchRssFeedOptions {
+  fetchImpl?: typeof fetch
+  timeoutMs?: number
+  signal?: AbortSignal
+  checkOriginPermission?: (originPattern: string) => Promise<boolean> | boolean
+  etag?: string
+  lastModified?: string
+  discoverFromHtml?: boolean
+}
+
+export interface DiscoveredRssFeedLink {
+  url: string
+  title: string
+  type: string
+}
+
+const MAX_RSS_RETRY_AFTER_MS = 24 * 60 * 60 * 1000
+const DISCOVERABLE_FEED_MIME_PATTERN = /\bapplication\/(?:rss\+xml|atom\+xml|feed\+json)\b/i
+
+/** Parse HTTP Retry-After header (seconds or HTTP-date), bounded to [1s, 24h]. */
+export function parseRssRetryAfterMs(headerValue: string | null | undefined, now = Date.now()): number | undefined {
+  const raw = String(headerValue || '').trim()
+  if (!raw) return undefined
+  if (/^\d+$/.test(raw)) {
+    const seconds = Number(raw)
+    if (!Number.isFinite(seconds) || seconds <= 0) return undefined
+    return Math.min(MAX_RSS_RETRY_AFTER_MS, Math.max(1000, seconds * 1000))
+  }
+  const parsedMs = Date.parse(raw)
+  if (!Number.isFinite(parsedMs)) return undefined
+  const delta = parsedMs - now
+  if (delta <= 0) return undefined
+  return Math.min(MAX_RSS_RETRY_AFTER_MS, Math.max(1000, delta))
+}
+
+/** Miniflux / NetNewsWire style HTML <link rel="alternate"> RSS/Atom/JSON Feed auto-discovery. */
+export function discoverRssFeedUrlsFromHtml(html: string, baseUrl: string): DiscoveredRssFeedLink[] {
+  const source = String(html || '').slice(0, 128 * 1024)
+  if (!source || !/<link\b/i.test(source)) return []
+
+  const results: DiscoveredRssFeedLink[] = []
+  const seen = new Set<string>()
+  const linkTagPattern = /<link\b([^>]*?)\/?>/gi
+  let match: RegExpExecArray | null
+
+  while ((match = linkTagPattern.exec(source)) !== null) {
+    const attrs = match[1] || ''
+    const rel = readHtmlAttribute(attrs, 'rel').toLowerCase()
+    if (!rel.split(/\s+/).includes('alternate')) continue
+    const type = readHtmlAttribute(attrs, 'type').toLowerCase()
+    if (!DISCOVERABLE_FEED_MIME_PATTERN.test(type)) continue
+    const rawHref = readHtmlAttribute(attrs, 'href')
+    if (!rawHref) continue
+    let resolved = ''
+    try {
+      resolved = new URL(rawHref, baseUrl).toString()
+    } catch {
+      continue
     }
-  | {
-      ok: false
-      error: string
-      aborted?: boolean
-    }
+    const validated = validateRssFeedUrl(resolved)
+    if (!validated.ok) continue
+    const key = validated.normalizedUrl.toLowerCase()
+    if (seen.has(key)) continue
+    seen.add(key)
+    results.push({
+      url: validated.normalizedUrl,
+      title: cleanText(readHtmlAttribute(attrs, 'title'), MAX_FEED_TITLE_LENGTH),
+      type
+    })
+    if (results.length >= 6) break
+  }
+
+  return results
+}
+
+function readHtmlAttribute(attrs: string, name: string): string {
+  const pattern = new RegExp(`(?:^|\\s)${name}\\s*=\\s*(?:"([^"]*)"|'([^']*)'|([^\\s"'=<>` + '`' + `]+))`, 'i')
+  const matched = pattern.exec(attrs)
+  return (matched?.[1] ?? matched?.[2] ?? matched?.[3] ?? '').trim()
+}
 
 function cleanText(raw: unknown, maxLength: number): string {
   return String(raw || '')
@@ -649,13 +758,22 @@ export function normalizeRssFeedsState(raw: unknown): RssFeedsState {
       const addedAt = Number.isFinite(Number(entry.addedAt)) && Number(entry.addedAt) > 0
         ? Math.round(Number(entry.addedAt))
         : 0
+      const autoCaptureToInbox = (rawFeed as Partial<RssFeedSubscription>).autoCaptureToInbox === true
+      const keywordFilter = cleanText(
+        (rawFeed as Partial<RssFeedSubscription>).keywordFilter,
+        MAX_RSS_KEYWORD_FILTER_LENGTH
+      )
+      const autoAddToReadLater = (rawFeed as Partial<RssFeedSubscription>).autoAddToReadLater === true
       feeds.push({
         id,
         url: validated.normalizedUrl,
         title,
         siteUrl,
         addedAt,
-        hasCustomTitle
+        hasCustomTitle,
+        ...(autoCaptureToInbox ? { autoCaptureToInbox: true } : null),
+        ...(keywordFilter ? { keywordFilter } : null),
+        ...(autoAddToReadLater ? { autoAddToReadLater: true } : null)
       })
       if (feeds.length >= MAX_RSS_FEEDS) {
         break
@@ -679,12 +797,29 @@ export function normalizeRssFeedsState(raw: unknown): RssFeedsState {
     }
   }
 
+  const autoCollectedItemIds: string[] = []
+  const seenCollectedIds = new Set<string>()
+  if (Array.isArray(candidate.autoCollectedItemIds)) {
+    for (const rawCollectedId of candidate.autoCollectedItemIds.slice(0, MAX_RAW_READ_ID_SCAN_LIMIT)) {
+      const id = cleanText(rawCollectedId, 96)
+      if (!id || seenCollectedIds.has(id)) {
+        continue
+      }
+      seenCollectedIds.add(id)
+      autoCollectedItemIds.push(id)
+      if (autoCollectedItemIds.length >= MAX_RSS_AUTO_COLLECTED_IDS) {
+        break
+      }
+    }
+  }
+
   return {
     version: 1,
     updatedAt,
     refreshMinutes,
     feeds,
-    readItemIds
+    readItemIds,
+    ...(autoCollectedItemIds.length > 0 ? { autoCollectedItemIds } : null)
   }
 }
 
@@ -743,13 +878,22 @@ export function normalizeRssCacheState(raw: unknown): RssFeedCacheState {
         })
       }
     }
+    const etag = cleanText(candidate.etag, 240)
+    const lastModified = cleanText(candidate.lastModified, 120)
+    const rawRetryAfterAt = Number(candidate.retryAfterAt)
+    const retryAfterAt = Number.isFinite(rawRetryAfterAt) && rawRetryAfterAt > 0
+      ? Math.round(rawRetryAfterAt)
+      : undefined
     entries[feedId] = {
       feedId,
       feedTitle,
       siteUrl,
       fetchedAt,
       items,
-      error
+      error,
+      ...(etag ? { etag } : null),
+      ...(lastModified ? { lastModified } : null),
+      ...(retryAfterAt ? { retryAfterAt } : null)
     }
   }
 
@@ -817,6 +961,108 @@ export function addRssFeedSubscription(
       updatedAt: nextMonotonicTimestamp(state.updatedAt, now),
       feeds: [...state.feeds, feed]
     }
+  }
+}
+
+export function parseRssKeywordFilter(rawFilter: string | undefined): string[] {
+  return String(rawFilter || '')
+    .split(/[,，;；\n]+/)
+    .map((part) => part.trim().toLowerCase())
+    .filter(Boolean)
+}
+
+export function matchesRssKeywordFilter(
+  item: Pick<RssFeedItem, 'title' | 'summary'>,
+  keywordFilter?: string
+): boolean {
+  const keywords = parseRssKeywordFilter(keywordFilter)
+  if (keywords.length === 0) {
+    return true
+  }
+  const haystack = `${String(item.title || '')} ${String(item.summary || '')}`.toLowerCase()
+  return keywords.some((keyword) => haystack.includes(keyword))
+}
+
+export function updateRssFeedAutomation(
+  state: RssFeedsState,
+  feedId: string,
+  patch: {
+    autoCaptureToInbox?: boolean
+    keywordFilter?: string
+    autoAddToReadLater?: boolean
+  },
+  now = Date.now()
+): { state: RssFeedsState; changed: boolean; feed: RssFeedSubscription | null } {
+  const existing = state.feeds.find((feed) => feed.id === feedId)
+  if (!existing) {
+    return { state, changed: false, feed: null }
+  }
+  const nextAutoCapture =
+    patch.autoCaptureToInbox !== undefined
+      ? Boolean(patch.autoCaptureToInbox)
+      : Boolean(existing.autoCaptureToInbox)
+  const nextKeywordFilter =
+    patch.keywordFilter !== undefined
+      ? cleanText(patch.keywordFilter, MAX_RSS_KEYWORD_FILTER_LENGTH)
+      : cleanText(existing.keywordFilter, MAX_RSS_KEYWORD_FILTER_LENGTH)
+  const nextAutoReadLater =
+    patch.autoAddToReadLater !== undefined
+      ? Boolean(patch.autoAddToReadLater)
+      : Boolean(existing.autoAddToReadLater)
+
+  const changed =
+    nextAutoCapture !== Boolean(existing.autoCaptureToInbox) ||
+    nextKeywordFilter !== cleanText(existing.keywordFilter, MAX_RSS_KEYWORD_FILTER_LENGTH) ||
+    nextAutoReadLater !== Boolean(existing.autoAddToReadLater)
+  if (!changed) {
+    return { state, changed: false, feed: existing }
+  }
+
+  const nextFeed: RssFeedSubscription = {
+    id: existing.id,
+    url: existing.url,
+    title: existing.title,
+    siteUrl: existing.siteUrl,
+    addedAt: existing.addedAt,
+    ...(existing.hasCustomTitle !== undefined ? { hasCustomTitle: existing.hasCustomTitle } : null),
+    ...(nextAutoCapture ? { autoCaptureToInbox: true } : null),
+    ...(nextKeywordFilter ? { keywordFilter: nextKeywordFilter } : null),
+    ...(nextAutoReadLater ? { autoAddToReadLater: true } : null)
+  }
+
+  return {
+    changed: true,
+    feed: nextFeed,
+    state: {
+      ...state,
+      updatedAt: nextMonotonicTimestamp(state.updatedAt, now),
+      feeds: state.feeds.map((feed) => (feed.id === feedId ? nextFeed : feed))
+    }
+  }
+}
+
+export function recordRssAutoCollectedItems(
+  state: RssFeedsState,
+  itemIds: readonly string[],
+  now = Date.now()
+): RssFeedsState {
+  const existing = Array.isArray(state.autoCollectedItemIds) ? state.autoCollectedItemIds : []
+  const seen = new Set(existing)
+  const additions: string[] = []
+  for (const raw of itemIds) {
+    const id = cleanText(raw, 96)
+    if (!id || seen.has(id)) continue
+    seen.add(id)
+    additions.push(id)
+  }
+  if (additions.length === 0) {
+    return state
+  }
+  const merged = [...additions, ...existing].slice(0, MAX_RSS_AUTO_COLLECTED_IDS)
+  return {
+    ...state,
+    updatedAt: nextMonotonicTimestamp(state.updatedAt, now),
+    autoCollectedItemIds: merged
   }
 }
 
@@ -980,12 +1226,15 @@ async function readBoundedResponseText(response: Response, maxBytes: number): Pr
 
 export async function fetchAndParseRssFeed(
   feedUrl: string,
-  options: {
-    fetchImpl?: typeof fetch
-    timeoutMs?: number
-    signal?: AbortSignal
-    checkOriginPermission?: (originPattern: string) => Promise<boolean> | boolean
-  } = {}
+  options?: Omit<FetchRssFeedOptions, 'etag' | 'lastModified'> & { etag?: undefined; lastModified?: undefined }
+): Promise<RssFeedFetchSuccess | RssFeedFetchFailure>
+export async function fetchAndParseRssFeed(
+  feedUrl: string,
+  options: FetchRssFeedOptions
+): Promise<RssFeedFetchResult>
+export async function fetchAndParseRssFeed(
+  feedUrl: string,
+  options: FetchRssFeedOptions = {}
 ): Promise<RssFeedFetchResult> {
   const validated = validateRssFeedUrl(feedUrl)
   if (!('normalizedUrl' in validated)) {
@@ -1043,6 +1292,13 @@ export async function fetchAndParseRssFeed(
     let currentUrl = validated.normalizedUrl
     let currentOriginPattern = validated.originPattern
     let response: Response | null = null
+    const requestHeaders: Record<string, string> = {
+      Accept: 'application/rss+xml, application/atom+xml, application/feed+json, application/xml, text/xml;q=0.9, */*;q=0.5'
+    }
+    const cleanedEtag = cleanText(options.etag, 240)
+    const cleanedLastModified = cleanText(options.lastModified, 120)
+    if (cleanedEtag) requestHeaders['If-None-Match'] = cleanedEtag
+    if (cleanedLastModified) requestHeaders['If-Modified-Since'] = cleanedLastModified
 
     for (let redirectHop = 0; redirectHop <= MAX_RSS_REDIRECTS; redirectHop += 1) {
       const hopResponse = await fetchImpl(currentUrl, {
@@ -1050,9 +1306,7 @@ export async function fetchAndParseRssFeed(
         credentials: 'omit',
         referrerPolicy: 'no-referrer',
         redirect: 'manual',
-        headers: {
-          Accept: 'application/rss+xml, application/atom+xml, application/feed+json, application/xml, text/xml;q=0.9, */*;q=0.5'
-        },
+        headers: requestHeaders,
         signal: controller.signal
       })
 
@@ -1109,15 +1363,74 @@ export async function fetchAndParseRssFeed(
       }
       currentUrl = finalUrlCheck.normalizedUrl
     }
-    if (!response.ok) {
-      return { ok: false, error: `拉取订阅失败（HTTP ${response.status}）。` }
+
+    const responseEtag = cleanText(response.headers?.get?.('etag'), 240) || cleanedEtag || undefined
+    const responseLastModified = cleanText(response.headers?.get?.('last-modified'), 120) || cleanedLastModified || undefined
+
+    // Conditional GET hit: 0 bytes downloaded, 0 XML parsing work.
+    if (response.status === 304) {
+      return {
+        ok: true,
+        notModified: true,
+        ...(responseEtag ? { etag: responseEtag } : null),
+        ...(responseLastModified ? { lastModified: responseLastModified } : null)
+      }
     }
+
+    if (!response.ok) {
+      const retryAfterMs = (response.status === 429 || response.status === 503)
+        ? parseRssRetryAfterMs(response.headers?.get?.('retry-after'))
+        : undefined
+      return {
+        ok: false,
+        status: response.status,
+        ...(retryAfterMs ? { retryAfterMs } : null),
+        error: response.status === 429
+          ? '订阅源请求过于频繁（HTTP 429），已自动延后下次拉取。'
+          : `拉取订阅失败（HTTP ${response.status}）。`
+      }
+    }
+
     const rawText = await readBoundedResponseText(response, MAX_RSS_RESPONSE_BYTES)
     const parsed = parseRssOrAtomFeed(rawText, currentUrl)
-    if (!parsed) {
-      return { ok: false, error: '返回内容不是有效的 RSS、Atom 或 JSON Feed 格式。' }
+    if (parsed) {
+      return {
+        ok: true,
+        document: parsed,
+        ...(responseEtag ? { etag: responseEtag } : null),
+        ...(responseLastModified ? { lastModified: responseLastModified } : null)
+      }
     }
-    return { ok: true, document: parsed }
+
+    if (options.discoverFromHtml) {
+      const discovered = discoverRssFeedUrlsFromHtml(rawText, currentUrl)
+      for (const candidate of discovered) {
+        const candidateCheck = validateRssFeedUrl(candidate.url)
+        if (!candidateCheck.ok || candidateCheck.normalizedUrl === currentUrl) continue
+        if (candidateCheck.originPattern !== currentOriginPattern) {
+          const permitted = await hasOriginPermission(candidateCheck.originPattern)
+          if (!permitted) continue
+        }
+        const discoveredResult = await fetchAndParseRssFeed(candidateCheck.normalizedUrl, {
+          fetchImpl,
+          timeoutMs,
+          signal: controller.signal,
+          checkOriginPermission: options.checkOriginPermission,
+          discoverFromHtml: false
+        })
+        if (discoveredResult.ok && discoveredResult.document) {
+          return {
+            ok: true,
+            document: discoveredResult.document,
+            ...(discoveredResult.etag ? { etag: discoveredResult.etag } : null),
+            ...(discoveredResult.lastModified ? { lastModified: discoveredResult.lastModified } : null),
+            discoveredFeedUrl: candidateCheck.normalizedUrl
+          }
+        }
+      }
+    }
+
+    return { ok: false, error: '返回内容不是有效的 RSS、Atom 或 JSON Feed 格式。' }
   } catch (error) {
     if (controller.signal.aborted) {
       return {

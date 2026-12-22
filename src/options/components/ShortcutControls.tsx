@@ -1,6 +1,7 @@
 import { AiProviderCard } from '../../ui/ai/AiProviderCard'
 import { Button } from '../../ui/base/Button'
-import { StableLabel, StatusMessage } from '../../ui/base/StatusMessage'
+import { StatusMessage } from '../../ui/base/StatusMessage'
+import { StatusPill, type StatusPillTone } from '../../ui/base/StatusPill'
 import { Icon } from '../../ui/icons/Icon'
 import { handleShortcutAction } from '../options-controller'
 import {
@@ -15,14 +16,7 @@ import {
 import { ShortcutList } from './ShortcutList.js'
 import { useShortcutControlsState } from './shortcut-store.js'
 
-const SHORTCUT_STATUS_BASE_CLASS =
-  'inline-flex min-h-6 shrink-0 items-center justify-center whitespace-nowrap rounded-full border px-2.5 text-xs font-medium leading-none tracking-[0] transition-colors duration-ds-standard ease-ds-standard motion-reduce:transition-none'
-const SHORTCUT_STATUS_TONE_CLASSES: Record<string, string> = {
-  danger: 'border-ds-danger/35 bg-ds-danger-soft text-ds-danger-text',
-  muted: 'border-ds-border bg-ds-page text-ds-text-secondary',
-  success: 'border-ds-success/35 bg-ds-success-soft text-ds-success-text',
-  warning: 'border-ds-warning/35 bg-ds-warning-soft text-ds-warning-text'
-}
+const SHORTCUT_STATUS_RESERVE = ['读取中…', '读取失败', '已同步'] as const
 const SHORTCUT_ACTIONS_CLASS =
   `${AI_SETTINGS_FOOTER_CLASS} max-[760px]:flex-col max-[760px]:items-stretch`
 const SHORTCUT_ACTION_BUTTON_CLASS = 'max-[760px]:w-full'
@@ -33,12 +27,11 @@ const shortcutTitle = <h2 className={AI_SETTINGS_TITLE_CLASS}>快捷键</h2>
 export function ShortcutControls() {
   const state = useShortcutControlsState()
   const bodyError = state.list.kind === 'error'
-  const resolvedTone = state.loading ? 'muted' : state.statusTone
-  const statusClassName = [
-    SHORTCUT_STATUS_BASE_CLASS,
-    SHORTCUT_STATUS_TONE_CLASSES[resolvedTone] || SHORTCUT_STATUS_TONE_CLASSES.muted,
-    bodyError ? 'invisible' : ''
-  ].join(' ')
+  const rawTone = state.loading ? 'muted' : state.statusTone
+  const resolvedTone: StatusPillTone =
+    rawTone === 'danger' || rawTone === 'success' || rawTone === 'warning' || rawTone === 'neutral'
+      ? rawTone
+      : 'muted'
 
   return (
     <AiProviderCard
@@ -51,9 +44,12 @@ export function ShortcutControls() {
         </StatusMessage>
       }
       status={
-        <span className={statusClassName} aria-hidden={bodyError || undefined}>
-          <StableLabel text={state.statusLabel} reserve={['读取中…', '读取失败', '已同步']} />
-        </span>
+        <StatusPill
+          text={state.statusLabel}
+          tone={resolvedTone}
+          reserve={SHORTCUT_STATUS_RESERVE}
+          hidden={bodyError}
+        />
       }
       headerClassName={AI_SETTINGS_HEADER_CLASS}
       iconName={false}

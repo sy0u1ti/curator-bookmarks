@@ -1,6 +1,7 @@
 import { Select as BaseSelect } from '@base-ui/react/select'
 import {
   useCallback,
+  useDeferredValue,
   useId,
   useLayoutEffect,
   useMemo,
@@ -12,6 +13,7 @@ import {
 } from 'react'
 import { Icon } from '../icons/Icon'
 import { MenuHighlightTracker } from '../motion/MenuHighlightTracker'
+import { HighlightedText } from './HighlightedText'
 import { cx } from './utils'
 import { assignRef, findPropertyDescriptor, restorePropertyDescriptor } from './input-sync'
 import { InputStateCommit } from './InputStateCommit'
@@ -91,6 +93,8 @@ export function Select({
   const [disabledState, setDisabledState] = useState(() => Boolean(disabledProp))
   const [portalState, setPortalState] = useState<'closed' | 'open' | 'closing'>('closed')
   const [searchQuery, setSearchQuery] = useState('')
+  const deferredSearchQuery = useDeferredValue(searchQuery)
+  const normalizedSearchQuery = deferredSearchQuery.trim().toLowerCase()
   const inputElementRef = useRef<HTMLInputElement | null>(null)
   const popupRef = useRef<HTMLDivElement | null>(null)
   const valueRef = useRef<string | null>(value !== undefined ? value : resolvedDefaultValue)
@@ -103,6 +107,19 @@ export function Select({
   const optionLabelByValue = useMemo(
     () => new Map(options.map((option) => [option.value, option.label])),
     [options]
+  )
+  const visibleOptions = useMemo(
+    () => normalizedSearchQuery
+      ? options.filter((option) => {
+          const haystack = (
+            option.searchText ??
+            (typeof option.label === 'string' ? option.label : option.value)
+          ).toLowerCase()
+          return haystack.includes(normalizedSearchQuery) ||
+            option.value.toLowerCase().includes(normalizedSearchQuery)
+        })
+      : options,
+    [normalizedSearchQuery, options]
   )
 
   const commitInputState = () => {
@@ -241,7 +258,7 @@ export function Select({
           >
             <BaseSelect.Popup
               ref={popupRef}
-              data-filtering={searchQuery.trim() ? 'true' : undefined}
+              data-filtering={normalizedSearchQuery ? 'true' : undefined}
               render={<SurfaceMaterial />}
               {...popupAttributes}
               className={unstyled ? cx('base-select-popup t-dropdown overflow-y-auto overscroll-contain curator-menu-has-highlight relative', popupClassName) : cx(
@@ -249,7 +266,7 @@ export function Select({
                 popupClassName
               )}
             >
-              <MenuHighlightTracker containerRef={popupRef} selector="[data-highlighted]" syncKey={searchQuery} />
+              <MenuHighlightTracker containerRef={popupRef} selector="[data-highlighted]" syncKey={deferredSearchQuery} />
               {(searchable === true || (searchable === 'auto' && options.length >= 10)) ? (
                 <div className="sticky top-0 z-10 mb-1 border-b border-ds-border-subtle bg-ds-surface-1 pb-1">
                   <div className="relative flex items-center">
@@ -259,50 +276,59 @@ export function Select({
                       value={searchQuery}
                       onChange={(event) => setSearchQuery(event.target.value)}
                       onKeyDown={(event) => {
+                        if (event.key === 'Escape' && searchQuery) {
+                          event.preventDefault()
+                          event.stopPropagation()
+                          setSearchQuery('')
+                          return
+                        }
                         if (event.key !== 'Escape' && event.key !== 'ArrowDown' && event.key !== 'ArrowUp' && event.key !== 'Enter') {
                           event.stopPropagation()
                         }
                       }}
                       placeholder={searchPlaceholder}
                       aria-label={searchPlaceholder}
-                      className="h-8 w-full rounded-ds-sm border border-ds-border-subtle bg-ds-app pl-7 pr-2 text-xs text-ds-text-primary outline-none placeholder:text-ds-text-muted focus:border-ds-border-hover"
+                      className="h-8 w-full rounded-ds-sm border border-ds-border-subtle bg-ds-app pl-7 pr-7 text-xs text-ds-text-primary outline-none placeholder:text-ds-text-muted focus:border-ds-border-hover"
                     />
+                    {searchQuery ? (
+                      <button
+                        type="button"
+                        aria-label="清空搜索"
+                        onMouseDown={(event) => event.preventDefault()}
+                        onClick={() => setSearchQuery('')}
+                        className="absolute right-1.5 inline-flex size-5 items-center justify-center rounded-ds-xs text-ds-text-muted transition-colors duration-ds-fast hover:bg-ds-hover hover:text-ds-text-primary"
+                      >
+                        <Icon name="X" size={12} aria-hidden="true" />
+                      </button>
+                    ) : null}
                   </div>
                 </div>
               ) : null}
               <BaseSelect.List className={cx('base-select-list', listClassName ?? (unstyled ? undefined : 'contents'))}>
-                {(() => {
-                  const normalized = searchQuery.trim().toLowerCase()
-                  const visibleOptions = normalized
-                    ? options.filter((option) => {
-                        const haystack = (option.searchText ?? (typeof option.label === 'string' ? option.label : option.value)).toLowerCase()
-                        return haystack.includes(normalized) || option.value.toLowerCase().includes(normalized)
-                      })
-                    : options
-                  if (!visibleOptions.length) {
-                    return (
-                      <div role="status" className="px-3 py-2 text-xs text-ds-text-muted">
-                        未找到匹配「{searchQuery.trim()}」的选项
-                      </div>
-                    )
-                  }
-                  return visibleOptions.map((option) => (
-                    <BaseSelect.Item
-                      key={option.value}
-                      value={option.value}
-                      disabled={option.disabled}
-                      className={itemClassNameResolver ?? cx(
-                        'base-select-option relative z-[1] flex min-h-8 cursor-default items-center justify-between gap-3 rounded-ds-sm px-2.5 py-1.5 text-sm outline-none transition-colors duration-ds-fast ease-ds-standard data-[disabled]:opacity-45 motion-reduce:transition-none',
-                        itemClassName
-                      )}
-                    >
-                      <BaseSelect.ItemText>{option.label}</BaseSelect.ItemText>
-                      <BaseSelect.ItemIndicator className="base-select-indicator inline-flex shrink-0">
-                        <Icon name="Check" size={14} aria-hidden="true" />
-                      </BaseSelect.ItemIndicator>
-                    </BaseSelect.Item>
-                  ))
-                })()}
+                {!visibleOptions.length ? (
+                  <div role="status" className="px-3 py-2 text-xs text-ds-text-muted">
+                    未找到匹配「{deferredSearchQuery.trim()}」的选项
+                  </div>
+                ) : visibleOptions.map((option) => (
+                  <BaseSelect.Item
+                    key={option.value}
+                    value={option.value}
+                    disabled={option.disabled}
+                    className={itemClassNameResolver ?? cx(
+                      'base-select-option relative z-[1] flex min-h-8 cursor-default items-center justify-between gap-3 rounded-ds-sm px-2.5 py-1.5 text-sm outline-none transition-colors duration-ds-fast ease-ds-standard data-[disabled]:opacity-45 motion-reduce:transition-none',
+                      itemClassName
+                    )}
+                  >
+                    <BaseSelect.ItemText>
+                      {normalizedSearchQuery && typeof option.label === 'string'
+                        ? <HighlightedText text={option.label} terms={[normalizedSearchQuery]} />
+                        : option.label}
+                    </BaseSelect.ItemText>
+                    <BaseSelect.ItemIndicator className="base-select-indicator inline-flex shrink-0">
+                      <Icon name="Check" size={14} aria-hidden="true" />
+                    </BaseSelect.ItemIndicator>
+                  </BaseSelect.Item>
+                ))}
               </BaseSelect.List>
             </BaseSelect.Popup>
           </BaseSelect.Positioner>

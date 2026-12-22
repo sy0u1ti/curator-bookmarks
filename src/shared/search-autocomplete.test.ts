@@ -411,3 +411,60 @@ test('search autocomplete suggests read-later for has:, -has:, and Chinese 状�
   const applied = applySearchAutocompleteItem('状态:待', zhWait.active!, zhWait.items[0]!)
   assert.equal(applied.nextQuery, '状态:read-later ')
 })
+
+test('search autocomplete supports pinyin initials/full, diacritic folding, and multi-word acronyms', () => {
+  const source = buildSearchAutocompleteSource({
+    bookmarks: [
+      { id: 'b1', url: 'https://react.dev/learn', parentId: 'f1' },
+      { id: 'b2', url: 'https://github.com/facebook/react', parentId: 'f2' }
+    ],
+    folders: [
+      { id: 'f1', title: '前端 开发', path: '书签栏 / 前端 开发', count: 1 },
+      { id: 'f2', title: '开源项目', path: '书签栏 / 开源项目', count: 2 },
+      { id: 'f3', title: 'Café Résumé', path: '书签栏 / Café Résumé', count: 1 }
+    ],
+    tagIndex: {
+      version: 1,
+      updatedAt: 1,
+      records: {
+        b1: normalizeBookmarkTagRecord({
+          bookmarkId: 'b1',
+          url: 'https://react.dev/learn',
+          title: 'React',
+          path: '书签栏 / 前端 开发',
+          manualTags: ['前端工具', 'café', 'React Native'],
+          tags: [],
+          source: 'manual',
+          updatedAt: 1
+        })!
+      }
+    }
+  })
+
+  // Pinyin initials & full pinyin for tags
+  const tagInitials = getSearchAutocompleteSuggestions('#qdgj', 5, source)
+  assert.equal(tagInitials.items[0]?.insertValue, '前端工具')
+  assert.equal(tagInitials.items[0]?.highlightTerm, '前端工具')
+
+  // Diacritic folding for tags and folders
+  const tagCafe = getSearchAutocompleteSuggestions('#cafe', 5, source)
+  assert.equal(tagCafe.items[0]?.insertValue, 'café')
+  const folderResume = getSearchAutocompleteSuggestions('in:resume', 9, source)
+  assert.equal(folderResume.items[0]?.insertValue, 'Café Résumé')
+
+  // Pinyin initials for folders
+  const folderPinyin = getSearchAutocompleteSuggestions('in:kyxm', 7, source)
+  assert.equal(folderPinyin.items[0]?.insertValue, '开源项目')
+  assert.equal(folderPinyin.items[0]?.highlightTerm, '开源项目')
+
+  // Pinyin initials for Chinese enum aliases
+  const hasPinyin = getSearchAutocompleteSuggestions('has:shyd', 8, source)
+  assert.equal(hasPinyin.items[0]?.insertValue, 'read-later')
+  assert.equal(hasPinyin.items[0]?.highlightTerm, '稍后阅读')
+
+  // Multi-word acronym matching (rn -> React Native, rl -> read-later)
+  const tagAcronym = getSearchAutocompleteSuggestions('#rn', 3, source)
+  assert.equal(tagAcronym.items[0]?.insertValue, 'React Native')
+  const hasAcronym = getSearchAutocompleteSuggestions('has:rl', 6, source)
+  assert.equal(hasAcronym.items[0]?.insertValue, 'read-later')
+})

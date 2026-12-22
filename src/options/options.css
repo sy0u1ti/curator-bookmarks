@@ -6,7 +6,6 @@ html[data-curator-surface="options"] {
 html {
   background: var(--ds-bg-page);
   overflow: hidden;
-  scrollbar-gutter: stable;
 }
 
 html,
@@ -172,58 +171,6 @@ body {
 .options-shell aside,
 .options-mobile-sidebar {
   scrollbar-gutter: stable;
-}
-
-@supports not selector(::-webkit-scrollbar) {
-  .options-shell,
-  .options-main-scroll,
-  .options-shell aside,
-  .options-mobile-sidebar {
-    scrollbar-width: thin;
-    scrollbar-color: var(--ds-border-hover) transparent;
-  }
-}
-
-.options-shell::-webkit-scrollbar,
-.options-main-scroll::-webkit-scrollbar,
-.options-shell aside::-webkit-scrollbar,
-.options-mobile-sidebar::-webkit-scrollbar {
-  width: 10px;
-  height: 10px;
-}
-
-.options-shell::-webkit-scrollbar-button,
-.options-main-scroll::-webkit-scrollbar-button,
-.options-shell aside::-webkit-scrollbar-button,
-.options-mobile-sidebar::-webkit-scrollbar-button {
-  display: none;
-  width: 0;
-  height: 0;
-}
-
-.options-shell::-webkit-scrollbar-track,
-.options-main-scroll::-webkit-scrollbar-track,
-.options-shell aside::-webkit-scrollbar-track,
-.options-mobile-sidebar::-webkit-scrollbar-track {
-  background: transparent;
-}
-
-.options-shell::-webkit-scrollbar-thumb,
-.options-main-scroll::-webkit-scrollbar-thumb,
-.options-shell aside::-webkit-scrollbar-thumb,
-.options-mobile-sidebar::-webkit-scrollbar-thumb {
-  border: 3px solid transparent;
-  border-radius: var(--ds-radius-full);
-  background: var(--ds-scrollbar-thumb);
-  background-clip: padding-box;
-}
-
-.options-shell::-webkit-scrollbar-thumb:hover,
-.options-main-scroll::-webkit-scrollbar-thumb:hover,
-.options-shell aside::-webkit-scrollbar-thumb:hover,
-.options-mobile-sidebar::-webkit-scrollbar-thumb:hover {
-  background: var(--ds-scrollbar-thumb-hover);
-  background-clip: padding-box;
 }
 
 .options-mobile-sidebar nav {
@@ -610,6 +557,16 @@ body {
 
 .options-run-action-slot > * {
   grid-area: 1 / 1;
+  transition:
+    opacity var(--ds-motion-fast) var(--ds-ease-standard),
+    visibility var(--ds-motion-fast) var(--ds-ease-standard);
+  transition-behavior: allow-discrete;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .options-run-action-slot > * {
+    transition: none;
+  }
 }
 
 .options-run-action-slot button {
@@ -640,7 +597,7 @@ body {
     scroll-behavior: auto !important;
   }
 
-  .options-shell :where(.t-text-swap-value, .t-number-value) {
+  .options-shell :where(.t-text-swap-value, .t-number-value, .t-roll-current, .curator-stable-label-text, .curator-status-message-content) {
     transform: none !important;
   }
 

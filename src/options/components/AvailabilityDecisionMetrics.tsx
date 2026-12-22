@@ -1,3 +1,4 @@
+import { RollingNumber } from '../../ui/motion/RollingNumber'
 import {
   useAvailabilityDecisionMetrics
 } from './availability-overview-store.js'
@@ -32,7 +33,7 @@ export function AvailabilityDecisionMetrics() {
       {metrics.map((metric) => (
         <div key={metric.key} className={AVAILABILITY_DECISION_ITEM_CLASS}>
           <dt className={AVAILABILITY_DECISION_LABEL_CLASS}>{metric.label}</dt>
-          <dd className={AVAILABILITY_DECISION_VALUE_CLASS}>{state[metric.key]}</dd>
+          <dd className={AVAILABILITY_DECISION_VALUE_CLASS}><RollingNumber text={state[metric.key]} /></dd>
         </div>
       ))}
     </dl>

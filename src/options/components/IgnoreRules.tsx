@@ -1,5 +1,6 @@
 import { displayUrl } from '../../shared/text.js'
 import { Button } from '../../ui/base/Button'
+import { RollingNumber } from '../../ui/motion/RollingNumber'
 import { useListExit } from '../../ui/motion/useListExit'
 import { handleIgnoreRuleAction } from '../options-controller'
 import { useIgnoreRulesState } from './ignore-rules-store.js'
@@ -139,12 +140,12 @@ function IgnoreRulesSummary({ state }: { state: IgnoreRulesSummaryState }) {
     <dl className={IGNORE_SUMMARY_GRID_CLASS}>
       <div className={IGNORE_SUMMARY_ITEM_CLASS}>
         <dt className={IGNORE_SUMMARY_LABEL_CLASS}>规则总数</dt>
-        <dd className={IGNORE_SUMMARY_VALUE_CLASS}>{total}</dd>
+        <dd className={IGNORE_SUMMARY_VALUE_CLASS}><RollingNumber text={total} /></dd>
       </div>
       {ignoreSummaryMetrics.map((metric) => (
         <div className={IGNORE_SUMMARY_ITEM_CLASS} key={metric.key}>
           <dt className={IGNORE_SUMMARY_LABEL_CLASS}>{metric.label}</dt>
-          <dd className={IGNORE_SUMMARY_VALUE_CLASS}>{state[metric.key]}</dd>
+          <dd className={IGNORE_SUMMARY_VALUE_CLASS}><RollingNumber text={state[metric.key]} /></dd>
         </div>
       ))}
     </dl>

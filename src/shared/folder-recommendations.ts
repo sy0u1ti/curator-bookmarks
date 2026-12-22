@@ -103,6 +103,46 @@ function canonicalizePathSegments(rawPath: string): string[] {
   return segments
 }
 
+const MULTI_PART_PUBLIC_SUFFIXES = new Set([
+  // Common ccTLD 2nd-level public suffixes
+  'co.uk', 'org.uk', 'ac.uk', 'gov.uk', 'me.uk', 'net.uk',
+  'com.cn', 'net.cn', 'org.cn', 'gov.cn', 'edu.cn', 'ac.cn',
+  'co.jp', 'ne.jp', 'or.jp', 'ac.jp', 'go.jp', 'ed.jp',
+  'com.tw', 'org.tw', 'edu.tw', 'gov.tw', 'net.tw',
+  'com.hk', 'org.hk', 'edu.hk', 'gov.hk', 'net.hk',
+  'com.sg', 'org.sg', 'edu.sg', 'gov.sg',
+  'com.au', 'org.au', 'edu.au', 'gov.au', 'net.au',
+  'co.kr', 'or.kr', 'go.kr', 'ac.kr', 'ne.kr',
+  'com.br', 'org.br', 'gov.br', 'com.mx', 'co.in', 'co.nz', 'co.za', 'com.my', 'com.tr', 'com.ru',
+  // Mozilla PSL private multi-tenant hosting suffixes: distinct subdomains belong to distinct authors
+  'github.io', 'gitlab.io', 'vercel.app', 'netlify.app', 'pages.dev', 'workers.dev',
+  'web.app', 'firebaseapp.com', 'herokuapp.com', 'onrender.com', 'fly.dev', 'railway.app',
+  'readthedocs.io', 'readthedocs.org', 'blogspot.com', 'wordpress.com', 'substack.com',
+  'notion.site', 'gitbook.io', 'carrd.co', 'gumroad.com', 'yuque.com', 'feishu.cn'
+])
+
+const SIBLING_REGISTRABLE_DOMAIN_WEIGHT = 0.65
+
+/**
+ * Extracts the registrable domain (eTLD+1) using Mozilla Public Suffix List rules,
+ * keeping multi-tenant hosting platforms (like *.github.io, *.vercel.app) isolated
+ * per tenant while grouping first-party subdomains (docs.github.com -> github.com).
+ */
+export function extractRegistrableDomain(rawDomain: string): string {
+  const domain = String(rawDomain || '').trim().toLowerCase().replace(/^www\./, '').replace(/\.$/, '')
+  if (!domain) return ''
+  if (domain === 'localhost' || /^\d{1,3}(?:\.\d{1,3}){3}$/.test(domain) || domain.includes(':')) {
+    return domain
+  }
+  const labels = domain.split('.').filter(Boolean)
+  if (labels.length <= 2) return labels.join('.')
+  const lastTwo = `${labels[labels.length - 2]}.${labels[labels.length - 1]}`
+  if (MULTI_PART_PUBLIC_SUFFIXES.has(lastTwo)) {
+    return labels.slice(-3).join('.')
+  }
+  return lastTwo
+}
+
 function resolveBookmarkDomain(item: { url?: string; domain?: string }): string {
   const explicit = String(item.domain || '').trim().toLowerCase().replace(/^www\./, '')
   if (explicit) return explicit
@@ -306,16 +346,22 @@ export function computeRecommendedFolders({
 
   if (targets.length > 0 && allBookmarks.length > 0) {
     const targetDomainWeights = new Map<string, number>()
+    const targetRegistrableWeights = new Map<string, number>()
     for (const target of targets) {
       const domain = resolveBookmarkDomain(target)
       if (!domain) continue
       targetDomainWeights.set(domain, (targetDomainWeights.get(domain) || 0) + 1)
+      const registrable = extractRegistrableDomain(domain)
+      if (registrable) {
+        targetRegistrableWeights.set(registrable, (targetRegistrableWeights.get(registrable) || 0) + 1)
+      }
     }
 
     if (targetDomainWeights.size > 0) {
       const totalTargetsWithDomain = Array.from(targetDomainWeights.values()).reduce((sum, count) => sum + count, 0)
       const folderTotals = new Map<string, number>()
       const folderSameDomainRaw = new Map<string, number>()
+      const folderExactDomainRaw = new Map<string, number>()
       const folderWeightedHits = new Map<string, number>()
 
       for (const bookmark of allBookmarks) {
@@ -326,16 +372,24 @@ export function computeRecommendedFolders({
         folderTotals.set(parentId, (folderTotals.get(parentId) || 0) + 1)
         const domain = resolveBookmarkDomain(bookmark)
         if (!domain) continue
-        const weight = targetDomainWeights.get(domain)
-        if (!weight) continue
+        const exactWeight = targetDomainWeights.get(domain) || 0
+        const registrable = extractRegistrableDomain(domain)
+        const registrableTotalWeight = registrable ? (targetRegistrableWeights.get(registrable) || 0) : 0
+        const siblingWeight = Math.max(0, registrableTotalWeight - exactWeight)
+        const combinedWeight = exactWeight + siblingWeight * SIBLING_REGISTRABLE_DOMAIN_WEIGHT
+        if (combinedWeight <= 0) continue
         folderSameDomainRaw.set(parentId, (folderSameDomainRaw.get(parentId) || 0) + 1)
-        folderWeightedHits.set(parentId, (folderWeightedHits.get(parentId) || 0) + weight)
+        if (exactWeight > 0) {
+          folderExactDomainRaw.set(parentId, (folderExactDomainRaw.get(parentId) || 0) + 1)
+        }
+        folderWeightedHits.set(parentId, (folderWeightedHits.get(parentId) || 0) + combinedWeight)
       }
 
       const domainCandidates: Array<{
         folder: RecommendationFolderCandidate
         weightedShare: number
         rawMatches: number
+        exactMatches: number
       }> = []
 
       for (const [folderId, rawMatches] of folderSameDomainRaw.entries()) {
@@ -344,13 +398,21 @@ export function computeRecommendedFolders({
         if (!folder) continue
         const totalInFolder = Math.max(1, folderTotals.get(folderId) || rawMatches)
         const weightedHits = folderWeightedHits.get(folderId) || rawMatches
-        const weightedShare = weightedHits / (totalInFolder * totalTargetsWithDomain)
-        domainCandidates.push({ folder, weightedShare, rawMatches })
+        // Laplace-smoothed Bayesian domain affinity prevents tiny 2-item
+        // coincidences from outranking mature dedicated folders (e.g. 9/10).
+        const weightedShare = weightedHits / ((totalInFolder + 1) * totalTargetsWithDomain)
+        domainCandidates.push({
+          folder,
+          weightedShare,
+          rawMatches,
+          exactMatches: folderExactDomainRaw.get(folderId) || 0
+        })
       }
 
       domainCandidates.sort(
         (a, b) =>
           b.weightedShare - a.weightedShare ||
+          b.exactMatches - a.exactMatches ||
           b.rawMatches - a.rawMatches ||
           a.folder.title.localeCompare(b.folder.title, 'zh-CN')
       )

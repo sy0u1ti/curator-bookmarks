@@ -150,20 +150,40 @@ interface MathToken {
 
 const MATH_CONSTANTS: Record<string, number> = {
   pi: Math.PI,
+  tau: Math.PI * 2,
   e: Math.E
 }
 
 const UNARY_MATH_FUNCTIONS: Record<string, (operand: number) => number> = {
   sqrt: (operand) => Math.sqrt(operand),
+  cbrt: (operand) => Math.cbrt(operand),
   abs: (operand) => Math.abs(operand),
   round: (operand) => Math.round(operand),
   floor: (operand) => Math.floor(operand),
   ceil: (operand) => Math.ceil(operand),
+  trunc: (operand) => Math.trunc(operand),
+  sign: (operand) => Math.sign(operand),
   sin: (operand) => Math.sin(operand),
   cos: (operand) => Math.cos(operand),
   tan: (operand) => Math.tan(operand),
   log: (operand) => Math.log10(operand),
-  ln: (operand) => Math.log(operand)
+  log10: (operand) => Math.log10(operand),
+  log2: (operand) => Math.log2(operand),
+  ln: (operand) => Math.log(operand),
+  exp: (operand) => Math.exp(operand)
+}
+
+const MAX_FACTORIAL_INPUT = 170
+
+function computeFactorial(value: number): number {
+  if (!Number.isInteger(value) || value < 0 || value > MAX_FACTORIAL_INPUT) {
+    throw new Error('Invalid factorial operand')
+  }
+  let result = 1
+  for (let factor = 2; factor <= value; factor += 1) {
+    result *= factor
+  }
+  return result
 }
 
 function normalizeMathOperators(rawInput: string): string {
@@ -177,6 +197,7 @@ function normalizeMathOperators(rawInput: string): string {
     .replace(/，/g, ',')
     .replace(/％/g, '%')
     .replace(/＾/g, '^')
+    .replace(/！/g, '!')
 }
 
 function tokenizeMathExpression(input: string): MathToken[] | null {
@@ -200,14 +221,26 @@ function tokenizeMathExpression(input: string): MathToken[] | null {
       const start = cursor
       let sawDot = false
       let sawDigit = false
+      let prevWasDigit = false
 
       while (cursor < length) {
         const digitChar = input[cursor]
         if (digitChar >= '0' && digitChar <= '9') {
           sawDigit = true
+          prevWasDigit = true
+          cursor += 1
+        } else if (
+          digitChar === '_' &&
+          prevWasDigit &&
+          cursor + 1 < length &&
+          input[cursor + 1] >= '0' &&
+          input[cursor + 1] <= '9'
+        ) {
+          prevWasDigit = false
           cursor += 1
         } else if (digitChar === '.' && !sawDot) {
           sawDot = true
+          prevWasDigit = false
           cursor += 1
         } else {
           break
@@ -219,7 +252,7 @@ function tokenizeMathExpression(input: string): MathToken[] | null {
       }
 
       const rawNumber = input.slice(start, cursor)
-      const parsedValue = Number(rawNumber)
+      const parsedValue = Number(rawNumber.replace(/_/g, ''))
       if (!Number.isFinite(parsedValue)) {
         return null
       }
@@ -238,7 +271,8 @@ function tokenizeMathExpression(input: string): MathToken[] | null {
       while (
         cursor < length &&
         ((input[cursor] >= 'a' && input[cursor] <= 'z') ||
-          (input[cursor] >= 'A' && input[cursor] <= 'Z'))
+          (input[cursor] >= 'A' && input[cursor] <= 'Z') ||
+          (input[cursor] >= '0' && input[cursor] <= '9'))
       ) {
         cursor += 1
       }
@@ -250,13 +284,24 @@ function tokenizeMathExpression(input: string): MathToken[] | null {
       continue
     }
 
+    if (currentChar === '*' && input[cursor + 1] === '*') {
+      tokens.push({
+        kind: 'operator',
+        text: '**',
+        leadingSpace: sawSpace
+      })
+      cursor += 2
+      continue
+    }
+
     if (
       currentChar === '+' ||
       currentChar === '-' ||
       currentChar === '*' ||
       currentChar === '/' ||
       currentChar === '%' ||
-      currentChar === '^'
+      currentChar === '^' ||
+      currentChar === '!'
     ) {
       tokens.push({
         kind: 'operator',
@@ -451,7 +496,18 @@ class SafeMathParser {
 
     while (true) {
       const token = this.peek()
-      if (!token || token.kind !== 'operator') {
+      if (!token) {
+        break
+      }
+
+      if (token.kind === 'lparen' || token.kind === 'identifier') {
+        this.hasOperation = true
+        const rightValue = this.parsePower()
+        leftValue = leftValue * rightValue
+        continue
+      }
+
+      if (token.kind !== 'operator') {
         break
       }
 
@@ -504,7 +560,7 @@ class SafeMathParser {
     const baseValue = this.parsePostfix()
     const token = this.peek()
 
-    if (token && token.kind === 'operator' && token.text === '^') {
+    if (token && token.kind === 'operator' && (token.text === '^' || token.text === '**')) {
       this.consume()
       this.hasOperation = true
       this.enterDepth()
@@ -525,10 +581,16 @@ class SafeMathParser {
 
     while (true) {
       const token = this.peek()
-      if (!token || token.kind !== 'operator' || token.text !== '%') {
+      if (!token || token.kind !== 'operator') {
         break
       }
-      if (this.isModuloToken(token)) {
+      if (token.text === '!') {
+        this.consume()
+        this.hasOperation = true
+        currentValue = computeFactorial(currentValue)
+        continue
+      }
+      if (token.text !== '%' || this.isModuloToken(token)) {
         break
       }
       this.consume()
@@ -678,7 +740,7 @@ export function evaluateSafeMathExpression(
   }
 }
 
-type UnitCategory = 'length' | 'mass' | 'temp' | 'data' | 'time'
+type UnitCategory = 'length' | 'mass' | 'temp' | 'data' | 'time' | 'speed' | 'area' | 'volume'
 
 interface UnitDefinition {
   canonical: string
@@ -708,6 +770,7 @@ const CANONICAL_UNITS: Record<string, UnitDefinition> = {
   kg: { canonical: 'kg', category: 'mass', displayLabel: 'kg', factorToBase: 1000, defaultTarget: 'lb' },
   oz: { canonical: 'oz', category: 'mass', displayLabel: 'oz', factorToBase: 28.349523125, defaultTarget: 'g' },
   lb: { canonical: 'lb', category: 'mass', displayLabel: 'lb', factorToBase: 453.59237, defaultTarget: 'kg' },
+  jin: { canonical: 'jin', category: 'mass', displayLabel: '斤', factorToBase: 500, defaultTarget: 'kg' },
 
   c: { canonical: 'c', category: 'temp', displayLabel: '°C', factorToBase: 1, defaultTarget: 'f' },
   f: { canonical: 'f', category: 'temp', displayLabel: '°F', factorToBase: 1, defaultTarget: 'c' },
@@ -723,46 +786,131 @@ const CANONICAL_UNITS: Record<string, UnitDefinition> = {
   s: { canonical: 's', category: 'time', displayLabel: 's', factorToBase: 1, defaultTarget: 'min' },
   min: { canonical: 'min', category: 'time', displayLabel: 'min', factorToBase: 60, defaultTarget: 'h' },
   h: { canonical: 'h', category: 'time', displayLabel: 'h', factorToBase: 3600, defaultTarget: 'min' },
-  d: { canonical: 'd', category: 'time', displayLabel: 'd', factorToBase: 86400, defaultTarget: 'h' }
+  d: { canonical: 'd', category: 'time', displayLabel: 'd', factorToBase: 86400, defaultTarget: 'h' },
+
+  mps: { canonical: 'mps', category: 'speed', displayLabel: 'm/s', factorToBase: 1, defaultTarget: 'kmh' },
+  kmh: { canonical: 'kmh', category: 'speed', displayLabel: 'km/h', factorToBase: 1000 / 3600, defaultTarget: 'mph' },
+  mph: { canonical: 'mph', category: 'speed', displayLabel: 'mph', factorToBase: 1609.344 / 3600, defaultTarget: 'kmh' },
+  kn: { canonical: 'kn', category: 'speed', displayLabel: 'kn', factorToBase: 1852 / 3600, defaultTarget: 'kmh' },
+
+  m2: { canonical: 'm2', category: 'area', displayLabel: 'm²', factorToBase: 1, defaultTarget: 'ft2' },
+  ft2: { canonical: 'ft2', category: 'area', displayLabel: 'ft²', factorToBase: 0.09290304, defaultTarget: 'm2' },
+  km2: { canonical: 'km2', category: 'area', displayLabel: 'km²', factorToBase: 1_000_000, defaultTarget: 'ha' },
+  ha: { canonical: 'ha', category: 'area', displayLabel: 'ha', factorToBase: 10_000, defaultTarget: 'acre' },
+  acre: { canonical: 'acre', category: 'area', displayLabel: 'acre', factorToBase: 4046.8564224, defaultTarget: 'm2' },
+  mu: { canonical: 'mu', category: 'area', displayLabel: '亩', factorToBase: 2000 / 3, defaultTarget: 'm2' },
+
+  ml: { canonical: 'ml', category: 'volume', displayLabel: 'mL', factorToBase: 1, defaultTarget: 'floz' },
+  l: { canonical: 'l', category: 'volume', displayLabel: 'L', factorToBase: 1000, defaultTarget: 'gal' },
+  gal: { canonical: 'gal', category: 'volume', displayLabel: 'gal', factorToBase: 3785.411784, defaultTarget: 'l' },
+  floz: { canonical: 'floz', category: 'volume', displayLabel: 'fl oz', factorToBase: 29.5735295625, defaultTarget: 'ml' },
+  cup: { canonical: 'cup', category: 'volume', displayLabel: 'cup', factorToBase: 236.5882365, defaultTarget: 'ml' }
 }
 
 const UNIT_ALIAS_MAP: Record<string, string> = {
   mm: 'mm',
+  毫米: 'mm',
   cm: 'cm',
+  厘米: 'cm',
   m: 'm',
+  米: 'm',
   km: 'km',
+  千米: 'km',
+  公里: 'km',
   in: 'in',
+  英寸: 'in',
   ft: 'ft',
+  英尺: 'ft',
   yd: 'yd',
+  码: 'yd',
   mi: 'mi',
+  英里: 'mi',
   px: 'px',
   rem: 'rem',
   mg: 'mg',
+  毫克: 'mg',
   g: 'g',
+  克: 'g',
   kg: 'kg',
+  千克: 'kg',
+  公斤: 'kg',
   oz: 'oz',
+  盎司: 'oz',
   lb: 'lb',
   lbs: 'lb',
+  磅: 'lb',
+  jin: 'jin',
+  斤: 'jin',
   c: 'c',
   '°c': 'c',
   '℃': 'c',
+  摄氏度: 'c',
   f: 'f',
   '°f': 'f',
   '℉': 'f',
+  华氏度: 'f',
   k: 'k',
+  开尔文: 'k',
   b: 'b',
   kb: 'kb',
+  kib: 'kb',
   mb: 'mb',
+  mib: 'mb',
   gb: 'gb',
+  gib: 'gb',
   tb: 'tb',
+  tib: 'tb',
   ms: 'ms',
+  毫秒: 'ms',
   s: 's',
   sec: 's',
+  秒: 's',
   min: 'min',
+  分钟: 'min',
   h: 'h',
   hr: 'h',
+  小时: 'h',
   d: 'd',
-  day: 'd'
+  day: 'd',
+  天: 'd',
+  mps: 'mps',
+  'm/s': 'mps',
+  kmh: 'kmh',
+  kph: 'kmh',
+  'km/h': 'kmh',
+  mph: 'mph',
+  kn: 'kn',
+  knot: 'kn',
+  节: 'kn',
+  m2: 'm2',
+  'm²': 'm2',
+  sqm: 'm2',
+  平方米: 'm2',
+  平米: 'm2',
+  ft2: 'ft2',
+  'ft²': 'ft2',
+  sqft: 'ft2',
+  平方英尺: 'ft2',
+  km2: 'km2',
+  'km²': 'km2',
+  平方公里: 'km2',
+  ha: 'ha',
+  公顷: 'ha',
+  acre: 'acre',
+  acres: 'acre',
+  英亩: 'acre',
+  mu: 'mu',
+  亩: 'mu',
+  ml: 'ml',
+  毫升: 'ml',
+  l: 'l',
+  升: 'l',
+  gal: 'gal',
+  加仑: 'gal',
+  floz: 'floz',
+  液盎司: 'floz',
+  cup: 'cup',
+  杯: 'cup'
 }
 
 function resolveUnitDefinition(rawUnit: string): UnitDefinition | null {
@@ -823,9 +971,10 @@ function formatUnitNumber(rawValue: number): string | null {
 }
 
 const EXPLICIT_UNIT_PATTERN =
-  /^([+-]?(?:\d+(?:\.\d+)?|\.\d+))\s*([a-z°℃℉]+)(?:\s+(?:to|in)\s+|\s*(?:->|=>|=|转|换算成|换算)\s*)([a-z°℃℉]+)$/i
+  /^([+-]?(?:\d+(?:\.\d+)?|\.\d+))\s*([a-z°℃℉²\u4e00-\u9fff][a-z0-9/°℃℉²\u4e00-\u9fff]*)(?:\s+(?:to|in)\s+|\s*(?:->|=>|=|转|换算成|换算)\s*)([a-z°℃℉²\u4e00-\u9fff][a-z0-9/°℃℉²\u4e00-\u9fff]*)$/i
 
-const SINGLE_UNIT_PATTERN = /^([+-]?(?:\d+(?:\.\d+)?|\.\d+))\s*([a-z°℃℉]+)$/i
+const SINGLE_UNIT_PATTERN =
+  /^([+-]?(?:\d+(?:\.\d+)?|\.\d+))\s*([a-z°℃℉²\u4e00-\u9fff][a-z0-9/°℃℉²\u4e00-\u9fff]*)$/i
 
 export function convertOfflineUnit(
   rawInput: string
@@ -1098,6 +1247,120 @@ const PASSWORD_COMMAND_PATTERN = /^(?:pwd|pass)(?:\s+(\d+))?$/i
 const CODEC_COMMAND_PATTERN = /^(b64|b64d|url|urld)\s+([\s\S]+)$/i
 const TEXT_LEN_COMMAND_PATTERN = /^len\s+([\s\S]+)$/i
 const STRICT_BASE64_PATTERN = /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/
+const BASE64URL_PATTERN = /^[A-Za-z0-9_-]{4,}$/
+const BINARY_CONTROL_CHAR_PATTERN = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/
+const EXPLICIT_BASE_CONVERT_PATTERN =
+  /^(0x[0-9a-f][0-9a-f_]*|0b[01][01_]*|0o[0-7][0-7_]*|\d[\d_]*)(?:\s+(?:to|in)\s+|\s*(?:->|=>|=|转|换算成|换算)\s*)(hex|hexadecimal|bin|binary|oct|octal|dec|decimal|16进制|十六进制|2进制|二进制|8进制|八进制|10进制|十进制)$/i
+const BARE_RADIX_LITERAL_PATTERN = /^(0x[0-9a-f][0-9a-f_]*|0b[01][01_]*|0o[0-7][0-7_]*)$/i
+
+type RadixTarget = 'hex' | 'bin' | 'oct' | 'dec'
+
+const RADIX_TARGET_MAP: Record<string, RadixTarget> = {
+  hex: 'hex',
+  hexadecimal: 'hex',
+  '16进制': 'hex',
+  十六进制: 'hex',
+  bin: 'bin',
+  binary: 'bin',
+  '2进制': 'bin',
+  二进制: 'bin',
+  oct: 'oct',
+  octal: 'oct',
+  '8进制': 'oct',
+  八进制: 'oct',
+  dec: 'dec',
+  decimal: 'dec',
+  '10进制': 'dec',
+  十进制: 'dec'
+}
+
+function parseNonNegativeRadixLiteral(rawLiteral: string): { value: number; sourceBase: RadixTarget } | null {
+  const cleaned = rawLiteral.replace(/_/g, '').toLowerCase()
+  let radix = 10
+  let digits = cleaned
+  let sourceBase: RadixTarget = 'dec'
+  if (cleaned.startsWith('0x')) {
+    radix = 16
+    digits = cleaned.slice(2)
+    sourceBase = 'hex'
+  } else if (cleaned.startsWith('0b')) {
+    radix = 2
+    digits = cleaned.slice(2)
+    sourceBase = 'bin'
+  } else if (cleaned.startsWith('0o')) {
+    radix = 8
+    digits = cleaned.slice(2)
+    sourceBase = 'oct'
+  }
+  if (!digits || digits.length > 53) {
+    return null
+  }
+  const value = Number.parseInt(digits, radix)
+  if (!Number.isSafeInteger(value) || value < 0 || value.toString(radix) !== digits.replace(/^0+(?=.)/, '')) {
+    return null
+  }
+  return { value, sourceBase }
+}
+
+function formatNumberInRadix(value: number, target: RadixTarget): string {
+  if (target === 'hex') return `0x${value.toString(16)}`
+  if (target === 'bin') return `0b${value.toString(2)}`
+  if (target === 'oct') return `0o${value.toString(8)}`
+  return String(value)
+}
+
+export function convertNumberBase(
+  rawInput: string
+): { mark: string; title: string; meta: string; copyValue: string } | null {
+  if (typeof rawInput !== 'string') {
+    return null
+  }
+  const trimmed = rawInput.trim()
+  if (!trimmed || trimmed.length > MAX_EXPRESSION_LENGTH) {
+    return null
+  }
+
+  const explicitMatch = EXPLICIT_BASE_CONVERT_PATTERN.exec(trimmed)
+  if (explicitMatch) {
+    const parsed = parseNonNegativeRadixLiteral(explicitMatch[1])
+    const target = RADIX_TARGET_MAP[explicitMatch[2].toLowerCase()]
+    if (!parsed || !target || parsed.sourceBase === target) {
+      return null
+    }
+    const formatted = formatNumberInRadix(parsed.value, target)
+    const sourceLabel = formatNumberInRadix(parsed.value, parsed.sourceBase)
+    return {
+      mark: target.toUpperCase(),
+      title: formatted,
+      meta: `${sourceLabel} = ${formatted} · 点击复制`,
+      copyValue: formatted
+    }
+  }
+
+  const bareMatch = BARE_RADIX_LITERAL_PATTERN.exec(trimmed)
+  if (!bareMatch) {
+    return null
+  }
+  const parsed = parseNonNegativeRadixLiteral(bareMatch[1])
+  if (!parsed) {
+    return null
+  }
+  const decimalText = String(parsed.value)
+  const hexText = formatNumberInRadix(parsed.value, 'hex')
+  const binText = formatNumberInRadix(parsed.value, 'bin')
+  const octText = formatNumberInRadix(parsed.value, 'oct')
+  const summaryParts = parsed.sourceBase === 'hex'
+    ? [hexText, binText, octText]
+    : parsed.sourceBase === 'bin'
+      ? [binText, hexText, octText]
+      : [octText, hexText, binText]
+  return {
+    mark: 'DEC',
+    title: decimalText,
+    meta: `${summaryParts.join(' · ')} · 点击复制`,
+    copyValue: decimalText
+  }
+}
 
 const MS_PER_DAY = 86_400_000
 const MAX_SAFE_EPOCH_MS = 9_999_999_999_999
@@ -1369,16 +1632,37 @@ export function decodeBase64Utf8(rawEncoded: string): string | null {
     return null
   }
   const compact = rawEncoded.trim()
-  if (!compact || !STRICT_BASE64_PATTERN.test(compact)) {
+  if (!compact) {
     return null
   }
+
+  let normalized = compact
+  let isUnpaddedBase64Url = false
+  if (!STRICT_BASE64_PATTERN.test(compact)) {
+    const looksBase64Url =
+      BASE64URL_PATTERN.test(compact) &&
+      compact.length % 4 !== 1 &&
+      (compact.includes('-') || compact.includes('_') || compact.length >= 8)
+    if (!looksBase64Url) {
+      return null
+    }
+    isUnpaddedBase64Url = true
+    const standardChars = compact.replace(/-/g, '+').replace(/_/g, '/')
+    const remainder = standardChars.length % 4
+    normalized = remainder === 0 ? standardChars : standardChars + '='.repeat(4 - remainder)
+  }
+
   try {
-    const binaryText = atob(compact)
+    const binaryText = atob(normalized)
     const bytes = new Uint8Array(binaryText.length)
     for (let index = 0; index < binaryText.length; index += 1) {
       bytes[index] = binaryText.charCodeAt(index)
     }
-    return new TextDecoder('utf-8', { fatal: true }).decode(bytes)
+    const decoded = new TextDecoder('utf-8', { fatal: true }).decode(bytes)
+    if (isUnpaddedBase64Url && BINARY_CONTROL_CHAR_PATTERN.test(decoded)) {
+      return null
+    }
+    return decoded
   } catch {
     return null
   }
@@ -1878,6 +2162,19 @@ export function resolveNewtabInstantSearch(
         meta: `${unitResult.fromLabel} = ${unitResult.toLabel} · 点击复制`,
         copyValue: unitResult.copyValue,
         submitOnEnter: true
+      })
+    }
+
+    const baseResult = convertNumberBase(trimmed)
+    if (baseResult) {
+      items.push({
+        kind: 'copy',
+        id: `instant-base:${baseResult.mark}:${baseResult.copyValue}`,
+        mark: baseResult.mark,
+        title: baseResult.title,
+        meta: baseResult.meta,
+        copyValue: baseResult.copyValue,
+        submitOnEnter: false
       })
     }
 

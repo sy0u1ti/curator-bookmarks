@@ -7,7 +7,13 @@ import {
   type SaveableTabLike,
   type TabGroupLike
 } from './tab-session-bookmarks.js'
-import { extractDomain, extractUrlIdentity } from './text.js'
+import { findTitleAbbreviation, getTitleWords } from './search/fuzzy-title.js'
+import {
+  extractDomain,
+  extractUrlIdentity,
+  foldSearchDiacritics,
+  parseSimpleFilterQuery
+} from './text.js'
 import { cleanTrackingUrl } from './url-cleaner.js'
 
 export interface OpenWindowTabItem {
@@ -129,31 +135,84 @@ export function normalizeOpenWindowTabs(
   return items
 }
 
+const OPEN_TAB_ACRONYM_TERM_RE = /^[a-z][a-z0-9]{1,23}$/
+
 export function filterOpenWindowTabs(
   tabs: readonly OpenWindowTabItem[],
   rawQuery: string
 ): OpenWindowTabItem[] {
-  const tokens = String(rawQuery || '')
-    .trim()
-    .toLowerCase()
-    .split(/\s+/)
-    .filter(Boolean)
-  if (!tokens.length) {
+  const { include, exclude } = parseSimpleFilterQuery(rawQuery)
+  if (!include.length && !exclude.length) {
     return [...tabs]
   }
-  return tabs.filter((tab) => {
-    const haystack = `${tab.title} ${tab.domain} ${tab.url}`.toLowerCase()
-    return tokens.every((token) => haystack.includes(token))
-  })
+  const matched: Array<{ tab: OpenWindowTabItem; score: number; index: number }> = []
+  for (let index = 0; index < tabs.length; index += 1) {
+    const tab = tabs[index]
+    const titleFolded = foldSearchDiacritics(tab.title).toLowerCase()
+    const domainFolded = foldSearchDiacritics(tab.domain).toLowerCase()
+    const urlFolded = foldSearchDiacritics(tab.url).toLowerCase()
+    const folderFolded = foldSearchDiacritics(tab.bookmarkedFolder || '').toLowerCase()
+    const haystack = `${titleFolded} ${domainFolded} ${urlFolded} ${folderFolded}`
+    if (exclude.some((term) => haystack.includes(term))) {
+      continue
+    }
+    let score = 0
+    let titleWords: string[] | null = null
+    let titleInitials = ''
+    let ok = true
+    for (const term of include) {
+      if (titleFolded === term) {
+        score += 120
+      } else if (titleFolded.startsWith(term)) {
+        score += 90
+      } else if (domainFolded === term || domainFolded.startsWith(term)) {
+        score += 75
+      } else if (titleFolded.includes(term)) {
+        score += 60
+      } else if (domainFolded.includes(term)) {
+        score += 45
+      } else if (urlFolded.includes(term)) {
+        score += 30
+      } else if (folderFolded.includes(term)) {
+        score += 20
+      } else if (OPEN_TAB_ACRONYM_TERM_RE.test(term)) {
+        if (!titleWords) {
+          titleWords = getTitleWords(tab.title)
+          titleInitials = titleWords.length >= 2 ? titleWords.map((word) => word[0]).join('') : ''
+        }
+        if (titleInitials && titleInitials === term) {
+          score += 42
+        } else if (titleInitials && titleInitials.startsWith(term)) {
+          score += 34
+        } else {
+          const abbr = term.length >= 3 ? findTitleAbbreviation(titleWords, term) : null
+          if (abbr) {
+            score += Math.max(15, 38 - abbr.cost * 4)
+          } else {
+            ok = false
+            break
+          }
+        }
+      } else {
+        ok = false
+        break
+      }
+    }
+    if (ok) {
+      matched.push({ tab, score, index })
+    }
+  }
+  if (include.length > 0) {
+    matched.sort((left, right) => right.score - left.score || left.index - right.index)
+  }
+  return matched.map((entry) => entry.tab)
 }
 
-export async function queryCurrentWindowSaveableTabs(
-  bookmarkLookup: ReadonlyMap<string, string>
-): Promise<OpenWindowTabItem[]> {
+export async function queryCurrentWindowRawTabs(): Promise<chrome.tabs.Tab[]> {
   if (typeof chrome === 'undefined' || !chrome.tabs?.query) {
     throw new Error('当前环境不支持读取浏览器标签页。')
   }
-  const tabs = await new Promise<chrome.tabs.Tab[]>((resolve, reject) => {
+  return new Promise<chrome.tabs.Tab[]>((resolve, reject) => {
     chrome.tabs.query({ currentWindow: true }, (result) => {
       if (chrome.runtime?.lastError) {
         reject(new Error(chrome.runtime.lastError.message || '读取当前窗口标签页失败。'))
@@ -162,6 +221,12 @@ export async function queryCurrentWindowSaveableTabs(
       resolve(Array.isArray(result) ? result : [])
     })
   })
+}
+
+export async function queryCurrentWindowSaveableTabs(
+  bookmarkLookup: ReadonlyMap<string, string>
+): Promise<OpenWindowTabItem[]> {
+  const tabs = await queryCurrentWindowRawTabs()
   return normalizeOpenWindowTabs(tabs, bookmarkLookup)
 }
 

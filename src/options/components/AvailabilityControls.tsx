@@ -2,10 +2,12 @@ import { useEffect, useRef } from 'react'
 import { AVAILABILITY_NAVIGATION_CONCURRENCY_LIMIT } from '../../shared/messages.js'
 import { Button } from '../../ui/base/Button'
 import { StableLabel, StatusMessage } from '../../ui/base/StatusMessage'
+import { StatusPill, type StatusPillTone } from '../../ui/base/StatusPill'
 import { Input } from '../../ui/base/Input'
 import { Popover } from '../../ui/base/Popover'
 import { Icon } from '../../ui/icons/Icon'
 import { cx } from '../../ui/base/utils'
+import { TextSwap } from '../../ui/motion/TextSwap'
 import { ButtonBusyLoadingLabel } from './LoadingLabel.js'
 import { handleAvailabilityControlsAction } from '../options-controller'
 import { useAvailabilityControls } from './availability-controls-store.js'
@@ -33,14 +35,6 @@ const AVAILABILITY_PERMISSION_COPY_RESERVE = [
 const AVAILABILITY_SETTINGS_NOTE_RESERVE = ['超时或 HTTP 429 时会自动降速。']
 const AVAILABILITY_CONTROLS_ACTIONS_CLASS =
   OPTION_RUN_ACTIONS_CLASS
-const AVAILABILITY_BADGE_BASE_CLASS =
-  'inline-flex min-h-6 shrink-0 items-center justify-center whitespace-nowrap rounded-full border px-2.5 text-xs font-medium leading-none tracking-[0]'
-const AVAILABILITY_BADGE_TONE_CLASSES: Record<string, string> = {
-  danger: 'border-ds-danger/35 bg-ds-danger-soft text-ds-danger-text',
-  muted: 'border-ds-hover bg-ds-surface-2 text-ds-text-muted',
-  success: 'border-ds-success/35 bg-ds-success-soft text-ds-success-text',
-  warning: 'border-ds-warning/35 bg-ds-warning-soft text-ds-warning-text'
-}
 const AVAILABILITY_BUTTON_MOBILE_FULL_CLASS = OPTION_RUN_ACTION_BUTTON_CLASS
 const SETTINGS_ANCHOR_CLASS = 'relative w-full shrink-0'
 const SETTINGS_POPOVER_CLASS =
@@ -48,7 +42,7 @@ const SETTINGS_POPOVER_CLASS =
 const SETTINGS_HEAD_CLASS = 'flex items-center justify-between gap-2.5'
 const SETTINGS_TITLE_CLASS = 'text-sm font-bold text-ds-text-primary'
 const SETTINGS_STATUS_BASE_CLASS =
-  'min-w-11 text-right text-xs font-[650] leading-[1.4] text-ds-text-muted max-[760px]:text-left'
+  'min-w-11 text-right text-xs font-[650] leading-[1.4] text-ds-text-muted transition-colors duration-ds-standard ease-ds-standard motion-reduce:transition-none max-[760px]:text-left'
 const SETTINGS_STATUS_TONE_CLASSES: Record<string, string> = {
   danger: 'text-ds-danger-text',
   muted: 'text-ds-text-muted',
@@ -99,10 +93,10 @@ export function AvailabilityControls() {
   const state = useAvailabilityControls()
   const active = !state.pauseHidden || !state.stopHidden
   const concurrencyInputRef = useRef<HTMLInputElement | null>(null)
-  const badgeClassName = cx(
-    AVAILABILITY_BADGE_BASE_CLASS,
-    AVAILABILITY_BADGE_TONE_CLASSES[state.badgeTone] || AVAILABILITY_BADGE_TONE_CLASSES.muted
-  )
+  const badgeTone: StatusPillTone =
+    state.badgeTone === 'danger' || state.badgeTone === 'success' || state.badgeTone === 'warning'
+      ? state.badgeTone
+      : 'neutral'
   const settingsStatusClassName = cx(
     SETTINGS_STATUS_BASE_CLASS,
     SETTINGS_STATUS_TONE_CLASSES[state.settingsStatusTone] || SETTINGS_STATUS_TONE_CLASSES.muted
@@ -134,9 +128,7 @@ export function AvailabilityControls() {
       <div className={AVAILABILITY_PERMISSION_CARD_CLASS}>
         <div className={AVAILABILITY_PERMISSION_META_CLASS}>
           <strong className={AVAILABILITY_PERMISSION_TITLE_CLASS}>检测方式</strong>
-          <span className={badgeClassName}>
-            {state.badgeText}
-          </span>
+          <StatusPill text={state.badgeText} tone={badgeTone} />
         </div>
         <StatusMessage className={AVAILABILITY_PERMISSION_COPY_CLASS} reserve={AVAILABILITY_PERMISSION_COPY_RESERVE} tone={state.badgeTone === 'danger' ? 'error' : 'neutral'}>
           {state.permissionCopy}
@@ -175,7 +167,7 @@ export function AvailabilityControls() {
               <span
                 className={settingsStatusClassName}
               >
-                {state.settingsStatus}
+                <TextSwap animate text={state.settingsStatus} />
               </span>
             </div>
             <label className={SETTINGS_FIELD_CLASS} htmlFor="availability-concurrency-input">

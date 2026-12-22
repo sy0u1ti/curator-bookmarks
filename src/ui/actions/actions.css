@@ -47,6 +47,15 @@
   pointer-events: none;
 }
 
+.curator-action-label .t-text-swap {
+  text-align: center;
+}
+
+.curator-action-label .t-text-swap--animate .t-text-swap-value[data-swap="true"][data-prev]::before {
+  inset-inline-start: 50%;
+  translate: -50% 0;
+}
+
 .curator-status-button[data-feedback-state="success"] {
   color: var(--ds-success-text);
   background: var(--ds-success-soft);

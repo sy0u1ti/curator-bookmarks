@@ -918,3 +918,33 @@ test('R3-3 negated structured filters (-site:, -domain:, -tag:, -#, -in:, -folde
   const negFolder = searchBookmarksForOmniboxWithCount('-in:接口文档 -folder:设计系统', prepared)
   assert.deepEqual(negFolder.matches.map((m) => m.bookmarkId), ['bm-1'])
 })
+
+test('omnibox matches cross-word abbreviations, Chinese fragments, and folded Latin diacritics with accurate highlight', () => {
+  const prepared = prepareOmniboxCandidates([
+    { id: 'bm-vsc', title: 'Visual Studio Code Shortcuts', url: 'https://code.visualstudio.com/docs', folderPath: '书签栏 / 工具', dateAdded: 300 },
+    { id: 'bm-next', title: 'Next.js 15 Release Notes', url: 'https://nextjs.org/blog/next-15', folderPath: '书签栏 / 前端', dateAdded: 250 },
+    { id: 'bm-cafe', title: 'Café Résumé Builder', url: 'https://builder.example.com/cv', folderPath: '书签栏 / 模板', tags: ['café'], dateAdded: 200 },
+    { id: 'bm-cn', title: '书签栏智能管理工具', url: 'https://curator.example.com/guide', folderPath: '书签栏 / 效率', dateAdded: 150 }
+  ])
+
+  const abbrHits = searchBookmarksForOmniboxWithCount('vscode', prepared)
+  assert.equal(abbrHits.matches[0]?.bookmarkId, 'bm-vsc')
+  assert.match(abbrHits.matches[0]?.description || '', /<match>Visual<\/match> <match>Studio<\/match> <match>Code<\/match>/)
+
+  const versionAbbrHits = searchBookmarksForOmniboxWithCount('next15', prepared)
+  assert.equal(versionAbbrHits.matches[0]?.bookmarkId, 'bm-next')
+
+  const diacriticHits = searchBookmarksForOmniboxWithCount('resume', prepared)
+  assert.equal(diacriticHits.matches[0]?.bookmarkId, 'bm-cafe')
+  assert.match(diacriticHits.matches[0]?.description || '', /<match>Résumé<\/match>/)
+
+  const tagDiacriticHits = searchBookmarksForOmniboxWithCount('#cafe', prepared)
+  assert.equal(tagDiacriticHits.matches[0]?.bookmarkId, 'bm-cafe')
+
+  // NFD decomposed accent must stay inside <match>...</match>
+  assert.equal(formatOmniboxHighlightedText('Cafe\u0301 Guide', ['cafe']), '<match>Cafe\u0301</match> Guide')
+
+  const cnFragHits = searchBookmarksForOmniboxWithCount('书签管理', prepared)
+  assert.equal(cnFragHits.matches[0]?.bookmarkId, 'bm-cn')
+  assert.match(cnFragHits.matches[0]?.description || '', /<match>书签<\/match>栏智能<match>管理<\/match>工具/)
+})

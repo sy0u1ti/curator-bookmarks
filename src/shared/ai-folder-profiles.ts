@@ -1,6 +1,6 @@
 import { buildAiFolderCandidates, toAiFolderCandidatePayload, type AiFolderCandidate, type AiFolderMemberProfile } from './ai-runtime.js'
 import type { AiFolderEvidence } from './ai-folder-evidence.js'
-import { extractUrlIdentity } from './text.js'
+import { extractUrlIdentity, foldSearchDiacritics } from './text.js'
 
 export const AI_FOLDER_EVIDENCE_GUIDANCE = [
   '先读 member_profile 的 examples 和 topics，从实际收藏推断用户按用途、媒介、项目还是站点归类。沿用这个人的习惯，不能套用通用类别。',
@@ -9,6 +9,8 @@ export const AI_FOLDER_EVIDENCE_GUIDANCE = [
 export const AI_FOLDER_PROFILE_GUIDANCE = AI_FOLDER_EVIDENCE_GUIDANCE + '\n没有明确共同用途就不选已有目录。理由用一句话说明相关的收藏。'
 
 const PROFILE_PAYLOAD_LIMIT = 18000
+const BM25_K1 = 1.2
+const BM25_B = 0.45
 let segmenter: Intl.Segmenter
 const genericTerms = new Set('online free website page services service login download home support 在线 免费 支持 登录 下载 服务 更多 开始'.split(' '))
 const stopWords = new Set('and are can com for from how our that the this with www 使用 可以 内容 工具 我们 提供 查看 网站 网页 首页 页面 这个 通过 进行'.split(' '))
@@ -20,10 +22,19 @@ function compact(value: string, limit: number): string {
 function terms(text: string): Set<string> {
   const result = new Set<string>()
   segmenter ??= new Intl.Segmenter('zh', { granularity: 'word' })
-  for (const { segment, isWordLike } of segmenter.segment(text.normalize('NFKC').toLowerCase())) {
+  for (const { segment, isWordLike } of segmenter.segment(foldSearchDiacritics(text.normalize('NFKC')).toLowerCase())) {
     if (isWordLike && segment.length >= 2 && segment.length <= 32 && !stopWords.has(segment) && !/^\d+$/.test(segment)) result.add(segment)
   }
   return result
+}
+
+function computeTermIdf(df: number, folderCount: number): number {
+  if (folderCount <= 1) return 1
+  return Math.log(1 + (folderCount - df + 0.5) / (df + 0.5))
+}
+
+function bm25TermFactor(tf: number, lengthNorm: number): number {
+  return (tf * (BM25_K1 + 1)) / (tf + BM25_K1 * lengthNorm)
 }
 
 interface ProfileMember {
@@ -44,7 +55,7 @@ function prepareMember(bookmark: AiFolderEvidence): ProfileMember {
   return { id: bookmark.id, urlKey: duplicateKey, example: { title, domain, ...(excerpt ? { excerpt } : {}) }, terms: memberTerms, tags }
 }
 
-function summarize(members: ProfileMember[]) {
+function summarize(members: ProfileMember[], idfOf?: (term: string) => number) {
   const weights = new Map<string, number>()
   const domains = new Map<string, number>()
   let contentCount = 0
@@ -54,10 +65,13 @@ function summarize(members: ProfileMember[]) {
     if (domain) domains.set(domain, (domains.get(domain) || 0) + 1)
     for (const term of member.terms) weights.set(term, (weights.get(term) || 0) + (member.tags.has(term) ? 2 : 1))
   }
-  const common = [...weights].sort((left, right) => right[1] - left[1]).slice(0, 32)
+  const rankScore = (term: string, tf: number) => (idfOf ? tf * idfOf(term) : tf)
+  const common = [...weights].sort((left, right) =>
+    rankScore(right[0], right[1]) - rankScore(left[0], left[1]) || right[1] - left[1]
+  ).slice(0, 32)
   const topics = common.slice(0, 8).map(([term]) => term)
   const ranked = members.map(member => ({
-    member, overlap: topics.reduce((score, topic) => score + (member.terms.has(topic) ? weights.get(topic)! : 0), 0)
+    member, overlap: topics.reduce((score, topic) => score + (member.terms.has(topic) ? rankScore(topic, weights.get(topic)!) : 0), 0)
   })).sort((left, right) => right.overlap - left.overlap || Number(Boolean(right.member.example.excerpt)) - Number(Boolean(left.member.example.excerpt)))
   const first = ranked[0]?.member.example
   const second = ranked.find(({ member }) => member.example.domain !== first?.domain)?.member.example || ranked[1]?.member.example
@@ -93,11 +107,21 @@ export function createAiFolderProfileIndex(evidence: readonly AiFolderEvidence[]
     locations.add(bookmark.parentId)
     urlFolders.set(prepared.urlKey, locations)
   }
-  const summaries = new Map(Array.from(groups, ([id, members]) => [id, summarize(members)]))
+  const termFolderDf = new Map<string, number>()
+  for (const members of groups.values()) {
+    const seen = new Set<string>()
+    for (const member of members) for (const term of member.terms) seen.add(term)
+    for (const term of seen) termFolderDf.set(term, (termFolderDf.get(term) || 0) + 1)
+  }
+  const folderCount = groups.size
+  const idfOf = folderCount > 1
+    ? (term: string) => computeTermIdf(termFolderDf.get(term) || 1, folderCount)
+    : undefined
+  const summaries = new Map(Array.from(groups, ([id, members]) => [id, summarize(members, idfOf)]))
   return {
     forTarget(folderId: string, id: string | undefined, urlKey: string) {
       if ((id && ids.get(id) === folderId) || urlFolders.get(urlKey)?.has(folderId)) {
-        return summarize(groups.get(folderId)!.filter(member => member.id !== id && member.urlKey !== urlKey))
+        return summarize(groups.get(folderId)!.filter(member => member.id !== id && member.urlKey !== urlKey), idfOf)
       }
       return summaries.get(folderId) || emptySummary
     }
@@ -168,11 +192,23 @@ export function restoreFolderIndex(folders: PreparedFolder[], signals: FolderSig
       if (summary.weights.has(term)) summary.weights.set(term, Math.max(0, summary.weights.get(term)! - (prepared.tags.has(term) ? 2 : 1)))
     }
   }
-  let total = 0, withContent = 0
+  let total = 0, withContent = 0, nonEmptyFolders = 0
+  const termFolderDf = new Map<string, number>()
   for (const folder of folders) {
     const summary = summaries.get(folder.folderId)!
+    if (summary.profile.bookmark_count > 0) {
+      nonEmptyFolders++
+      for (const [term, weight] of summary.weights) {
+        if (weight > 0) termFolderDf.set(term, (termFolderDf.get(term) || 0) + 1)
+      }
+    }
+  }
+  for (const folder of folders) {
+    const summary = summaries.get(folder.folderId)!
+    const topicScore = (term: string) =>
+      (summary.weights.get(term) || 0) * computeTermIdf(termFolderDf.get(term) || 1, nonEmptyFolders)
     summary.profile.topics = folder.common.map(([term]) => term).filter(term => summary.weights.get(term)! > 0)
-      .sort((left, right) => summary.weights.get(right)! - summary.weights.get(left)!).slice(0, 8)
+      .sort((left, right) => topicScore(right) - topicScore(left) || summary.weights.get(right)! - summary.weights.get(left)!).slice(0, 8)
     total += summary.profile.bookmark_count
     withContent += summary.profile.content_count
   }
@@ -190,26 +226,58 @@ export function buildProfiledAiFolderCandidates(
   const candidates = buildAiFolderCandidates(folders, { currentFolderPath: target.currentFolderPath, limit: folders.length })
   const termWeights = Array.from(pageTerms, term => ({ term, weight: titleTerms.has(term) ? 3 : 1 }))
   const possible = Math.max(1, (domain ? 2 : 0) + pageTerms.size + 2 * titleTerms.size)
-  const ranked = candidates.map(candidate => {
-    const { weights, domains, profile } = index.forTarget(candidate.folderId, target.id, duplicateKey)
+  const evaluated = candidates.map(candidate => ({
+    candidate,
+    summary: index.forTarget(candidate.folderId, target.id, duplicateKey)
+  }))
+  let populatedFolders = 0
+  let totalBookmarks = 0
+  const termDf = new Map<string, number>()
+  let domainDf = 0
+  for (const { summary } of evaluated) {
+    if (summary.profile.bookmark_count <= 0) continue
+    populatedFolders++
+    totalBookmarks += summary.profile.bookmark_count
+    if (domain && (summary.domains.get(domain) || 0) > 0) domainDf++
+    for (const { term } of termWeights) {
+      if ((summary.weights.get(term) || 0) > 0) termDf.set(term, (termDf.get(term) || 0) + 1)
+    }
+  }
+  const avgFolderSize = totalBookmarks / Math.max(1, populatedFolders)
+  const domainIdf = domain ? computeTermIdf(domainDf || 1, populatedFolders) : 0
+  const termIdfs = termWeights.map(({ term, weight }) => ({
+    term,
+    weight,
+    idf: computeTermIdf(termDf.get(term) || 1, populatedFolders)
+  }))
+  const maxUnitScore = (domain ? 2 * domainIdf : 0) + termIdfs.reduce((sum, item) => sum + item.weight * item.idf, 0)
+  const fitDenominator = Math.max(1e-6, maxUnitScore * bm25TermFactor(Math.max(1, avgFolderSize), 1))
+  const ranked = evaluated.map(({ candidate, summary }) => {
+    const { weights, domains, profile } = summary
+    const count = Math.max(1, profile.bookmark_count)
+    const lengthNorm = 1 - BM25_B + BM25_B * (count / Math.max(1, avgFolderSize))
     let termScore = 0
     let matchedTerms = 0
-    const hits: string[] = []
-    for (const { term, weight } of termWeights) {
+    const hitEntries: Array<{ term: string; contribution: number }> = []
+    for (const { term, weight, idf } of termIdfs) {
       const matches = weights.get(term)
       if (!matches) continue
-      termScore += matches * weight
+      const contribution = bm25TermFactor(matches, lengthNorm) * weight * idf
+      termScore += contribution
       if (!genericTerms.has(term)) matchedTerms++
-      if (compareExisting && hits.length < 3) hits.push(term)
+      if (compareExisting) hitEntries.push({ term, contribution })
     }
-    const count = Math.max(1, profile.bookmark_count)
-    const score = (termScore + 2 * (domains.get(domain) || 0)) / count
-    candidate.support = { terms: matchedTerms, score: termScore / count }
+    const domainHits = domain ? (domains.get(domain) || 0) : 0
+    const domainScore = domainHits > 0 ? 2 * bm25TermFactor(domainHits, lengthNorm) * domainIdf : 0
+    const score = termScore + domainScore
+    candidate.support = { terms: matchedTerms, score: termScore }
     if (!compareExisting || profile.bookmark_count) candidate.memberProfile = profile
     if (compareExisting) {
       if (score > 0) {
+        hitEntries.sort((left, right) => right.contribution - left.contribution)
+        const hits = hitEntries.slice(0, 3).map(entry => entry.term)
         const reason = hits.length ? '已有收藏也涉及「' + hits.join('、') + '」。' : '已有收藏来自同一站点，用途仍需确认。'
-        candidate.localFit = { basis: 'members', score: Math.min(1, score / possible), reason }
+        candidate.localFit = { basis: 'members', score: Math.min(1, score / fitDenominator), reason }
       } else {
         candidate.localFit = estimateFolderNameFit(candidate, domain, termWeights, possible, profile.bookmark_count)
       }

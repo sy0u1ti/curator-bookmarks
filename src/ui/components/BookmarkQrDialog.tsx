@@ -17,9 +17,11 @@ import {
   DialogPanel,
   DialogTitle
 } from '../base/Dialog'
+import { StableLabel } from '../base/StatusMessage'
 import { useHasSurfaceMaterial } from '../base/SurfaceMaterial'
 import { cx } from '../base/utils'
 import { Icon } from '../icons/Icon'
+import { TextSwap } from '../motion/TextSwap'
 import { useCardDialogTransition } from '../motion/useCardDialogTransition'
 
 export interface BookmarkQrDialogProps {
@@ -366,7 +368,7 @@ export function BookmarkQrDialog({
                 onClick={() => void handleCopyUrl()}
               >
                 <Icon name={copied ? 'Check' : 'Copy'} size={14} aria-hidden="true" className="shrink-0" />
-                <span>{copied ? '已复制' : '复制链接'}</span>
+                <StableLabel text={copied ? '已复制' : '复制链接'} reserve={['已复制', '复制链接']} />
               </Button>
               <Button
                 type="button"
@@ -389,7 +391,7 @@ export function BookmarkQrDialog({
                 onClick={() => void handleCopyUrl()}
               >
                 <Icon name={copied ? 'Check' : 'Copy'} size={14} aria-hidden="true" className="shrink-0" />
-                <span>{copied ? '已复制' : '复制链接'}</span>
+                <StableLabel text={copied ? '已复制' : '复制链接'} reserve={['已复制', '复制链接']} />
               </Button>
             </div>
           ) : null}
@@ -398,7 +400,7 @@ export function BookmarkQrDialog({
             role={feedbackError ? 'alert' : 'status'}
             aria-live="polite"
             className={cx(
-              'flex h-[18px] min-w-0 items-center justify-center gap-1 text-center text-xs leading-[18px]',
+              'flex h-[18px] min-w-0 items-center justify-center gap-1 text-center text-xs leading-[18px] transition-colors duration-ds-fast ease-ds-standard motion-reduce:transition-none',
               feedbackError
                 ? 'text-ds-danger-text'
                 : copied || feedback?.kind === 'downloaded'
@@ -406,7 +408,11 @@ export function BookmarkQrDialog({
                   : 'text-ds-text-muted'
             )}
           >
-            {feedback?.message ? <span className="min-w-0 truncate">{feedback.message}</span> : null}
+            {feedback?.message ? (
+              <span className="min-w-0 truncate">
+                <TextSwap animate text={feedback.message} className="t-text-swap--center" />
+              </span>
+            ) : null}
             {feedback?.kind === 'copy-error' || feedback?.kind === 'manual-ready' ? (
               <button
                 type="button"

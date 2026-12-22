@@ -25,6 +25,7 @@ import { SurfaceMaterialProvider } from '../base/SurfaceMaterial'
 import { cx } from '../base/utils'
 import { Icon } from '../icons/Icon'
 import { MotionPanel } from '../motion/MotionPanel'
+import { RollingNumber } from '../motion/RollingNumber'
 import type { BookmarkPeekTarget } from './useBookmarkPeekHover'
 
 export interface BookmarkPeekPopoverProps {
@@ -572,7 +573,7 @@ function BookmarkPeekBody({
         <div className="grid gap-1 border-l-2 border-ds-accent-line pl-2.5" data-peek-highlights="true">
           <div className="flex items-center gap-1 text-[11px] font-medium text-ds-text-muted">
             <Icon name="StickyNote" size={11} className="shrink-0" aria-hidden="true" />
-            <span className="tabular-nums">摘录 {snapshot.highlights.count}</span>
+            <span className="tabular-nums">摘录 <RollingNumber text={snapshot.highlights.count} /></span>
           </div>
           <p className="m-0 line-clamp-2 text-xs leading-relaxed text-ds-text-primary">{snapshot.highlights.firstQuote}</p>
         </div>

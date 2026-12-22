@@ -46,6 +46,7 @@ import moon from 'kubai-icons/line/icons/moon'
 import moreHorizontal from 'kubai-icons/line/icons/more-horizontal'
 import move from 'kubai-icons/line/icons/move'
 import cursor from 'kubai-icons/line/icons/cursor'
+import packageIcon from 'kubai-icons/line/icons/package'
 import panelRight from 'kubai-icons/line/icons/panel-right'
 import pause from 'kubai-icons/line/icons/pause'
 import pencil from 'kubai-icons/line/icons/pencil'
@@ -121,6 +122,7 @@ export const iconMap = {
   MoreHorizontal: moreHorizontal,
   Move: move,
   MousePointer2: cursor,
+  Package: packageIcon,
   PanelRight: panelRight,
   Pause: pause,
   Pencil: pencil,

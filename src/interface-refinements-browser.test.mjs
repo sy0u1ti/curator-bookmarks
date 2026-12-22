@@ -434,7 +434,7 @@ try {
     await search.fill(query)
     await page.waitForFunction(text => document.querySelector('#popup-search-results [aria-label^="命中原因"]')?.textContent === text, explanation)
     const rows = await page.evaluate(readSearchPresentation)
-    assert.ok(rows.every(row => Math.abs(row.height - 68) <= 1 && row.reasons === explanation), 'hidden fields retain a concise explanation within 68px')
+    assert.ok(rows.every(row => row.lines === 2 && Math.abs(row.height - 60) <= 1 && row.reasons === explanation), 'hidden fields render inline without changing the 60px row height')
     reports.popup.reviewQueries.push({ query, rows })
   }
   await search.fill('')

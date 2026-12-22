@@ -102,6 +102,15 @@ export function getActiveFaviconSource(pageUrl: unknown): string {
   return entry.src
 }
 
+export function isActiveFaviconKnownMissing(pageUrl: unknown, now = Date.now()): boolean {
+  const origin = getActiveFaviconOrigin(pageUrl)
+  if (!origin || !storePayload) {
+    return false
+  }
+  const entry = storePayload.entries[origin]
+  return Boolean(entry && !entry.src && isActiveFaviconEntryFresh(entry, now))
+}
+
 export function loadActiveFaviconStore(): Promise<void> {
   return ensureActiveFaviconStore().then(() => undefined)
 }

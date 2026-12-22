@@ -1,3 +1,4 @@
+import { useScrollAreaRef } from '../../ui/base/scroll-area'
 import {
   createContext,
   lazy,
@@ -101,8 +102,10 @@ import { MemoPopupFolderRow, PopupFolderPane } from './PopupFolderPane'
 import { SidepanelFolderSplitter } from './SidepanelFolderSplitter'
 import { readSidepanelFolderLayoutCache, writeSidepanelFolderLayoutCache, type SidepanelFolderLayoutCache } from '../sidepanel-folder-layout-cache'
 import { resolveSidepanelAutoExpandOnDrag, usePopupBookmarkFolderDrop } from '../popup-folder-drop'
+import { usePopupBookmarkGestures } from '../popup-bookmark-gestures'
 import {
   POPUP_FOLDER_SORT_OPTIONS,
+  type PopupBookmarkSelection,
   type PopupFolderSortMode
 } from '../popup-folder-management'
 import { isPopupContentNavigationKey } from '../popup-keyboard-navigation'
@@ -137,6 +140,10 @@ const PopupHostEnvironmentContext = createContext<PopupHostEnvironment>({
   portalContainer: null
 })
 
+export function usePopupHostEnvironment(): PopupHostEnvironment {
+  return useContext(PopupHostEnvironmentContext)
+}
+
 export function PopupHostEnvironmentProvider({
   embeddedInOptions,
   portalContainer = null,
@@ -160,14 +167,10 @@ export interface PopupContentActionHandlers {
   onBookmarkLocateFolder?: (bookmarkId: string) => void
   onBookmarkOpen?: (bookmarkId: string) => void
   onBookmarkSelectFromContext?: (bookmarkId: string) => void
-  onBookmarkSwipeSelect?: (
-    startBookmarkId: string,
-    endBookmarkId: string,
-    targetSelected: boolean,
-    baseSelectedIds: string[]
-  ) => void
+  onBookmarkSwipeSelect?: (selection: PopupBookmarkSelection) => void
   onBookmarkToggleSelect?: (bookmarkId: string, shiftKey?: boolean) => void
   onBatchAddReadLaterSelected?: () => void
+  onBatchAiContextSelected?: () => void
   onBatchCopyMarkdownSelected?: () => void
   onBatchDeleteSelected?: () => void
   onBatchMoveSelected?: (returnFocusElement?: HTMLElement | null) => void
@@ -177,6 +180,7 @@ export interface PopupContentActionHandlers {
   onEmptyAction?: (action: string) => void
   onFilterTag?: (tag: string) => void
   onTagIndexChange?: (nextIndex: BookmarkTagIndex) => void
+  onFolderAiContext?: (folderId: string) => void
   onFolderCopyMarkdown?: (folderId: string) => void
   onFolderCreate?: (folderId: string, returnFocusElement?: HTMLElement | null) => void
   onFolderDelete?: (folderId: string, returnFocusElement?: HTMLElement | null) => void
@@ -312,14 +316,15 @@ const rowTitleClass =
   'min-w-0 truncate text-left text-[13px] font-semibold leading-tight text-ds-text-primary'
 const rowSubtitleClass =
   'min-w-0 truncate text-left text-xs font-medium leading-tight text-ds-text-muted'
-const rowMetadataClass = 'flex min-w-0 items-center gap-1.5 text-xs font-medium leading-tight text-ds-text-muted'
+const rowMetadataClass = 'flex min-h-4 min-w-0 items-center gap-1.5 overflow-hidden text-xs font-medium leading-tight text-ds-text-muted'
 const rowDomainClass = 'min-w-0 truncate'
 const rowFolderClass = 'min-w-0 max-w-[50%] truncate'
 const rowNoteClass = 'inline-flex min-w-0 max-w-[44%] items-center gap-1 text-ds-text-secondary'
 const rowTagChipClass = 'inline-flex h-4 max-w-[84px] shrink-0 cursor-pointer items-center overflow-hidden rounded-ds-xs border border-ds-border-subtle bg-ds-surface-3 px-1 text-[10px] font-medium leading-none text-ds-text-secondary transition-colors duration-ds-fast hover:border-ds-accent/45 hover:bg-ds-accent-soft hover:text-ds-accent-text'
 const rowTagChipActiveClass = 'border-ds-accent/55 bg-ds-accent-soft text-ds-accent-text'
 const resultCopyClass = 'popup-row-copy grid w-full min-w-0 gap-0.5'
-const resultMatchReasonsClass = 'min-w-0 truncate text-xs font-medium leading-[14px] text-ds-text-secondary'
+const resultMatchReasonsClass =
+  'inline-flex h-4 max-w-[144px] shrink-0 items-center overflow-hidden rounded-ds-xs border border-ds-border-subtle bg-ds-surface-3 px-1.5 text-[10px] font-medium leading-none text-ds-text-secondary @max-[400px]/popup:max-w-[84px]'
 const rowActionsClass = 'popup-row-actions'
 const rowActionRailClass = 'popup-row-actions-menu'
 const rowActionButtonClass = [
@@ -815,331 +820,6 @@ function usePopupBookmarkReorderDrag({
   }
 }
 
-const POPUP_SWIPE_SELECT_THRESHOLD_PX = 6
-const POPUP_SWIPE_AUTO_SCROLL_TOP_EDGE_PX = 44
-const POPUP_SWIPE_AUTO_SCROLL_BOTTOM_EDGE_PX = 76
-const POPUP_SWIPE_AUTO_SCROLL_MAX_PX = 16
-
-interface PopupBookmarkSwipeSelectSession {
-  activated: boolean
-  baseSelectedIds: string[]
-  clientY: number
-  hasAutoScrolled: boolean
-  lastIndex: number
-  pointerId: number
-  pointerType: string
-  startBookmarkId: string
-  startIndex: number
-  startY: number
-  startedInBottomEdge: boolean
-  startedInTopEdge: boolean
-  targetSelected: boolean
-}
-
-function resolveSwipeSelectRowIndex(
-  list: HTMLElement,
-  rows: readonly PopupContentMainRowViewModel[],
-  clientY: number
-): number {
-  if (!rows.length) {
-    return -1
-  }
-  const rect = list.getBoundingClientRect()
-  const paddingTop = Number.parseFloat(window.getComputedStyle(list).paddingTop || '') || 0
-  const clampedClientY = Math.max(rect.top + paddingTop, Math.min(rect.bottom - 1, clientY))
-  const contentY = Math.max(0, list.scrollTop + (clampedClientY - rect.top) - paddingTop)
-  if (rows[0]?.kind === 'bookmark') {
-    return Math.max(0, Math.min(rows.length - 1, Math.floor(contentY / POPUP_BOOKMARK_ROW_HEIGHT)))
-  }
-  let offset = 0
-  for (let index = 0; index < rows.length; index += 1) {
-    const row = rows[index]
-    const rowHeight = row.kind === 'result' ? row.presentation.rowHeight : POPUP_BOOKMARK_ROW_HEIGHT
-    if (contentY < offset + rowHeight) {
-      return index
-    }
-    offset += rowHeight
-  }
-  return rows.length - 1
-}
-
-function usePopupBookmarkSwipeSelect({
-  active,
-  busy,
-  mainListRef,
-  onSwipeSelect,
-  rows
-}: {
-  active: boolean
-  busy: boolean
-  mainListRef?: RefObject<HTMLDivElement | null>
-  onSwipeSelect?: PopupContentActionHandlers['onBookmarkSwipeSelect']
-  rows: readonly PopupContentMainRowViewModel[]
-}) {
-  const sessionRef = useRef<PopupBookmarkSwipeSelectSession | null>(null)
-  const rowsRef = useRef(rows)
-  rowsRef.current = rows
-  const onSwipeSelectRef = useRef(onSwipeSelect)
-  onSwipeSelectRef.current = onSwipeSelect
-  const autoScrollFrameRef = useRef(0)
-  const suppressClickCleanupRef = useRef<(() => void) | null>(null)
-  const [listening, setListening] = useState(false)
-  const [swiping, setSwiping] = useState(false)
-
-  const stopAutoScroll = useCallback(() => {
-    if (autoScrollFrameRef.current) {
-      window.cancelAnimationFrame(autoScrollFrameRef.current)
-      autoScrollFrameRef.current = 0
-    }
-  }, [])
-
-  const armSuppressTrailingClick = useCallback(() => {
-    suppressClickCleanupRef.current?.()
-    let timerId = 0
-    const cleanup = () => {
-      window.removeEventListener('click', handleClickCapture, true)
-      if (timerId) {
-        window.clearTimeout(timerId)
-        timerId = 0
-      }
-      if (suppressClickCleanupRef.current === cleanup) {
-        suppressClickCleanupRef.current = null
-      }
-    }
-    const handleClickCapture = (clickEvent: MouseEvent) => {
-      clickEvent.preventDefault()
-      clickEvent.stopPropagation()
-      cleanup()
-    }
-    window.addEventListener('click', handleClickCapture, true)
-    timerId = window.setTimeout(cleanup, 0)
-    suppressClickCleanupRef.current = cleanup
-  }, [])
-
-  const applyAtClientY = useCallback((session: PopupBookmarkSwipeSelectSession, clientY: number) => {
-    const list = mainListRef?.current
-    const currentRows = rowsRef.current
-    if (!list || !currentRows.length) {
-      return
-    }
-    const hoveredIndex = resolveSwipeSelectRowIndex(list, currentRows, clientY)
-    if (hoveredIndex < 0) {
-      return
-    }
-    const targetRow = currentRows[hoveredIndex]
-    if (!targetRow) {
-      return
-    }
-    if (!session.activated) {
-      const movedEnough = hoveredIndex !== session.startIndex || Math.abs(clientY - session.startY) >= POPUP_SWIPE_SELECT_THRESHOLD_PX
-      if (!movedEnough) {
-        return
-      }
-      session.activated = true
-      session.lastIndex = hoveredIndex
-      setSwiping(true)
-      onSwipeSelectRef.current?.(
-        session.startBookmarkId,
-        targetRow.bookmarkId,
-        session.targetSelected,
-        session.baseSelectedIds
-      )
-      return
-    }
-    if (hoveredIndex !== session.lastIndex) {
-      session.lastIndex = hoveredIndex
-      onSwipeSelectRef.current?.(
-        session.startBookmarkId,
-        targetRow.bookmarkId,
-        session.targetSelected,
-        session.baseSelectedIds
-      )
-    }
-  }, [mainListRef])
-
-  const scheduleAutoScroll = useCallback(() => {
-    if (autoScrollFrameRef.current) {
-      return
-    }
-    const tick = () => {
-      const session = sessionRef.current
-      const list = mainListRef?.current
-      if (!session || !session.activated || !list) {
-        autoScrollFrameRef.current = 0
-        return
-      }
-      const rect = list.getBoundingClientRect()
-      const distanceFromTop = session.clientY - rect.top
-      const distanceFromBottom = rect.bottom - session.clientY
-      let velocity = 0
-      const blockTopScroll = session.startedInTopEdge && session.clientY > session.startY && !session.hasAutoScrolled
-      const blockBottomScroll = session.startedInBottomEdge && session.clientY < session.startY && !session.hasAutoScrolled
-      if (distanceFromTop < POPUP_SWIPE_AUTO_SCROLL_TOP_EDGE_PX && !blockTopScroll) {
-        const intensity = 1 - Math.max(0, distanceFromTop) / POPUP_SWIPE_AUTO_SCROLL_TOP_EDGE_PX
-        velocity = -Math.ceil(POPUP_SWIPE_AUTO_SCROLL_MAX_PX * intensity)
-      } else if (distanceFromBottom < POPUP_SWIPE_AUTO_SCROLL_BOTTOM_EDGE_PX && !blockBottomScroll) {
-        const intensity = 1 - Math.max(0, distanceFromBottom) / POPUP_SWIPE_AUTO_SCROLL_BOTTOM_EDGE_PX
-        velocity = Math.ceil(POPUP_SWIPE_AUTO_SCROLL_MAX_PX * intensity)
-      }
-      if (velocity) {
-        const previousScrollTop = list.scrollTop
-        const maxScrollTop = Math.max(0, list.scrollHeight - list.clientHeight)
-        list.scrollTop = Math.max(0, Math.min(previousScrollTop + velocity, maxScrollTop))
-        if (list.scrollTop !== previousScrollTop) {
-          session.hasAutoScrolled = true
-          applyAtClientY(session, session.clientY)
-        }
-      }
-      autoScrollFrameRef.current = window.requestAnimationFrame(tick)
-    }
-    autoScrollFrameRef.current = window.requestAnimationFrame(tick)
-  }, [applyAtClientY, mainListRef])
-
-  const endSession = useCallback((suppressClick: boolean) => {
-    stopAutoScroll()
-    sessionRef.current = null
-    setListening(false)
-    setSwiping(false)
-    if (suppressClick) {
-      armSuppressTrailingClick()
-    }
-  }, [armSuppressTrailingClick, stopAutoScroll])
-
-  useEffect(() => {
-    if (!active || busy) {
-      if (sessionRef.current) {
-        endSession(false)
-      }
-    }
-  }, [active, busy, endSession])
-
-  useEffect(() => () => {
-    stopAutoScroll()
-    suppressClickCleanupRef.current?.()
-  }, [stopAutoScroll])
-
-  useLayoutEffect(() => {
-    if (!listening) {
-      return
-    }
-    const handlePointerMove = (event: PointerEvent) => {
-      const session = sessionRef.current
-      if (!session || event.pointerId !== session.pointerId) {
-        return
-      }
-      if (session.pointerType === 'mouse' && (event.buttons & 1) === 0) {
-        endSession(session.activated)
-        return
-      }
-      session.clientY = event.clientY
-      const wasActivated = session.activated
-      applyAtClientY(session, event.clientY)
-      if (session.activated) {
-        event.preventDefault()
-        if (!wasActivated) {
-          scheduleAutoScroll()
-        }
-      }
-    }
-    const handlePointerUp = (event: PointerEvent) => {
-      const session = sessionRef.current
-      if (!session || event.pointerId !== session.pointerId) {
-        return
-      }
-      if (session.activated) {
-        event.preventDefault()
-        applyAtClientY(session, event.clientY)
-        endSession(true)
-        return
-      }
-      endSession(false)
-    }
-    const handlePointerCancel = (event: PointerEvent) => {
-      const session = sessionRef.current
-      if (!session || event.pointerId !== session.pointerId) {
-        return
-      }
-      endSession(session.activated)
-    }
-    const handleWindowBlur = () => {
-      const session = sessionRef.current
-      if (!session) {
-        return
-      }
-      endSession(session.activated)
-    }
-    window.addEventListener('pointermove', handlePointerMove, { passive: false })
-    window.addEventListener('pointerup', handlePointerUp)
-    window.addEventListener('pointercancel', handlePointerCancel)
-    window.addEventListener('blur', handleWindowBlur)
-    return () => {
-      window.removeEventListener('pointermove', handlePointerMove)
-      window.removeEventListener('pointerup', handlePointerUp)
-      window.removeEventListener('pointercancel', handlePointerCancel)
-      window.removeEventListener('blur', handleWindowBlur)
-    }
-  }, [applyAtClientY, endSession, listening, scheduleAutoScroll])
-
-  const onListPointerDown = useCallback((event: ReactPointerEvent<HTMLDivElement>) => {
-    if (!active || busy || event.button !== 0) {
-      return
-    }
-    if (event.shiftKey || event.ctrlKey || event.metaKey || event.altKey) {
-      return
-    }
-    const target = event.target instanceof Element ? event.target : null
-    if (!target) {
-      return
-    }
-    if (event.pointerType === 'touch' && !target.closest('.popup-row-checkbox')) {
-      return
-    }
-    const rowElement = target.closest<HTMLElement>('[data-bookmark-id][data-popup-row-index]')
-    if (!rowElement) {
-      return
-    }
-    const startIndex = Number(rowElement.dataset.popupRowIndex)
-    const startBookmarkId = rowElement.dataset.bookmarkId || ''
-    const currentRows = rowsRef.current
-    if (!Number.isInteger(startIndex) || startIndex < 0 || startIndex >= currentRows.length) {
-      return
-    }
-    const startRow = currentRows[startIndex]
-    if (!startRow || startRow.bookmarkId !== startBookmarkId) {
-      return
-    }
-    // Dragging an already-selected row body initiates batch drag-to-folder; checkbox stays swipe-select.
-    if (startRow.selected && !target.closest('.popup-row-checkbox')) {
-      return
-    }
-    const baseSelectedIds = currentRows
-      .filter((row) => Boolean(row.selected))
-      .map((row) => row.bookmarkId)
-    const listRect = mainListRef?.current?.getBoundingClientRect()
-    sessionRef.current = {
-      activated: false,
-      baseSelectedIds,
-      clientY: event.clientY,
-      hasAutoScrolled: false,
-      lastIndex: startIndex,
-      pointerId: event.pointerId,
-      pointerType: event.pointerType || 'mouse',
-      startBookmarkId,
-      startIndex,
-      startY: event.clientY,
-      startedInBottomEdge: Boolean(listRect && listRect.bottom - event.clientY < POPUP_SWIPE_AUTO_SCROLL_BOTTOM_EDGE_PX),
-      startedInTopEdge: Boolean(listRect && event.clientY - listRect.top < POPUP_SWIPE_AUTO_SCROLL_TOP_EDGE_PX),
-      targetSelected: !startRow.selected
-    }
-    setListening(true)
-  }, [active, busy, mainListRef])
-
-  return {
-    onListPointerDown,
-    swiping
-  }
-}
-
 // Transient notices and in-flight search state share the pane header with the
 // title instead of reserving a separate row that is empty most of the time.
 function PaneCaption() {
@@ -1183,6 +863,7 @@ export function PopupContent({
   const fallbackMainListRef = useRef<HTMLDivElement | null>(null)
   const fallbackActiveResultRef = useRef<HTMLLIElement | null>(null)
   const mainListRef = mainListRefProp ?? fallbackMainListRef
+  const mainScrollRef = useScrollAreaRef(mainListRef)
   const activeResultRef = activeResultRefProp ?? fallbackActiveResultRef
   const navigation = usePopupNavigationStore()
   const selection = navigation?.getSnapshot().state
@@ -1485,6 +1166,12 @@ export function PopupContent({
         onSelect: () => handlers?.onFolderSaveWindowTabs?.(folderManagement.folderId)
       },
       {
+        id: 'folder-ai-context',
+        label: '打包给 AI',
+        icon: 'Package',
+        onSelect: () => handlers?.onFolderAiContext?.(folderManagement.folderId)
+      },
+      {
         id: 'folder-copy-markdown',
         label: '复制为 Markdown',
         icon: 'FileText',
@@ -1532,13 +1219,6 @@ export function PopupContent({
     onCommit: handlers?.onBookmarkReorder,
     rowCount: mainRows.length
   })
-  const swipeSelect = usePopupBookmarkSwipeSelect({
-    active: multiSelectActive && !reorderActive && !state.mainState,
-    busy: Boolean(multiSelect?.busy),
-    mainListRef,
-    onSwipeSelect: handlers?.onBookmarkSwipeSelect,
-    rows: mainRows
-  })
   const sidePanel = isSidePanelSurface()
   const folderPaneRef = useRef<HTMLElement | null>(null)
   useLayoutEffect(() => {
@@ -1559,14 +1239,19 @@ export function PopupContent({
   }, [handlers])
   const persistedSidepanelCollapsed = pendingSidepanelCollapsed ?? Boolean(state.sidepanelFolderCollapsed)
   const folderDrop = usePopupBookmarkFolderDrop({
-    busy: Boolean(multiSelect?.busy || state.reorder?.busy),
-    enabled: !isLoading && !reorderActive && !state.mainState && mainRows.length > 0,
     folderRows: sidebarRows,
     folderTreeRef,
     mainRows,
     onDropBookmarks: handlers?.onMoveBookmarksToFolder,
     onExpandFolder: handlers?.onExpandFolderForDrop,
     selectionMode: multiSelectActive
+  })
+  const gestures = usePopupBookmarkGestures({
+    enabled: !isLoading && !reorderActive && !state.mainState && !retainingSearchRows && !multiSelect?.busy && !state.reorder?.busy,
+    folderDrop,
+    handlers,
+    rows: mainRows,
+    selection: multiSelect
   })
   const tempExpandedForDrag = resolveSidepanelAutoExpandOnDrag(sidePanel, persistedSidepanelCollapsed, folderDrop.dragging)
   const effectiveSidepanelCollapsed = sidePanel ? (tempExpandedForDrag ? false : persistedSidepanelCollapsed) : false
@@ -1768,7 +1453,7 @@ export function PopupContent({
             data-reorder-mode={reorderActive ? 'true' : undefined}
             data-reorder-dragging={reorderDrag.dragging ? 'true' : undefined}
             data-selection-mode={multiSelectActive ? 'true' : undefined}
-            data-swipe-selecting={swipeSelect.swiping ? 'true' : undefined}
+            data-swipe-selecting={gestures.swiping ? 'true' : undefined}
           >
             <header className={paneHeaderClass}>
               <span className={paneHeaderTitleClass} title={`${title} · ${meta}`}>
@@ -1869,12 +1554,9 @@ export function PopupContent({
               {...getPopupSearchGridAria(mode, mainRows.length, Boolean(state.mainState))}
               className={cx(mainListClass, state.mainState?.kind === 'loading' && 'overflow-y-hidden')}
               inert={retainingSearchRows}
-              data-swipe-selecting={swipeSelect.swiping ? 'true' : undefined}
-              ref={mainListRef}
-              onPointerDown={(event) => {
-                swipeSelect.onListPointerDown(event)
-                folderDrop.onListPointerDown(event)
-              }}
+              data-swipe-selecting={gestures.swiping ? 'true' : undefined}
+              ref={mainScrollRef}
+              onPointerDown={gestures.onListPointerDown}
               aria-label={mode === 'search' ? '书签搜索结果' : reorderActive ? `${state.reorder?.folderTitle || '当前文件夹'}直属书签排序` : undefined}
             >
               {state.mainState ? (
@@ -1981,6 +1663,9 @@ export function PopupContent({
           ></div>
           {reorderDrag.ghost}
           <PopupDragGhost ghostRef={folderDrop.ghostElementRef} preview={folderDrop.preview} />
+          <div role="status" aria-live="polite" aria-atomic="true" className="sr-only">
+            {folderDrop.announcement}
+          </div>
           {folderContextMenu ? (
             <PopupFolderContextMenu
               key={`${folderContextMenu.folderId}:${folderContextMenu.x}:${folderContextMenu.y}`}
@@ -2911,7 +2596,7 @@ function PopupSearchResultRow({
         data-active={active ? 'true' : undefined}
         data-selected={selected ? 'true' : undefined}
         aria-pressed={selectionMode ? selected : undefined}
-        style={{ ...getBookmarkButtonStyle(), ...(reasons.length ? { paddingBlock: 4 } : {}) }}
+        style={getBookmarkButtonStyle()}
         onFocus={() => handlers?.onRowFocus?.(row.index)}
         onKeyDown={(event) => {
           if (selectionMode && !event.altKey && !event.ctrlKey && !event.metaKey && (event.key === ' ' || event.key === 'Enter')) {
@@ -2969,14 +2654,12 @@ function PopupSearchResultRow({
             folder={presentation.folder ? <HighlightedText terms={presentation.folderTerms} text={presentation.folder} /> : null}
             notes={row.notes}
             path={row.path}
+            reasonLabel={row.reasonLabel}
+            reasonTitle={row.reasonTitle}
+            reasons={reasons}
             tags={row.tags}
             url={row.url}
           />
-          {reasons.length ? (
-            <span className={resultMatchReasonsClass} title={row.reasonTitle} aria-label={row.reasonLabel}>
-              {reasons.join('；')}
-            </span>
-          ) : null}
         </span>
       </Button>
       </div>
@@ -3007,6 +2690,9 @@ function PopupRowMetadata({
   folder,
   notes,
   path,
+  reasonLabel,
+  reasonTitle,
+  reasons,
   tags,
   url
 }: {
@@ -3015,11 +2701,15 @@ function PopupRowMetadata({
   folder: ReactNode
   notes?: string
   path?: string
+  reasonLabel?: string
+  reasonTitle?: string
+  reasons?: readonly string[]
   tags?: readonly string[]
   url: string
 }) {
   const visibleTags = tags?.length ? tags.slice(0, 2) : null
   const activeTagList = activeTagKey ? activeTagKey.split('\u0000') : null
+  const hasActiveVisibleTag = Boolean(visibleTags?.some((tag) => activeTagList?.includes(tag.toLowerCase())))
   return (
     <span className={rowMetadataClass} title={[url, path, notes].filter(Boolean).join('\n')}>
       <span className={rowDomainClass} title={url}>{domain}</span>
@@ -3029,10 +2719,21 @@ function PopupRowMetadata({
           <span className={rowFolderClass} title={path}>{folder}</span>
         </>
       ) : null}
+      {reasons?.length ? (
+        <span
+          className={resultMatchReasonsClass}
+          data-popup-match-reason="true"
+          title={reasonTitle || undefined}
+          aria-label={reasonLabel || undefined}
+        >
+          <span className="min-w-0 truncate">{reasons.join('；')}</span>
+        </span>
+      ) : null}
       {visibleTags ? (
-        <span className="inline-flex min-w-0 shrink-0 items-center gap-1">
+        <span className={cx('inline-flex min-w-0 shrink-0 items-center gap-1', Boolean(reasons?.length && !hasActiveVisibleTag) && '@max-[400px]/popup:hidden')}>
           {visibleTags.map((tag, index) => {
             const isActive = Boolean(activeTagList?.includes(tag.toLowerCase()))
+            const hideOnCompactSearch = Boolean(reasons?.length && !isActive)
             return (
               <span
                 key={tag}
@@ -3042,7 +2743,7 @@ function PopupRowMetadata({
                 className={cx(
                   rowTagChipClass,
                   isActive && rowTagChipActiveClass,
-                  index === 1 && '@max-[400px]/popup:hidden'
+                  (index === 1 || hideOnCompactSearch) && '@max-[400px]/popup:hidden'
                 )}
               >
                 <span className="min-w-0 truncate">#{tag}</span>
@@ -3053,8 +2754,8 @@ function PopupRowMetadata({
       ) : null}
       {notes ? (
         <>
-          <span className="shrink-0" aria-hidden="true">·</span>
-          <span className={rowNoteClass} title={notes}>
+          <span className={cx('shrink-0', reasons?.length && '@max-[400px]/popup:hidden')} aria-hidden="true">·</span>
+          <span className={cx(rowNoteClass, reasons?.length && '@max-[400px]/popup:hidden')} title={notes}>
             <Icon name="StickyNote" size={11} className="shrink-0 text-ds-text-muted" aria-hidden="true" />
             <span className="min-w-0 truncate">{notes}</span>
           </span>
@@ -3507,6 +3208,7 @@ function PopupFolderContextMenu({
   onRequestOpenTabGroup?: (folderId: string, folderTitle: string, triggerElement?: HTMLElement | null) => void
 }) {
   const menuRef = useRef<HTMLDivElement | null>(null)
+  const menuScrollRef = useScrollAreaRef(menuRef)
   const [starting, setStarting] = useState(() => !isKeyboardMotionInput())
   const [layout, setLayout] = useState<PopupContextMenuLayout>({
     left: menu.x,
@@ -3618,7 +3320,7 @@ function PopupFolderContextMenu({
 
   return createPortal(
     <MotionPanel
-      ref={menuRef}
+      ref={menuScrollRef}
       variant="menu"
       id="popup-folder-context-menu"
       onKeyDown={handleContextMenuShortcut}
@@ -3651,16 +3353,26 @@ function PopupFolderContextMenu({
       } as CSSProperties}
     >
       <MenuHighlightTracker containerRef={menuRef} selector='[data-highlighted="true"]' syncKey={`${menu.folderId}:${starting ? 0 : 1}`} />
-      <button
-        type="button"
-        role="menuitem"
-        data-folder-context-action="create"
-        className={POPUP_CONTEXT_MENU_ITEM_CLASS}
-        onClick={() => runAction(() => handlers?.onFolderCreate?.(menu.folderId, menu.triggerElement))}
-      >
-        <Icon name="FolderPlus" size={14} aria-hidden="true" className="shrink-0" />
-        <span>{menu.isRootAll ? '新建文件夹' : '新建子文件夹'}</span>
-      </button>
+      {!menu.isRootAll ? (
+        <button
+          type="button"
+          role="menuitem"
+          data-folder-context-action="open-tab-group"
+          className={POPUP_CONTEXT_MENU_ITEM_CLASS}
+          onClick={() =>
+            runAction(() => {
+              if (onRequestOpenTabGroup) {
+                onRequestOpenTabGroup(menu.folderId, menu.title, menu.triggerElement)
+              } else {
+                handlers?.onFolderOpenTabGroup?.(menu.folderId)
+              }
+            })
+          }
+        >
+          <Icon name="ExternalLink" size={14} aria-hidden="true" className="shrink-0" />
+          <span>标签页组打开</span>
+        </button>
+      ) : null}
       <button
         type="button"
         role="menuitem"
@@ -3672,40 +3384,42 @@ function PopupFolderContextMenu({
         <span>保存窗口标签页</span>
       </button>
       {!menu.isRootAll ? (
-        <>
-          <button
-            type="button"
-            role="menuitem"
-            data-folder-context-action="open-tab-group"
-            className={POPUP_CONTEXT_MENU_ITEM_CLASS}
-            onClick={() =>
-              runAction(() => {
-                if (onRequestOpenTabGroup) {
-                  onRequestOpenTabGroup(menu.folderId, menu.title, menu.triggerElement)
-                } else {
-                  handlers?.onFolderOpenTabGroup?.(menu.folderId)
-                }
-              })
-            }
-          >
-            <Icon name="ExternalLink" size={14} aria-hidden="true" className="shrink-0" />
-            <span>标签页组打开</span>
-          </button>
-          <button
-            type="button"
-            role="menuitem"
-            data-folder-context-action="copy-markdown"
-            className={POPUP_CONTEXT_MENU_ITEM_CLASS}
-            onClick={() => runAction(() => handlers?.onFolderCopyMarkdown?.(menu.folderId))}
-          >
-            <Icon name="FileText" size={14} aria-hidden="true" className="shrink-0" />
-            <span>复制为 Markdown</span>
-          </button>
-        </>
+        <button
+          type="button"
+          role="menuitem"
+          data-folder-context-action="ai-context"
+          className={POPUP_CONTEXT_MENU_ITEM_CLASS}
+          onClick={() => runAction(() => handlers?.onFolderAiContext?.(menu.folderId))}
+        >
+          <Icon name="Package" size={14} aria-hidden="true" className="shrink-0" />
+          <span>打包给 AI</span>
+        </button>
       ) : null}
+      {!menu.isRootAll ? (
+        <button
+          type="button"
+          role="menuitem"
+          data-folder-context-action="copy-markdown"
+          className={POPUP_CONTEXT_MENU_ITEM_CLASS}
+          onClick={() => runAction(() => handlers?.onFolderCopyMarkdown?.(menu.folderId))}
+        >
+          <Icon name="FileText" size={14} aria-hidden="true" className="shrink-0" />
+          <span>复制为 Markdown</span>
+        </button>
+      ) : null}
+      <div role="separator" className="mx-1.5 my-1 h-px bg-ds-border-subtle" />
+      <button
+        type="button"
+        role="menuitem"
+        data-folder-context-action="create"
+        className={POPUP_CONTEXT_MENU_ITEM_CLASS}
+        onClick={() => runAction(() => handlers?.onFolderCreate?.(menu.folderId, menu.triggerElement))}
+      >
+        <Icon name="FolderPlus" size={14} aria-hidden="true" className="shrink-0" />
+        <span>{menu.isRootAll ? '新建文件夹' : '新建子文件夹'}</span>
+      </button>
       {menu.canManage ? (
         <>
-          <div role="separator" className="mx-1.5 my-1 h-px bg-ds-border-subtle" />
           <button
             type="button"
             role="menuitem"
@@ -3789,6 +3503,7 @@ function PopupBookmarkContextMenu({
   scopeFolderId?: string
 }) {
   const menuRef = useRef<HTMLDivElement | null>(null)
+  const menuScrollRef = useScrollAreaRef(menuRef)
   const [starting, setStarting] = useState(() => !isKeyboardMotionInput())
   const [layout, setLayout] = useState<PopupContextMenuLayout>({
     left: menu.x,
@@ -3954,7 +3669,7 @@ function PopupBookmarkContextMenu({
 
   return createPortal(
     <MotionPanel
-      ref={menuRef}
+      ref={menuScrollRef}
       variant="menu"
       id="popup-bookmark-context-menu"
       onKeyDown={handleContextMenuShortcut}
@@ -4018,105 +3733,6 @@ function PopupBookmarkContextMenu({
         <Icon name="ExternalLink" size={14} aria-hidden="true" className="shrink-0" />
         <span>在当前页打开</span>
       </button>
-      <div role="separator" className="mx-1.5 my-1 h-px bg-ds-border-subtle" />
-      {canLocate ? (
-        <button
-          type="button"
-          role="menuitem"
-          data-bookmark-context-action="locate-folder"
-          className={POPUP_CONTEXT_MENU_ITEM_CLASS}
-          onClick={() => runAction(() => handlers?.onBookmarkLocateFolder?.(menu.bookmarkId))}
-        >
-          <Icon name="FolderOpen" size={14} aria-hidden="true" className="shrink-0" />
-          <span>定位所在文件夹</span>
-        </button>
-      ) : null}
-      <button
-        type="button"
-        role="menuitem"
-        data-bookmark-context-action="move"
-        className={POPUP_CONTEXT_MENU_ITEM_CLASS}
-        onClick={() => runAction(() => handlers?.onMenuAction?.(menu.bookmarkId, 'move', menu.triggerElement))}
-      >
-        <Icon name="Move" size={14} aria-hidden="true" className="shrink-0" />
-        <span>移动到…</span>
-      </button>
-      <button
-        type="button"
-        role="menuitem"
-        data-bookmark-context-action="edit"
-        aria-keyshortcuts="F2"
-        className={POPUP_CONTEXT_MENU_ITEM_CLASS}
-        onClick={() => runAction(() => handlers?.onMenuAction?.(menu.bookmarkId, 'edit', menu.triggerElement))}
-      >
-        <Icon name="Pencil" size={14} aria-hidden="true" className="shrink-0" />
-        <span>编辑</span>
-        <kbd aria-hidden="true" className="ml-auto text-[11px] text-ds-text-muted">F2</kbd>
-      </button>
-      <button
-        type="button"
-        role="menuitem"
-        data-bookmark-context-action="copy-url"
-        className={POPUP_CONTEXT_MENU_ITEM_CLASS}
-        onClick={() => runAction(() => handlers?.onMenuAction?.(menu.bookmarkId, 'copy-url', menu.triggerElement))}
-      >
-        <Icon name="Copy" size={14} aria-hidden="true" className="shrink-0" />
-        <span>复制链接</span>
-      </button>
-      {canShareQr ? (
-        <button
-          type="button"
-          role="menuitem"
-          data-bookmark-context-action="qr-code"
-          className={POPUP_CONTEXT_MENU_ITEM_CLASS}
-          onClick={() =>
-            runAction(() =>
-              onOpenQr?.({
-                bookmarkId: menu.bookmarkId,
-                title: menu.title || menu.url,
-                url: menu.url,
-                triggerElement: menu.triggerElement
-              })
-            )
-          }
-        >
-          <Icon name="QrCode" size={14} aria-hidden="true" className="shrink-0" />
-          <span>手机扫码</span>
-        </button>
-      ) : null}
-      {canReadLater ? (
-        <button
-          type="button"
-          role="menuitem"
-          data-bookmark-context-action="read-later"
-          className={POPUP_CONTEXT_MENU_ITEM_CLASS}
-          onClick={() => runAction(() => handlers?.onMenuAction?.(menu.bookmarkId, 'read-later', menu.triggerElement))}
-        >
-          <Icon name="Clock" size={14} aria-hidden="true" className="shrink-0" />
-          <span>加入稍后阅读</span>
-        </button>
-      ) : null}
-      {canScheduleReminder ? (
-        <button
-          type="button"
-          role="menuitem"
-          data-bookmark-context-action="schedule-reminder"
-          className={POPUP_CONTEXT_MENU_ITEM_CLASS}
-          onClick={() =>
-            runAction(() =>
-              onOpenReminder?.({
-                bookmarkId: menu.bookmarkId,
-                title: menu.title,
-                url: menu.url,
-                triggerElement: menu.triggerElement
-              })
-            )
-          }
-        >
-          <Icon name="Bell" size={14} aria-hidden="true" className="shrink-0" />
-          <span>定时回看提醒</span>
-        </button>
-      ) : null}
       {hasSnapshot ? (
         <button
           type="button"
@@ -4139,6 +3755,17 @@ function PopupBookmarkContextMenu({
           <span>阅读本地快照</span>
         </button>
       ) : null}
+      <div role="separator" className="mx-1.5 my-1 h-px bg-ds-border-subtle" />
+      <button
+        type="button"
+        role="menuitem"
+        data-bookmark-context-action="copy-url"
+        className={POPUP_CONTEXT_MENU_ITEM_CLASS}
+        onClick={() => runAction(() => handlers?.onMenuAction?.(menu.bookmarkId, 'copy-url', menu.triggerElement))}
+      >
+        <Icon name="Copy" size={14} aria-hidden="true" className="shrink-0" />
+        <span>复制链接</span>
+      </button>
       <button
         type="button"
         role="menuitem"
@@ -4149,6 +3776,100 @@ function PopupBookmarkContextMenu({
         <Icon name="FileText" size={14} aria-hidden="true" className="shrink-0" />
         <span>复制为 Markdown</span>
       </button>
+      {canShareQr ? (
+        <button
+          type="button"
+          role="menuitem"
+          data-bookmark-context-action="qr-code"
+          className={POPUP_CONTEXT_MENU_ITEM_CLASS}
+          onClick={() =>
+            runAction(() =>
+              onOpenQr?.({
+                bookmarkId: menu.bookmarkId,
+                title: menu.title || menu.url,
+                url: menu.url,
+                triggerElement: menu.triggerElement
+              })
+            )
+          }
+        >
+          <Icon name="QrCode" size={14} aria-hidden="true" className="shrink-0" />
+          <span>手机扫码</span>
+        </button>
+      ) : null}
+      {(canReadLater || canScheduleReminder) ? (
+        <>
+          <div role="separator" className="mx-1.5 my-1 h-px bg-ds-border-subtle" />
+          {canReadLater ? (
+            <button
+              type="button"
+              role="menuitem"
+              data-bookmark-context-action="read-later"
+              className={POPUP_CONTEXT_MENU_ITEM_CLASS}
+              onClick={() => runAction(() => handlers?.onMenuAction?.(menu.bookmarkId, 'read-later', menu.triggerElement))}
+            >
+              <Icon name="Clock" size={14} aria-hidden="true" className="shrink-0" />
+              <span>加入稍后阅读</span>
+            </button>
+          ) : null}
+          {canScheduleReminder ? (
+            <button
+              type="button"
+              role="menuitem"
+              data-bookmark-context-action="schedule-reminder"
+              className={POPUP_CONTEXT_MENU_ITEM_CLASS}
+              onClick={() =>
+                runAction(() =>
+                  onOpenReminder?.({
+                    bookmarkId: menu.bookmarkId,
+                    title: menu.title,
+                    url: menu.url,
+                    triggerElement: menu.triggerElement
+                  })
+                )
+              }
+            >
+              <Icon name="Bell" size={14} aria-hidden="true" className="shrink-0" />
+              <span>定时回看提醒</span>
+            </button>
+          ) : null}
+        </>
+      ) : null}
+      <div role="separator" className="mx-1.5 my-1 h-px bg-ds-border-subtle" />
+      <button
+        type="button"
+        role="menuitem"
+        data-bookmark-context-action="edit"
+        aria-keyshortcuts="F2"
+        className={POPUP_CONTEXT_MENU_ITEM_CLASS}
+        onClick={() => runAction(() => handlers?.onMenuAction?.(menu.bookmarkId, 'edit', menu.triggerElement))}
+      >
+        <Icon name="Pencil" size={14} aria-hidden="true" className="shrink-0" />
+        <span>编辑</span>
+        <kbd aria-hidden="true" className="ml-auto text-[11px] text-ds-text-muted">F2</kbd>
+      </button>
+      <button
+        type="button"
+        role="menuitem"
+        data-bookmark-context-action="move"
+        className={POPUP_CONTEXT_MENU_ITEM_CLASS}
+        onClick={() => runAction(() => handlers?.onMenuAction?.(menu.bookmarkId, 'move', menu.triggerElement))}
+      >
+        <Icon name="Move" size={14} aria-hidden="true" className="shrink-0" />
+        <span>移动到…</span>
+      </button>
+      {canLocate ? (
+        <button
+          type="button"
+          role="menuitem"
+          data-bookmark-context-action="locate-folder"
+          className={POPUP_CONTEXT_MENU_ITEM_CLASS}
+          onClick={() => runAction(() => handlers?.onBookmarkLocateFolder?.(menu.bookmarkId))}
+        >
+          <Icon name="FolderOpen" size={14} aria-hidden="true" className="shrink-0" />
+          <span>定位所在文件夹</span>
+        </button>
+      ) : null}
       <button
         type="button"
         role="menuitem"

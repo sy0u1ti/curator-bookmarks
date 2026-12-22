@@ -1,8 +1,14 @@
+import { useEffect } from 'react'
 import { Button } from '../../ui/base/Button'
 import { cx } from '../../ui/base/utils'
 import { Icon } from '../../ui/icons/Icon'
 import { setPopupInboxOpen, usePopupInboxOpen } from '../popup-inbox-state'
-import { isPopupOpenTabsOpen, setPopupOpenTabsOpen, usePopupOpenTabsOpen } from '../popup-open-tabs-state'
+import {
+  isPopupOpenTabsOpen,
+  prefetchPopupOpenTabsSnapshot,
+  setPopupOpenTabsOpen,
+  usePopupOpenTabsOpen
+} from '../popup-open-tabs-state'
 import { closePopupQuickTag } from '../popup-quick-tag-state'
 import { setPopupReadLaterOpen } from '../popup-read-later-state'
 import { setPopupSyncOpen } from '../popup-sync-state'
@@ -21,6 +27,18 @@ export function togglePopupOpenTabsPanel(): void {
 export function PopupOpenTabsTrigger() {
   const open = usePopupOpenTabsOpen()
   const inboxOpen = usePopupInboxOpen()
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      void prefetchPopupOpenTabsSnapshot()
+    }, 80)
+    return () => window.clearTimeout(timer)
+  }, [])
+
+  const warmSnapshot = () => {
+    void prefetchPopupOpenTabsSnapshot({ force: true })
+  }
+
   return (
     <Button
       id="popup-open-tabs-toggle"
@@ -30,6 +48,8 @@ export function PopupOpenTabsTrigger() {
       aria-pressed={open}
       title="当前窗口标签页 (Alt+O)"
       className={cx('relative', open && 'bg-ds-accent-soft text-ds-accent-text hover:bg-ds-accent-soft hover:text-ds-accent-text')}
+      onPointerEnter={warmSnapshot}
+      onFocus={warmSnapshot}
       onClick={togglePopupOpenTabsPanel}
     >
       <Icon name="Layers" size={16} aria-hidden="true" />

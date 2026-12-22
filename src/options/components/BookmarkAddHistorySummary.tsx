@@ -1,3 +1,4 @@
+import { RollingNumber } from '../../ui/motion/RollingNumber'
 import type { BookmarkAddHistorySummaryState } from './BookmarkAddHistoryTypes.js'
 
 const historyMetrics = [
@@ -36,7 +37,7 @@ export function BookmarkAddHistorySummary({ state }: { state: BookmarkAddHistory
       {historyMetrics.map((metric) => (
         <div className={BOOKMARK_ADD_HISTORY_CELL_CLASS} key={metric.key}>
           <dt className={BOOKMARK_ADD_HISTORY_SUMMARY_LABEL_CLASS}>{metric.label}</dt>
-          <dd className={BOOKMARK_ADD_HISTORY_SUMMARY_VALUE_CLASS}>{state[metric.key]}</dd>
+          <dd className={BOOKMARK_ADD_HISTORY_SUMMARY_VALUE_CLASS}><RollingNumber text={state[metric.key]} /></dd>
         </div>
       ))}
     </dl>

@@ -3,7 +3,13 @@ import {
   markNewtabFaviconReady
 } from './newtab-favicon-readiness.js'
 import { readFaviconContrast } from './favicon-contrast.js'
-import { getBookmarkInitial, getBookmarkInitialStyle, isChromeFaviconSource, matchesChromeDefaultFavicon } from '../shared/favicon-cache.js'
+import {
+  getBookmarkInitial,
+  getBookmarkInitialStyle,
+  isChromeFaviconSource,
+  matchesChromeDefaultFavicon,
+  matchesChromeDefaultFaviconSync
+} from '../shared/favicon-cache.js'
 
 export const NEWTAB_BOOKMARK_PREBOOT_ROOT_ID = 'newtab-bookmark-preboot'
 export const NEWTAB_BOOKMARK_PREBOOT_STORAGE_KEY = 'curatorNewTabBookmarkPreboot'
@@ -16,6 +22,9 @@ const NEWTAB_BOOKMARK_PREBOOT_MAX_SECTIONS = 8
 const NEWTAB_BOOKMARK_PREBOOT_MAX_ITEMS = 72
 const NEWTAB_BOOKMARK_PREBOOT_EAGER_FAVICON_LIMIT = 12
 const NEWTAB_BOOKMARK_PREBOOT_HIGH_PRIORITY_FAVICON_LIMIT = 6
+const NEWTAB_BOOKMARK_PREBOOT_ICON_DATA_MAX_CHARS = 4096
+const NEWTAB_BOOKMARK_PREBOOT_ICON_DATA_TOTAL_BUDGET = 60_000
+const NEWTAB_BOOKMARK_PREBOOT_ICON_DATA_SIZE_PX = 32
 const NEWTAB_BOOKMARK_PREBOOT_VIEWPORT_TOLERANCE_PX = 1
 const NEWTAB_BOOKMARK_PREBOOT_HANDOFF_TOLERANCE_PX = 0.5
 const NEWTAB_BOOKMARK_PREBOOT_HANDOFF_STABLE_FRAMES = 2
@@ -70,6 +79,8 @@ interface NewtabBookmarkPrebootContentStyle {
 interface NewtabBookmarkPrebootItem {
   fallbackLabel: string
   faviconSrc: string
+  iconContrast?: 'original' | 'light-backdrop' | 'neutral-backdrop'
+  iconDataUrl?: string
   height: number
   id: string
   left: number
@@ -91,6 +102,10 @@ type NewtabBookmarkPrebootMeasuredItem = Pick<
   'height' | 'left' | 'top' | 'width'
 > & {
   titleRect: NewtabBookmarkPrebootElementRect | null
+  faviconMissing?: boolean
+  iconContrast?: 'original' | 'light-backdrop' | 'neutral-backdrop'
+  iconDataUrl?: string
+  liveFaviconSrc?: string
 }
 
 interface NewtabBookmarkPrebootSection {
@@ -761,7 +776,30 @@ function createNewtabBookmarkPrebootTile(
   Object.assign(fallback.style, getBookmarkInitialStyle(item.fallbackLabel))
   iconShell.appendChild(fallback)
 
-  if (item.faviconSrc) {
+  if (item.iconDataUrl) {
+    // Rasterized same-origin favicon preview paints synchronously on frame 0
+    // for every newly opened tab without waiting for IPC or disk decode.
+    fallback.dataset.hidden = 'true'
+    if (item.iconContrast) {
+      iconShell.dataset.iconContrast = item.iconContrast
+    }
+    const image = documentRef.createElement('img')
+    image.className = 'newtab-bookmark-preboot-favicon'
+    image.alt = ''
+    image.decoding = 'sync'
+    image.draggable = false
+    image.style.transition = 'none'
+    fallback.style.transition = 'none'
+    image.dataset.ready = 'true'
+    image.src = item.iconDataUrl
+    iconShell.appendChild(image)
+  } else if (item.faviconSrc) {
+    // Keep the monogram fallback hidden while a known favicon decodes so fresh
+    // New Tabs never flash colored letters before painting the cached icon.
+    fallback.dataset.hidden = 'true'
+    if (item.iconContrast) {
+      iconShell.dataset.iconContrast = item.iconContrast
+    }
     const loadAttributes = getNewtabBookmarkPrebootFaviconLoadAttributes(renderIndex)
     const image = documentRef.createElement('img')
     image.className = 'newtab-bookmark-preboot-favicon'
@@ -772,14 +810,7 @@ function createNewtabBookmarkPrebootTile(
     image.fetchPriority = loadAttributes.fetchPriority
     image.loading = loadAttributes.loading
     let checked = false
-    const revealImage = async (withoutTransition = false) => {
-      if (checked) return
-      checked = true
-      const source = image.src
-      if (isChromeFaviconSource(source) && await matchesChromeDefaultFavicon(source, image)) {
-        markNewtabFaviconNotReady(source)
-        return
-      }
+    const commitReadyImage = (source: string, withoutTransition: boolean) => {
       iconShell.dataset.iconContrast = readFaviconContrast(image, source)
       markNewtabFaviconReady(source)
       if (withoutTransition) {
@@ -788,6 +819,36 @@ function createNewtabBookmarkPrebootTile(
       }
       image.dataset.ready = 'true'
       fallback.dataset.hidden = 'true'
+    }
+    const commitDefaultPlaceholder = (source: string) => {
+      markNewtabFaviconNotReady(source)
+      delete iconShell.dataset.iconContrast
+      image.remove()
+      delete fallback.dataset.hidden
+    }
+    const revealImage = (withoutTransition = false) => {
+      if (checked) return
+      checked = true
+      const source = image.src
+      if (isChromeFaviconSource(source)) {
+        const syncPlaceholder = matchesChromeDefaultFaviconSync(source, image)
+        if (syncPlaceholder === true) {
+          commitDefaultPlaceholder(source)
+          return
+        }
+        if (syncPlaceholder === null) {
+          void matchesChromeDefaultFavicon(source, image).then((placeholder) => {
+            if (!image.isConnected || image.src !== source) return
+            if (placeholder) {
+              commitDefaultPlaceholder(source)
+              return
+            }
+            commitReadyImage(source, withoutTransition)
+          })
+          return
+        }
+      }
+      commitReadyImage(source, withoutTransition)
     }
     const revealImageIfDecoded = () => {
       if (!image.complete || image.naturalWidth <= 0) {
@@ -887,6 +948,7 @@ function collectNewtabBookmarkPrebootItemRects(
   }
 
   let measuredItemCount = 0
+  let iconDataBudgetRemaining = NEWTAB_BOOKMARK_PREBOOT_ICON_DATA_TOTAL_BUDGET
   for (const tileElement of sectionsElement.querySelectorAll<HTMLElement>('.bookmark-tile[data-bookmark-id]')) {
     if (measuredItemCount >= NEWTAB_BOOKMARK_PREBOOT_MAX_ITEMS) {
       break
@@ -901,6 +963,30 @@ function collectNewtabBookmarkPrebootItemRects(
     const titleElement = tileElement.querySelector<HTMLElement>('.newtab-bookmark-frozen-title') ??
       tileElement.querySelector<HTMLElement>('.bookmark-title:not([hidden])')
     const titleRect = titleElement?.getBoundingClientRect()
+    const iconShell = tileElement.querySelector<HTMLElement>('.bookmark-icon-shell')
+    const faviconMissing = Boolean(iconShell?.classList?.contains('favicon-missing'))
+    const rawContrast = iconShell?.dataset?.iconContrast
+    const iconContrast = rawContrast === 'light-backdrop' || rawContrast === 'neutral-backdrop' || rawContrast === 'original'
+      ? rawContrast
+      : undefined
+    const liveFaviconImg = !faviconMissing
+      ? tileElement.querySelector<HTMLImageElement>('.bookmark-favicon[data-favicon-ready="true"]')
+      : null
+    const liveFaviconSrc = liveFaviconImg?.getAttribute?.('src') || ''
+    let iconDataUrl: string | undefined
+    if (
+      liveFaviconImg &&
+      iconDataBudgetRemaining > 0 &&
+      !liveFaviconImg.classList?.contains('custom-icon') &&
+      liveFaviconSrc &&
+      !liveFaviconSrc.startsWith('data:')
+    ) {
+      const captured = capturePrebootFaviconDataUrl(liveFaviconImg)
+      if (captured && captured.length <= NEWTAB_BOOKMARK_PREBOOT_ICON_DATA_MAX_CHARS && captured.length <= iconDataBudgetRemaining) {
+        iconDataUrl = captured
+        iconDataBudgetRemaining -= captured.length
+      }
+    }
     itemRects.set(bookmarkId, {
       height: roundPrebootLength(rect.height),
       left: roundPrebootLength(rect.left - sectionsRect.left),
@@ -913,11 +999,40 @@ function collectNewtabBookmarkPrebootItemRects(
           }
         : null,
       top: roundPrebootLength(rect.top - sectionsRect.top),
-      width: roundPrebootLength(rect.width)
+      width: roundPrebootLength(rect.width),
+      ...(faviconMissing ? { faviconMissing: true } : null),
+      ...(iconContrast ? { iconContrast } : null),
+      ...(iconDataUrl ? { iconDataUrl } : null),
+      ...(liveFaviconSrc ? { liveFaviconSrc } : null)
     })
     measuredItemCount += 1
   }
   return itemRects
+}
+
+let prebootIconCanvas: HTMLCanvasElement | null = null
+
+function capturePrebootFaviconDataUrl(image: HTMLImageElement): string {
+  if (typeof document === 'undefined' || !image.complete || !image.naturalWidth || !image.naturalHeight || image.hidden) {
+    return ''
+  }
+  try {
+    const scale = Math.min(1, NEWTAB_BOOKMARK_PREBOOT_ICON_DATA_SIZE_PX / Math.max(image.naturalWidth, image.naturalHeight))
+    const width = Math.max(1, Math.round(image.naturalWidth * scale))
+    const height = Math.max(1, Math.round(image.naturalHeight * scale))
+    prebootIconCanvas ||= document.createElement('canvas')
+    prebootIconCanvas.width = width
+    prebootIconCanvas.height = height
+    const context = prebootIconCanvas.getContext('2d')
+    if (!context) return ''
+    context.clearRect(0, 0, width, height)
+    context.drawImage(image, 0, 0, width, height)
+    const dataUrl = prebootIconCanvas.toDataURL('image/png')
+    return dataUrl.startsWith('data:image/png;base64,') ? dataUrl : ''
+  } catch {
+    // Cross-origin site icons without CORS cannot be read back; keep URL fallback cleanly.
+    return ''
+  }
 }
 
 function createNewtabBookmarkPrebootItem(
@@ -930,10 +1045,22 @@ function createNewtabBookmarkPrebootItem(
     return null
   }
 
+  const resolvedFaviconSrc = rect.faviconMissing
+    ? ''
+    : (!item.customIcon && rect.liveFaviconSrc && /^(?:chrome-extension|chrome|https?):/i.test(rect.liveFaviconSrc))
+      ? rect.liveFaviconSrc.slice(0, 4096)
+      : normalizeNewtabBookmarkPrebootFavicon(item)
+
   return {
     fallbackLabel: item.fallbackLabel || getBookmarkInitial(title),
-    faviconSrc: normalizeNewtabBookmarkPrebootFavicon(item),
-    ...rect,
+    faviconSrc: resolvedFaviconSrc,
+    ...(rect.iconContrast && !rect.faviconMissing ? { iconContrast: rect.iconContrast } : null),
+    ...(!item.customIcon && !rect.faviconMissing && rect.iconDataUrl ? { iconDataUrl: rect.iconDataUrl } : null),
+    height: rect.height,
+    left: rect.left,
+    titleRect: rect.titleRect,
+    top: rect.top,
+    width: rect.width,
     id: String(item.id || item.url || title).slice(0, 512),
     title
   }
@@ -1081,11 +1208,25 @@ function normalizeNewtabBookmarkPrebootItem(rawItem: unknown): NewtabBookmarkPre
     return null
   }
   const titleRect = normalizeNewtabBookmarkPrebootElementRect(item.titleRect)
+  const rawIconDataUrl = typeof item.iconDataUrl === 'string' ? item.iconDataUrl.trim() : ''
+  const iconDataUrl =
+    rawIconDataUrl.startsWith('data:image/png;base64,') &&
+    rawIconDataUrl.length <= NEWTAB_BOOKMARK_PREBOOT_ICON_DATA_MAX_CHARS
+      ? rawIconDataUrl
+      : undefined
+  const iconContrast =
+    item.iconContrast === 'light-backdrop' ||
+    item.iconContrast === 'neutral-backdrop' ||
+    item.iconContrast === 'original'
+      ? item.iconContrast
+      : undefined
   return {
     fallbackLabel: getBookmarkInitial(title),
     faviconSrc: /^(?:chrome-extension|chrome|https?):/i.test(String(item.faviconSrc || ''))
       ? String(item.faviconSrc)
       : '',
+    ...(iconContrast ? { iconContrast } : null),
+    ...(iconDataUrl ? { iconDataUrl } : null),
     height,
     id: String(item.id || title).slice(0, 512),
     left: clampPrebootLength(item.left, -2400, 2400, 0),
@@ -1196,7 +1337,8 @@ function measureNewtabBookmarkPrebootHandoff(
     if (!liveTile || !areNewtabBookmarkRectsAligned(
       prebootTile.getBoundingClientRect(),
       liveTile.getBoundingClientRect()
-    ) || !areNewtabBookmarkIconCornersAligned(prebootTile, liveTile)) {
+    ) || !areNewtabBookmarkIconCornersAligned(prebootTile, liveTile) ||
+      !areNewtabBookmarkFaviconsReady(prebootTile, liveTile)) {
       tilesAligned = false
       titlesAligned = false
       break
@@ -1258,6 +1400,22 @@ function areNewtabBookmarkIconCornersAligned(prebootTile: HTMLElement, liveTile:
   const liveStyle = window.getComputedStyle(liveShell)
   return prebootStyle.borderRadius === liveStyle.borderRadius &&
     prebootStyle.getPropertyValue('corner-shape') === liveStyle.getPropertyValue('corner-shape')
+}
+
+function areNewtabBookmarkFaviconsReady(prebootTile: HTMLElement, liveTile: HTMLElement): boolean {
+  const prebootImage = prebootTile.querySelector<HTMLImageElement>('.newtab-bookmark-preboot-favicon')
+  if (!prebootImage || prebootImage.dataset.ready !== 'true') {
+    return true
+  }
+  const liveShell = liveTile.querySelector<HTMLElement>('.bookmark-icon-shell')
+  if (liveShell?.classList.contains('favicon-missing')) {
+    return true
+  }
+  const liveImage = liveTile.querySelector<HTMLImageElement>('.bookmark-favicon')
+  if (!liveImage || liveImage.hidden) {
+    return true
+  }
+  return liveImage.dataset.faviconReady === 'true'
 }
 
 function getOrCreateNewtabBookmarkPrebootRoot(documentRef: Document): HTMLElement | null {
@@ -1439,6 +1597,14 @@ const NEWTAB_BOOKMARK_PREBOOT_CSS = `
 }
 
 #${NEWTAB_BOOKMARK_PREBOOT_ROOT_ID}[data-surface-handoff="true"] ~ #newtab-react-root .bookmark-tile {
+  transition: none !important;
+}
+
+/* While the cached snapshot still owns or hands off the viewport, live favicons
+   and fallbacks must settle instantly underneath so handoff never reveals a
+   half-faded icon or monogram. */
+#${NEWTAB_BOOKMARK_PREBOOT_ROOT_ID} ~ #newtab-react-root .bookmark-favicon,
+#${NEWTAB_BOOKMARK_PREBOOT_ROOT_ID} ~ #newtab-react-root .bookmark-fallback {
   transition: none !important;
 }
 

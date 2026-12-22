@@ -113,7 +113,7 @@ try {
     const row = document.querySelector('#popup-search-results [role="row"]')
     return row ? Math.round(row.getBoundingClientRect().height) : 0
   })
-  assert.equal(urlMatchRowHeight, 68, `Detail search row with match reason + ×N badge must stay 68px, got ${urlMatchRowHeight}`)
+  assert.equal(urlMatchRowHeight, 60, `Search row with match reason + ×N badge must stay uniform 60px, got ${urlMatchRowHeight}`)
   await popup.close()
 
   // 2. Sidepanel (360px / 320px): ×N badge hidden under @max-[400px]/popup:hidden and 0px overflow

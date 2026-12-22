@@ -1,3 +1,5 @@
+import { scrollAreaRef } from '../../ui/base/scroll-area'
+import { RollingNumber } from '../../ui/motion/RollingNumber'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { createAutoBackupBeforeDangerousOperation } from '../../shared/backup.js'
 import { getEffectiveBookmarkTags, loadBookmarkTagIndex } from '../../shared/bookmark-tags.js'
@@ -637,19 +639,19 @@ export function TagManagerPanel({ active = true, onOpenTagFilter }: TagManagerPa
       <dl className={SUMMARY_GRID_CLASS}>
         <div className={SUMMARY_CELL_CLASS}>
           <dt className={SUMMARY_LABEL_CLASS}>总标签数</dt>
-          <dd className={SUMMARY_VALUE_CLASS}>{inventory.length}</dd>
+          <dd className={SUMMARY_VALUE_CLASS}><RollingNumber text={inventory.length} /></dd>
         </div>
         <div className={SUMMARY_CELL_CLASS}>
           <dt className={SUMMARY_LABEL_CLASS}>已标注书签数</dt>
-          <dd className={SUMMARY_VALUE_CLASS}>{taggedBookmarkCount}</dd>
+          <dd className={SUMMARY_VALUE_CLASS}><RollingNumber text={taggedBookmarkCount} /></dd>
         </div>
         <div className={SUMMARY_CELL_CLASS}>
           <dt className={SUMMARY_LABEL_CLASS}>手动标签种类</dt>
-          <dd className={SUMMARY_VALUE_CLASS}>{manualTagTypeCount}</dd>
+          <dd className={SUMMARY_VALUE_CLASS}><RollingNumber text={manualTagTypeCount} /></dd>
         </div>
         <div className={SUMMARY_CELL_CLASS}>
           <dt className={SUMMARY_LABEL_CLASS}>AI 标签 / 主题</dt>
-          <dd className={SUMMARY_VALUE_CLASS}>{aiTagTypeCount}</dd>
+          <dd className={SUMMARY_VALUE_CLASS}><RollingNumber text={aiTagTypeCount} /></dd>
         </div>
       </dl>
 
@@ -777,7 +779,7 @@ export function TagManagerPanel({ active = true, onOpenTagFilter }: TagManagerPa
             </div>
           ) : (
             <>
-            <ul className="ds-scrollbar m-0 flex max-h-[460px] list-none flex-col overflow-y-auto p-0 [scrollbar-gutter:stable]">
+            <ul ref={scrollAreaRef} className="ds-scrollbar m-0 flex max-h-[460px] list-none flex-col overflow-y-auto p-0 [scrollbar-gutter:stable]">
               {visibleEntries.map((entry) => {
                 const item = entry.item
                 const isCurrentRowActive = !entry.exiting && activeAction?.tag === item.tag

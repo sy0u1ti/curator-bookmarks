@@ -33,6 +33,7 @@ import { isSafeHttpUrl } from '../../../shared/safe-url'
 import { Button } from '../../../ui/base/Button'
 import { cx } from '../../../ui/base/utils'
 import { Icon } from '../../../ui/icons/Icon'
+import { RollingNumber } from '../../../ui/motion/RollingNumber'
 import { useSlidingPillIndicator } from '../../../ui/motion/useSlidingPillIndicator'
 import { useTabSlideDirection } from '../../../ui/motion/useTabSlideDirection'
 import {
@@ -863,7 +864,7 @@ export function SpacesReadLaterTab({
             )}
           >
             <span>待读</span>
-            <span className="inline-block min-w-[2ch] text-center tabular-nums">{counts.unreadCount}</span>
+            <span className="inline-block min-w-[2ch] text-center tabular-nums"><RollingNumber text={counts.unreadCount} /></span>
           </Button>
           <Button
             type="button"
@@ -878,7 +879,7 @@ export function SpacesReadLaterTab({
             )}
           >
             <span>全部</span>
-            <span className="inline-block min-w-[2ch] text-center tabular-nums">{totalCount}</span>
+            <span className="inline-block min-w-[2ch] text-center tabular-nums"><RollingNumber text={totalCount} /></span>
           </Button>
         </div>
 
@@ -891,7 +892,7 @@ export function SpacesReadLaterTab({
             className="inline-flex h-6 shrink-0 cursor-pointer items-center gap-1 rounded-ds-xs px-2 text-xs font-medium tabular-nums leading-none text-ds-text-secondary transition-colors duration-ds-fast hover:bg-ds-hover hover:text-ds-text-primary focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--ds-accent)]"
           >
             <Icon name="Trash2" size={11} aria-hidden="true" />
-            <span className="tabular-nums">{`清理已读 (${counts.completedCount})`}</span>
+            <span className="tabular-nums">清理已读 (<RollingNumber text={counts.completedCount} />)</span>
           </Button>
         ) : null}
       </div>

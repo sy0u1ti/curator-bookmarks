@@ -1,3 +1,4 @@
+import { useScrollAreaRef } from '../../ui/base/scroll-area'
 import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react'
 import { Icon, type IconName } from '../../ui/icons/Icon'
 import { Button } from '../../ui/base/Button'
@@ -7,6 +8,7 @@ import { InlineDialogPanel } from '../../ui/base/Dialog'
 import { Input } from '../../ui/base/Input'
 import { InlineMenuList, type InlineMenuAction } from '../../ui/base/Menu'
 import { ToggleGroup } from '../../ui/base/ToggleGroup'
+import { Tooltip } from '../../ui/base/Tooltip'
 import { cx } from '../../ui/base/utils'
 import { BookmarkQuickTagPopover } from '../../ui/components/BookmarkQuickTagPopover'
 import { NewtabDialogGlassSurface } from './NewtabDialogGlassSurface'
@@ -74,8 +76,10 @@ const MENU_ADD_COLLAPSED_CLASS = 'w-[236px] rounded-ds-menu'
 const MENU_ROW_CLASS = 'grid min-h-9 grid-cols-[46px_minmax(0,1fr)] items-center gap-2 border-0 bg-transparent px-0 py-1 text-[13px] leading-[1.3] text-[var(--ui-text-secondary)]'
 const MENU_ROW_LABEL_CLASS = 'min-w-0 pl-2 leading-[1.3]'
 const MENU_CONTROL_CLASS = 'min-h-[30px] w-full min-w-0 rounded-[var(--ui-radius-control)] border border-[var(--ui-divider)] bg-[var(--ui-surface-raised)] px-[9px] text-[13px] text-[var(--ui-text-primary)] placeholder:text-[var(--ui-text-disabled)] focus:border-[var(--ui-focus-ring)] disabled:opacity-60'
-const MENU_ICON_SEGMENT_CLASS = 'w-full border border-[var(--ui-divider)] bg-[var(--ui-surface-raised)] [box-shadow:none]'
+const MENU_ICON_CONTROL_ROW_CLASS = 'flex min-w-0 items-center gap-1.5'
+const MENU_ICON_SEGMENT_CLASS = 'min-w-0 flex-1 border border-[var(--ui-divider)] bg-[var(--ui-surface-raised)] [box-shadow:none]'
 const MENU_ICON_SEGMENT_ITEM_CLASS = 'flex min-h-[26px] min-w-0 items-center justify-center truncate rounded-[var(--ui-radius-control)] px-2 py-1 text-xs font-medium text-[var(--ui-text-secondary)] outline-none transition-colors duration-ds-fast ease-ds-standard hover:text-[var(--ui-text-primary)] data-[pressed]:text-[var(--ui-text-primary)] disabled:cursor-default disabled:opacity-50 motion-reduce:transition-none'
+const MENU_ICON_REFRESH_CLASS = 'bookmark-menu-icon-refresh inline-flex h-[30px] w-[30px] shrink-0 cursor-pointer items-center justify-center rounded-[var(--ui-radius-control)] border border-[var(--ui-divider)] bg-[var(--ui-surface-raised)] text-[var(--ui-text-secondary)] outline-none transition-colors duration-ds-fast ease-ds-standard hover:bg-[var(--ui-surface-hover)] hover:text-[var(--ui-text-primary)] focus-visible:border-[var(--ui-focus-ring)] focus-visible:text-[var(--ui-text-primary)] disabled:cursor-default disabled:opacity-50 motion-reduce:transition-none'
 const MENU_ACTION_CLASS = 'bookmark-menu-action flex min-h-[30px] w-full cursor-pointer items-center justify-start gap-2.5 rounded-[var(--ui-radius-control)] bg-transparent px-2 text-left text-[13px] leading-none text-[var(--ui-text-primary)] outline-none [transition:background-color_var(--ds-motion-fast)_var(--ds-ease-standard),color_var(--ds-motion-fast)_var(--ds-ease-standard),opacity_var(--ds-motion-fast)_var(--ds-ease-standard)] data-[cascade-highlighted]:bg-[var(--ui-surface-hover)] data-[popup-open]:bg-[var(--ui-surface-hover)] focus-visible:bg-[var(--ui-surface-hover)] focus-visible:[outline:3px_solid_var(--ui-accent-soft)] focus-visible:outline-offset-0 disabled:cursor-default disabled:opacity-60 data-[disabled]:cursor-default data-[disabled]:opacity-60 motion-reduce:transition-none [&_svg]:h-[17px] [&_svg]:w-[17px] [&_svg]:shrink-0'
 const MENU_DANGER_ACTION_CLASS = 'bookmark-menu-action-danger text-[var(--ui-danger)] data-[cascade-highlighted]:bg-[var(--ui-danger-soft)] focus-visible:bg-[var(--ui-danger-soft)]'
 const MENU_ACTIONS_CLASS = 'bookmark-menu-actions grid gap-0.5'
@@ -206,8 +210,9 @@ export function BookmarkMenusHost() {
 
 function BookmarkEditMenuHost({ view }: { view: NewtabBookmarkEditMenuView }) {
   const ref = useRef<HTMLElement | null>(null)
+  const menuScrollRef = useScrollAreaRef(ref)
   const firstInputRef = useRef<HTMLInputElement | null>(null)
-  const actionRefs = useBookmarkActionRefs(view.menu.actions)
+  const actionRefs = useBookmarkActionRefs(view.menu.actions, view.menu.onRefreshIcon ? ['refresh-icon'] : undefined)
   const position = useBookmarkMenuPosition(ref, view.menu.x, view.menu.y)
 
   useBookmarkMenuExit(ref, view.closing, view.onExitComplete)
@@ -238,7 +243,7 @@ function BookmarkEditMenuHost({ view }: { view: NewtabBookmarkEditMenuView }) {
           view.menu.onCloseRequest()
         }
       }}
-      ref={ref}
+      ref={menuScrollRef}
     >
       <BookmarkEditMenu actionRefs={actionRefs} active={!view.closing} firstInputRef={firstInputRef} menu={view.menu} />
     </NewtabGlassSurface>
@@ -247,6 +252,7 @@ function BookmarkEditMenuHost({ view }: { view: NewtabBookmarkEditMenuView }) {
 
 function BookmarkFolderMenuHost({ view }: { view: NewtabBookmarkFolderMenuView }) {
   const ref = useRef<HTMLElement | null>(null)
+  const menuScrollRef = useScrollAreaRef(ref)
   const firstInputRef = useRef<HTMLInputElement | null>(null)
   const actionRefs = useBookmarkActionRefs(view.menu.actions)
   const position = useBookmarkMenuPosition(ref, view.menu.x, view.menu.y)
@@ -279,7 +285,7 @@ function BookmarkFolderMenuHost({ view }: { view: NewtabBookmarkFolderMenuView }
           view.menu.onCloseRequest()
         }
       }}
-      ref={ref}
+      ref={menuScrollRef}
     >
       <BookmarkFolderMenu
         actionRefs={actionRefs}
@@ -293,6 +299,7 @@ function BookmarkFolderMenuHost({ view }: { view: NewtabBookmarkFolderMenuView }
 
 function BookmarkAddMenuHost({ view }: { view: NewtabBookmarkAddMenuView }) {
   const ref = useRef<HTMLElement | null>(null)
+  const menuScrollRef = useScrollAreaRef(ref)
   const firstInputRef = useRef<HTMLInputElement | null>(null)
   const actionRefs = useBookmarkActionRefs(view.menu.actions)
   const position = useBookmarkMenuPosition(ref, view.menu.x, view.menu.y)
@@ -326,7 +333,7 @@ function BookmarkAddMenuHost({ view }: { view: NewtabBookmarkAddMenuView }) {
           view.menu.onCloseRequest()
         }
       }}
-      ref={ref}
+      ref={menuScrollRef}
     >
       <BookmarkAddMenu actionRefs={actionRefs} firstInputRef={firstInputRef} menu={view.menu} />
     </NewtabGlassSurface>
@@ -354,7 +361,11 @@ function useBookmarkMenuExit(
   }, [closing, onExitComplete, ref])
 }
 
-function useBookmarkActionRefs(actions: BookmarkMenuActionViewModel[]): BookmarkActionRefMap {
+function useBookmarkActionRefs(
+  actions: BookmarkMenuActionViewModel[],
+  extraIds?: readonly string[]
+): BookmarkActionRefMap {
+  const extraKey = extraIds?.join(',') ?? ''
   return useMemo(() => {
     const next = new Map<string, RefObject<HTMLElement | null>>()
     for (const action of actions) {
@@ -363,8 +374,15 @@ function useBookmarkActionRefs(actions: BookmarkMenuActionViewModel[]): Bookmark
       }
       next.set(action.actionId, { current: null })
     }
+    if (extraKey) {
+      for (const id of extraKey.split(',')) {
+        if (id && !next.has(id)) {
+          next.set(id, { current: null })
+        }
+      }
+    }
     return next
-  }, [actions])
+  }, [actions, extraKey])
 }
 
 function useBookmarkMenuLayout(
@@ -520,29 +538,48 @@ function BookmarkEditMenu({
         <BookmarkMenuTextField field={menu.fields[1]} />
         <div className={cx('bookmark-menu-row', MENU_ROW_CLASS)}>
           <span className={MENU_ROW_LABEL_CLASS}>图标</span>
-          <ToggleGroup
-            aria-label="图标"
-            className={MENU_ICON_SEGMENT_CLASS}
-            disabled={menu.iconModeDisabled}
-            itemClassName={MENU_ICON_SEGMENT_ITEM_CLASS}
-            items={[
-              { value: 'website', label: '网站图标' },
-              { value: 'custom', label: '自定义图片' }
-            ]}
-            onValueChange={(nextValues) => {
-              const nextMode = nextValues[0]
-              if (!nextMode) {
-                if (menu.iconMode === 'custom') {
-                  handleIconModeChange('custom')
+          <div className={MENU_ICON_CONTROL_ROW_CLASS}>
+            <ToggleGroup
+              aria-label="图标"
+              className={MENU_ICON_SEGMENT_CLASS}
+              disabled={menu.iconModeDisabled}
+              itemClassName={MENU_ICON_SEGMENT_ITEM_CLASS}
+              items={[
+                { value: 'website', label: '网站图标' },
+                { value: 'custom', label: '自定义图片' }
+              ]}
+              onValueChange={(nextValues) => {
+                const nextMode = nextValues[0]
+                if (!nextMode) {
+                  if (menu.iconMode === 'custom') {
+                    handleIconModeChange('custom')
+                  }
+                  return
                 }
-                return
-              }
-              handleIconModeChange(nextMode)
-            }}
-            slidingIndicator
-            unstyled
-            value={menu.iconMode}
-          />
+                handleIconModeChange(nextMode)
+              }}
+              slidingIndicator
+              unstyled
+              value={menu.iconMode}
+            />
+            {menu.onRefreshIcon ? (
+              <Tooltip content="刷新网站图标" side="top">
+                <Button
+                  ref={actionRefs.get('refresh-icon') as RefObject<HTMLButtonElement | null> | undefined}
+                  type="button"
+                  className={MENU_ICON_REFRESH_CLASS}
+                  aria-label={menu.refreshIconLabel || '刷新网站图标'}
+                  disabled={menu.iconModeDisabled}
+                  onClick={() => {
+                    void menu.onRefreshIcon?.()
+                  }}
+                  unstyled
+                >
+                  <Icon name="RefreshCw" size={14} aria-hidden="true" />
+                </Button>
+              </Tooltip>
+            ) : null}
+          </div>
           <Input
             ref={customIconInputRef}
             type="file"

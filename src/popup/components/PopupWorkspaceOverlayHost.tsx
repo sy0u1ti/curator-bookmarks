@@ -1,5 +1,4 @@
-import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
-import { SkeletonList } from '../../ui/base/SkeletonList'
+import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import { cx } from '../../ui/base/utils'
 import {
   computeTriggerOriginMetrics,
@@ -8,22 +7,26 @@ import {
   waitForElementAnimations,
   type TriggerOriginMetrics
 } from '../../ui/motion/continuity'
+import { clearLastAiContextPackSnapshot } from '../../ui/components/AiContextPackDialog'
+import {
+  clearPopupAiContextPackPayload,
+  isPopupAiContextPackOpen
+} from '../popup-ai-context-store'
+import { PopupAiContextPackPanel } from './PopupAiContextPackPanel'
 import { PopupInboxTriagePanel } from './PopupInboxBar'
+import { PopupOpenTabsPanel } from './PopupOpenTabsPanel'
 import { PopupReadLaterPanel } from './PopupReadLaterBar'
 
-const PopupOpenTabsPanel = lazy(() =>
-  import('./PopupOpenTabsPanel').then(module => ({ default: module.PopupOpenTabsPanel }))
-)
-
-export type PopupWorkspaceOverlayKind = 'inbox' | 'open-tabs' | 'read-later'
+export type PopupWorkspaceOverlayKind = 'inbox' | 'open-tabs' | 'read-later' | 'ai-context-pack'
 
 const OVERLAY_TRIGGER_IDS: Record<PopupWorkspaceOverlayKind, string> = {
   inbox: 'popup-inbox-toggle',
+  'read-later': 'popup-read-later-toggle',
   'open-tabs': 'popup-open-tabs-toggle',
-  'read-later': 'popup-read-later-toggle'
+  'ai-context-pack': 'open-ai-context-pack'
 }
 
-const OVERLAY_ORDER: readonly PopupWorkspaceOverlayKind[] = ['inbox', 'open-tabs', 'read-later']
+const OVERLAY_ORDER: readonly PopupWorkspaceOverlayKind[] = ['inbox', 'read-later', 'open-tabs', 'ai-context-pack']
 
 type OverlaySwapDirection = 'left' | 'right' | 'none'
 
@@ -169,18 +172,29 @@ export function PopupWorkspaceOverlayHost({
     })
   }, [exitingSwap])
 
+  useEffect(() => {
+    if (
+      activeKind !== 'ai-context-pack' &&
+      layer?.kind !== 'ai-context-pack' &&
+      exitingSwap?.kind !== 'ai-context-pack' &&
+      !isPopupAiContextPackOpen()
+    ) {
+      clearPopupAiContextPackPayload()
+      clearLastAiContextPackSnapshot()
+    }
+  }, [activeKind, layer?.kind, exitingSwap?.kind])
+
   const open = activeKind !== null
 
-  const renderOverlayPanel = (kind: PopupWorkspaceOverlayKind) => {
+  const renderOverlayPanel = (kind: PopupWorkspaceOverlayKind, exiting = false) => {
     if (kind === 'inbox') {
       return <PopupInboxTriagePanel className="h-full w-full" onOpenFullInbox={onOpenFullInbox} />
     }
     if (kind === 'open-tabs') {
-      return (
-        <Suspense fallback={<SkeletonList variant="compact-rows" rows={5} label="读取窗口标签页…" className="p-2" />}>
-          <PopupOpenTabsPanel className="h-full w-full" />
-        </Suspense>
-      )
+      return <PopupOpenTabsPanel className="h-full w-full" />
+    }
+    if (kind === 'ai-context-pack') {
+      return <PopupAiContextPackPanel className="h-full w-full" exiting={exiting} />
     }
     return <PopupReadLaterPanel className="h-full w-full" />
   }
@@ -209,7 +223,7 @@ export function PopupWorkspaceOverlayHost({
           inert
           aria-hidden="true"
         >
-          {renderOverlayPanel(exitingSwap.kind)}
+          {renderOverlayPanel(exitingSwap.kind, true)}
         </div>
       ) : null}
 

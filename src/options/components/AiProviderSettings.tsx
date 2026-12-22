@@ -5,12 +5,14 @@ import { Button } from '../../ui/base/Button'
 import { RevealInput } from '../../ui/actions/RevealInput'
 import { StatusButton } from '../../ui/actions/StatusButton'
 import { StatusMessage } from '../../ui/base/StatusMessage'
+import { TextSwap } from '../../ui/motion/TextSwap'
 import { CollapsiblePanel, CollapsibleRoot, CollapsibleTrigger } from '../../ui/base/Collapsible'
 import { DialogBackdrop, DialogBody, DialogClose, DialogDescription, DialogFooter, DialogHeader, DialogOverlay, DialogPanel, DialogTitle } from '../../ui/base/Dialog'
 import { Input } from '../../ui/base/Input'
 import { Select, type SelectOption } from '../../ui/base/Select'
 import { Textarea } from '../../ui/base/Textarea'
 import { ToastList, type ToastItem } from '../../ui/base/Toast'
+import { cx } from '../../ui/base/utils'
 import { publishOptionsToastChannel, useHasOptionsToastHost } from './options-undo-toast-store.js'
 import { AiModelSelector } from './AiModelSelector.js'
 import { AiModelDetails } from './AiModelDetails.js'
@@ -81,7 +83,7 @@ export function AiProviderSettings({
     <span
       className={`${AI_PROVIDER_STATUS_BADGE_CLASS} ${aiProviderToneClass(state.configTone, AI_PROVIDER_STATUS_TONE_CLASS)}`}
     >
-      {state.configStatusText}
+      <TextSwap animate text={state.configStatusText} />
     </span>
   ), [state.configStatusText, state.configTone])
   const apiStyleOptions = state.apiStyleOptions.map((option): SelectOption => ({
@@ -243,7 +245,10 @@ export function AiProviderSettings({
           </StatusMessage>
           <div className={AI_PROVIDER_ACTION_BUTTONS_CLASS}>
             <Button
-              className={state.showSaveSettingsButton ? undefined : 'invisible'}
+              className={cx(
+                'transition-[opacity,visibility,background-color,color,border-color,transform] [transition-behavior:allow-discrete] duration-ds-fast ease-ds-standard motion-reduce:transition-none',
+                state.showSaveSettingsButton ? 'opacity-100' : 'invisible opacity-0 pointer-events-none'
+              )}
               variant="primary"
               type="button"
               aria-label="保存自定义 AI 服务设置"

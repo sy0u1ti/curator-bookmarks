@@ -15,6 +15,7 @@ import { Button } from '../../ui/base/Button'
 import { Popover } from '../../ui/base/Popover'
 import { cx } from '../../ui/base/utils'
 import { Icon } from '../../ui/icons/Icon'
+import { RollingNumber } from '../../ui/motion/RollingNumber'
 import {
   setNewtabBookmarkInboxOpen,
   useNewtabBookmarkInboxView,
@@ -205,13 +206,13 @@ export function NewtabBookmarkInboxButton({
               aria-hidden="true"
               data-inbox-badge-count={totalBadgeCount}
               className={cx(
-                'pointer-events-none absolute -top-1 -right-1 inline-flex h-[18px] min-w-[18px] items-center justify-center rounded-full px-1 text-[10px] font-semibold leading-none tabular-nums shadow-ds-popover',
+                'pointer-events-none absolute -top-1 -right-1 inline-flex h-[18px] min-w-[18px] items-center justify-center rounded-full px-1 text-[10px] font-semibold leading-none tabular-nums shadow-ds-popover transition-colors duration-ds-fast ease-ds-standard motion-reduce:transition-none',
                 counts.overdueReminders > 0
                   ? 'bg-ds-warning text-ds-page'
                   : 'bg-ds-accent text-ds-accent-contrast'
               )}
             >
-              {badgeText}
+              <RollingNumber text={badgeText} numericValue={totalBadgeCount} />
             </span>
           ) : null}
         </NewtabGlassSurface>

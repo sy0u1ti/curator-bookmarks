@@ -23,6 +23,7 @@ export function usePopupSearchInputAria(query: string) {
     'aria-haspopup': 'grid' as const,
     'aria-autocomplete': 'list' as const,
     'aria-expanded': expanded,
+    'aria-busy': state.pending || undefined,
     'aria-controls': expanded ? 'popup-search-results' : undefined,
     'aria-activedescendant': expanded && state.activeId ? state.activeId : undefined
   }

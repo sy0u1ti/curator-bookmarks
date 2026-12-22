@@ -1,3 +1,6 @@
+import { findTitleAbbreviation, getTitleWords } from './search/fuzzy-title.js'
+import { foldSearchDiacritics } from './text.js'
+
 export interface BookmarkUrlPlaceholder {
   key: string
   label: string
@@ -34,6 +37,9 @@ const PLACEHOLDER_TOKEN_RE = /%s|(?:%7[bB]|\{)([^{}\s/?#&=:]{1,72}?)(?:%7[dD]|\}
 const VALID_PLACEHOLDER_NAME_RE = /^[^{}\s/%?#&=:]{1,24}$/
 const STRUCTURED_QUERY_OPERATOR_RE = /(?:^|\s)-?(?:site|tag|has|is|after|before|folder|in|domain|type):/i
 const CONTROL_CHAR_RE = /[\u0000-\u001f\u007f]/
+const TWO_LETTER_ACRONYM_STOPWORDS = new Set(
+  'to in on of at by as is it or an no my we do go if up be me he us'.split(' ')
+)
 
 interface MatchedPlaceholderToken {
   raw: string
@@ -229,7 +235,7 @@ export function resolveFastPathQuicklinkMatch(
   if (!splitMatch) {
     return null
   }
-  const prefix = splitMatch[1].trim().toLowerCase()
+  const prefix = foldSearchDiacritics(splitMatch[1].trim()).toLowerCase()
   const argument = splitMatch[2].trim()
   if (!prefix || !argument) {
     return null
@@ -248,8 +254,9 @@ export function resolveFastPathQuicklinkMatch(
       continue
     }
     const title = String(bookmark.title || '').trim()
-    const normalizedTitle = title.toLowerCase()
-    const firstToken = normalizedTitle.split(/[\s\-_/·:：|]+/).filter(Boolean)[0] || ''
+    const normalizedTitle = foldSearchDiacritics(title).toLowerCase()
+    const tokens = normalizedTitle.split(/[\s\-_/·:：|]+/).filter(Boolean)
+    const firstToken = tokens[0] || ''
     const hostLabel = getHostnamePrimaryLabel(template.rawUrl)
     let score = 0
     if (normalizedTitle === prefix) {
@@ -258,8 +265,24 @@ export function resolveFastPathQuicklinkMatch(
       score = 220
     } else if (hostLabel && hostLabel === prefix) {
       score = 180
-    } else if (prefix.length >= 2 && normalizedTitle.startsWith(prefix)) {
-      score = 120
+    } else {
+      const tokenInitials = tokens.length >= 2 ? tokens.map((token) => token[0]).join('') : ''
+      const words = getTitleWords(title)
+      const wordInitials = words.length >= 2 ? words.map((word) => word[0]).join('') : ''
+      const allowTwoLetterAcronym =
+        prefix.length >= 2 && (prefix.length > 2 || !TWO_LETTER_ACRONYM_STOPWORDS.has(prefix))
+      if (allowTwoLetterAcronym && tokenInitials && tokenInitials === prefix) {
+        score = 150
+      } else if (allowTwoLetterAcronym && wordInitials && wordInitials === prefix) {
+        score = 140
+      } else if (prefix.length >= 2 && normalizedTitle.startsWith(prefix)) {
+        score = 120
+      } else if (prefix.length >= 3 && words.length >= 2) {
+        const abbr = findTitleAbbreviation(words, prefix)
+        if (abbr) {
+          score = Math.max(60, 100 - Math.round(abbr.cost * 5))
+        }
+      }
     }
     if (!score) {
       continue

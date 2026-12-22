@@ -150,3 +150,30 @@ test('toggleTagSearchFilterQuery quotes whitespace tags and ignores negated -tag
   const quotedOff = toggleTagSearchFilterQuery(quotedOn.nextQuery, 'design system')
   assert.equal(quotedOff.nextQuery, 'docs')
 })
+
+test('collectQuickTagOptions matches Chinese pinyin, Latin diacritics, and multi-word initials', () => {
+  const index: BookmarkTagIndex = {
+    version: 1,
+    updatedAt: 1,
+    records: {
+      b1: makeRecord('b1', ['前端开发', '设计系统', 'café', 'Design System'])
+    }
+  }
+
+  assert.deepEqual(
+    collectQuickTagOptions(index, index.records.b1, [], 'sjxt').map((o) => o.tag),
+    ['设计系统']
+  )
+  assert.deepEqual(
+    collectQuickTagOptions(index, index.records.b1, [], 'qianduan').map((o) => o.tag),
+    ['前端开发']
+  )
+  assert.deepEqual(
+    collectQuickTagOptions(index, index.records.b1, [], 'cafe').map((o) => o.tag),
+    ['café']
+  )
+  assert.deepEqual(
+    collectQuickTagOptions(index, index.records.b1, [], 'ds').map((o) => o.tag),
+    ['Design System']
+  )
+})

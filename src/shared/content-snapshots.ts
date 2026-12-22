@@ -458,6 +458,14 @@ export async function readContentSnapshotFullText(snapshotId: string): Promise<s
   return contentFullTextOperations.get(normalizedId)
 }
 
+export async function readContentSnapshotFullTexts(snapshotIds: readonly string[]): Promise<Map<string, string>> {
+  const unique = Array.from(new Set(snapshotIds.map((id) => String(id || '').trim()).filter(Boolean)))
+  if (!unique.length) {
+    return new Map()
+  }
+  return contentFullTextOperations.getMany(unique)
+}
+
 export async function writeContentSnapshotFullTexts(records: ContentFullTextRecord[]): Promise<void> {
   if (!records.length) {
     return

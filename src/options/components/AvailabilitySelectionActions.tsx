@@ -1,5 +1,6 @@
 import { Button } from '../../ui/base/Button'
 import { StableLabel } from '../../ui/base/StatusMessage'
+import { RollingNumber } from '../../ui/motion/RollingNumber'
 import { SelectionDock } from './SelectionDock'
 import { OptionActionsMenu } from './OptionActionsMenu'
 import { handleAvailabilityPanelAction } from '../options-controller'
@@ -20,7 +21,7 @@ export function AvailabilitySelectionActions() {
     <SelectionDock open={entered} label="已选异常书签操作">
       <div className="options-selection-bar">
         <div className="options-selection-summary">
-          <strong className="text-[15px] font-semibold tabular-nums">{state.countLabel}</strong>
+          <strong className="text-[15px] font-semibold tabular-nums"><RollingNumber text={state.countLabel} /></strong>
           <Button
             size="sm"
             type="button"

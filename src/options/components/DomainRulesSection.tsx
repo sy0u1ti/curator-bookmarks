@@ -1,3 +1,4 @@
+import { scrollAreaRef } from '../../ui/base/scroll-area'
 import {
   useCallback,
   useEffect,
@@ -8,6 +9,7 @@ import {
   type ReactNode
 } from 'react'
 import { withSuppressedAutoBookmarkMutations } from '../../shared/auto-mutation-suppression.js'
+import { RollingNumber } from '../../ui/motion/RollingNumber'
 import { computeAutoBackupTagFingerprint } from '../../shared/auto-backup-index.js'
 import { stageAutoBackupBeforeDangerousOperation, type StagedAutoBackupHandle } from '../../shared/backup.js'
 import {
@@ -622,8 +624,8 @@ export function DomainRulesSection({ active = true }: DomainRulesSectionProps = 
       reject({ target: 'pattern', message: '填写要匹配的内容。' })
       return
     }
-    if (!targetFolderPath && addTags.length === 0) {
-      reject({ target: 'folder', message: '选择要移到的文件夹，或者填写标签。' })
+    if (!targetFolderPath && addTags.length === 0 && !submitted.autoCaptureSnapshot && !submitted.autoAddToReadLater) {
+      reject({ target: 'folder', message: '请至少选择目标文件夹、填写标签，或开启一项分级动作。' })
       return
     }
     if (hasDuplicate(rules)) {
@@ -643,7 +645,9 @@ export function DomainRulesSection({ active = true }: DomainRulesSectionProps = 
           name: pattern,
           ...condition,
           targetFolderPath,
-          addTags
+          addTags,
+          autoCaptureSnapshot: submitted.autoCaptureSnapshot,
+          autoAddToReadLater: submitted.autoAddToReadLater
         })
         outcome.ruleId = createdRule.id
         return { nextRules: [createdRule, ...currentRules] }
@@ -658,7 +662,9 @@ export function DomainRulesSection({ active = true }: DomainRulesSectionProps = 
         name: existingRule.name === existingRule.pattern ? pattern : existingRule.name,
         ...condition,
         targetFolderPath,
-        addTags
+        addTags,
+        autoCaptureSnapshot: submitted.autoCaptureSnapshot,
+        autoAddToReadLater: submitted.autoAddToReadLater
       })
       outcome.ruleId = updatedRule.id
       return { nextRules: currentRules.map((rule) => (rule.id === editingRuleId ? updatedRule : rule)) }
@@ -1616,7 +1622,7 @@ export function DomainRulesSection({ active = true }: DomainRulesSectionProps = 
                 规则
                 {rules.length > 0 ? (
                   <span className="ml-2 font-normal tabular-nums text-ds-text-muted">
-                    {rules.length} 条{disabledRuleCount > 0 ? ' · ' + disabledRuleCount + ' 条已停用' : ''}
+                    <RollingNumber text={rules.length} /> 条{disabledRuleCount > 0 ? <> · <RollingNumber text={disabledRuleCount} /> 条已停用</> : ''}
                   </span>
                 ) : null}
               </h2>
@@ -1829,6 +1835,7 @@ export function DomainRulesSection({ active = true }: DomainRulesSectionProps = 
 
             <MotionDisclosure open={previewMatches.length > 0}>
               <ul
+                ref={scrollAreaRef}
                 className="ds-scrollbar m-0 max-h-[420px] list-none overflow-y-auto overscroll-contain border-t border-ds-border-subtle p-0 [scrollbar-gutter:stable]"
                 aria-label="匹配预览"
               >
@@ -1966,6 +1973,18 @@ function RoutingRuleRow({
                 <span className="truncate text-ds-text-secondary">{rule.addTags.join('、')}</span>
               </span>
             ) : null}
+            {rule.autoCaptureSnapshot ? (
+              <span className="inline-flex shrink-0 items-center gap-1 text-ds-accent-text">
+                <Icon name="FileText" size={12} className="shrink-0" aria-hidden="true" />
+                <span>自动留底快照</span>
+              </span>
+            ) : null}
+            {rule.autoAddToReadLater ? (
+              <span className="inline-flex shrink-0 items-center gap-1 text-ds-accent-text">
+                <Icon name="Clock" size={12} className="shrink-0" aria-hidden="true" />
+                <span>自动加入稍后阅读</span>
+              </span>
+            ) : null}
           </span>
         </button>
         <div className={cx(RULE_ACTIONS_CLASS, 'max-[640px]:hidden')}>
@@ -1978,8 +1997,13 @@ function RoutingRuleRow({
                 data-rule-move={rule.id + ':up'}
                 disabled={locked || !canMoveUp}
                 aria-label={'上移规则：' + summary}
+                aria-hidden={!canMoveUp || undefined}
+                tabIndex={canMoveUp ? undefined : -1}
                 title="上移"
-                className={canMoveUp ? undefined : 'invisible'}
+                className={cx(
+                  'transition-opacity duration-ds-fast ease-ds-standard motion-reduce:transition-none',
+                  canMoveUp ? 'opacity-100' : 'pointer-events-none opacity-0'
+                )}
                 onClick={() => onMove('up')}
               >
                 <Icon name="ArrowUp" size={14} aria-hidden="true" />
@@ -1991,8 +2015,13 @@ function RoutingRuleRow({
                 data-rule-move={rule.id + ':down'}
                 disabled={locked || !canMoveDown}
                 aria-label={'下移规则：' + summary}
+                aria-hidden={!canMoveDown || undefined}
+                tabIndex={canMoveDown ? undefined : -1}
                 title="下移"
-                className={canMoveDown ? undefined : 'invisible'}
+                className={cx(
+                  'transition-opacity duration-ds-fast ease-ds-standard motion-reduce:transition-none',
+                  canMoveDown ? 'opacity-100' : 'pointer-events-none opacity-0'
+                )}
                 onClick={() => onMove('down')}
               >
                 <Icon name="ArrowDown" size={14} aria-hidden="true" />

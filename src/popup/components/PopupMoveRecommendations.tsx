@@ -1,3 +1,4 @@
+import { scrollAreaRef } from '../../ui/base/scroll-area'
 import { useEffect } from 'react'
 import type { RecommendedFolderItem } from '../../shared/folder-recommendations'
 import { Button } from '../../ui/base/Button'
@@ -53,6 +54,7 @@ export function PopupMoveRecommendations({
 
   return (
     <div
+      ref={scrollAreaRef}
       id="move-recommended-folders"
       role="group"
       aria-label="推荐目标文件夹"

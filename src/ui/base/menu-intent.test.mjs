@@ -132,6 +132,25 @@ test('leaving the safe zone releases a pending row without starting a fresh open
   assert.deepEqual(intent.getSnapshot().openPath, ['second'])
 })
 
+test('high-frequency 1px vertical staircase steps during diagonal transit preserve safe corridor', () => {
+  const { intent, tick } = harness()
+  intent.setOpen(0, 'first', true)
+  intent.move({ x: 220, y: 160 })
+  tick(16)
+  intent.hover(row('second'), { x: 280, y: 200 })
+  tick(4)
+  // High-polling-rate mouse emits purely vertical 1px quantization steps mid-diagonal.
+  intent.move({ x: 280, y: 201 })
+  tick(4)
+  intent.move({ x: 280, y: 202 })
+  tick(240)
+  assert.deepEqual(intent.getSnapshot().openPath, ['first'])
+  assert.equal(intent.getSnapshot().hovered, null)
+  // Reversing >= 3px toward parent still exits the safe corridor immediately.
+  intent.move({ x: 277, y: 202 })
+  assert.deepEqual(intent.getSnapshot().openPath, ['second'])
+})
+
 test('leaving has a 360ms grace period and returning to any level cancels it', () => {
   const { intent, tick, closed } = harness(() => null)
   intent.setOpen(0, 'first', true)

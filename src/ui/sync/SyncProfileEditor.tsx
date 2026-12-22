@@ -438,7 +438,11 @@ export function SyncProfileEditor({ profile, onClose, onSaved, embedded = false,
                   <StableLabel reserve={[loginLabel, '重新登录', '正在登录…']}
                     text={pending === 'authorize' ? '正在登录…' : authorized ? '重新登录' : loginLabel} />
                 </Button>
-                {authorized ? <span className="text-[13px] text-ds-text-secondary [overflow-wrap:anywhere]">已连接{draft.username ? ` ${draft.username}` : ''}</span> : null}
+                {authorized ? (
+                  <span className="curator-status-message-content text-[13px] text-ds-text-secondary [overflow-wrap:anywhere]" data-swap="true">
+                    已连接{draft.username ? ` ${draft.username}` : ''}
+                  </span>
+                ) : null}
               </div>
               <div className={layoutGrid}>{adapter.fields.map(textField)}</div>
             </>

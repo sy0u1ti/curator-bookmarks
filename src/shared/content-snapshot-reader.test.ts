@@ -220,3 +220,49 @@ test('estimateSnapshotReadMinutes, matchedParagraphIds, savedHighlights, and dua
     assert.doesNotMatch(src, /(?:^|[\s'"])(?:sm|md|lg|xl|2xl):/, `${file} must not use viewport breakpoints`)
   }
 })
+
+test('reading progress LRU persists mid-article ratio, clears near top/end, and evicts oldest beyond cap', async () => {
+  const {
+    SNAPSHOT_READING_PROGRESS_MAX_ENTRIES,
+    readSnapshotReadingProgress,
+    writeSnapshotReadingProgress,
+    resolveAdjacentHeadingAnchor
+  } = await import('./content-snapshot-reader.js')
+
+  const backing = new Map<string, string>()
+  const store = {
+    getItem: (key: string) => backing.get(key) ?? null,
+    setItem: (key: string, value: string) => { backing.set(key, value) }
+  }
+
+  writeSnapshotReadingProgress('bm-1', 0.4268, store, 1000)
+  assert.equal(readSnapshotReadingProgress('bm-1', store), 0.427)
+
+  // Finished (>= 0.98) and near top (< 0.03) clear saved progress so reopen starts cleanly at top
+  writeSnapshotReadingProgress('bm-1', 0.99, store, 2000)
+  assert.equal(readSnapshotReadingProgress('bm-1', store), null)
+  writeSnapshotReadingProgress('bm-2', 0.5, store, 2100)
+  writeSnapshotReadingProgress('bm-2', 0.01, store, 2200)
+  assert.equal(readSnapshotReadingProgress('bm-2', store), null)
+
+  // LRU eviction caps stored entries cleanly
+  for (let i = 0; i < SNAPSHOT_READING_PROGRESS_MAX_ENTRIES + 6; i += 1) {
+    writeSnapshotReadingProgress(`bm-lru-${i}`, 0.35, store, 10_000 + i)
+  }
+  assert.equal(readSnapshotReadingProgress('bm-lru-0', store), null)
+  assert.equal(readSnapshotReadingProgress(`bm-lru-${SNAPSHOT_READING_PROGRESS_MAX_ENTRIES + 5}`, store), 0.35)
+
+  // Adjacent heading stepping skips unlinked headings and clamps cleanly at ends
+  const anchors = [
+    { index: 0, label: 'Intro', paragraphId: 'p-0' },
+    { index: 1, label: 'Missing', paragraphId: null },
+    { index: 2, label: 'Architecture', paragraphId: 'p-4' },
+    { index: 3, label: 'Summary', paragraphId: 'p-9' }
+  ]
+  assert.equal(resolveAdjacentHeadingAnchor(anchors, null, 1)?.paragraphId, 'p-0')
+  assert.equal(resolveAdjacentHeadingAnchor(anchors, null, -1)?.paragraphId, 'p-9')
+  assert.equal(resolveAdjacentHeadingAnchor(anchors, 0, 1)?.paragraphId, 'p-4')
+  assert.equal(resolveAdjacentHeadingAnchor(anchors, 2, 1)?.paragraphId, 'p-9')
+  assert.equal(resolveAdjacentHeadingAnchor(anchors, 3, 1)?.paragraphId, 'p-9')
+  assert.equal(resolveAdjacentHeadingAnchor(anchors, 2, -1)?.paragraphId, 'p-0')
+})

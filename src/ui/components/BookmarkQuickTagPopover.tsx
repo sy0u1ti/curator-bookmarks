@@ -1,3 +1,5 @@
+import { useScrollAreaRef } from '../base/scroll-area'
+import { RollingNumber } from '../motion/RollingNumber'
 import { Popover as BasePopover } from '@base-ui/react/popover'
 import {
   useCallback,
@@ -93,6 +95,7 @@ function BookmarkQuickTagBody({
   const [loading, setLoading] = useState(!externalTagIndex)
   const inputRef = useRef<HTMLInputElement | null>(null)
   const listRef = useRef<HTMLDivElement | null>(null)
+  const listScrollRef = useScrollAreaRef(listRef)
   const composingRef = useRef(false)
   const manualTagsRef = useRef<string[]>(manualTags)
   const lastSavedTagsRef = useRef<string[]>(manualTags)
@@ -330,7 +333,7 @@ function BookmarkQuickTagBody({
           </span>
         </div>
         <span className={COUNT_CLASS} data-quick-tag-count="true">
-          {manualTags.length}/{BOOKMARK_TAG_TAGS_LIMIT}
+          <RollingNumber text={manualTags.length} />/{BOOKMARK_TAG_TAGS_LIMIT}
         </span>
         <button
           type="button"
@@ -370,7 +373,7 @@ function BookmarkQuickTagBody({
         />
       </div>
 
-      <div ref={listRef} role="listbox" aria-label="书签标签列表" className={LIST_CLASS}>
+      <div ref={listScrollRef} role="listbox" aria-label="书签标签列表" className={LIST_CLASS}>
         <MenuHighlightTracker
           containerRef={listRef}
           selector='[data-highlighted="true"]'

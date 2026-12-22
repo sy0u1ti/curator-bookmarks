@@ -6537,10 +6537,24 @@ function renderFolderMenu({ focusFirst = true, focusAction = '' } = {}): void {
       }
     ),
     {
+      ...createMenuActionViewModel('在标签页组中打开', 'external-link', openActiveMenuFolderInTabGroup, {
+        actionId: 'open-folder-tab-group',
+        ariaLabel: `在标签页组中打开文件夹：${folderTitle}`,
+        disabled: state.folderMenuBusy,
+        separatorBefore: true
+      })
+    },
+    createMenuActionViewModel('复制为 Markdown', 'file-text', copyActiveMenuFolderMarkdown, {
+      actionId: 'copy-folder-markdown',
+      ariaLabel: `复制文件夹为 Markdown：${folderTitle}`,
+      disabled: state.folderMenuBusy
+    }),
+    {
       ...createMenuActionViewModel('排序书签', 'sort', () => {}, {
         actionId: 'sort-folder',
         ariaLabel: `排序文件夹书签：${folderTitle}`,
-        disabled: state.folderMenuBusy || directBookmarkCount < 2
+        disabled: state.folderMenuBusy || directBookmarkCount < 2,
+        separatorBefore: true
       }),
       children: () => POPUP_FOLDER_SORT_OPTIONS.map((option) => ({
         id: `sort:${option.mode}`,
@@ -6559,16 +6573,6 @@ function renderFolderMenu({ focusFirst = true, focusAction = '' } = {}): void {
     }, {
       actionId: 'open-folder-in-manager',
       ariaLabel: `在全部书签中打开：${folderTitle}`,
-      disabled: state.folderMenuBusy
-    }),
-    createMenuActionViewModel('在标签页组中打开', 'external-link', openActiveMenuFolderInTabGroup, {
-      actionId: 'open-folder-tab-group',
-      ariaLabel: `在标签页组中打开文件夹：${folderTitle}`,
-      disabled: state.folderMenuBusy
-    }),
-    createMenuActionViewModel('复制为 Markdown', 'file-text', copyActiveMenuFolderMarkdown, {
-      actionId: 'copy-folder-markdown',
-      ariaLabel: `复制文件夹为 Markdown：${folderTitle}`,
       disabled: state.folderMenuBusy
     }),
     {
@@ -11610,21 +11614,35 @@ function renderBookmarkMenu({ focusFirst = true, focusAction = '' } = {}): void 
           actionId: 'save-bookmark',
           ariaLabel: `保存书签更改：${bookmarkLabel}`
         }),
-        createMenuActionViewModel(
-          pinCopy.label,
-          'pin',
-          toggleActiveMenuBookmarkPin,
-          { actionId: 'toggle-pin', ariaLabel: `${pinCopy.ariaLabel}：${bookmarkLabel}`, separatorBefore: true }
-        ),
         {
           ...createMenuActionViewModel('复制链接', 'copy', copyActiveMenuBookmarkUrl, {
             actionId: 'copy-url',
-            ariaLabel: `复制书签链接：${bookmarkLabel}`
+            ariaLabel: `复制书签链接：${bookmarkLabel}`,
+            separatorBefore: true
           }),
           feedback: bookmarkCopyFeedback
         },
+        createMenuActionViewModel('复制为 Markdown', 'file-text', copyActiveMenuBookmarkMarkdown, {
+          actionId: 'copy-markdown',
+          ariaLabel: `复制书签为 Markdown：${bookmarkLabel}`
+        }),
         ...(isShareableQrUrl(bookmark.url || '')
           ? [
+              createMenuActionViewModel('手机扫码', 'qr-code', () => {
+                const targetUrl = String(bookmark.url || '').trim()
+                const targetTitle = String(bookmark.title || bookmarkLabel || targetUrl).trim()
+                const returnFocusElement = bookmarkMenuReturnFocus
+                closeBookmarkMenu({ animate: false })
+                dispatchNewtabBookmarkQrTarget({
+                  bookmarkId: bookmark.id,
+                  title: targetTitle,
+                  url: targetUrl,
+                  returnFocusElement
+                })
+              }, {
+                actionId: 'share-qr',
+                ariaLabel: `手机扫码打开：${bookmarkLabel}`
+              }),
               createMenuActionViewModel('加入稍后阅读', 'clock', async () => {
                 const targetUrl = String(bookmark.url || '').trim()
                 const targetTitle = String(bookmark.title || bookmarkLabel || targetUrl).trim()
@@ -11653,7 +11671,8 @@ function renderBookmarkMenu({ focusFirst = true, focusAction = '' } = {}): void 
                 )
               }, {
                 actionId: 'add-read-later',
-                ariaLabel: `加入稍后阅读：${bookmarkLabel}`
+                ariaLabel: `加入稍后阅读：${bookmarkLabel}`,
+                separatorBefore: true
               }),
               createMenuActionViewModel('定时回看提醒', 'bell', () => {
                 const targetUrl = String(bookmark.url || '').trim()
@@ -11683,24 +11702,15 @@ function renderBookmarkMenu({ focusFirst = true, focusAction = '' } = {}): void 
               }, {
                 actionId: 'schedule-reminder',
                 ariaLabel: `设定定时回看提醒：${bookmarkLabel}`
-              }),
-              createMenuActionViewModel('手机扫码', 'qr-code', () => {
-                const targetUrl = String(bookmark.url || '').trim()
-                const targetTitle = String(bookmark.title || bookmarkLabel || targetUrl).trim()
-                const returnFocusElement = bookmarkMenuReturnFocus
-                closeBookmarkMenu({ animate: false })
-                dispatchNewtabBookmarkQrTarget({
-                  bookmarkId: bookmark.id,
-                  title: targetTitle,
-                  url: targetUrl,
-                  returnFocusElement
-                })
-              }, {
-                actionId: 'share-qr',
-                ariaLabel: `手机扫码打开：${bookmarkLabel}`
               })
             ]
           : []),
+        createMenuActionViewModel(
+          pinCopy.label,
+          'pin',
+          toggleActiveMenuBookmarkPin,
+          { actionId: 'toggle-pin', ariaLabel: `${pinCopy.ariaLabel}：${bookmarkLabel}`, separatorBefore: true }
+        ),
         createMenuActionViewModel('快速标签', 'tag', () => {
           const targetUrl = String(bookmark.url || '').trim()
           const targetTitle = String(bookmark.title || bookmarkLabel || targetUrl).trim()
@@ -11717,14 +11727,6 @@ function renderBookmarkMenu({ focusFirst = true, focusAction = '' } = {}): void 
         }, {
           actionId: 'quick-tag',
           ariaLabel: `快速标签：${bookmarkLabel}`
-        }),
-        createMenuActionViewModel('复制为 Markdown', 'file-text', copyActiveMenuBookmarkMarkdown, {
-          actionId: 'copy-markdown',
-          ariaLabel: `复制书签为 Markdown：${bookmarkLabel}`
-        }),
-        createMenuActionViewModel('刷新图标', 'refresh', refreshActiveMenuIcon, {
-          actionId: 'refresh-icon',
-          ariaLabel: `刷新书签图标：${bookmarkLabel}`
         }),
         createMenuActionViewModel('在书签管理中定位', 'folder-open', () => {
           closeBookmarkMenu({ animate: false })
@@ -11772,6 +11774,10 @@ function renderBookmarkMenu({ focusFirst = true, focusAction = '' } = {}): void 
       },
       onCloseRequest: () => closeBookmarkMenu({ restoreFocus: true }),
       onIconModeChange: handleIconModeChange,
+      onRefreshIcon: () => {
+        if (isCurrentBookmarkMenuSession(session)) return refreshActiveMenuIcon()
+      },
+      refreshIconLabel: `刷新书签图标：${bookmarkLabel}`,
       status: state.menuStatus,
       x: state.menuX,
       y: state.menuY

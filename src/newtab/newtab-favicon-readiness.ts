@@ -31,6 +31,15 @@ export function markNewtabFaviconReady(source: string): void {
   registry.add(normalizedSource)
 }
 
+export const NEWTAB_FAVICON_SETTLED_EVENT = 'curator:newtab-favicon-settled'
+
+export function notifyNewtabFaviconSettled(): void {
+  if (typeof window === 'undefined' || typeof window.dispatchEvent !== 'function') {
+    return
+  }
+  window.dispatchEvent(new Event(NEWTAB_FAVICON_SETTLED_EVENT))
+}
+
 export function markNewtabFaviconNotReady(source: string): void {
   const normalizedSource = normalizeTrackableFaviconSource(source)
   if (normalizedSource) {

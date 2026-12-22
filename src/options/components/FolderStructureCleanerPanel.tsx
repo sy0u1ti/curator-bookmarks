@@ -8,6 +8,7 @@ import {
   useState
 } from 'react'
 import { withSuppressedAutoBookmarkMutations } from '../../shared/auto-mutation-suppression.js'
+import { RollingNumber } from '../../ui/motion/RollingNumber'
 import {
   captureRecentTargetFolderIdsSnapshotDetailed,
   collectFolderReferenceMappingsFromCleanResult,
@@ -527,7 +528,7 @@ export function FolderStructureCleanerPanel({
         label: (
           <>
             <span>{tabItem.label}</span>
-            <span className="font-mono text-xs text-ds-text-muted tabular-nums">{tabItem.count}</span>
+            <span className="font-mono text-xs text-ds-text-muted tabular-nums"><RollingNumber text={tabItem.count} /></span>
           </>
         )
       })),

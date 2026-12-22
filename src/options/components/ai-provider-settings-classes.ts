@@ -20,7 +20,7 @@ export const AI_PROVIDER_SUBTITLE_CLASS =
   'm-0 mt-1 text-[13px] leading-[1.55] text-ds-text-secondary'
 
 export const AI_PROVIDER_STATUS_BADGE_CLASS =
-  'inline-flex min-h-6 min-w-20 w-fit flex-none items-center justify-center whitespace-nowrap rounded-full border px-2.5 text-xs font-medium leading-none tracking-[0]'
+  'inline-flex min-h-6 min-w-20 w-fit flex-none items-center justify-center whitespace-nowrap rounded-full border px-2.5 text-xs font-medium leading-none tracking-[0] transition-colors duration-ds-standard ease-ds-standard motion-reduce:transition-none'
 
 export const AI_PROVIDER_STATUS_TONE_CLASS: Record<string, string> = {
   danger: 'border-ds-danger/35 bg-ds-danger-soft text-ds-danger-text',

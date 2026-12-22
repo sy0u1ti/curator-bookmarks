@@ -1,8 +1,9 @@
+import { scrollAreaRef } from '../../ui/base/scroll-area'
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { AiThinkingOrb } from '../../ui/ai/AiThinkingOrb'
 import { Button } from '../../ui/base/Button'
 import { ErrorState } from '../../ui/base/ErrorState'
-import { StatusMessage } from '../../ui/base/StatusMessage'
+import { StableLabel, StatusMessage } from '../../ui/base/StatusMessage'
 import { DotMatrixLoader } from '../../ui/base/DotMatrixLoader'
 import { Input } from '../../ui/base/Input'
 import { Progress } from '../../ui/base/Progress'
@@ -443,7 +444,7 @@ function PopupSmartPageCardContent({
             unstyled
           >
             <Icon name="Pin" size={14} className={currentPageActionIconClass} aria-hidden="true" />
-            {page.pinLabel}
+            <StableLabel text={page.pinLabel} reserve={['已固定', '固定']} />
           </Button>
         </Toolbar>
       ) : (
@@ -777,6 +778,11 @@ function PopupSmartResult({
   const canSave = Boolean(selected && !state.saving && !state.saved)
   const needsSelection = !selected && !state.saving && !state.saved
   const saveLabel = needsSelection ? '先选文件夹' : selected?.isNew ? '新建并保存' : '确认保存'
+  const saveButtonPhase = state.saving ? 'saving' : state.saved ? 'saved' : saveLabel
+  const [savePhaseSwap, setSavePhaseSwap] = useState(() => ({ phase: saveButtonPhase, gen: 0 }))
+  if (savePhaseSwap.phase !== saveButtonPhase) {
+    setSavePhaseSwap({ phase: saveButtonPhase, gen: savePhaseSwap.gen + 1 })
+  }
 
   return (
     <article className={resultCardClass}>
@@ -797,7 +803,7 @@ function PopupSmartResult({
           unstyled
         />
       </div>
-      <div className={recommendationsClass} role="group" aria-label="选择保存位置">
+      <div ref={scrollAreaRef} className={recommendationsClass} role="group" aria-label="选择保存位置">
         {state.recommendations.length ? (
           state.recommendations.map((recommendation) => (
             <Button
@@ -885,7 +891,11 @@ function PopupSmartResult({
                 <span>确认保存</span>
               </span>
             </span>
-            <span className="col-start-1 row-start-1 inline-flex items-center justify-center">
+            <span
+              key={savePhaseSwap.gen}
+              className="curator-status-message-content col-start-1 row-start-1 inline-flex items-center justify-center"
+              data-swap={savePhaseSwap.gen > 0 ? 'true' : undefined}
+            >
               {state.saving ? (
                 <PopupButtonLoadingLabel label="保存中…" />
               ) : (
@@ -893,6 +903,7 @@ function PopupSmartResult({
                   {state.saved ? (
                     <Icon name="Check" size={14} className="popup-saved-check" aria-hidden="true" />
                   ) : null}
+                  {/* motion-contract:allow-raw-status: animated by parent savePhaseSwap + constrained by popup-critical-shell.test.ts */}
                   <span>{state.saved ? '已保存' : saveLabel}</span>
                 </span>
               )}

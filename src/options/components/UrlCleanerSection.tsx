@@ -1,3 +1,4 @@
+import { scrollAreaRef } from '../../ui/base/scroll-area'
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { withSuppressedAutoBookmarkMutations } from '../../shared/auto-mutation-suppression.js'
 import { createAutoBackupBeforeDangerousOperation } from '../../shared/backup.js'
@@ -21,6 +22,7 @@ import { CheckboxControl } from '../../ui/base/Checkbox'
 import { StableLabel, StatusMessage } from '../../ui/base/StatusMessage'
 import { SwitchControl } from '../../ui/base/Switch'
 import { Icon } from '../../ui/icons/Icon'
+import { RollingNumber } from '../../ui/motion/RollingNumber'
 import { useListExit } from '../../ui/motion/useListExit'
 import { useDirectionalPanelEntrance } from '../../ui/motion/useTabSlideDirection'
 import {
@@ -787,19 +789,19 @@ export function UrlCleanerSection({ active = true }: { active?: boolean } = {}) 
       <dl className={SUMMARY_GRID_CLASS}>
         <div className={SUMMARY_CELL_CLASS}>
           <dt className={SUMMARY_LABEL_CLASS}>待净化链接</dt>
-          <dd className={SUMMARY_VALUE_CLASS}>{candidates.length}</dd>
+          <dd className={SUMMARY_VALUE_CLASS}><RollingNumber text={candidates.length} /></dd>
         </div>
         <div className={SUMMARY_CELL_CLASS}>
           <dt className={SUMMARY_LABEL_CLASS}>可移除追踪参数</dt>
-          <dd className={SUMMARY_VALUE_CLASS}>{totalRemovableParams}</dd>
+          <dd className={SUMMARY_VALUE_CLASS}><RollingNumber text={totalRemovableParams} /></dd>
         </div>
         <div className={SUMMARY_CELL_CLASS}>
           <dt className={SUMMARY_LABEL_CLASS}>当前已选</dt>
-          <dd className={SUMMARY_VALUE_CLASS}>{selectedCandidates.length}</dd>
+          <dd className={SUMMARY_VALUE_CLASS}><RollingNumber text={selectedCandidates.length} /></dd>
         </div>
         <div className={SUMMARY_CELL_CLASS}>
           <dt className={SUMMARY_LABEL_CLASS}>已扫描书签</dt>
-          <dd className={SUMMARY_VALUE_CLASS}>{totalScanned}</dd>
+          <dd className={SUMMARY_VALUE_CLASS}><RollingNumber text={totalScanned} /></dd>
         </div>
       </dl>
 
@@ -839,11 +841,15 @@ export function UrlCleanerSection({ active = true }: { active?: boolean } = {}) 
             onClick={() => void handleCleanSelected()}
           >
             <Icon name="Sparkles" size={14} aria-hidden="true" />
-            <span className="tabular-nums">
-              {busyAction === 'cleaning'
-                ? '正在净化…'
-                : `一键净化选中链接 (${selectedCandidates.length})`}
-            </span>
+            <StableLabel
+              className="tabular-nums"
+              text={
+                busyAction === 'cleaning'
+                  ? '正在净化…'
+                  : `一键净化选中链接 (${selectedCandidates.length})`
+              }
+              reserve={['正在净化…', `一键净化选中链接 (${selectedCandidates.length})`]}
+            />
           </Button>
           {busyAction === 'cleaning' ? (
             <Button
@@ -961,7 +967,7 @@ export function UrlCleanerSection({ active = true }: { active?: boolean } = {}) 
             </Badge>
           </div>
 
-          <ul className="ds-scrollbar m-0 flex max-h-[540px] list-none flex-col divide-y divide-ds-border-subtle overflow-y-auto p-0 [scrollbar-gutter:stable]">
+          <ul ref={scrollAreaRef} className="ds-scrollbar m-0 flex max-h-[540px] list-none flex-col divide-y divide-ds-border-subtle overflow-y-auto p-0 [scrollbar-gutter:stable]">
             {visibleCandidateEntries.map((entry) => {
               const candidate = entry.item
               const isDuplicateConflict = Boolean(candidate.duplicateConflict)

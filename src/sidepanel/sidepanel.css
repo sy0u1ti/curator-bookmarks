@@ -77,44 +77,14 @@ html[data-curator-surface="sidepanel"] .popup-page-content {
   position: relative;
   inset: auto;
 }
-@container popup (min-width: 310px) {
-  html[data-curator-surface="sidepanel"] .popup-sync-stage,
-  html[data-curator-surface="sidepanel"] .popup-activity-slot {
-    --popup-activity-size: 48px;
-  }
-  html[data-curator-surface="sidepanel"] .popup-page-content,
-  html[data-curator-surface="sidepanel"] .popup-page-skeleton {
-    grid-template-columns: minmax(0, 1fr) auto;
-    align-items: center;
-    gap: 8px;
-    padding: 6px 8px;
-  }
-  html[data-curator-surface="sidepanel"] .popup-page-actions {
-    width: auto;
-    flex: none;
+@container popup (width < 520px) {
+  html[data-curator-surface="sidepanel"] :is(.popup-page-content, .popup-page-skeleton) {
+    grid-template-rows: minmax(0, 1fr) 28px;
     gap: 6px;
+    padding: 8px 10px;
   }
   html[data-curator-surface="sidepanel"] .popup-page-actions > [role="toolbar"] {
-    width: auto;
-    flex: none;
-    justify-self: end;
-  }
-  html[data-curator-surface="sidepanel"] .popup-page-actions > [role="toolbar"] > button {
-    padding-inline: 8px;
-    gap: 4px;
-  }
-  html[data-curator-surface="sidepanel"] .popup-activity-card {
-    grid-template-columns: 26px minmax(0, 1fr) auto;
-    grid-template-rows: auto;
-    row-gap: 0;
-    column-gap: 8px;
-    padding: 6px 6px 6px 10px;
-  }
-  html[data-curator-surface="sidepanel"] .popup-activity-actions {
-    grid-column: auto;
-  }
-  html[data-curator-surface="sidepanel"] .popup-activity-card .popup-activity-dots {
-    margin-inline-end: 4px;
+    max-inline-size: 200px;
   }
 }
 @container popup (max-width: 460px) {

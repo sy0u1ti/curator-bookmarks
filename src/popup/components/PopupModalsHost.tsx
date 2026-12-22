@@ -1,3 +1,4 @@
+import { scrollAreaRef, useScrollAreaRef } from '../../ui/base/scroll-area'
 import { Popover as BasePopover } from '@base-ui/react/popover'
 import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react'
 import { computePopupDialogAnchor, type AnchorPoint, type PopupDialogAnchor } from '../../shared/anchor-origin'
@@ -788,8 +789,8 @@ function MoveBookmarkModal({
           <div className="grid min-w-0 items-center">
             <div
               className={cx(
-                'col-start-1 row-start-1 flex min-w-0 items-center gap-1.5 text-xs text-ds-text-secondary',
-                view.createError && 'invisible pointer-events-none'
+                'col-start-1 row-start-1 flex min-w-0 items-center gap-1.5 text-xs text-ds-text-secondary transition-[opacity,visibility] [transition-behavior:allow-discrete] duration-ds-fast ease-ds-standard motion-reduce:transition-none',
+                view.createError ? 'invisible opacity-0 pointer-events-none' : 'opacity-100'
               )}
               aria-hidden={Boolean(view.createError) || undefined}
             >
@@ -1276,7 +1277,7 @@ function FolderDialogModal({
       {headerBlock}
       {isDelete ? (
         <>
-          <div className={cx(modalBookmarkCardClass, 'ds-scrollbar min-h-0 overflow-y-auto pt-1')}>
+          <div ref={scrollAreaRef} className={cx(modalBookmarkCardClass, 'ds-scrollbar min-h-0 overflow-y-auto pt-1')}>
             <p id="delete-folder-title" className="m-0 flex items-center gap-2 text-sm font-semibold [overflow-wrap:anywhere]">
               <Icon name="Folder" size={14} className="shrink-0 text-ds-text-secondary" aria-hidden="true" />
               {view.targetTitle}
@@ -1479,7 +1480,9 @@ function EditBookmarkModal({
     const modal = modalRef.current
     if (!modal) return
     const flowChildren = Array.from(modal.children).filter(
-      element => !element.classList.contains('popup-edit-surface')
+      element =>
+        !element.classList.contains('popup-edit-surface') &&
+        !element.classList.contains('curator-scroll-rail')
     )
     const fixedBlocks = flowChildren.map(element =>
       element.classList.contains('edit-folder-accordion') ? element.firstElementChild : element
@@ -1500,21 +1503,26 @@ function EditBookmarkModal({
         fixedBlocks.reduce((total, element) => total + (element === formBlock ? 0 : element.offsetHeight), 0) +
         Math.max(0, flowChildren.length - 1) * rowGap +
         chromePadding
-      if (formBlock) {
-        const maxFormHeight = Math.max(96, containerHeight - verticalMargin - nonFormHeight - minPickerHeight)
-        modal.style.setProperty('--popup-edit-form-max-height', `${Math.floor(maxFormHeight)}px`)
+      const setVar = (name: string, val: string) => {
+        if (modal.style.getPropertyValue(name) !== val) {
+          modal.style.setProperty(name, val)
+        }
       }
-      const height = fixedBlocks.reduce((total, element) => total + element.offsetHeight, 0) +
-        Math.max(0, flowChildren.length - 1) * rowGap +
-        chromePadding
-      const value = `${height}px`
-      if (modal.style.getPropertyValue('--popup-edit-rest-height') !== value) {
-        modal.style.setProperty('--popup-edit-rest-height', value)
+      const maxFormHeight = formBlock
+        ? Math.floor(Math.max(96, containerHeight - verticalMargin - nonFormHeight - minPickerHeight))
+        : null
+      if (formBlock && maxFormHeight !== null) {
+        setVar('--popup-edit-form-max-height', `${maxFormHeight}px`)
       }
+      const openFormHeight = formBlock && maxFormHeight !== null
+        ? Math.min(formBlock.offsetHeight, maxFormHeight)
+        : 0
+      const height = nonFormHeight + openFormHeight
+      setVar('--popup-edit-rest-height', `${height}px`)
       const availablePanelHeight = Math.max(0, containerHeight - height - verticalMargin)
       const panelHeight = Math.floor(Math.min(320, availablePanelHeight) / 2) * 2
-      modal.style.setProperty('--popup-edit-panel-height', `${panelHeight}px`)
-      modal.style.setProperty('--popup-edit-open-shift', `${panelHeight / 2}px`)
+      setVar('--popup-edit-panel-height', `${panelHeight}px`)
+      setVar('--popup-edit-open-shift', `${panelHeight / 2}px`)
     }
     measure()
     const observer = new ResizeObserver(measure)
@@ -1539,7 +1547,7 @@ function EditBookmarkModal({
         </Button>
       </header>
       <EditFolderDisclosure folderSearchRef={folderSearchRef} view={view} />
-      <div className={cx(modalEditFormClass, 'popup-edit-lower')}>
+      <div ref={scrollAreaRef} className={cx(modalEditFormClass, 'popup-edit-lower')}>
         <label className={modalEditInlineFieldClass} htmlFor="edit-title-input">
           <span className={modalLabelClass}>标题</span>
           <Input
@@ -1639,6 +1647,7 @@ function EditBookmarkTagField({
   const [tagBoxEl, setTagBoxEl] = useState<HTMLDivElement | null>(null)
   const inputRef = useRef<HTMLInputElement | null>(null)
   const listRef = useRef<HTMLDivElement | null>(null)
+  const tagListScrollRef = useScrollAreaRef(listRef)
   const composingRef = useRef(false)
   const [inputFocused, setInputFocused] = useState(false)
   const [dismissed, setDismissed] = useState(false)
@@ -1950,7 +1959,7 @@ function EditBookmarkTagField({
                   render={<MotionPanel variant="popover" className={modalTagCandidatesPopupClass} />}
                 >
                   <div
-                    ref={listRef}
+                    ref={tagListScrollRef}
                     id={EDIT_TAG_CANDIDATES_LIST_ID}
                     role="listbox"
                     aria-label="已有标签候选"
@@ -2389,7 +2398,7 @@ function BatchTagModal({
             onClick={() => dispatchPopupModalAction('save-batch-tag')}
             unstyled
           >
-            {view.saveLabel}
+            <StableLabel text={view.saveLabel} reserve={['添加标签', '保存中…']} />
           </Button>
         </div>
       </footer>

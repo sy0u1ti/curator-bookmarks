@@ -2,6 +2,7 @@ import { useEffect, useRef, type FormEvent } from 'react'
 import type { BookmarkRoutingRule, RoutingRuleField, RoutingRuleOperator } from '../../shared/domain-rules.js'
 import type { FolderRecord } from '../../shared/types.js'
 import { Button } from '../../ui/base/Button'
+import { Checkbox } from '../../ui/base/Checkbox'
 import { Input } from '../../ui/base/Input'
 import { Select, type SelectOption } from '../../ui/base/Select'
 import { StatusMessage } from '../../ui/base/StatusMessage'
@@ -22,6 +23,8 @@ export interface RoutingRuleDraft {
   /** null: no folder chosen yet; '': do not move. */
   targetFolderPath: string | null
   tagsInput: string
+  autoCaptureSnapshot: boolean
+  autoAddToReadLater: boolean
 }
 
 export interface RoutingRuleDraftError {
@@ -46,7 +49,15 @@ const ROW_CLASS =
 const LABEL_CLASS = 'text-xs font-medium leading-4 text-ds-text-secondary'
 
 export function createEmptyRoutingRuleDraft(): RoutingRuleDraft {
-  return { field: 'domain', operator: 'contains', pattern: '', targetFolderPath: null, tagsInput: '' }
+  return {
+    field: 'domain',
+    operator: 'contains',
+    pattern: '',
+    targetFolderPath: null,
+    tagsInput: '',
+    autoCaptureSnapshot: false,
+    autoAddToReadLater: false
+  }
 }
 
 export function createRoutingRuleDraft(rule: BookmarkRoutingRule): RoutingRuleDraft {
@@ -55,7 +66,9 @@ export function createRoutingRuleDraft(rule: BookmarkRoutingRule): RoutingRuleDr
     operator: rule.operator,
     pattern: rule.pattern,
     targetFolderPath: rule.targetFolderPath,
-    tagsInput: rule.addTags.join(', ')
+    tagsInput: rule.addTags.join(', '),
+    autoCaptureSnapshot: Boolean(rule.autoCaptureSnapshot),
+    autoAddToReadLater: Boolean(rule.autoAddToReadLater)
   }
 }
 
@@ -65,7 +78,9 @@ export function createPresetRoutingRuleDraft(preset: RoutingRulePreset): Routing
     operator: preset.operator,
     pattern: preset.pattern,
     targetFolderPath: preset.targetFolderPath,
-    tagsInput: preset.addTags.join(', ')
+    tagsInput: preset.addTags.join(', '),
+    autoCaptureSnapshot: Boolean(preset.autoCaptureSnapshot),
+    autoAddToReadLater: Boolean(preset.autoAddToReadLater)
   }
 }
 
@@ -199,6 +214,26 @@ export function RoutingRuleEditor({
           autoComplete="off"
           onChange={(event) => onDraftChange({ tagsInput: event.target.value })}
         />
+      </div>
+
+      <div className={ROW_CLASS}>
+        <span className={LABEL_CLASS}>分级动作</span>
+        <div className="flex min-w-0 flex-wrap items-center gap-x-5 gap-y-2">
+          <Checkbox
+            id={idPrefix + '-auto-snapshot'}
+            checked={draft.autoCaptureSnapshot}
+            disabled={disabled}
+            label="自动留底正文快照"
+            onCheckedChange={(checked) => onDraftChange({ autoCaptureSnapshot: Boolean(checked) })}
+          />
+          <Checkbox
+            id={idPrefix + '-auto-read-later'}
+            checked={draft.autoAddToReadLater}
+            disabled={disabled}
+            label="自动加入稍后阅读"
+            onCheckedChange={(checked) => onDraftChange({ autoAddToReadLater: Boolean(checked) })}
+          />
+        </div>
       </div>
 
       <div className="flex min-w-0 items-center gap-3 pl-[72px] max-[640px]:pl-0">

@@ -30,6 +30,8 @@ function run(): void {
   testSnapshotRejectsMismatchedViewport()
   testPrebootHandoffIsAtomic()
   testPrebootHandoffGuardsIconCorners()
+  testPrebootHandoffGuardsFaviconReadiness()
+  testSnapshotCapturesMissingAndResolvedFavicons()
   testFaviconReadinessHandoff()
   testPrebootFaviconLoadingPriorities()
 }
@@ -104,6 +106,104 @@ function testPrebootHandoffGuardsIconCorners(): void {
     !source.includes('.style.clipPath') && !source.includes('glass-surface__rim'),
     'Preboot must not replay clipped icons or independently masked glass edges.'
   )
+}
+
+function testPrebootHandoffGuardsFaviconReadiness(): void {
+  const source = readFileSync('src/newtab/newtab-bookmark-preboot.ts', 'utf8')
+  assert(
+    source.includes('areNewtabBookmarkFaviconsReady(prebootTile, liveTile)') &&
+      source.includes('~ #newtab-react-root .bookmark-favicon,') &&
+      source.includes('~ #newtab-react-root .bookmark-fallback'),
+    'Handoff must wait for live favicons to settle and disable live icon transitions while preboot covers the grid.'
+  )
+}
+
+function testSnapshotCapturesMissingAndResolvedFavicons(): void {
+  const originalDocument = globalThis.document
+  try {
+    Object.defineProperty(globalThis, 'document', {
+      configurable: true,
+      value: {
+        createElement: () => ({
+          width: 0,
+          height: 0,
+          getContext: () => ({
+            clearRect: () => {},
+            drawImage: () => {}
+          }),
+          toDataURL: () => 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII='
+        })
+      }
+    })
+
+    const sectionsElement = {
+      getBoundingClientRect: () => createDomRect({ height: 160, left: 188, top: 286, width: 904 }),
+      querySelectorAll: (selector: string) => {
+        if (!selector.includes('.bookmark-tile')) return []
+        return [
+          {
+            clientLeft: 1,
+            clientTop: 1,
+            dataset: { bookmarkId: '10' },
+            getBoundingClientRect: () => createDomRect({ height: 50, left: 188, top: 316, width: 440 }),
+            querySelector: (childSelector: string) => {
+              if (childSelector === '.bookmark-title:not([hidden])') {
+                return { getBoundingClientRect: () => createDomRect({ height: 15, left: 241, top: 333.5, width: 376 }) }
+              }
+              if (childSelector === '.bookmark-icon-shell') {
+                return { classList: { contains: () => false }, dataset: { iconContrast: 'light-backdrop' } }
+              }
+              if (childSelector === '.bookmark-favicon[data-favicon-ready="true"]') {
+                return {
+                  complete: true,
+                  hidden: false,
+                  naturalWidth: 32,
+                  naturalHeight: 32,
+                  classList: { contains: () => false },
+                  getAttribute: (name: string) => name === 'src' ? 'https://github.com/favicon.ico' : null
+                }
+              }
+              return null
+            }
+          },
+          {
+            clientLeft: 1,
+            clientTop: 1,
+            dataset: { bookmarkId: '11' },
+            getBoundingClientRect: () => createDomRect({ height: 50, left: 652, top: 316, width: 440 }),
+            querySelector: (childSelector: string) => {
+              if (childSelector === '.bookmark-title:not([hidden])') {
+                return { getBoundingClientRect: () => createDomRect({ height: 15, left: 705, top: 333.5, width: 376 }) }
+              }
+              if (childSelector === '.bookmark-icon-shell') {
+                return { classList: { contains: (cls: string) => cls === 'favicon-missing' }, dataset: { iconContrast: 'original' } }
+              }
+              return null
+            }
+          }
+        ]
+      }
+    } as unknown as HTMLElement
+
+    const snapshot = createNewtabBookmarkPrebootSnapshot(createBookmarkContentView(), {
+      sectionsElement,
+      viewportHeight: 900,
+      viewportWidth: 1280
+    })
+
+    assert(snapshot)
+    const [resolvedItem, missingItem] = snapshot.sections[0].items
+    assert.equal(resolvedItem.faviconSrc, 'https://github.com/favicon.ico')
+    assert.equal(resolvedItem.iconContrast, 'light-backdrop')
+    assert.ok(resolvedItem.iconDataUrl?.startsWith('data:image/png;base64,'))
+
+    assert.equal(missingItem.faviconSrc, '')
+    assert.equal(missingItem.iconDataUrl, undefined)
+    assert.equal(missingItem.iconContrast, undefined)
+  } finally {
+    if (originalDocument === undefined) delete (globalThis as Record<string, unknown>).document
+    else Object.defineProperty(globalThis, 'document', { configurable: true, value: originalDocument })
+  }
 }
 
 function testSnapshotOmitsLegacyClipPaths(): void {

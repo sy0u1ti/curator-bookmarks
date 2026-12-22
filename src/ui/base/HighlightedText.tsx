@@ -1,5 +1,8 @@
+import { foldSearchDiacritics } from '../../shared/text.js'
+
 // Highlights decorate text without changing its font metrics or spacing.
 const HIGHLIGHT_MARK_CLASS = 'curator-search-match inline box-decoration-clone rounded-[0.12em] bg-ds-text-primary/[0.12] p-0 align-baseline text-ds-text-primary shadow-none [font:inherit]'
+const HAS_LATIN_DIACRITICS = /[\u00C0-\u024F\u1E00-\u1EFF\u0300-\u036F]/
 
 /** Renders `text` with every occurrence of the search terms wrapped in a mark.
  * The popup and the options folder picker share this so their highlight rules
@@ -27,27 +30,64 @@ export function getHighlightTerms(query: string): string[] {
  * are matched case-insensitively; overlapping ranges merge into one mark. */
 export function splitHighlightText(text: string, terms: string[]): Array<{ highlight: boolean; text: string }> {
   const safeText = String(text || '')
-  const normalizedTerms = terms.flatMap((term) => {
+  const normalizedTerms = Array.from(new Set(terms.flatMap((term) => {
     const normalized = String(term || '').trim().toLowerCase()
     return normalized ? [normalized] : []
-  })
+  })))
 
   if (!normalizedTerms.length || !safeText) {
     return [{ highlight: false, text: safeText }]
   }
 
-  const lowerText = safeText.toLowerCase()
+  const useFolded = HAS_LATIN_DIACRITICS.test(safeText) || normalizedTerms.some((term) => HAS_LATIN_DIACRITICS.test(term))
+  let searchableText: string
+  let charStarts: number[] | null = null
+  let charEnds: number[] | null = null
+  let effectiveTerms = normalizedTerms
+
+  if (!useFolded) {
+    searchableText = safeText.toLowerCase()
+  } else {
+    let built = ''
+    const starts: number[] = []
+    const ends: number[] = []
+    for (let index = 0; index < safeText.length; index += 1) {
+      const code = safeText.charCodeAt(index)
+      const step = code >= 0xd800 && code <= 0xdbff && index + 1 < safeText.length ? 2 : 1
+      const piece = foldSearchDiacritics(safeText.slice(index, index + step)).toLowerCase()
+      for (let offset = 0; offset < piece.length; offset += 1) {
+        starts.push(index)
+        ends.push(index + step)
+      }
+      built += piece
+      if (step === 2) index += 1
+    }
+    searchableText = built
+    charStarts = starts
+    charEnds = ends
+    effectiveTerms = Array.from(new Set(normalizedTerms.map((term) => foldSearchDiacritics(term)).filter(Boolean)))
+  }
+
   const ranges: Array<[number, number]> = []
 
-  for (const term of normalizedTerms.sort((left, right) => right.length - left.length)) {
+  for (const term of effectiveTerms.sort((left, right) => right.length - left.length)) {
     let fromIndex = 0
-    while (fromIndex < lowerText.length) {
-      const matchIndex = lowerText.indexOf(term, fromIndex)
+    while (fromIndex < searchableText.length) {
+      const matchIndex = searchableText.indexOf(term, fromIndex)
       if (matchIndex === -1) {
         break
       }
-      ranges.push([matchIndex, matchIndex + term.length])
-      fromIndex = matchIndex + term.length
+      const matchEnd = matchIndex + term.length
+      if (charStarts && charEnds) {
+        const origStart = charStarts[matchIndex] ?? safeText.length
+        const origEnd = charEnds[matchEnd - 1] ?? safeText.length
+        if (origEnd > origStart) {
+          ranges.push([origStart, origEnd])
+        }
+      } else {
+        ranges.push([Math.min(safeText.length, matchIndex), Math.min(safeText.length, matchEnd)])
+      }
+      fromIndex = matchEnd
     }
   }
 

@@ -52,6 +52,7 @@ import {
   scheduleNewtabBookmarkPrebootHandoff,
   writeNewtabBookmarkPrebootSnapshotFromView
 } from '../newtab-bookmark-preboot'
+import { NEWTAB_FAVICON_SETTLED_EVENT } from '../newtab-favicon-readiness'
 import { getNewtabPrivacyMode } from '../newtab-privacy-store'
 import { BookmarkIconShell } from './BookmarkIconShell'
 import {
@@ -244,10 +245,23 @@ function BookmarkContent({
       )
     }
 
+    let faviconRefreshTimer = 0
+    const handleFaviconSettled = () => {
+      if (cancelled || !pageReadyHandled) return
+      window.clearTimeout(faviconRefreshTimer)
+      faviconRefreshTimer = window.setTimeout(() => {
+        faviconRefreshTimer = 0
+        writeSnapshot()
+      }, 220)
+    }
+    window.addEventListener(NEWTAB_FAVICON_SETTLED_EVENT, handleFaviconSettled)
+
     return () => {
       cancelled = true
       window.clearTimeout(loadWaitTimer)
+      window.clearTimeout(faviconRefreshTimer)
       window.removeEventListener('load', writeAfterFontsReady)
+      window.removeEventListener(NEWTAB_FAVICON_SETTLED_EVENT, handleFaviconSettled)
       window.cancelAnimationFrame(revealFrame)
       window.cancelAnimationFrame(settleFrame)
     }
@@ -259,6 +273,20 @@ function BookmarkContent({
     [state.sourceNavigation]
   )
   const disableSectionMotion = prebootHandoffStatus === 'checking' || dragUi.folderOrderDragging || dragUi.bookmarkDragging
+  const dragAnnouncement = useMemo(() => {
+    if (dragUi.bookmarkDragging) {
+      const draggedBookmark = state.sections
+        .flatMap((section) => section.grid?.items ?? [])
+        .find((item) => item.dragging)
+      return draggedBookmark ? '正在拖拽书签「' + draggedBookmark.title + '」。使用 Alt 加方向键调整顺序。' : '正在拖拽书签。使用 Alt 加方向键调整顺序。'
+    }
+    if (dragUi.folderOrderDragging) {
+      const draggedFolder = state.sections.find((section) => section.dragging)
+      const folderTitle = draggedFolder?.title || '未命名文件夹'
+      return '正在拖拽文件夹「' + folderTitle + '」。使用 Alt 加上下方向键调整顺序。'
+    }
+    return ''
+  }, [dragUi.bookmarkDragging, dragUi.folderOrderDragging, state.sections])
   const activeSource = state.sourceNavigation?.activeFolderId
   const previousSource = useRef(activeSource)
   useLayoutEffect(() => {
@@ -294,6 +322,9 @@ function BookmarkContent({
       data-browse-mode={state.browseMode}
       aria-busy={state.content.reordering ? 'true' : 'false'}
     >
+      <div className="sr-only" role="status" aria-live="polite" aria-atomic="true">
+        {dragAnnouncement}
+      </div>
       {state.portal ? <PortalPanel state={state.portal} /> : null}
       <div ref={browseStageRef} className="grid w-full min-w-0 content-start gap-[inherit]">
       {state.browseMode === 'navigation' && state.navigation ? (

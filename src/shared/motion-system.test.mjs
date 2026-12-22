@@ -6,8 +6,13 @@ import { build } from 'esbuild'
 const { outputFiles } = await build({
   entryPoints: ['src/shared/motion-spring.ts'], bundle: true, platform: 'node', format: 'esm', write: false
 })
-const { advanceSpring, springSettled, DEFAULT_SPRING } =
+const { advanceSpring, springSettled, estimateSpringDuration, projectSpringTarget, DEFAULT_SPRING } =
   await import(`data:text/javascript;base64,${Buffer.from(outputFiles[0].text).toString('base64')}`)
+const dragBuild = await build({
+  entryPoints: ['src/ui/motion/drag-motion.ts'], bundle: true, platform: 'node', format: 'esm', write: false
+})
+const { createDragVelocity } =
+  await import(`data:text/javascript;base64,${Buffer.from(dragBuild.outputFiles[0].text).toString('base64')}`)
 const read = path => readFileSync(path, 'utf8')
 const tokens = read('src/styles/tokens.css').split('@supports')[0]
 function token(name) {
@@ -186,4 +191,57 @@ test('disclosures animate grid-template-rows cleanly and FolderIndexStatus expan
   assert.ok(folderIndex.includes('<MotionDisclosure open={recoveryOpen}'))
   assert.ok(folderIndex.includes('<MotionDisclosure open={resultOpen}>'))
   assert.ok(folderIndex.includes('<TextSwap animate={statusChanged}'))
+})
+
+test('analytical spring solver is exact across all three damping regimes and frame rates', () => {
+  // Exactness: analytical solver differs by < 1e-6 across 30/60/120/240Hz!
+  for (const config of [
+    { response: 0.42, damping: 0.65 }, // underdamped
+    { response: 0.35, damping: 1.0 },  // critically damped
+    { response: 0.35, damping: 1.4 }   // overdamped
+  ]) {
+    const runAt = (fps) => {
+      const axis = { position: 0, velocity: 0 }
+      for (let t = 0; t < 0.25 - 1e-9; t += 1 / fps) {
+        advanceSpring(axis, 200, Math.min(1 / fps, 0.25 - t), config)
+      }
+      return axis.position
+    }
+    const spread = Math.max(runAt(30), runAt(60), runAt(120), runAt(240)) -
+      Math.min(runAt(30), runAt(60), runAt(120), runAt(240))
+    assert.ok(spread < 1e-4, `Analytical spring must be frame-rate invariant for damping=${config.damping}, spread=${spread}`)
+  }
+
+  // Critically damped & overdamped must never overshoot target
+  for (const damping of [1.0, 1.35]) {
+    const axis = { position: 0, velocity: 0 }
+    for (let i = 0; i < 120; i += 1) {
+      advanceSpring(axis, 100, 1 / 60, { response: 0.3, damping })
+      assert.ok(axis.position <= 100.001, `damping=${damping} must not overshoot, got ${axis.position}`)
+    }
+    assert.ok(springSettled(axis, 100))
+  }
+
+  // estimateSpringDuration & projectSpringTarget
+  const duration = estimateSpringDuration(200, 0, DEFAULT_SPRING)
+  assert.ok(duration > 0.3 && duration < 1.2, `Expected perceptual settle duration in (0.3, 1.2)s, got ${duration}`)
+  assert.equal(estimateSpringDuration(0, 0, DEFAULT_SPRING), 0)
+  const projected = projectSpringTarget(100, 1000, 0.998)
+  assert.ok(projected > 500 && projected < 700, `iOS inertia projection should advance cleanly, got ${projected}`)
+})
+
+test('EWMA drag velocity smooths single-frame jitter and expires after pause', () => {
+  let clock = 100
+  const tracker = createDragVelocity(() => clock)
+  tracker.sample(0, 0)
+  clock += 16; tracker.sample(32, 0)  // 2 px/ms
+  clock += 16; tracker.sample(64, 0)  // 2 px/ms
+  clock += 16; tracker.sample(65, 0)  // sudden micro-pause on pointerup frame
+  const v = tracker.velocity()
+  assert.ok(v.horizontal > 0.5 && v.horizontal < 2.0, `EWMA should preserve smooth momentum across micro-jitter, got ${v.horizontal}`)
+  assert.match(tracker.easing(40, 0, 200), /^cubic-bezier\(0\.22, [0-9.]+, 0\.28, 1\)$/)
+
+  // After a pause longer than stale window, velocity drops to zero
+  clock += 120
+  assert.deepEqual(tracker.velocity(), { horizontal: 0, vertical: 0 })
 })

@@ -1,14 +1,17 @@
 import assert from 'node:assert/strict'
-import { getBookmarkInitial } from '../shared/favicon-cache.js'
+import { getBookmarkInitial, matchesChromeDefaultFaviconSync } from '../shared/favicon-cache.js'
 import {
   ACTIVE_FAVICON_MISS_TTL_MS,
   ACTIVE_FAVICON_POSITIVE_TTL_MS,
   buildActiveFaviconCandidates,
   getActiveFaviconOrigin,
+  getActiveFaviconSource,
   getChromeFaviconSourcePageUrl,
   getChromeFaviconSourceSize,
   isActiveFaviconEntryFresh,
+  isActiveFaviconKnownMissing,
   isChromeFaviconSource,
+  loadActiveFaviconStore,
   mergeActiveFaviconStorePayload,
   normalizeActiveFaviconStore
 } from './active-favicon.js'
@@ -80,4 +83,118 @@ assert.equal(getBookmarkInitial('📚 书单'), '书')
 assert.equal(getBookmarkInitial('𠮷野家'), '𠮷')
 assert.equal(getBookmarkInitial('🌙'), '🌙')
 assert.equal(getBookmarkInitial(''), '*')
+
+async function runAsyncChecks(): Promise<void> {
+  // Verify synchronous Chrome default-globe signature matching from persisted localStorage.
+  const makePixelHash = (pixels: Uint8ClampedArray): number => {
+    let hash = 2166136261
+    for (let i = 0; i < pixels.length; i += 1) {
+      hash = Math.imul(hash ^ pixels[i], 16777619)
+    }
+    return hash >>> 0
+  }
+  const globePixels = new Uint8ClampedArray([120, 120, 120, 255, 130, 130, 130, 255])
+  const realSitePixels = new Uint8ClampedArray([24, 160, 88, 255, 24, 160, 88, 255])
+  const globeHash = makePixelHash(globePixels)
+
+  const originalDocument = globalThis.document
+  const originalLocalStorage = globalThis.localStorage
+  const originalChrome = globalThis.chrome
+  try {
+    let activePixels = globePixels
+    const storageMap = new Map<string, string>([
+      [
+        'curatorChromeDefaultFaviconSignatures',
+        JSON.stringify({
+          '64': { width: 2, height: 1, signature: globeHash, updatedAt: Date.now() }
+        })
+      ]
+    ])
+    Object.defineProperty(globalThis, 'localStorage', {
+      configurable: true,
+      value: {
+        getItem: (key: string) => storageMap.get(key) ?? null,
+        setItem: (key: string, value: string) => { storageMap.set(key, value) },
+        removeItem: (key: string) => { storageMap.delete(key) }
+      }
+    })
+    Object.defineProperty(globalThis, 'document', {
+      configurable: true,
+      value: {
+        createElement: () => ({
+          width: 0,
+          height: 0,
+          getContext: () => ({
+            clearRect: () => {},
+            drawImage: () => {},
+            getImageData: () => ({ data: activePixels })
+          })
+        })
+      }
+    })
+
+    const chromeImage = {
+      src: chromeSource,
+      naturalWidth: 2,
+      naturalHeight: 1
+    } as unknown as HTMLImageElement
+
+    assert.equal(matchesChromeDefaultFaviconSync('https://example.com/favicon.ico', chromeImage), false)
+    assert.equal(
+      matchesChromeDefaultFaviconSync(chromeSource, { src: chromeSource, naturalWidth: 0, naturalHeight: 0 } as unknown as HTMLImageElement),
+      null
+    )
+    assert.equal(
+      matchesChromeDefaultFaviconSync(chromeSource, chromeImage),
+      true,
+      'persisted default-globe signature should match synchronously on a fresh tab'
+    )
+    activePixels = realSitePixels
+    assert.equal(
+      matchesChromeDefaultFaviconSync(chromeSource, chromeImage),
+      false,
+      'real site favicon pixels should pass synchronous check immediately without async probing'
+    )
+
+    // Verify isActiveFaviconKnownMissing against hydrated store entries.
+    const freshNow = Date.now()
+    Object.defineProperty(globalThis, 'chrome', {
+      configurable: true,
+      value: {
+        runtime: {},
+        storage: {
+          local: {
+            get: (_keys: unknown, callback: (items: Record<string, unknown>) => void) => {
+              callback({
+                curatorBookmarkNewTabActiveFavicons: {
+                  version: 1,
+                  entries: {
+                    'https://missing.example': { src: '', at: freshNow - 1000 },
+                    'https://expired.example': { src: '', at: freshNow - ACTIVE_FAVICON_MISS_TTL_MS - 1000 },
+                    'https://found.example': { src: 'https://found.example/favicon.ico', at: freshNow - 1000 }
+                  }
+                }
+              })
+            }
+          }
+        }
+      }
+    })
+    await loadActiveFaviconStore()
+    assert.equal(isActiveFaviconKnownMissing('https://missing.example/docs', freshNow), true)
+    assert.equal(isActiveFaviconKnownMissing('https://expired.example/docs', freshNow), false)
+    assert.equal(isActiveFaviconKnownMissing('https://found.example/docs', freshNow), false)
+    assert.equal(isActiveFaviconKnownMissing('https://unknown.example/docs', freshNow), false)
+    assert.equal(getActiveFaviconSource('https://found.example/docs'), 'https://found.example/favicon.ico')
+  } finally {
+    if (originalDocument === undefined) delete (globalThis as Record<string, unknown>).document
+    else Object.defineProperty(globalThis, 'document', { configurable: true, value: originalDocument })
+    if (originalLocalStorage === undefined) delete (globalThis as Record<string, unknown>).localStorage
+    else Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: originalLocalStorage })
+    if (originalChrome === undefined) delete (globalThis as Record<string, unknown>).chrome
+    else Object.defineProperty(globalThis, 'chrome', { configurable: true, value: originalChrome })
+  }
+}
+
+await runAsyncChecks()
 console.log('Active favicon tests passed.')

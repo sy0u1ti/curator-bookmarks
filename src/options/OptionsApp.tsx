@@ -1,3 +1,4 @@
+import { useScrollAreaRef } from '../ui/base/scroll-area'
 import {
   lazy,
   Suspense,
@@ -22,6 +23,7 @@ import {
 } from '../ui/base/Dialog'
 import { DotMatrixLoader } from '../ui/base/DotMatrixLoader'
 import { Icon } from '../ui/icons/Icon'
+import { RollingNumber } from '../ui/motion/RollingNumber'
 import type { IconName } from '../ui/icons/icon-map'
 import { ThemeProvider } from '../ui/theme/ThemeProvider'
 import { getMotionAwareScrollBehavior } from '../shared/motion'
@@ -202,21 +204,21 @@ const settingsLinks: NavLink[] = [
 
 const availabilityLinks: NavLink[] = [
   { section: 'availability', href: '#availability', icon: 'Gauge', label: '失效书签检测', variant: 'subitem' },
-  { section: 'history', href: '#history', icon: 'ArchiveRestore', label: '检测历史', variant: 'subitem' },
   { section: 'redirects', href: '#redirects', icon: 'RefreshCw', label: '网址更新', variant: 'subitem' },
+  { section: 'history', href: '#history', icon: 'ArchiveRestore', label: '检测历史', variant: 'subitem' },
   { section: 'ignore', href: '#ignore', icon: 'CircleHelp', label: '忽略规则', variant: 'subitem' }
 ]
 
 const bookmarkPrimaryLinks: NavLink[] = [
-  { section: 'bookmarks', href: '#bookmarks', icon: 'Bookmark', label: '全部书签' }
+  { section: 'bookmarks', href: '#bookmarks', icon: 'Bookmark', label: '全部书签' },
+  { section: 'inbox', href: '#inbox', icon: 'Inbox', label: '待整理' },
+  { section: 'tags', href: '#tags', icon: 'Tag', label: '标签管理' },
+  { section: 'rules', href: '#rules', icon: 'ListChecks', label: '自动归类规则' }
 ]
 
 const bookmarkLinks: NavLink[] = [
-  { section: 'inbox', href: '#inbox', icon: 'Inbox', label: '待整理' },
-  { section: 'tags', href: '#tags', icon: 'Tag', label: '标签管理' },
-  { section: 'url-cleaner', href: '#url-cleaner', icon: 'Sparkles', label: '链接与目录净化' },
-  { section: 'rules', href: '#rules', icon: 'ListChecks', label: '自动归类规则' },
   { section: 'duplicates', href: '#duplicates', icon: 'Copy', label: '重复书签检测' },
+  { section: 'url-cleaner', href: '#url-cleaner', icon: 'Sparkles', label: '链接与目录净化' },
   { section: 'recycle', href: '#recycle', icon: 'Trash2', label: '回收站' }
 ]
 
@@ -309,7 +311,7 @@ function InboxPendingCount() {
       className="options-nav-count ml-auto inline-flex h-5 min-w-5 items-center justify-center rounded-full border border-ds-border-subtle bg-ds-surface-2 px-1.5 text-[11px] font-semibold leading-none tabular-nums text-ds-text-primary"
       aria-label={`${data.pending.length} 条待整理`}
     >
-      {data.pending.length}
+      <RollingNumber text={data.pending.length} />
     </span>
   )
 }
@@ -384,6 +386,7 @@ function OptionsSidebar({
   }, [activeSectionKey, availabilityOpen])
   const idPrefix = variant === 'mobile' ? 'mobile-' : ''
   const sidebarRef = useRef<HTMLElement | null>(null)
+  const sidebarScrollRef = useScrollAreaRef(sidebarRef)
   const activeIndicatorRef = useRef<HTMLSpanElement | null>(null)
   const sidebarMotionRef = useRef<ReturnType<typeof attachSidebarMotion> | null>(null)
 
@@ -410,7 +413,7 @@ function OptionsSidebar({
     <aside
       className={variant === 'mobile' ? optionsMobileSidebarClass : optionsSidebarClass}
       aria-label={variant === 'mobile' ? '移动端设置导航' : '设置导航'}
-      ref={sidebarRef}
+      ref={sidebarScrollRef}
     >
       <span className={navActiveIndicatorClass} ref={activeIndicatorRef} aria-hidden="true" />
       {navGroups.map((group, groupIndex) => (
@@ -602,7 +605,9 @@ export function OptionsApp() {
     navigateToSectionHash
   } = useOptionsSectionChrome({ onSectionChange: handleOptionsWindowSectionChange })
   const optionsShellRef = useRef<HTMLDivElement | null>(null)
+  const shellScrollRef = useScrollAreaRef(optionsShellRef)
   const optionsMainRef = useRef<HTMLElement | null>(null)
+  const mainScrollRef = useScrollAreaRef(optionsMainRef)
   const aiProviderAnchorRef = useRef<HTMLDivElement | null>(null)
   const [aiProviderAttentionRequestId, setAiProviderAttentionRequestId] = useState(0)
   const [mobileNavigationOpen, setMobileNavigationOpen] = useState(false)
@@ -751,7 +756,7 @@ export function OptionsApp() {
   return (
     <ThemeProvider>
       <InputCaretHost />
-      <div className={optionsShellClassBase} ref={optionsShellRef}>
+      <div className={optionsShellClassBase} ref={shellScrollRef}>
         <a className={optionsSkipLinkClass} href="#options-main">跳到主要内容</a>
         <div className={optionsSidebarDividerClass} aria-hidden="true"></div>
         <OptionsHeader
@@ -767,7 +772,7 @@ export function OptionsApp() {
             id="options-main"
             className={optionsMainClass}
             data-section-key={sectionKey}
-            ref={optionsMainRef}
+            ref={mainScrollRef}
             tabIndex={-1}
           >
             <Suspense fallback={<OptionsPanelLoading />}>

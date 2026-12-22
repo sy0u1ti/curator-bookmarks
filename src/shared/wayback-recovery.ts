@@ -1,9 +1,14 @@
 import { assessSensitiveExternalUrl, type SensitiveExternalUrlReason } from './sensitive-url.js'
+import { cleanTrackingUrl } from './url-cleaner.js'
 
 export const WAYBACK_ARCHIVE_HOST = 'web.archive.org'
 export const WAYBACK_API_ORIGIN_PATTERN = 'https://archive.org/*'
 export const WAYBACK_API_ENDPOINT = 'https://archive.org/wayback/available'
 const DEFAULT_WAYBACK_TIMEOUT_MS = 10000
+const DEFAULT_WAYBACK_MAX_RETRIES = 1
+const DEFAULT_WAYBACK_RETRY_BASE_MS = 400
+const MAX_WAYBACK_RETRY_DELAY_MS = 3000
+const RETRYABLE_WAYBACK_STATUSES = new Set([429, 502, 503, 504])
 const WAYBACK_NOTE_PREFIX = '原失效链接（已通过时光机'
 const CONTROL_CHAR_PATTERN = /[\u0000-\u001F\u007F-\u009F\u200B-\u200D\uFEFF]/g
 
@@ -306,12 +311,49 @@ export function canAppendWaybackRecoveryNote(
   return combined.length <= maxLength
 }
 
+function parseWaybackRetryAfterMs(headerValue: string | null, fallbackMs: number): number {
+  if (!headerValue) return fallbackMs
+  const trimmed = headerValue.trim()
+  if (/^\d+$/.test(trimmed)) {
+    const seconds = Number.parseInt(trimmed, 10)
+    if (Number.isFinite(seconds) && seconds >= 0) {
+      return Math.min(MAX_WAYBACK_RETRY_DELAY_MS, seconds * 1000)
+    }
+  }
+  const dateMs = Date.parse(trimmed)
+  if (Number.isFinite(dateMs)) {
+    return Math.max(0, Math.min(MAX_WAYBACK_RETRY_DELAY_MS, dateMs - Date.now()))
+  }
+  return fallbackMs
+}
+
+function waitWaybackRetryDelay(delayMs: number, signal: AbortSignal): Promise<void> {
+  if (delayMs <= 0) return Promise.resolve()
+  return new Promise((resolve, reject) => {
+    if (signal.aborted) {
+      reject(new Error('Aborted'))
+      return
+    }
+    const timer = setTimeout(() => {
+      signal.removeEventListener('abort', onAbort)
+      resolve()
+    }, delayMs)
+    const onAbort = () => {
+      clearTimeout(timer)
+      reject(new Error('Aborted'))
+    }
+    signal.addEventListener('abort', onAbort, { once: true })
+  })
+}
+
 export async function lookupWaybackSnapshot(
   rawUrl: string,
   options: {
     fetchImpl?: typeof fetch
     timeoutMs?: number
     signal?: AbortSignal
+    maxRetries?: number
+    retryBaseDelayMs?: number
   } = {}
 ): Promise<WaybackLookupResult> {
   const eligibility = assessWaybackEligibility(rawUrl)
@@ -335,6 +377,9 @@ export async function lookupWaybackSnapshot(
   }
 
   const timeoutMs = Math.max(1500, Math.min(30000, Math.round(options.timeoutMs ?? DEFAULT_WAYBACK_TIMEOUT_MS)))
+  const maxRetries = Math.max(0, Math.min(3, Math.trunc(options.maxRetries ?? DEFAULT_WAYBACK_MAX_RETRIES)))
+  const retryBaseDelayMs = Math.max(0, Math.min(MAX_WAYBACK_RETRY_DELAY_MS, Math.round(options.retryBaseDelayMs ?? DEFAULT_WAYBACK_RETRY_BASE_MS)))
+  const deadline = Date.now() + timeoutMs
   const controller = new AbortController()
   let timedOut = false
   const timerId = setTimeout(() => {
@@ -359,40 +404,87 @@ export async function lookupWaybackSnapshot(
     options.signal.addEventListener('abort', handleExternalAbort, { once: true })
   }
 
+  const queryTargetUrl = async (targetUrl: string): Promise<
+    | { ok: true; found: true; snapshot: WaybackSnapshotMatch }
+    | { ok: true; found: false; reason: string }
+    | { ok: false; status: number }
+  > => {
+    const apiUrl = buildWaybackAvailabilityApiUrl(targetUrl)
+    for (let attempt = 0; attempt <= maxRetries; attempt += 1) {
+      const response = await fetchImpl(apiUrl, {
+        method: 'GET',
+        credentials: 'omit',
+        referrerPolicy: 'no-referrer',
+        headers: { Accept: 'application/json' },
+        signal: controller.signal
+      })
+      if (response.ok) {
+        const payload = await response.json()
+        const parsed = parseWaybackAvailabilityPayload(payload)
+        if ('snapshot' in parsed) {
+          return { ok: true, found: true, snapshot: parsed.snapshot }
+        }
+        return { ok: true, found: false, reason: parsed.reason }
+      }
+      if (attempt < maxRetries && RETRYABLE_WAYBACK_STATUSES.has(response.status)) {
+        const fallbackDelay = Math.min(MAX_WAYBACK_RETRY_DELAY_MS, retryBaseDelayMs * (attempt + 1))
+        const delayMs = parseWaybackRetryAfterMs(response.headers?.get?.('Retry-After') ?? null, fallbackDelay)
+        const remainingMs = deadline - Date.now()
+        if (remainingMs > delayMs + 250) {
+          await waitWaybackRetryDelay(delayMs, controller.signal)
+          continue
+        }
+      }
+      return { ok: false, status: response.status }
+    }
+    return { ok: false, status: 503 }
+  }
+
   try {
-    const apiUrl = buildWaybackAvailabilityApiUrl(eligibility.normalizedUrl)
-    const response = await fetchImpl(apiUrl, {
-      method: 'GET',
-      credentials: 'omit',
-      referrerPolicy: 'no-referrer',
-      headers: { Accept: 'application/json' },
-      signal: controller.signal
-    })
-    if (!response.ok) {
+    const primary = await queryTargetUrl(eligibility.normalizedUrl)
+    if ('status' in primary) {
       return {
         ok: false,
         requestedUrl: eligibility.normalizedUrl,
         calendarUrl: eligibility.calendarUrl,
-        error: `时光机服务暂时不可用（HTTP ${response.status}），可直接打开时光机日历查看。`
+        error: `时光机服务暂时不可用（HTTP ${primary.status}），可直接打开时光机日历查看。`
       }
     }
-    const payload = await response.json()
-    const parsed = parseWaybackAvailabilityPayload(payload)
-    if (!('snapshot' in parsed)) {
+    if ('snapshot' in primary) {
       return {
         ok: true,
-        found: false,
+        found: true,
         requestedUrl: eligibility.normalizedUrl,
         calendarUrl: eligibility.calendarUrl,
-        reason: parsed.reason
+        snapshot: primary.snapshot
       }
     }
+
+    // ArchiveBox / WaybackPy fallback: shared bookmarks often contain tracking
+    // params (utm_*, fbclid, spm) that were never indexed verbatim by Wayback.
+    const cleaned = cleanTrackingUrl(eligibility.normalizedUrl)
+    if (cleaned.changed && cleaned.cleanedUrl && cleaned.cleanedUrl !== eligibility.normalizedUrl) {
+      const cleanedEligibility = assessWaybackEligibility(cleaned.cleanedUrl)
+      if ('normalizedUrl' in cleanedEligibility && deadline - Date.now() > 400) {
+        const fallback = await queryTargetUrl(cleanedEligibility.normalizedUrl)
+        if ('snapshot' in fallback) {
+          return {
+            ok: true,
+            found: true,
+            requestedUrl: eligibility.normalizedUrl,
+            calendarUrl: cleanedEligibility.calendarUrl,
+            snapshot: fallback.snapshot
+          }
+        }
+      }
+    }
+
     return {
       ok: true,
-      found: true,
+      found: false,
       requestedUrl: eligibility.normalizedUrl,
       calendarUrl: eligibility.calendarUrl,
-      snapshot: parsed.snapshot
+      reason: primary.reason
     }
   } catch (error) {
     if (controller.signal.aborted) {

@@ -20,7 +20,73 @@ import {
   stageAutoBackupBeforeDangerousOperation,
   type StagedAutoBackupHandle
 } from '../shared/backup.js'
-import { parseExternalBookmarksFile } from '../shared/bookmark-external-import.js'
+import {
+  EXTERNAL_IMPORT_FORMAT_LABELS,
+  parseExternalBookmarksFile,
+  type ExternalBookmarkImportFormat,
+  type ExternalBookmarkImportItem
+} from '../shared/bookmark-external-import.js'
+
+export interface ExternalBookmarkImportPreview {
+  fileName: string
+  format: ExternalBookmarkImportFormat
+  formatLabel: string
+  totalCount: number
+  newCount: number
+  duplicateCount: number
+  invalidCount: number
+  withTagsCount: number
+  withNotesCount: number
+  folderPaths: string[]
+  sampleItems: ExternalBookmarkImportItem[]
+}
+
+export async function previewExternalBookmarkFileImport(
+  rawText: string,
+  fileName: string,
+  deps: Pick<ExternalBookmarkImportDeps, 'getBookmarkTree'> = {}
+): Promise<ExternalBookmarkImportPreview> {
+  const parsed = parseExternalBookmarksFile(rawText, fileName)
+  const readTree = deps.getBookmarkTree ?? getBookmarkTree
+  const existingMap = collectExistingBookmarksByUrlKey(await readTree())
+
+  const seenImportKeys = new Set<string>()
+  let newCount = 0
+  let duplicateCount = 0
+  let withTagsCount = 0
+  let withNotesCount = 0
+  const folderSet = new Set<string>()
+
+  for (const item of parsed.items) {
+    if (item.tags.length > 0) withTagsCount += 1
+    if (item.notes.trim()) withNotesCount += 1
+    if (item.folderPath.length > 0) {
+      folderSet.add(item.folderPath.join(' / '))
+    }
+    const key = buildDuplicateKey(item.url)
+    if (!key) continue
+    if (existingMap.has(key) || seenImportKeys.has(key)) {
+      duplicateCount += 1
+    } else {
+      seenImportKeys.add(key)
+      newCount += 1
+    }
+  }
+
+  return {
+    fileName,
+    format: parsed.format,
+    formatLabel: EXTERNAL_IMPORT_FORMAT_LABELS[parsed.format] || parsed.format,
+    totalCount: parsed.items.length,
+    newCount,
+    duplicateCount,
+    invalidCount: parsed.skippedCount,
+    withTagsCount,
+    withNotesCount,
+    folderPaths: Array.from(folderSet).slice(0, 12),
+    sampleItems: parsed.items.slice(0, 8)
+  }
+}
 
 export interface ExistingImportBookmarkMatch {
   id: string
@@ -286,7 +352,7 @@ export async function executeExternalBookmarkFileImport(
     if (!parsed.items.length) {
       const status = parsed.skippedCount > 0
         ? `未找到可导入的 http/https 书签，已跳过 ${parsed.skippedCount} 条无效链接。`
-        : '未在文件中找到可导入的书签，请确认文件为 HTML、CSV 或 Markdown 格式。'
+        : '未在文件中找到可导入的书签，请确认文件为 HTML、CSV、Markdown、Pocket、Omnivore 或 Karakeep JSON 格式。'
       return buildResult(status, 'error')
     }
 

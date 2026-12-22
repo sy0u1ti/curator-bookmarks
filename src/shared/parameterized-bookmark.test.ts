@@ -94,6 +94,23 @@ test('resolves fast-path prefix + argument quicklinks while ignoring bangs and s
   assert.equal(resolveFastPathQuicklinkMatch('site:github.com react', bookmarks), null)
   assert.equal(resolveFastPathQuicklinkMatch('multi one', bookmarks), null)
   assert.equal(resolveFastPathQuicklinkMatch('linear', bookmarks), null)
+
+  // Acronym, CamelCase initials, abbreviation, diacritic folding, and 2-letter stopword guard
+  const extendedBookmarks = [
+    ...bookmarks,
+    { id: '5', title: 'Stack Overflow', url: 'https://stackoverflow.com/search?q=%s' },
+    { id: '6', title: 'Google Docs', url: 'https://docs.google.com/search?q=%s' },
+    { id: '7', title: 'Café Search', url: 'https://coffee.example/search?q=%s' },
+    { id: '8', title: 'TypeScript Official', url: 'https://typescriptlang.org/search?q=%s' }
+  ]
+
+  assert.equal(resolveFastPathQuicklinkMatch('gcs react hooks', extendedBookmarks)?.bookmarkId, '2')
+  assert.equal(resolveFastPathQuicklinkMatch('ghcs react hooks', extendedBookmarks)?.bookmarkId, '2')
+  assert.equal(resolveFastPathQuicklinkMatch('so array map', extendedBookmarks)?.bookmarkId, '5')
+  assert.equal(resolveFastPathQuicklinkMatch('gdoc quarterly plan', extendedBookmarks)?.bookmarkId, '6')
+  assert.equal(resolveFastPathQuicklinkMatch('cafe espresso', extendedBookmarks)?.bookmarkId, '7')
+  // Common 2-letter words like "to" must not hijack normal queries via acronym matching
+  assert.equal(resolveFastPathQuicklinkMatch('to do list', extendedBookmarks), null)
 })
 
 test('PopupQuicklinkBar and NewtabQuicklinkPopover obey container-query and file-size contracts', async () => {

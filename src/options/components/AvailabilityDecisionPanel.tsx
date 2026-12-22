@@ -10,6 +10,9 @@ import {
 import { useAvailabilityProgress } from './availability-overview-store.js'
 import { OPTION_SURFACE_CLASS, OPTION_VALUE_CLASS } from './option-layout-classes.js'
 import { StatusMessage } from '../../ui/base/StatusMessage'
+import { cx } from '../../ui/base/utils'
+import { RollingNumber } from '../../ui/motion/RollingNumber'
+import { TextSwap } from '../../ui/motion/TextSwap'
 
 const AVAILABILITY_DECISION_PANEL_CLASS =
   `options-interactive-surface mt-5 ${OPTION_SURFACE_CLASS} px-6 py-5 max-[760px]:p-4`
@@ -39,15 +42,15 @@ export function AvailabilityDecisionPanel({ children }: { children: ReactNode })
       runStartRef.current = null
     }
   }, [state.busy])
-  const etaSuffix = useMemo(() => {
+  const etaText = useMemo(() => {
     const pct = normalizeSheenProgressPercent(state.progressValue)
     if (!state.busy || pct <= 2 || pct >= 99 || !runStartRef.current) return ''
     const elapsedMs = Date.now() - runStartRef.current
     if (elapsedMs < 1500) return ''
     const remainingSec = Math.max(1, Math.round((elapsedMs / pct) * (100 - pct) / 1000))
     return remainingSec >= 60
-      ? ` · 预计剩余 ${Math.ceil(remainingSec / 60)} 分钟`
-      : ` · 预计剩余约 ${remainingSec} 秒`
+      ? `预计剩余 ${Math.ceil(remainingSec / 60)} 分钟`
+      : `预计剩余约 ${remainingSec} 秒`
   }, [state.busy, state.progressValue, state.durationLabel])
   if (!state.visible) return null
 
@@ -61,7 +64,23 @@ export function AvailabilityDecisionPanel({ children }: { children: ReactNode })
         <div className={AVAILABILITY_DECISION_HEADER_COPY_CLASS}>
           <strong className={AVAILABILITY_DECISION_TITLE_CLASS}>检测概览</strong>
         </div>
-        <span className={OPTION_VALUE_CLASS}>{state.durationLabel}{etaSuffix}</span>
+        <span className={cx(OPTION_VALUE_CLASS, 'inline-flex flex-row-reverse items-baseline gap-1.5 max-[760px]:flex-row')}>
+          <RollingNumber text={state.durationLabel} />
+          <span
+            aria-hidden={!etaText || undefined}
+            className={cx(
+              'inline-flex items-baseline gap-1.5 text-ds-text-muted transition-opacity duration-ds-fast ease-ds-standard motion-reduce:transition-none',
+              etaText ? 'opacity-100' : 'pointer-events-none opacity-0'
+            )}
+          >
+            {etaText ? (
+              <>
+                <TextSwap animate text={etaText} />
+                <span aria-hidden="true">·</span>
+              </>
+            ) : null}
+          </span>
+        </span>
       </div>
       <div className={AVAILABILITY_PROGRESS_ROW_CLASS}>
         <div>
@@ -70,7 +89,7 @@ export function AvailabilityDecisionPanel({ children }: { children: ReactNode })
             {state.busy ? (
               <StatusBusyLoadingLabel label={state.progressLabel} />
             ) : (
-              state.progressLabel
+              <RollingNumber text={state.progressLabel} numericValue={state.progressValue} />
             )}
           </strong>
         </div>

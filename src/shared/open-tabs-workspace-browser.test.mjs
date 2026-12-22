@@ -51,7 +51,7 @@ try {
     p.on('pageerror', (err) => errors.push(`${label} pageerror: ${err.message}`))
   }
 
-  // 1. Real ungranted optional tabs permission state in Popup & New Tab
+  // 1. Real ungranted optional tabs permission state in Popup & New Tab (also verify opaque overlay and zero skeleton flash)
   const popupUnperm = await context.newPage()
   attach(popupUnperm, 'popup-unperm')
   await popupUnperm.setViewportSize({ width: 800, height: 640 })
@@ -59,6 +59,18 @@ try {
   await popupUnperm.locator('#search-input').waitFor({ state: 'visible', timeout: 10_000 })
   await popupUnperm.keyboard.press('Alt+o')
   await popupUnperm.locator('#popup-open-tabs-panel').waitFor({ state: 'visible', timeout: 5_000 })
+  const unpermSurfaceCheck = await popupUnperm.evaluate(() => {
+    const layer = document.querySelector('.popup-overlay-layer')
+    const panel = document.getElementById('popup-open-tabs-panel')
+    return {
+      layerBg: layer ? getComputedStyle(layer).backgroundColor : '',
+      panelBg: panel ? getComputedStyle(panel).backgroundColor : '',
+      skeletonCount: panel ? panel.querySelectorAll('.curator-skeleton-shimmer, [role="status"]').length : -1
+    }
+  })
+  assert.notEqual(unpermSurfaceCheck.layerBg, 'rgba(0, 0, 0, 0)', 'Overlay layer must paint an opaque surface')
+  assert.equal(unpermSurfaceCheck.panelBg, unpermSurfaceCheck.layerBg, 'Panel surface must match overlay layer')
+  assert.equal(unpermSurfaceCheck.skeletonCount, 0, 'Open Tabs panel must not render a loading skeleton')
   await popupUnperm.locator('#popup-open-tabs-grant-btn').waitFor({ state: 'visible', timeout: 5_000 })
   await popupUnperm.keyboard.press('Escape')
   await popupUnperm.locator('#popup-open-tabs-panel').waitFor({ state: 'hidden', timeout: 3_000 })
@@ -129,8 +141,28 @@ try {
   await popup.setViewportSize({ width: 800, height: 640 })
   await popup.goto(`chrome-extension://${extensionId}/src/popup/popup.html`, { waitUntil: 'domcontentloaded' })
   await popup.locator('#popup-open-tabs-toggle').waitFor({ state: 'visible', timeout: 10_000 })
+  // Wait briefly for post-paint open-tabs warmup, then verify zero-skeleton instant first frame on click
+  await popup.waitForTimeout(120)
+  await popup.evaluate(() => {
+    window.__sawOpenTabsSkeleton = false
+    const observer = new MutationObserver(() => {
+      const stage = document.querySelector('.popup-overlay-stage')
+      if (stage?.querySelector('.curator-skeleton-shimmer, [role="status"][aria-label*="标签页"]')) {
+        window.__sawOpenTabsSkeleton = true
+      }
+    })
+    observer.observe(document.body, { childList: true, subtree: true })
+    window.__stopOpenTabsSkeletonObserver = () => observer.disconnect()
+  })
   await popup.locator('#popup-open-tabs-toggle').click()
+  const firstFrameRowCount = await popup.evaluate(() => document.querySelectorAll('[data-open-tab-row]').length)
+  assert.equal(firstFrameRowCount, 3, 'Pre-warmed Open Tabs panel must render all 3 rows on the very first click frame')
   await popup.locator('[data-open-tab-row="501"]').waitFor({ state: 'visible', timeout: 5_000 })
+  const sawSkeleton = await popup.evaluate(() => {
+    window.__stopOpenTabsSkeletonObserver?.()
+    return window.__sawOpenTabsSkeleton
+  })
+  assert.equal(sawSkeleton, false, 'Open Tabs panel must never flash a loading skeleton')
 
   // Internal chrome://extensions tab filtered out -> exactly 3 saveable tabs
   assert.equal(await popup.locator('[data-open-tab-row]').count(), 3, 'Must list 3 saveable HTTP(S) tabs')

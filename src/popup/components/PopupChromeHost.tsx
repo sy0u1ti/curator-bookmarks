@@ -4,6 +4,7 @@ import { getEventTransitionOrigin, useThemePreference } from '../../shared/theme
 import { Button } from '../../ui/base/Button'
 import { Tooltip } from '../../ui/base/Tooltip'
 import { Input } from '../../ui/base/Input'
+import { TextSwap } from '../../ui/motion/TextSwap'
 import {
   dispatchPopupChromeAction,
   usePopupChromeView,
@@ -39,6 +40,7 @@ import { PopupReadLaterPill, PopupReadLaterTrigger } from './PopupReadLaterBar'
 import { usePopupInboxOpen } from '../popup-inbox-state'
 import { usePopupOpenTabsOpen } from '../popup-open-tabs-state'
 import { usePopupReadLaterOpen, usePopupReadLaterUnreadCount } from '../popup-read-later-state'
+import { usePopupAiContextPackOpen } from '../popup-ai-context-store'
 import { PopupOpenTabsTrigger } from './PopupOpenTabsTrigger'
 import { HERO_NARROW_HIDDEN_CLASS, PopupKeyboardHelpButton, PopupWorkspaceTools } from './PopupWorkspaceTools'
 import { useModifierHoldReveal } from '../../ui/motion/useModifierHoldReveal'
@@ -114,8 +116,10 @@ const semanticSearchActiveClass =
   'bg-ds-accent text-ds-accent-contrast hover:bg-ds-accent-hover hover:text-ds-accent-contrast focus-visible:bg-ds-accent-hover focus-visible:text-ds-accent-contrast'
 const semanticSearchFallbackClass =
   'bg-ds-warning-soft text-ds-warning-text hover:bg-ds-warning/25 hover:text-ds-warning-text focus-visible:bg-ds-warning/25 focus-visible:text-ds-warning-text'
+const semanticSearchPendingDotSlotClass =
+  'inline-flex shrink-0 items-center justify-center overflow-hidden transition-[width,opacity,margin] duration-ds-fast ease-ds-standard motion-reduce:transition-none'
 const semanticSearchPendingDotClass =
-  'h-1.5 w-1.5 rounded-full bg-current animate-[cb-search-pulse_1s_var(--ds-ease-standard)_infinite] motion-reduce:animate-none'
+  'h-1.5 w-1.5 shrink-0 rounded-full bg-current animate-[cb-search-pulse_1s_var(--ds-ease-standard)_infinite] motion-reduce:animate-none'
 
 function adoptPrebootSearchWhenReady(input: HTMLInputElement | null, adopt: () => boolean) {
   if (adopt()) {
@@ -293,6 +297,7 @@ export function PopupChromeHost({
   const readLaterUnreadCount = usePopupReadLaterUnreadCount()
   const readLaterOpen = usePopupReadLaterOpen()
   const openTabsOpen = usePopupOpenTabsOpen()
+  const aiContextPackOpen = usePopupAiContextPackOpen()
   const showSearchMetaRow =
     searchChips.length > 0 ||
     inboxPendingCount > 0 ||
@@ -376,11 +381,11 @@ export function PopupChromeHost({
   }, [searchInputRef, state.search.query])
 
   const autocomplete = useMemo(() => {
-    if (!searchFocused || composing || quicklinkOpen || inboxOpen || openTabsOpen || readLaterOpen) {
+    if (!searchFocused || composing || quicklinkOpen || inboxOpen || openTabsOpen || readLaterOpen || aiContextPackOpen) {
       return { active: null, items: [] as SearchAutocompleteItem[] }
     }
     return getSearchAutocompleteSuggestions(state.search.query, searchCursor, autocompleteSource)
-  }, [autocompleteSource, composing, inboxOpen, openTabsOpen, quicklinkOpen, readLaterOpen, searchCursor, searchFocused, state.search.query])
+  }, [aiContextPackOpen, autocompleteSource, composing, inboxOpen, openTabsOpen, quicklinkOpen, readLaterOpen, searchCursor, searchFocused, state.search.query])
 
   const activeTokenKey = autocomplete.active?.key || ''
   useEffect(() => {
@@ -418,10 +423,12 @@ export function PopupChromeHost({
       return
     }
     if (!autocompleteOpen || !autocomplete.active) return
-    if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+    const isNextShortcut = event.key === 'ArrowDown' || (event.ctrlKey && !event.metaKey && !event.altKey && event.key.toLowerCase() === 'n')
+    const isPrevShortcut = event.key === 'ArrowUp' || (event.ctrlKey && !event.metaKey && !event.altKey && event.key.toLowerCase() === 'p')
+    if (isNextShortcut || isPrevShortcut) {
       event.preventDefault()
       event.stopPropagation()
-      const delta = event.key === 'ArrowDown' ? 1 : -1
+      const delta = isNextShortcut ? 1 : -1
       setActiveAutocompleteIndex((current) => (current + delta + autocomplete.items.length) % autocomplete.items.length)
       return
     }
@@ -444,6 +451,7 @@ export function PopupChromeHost({
     ? {
         ...searchAria,
         role: 'combobox' as const,
+        'aria-haspopup': 'listbox' as const,
         'aria-autocomplete': 'list' as const,
         'aria-expanded': true,
         'aria-controls': POPUP_SEARCH_AUTOCOMPLETE_ID,
@@ -541,8 +549,8 @@ export function PopupChromeHost({
               <PopupInboxTrigger />
               <PopupReadLaterTrigger />
               <PopupOpenTabsTrigger />
-              <PopupThemeToggleButton />
               <PopupWorkspaceTools />
+              <PopupThemeToggleButton />
               <Tooltip content="打开设置页" side="bottom">
                 <Button
                   id="open-settings"
@@ -601,8 +609,16 @@ export function PopupChromeHost({
                         onClick={(event) => dispatchPopupChromeAction('toggle-natural-search', undefined, event.currentTarget)}
                         unstyled
                       >
-                        {state.search.pending ? <span className={semanticSearchPendingDotClass} aria-hidden="true" /> : null}
-                        {state.search.label}
+                        <span
+                          aria-hidden="true"
+                          className={[
+                            semanticSearchPendingDotSlotClass,
+                            state.search.pending ? 'w-1.5 opacity-100' : 'w-0 opacity-0 -mr-[5px]'
+                          ].join(' ')}
+                        >
+                          {state.search.pending ? <span className={semanticSearchPendingDotClass} /> : null}
+                        </span>
+                        <TextSwap animate className="t-text-swap--center" text={state.search.label} />
                       </Button>
                     </label>
                     </div>
@@ -658,8 +674,16 @@ export function PopupChromeHost({
                       onClick={(event) => dispatchPopupChromeAction('toggle-natural-search', undefined, event.currentTarget)}
                       unstyled
                     >
-                      {state.search.pending ? <span className={semanticSearchPendingDotClass} aria-hidden="true" /> : null}
-                      {state.search.label}
+                      <span
+                        aria-hidden="true"
+                        className={[
+                          semanticSearchPendingDotSlotClass,
+                          state.search.pending ? 'w-1.5 opacity-100' : 'w-0 opacity-0 -mr-[5px]'
+                        ].join(' ')}
+                      >
+                        {state.search.pending ? <span className={semanticSearchPendingDotClass} /> : null}
+                      </span>
+                      <TextSwap animate className="t-text-swap--center" text={state.search.label} />
                     </Button>
                   </label>
                 </div>

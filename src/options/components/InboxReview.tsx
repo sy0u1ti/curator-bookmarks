@@ -14,6 +14,7 @@ import { formatBookmarkPath } from '../../shared/bookmark-path.js'
 import { displayUrl } from '../../shared/text.js'
 import { Icon } from '../../ui/icons/Icon.js'
 import { StableLabel, StatusMessage } from '../../ui/base/StatusMessage.js'
+import { RollingNumber } from '../../ui/motion/RollingNumber'
 import { useListExit, type MountedListEntry } from '../../ui/motion/useListExit.js'
 import { getInboxReviewData, refreshInboxReview, useInboxReviewData } from './inbox-review-store.js'
 import { OptionEmptyState } from './OptionEmptyState.js'
@@ -153,7 +154,7 @@ export function InboxReview() {
         />
       </label> : null}
       <h3 id="inbox-review-title" className={`m-0 text-[13px] font-medium tabular-nums text-ds-text-secondary ${searchable ? '' : 'flex-1'}`}>
-        <span className="sr-only">待整理 </span>{pending.length} 条
+        <span className="sr-only">待整理 </span><RollingNumber text={pending.length} /> 条
       </h3>
       {data?.inbox.lastUndoMove ? <Button size="sm" variant="ghost" disabled={busy} onClick={() => void undoLastMove()}>
         <Icon name="RotateCcw" size={14} aria-hidden="true" />撤销最近一次移动
@@ -191,7 +192,7 @@ export function InboxReview() {
       )
       : <InboxReviewList rows={rows} bookmarks={data.bookmarks} folderMap={folderMap} folderOptions={folderOptions} busy={busy} run={run} />}
     {filtered.length > PAGE_SIZE ? <div className="flex items-center justify-end gap-3 border-t border-ds-border-subtle/70 py-3">
-      <span className="text-xs tabular-nums text-ds-text-secondary">{currentPage + 1} / {pageCount}</span>
+      <span className="text-xs tabular-nums text-ds-text-secondary"><RollingNumber text={currentPage + 1} /> / <RollingNumber text={pageCount} /></span>
       <Button size="sm" variant="secondary" disabled={currentPage === 0} onClick={() => setPage(currentPage - 1)}>上一页</Button>
       <Button size="sm" variant="secondary" disabled={currentPage + 1 >= pageCount} onClick={() => setPage(currentPage + 1)}>下一页</Button>
     </div> : null}

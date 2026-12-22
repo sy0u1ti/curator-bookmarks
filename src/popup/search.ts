@@ -2706,7 +2706,7 @@ function getRecoveredTermPostings(index: SearchAccelerationIndex, term: string):
         : packUnified2Key(char.charCodeAt(0), char.charCodeAt(1))
       return index.titlePostings.get(key) || []
     }))
-    if (/^[a-z]+$/.test(term)) {
+    if (/^[a-z][a-z0-9]*$/.test(term)) {
       // Abbreviations use at least two words. Keep this cheap bound instead of
       // validating every possible abbreviation on a first, uncached query.
       lists.push(titleCandidates)

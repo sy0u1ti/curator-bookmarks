@@ -33,6 +33,7 @@ import { PopupHostEnvironmentProvider } from './components/PopupContent'
 import { PopupEmbeddedActivityOverlay } from './components/PopupActivityHost'
 import { InputCaretHost } from '../ui/input-caret/InputCaretHost'
 import { usePopupBookmarkQrOpen } from './popup-qr-store'
+import { closePopupAiContextPack, usePopupAiContextPackOpen } from './popup-ai-context-store'
 
 const appShellBaseClass = [
   'group relative flex h-full flex-col overflow-hidden border border-ds-border bg-ds-app text-ds-text-primary',
@@ -87,6 +88,7 @@ export function PopupEmbeddedBookmarkManager({
   const readLaterOpen = usePopupReadLaterOpen()
   const modalsView = usePopupModalsView()
   const qrOpen = usePopupBookmarkQrOpen()
+  const aiContextPackOpen = usePopupAiContextPackOpen()
   const modalOpen = modalsView.open
   const shellInert = modalOpen || qrOpen
 
@@ -104,6 +106,7 @@ export function PopupEmbeddedBookmarkManager({
       setPopupInboxOpen(false)
       setPopupOpenTabsOpen(false)
       setPopupReadLaterOpen(false)
+      closePopupAiContextPack()
     }
   }, [])
 
@@ -129,7 +132,9 @@ export function PopupEmbeddedBookmarkManager({
                 ? 'open-tabs'
                 : readLaterOpen
                   ? 'read-later'
-                  : null) as PopupWorkspaceOverlayKind | null
+                  : aiContextPackOpen
+                    ? 'ai-context-pack'
+                    : null) as PopupWorkspaceOverlayKind | null
           }
           onOpenFullInbox={onOpenInboxSection}
         >
@@ -209,6 +214,7 @@ function PopupShell({ portalContainer }: { portalContainer?: HTMLElement | null 
       setPopupInboxOpen(false)
       setPopupOpenTabsOpen(false)
       setPopupReadLaterOpen(false)
+      closePopupAiContextPack()
     }
   }, [])
 

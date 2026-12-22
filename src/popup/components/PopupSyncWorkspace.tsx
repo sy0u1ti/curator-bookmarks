@@ -1,3 +1,4 @@
+import { scrollAreaRef } from '../../ui/base/scroll-area'
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Button } from '../../ui/base/Button'
 import { EmptyState } from '../../ui/base/EmptyState'
@@ -7,6 +8,7 @@ import { ErrorState } from '../../ui/base/ErrorState'
 import { SkeletonList } from '../../ui/base/SkeletonList'
 import { StableLabel } from '../../ui/base/StatusMessage'
 import { Icon, type IconName } from '../../ui/icons/Icon'
+import { TextSwap } from '../../ui/motion/TextSwap'
 import { downloadBlobFile, downloadJsonFile } from '../../shared/download'
 import { isSidePanelSurface } from '../../shared/extension-surfaces'
 import { isBackgroundRuntimeError, openExtensionManager } from '../../shared/background-runtime'
@@ -130,7 +132,7 @@ function ProfileStatus({ profile, presentation, onError, onIgnored }: {
   const ignoredCount = state.state === 'syncing' || state.state === 'scheduled' ? 0 : getIgnoredBookmarksCount(profile)
   const tone = state.tone !== 'neutral' ? state.tone : profile.data.lastSync && state.state !== 'syncing' && state.state !== 'scheduled' ? 'success' : 'neutral'
   return <div className="popup-sync-profile-status" data-tone={tone}>
-    <span><Icon name={icon} size={13} aria-hidden="true" className={state.state === 'syncing' ? 'animate-spin motion-reduce:animate-none' : ''} />{label}</span>
+    <span><Icon name={icon} size={13} aria-hidden="true" className={state.state === 'syncing' ? 'animate-spin motion-reduce:animate-none' : ''} /><TextSwap animate text={label} /></span>
     {state.tone !== 'neutral' || state.state === 'pending' ? <Button className="popup-sync-error" title={state.text}
       onClick={onError} unstyled>{state.text}</Button> : null}
     {ignoredCount > 0 ? <Button className="popup-sync-error" data-tone="warning" title={formatIgnoredBookmarksSummary(ignoredCount)}
@@ -270,8 +272,8 @@ function ProfileCockpit({ profile, presentation, pending, onOptions, onAutoChang
           <Icon name={orbIcon} size={20} className={state.state === 'syncing' ? 'animate-spin motion-reduce:animate-none' : undefined} />
         </div>
         <div className="popup-sync-cockpit-side-copy">
-          <strong>{sideLabel}</strong>
-          {sideText ? <p>{sideText}</p> : null}
+          <strong><TextSwap animate text={sideLabel} /></strong>
+          {sideText ? <p><TextSwap animate text={sideText} /></p> : null}
         </div>
         <Button className="popup-sync-run popup-sync-cockpit-run" aria-label={`${presentation.runLabel}：${title}`} disabled={Boolean(pending)}
           data-primary={!isBusy || undefined}
@@ -285,15 +287,15 @@ function ProfileCockpit({ profile, presentation, pending, onOptions, onAutoChang
       <div className="popup-sync-fact popup-sync-fact--toggle">
         <div>
           <span>自动同步</span>
-          <strong>{automaticLabel(profile)}</strong>
+          <strong><TextSwap animate text={automaticLabel(profile)} /></strong>
         </div>
         <Checkbox aria-label={`${title}自动同步`} checked={presentation.automatic}
           labelClassName="popup-sync-auto" disabled={isBusy || Boolean(pending)}
           onCheckedChange={onAutoChange} />
       </div>
-      <div className="popup-sync-fact"><span>同步方向</span><strong>{direction}</strong></div>
+      <div className="popup-sync-fact"><span>同步方向</span><strong><TextSwap animate text={direction} /></strong></div>
       <div className="popup-sync-fact" data-warning={profile.data.failsafe === false || undefined}>
-        <span>安全保护</span><strong>{profile.data.failsafe === false ? '已关闭' : '已开启'}</strong>
+        <span>安全保护</span><strong><TextSwap animate text={profile.data.failsafe === false ? '已关闭' : '已开启'} /></strong>
       </div>
     </div>
     <ProfileActions profile={profile} presentation={presentation} pending={pending} className="popup-sync-cockpit-actions" showRun={false} showAuto={false}
@@ -716,7 +718,7 @@ export function PopupSyncWorkspace({ active, onBackToBookmarks, onHeaderModeChan
     <section className="popup-sync-home" data-covered={subviewOpen ? 'true' : 'false'}
       inert={subviewOpen} aria-hidden={subviewOpen || undefined}>
       {singleProfile && singlePresentation ? (
-        <ul className="popup-sync-list popup-sync-list--cockpit" aria-label="同步配置">
+        <ul ref={scrollAreaRef} className="popup-sync-list popup-sync-list--cockpit" aria-label="同步配置">
           <ProfileCockpit profile={singleProfile} presentation={singlePresentation} pending={pending}
             onOptions={() => editor(singleProfile)}
             onAutoChange={checked => changeAutomatic(singleProfile, checked)}
@@ -728,7 +730,7 @@ export function PopupSyncWorkspace({ active, onBackToBookmarks, onHeaderModeChan
             onIgnored={count => navigate({ kind: 'detail', title: `${singlePresentation.title} · 跳过的书签`, text: formatIgnoredBookmarksDetail(count), tone: 'warning', fullLogs: true })} />
         </ul>
       ) : (
-        <ul className="popup-sync-list" aria-label="同步配置">
+        <ul ref={scrollAreaRef} className="popup-sync-list" aria-label="同步配置">
           {profiles.map(profile => {
             const presentation = describeProfile(profile, pending)
             const { title, state } = presentation
@@ -847,7 +849,7 @@ export function PopupSyncWorkspace({ active, onBackToBookmarks, onHeaderModeChan
         </section> : <section className="popup-sync-subview">
           <header className="popup-sync-subheader"><Button data-sync-back size="icon-xs" variant="ghost" aria-label="返回同步列表" onClick={back}>
             <Icon name="ArrowLeft" size={15} aria-hidden="true" /></Button><h3>{viewHeading}</h3></header>
-          <div className="popup-sync-detail">
+          <div ref={scrollAreaRef} className="popup-sync-detail">
             {activeSubview.kind === 'detail' ? (
               <div className="popup-sync-detail-card" data-tone={activeSubview.tone} role={activeSubview.tone === 'warning' ? 'status' : 'alert'}>
                 <span className="popup-sync-detail-icon" aria-hidden="true">
@@ -882,11 +884,16 @@ export function PopupSyncWorkspace({ active, onBackToBookmarks, onHeaderModeChan
                 <input aria-label="同步配置文件" type="file" accept=".json,application/json" disabled={Boolean(pending)}
                   onChange={event => { readImport(event.currentTarget.files?.[0]); event.currentTarget.value = '' }} />
               </label>
-              <p>{pendingImportReceipt
-                ? `已导入 ${pendingImportReceipt.ids.length} 项配置，列表未刷新。请点击「刷新列表」重试，勿重复导入。`
-                : importUnconfirmed
-                  ? '未收到导入回执，无法确认后台是否已写入。请先刷新列表核对结果，再决定是否重新选择文件导入。'
-                  : imported ? `${importName} · 将添加 ${imported.length} 项配置` : '支持 Curator 与 floccus 导出的同步配置。'}</p>
+              <p>
+                <TextSwap
+                  animate
+                  text={pendingImportReceipt
+                    ? `已导入 ${pendingImportReceipt.ids.length} 项配置，列表未刷新。请点击「刷新列表」重试，勿重复导入。`
+                    : importUnconfirmed
+                      ? '未收到导入回执，无法确认后台是否已写入。请先刷新列表核对结果，再决定是否重新选择文件导入。'
+                      : imported ? `${importName} · 将添加 ${imported.length} 项配置` : '支持 Curator 与 floccus 导出的同步配置。'}
+                />
+              </p>
             </> : null}
             {activeSubview.kind === 'export' ? <>
               <p>文件包含服务器密码和账号凭据，请妥善保管。</p>
@@ -921,7 +928,7 @@ export function PopupSyncWorkspace({ active, onBackToBookmarks, onHeaderModeChan
             </> : null}
             {activeSubview.kind === 'detail' ? <>
               <Button size="sm" variant="secondary" onClick={() => readLogs(!activeSubview.fullLogs)}>
-                {activeSubview.fullLogs ? '查看完整日志' : '查看日志'}
+                <StableLabel text={activeSubview.fullLogs ? '查看完整日志' : '查看日志'} reserve={['查看完整日志', '查看日志']} />
               </Button>
               {loadFailure ? (
                 <Button size="sm" variant="primary" disabled={!loadFailure.needsReload && Boolean(pending)} onClick={() => loadFailure.needsReload ? void openExtensionManager() : void refresh()}>

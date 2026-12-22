@@ -5,6 +5,7 @@ import {
   computeMultiSelectToggle,
   computeSortedDirectBookmarkIds,
   countFolderSubtreeContents,
+  createPopupSelectionSwipe,
   getPopupFolderSortOption,
   isProtectedBookmarkFolder,
   planDirectBookmarkSortMoves,
@@ -20,6 +21,7 @@ function run(): void {
   testPlanDirectBookmarkSortMovesPreservesInterleavedSubfoldersAndRoundtrips()
   testMultiSelectToggleAndShiftRange()
   testMultiSelectSwipeRange()
+  testMultiSelectSwipeReversal()
   testPruneSelectionToVisibleIds()
 }
 
@@ -214,6 +216,32 @@ function testMultiSelectSwipeRange(): void {
 
   const clamped = computeMultiSelectSwipeRange(new Set(), visible, -2, 99, true)
   assertDeepEqual([...clamped.selectedIds], ['a', 'b', 'c', 'd', 'e'], 'out-of-bounds swipe indices clamp safely')
+}
+
+function testMultiSelectSwipeReversal(): void {
+  const rows = ['a', 'b', 'c', 'd', 'e'].map(bookmarkId => ({ bookmarkId, selected: false }))
+  const first = createPopupSelectionSwipe(rows, 0, '')
+  assertDeepEqual([...first.at(0).selectedIds], ['a'], 'holding a single row starts a selection')
+  assert(first.direction === 0, 'direction stays zero before leaving start row')
+  assertDeepEqual([...first.at(0, true).selectedIds], ['a'], 'cannot revert start row before leaving it')
+  assertDeepEqual([...first.at(4).selectedIds], ['a', 'b', 'c', 'd', 'e'], 'fast swipes include skipped rows')
+  assert(first.direction === 1, 'swiping downward records positive direction from start')
+  assertDeepEqual([...first.at(0, false).selectedIds], ['a'], 'entering near edge of start row steps smoothly back to 1 item')
+  assertDeepEqual([...first.at(0, true).selectedIds], [], 'pulling past center of first row clears the entire stroke')
+  assertDeepEqual([...first.at(0, true).selectedIds], [], 'releasing on reverted start row must not toggle it back on')
+  assertDeepEqual([...first.at(1).selectedIds], ['a', 'b'], 'the same stroke can extend again after returning')
+
+  const mixed = rows.map(row => ({ ...row, selected: ['a', 'c', 'e'].includes(row.bookmarkId) }))
+  const remove = createPopupSelectionSwipe(mixed, 2, 'e')
+  assertDeepEqual([...remove.at(0).selectedIds], ['e'], 'starting on a checked row erases without toggling gaps')
+  assert(remove.direction === -1, 'swiping upward records negative direction from start')
+  assertDeepEqual([...remove.at(1).selectedIds], ['a', 'e'], 'retracting restores only the prior checks')
+  assertDeepEqual([...remove.at(2, false).selectedIds], ['a', 'e'], 're-entering start row near edge keeps start row erased')
+  assert(remove.at(2, true).anchorId === 'e', 'reverting start row restores the previous Shift selection anchor')
+  assertDeepEqual([...remove.at(2, true).selectedIds], ['a', 'c', 'e'], 'reversing past center restores the starting row')
+  assertDeepEqual([...remove.at(4).selectedIds], ['a'], 'crossing the origin keeps the same removal intent')
+  assert(remove.direction === 1, 'crossing past start updates direction from start')
+  assertDeepEqual([...remove.base.selectedIds], ['a', 'c', 'e'], 'cancel keeps the complete pre-gesture selection')
 }
 
 function testPruneSelectionToVisibleIds(): void {

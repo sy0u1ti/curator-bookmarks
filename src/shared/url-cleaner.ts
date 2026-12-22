@@ -9,6 +9,7 @@ export interface UrlCleanResult {
   cleanedUrl: string
   changed: boolean
   removedParams: string[]
+  unwrappedRedirect?: boolean
 }
 
 export type UrlCleanDuplicateConflict = 'existing' | 'batch'
@@ -23,6 +24,7 @@ export interface BookmarkUrlCleanCandidate {
   duplicateConflict?: UrlCleanDuplicateConflict | null
 }
 
+// ClearURLs & Brave Query Filter inspired zero-false-positive global tracking parameters.
 export const TRACKING_PARAM_EXACT_SET: ReadonlySet<string> = new Set([
   'fbclid',
   'gclid',
@@ -34,8 +36,10 @@ export const TRACKING_PARAM_EXACT_SET: ReadonlySet<string> = new Set([
   'ttclid',
   'yclid',
   'igshid',
+  'igsh',
   'mc_cid',
   'mc_eid',
+  'mc_tc',
   'mkt_tok',
   '_hsenc',
   '_hsmi',
@@ -43,6 +47,7 @@ export const TRACKING_PARAM_EXACT_SET: ReadonlySet<string> = new Set([
   'oly_anon_id',
   'oly_enc_id',
   'vero_id',
+  'vero_conv',
   'wickedid',
   'x_from',
   'ref_src',
@@ -63,12 +68,30 @@ export const TRACKING_PARAM_EXACT_SET: ReadonlySet<string> = new Set([
   's_cid',
   'icid',
   'ncid',
-  'sr_share'
+  'sr_share',
+  '_gl',
+  '_ga',
+  '_gac',
+  '_ke',
+  '_bhlid',
+  'ck_subscriber_id',
+  'epik',
+  'irclickid',
+  'irgwc',
+  'rb_clickid',
+  'li_fat_id',
+  'sclid',
+  'sccid',
+  's_kwcid',
+  'ef_id',
+  'wt_mc',
+  'wt_zmc',
+  'zanpid'
 ])
 
-const TRACKING_PARAM_PREFIXES = ['utm_', 'hsa_', 'pk_', 'mtm_'] as const
+const TRACKING_PARAM_PREFIXES = ['utm_', 'hsa_', 'pk_', 'mtm_', 'stm_', 'at_'] as const
 
-const YOUTUBE_TRACKING_PARAMS: ReadonlySet<string> = new Set(['si', 'pp', 'feature'])
+const YOUTUBE_TRACKING_PARAMS: ReadonlySet<string> = new Set(['si', 'pp', 'feature', 'ab_channel'])
 const SPOTIFY_TRACKING_PARAMS: ReadonlySet<string> = new Set(['si'])
 const X_STATUS_TRACKING_PARAMS: ReadonlySet<string> = new Set(['s', 't'])
 const BILIBILI_TRACKING_PARAMS: ReadonlySet<string> = new Set([
@@ -100,7 +123,15 @@ const ALIBABA_TRACKING_DOMAINS = [
   'aliexpress.com',
   'alibaba.com'
 ] as const
-const ALIBABA_TRACKING_PARAMS: ReadonlySet<string> = new Set(['spm'])
+const ALIBABA_TRACKING_PARAMS: ReadonlySet<string> = new Set([
+  'spm',
+  'scm',
+  'pvid',
+  'utparam',
+  'algo_pvid',
+  'algo_exp_id',
+  'abbucket'
+])
 const AMAZON_TRACKING_PARAMS: ReadonlySet<string> = new Set([
   'tag',
   'ref_',
@@ -114,11 +145,65 @@ const AMAZON_TRACKING_PARAMS: ReadonlySet<string> = new Set([
   'pf_rd_t',
   'pf_rd_i',
   'qid',
-  'sr'
+  'sr',
+  'dib',
+  'dib_tag',
+  'sprefix',
+  'crid'
 ])
 const ZHIHU_TRACKING_PARAMS: ReadonlySet<string> = new Set(['utm_psn', 'utm_oi', 'utm_id'])
+const WECHAT_ARTICLE_TRACKING_PARAMS: ReadonlySet<string> = new Set([
+  'chksm',
+  'scene',
+  'subscene',
+  'clicktime',
+  'enterid',
+  'ascene',
+  'fasttmpl_type',
+  'fasttmpl_fullversion',
+  'fasttmpl_flag',
+  'realreporttime',
+  'devicetype',
+  'nettype',
+  'abtest_cookie',
+  'wx_header',
+  'poc_token'
+])
+const XIAOHONGSHU_TRACKING_PARAMS: ReadonlySet<string> = new Set([
+  'xsec_source',
+  'share_from_user_hidden',
+  'xhsshare',
+  'appuid',
+  'apptime',
+  'share_id'
+])
+const REDDIT_TRACKING_PARAMS: ReadonlySet<string> = new Set([
+  'share_id',
+  'rdt_cid',
+  'ref_source',
+  'ref_campaign'
+])
 
 const AMAZON_HOST_PATTERN = /(?:^|\.)amazon\.(?:[a-z]{2,3}|(?:co|com)\.[a-z]{2})$/
+const AMAZON_PATH_REF_PATTERN = /\/ref=[^/?#]+(?=\/|$)/i
+const MAX_REDIRECT_UNWRAP_HOPS = 3
+
+interface RedirectUnwrapRule {
+  match: (hostname: string, pathname: string) => boolean
+  params: readonly string[]
+}
+
+const REDIRECT_UNWRAP_RULES: readonly RedirectUnwrapRule[] = [
+  { match: (host) => host === 'link.zhihu.com', params: ['target'] },
+  { match: (host) => host === 'link.juejin.cn', params: ['target'] },
+  { match: (host) => host === 'link.csdn.net', params: ['target'] },
+  { match: (host) => host === 'l.facebook.com' || host === 'lm.facebook.com', params: ['u'] },
+  { match: (host) => host === 'out.reddit.com', params: ['url'] },
+  { match: (host, path) => (host === 'www.youtube.com' || host === 'youtube.com') && path === '/redirect', params: ['q'] },
+  { match: (host, path) => /^(?:www\.)?google\.[a-z.]+$/.test(host) && path === '/url', params: ['q', 'url'] },
+  { match: (host) => host.endsWith('.safelinks.protection.outlook.com') || host === 'safelinks.protection.outlook.com', params: ['url'] },
+  { match: (host, path) => host === 'weibo.cn' && path === '/sinaurl', params: ['u', 'toasturl'] }
+]
 
 function matchesDomainOrSubdomain(hostname: string, rootDomain: string): boolean {
   return hostname === rootDomain || hostname.endsWith(`.${rootDomain}`)
@@ -131,6 +216,32 @@ function decodeQueryKey(rawKey: string): string {
   } catch {
     return withSpaces
   }
+}
+
+function unwrapKnownTrackingRedirect(parsedUrl: URL): { targetUrl: string; hostLabel: string } | null {
+  const hostname = parsedUrl.hostname.toLowerCase()
+  const pathname = parsedUrl.pathname.toLowerCase()
+  for (const rule of REDIRECT_UNWRAP_RULES) {
+    if (!rule.match(hostname, pathname)) {
+      continue
+    }
+    for (const paramName of rule.params) {
+      const candidate = parsedUrl.searchParams.get(paramName)?.trim()
+      if (!candidate) {
+        continue
+      }
+      let target: URL
+      try {
+        target = new URL(candidate)
+      } catch {
+        continue
+      }
+      if ((target.protocol === 'http:' || target.protocol === 'https:') && target.hostname) {
+        return { targetUrl: candidate, hostLabel: hostname }
+      }
+    }
+  }
+  return null
 }
 
 function isHostSpecificTrackingParam(
@@ -185,6 +296,24 @@ function isHostSpecificTrackingParam(
     return true
   }
 
+  if (hostname === 'mp.weixin.qq.com' && WECHAT_ARTICLE_TRACKING_PARAMS.has(paramLower)) {
+    return true
+  }
+
+  if (
+    matchesDomainOrSubdomain(hostname, 'xiaohongshu.com') &&
+    XIAOHONGSHU_TRACKING_PARAMS.has(paramLower)
+  ) {
+    return true
+  }
+
+  if (
+    matchesDomainOrSubdomain(hostname, 'reddit.com') &&
+    REDDIT_TRACKING_PARAMS.has(paramLower)
+  ) {
+    return true
+  }
+
   return false
 }
 
@@ -224,9 +353,10 @@ export function cleanTrackingUrl(rawUrl: string): UrlCleanResult {
     return unchangedResult
   }
 
+  let workingUrl = trimmedUrl
   let parsedUrl: URL
   try {
-    parsedUrl = new URL(trimmedUrl)
+    parsedUrl = new URL(workingUrl)
   } catch {
     return unchangedResult
   }
@@ -235,39 +365,75 @@ export function cleanTrackingUrl(rawUrl: string): UrlCleanResult {
     return unchangedResult
   }
 
-  const hashIndex = trimmedUrl.indexOf('#')
-  const beforeHash = hashIndex >= 0 ? trimmedUrl.slice(0, hashIndex) : trimmedUrl
-  const hashSuffix = hashIndex >= 0 ? trimmedUrl.slice(hashIndex) : ''
-  const queryIndex = beforeHash.indexOf('?')
-  if (queryIndex < 0) {
-    return unchangedResult
+  const removedParams: string[] = []
+  let unwrappedRedirect = false
+
+  // Step 1: Unwrap known outbound tracking redirectors safely (ClearURLs pattern).
+  for (let hop = 0; hop < MAX_REDIRECT_UNWRAP_HOPS; hop += 1) {
+    const unwrapped = unwrapKnownTrackingRedirect(parsedUrl)
+    if (!unwrapped || unwrapped.targetUrl === workingUrl) {
+      break
+    }
+    try {
+      const nextParsed = new URL(unwrapped.targetUrl)
+      if (nextParsed.protocol !== 'http:' && nextParsed.protocol !== 'https:') {
+        break
+      }
+      workingUrl = unwrapped.targetUrl
+      parsedUrl = nextParsed
+      unwrappedRedirect = true
+      removedParams.push(`redirect:${unwrapped.hostLabel}`)
+    } catch {
+      break
+    }
   }
 
-  const basePart = beforeHash.slice(0, queryIndex)
-  const rawQuery = beforeHash.slice(queryIndex + 1)
-  if (!rawQuery) {
-    return unchangedResult
-  }
+  const hashIndex = workingUrl.indexOf('#')
+  const beforeHash = hashIndex >= 0 ? workingUrl.slice(0, hashIndex) : workingUrl
+  const hashSuffix = hashIndex >= 0 ? workingUrl.slice(hashIndex) : ''
+  const queryIndex = beforeHash.indexOf('?')
+
+  let basePart = queryIndex >= 0 ? beforeHash.slice(0, queryIndex) : beforeHash
+  const rawQuery = queryIndex >= 0 ? beforeHash.slice(queryIndex + 1) : ''
 
   const hostname = parsedUrl.hostname.toLowerCase()
   const pathname = parsedUrl.pathname
-  const rawSegments = rawQuery.split('&')
-  const keptSegments: string[] = []
-  const removedParams: string[] = []
 
-  for (const segment of rawSegments) {
-    if (!segment) {
-      continue
+  // Step 2: Strip Amazon /ref=... path tracking segment while preserving product path.
+  if (AMAZON_HOST_PATTERN.test(hostname) && AMAZON_PATH_REF_PATTERN.test(pathname)) {
+    const nextBase = basePart.replace(AMAZON_PATH_REF_PATTERN, '')
+    if (nextBase !== basePart) {
+      basePart = nextBase
+      removedParams.push('path:ref')
+    }
+  }
+
+  // Step 3: Strip global, prefix, and host-specific tracking query parameters.
+  let cleanedQuery = rawQuery ? `?${rawQuery}` : ''
+  if (rawQuery) {
+    const rawSegments = rawQuery.split('&')
+    const keptSegments: string[] = []
+    let strippedQueryParam = false
+
+    for (const segment of rawSegments) {
+      if (!segment) {
+        continue
+      }
+
+      const equalsIndex = segment.indexOf('=')
+      const rawKey = equalsIndex >= 0 ? segment.slice(0, equalsIndex) : segment
+      const decodedKey = decodeQueryKey(rawKey)
+
+      if (isTrackingParam(decodedKey, hostname, pathname)) {
+        removedParams.push(decodedKey)
+        strippedQueryParam = true
+      } else {
+        keptSegments.push(segment)
+      }
     }
 
-    const equalsIndex = segment.indexOf('=')
-    const rawKey = equalsIndex >= 0 ? segment.slice(0, equalsIndex) : segment
-    const decodedKey = decodeQueryKey(rawKey)
-
-    if (isTrackingParam(decodedKey, hostname, pathname)) {
-      removedParams.push(decodedKey)
-    } else {
-      keptSegments.push(segment)
+    if (strippedQueryParam) {
+      cleanedQuery = keptSegments.length > 0 ? `?${keptSegments.join('&')}` : ''
     }
   }
 
@@ -275,14 +441,14 @@ export function cleanTrackingUrl(rawUrl: string): UrlCleanResult {
     return unchangedResult
   }
 
-  const cleanedQuery = keptSegments.length > 0 ? `?${keptSegments.join('&')}` : ''
   const cleanedUrl = `${basePart}${cleanedQuery}${hashSuffix}`
 
   return {
     originalUrl: rawUrl,
     cleanedUrl,
     changed: cleanedUrl !== rawUrl,
-    removedParams
+    removedParams,
+    ...(unwrappedRedirect ? { unwrappedRedirect: true } : {})
   }
 }
 

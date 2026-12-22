@@ -1,6 +1,23 @@
 import { isBareWebAddress } from './text.js'
 
-export type ExternalBookmarkImportFormat = 'netscape-html' | 'raindrop-csv' | 'markdown'
+export type ExternalBookmarkImportFormat =
+  | 'netscape-html'
+  | 'raindrop-csv'
+  | 'pocket-csv'
+  | 'pocket-html'
+  | 'omnivore-json'
+  | 'karakeep-json'
+  | 'markdown'
+
+export const EXTERNAL_IMPORT_FORMAT_LABELS: Record<ExternalBookmarkImportFormat, string> = {
+  'netscape-html': '浏览器书签 HTML',
+  'raindrop-csv': 'Raindrop / 通用 CSV',
+  'pocket-csv': 'Pocket CSV',
+  'pocket-html': 'Pocket 导出 HTML',
+  'omnivore-json': 'Omnivore JSON',
+  'karakeep-json': 'Karakeep / Hoarder JSON',
+  markdown: 'Markdown 链接清单'
+}
 
 export interface ExternalBookmarkImportItem {
   title: string
@@ -31,14 +48,88 @@ interface MarkdownLinkMatch {
   remainder: string
 }
 
+// Common HTML5 editorial & typographic entities found in Chrome/Firefox/Pocket bookmark exports
 const NAMED_HTML_ENTITIES: Record<string, string> = Object.assign(Object.create(null), {
   amp: '&',
   lt: '<',
   gt: '>',
   quot: '"',
   apos: "'",
-  nbsp: ' '
+  nbsp: ' ',
+  ensp: ' ',
+  emsp: ' ',
+  thinsp: ' ',
+  mdash: '\u2014',
+  ndash: '\u2013',
+  rsquo: '\u2019',
+  lsquo: '\u2018',
+  rdquo: '\u201D',
+  ldquo: '\u201C',
+  sbquo: '\u201A',
+  bdquo: '\u201E',
+  hellip: '\u2026',
+  copy: '\u00A9',
+  reg: '\u00AE',
+  trade: '\u2122',
+  middot: '\u00B7',
+  bull: '\u2022',
+  times: '\u00D7',
+  divide: '\u00F7',
+  plusmn: '\u00B1',
+  laquo: '\u00AB',
+  raquo: '\u00BB',
+  lsaquo: '\u2039',
+  rsaquo: '\u203A',
+  larr: '\u2190',
+  rarr: '\u2192',
+  uarr: '\u2191',
+  darr: '\u2193',
+  harr: '\u2194',
+  euro: '\u20AC',
+  pound: '\u00A3',
+  yen: '\u00A5',
+  cent: '\u00A2',
+  sect: '\u00A7',
+  para: '\u00B6',
+  deg: '\u00B0',
+  prime: '\u2032',
+  Prime: '\u2033',
+  dagger: '\u2020',
+  Dagger: '\u2021',
+  permil: '\u2030',
+  frac14: '\u00BC',
+  frac12: '\u00BD',
+  frac34: '\u00BE',
+  sup1: '\u00B9',
+  sup2: '\u00B2',
+  sup3: '\u00B3',
+  iexcl: '\u00A1',
+  iquest: '\u00BF',
+  shy: '',
+  zwj: '\u200D',
+  zwnj: '\u200C'
 })
+
+// WHATWG HTML5 numeric character reference replacement table for Windows-1252 C1 codes (0x80..0x9F)
+const HTML5_NUMERIC_C1_MAP: Record<number, number> = {
+  0x80: 0x20AC, 0x82: 0x201A, 0x83: 0x0192, 0x84: 0x201E, 0x85: 0x2026,
+  0x86: 0x2020, 0x87: 0x2021, 0x88: 0x02C6, 0x89: 0x2030, 0x8A: 0x0160,
+  0x8B: 0x2039, 0x8C: 0x0152, 0x8E: 0x017D, 0x91: 0x2018, 0x92: 0x2019,
+  0x93: 0x201C, 0x94: 0x201D, 0x95: 0x2022, 0x96: 0x2013, 0x97: 0x2014,
+  0x98: 0x02DC, 0x99: 0x2122, 0x9A: 0x0161, 0x9B: 0x203A, 0x9C: 0x0153,
+  0x9E: 0x017E, 0x9F: 0x0178
+}
+
+function decodeHtmlNumericCodePoint(codePoint: number): string {
+  if (!Number.isInteger(codePoint) || codePoint <= 0 || codePoint > 0x10FFFF) {
+    return '\uFFFD'
+  }
+  if (codePoint >= 0xD800 && codePoint <= 0xDFFF) {
+    return '\uFFFD'
+  }
+  const remapped = HTML5_NUMERIC_C1_MAP[codePoint]
+  return String.fromCodePoint(remapped ?? codePoint)
+}
 
 const MAX_EXTERNAL_IMPORT_ITEMS = 20_000
 const MAX_EXTERNAL_IMPORT_FOLDER_DEPTH = 32
@@ -111,8 +202,16 @@ const CSV_DATE_HEADERS = new Set([
   'dateadded',
   'createdat',
   'timestamp',
+  'timeadded',
+  'savedat',
   '创建时间',
   '添加时间'
+])
+
+const CSV_STATUS_HEADERS = new Set([
+  'status',
+  'state',
+  'archived'
 ])
 
 const NOTE_BOUNDARY_TAGS = new Set([
@@ -140,6 +239,21 @@ export function detectExternalBookmarkFormat(
 ): ExternalBookmarkImportFormat {
   const cleanedContent = stripBom(content)
   const trimmedHead = cleanedContent.slice(0, FORMAT_DETECT_HEAD_LENGTH)
+  const trimmedLeading = trimmedHead.trimStart()
+
+  if (trimmedLeading.startsWith('{') || trimmedLeading.startsWith('[')) {
+    const jsonFormat = detectExternalJsonFormat(cleanedContent)
+    if (jsonFormat) {
+      return jsonFormat
+    }
+  }
+
+  if (
+    /<title>\s*Pocket\s+Export\s*<\/title>/i.test(trimmedHead) ||
+    (/<h1>\s*(?:Unread|Read\s+Archive)\s*<\/h1>/i.test(trimmedHead) && /<a\b[^>]*\btime_added\s*=/i.test(trimmedHead))
+  ) {
+    return 'pocket-html'
+  }
 
   if (
     /<!DOCTYPE\s+NETSCAPE-Bookmark-file-1/i.test(trimmedHead) ||
@@ -149,14 +263,24 @@ export function detectExternalBookmarkFormat(
   }
 
   const normalizedFileName = String(fileName ?? '').trim().toLowerCase()
+  if (normalizedFileName.endsWith('.json')) {
+    const jsonFormat = detectExternalJsonFormat(cleanedContent)
+    if (jsonFormat) {
+      return jsonFormat
+    }
+  }
   if (normalizedFileName.endsWith('.html') || normalizedFileName.endsWith('.htm')) {
     return 'netscape-html'
   }
   if (normalizedFileName.endsWith('.csv')) {
-    return 'raindrop-csv'
+    return looksLikePocketCsvHeader(cleanedContent) ? 'pocket-csv' : 'raindrop-csv'
   }
   if (normalizedFileName.endsWith('.md') || normalizedFileName.endsWith('.markdown')) {
     return 'markdown'
+  }
+
+  if (looksLikePocketCsvHeader(cleanedContent)) {
+    return 'pocket-csv'
   }
 
   if (looksLikeBookmarkCsvHeader(cleanedContent)) {
@@ -176,6 +300,18 @@ export function parseExternalBookmarksFile(
 ): ExternalBookmarkImportResult {
   const rawContent = typeof content === 'string' ? content : String(content ?? '')
   const format = detectExternalBookmarkFormat(rawContent, fileName)
+  if (format === 'karakeep-json') {
+    return parseKarakeepBookmarksJson(rawContent)
+  }
+  if (format === 'omnivore-json') {
+    return parseOmnivoreBookmarksJson(rawContent)
+  }
+  if (format === 'pocket-html') {
+    return parsePocketBookmarksHtml(rawContent)
+  }
+  if (format === 'pocket-csv') {
+    return parsePocketBookmarksCsv(rawContent)
+  }
   if (format === 'netscape-html') {
     return parseNetscapeBookmarksHtml(rawContent)
   }
@@ -445,6 +581,426 @@ export function parseRaindropBookmarksCsv(content: string): ExternalBookmarkImpo
     items,
     skippedCount
   }
+}
+
+function looksLikePocketCsvHeader(content: string): boolean {
+  const firstLine = content.replace(/^\uFEFF/, '').split(/\r?\n/, 1)[0] || ''
+  if (!firstLine.includes(',')) return false
+  const headers = parseCsvRows(firstLine)[0]?.map(normalizeCsvHeaderName) || []
+  const headerSet = new Set(headers)
+  return headerSet.has('url') && (headerSet.has('timeadded') || (headerSet.has('status') && headerSet.has('tags')))
+}
+
+export function parsePocketBookmarksCsv(content: string): ExternalBookmarkImportResult {
+  const cleanedContent = stripBom(content)
+  const rows = parseCsvRows(cleanedContent)
+  const nonEmptyRows = rows.filter(row => row.some(cell => cell.trim().length > 0))
+  if (nonEmptyRows.length < 2) {
+    return { format: 'pocket-csv', items: [], skippedCount: 0 }
+  }
+
+  const normalizedHeaders = nonEmptyRows[0].map(normalizeCsvHeaderName)
+  const urlIndex = findFirstHeaderIndex(normalizedHeaders, CSV_URL_HEADERS)
+  if (urlIndex < 0) {
+    return { format: 'pocket-csv', items: [], skippedCount: 0 }
+  }
+
+  const titleIndex = findFirstHeaderIndex(normalizedHeaders, CSV_TITLE_HEADERS)
+  const tagsIndex = findFirstHeaderIndex(normalizedHeaders, CSV_TAGS_HEADERS)
+  const dateIndex = findFirstHeaderIndex(normalizedHeaders, CSV_DATE_HEADERS)
+  const statusIndex = findFirstHeaderIndex(normalizedHeaders, CSV_STATUS_HEADERS)
+
+  const items: ExternalBookmarkImportItem[] = []
+  let skippedCount = 0
+
+  for (let rowIndex = 1; rowIndex < nonEmptyRows.length; rowIndex += 1) {
+    const row = nonEmptyRows[rowIndex]
+    const validUrl = normalizeHttpUrl((row[urlIndex] ?? '').trim())
+    if (!validUrl) {
+      skippedCount += 1
+      continue
+    }
+    const rawTitle = titleIndex >= 0 ? collapseSingleLine(row[titleIndex] ?? '') : ''
+    const rawTags = tagsIndex >= 0 ? String(row[tagsIndex] ?? '') : ''
+    const rawDate = dateIndex >= 0 ? (row[dateIndex] ?? '') : ''
+    const rawStatus = statusIndex >= 0 ? collapseSingleLine(row[statusIndex] ?? '').toLowerCase() : ''
+
+    const tags = deduplicateTags(rawTags.split(/[|,;，；]+/))
+    const folderPath = rawStatus === 'archive' || rawStatus === 'archived'
+      ? ['Pocket', '已归档']
+      : rawStatus === 'unread'
+        ? ['Pocket', '未读']
+        : ['Pocket']
+    const dateAdded = parseTimestampValue(rawDate)
+
+    if (items.length >= MAX_EXTERNAL_IMPORT_ITEMS) {
+      skippedCount += 1
+      continue
+    }
+    items.push({
+      title: rawTitle || validUrl,
+      url: validUrl,
+      folderPath,
+      tags,
+      notes: '',
+      ...(dateAdded !== undefined ? { dateAdded } : {})
+    })
+  }
+
+  return { format: 'pocket-csv', items, skippedCount }
+}
+
+export function parsePocketBookmarksHtml(content: string): ExternalBookmarkImportResult {
+  const cleanedContent = stripBom(content)
+  const tokens = tokenizeHtml(cleanedContent)
+  const items: ExternalBookmarkImportItem[] = []
+  let skippedCount = 0
+  let currentSection = ''
+  let collectingHeading = false
+  let headingBuf = ''
+  let collectingLink = false
+  let linkHref = ''
+  let linkTags: string[] = []
+  let linkDate: number | undefined
+  let linkTitleBuf = ''
+
+  for (const token of tokens) {
+    if (token.kind === 'text') {
+      if (collectingHeading) headingBuf += token.text
+      if (collectingLink) linkTitleBuf += token.text
+      continue
+    }
+    if (token.name === 'h1' || token.name === 'h2') {
+      if (!token.closing) {
+        collectingHeading = true
+        headingBuf = ''
+      } else if (collectingHeading) {
+        collectingHeading = false
+        const sectionTitle = collapseSingleLine(unescapeHtml(headingBuf))
+        if (/^read\s*archive$/i.test(sectionTitle)) currentSection = '已归档'
+        else if (/^unread$/i.test(sectionTitle)) currentSection = '未读'
+        else if (sectionTitle) currentSection = sectionTitle
+      }
+      continue
+    }
+    if (token.name === 'a') {
+      if (!token.closing) {
+        const attrs = parseHtmlAttributes(token.rawAttributes)
+        linkHref = attrs.href ?? ''
+        linkTags = splitNormalizedTags(attrs.tags ?? '')
+        linkDate = parseTimestampValue(attrs.time_added ?? attrs.add_date)
+        linkTitleBuf = ''
+        collectingLink = true
+      } else if (collectingLink) {
+        collectingLink = false
+        const validUrl = normalizeHttpUrl(linkHref)
+        if (!validUrl) {
+          skippedCount += 1
+        } else if (items.length >= MAX_EXTERNAL_IMPORT_ITEMS) {
+          skippedCount += 1
+        } else {
+          const title = collapseSingleLine(unescapeHtml(linkTitleBuf)) || validUrl
+          items.push({
+            title,
+            url: validUrl,
+            folderPath: currentSection ? ['Pocket', currentSection] : ['Pocket'],
+            tags: linkTags,
+            notes: '',
+            ...(linkDate !== undefined ? { dateAdded: linkDate } : {})
+          })
+        }
+      }
+    }
+  }
+
+  return { format: 'pocket-html', items, skippedCount }
+}
+
+function tryParseJsonSafely(content: string): unknown {
+  try {
+    return JSON.parse(stripBom(content))
+  } catch {
+    return null
+  }
+}
+
+function detectExternalJsonFormat(content: string): 'karakeep-json' | 'omnivore-json' | null {
+  const parsed = tryParseJsonSafely(content)
+  if (!parsed || typeof parsed !== 'object') {
+    return null
+  }
+
+  if (!Array.isArray(parsed)) {
+    const obj = parsed as Record<string, unknown>
+    if (Array.isArray(obj.bookmarks)) {
+      const sample = obj.bookmarks.find((item) => item && typeof item === 'object') as Record<string, unknown> | undefined
+      if (!sample || 'content' in sample || 'favourited' in sample || 'archived' in sample || 'tags' in sample) {
+        return 'karakeep-json'
+      }
+    }
+    if (Array.isArray(obj.items) || Array.isArray(obj.articles)) {
+      const arr = (Array.isArray(obj.items) ? obj.items : obj.articles) as unknown[]
+      const sample = arr.find((item) => item && typeof item === 'object') as Record<string, unknown> | undefined
+      if (sample && ('originalUrl' in sample || 'labels' in sample || 'savedAt' in sample || 'highlights' in sample)) {
+        return 'omnivore-json'
+      }
+    }
+    return null
+  }
+
+  const sample = parsed.find((item) => item && typeof item === 'object') as Record<string, unknown> | undefined
+  if (!sample) return null
+
+  if (
+    'content' in sample &&
+    sample.content &&
+    typeof sample.content === 'object' &&
+    'url' in (sample.content as Record<string, unknown>)
+  ) {
+    return 'karakeep-json'
+  }
+  if ('favourited' in sample || 'taggingStatus' in sample || 'summarizationStatus' in sample) {
+    return 'karakeep-json'
+  }
+  if (
+    'labels' in sample ||
+    'highlights' in sample ||
+    'savedAt' in sample ||
+    'originalUrl' in sample ||
+    'readingProgress' in sample ||
+    'slug' in sample
+  ) {
+    return 'omnivore-json'
+  }
+  if ('url' in sample) {
+    return 'omnivore-json'
+  }
+  return null
+}
+
+function extractTagNamesFromMixedField(raw: unknown): string[] {
+  if (!raw) return []
+  if (typeof raw === 'string') return splitNormalizedTags(raw)
+  if (!Array.isArray(raw)) return []
+  const collected: string[] = []
+  for (const entry of raw) {
+    if (typeof entry === 'string') {
+      collected.push(entry)
+    } else if (entry && typeof entry === 'object') {
+      const obj = entry as Record<string, unknown>
+      const name = obj.name ?? obj.label ?? obj.title ?? obj.tag
+      if (typeof name === 'string') collected.push(name)
+    }
+  }
+  return deduplicateTags(collected)
+}
+
+function buildImportHighlightBlock(quote: string, annotation?: string): string {
+  const cleanQuote = normalizeNotesText(quote)
+  if (!cleanQuote) return ''
+  const quoted = cleanQuote.split('\n').map((line) => `> ${line}`).join('\n')
+  const cleanNote = normalizeNotesText(annotation ?? '')
+  return cleanNote ? `${quoted}\n${cleanNote}` : quoted
+}
+
+export function parseKarakeepBookmarksJson(content: string): ExternalBookmarkImportResult {
+  const parsed = tryParseJsonSafely(content)
+  if (!parsed || typeof parsed !== 'object') {
+    return { format: 'karakeep-json', items: [], skippedCount: 0 }
+  }
+
+  const rootObj = Array.isArray(parsed) ? null : (parsed as Record<string, unknown>)
+  const rawBookmarks = Array.isArray(parsed)
+    ? parsed
+    : Array.isArray(rootObj?.bookmarks)
+      ? rootObj.bookmarks
+      : []
+
+  // Map list/folder ids to readable names when present in Karakeep full exports.
+  const listNameById = new Map<string, string>()
+  const listBookmarkFolderMap = new Map<string, string[]>()
+  if (rootObj && Array.isArray(rootObj.lists)) {
+    for (const rawList of rootObj.lists) {
+      if (!rawList || typeof rawList !== 'object') continue
+      const list = rawList as Record<string, unknown>
+      const id = String(list.id ?? '').trim()
+      const name = collapseSingleLine(String(list.name ?? list.title ?? ''))
+      if (id && name) listNameById.set(id, name)
+      if (name && Array.isArray(list.bookmarks)) {
+        for (const bmRef of list.bookmarks) {
+          const bmId = typeof bmRef === 'string'
+            ? bmRef.trim()
+            : bmRef && typeof bmRef === 'object'
+              ? String((bmRef as Record<string, unknown>).id ?? (bmRef as Record<string, unknown>).bookmarkId ?? '').trim()
+              : ''
+          if (bmId && !listBookmarkFolderMap.has(bmId)) {
+            listBookmarkFolderMap.set(bmId, ['Karakeep', name])
+          }
+        }
+      }
+    }
+  }
+
+  const items: ExternalBookmarkImportItem[] = []
+  let skippedCount = 0
+
+  for (const rawEntry of rawBookmarks) {
+    if (!rawEntry || typeof rawEntry !== 'object') {
+      skippedCount += 1
+      continue
+    }
+    const entry = rawEntry as Record<string, unknown>
+    const contentObj = entry.content && typeof entry.content === 'object'
+      ? (entry.content as Record<string, unknown>)
+      : null
+
+    const rawUrl = String(contentObj?.url ?? entry.url ?? '').trim()
+    const validUrl = normalizeHttpUrl(rawUrl)
+    if (!validUrl) {
+      skippedCount += 1
+      continue
+    }
+
+    const title = collapseSingleLine(
+      String(entry.title ?? contentObj?.title ?? '')
+    ) || validUrl
+
+    const tags = deduplicateTags([
+      ...extractTagNamesFromMixedField(entry.tags),
+      ...(entry.favourited === true ? ['收藏'] : [])
+    ])
+
+    const noteBlocks: string[] = []
+    const summaryText = normalizeNotesText(String(entry.summary ?? contentObj?.description ?? ''))
+    const userNote = normalizeNotesText(String(entry.note ?? entry.notes ?? ''))
+    if (userNote) noteBlocks.push(userNote)
+    if (summaryText && summaryText !== userNote) noteBlocks.push(summaryText)
+
+    if (Array.isArray(entry.highlights)) {
+      for (const rawHighlight of entry.highlights) {
+        if (!rawHighlight || typeof rawHighlight !== 'object') continue
+        const h = rawHighlight as Record<string, unknown>
+        const block = buildImportHighlightBlock(String(h.text ?? h.quote ?? ''), String(h.note ?? ''))
+        if (block) noteBlocks.push(block)
+      }
+    }
+
+    const entryId = String(entry.id ?? '').trim()
+    let folderPath = entryId && listBookmarkFolderMap.has(entryId)
+      ? listBookmarkFolderMap.get(entryId)!
+      : []
+
+    if (folderPath.length === 0 && Array.isArray(entry.lists) && entry.lists.length > 0) {
+      const firstList = entry.lists[0]
+      const listTitle = typeof firstList === 'string'
+        ? (listNameById.get(firstList) || collapseSingleLine(firstList))
+        : firstList && typeof firstList === 'object'
+          ? collapseSingleLine(String((firstList as Record<string, unknown>).name ?? (firstList as Record<string, unknown>).title ?? ''))
+          : ''
+      if (listTitle) folderPath = ['Karakeep', listTitle]
+    }
+    if (folderPath.length === 0) {
+      folderPath = entry.archived === true ? ['Karakeep', '已归档'] : ['Karakeep']
+    }
+
+    const dateAdded = parseTimestampValue(String(entry.createdAt ?? entry.created ?? ''))
+
+    if (items.length >= MAX_EXTERNAL_IMPORT_ITEMS) {
+      skippedCount += 1
+      continue
+    }
+    items.push({
+      title,
+      url: validUrl,
+      folderPath,
+      tags,
+      notes: noteBlocks.join('\n\n').trim(),
+      ...(dateAdded !== undefined ? { dateAdded } : {})
+    })
+  }
+
+  return { format: 'karakeep-json', items, skippedCount }
+}
+
+export function parseOmnivoreBookmarksJson(content: string): ExternalBookmarkImportResult {
+  const parsed = tryParseJsonSafely(content)
+  if (!parsed || typeof parsed !== 'object') {
+    return { format: 'omnivore-json', items: [], skippedCount: 0 }
+  }
+
+  const rootObj = Array.isArray(parsed) ? null : (parsed as Record<string, unknown>)
+  const rawItems = Array.isArray(parsed)
+    ? parsed
+    : Array.isArray(rootObj?.items)
+      ? rootObj.items
+      : Array.isArray(rootObj?.articles)
+        ? rootObj.articles
+        : []
+
+  const items: ExternalBookmarkImportItem[] = []
+  let skippedCount = 0
+
+  for (const rawEntry of rawItems) {
+    if (!rawEntry || typeof rawEntry !== 'object') {
+      skippedCount += 1
+      continue
+    }
+    const entry = rawEntry as Record<string, unknown>
+    const rawUrl = String(entry.url ?? entry.originalUrl ?? '').trim()
+    const validUrl = normalizeHttpUrl(rawUrl)
+    if (!validUrl) {
+      skippedCount += 1
+      continue
+    }
+
+    const title = collapseSingleLine(String(entry.title ?? '')) || validUrl
+    const tags = deduplicateTags([
+      ...extractTagNamesFromMixedField(entry.labels),
+      ...extractTagNamesFromMixedField(entry.tags)
+    ])
+
+    const noteBlocks: string[] = []
+    if (Array.isArray(entry.highlights)) {
+      for (const rawHighlight of entry.highlights) {
+        if (!rawHighlight || typeof rawHighlight !== 'object') continue
+        const h = rawHighlight as Record<string, unknown>
+        const block = buildImportHighlightBlock(
+          String(h.quote ?? h.text ?? ''),
+          String(h.annotation ?? h.note ?? '')
+        )
+        if (block) noteBlocks.push(block)
+      }
+    }
+    const pageNote = normalizeNotesText(String(entry.note ?? entry.notes ?? ''))
+    const description = normalizeNotesText(String(entry.description ?? entry.summary ?? ''))
+    if (pageNote) noteBlocks.push(pageNote)
+    if (description && description !== pageNote) noteBlocks.push(description)
+
+    const rawFolder = collapseSingleLine(String(entry.folder ?? ''))
+    const stateValue = collapseSingleLine(String(entry.state ?? '')).toUpperCase()
+    const folderPath = rawFolder
+      ? ['Omnivore', ...splitFolderPath(rawFolder)]
+      : stateValue === 'ARCHIVED'
+        ? ['Omnivore', '已归档']
+        : ['Omnivore']
+
+    const dateAdded = parseTimestampValue(String(entry.savedAt ?? entry.createdAt ?? entry.publishedAt ?? ''))
+
+    if (items.length >= MAX_EXTERNAL_IMPORT_ITEMS) {
+      skippedCount += 1
+      continue
+    }
+    items.push({
+      title,
+      url: validUrl,
+      folderPath,
+      tags,
+      notes: noteBlocks.join('\n\n').trim(),
+      ...(dateAdded !== undefined ? { dateAdded } : {})
+    })
+  }
+
+  return { format: 'omnivore-json', items, skippedCount }
 }
 
 export interface PastedBookmark {
@@ -758,16 +1314,17 @@ function unescapeHtml(value: string): string {
   if (!value || !value.includes('&')) {
     return value
   }
-  return value.replace(/&(?:#x([0-9a-fA-F]+)|#(\d+)|([a-zA-Z]+));/g, (match, hexCode, decimalCode, named) => {
+  return value.replace(/&(?:#x([0-9a-fA-F]+)|#(\d+)|([a-zA-Z][a-zA-Z0-9]*));/g, (match, hexCode, decimalCode, named) => {
     if (hexCode) {
-      const codePoint = Number.parseInt(hexCode, 16)
-      return codePoint > 0 && codePoint <= 0x10FFFF ? String.fromCodePoint(codePoint) : match
+      return decodeHtmlNumericCodePoint(Number.parseInt(hexCode, 16))
     }
     if (decimalCode) {
-      const codePoint = Number.parseInt(decimalCode, 10)
-      return codePoint > 0 && codePoint <= 0x10FFFF ? String.fromCodePoint(codePoint) : match
+      return decodeHtmlNumericCodePoint(Number.parseInt(decimalCode, 10))
     }
     if (named) {
+      if (Object.prototype.hasOwnProperty.call(NAMED_HTML_ENTITIES, named)) {
+        return NAMED_HTML_ENTITIES[named]
+      }
       const key = named.toLowerCase()
       const resolved = Object.prototype.hasOwnProperty.call(NAMED_HTML_ENTITIES, key)
         ? NAMED_HTML_ENTITIES[key]

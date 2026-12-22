@@ -1,39 +1,85 @@
+import { foldSearchDiacritics } from '../text.js'
+
 export function getTitleWords(title: string): string[] {
-  return title
+  return foldSearchDiacritics(title)
     .replace(/([a-z])([A-Z])/g, '$1 $2')
     .toLowerCase()
-    .match(/[a-z][a-z0-9]*/g) || []
+    .match(/[a-z][a-z0-9]*|[0-9]+[a-z0-9]*/g) || []
 }
 
 export function canRecoverTitleTerm(term: string): boolean {
-  return /^[a-z]{3,24}$/.test(term) || /^[\u3400-\u9fff]{3,16}$/.test(term)
+  return /^[a-z][a-z0-9]{2,23}$/.test(term) || /^[\u3400-\u9fff]{3,16}$/.test(term)
 }
 
-// Match word prefixes, not arbitrary scattered letters: vscode can stand for
-// Visual Studio Code, while unrelated letters deep inside a word cannot.
+interface AbbreviationState {
+  cost: number
+  terms: string[]
+  lastWordIndex: number
+  skips: number
+}
+
+// VS Code / fzf inspired word-prefix abbreviation scorer:
+// matches word prefixes across title words (e.g. "vscode" -> Visual Studio Code,
+// "next15" -> Next.js 15), allowing at most one skipped filler word between
+// matched words with a gap penalty so contiguous abbreviations always rank first.
 export function titleAbbreviationCost(words: string[], query: string): number | null {
   return findTitleAbbreviation(words, query)?.cost ?? null
 }
 
 export function findTitleAbbreviation(words: string[], query: string): { cost: number; terms: string[] } | null {
-  if (!/^[a-z]{3,24}$/.test(query)) return null
-  let states = new Map<number, string[]>()
-  for (const word of words) {
-    const next = new Map<number, string[]>()
-    states.set(0, [])
-    for (const [offset, used] of states) {
-      let length = 0
-      while (length < word.length && offset + length < query.length && word[length] === query[offset + length]) {
-        length++
-        const end = offset + length
-        const terms = [...used, word]
-        if (end === query.length && terms.length >= 2) return { cost: terms.length, terms }
-        if (end < query.length && (!next.has(end) || next.get(end)!.length > terms.length)) next.set(end, terms)
+  if (!/^[a-z][a-z0-9]{2,23}$/.test(query) || words.length < 2) return null
+
+  const maxGapWords = 1
+  const maxTotalSkips = 2
+  const skipPenalty = 0.6
+  let states = new Map<number, AbbreviationState>()
+  let best: { cost: number; terms: string[] } | null = null
+
+  for (let wordIndex = 0; wordIndex < words.length; wordIndex += 1) {
+    const word = words[wordIndex]
+    const next = new Map<number, AbbreviationState>()
+
+    // Carry forward partial states within the allowed word-skip window.
+    for (const [offset, state] of states) {
+      const gap = wordIndex - state.lastWordIndex
+      if (gap <= maxGapWords && state.skips < maxTotalSkips) {
+        next.set(offset, state)
       }
     }
+
+    // Try extending every active state (and starting a fresh match at offset 0).
+    const candidates: Array<[number, AbbreviationState | null]> = [[0, null], ...states.entries()]
+    for (const [offset, prev] of candidates) {
+      const gap = prev ? wordIndex - prev.lastWordIndex - 1 : 0
+      if (prev && (gap > maxGapWords || prev.skips + gap > maxTotalSkips)) {
+        continue
+      }
+      let length = 0
+      while (length < word.length && offset + length < query.length && word[length] === query[offset + length]) {
+        length += 1
+        const end = offset + length
+        const terms = prev ? [...prev.terms, word] : [word]
+        const skips = prev ? prev.skips + gap : 0
+        const cost = terms.length + skips * skipPenalty
+
+        if (end === query.length) {
+          if (terms.length >= 2 && (!best || cost < best.cost)) {
+            best = { cost, terms }
+          }
+          continue
+        }
+
+        const existing = next.get(end)
+        if (!existing || cost < existing.cost || (cost === existing.cost && terms.length < existing.terms.length)) {
+          next.set(end, { cost, terms, lastWordIndex: wordIndex, skips })
+        }
+      }
+    }
+
     states = next
   }
-  return null
+
+  return best
 }
 
 export function chineseTitleFragmentCost(title: string, query: string): number | null {

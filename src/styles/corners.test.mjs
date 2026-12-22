@@ -104,18 +104,25 @@ test('production component classes use design radii rather than a second Tailwin
   )
   async function walk(directory) {
     const entries = await readdir(directory, { withFileTypes: true })
-    return (await Promise.all(entries.map(entry => entry.isDirectory()
-      ? walk(path.join(directory, entry.name)) : path.join(directory, entry.name)))).flat()
-  }
-  for (const directory of ['src/ui', 'src/options/components', 'src/popup/components', 'src/newtab/components']) {
-    for (const file of await walk(directory)) {
-      if (!/\.(ts|tsx)$/.test(file) || /\.(test|fixture)/.test(file)) continue
-      const source = await readFile(file, 'utf8')
-      assert.doesNotMatch(source, /\brounded-(?:sm|md|lg|xl|2xl)(?![-\w])|\brounded-\[\d+px\]/,
-        `${file} bypasses the shared radius scale`)
-      for (const [, token] of source.matchAll(/\brounded-ds-([\w-]+)/g)) {
-        assert.ok(definedDsRadii.has(token), `${file} references undefined radius token rounded-ds-${token}`)
+    const files = []
+    for (const entry of entries) {
+      if (entry.name === 'vendor') continue
+      const fullPath = path.join(directory, entry.name)
+      if (entry.isDirectory()) {
+        files.push(...await walk(fullPath))
+      } else {
+        files.push(fullPath)
       }
+    }
+    return files
+  }
+  for (const file of await walk('src')) {
+    if (!/\.(ts|tsx)$/.test(file) || /\.(test|spec|fixture)\./.test(file)) continue
+    const source = await readFile(file, 'utf8')
+    assert.doesNotMatch(source, /\brounded-(?:sm|md|lg|xl|2xl)(?![-\w])|\brounded-\[\d+px\]/,
+      `${file} bypasses the shared radius scale`)
+    for (const [, token] of source.matchAll(/\brounded-ds-([\w-]+)/g)) {
+      assert.ok(definedDsRadii.has(token), `${file} references undefined radius token rounded-ds-${token}`)
     }
   }
 })

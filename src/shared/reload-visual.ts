@@ -62,6 +62,7 @@ function isVisualAttribute(name: string, value: string): boolean {
 
 function captureIcon(image: HTMLImageElement): string | undefined {
   if (!image.complete || !image.naturalWidth || image.hidden) return
+  if (image.classList.contains('bookmark-favicon') && image.dataset.faviconReady !== 'true') return
   // Rasterize SVGs at their displayed resolution to keep thin strokes sharp.
   const displayScale = image.currentSrc.endsWith('.svg') && image.width
     ? image.width * devicePixelRatio / image.naturalWidth

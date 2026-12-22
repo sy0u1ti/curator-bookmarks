@@ -2,6 +2,8 @@ import { useEffect, useLayoutEffect, useRef, useState, type ComponentType } from
 import { Button } from '../../ui/base/Button'
 import { ErrorState } from '../../ui/base/ErrorState'
 import { Icon } from '../../ui/icons/Icon'
+import { RollingNumber } from '../../ui/motion/RollingNumber'
+import { TextSwap } from '../../ui/motion/TextSwap'
 import { formatSyncTime, syncStatusDetail, syncStatusLabel } from '../../shared/sync/sync-status'
 import { popupActivities, usePopupActivity } from '../popup-activity-store'
 import { isPopupSyncOpen, setPopupSyncOpen, usePopupSyncOpen, usePopupSyncStatus } from '../popup-sync-state'
@@ -10,6 +12,7 @@ import { PopupContentHost } from './PopupContentHost'
 import { setPopupInboxOpen, usePopupInboxOpen } from './PopupInboxBar'
 import { setPopupOpenTabsOpen, usePopupOpenTabsOpen } from '../popup-open-tabs-state'
 import { setPopupReadLaterOpen, usePopupReadLaterOpen } from '../popup-read-later-state'
+import { closePopupAiContextPack, usePopupAiContextPackOpen } from '../popup-ai-context-store'
 import { PopupWorkspaceOverlayHost, type PopupWorkspaceOverlayKind } from './PopupWorkspaceOverlayHost'
 import { dissolveSyncText } from './syncTextDissolve'
 import '../popup-sync.css'
@@ -45,7 +48,7 @@ export function PopupSyncTrigger() {
   >
     <Icon name={error || status?.attention ? 'AlertTriangle' : status?.waiting ? 'Clock' : 'RefreshCw'}
       size={14} className={running ? 'animate-spin motion-reduce:animate-none' : undefined} aria-hidden="true" />
-    <span>{text}</span>
+    <TextSwap animate text={text} />
   </Button>
 }
 
@@ -55,6 +58,7 @@ export function PopupSyncIsland({ hidden }: { hidden: boolean }) {
   const inboxOpen = usePopupInboxOpen()
   const openTabsOpen = usePopupOpenTabsOpen()
   const readLaterOpen = usePopupReadLaterOpen()
+  const aiContextPackOpen = usePopupAiContextPackOpen()
   const { status, error } = usePopupSyncStatus()
   const activity = usePopupActivity()
   const [Workspace, setWorkspace] = useState<SyncWorkspace | null>(() => workspace)
@@ -96,7 +100,8 @@ export function PopupSyncIsland({ hidden }: { hidden: boolean }) {
     if ((open || hidden) && inboxOpen) setPopupInboxOpen(false)
     if ((open || hidden) && openTabsOpen) setPopupOpenTabsOpen(false)
     if ((open || hidden) && readLaterOpen) setPopupReadLaterOpen(false)
-  }, [open, hidden, inboxOpen, openTabsOpen, readLaterOpen])
+    if ((open || hidden) && aiContextPackOpen) closePopupAiContextPack()
+  }, [open, hidden, inboxOpen, openTabsOpen, readLaterOpen, aiContextPackOpen])
   useEffect(() => {
     const focus = (event: FocusEvent) => {
       if (isPopupSyncOpen() && (event.target as HTMLElement)?.closest('#search-input')) close(false)
@@ -147,7 +152,9 @@ export function PopupSyncIsland({ hidden }: { hidden: boolean }) {
       ? 'open-tabs'
       : readLaterOpen
         ? 'read-later'
-        : null
+        : aiContextPackOpen
+          ? 'ai-context-pack'
+          : null
   return <section ref={root} className="popup-sync-stage" hidden={hidden} data-sync-open={open ? 'true' : 'false'}>
     <div className="popup-sync-bookmarks" inert={open} aria-hidden={open || undefined}>
       <PopupWorkspaceOverlayHost activeKind={activeOverlayKind}>
@@ -173,9 +180,13 @@ export function PopupSyncIsland({ hidden }: { hidden: boolean }) {
             />
           </span>
           <div className="popup-sync-header-copy">
-            <h2>同步{!quietHeader && status && status.count > 1 ? ` · ${status.count} 项` : ''}</h2>
+            <h2>
+              同步{!quietHeader && status && status.count > 1 ? <> · <RollingNumber text={status.count} /> 项</> : null}
+            </h2>
             {!quietHeader ? (
-              <p title={error || undefined}>{error ? '状态读取失败' : status ? syncStatusDetail(status) : '正在读取同步状态'}</p>
+              <p title={error || undefined}>
+                <TextSwap animate text={error ? '状态读取失败' : status ? syncStatusDetail(status) : '正在读取同步状态'} />
+              </p>
             ) : null}
           </div>
           {latest ? <Button className="popup-sync-feedback" size="sm" variant="secondary" title={latest.message} onClick={() => {

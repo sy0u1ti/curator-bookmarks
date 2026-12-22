@@ -1,3 +1,4 @@
+import { useScrollAreaRef } from '../../ui/base/scroll-area'
 import {
   memo,
   useCallback,
@@ -16,6 +17,8 @@ import { Collapsible as BaseCollapsible } from '@base-ui/react/collapsible'
 import { Button } from '../../ui/base/Button'
 import { HighlightedText } from '../../ui/base/HighlightedText'
 import { Input } from '../../ui/base/Input'
+import { cx } from '../../ui/base/utils'
+import { TextSwap } from '../../ui/motion/TextSwap'
 import { NewtabGlassSurface } from './NewtabGlassSurface'
 import { getOpenTabOptionId, NewtabOpenTabsLens } from './NewtabOpenTabsLens'
 import { useModifierHoldReveal } from '../../ui/motion/useModifierHoldReveal'
@@ -334,8 +337,16 @@ function SearchWidgetNaturalButton({ view }: { view: NewtabSearchWidgetView }) {
       onClick={view.interactions.onToggleNatural}
       unstyled
     >
-      {natural.pending ? <span className={SEARCH_NATURAL_PENDING_DOT_CLASS} aria-hidden="true" /> : null}
-      {natural.label}
+      <span
+        aria-hidden="true"
+        className={cx(
+          'inline-flex shrink-0 items-center justify-center overflow-hidden transition-[width,opacity,margin] duration-[var(--ui-motion-fast)] ease-[var(--ui-ease-standard)] motion-reduce:transition-none',
+          natural.pending ? 'w-1.5 opacity-100' : 'w-0 opacity-0 -mr-[5px]'
+        )}
+      >
+        {natural.pending ? <span className={SEARCH_NATURAL_PENDING_DOT_CLASS} /> : null}
+      </span>
+      <TextSwap animate className="t-text-swap--center" text={natural.label} />
     </NewtabGlassSurface>
   )
 }
@@ -365,6 +376,7 @@ function SearchWidgetSuggestionsPanel({ view }: { view: NewtabSearchWidgetView }
 const SearchWidgetSuggestionContent = memo(function SearchWidgetSuggestionContent({ view }: { view: NewtabSearchWidgetView }) {
   const activeIndex = view.suggestions.findIndex(suggestion => suggestion.active)
   const panelRef = useSearchResultScroll(view.suggestionQuery, activeIndex, view.suggestionsPending)
+  const panelScrollRef = useScrollAreaRef(panelRef)
 
   if (view.openTabsLens) {
     return (
@@ -380,7 +392,7 @@ const SearchWidgetSuggestionContent = memo(function SearchWidgetSuggestionConten
   )
   return (
     <div className="newtab-search-results grid min-h-0 min-w-0 grid-rows-[minmax(0,1fr)_auto]" inert={view.suggestionsPending}>
-      <div className="newtab-search-panel-content" ref={panelRef}>
+      <div className="newtab-search-panel-content" ref={panelScrollRef}>
         <div className={SEARCH_CHIPS_CLASS} aria-label="当前搜索条件">
           <SearchChips chips={view.chips} />
         </div>
@@ -459,7 +471,7 @@ function SearchChips({ chips }: { chips: SearchChipViewModel[] }) {
 function SearchSuggestions({ suggestions }: { suggestions: SearchSuggestionViewModel[] }) {
   return (
     <>
-      {suggestions.map((suggestion) => {
+      {suggestions.map((suggestion, index) => {
         if (suggestion.compact) {
           const highlightTerms = suggestion.titleTerms ?? []
           return (
@@ -474,6 +486,8 @@ function SearchSuggestions({ suggestions }: { suggestions: SearchSuggestionViewM
               role="option"
               tabIndex={-1}
               aria-selected={suggestion.active}
+              aria-setsize={suggestions.length}
+              aria-posinset={index + 1}
               aria-label={suggestion.ariaLabel}
               data-suggestion-key={suggestion.id}
               data-syntax-autocomplete="true"
@@ -516,6 +530,8 @@ function SearchSuggestions({ suggestions }: { suggestions: SearchSuggestionViewM
             role="option"
             tabIndex={-1}
             aria-selected={suggestion.active}
+            aria-setsize={suggestions.length}
+            aria-posinset={index + 1}
             aria-label={suggestion.ariaLabel}
             aria-description={suggestion.matchedField ? `${suggestion.matchedField}匹配 · ${suggestion.meta}` : suggestion.meta}
             aria-keyshortcuts={suggestion.onOpenMenu ? 'Shift+F10' : undefined}

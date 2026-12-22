@@ -1,3 +1,4 @@
+import { useScrollAreaRef } from '../../ui/base/scroll-area'
 import { memo, useCallback, useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react'
 import {
   dispatchPopupFolderPickerAction,
@@ -33,6 +34,7 @@ export const PopupFolderPickerHost = memo(function PopupFolderPickerHost({
 }) {
   const state = usePopupFolderPickerState(mode)
   const containerRef = useRef<HTMLDivElement | null>(null)
+  const containerScrollRef = useScrollAreaRef(containerRef)
   const pendingFocusRef = useRef<string | null>(null)
   const options = state.treeOptions || []
   const virtual = options.length > PICKER_VIRTUAL_THRESHOLD
@@ -122,7 +124,7 @@ export const PopupFolderPickerHost = memo(function PopupFolderPickerHost({
 
   return (
     <div
-      ref={containerRef}
+      ref={containerScrollRef}
       id={id}
       className={className}
       role="tree"

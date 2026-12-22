@@ -1,5 +1,5 @@
 import { Button } from '../../ui/base/Button'
-import { TextSwap } from '../../ui/motion/TextSwap'
+import { RollingNumber } from '../../ui/motion/RollingNumber'
 import { SelectionDock } from './SelectionDock'
 import { handleRecycleAction } from '../options-controller'
 import { useRecycleControlsState } from './recycle-controls-store.js'
@@ -24,7 +24,7 @@ export function RecycleControls() {
         <div className="options-selection-bar">
           <div className="options-selection-summary">
             <strong className={RECYCLE_HEADER_TITLE_CLASS}>
-              <TextSwap animate={hasSelection} text={`${state.selectedCount} 条已选择`} />
+              <RollingNumber animate={hasSelection} text={`${state.selectedCount} 条已选择`} numericValue={state.selectedCount} />
             </strong>
           </div>
           <div className="options-selection-actions">

@@ -654,10 +654,9 @@ async function verifyDesktopDrawer(page) {
     1_000,
     () => page.evaluate(async () => {
       const host = document.querySelector('.settings-drawer-scroll')
-      const root = document.querySelector('.settings-drawer-scrollbar')
-      const track = document.querySelector('.settings-drawer-scrollbar-track')
-      const thumb = document.querySelector('.settings-drawer-scrollbar-thumb')
-      if (!(host instanceof HTMLElement) || !(root instanceof HTMLElement) || !(track instanceof HTMLElement) || !(thumb instanceof HTMLElement)) {
+      const track = document.querySelector('.settings-drawer-scroll + .curator-scroll-rail')
+      const thumb = track?.firstElementChild
+      if (!(host instanceof HTMLElement) || !(track instanceof HTMLElement) || !(thumb instanceof HTMLElement)) {
         throw new Error('Settings scrollbar is unavailable')
       }
       const maxScroll = host.scrollHeight - host.clientHeight
@@ -665,20 +664,23 @@ async function verifyDesktopDrawer(page) {
       for (let index = 1; index <= 24; index += 1) {
         host.scrollTop = maxScroll * index / 24
         await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))
-        const trackHeight = Math.max(track.clientHeight, 1)
-        const thumbHeight = Math.min(100, Math.max((40 / trackHeight) * 100, (host.clientHeight / host.scrollHeight) * 100))
-        const expected = (host.scrollTop / Math.max(maxScroll, 1)) * (100 - thumbHeight)
         const trackRect = track.getBoundingClientRect()
         const thumbRect = thumb.getBoundingClientRect()
+        const measuredHeight = thumbRect.height / trackRect.height * 100
+        const expected = (host.scrollTop / Math.max(maxScroll, 1)) * (100 - measuredHeight)
+        if (index === 24) {
+          const target = Math.max(32, track.clientHeight * Math.min(0.4, host.clientHeight / host.scrollHeight))
+          if (Math.abs(thumbRect.height - target) > 1) throw new Error('Incorrect scroll thumb size')
+        }
         const actual = ((thumbRect.top - trackRect.top) / Math.max(trackRect.height, 1)) * 100
         maxError = Math.max(maxError, Math.abs(actual - expected))
       }
-      return { maxError, maxScroll, visible: root.dataset.visible }
+      return { maxError, maxScroll, visible: track.hasAttribute('data-visible') }
     })
   )
   assert.ok(scrollProbe.maxScroll > 100, 'Settings content should provide a sustained scrolling surface')
   assert.ok(scrollProbe.maxError < 1.5, `Custom scrollbar thumb lagged by ${scrollProbe.maxError.toFixed(2)} percentage points`)
-  assert.equal(scrollProbe.visible, 'true', 'Custom scrollbar should stay visible while content can scroll')
+  assert.equal(scrollProbe.visible, true, 'Custom scrollbar should stay visible while content can scroll')
   await closeDrawer(page, 'button')
 }
 

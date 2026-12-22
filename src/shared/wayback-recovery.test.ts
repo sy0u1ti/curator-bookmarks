@@ -176,3 +176,46 @@ test('normalizeWaybackSnapshotUrl rejects non-standard ports and side-effecting 
     'https://web.archive.org/web/*/https://example.com/doc'
   )
 })
+
+test('lookupWaybackSnapshot falls back to tracking-stripped URL when verbatim lookup misses and retries transient 503', async () => {
+  const seenUrls: string[] = []
+  let callIndex = 0
+  const fakeFetch: typeof fetch = async (input) => {
+    const reqUrl = String(input)
+    seenUrls.push(reqUrl)
+    callIndex += 1
+    // First call: transient 503 on dirty URL -> retry succeeds with empty snapshot -> fallback to cleaned URL succeeds
+    if (callIndex === 1) {
+      return new Response('Service Unavailable', { status: 503, headers: { 'Retry-After': '0' } })
+    }
+    const targetParam = new URL(reqUrl).searchParams.get('url') || ''
+    if (targetParam.includes('utm_source')) {
+      return new Response(JSON.stringify({ archived_snapshots: {} }), { status: 200 })
+    }
+    return new Response(
+      JSON.stringify({
+        archived_snapshots: {
+          closest: {
+            available: true,
+            url: 'http://web.archive.org/web/20230912101500/https://example.com/post',
+            timestamp: '20230912101500',
+            status: '200'
+          }
+        }
+      }),
+      { status: 200 }
+    )
+  }
+
+  const result = await lookupWaybackSnapshot('https://example.com/post?utm_source=twitter&fbclid=abc', {
+    fetchImpl: fakeFetch,
+    retryBaseDelayMs: 1
+  })
+  assert.equal(seenUrls.length, 3)
+  assert.equal(result.ok, true)
+  if (result.ok && result.found) {
+    assert.equal(result.snapshot.formattedDate, '2023-09-12')
+    assert.equal(result.snapshot.url, 'https://web.archive.org/web/20230912101500/https://example.com/post')
+    assert.equal(result.calendarUrl, 'https://web.archive.org/web/*/https://example.com/post')
+  }
+})

@@ -68,6 +68,8 @@ const MAX_LINK_CONTEXT = 18
 const MAX_LIST_TEXT_LENGTH = 120
 const MIN_USEFUL_MAIN_TEXT_LENGTH = 420
 const JINA_READER_PREFIX = 'https://r.jina.ai/'
+const MAX_JSON_LD_BLOCKS = 12
+const MAX_JSON_LD_BLOCK_CHARS = 256 * 1024
 
 const CONTENT_SELECTORS = [
   'article',
@@ -78,6 +80,9 @@ const CONTENT_SELECTORS = [
   '.entry-content',
   '.article-content',
   '.article-body',
+  '.rich_media_content',
+  '.Post-RichTextContainer',
+  '.prose',
   '.content',
   '#content',
   '.docs-content',
@@ -102,28 +107,123 @@ const NOISE_SELECTOR = [
   'header',
   'footer',
   'aside',
+  '[hidden]',
   '[role="navigation"]',
+  '[role="banner"]',
+  '[role="contentinfo"]',
+  '[role="complementary"]',
+  '[role="dialog"]',
   '[aria-hidden="true"]'
 ].join(',')
 
+// Readability / Defuddle inspired class & id heuristics for container scoring and boilerplate pruning.
+const POSITIVE_CONTENT_PATTERN = /\b(article|body|blog|content|doc|docs|documentation|entry|main|markdown|post|prose|readme|rich[_-]?media|story|text)\b/i
+const NEGATIVE_CONTENT_PATTERN = /\b(ad|ads|advert|advertisement|author[-_]?bio|banner|breadcrumb|breadcrumbs|combx|comment|comments|community|consent|cookie|copyright|disqus|extra|foot|footer|gdpr|header|masthead|menu|meta|modal|nav|navbar|navigation|newsletter|pager|pagination|popup|promo|recommend|recommended|related|remark|rss|share|sharing|shoutbox|sidebar|side[-_]?bar|signup|skip[-_]?link|social|sponsor|sponsored|subscribe|subscription|table[-_]?of[-_]?contents|toc|toolbar|widget)\b/i
+const UNLIKELY_BOILERPLATE_PATTERN = /\b(ad[-_]?slot|advert|advertisement|author[-_]?bio|breadcrumb|breadcrumbs|comment[-_]?list|comments|consent|cookie[-_]?banner|disqus|gdpr|newsletter|pager|pagination|popup|promo|recommend|recommended|related[-_]?(?:articles|links|posts|reads)?|share[-_]?(?:bar|buttons|links)?|sidebar|side[-_]?bar|social[-_]?(?:bar|links|share)?|sponsor|subscribe|table[-_]?of[-_]?contents|toc)\b/i
+const POSITIVE_PROTECT_PATTERN = /\b(article|body|content|docs|documentation|entry|main|markdown|post|prose|readme|rich[_-]?media|story)\b/i
+const READABLE_BLOCK_SELECTOR = 'p, li, blockquote, pre, h1, h2, h3, h4, dd'
+const NESTED_BLOCK_SELECTOR = 'p, li, blockquote, pre, h1, h2, h3, h4, dd'
+const SENTENCE_PUNCTUATION_PATTERN = /[,，。！？；;、]/g
+const JSON_LD_SCRIPT_PATTERN = /<script\b[^>]*\btype\s*=\s*(?:"application\/ld\+json[^"]*"|'application\/ld\+json[^']*'|application\/ld\+json\b)[^>]*>([\s\S]*?)<\/script\s*>/gi
+
+export interface ExtractedJsonLdMetadata {
+  title: string
+  description: string
+  ogType: string
+  lang: string
+  articleBody: string
+}
+
+export function extractJsonLdMetadata(html: unknown): ExtractedJsonLdMetadata {
+  const source = String(html || '')
+  const result: ExtractedJsonLdMetadata = {
+    title: '',
+    description: '',
+    ogType: '',
+    lang: '',
+    articleBody: ''
+  }
+  if (!source || !/ld\+json/i.test(source)) {
+    return result
+  }
+
+  let match: RegExpExecArray | null
+  let blockCount = 0
+  JSON_LD_SCRIPT_PATTERN.lastIndex = 0
+  while ((match = JSON_LD_SCRIPT_PATTERN.exec(source)) !== null && blockCount < MAX_JSON_LD_BLOCKS) {
+    blockCount += 1
+    const rawJson = (match[1] || '').trim()
+    if (!rawJson || rawJson.length > MAX_JSON_LD_BLOCK_CHARS) {
+      continue
+    }
+    let parsed: unknown
+    try {
+      parsed = JSON.parse(rawJson)
+    } catch {
+      continue
+    }
+    for (const node of flattenJsonLdNodes(parsed)) {
+      const nodeTypes = readJsonLdTypes(node['@type'])
+      const isPrimaryContentNode = nodeTypes.some((type) =>
+        /article|blogposting|newsarticle|techarticle|scholarlyarticle|webpage|videoobject|product|softwareapplication|qapage|discussionforumposting/i.test(type)
+      )
+      if (!result.ogType && nodeTypes.length) {
+        const mappedType = mapJsonLdTypeToHint(nodeTypes)
+        if (mappedType) {
+          result.ogType = mappedType
+        }
+      }
+      if (!result.title && (isPrimaryContentNode || !nodeTypes.length)) {
+        const candidateTitle = readJsonLdString(node.headline) || readJsonLdString(node.name)
+        if (candidateTitle) {
+          result.title = truncateCleanText(candidateTitle, 280)
+        }
+      }
+      if (!result.description && (isPrimaryContentNode || !nodeTypes.length)) {
+        const candidateDescription = readJsonLdString(node.description) || readJsonLdString(node.abstract)
+        if (candidateDescription) {
+          result.description = truncateCleanText(candidateDescription, 420)
+        }
+      }
+      if (!result.lang) {
+        const candidateLang = readJsonLdString(node.inLanguage)
+        if (candidateLang) {
+          result.lang = truncateCleanText(candidateLang, 40)
+        }
+      }
+      if (!result.articleBody) {
+        const candidateBody = readJsonLdString(node.articleBody)
+        if (candidateBody && candidateBody.length >= 120) {
+          result.articleBody = cleanText(candidateBody)
+        }
+      }
+    }
+  }
+  return result
+}
+
 export function extractPageContentFromHtml(html: string, options: ExtractHtmlOptions = {}): PageContentContext {
   const finalUrl = String(options.url || '').trim()
+  const jsonLd = extractJsonLdMetadata(html)
   const documentNode = new DOMParser().parseFromString(sanitizeHtmlForInertParsing(html), 'text/html')
   const title = cleanText(
     documentNode.querySelector('title')?.textContent ||
       queryMeta(documentNode, 'meta[property="og:title"]') ||
+      jsonLd.title ||
       options.currentTitle ||
       ''
   )
   const description =
     queryMeta(documentNode, 'meta[name="description"]') ||
-    queryMeta(documentNode, 'meta[property="og:description"]')
-  const ogTitle = queryMeta(documentNode, 'meta[property="og:title"]')
-  const ogDescription = queryMeta(documentNode, 'meta[property="og:description"]')
-  const ogType = queryMeta(documentNode, 'meta[property="og:type"]')
+    queryMeta(documentNode, 'meta[property="og:description"]') ||
+    jsonLd.description
+  const ogTitle = queryMeta(documentNode, 'meta[property="og:title"]') || jsonLd.title
+  const ogDescription = queryMeta(documentNode, 'meta[property="og:description"]') || jsonLd.description
+  const ogType = queryMeta(documentNode, 'meta[property="og:type"]') || jsonLd.ogType
   const lang = cleanText(
     documentNode.documentElement.getAttribute('lang') ||
-      queryMeta(documentNode, 'meta[http-equiv="content-language"]')
+      queryMeta(documentNode, 'meta[http-equiv="content-language"]') ||
+      jsonLd.lang
   )
   const canonicalUrl = resolveUrl(
     documentNode.querySelector('link[rel~="canonical"]')?.getAttribute('href') || '',
@@ -131,7 +231,10 @@ export function extractPageContentFromHtml(html: string, options: ExtractHtmlOpt
   )
   const headings = collectHeadings(documentNode)
   const linkContext = collectLinkContext(documentNode, finalUrl)
-  const mainText = extractMainText(documentNode)
+  const domMainText = extractMainText(documentNode)
+  const mainText = domMainText.length >= MIN_USEFUL_MAIN_TEXT_LENGTH || domMainText.length >= jsonLd.articleBody.length
+    ? domMainText
+    : jsonLd.articleBody
   const warnings: string[] = []
 
   if (!mainText || mainText.length < MIN_USEFUL_MAIN_TEXT_LENGTH) {
@@ -455,7 +558,8 @@ export function getDirectPageFetchOriginPattern(url: unknown): string {
   if (!/^https?:$/i.test(parsedUrl.protocol)) {
     return ''
   }
-  return `${parsedUrl.origin}/*`
+  // Chrome extension match patterns forbid port numbers.
+  return `${parsedUrl.protocol}//${parsedUrl.hostname}/*`
 }
 
 export function decideDirectPageFetch(
@@ -655,46 +759,223 @@ function collectLinkContext(documentNode: Document, baseUrl: string): string[] {
 }
 
 function extractMainText(documentNode: Document): string {
-  const candidates = CONTENT_SELECTORS.flatMap((combineValue, combineIndex, combineArray) => { const combinedFlatValue = ((selector) => Array.from(documentNode.querySelectorAll(selector)))(combineValue); const combinedFlatItems = Array.isArray(combinedFlatValue) ? combinedFlatValue : [combinedFlatValue]; return combinedFlatItems.flatMap((combinedFlatItem) => (Boolean)(combinedFlatItem) ? [combinedFlatItem] : []) })
-  const target = candidates
-    .map((element) => ({
-      element,
-      score: scoreContentCandidate(element)
-    }))
-    .reduce((best, candidate) => (candidate.score > best.score ? candidate : best), { element: documentNode.body, score: -Infinity }).element
-
-  return extractReadableText(target)
-}
-
-function scoreContentCandidate(element: Element): number {
-  const text = cleanText(element.textContent || '')
-  if (!text) {
-    return 0
+  const body = documentNode.body
+  if (!body) {
+    return ''
   }
 
-  const linkText = cleanText(
-    Array.from(element.querySelectorAll('a'))
-      .map((node) => node.textContent || '')
-      .join(' ')
-  )
-  const paragraphCount = element.querySelectorAll('p, li, pre, blockquote').length
-  const linkRatio = linkText.length / Math.max(text.length, 1)
-  return text.length + paragraphCount * 80 - Math.round(linkRatio * text.length * 0.7)
+  const workingRoot = body.cloneNode(true) as Element
+  pruneBoilerplateSubtrees(workingRoot)
+
+  const winner = selectBestContentContainer(workingRoot)
+  const primaryText = extractReadableText(winner, { alreadyPruned: true })
+  if (primaryText.length >= 120) {
+    return primaryText
+  }
+
+  // Fallback for unconventional wrappers where boilerplate heuristics pruned too aggressively.
+  return extractReadableText(body, { alreadyPruned: false })
 }
 
-function extractReadableText(element: Element | null | undefined): string {
+export function getElementSemanticWeight(tagName: string, classAndId: string): number {
+  let weight = 0
+  const tag = String(tagName || '').toLowerCase()
+  if (tag === 'article' || tag === 'main') weight += 30
+  else if (tag === 'section' || tag === 'div') weight += 5
+  else if (tag === 'pre' || tag === 'td' || tag === 'blockquote') weight += 3
+  else if (tag === 'aside' || tag === 'nav' || tag === 'footer' || tag === 'header' || tag === 'form') weight -= 30
+
+  if (classAndId) {
+    if (POSITIVE_CONTENT_PATTERN.test(classAndId)) weight += 25
+    if (NEGATIVE_CONTENT_PATTERN.test(classAndId)) weight -= 25
+  }
+  return weight
+}
+
+function getElementClassAndId(element: Element): string {
+  const id = element.getAttribute?.('id') || ''
+  const className = element.getAttribute?.('class') || ''
+  return `${className} ${id}`.trim()
+}
+
+function isHiddenByInlineStyle(element: Element): boolean {
+  const style = element.getAttribute?.('style')
+  if (!style) return false
+  return /(?:^|;)\s*(?:display\s*:\s*none|visibility\s*:\s*hidden)\b/i.test(style)
+}
+
+function pruneBoilerplateSubtrees(root: Element): void {
+  root.querySelectorAll(NOISE_SELECTOR).forEach((node) => node.remove())
+  const descendants = Array.from(root.querySelectorAll('*'))
+  for (const element of descendants) {
+    if (element === root || (element.parentNode !== undefined && !element.parentNode)) {
+      continue
+    }
+    const tag = String(element.tagName || '').toLowerCase()
+    if (tag === 'body' || tag === 'main' || tag === 'article') {
+      continue
+    }
+    if (isHiddenByInlineStyle(element)) {
+      element.remove()
+      continue
+    }
+    const signature = getElementClassAndId(element)
+    if (!signature) {
+      continue
+    }
+    if (UNLIKELY_BOILERPLATE_PATTERN.test(signature) && !POSITIVE_PROTECT_PATTERN.test(signature)) {
+      element.remove()
+    }
+  }
+}
+
+function getLinkDensity(element: Element, totalTextLength: number): number {
+  if (totalTextLength <= 0) return 1
+  let linkLength = 0
+  for (const anchor of Array.from(element.querySelectorAll('a'))) {
+    linkLength += cleanText(anchor.textContent || '').length
+  }
+  return Math.min(1, linkLength / totalTextLength)
+}
+
+function selectBestContentContainer(root: Element): Element {
+  const scores = new Map<Element, number>()
+
+  // 1) Readability-style ancestor bubbling from prose paragraphs and code/quote blocks.
+  const proseNodes = Array.from(root.querySelectorAll('p, pre, blockquote, td'))
+  for (const node of proseNodes) {
+    const text = cleanText(node.textContent || '')
+    if (text.length < 25) {
+      continue
+    }
+    const punctuationCount = text.match(SENTENCE_PUNCTUATION_PATTERN)?.length ?? 0
+    const contentScore = 1 + punctuationCount + Math.min(3, Math.floor(text.length / 100))
+
+    let ancestor: Element | null = node.parentElement ?? null
+    let level = 0
+    while (ancestor && level < 3) {
+      if (String(ancestor.tagName || '').toLowerCase() === 'html') break
+      const existing = scores.get(ancestor) ?? getElementSemanticWeight(String(ancestor.tagName || ''), getElementClassAndId(ancestor))
+      const divider = level === 0 ? 1 : level === 1 ? 2 : 3
+      scores.set(ancestor, existing + contentScore / divider)
+      if (ancestor === root) break
+      ancestor = ancestor.parentElement ?? null
+      level += 1
+    }
+  }
+
+  // 2) Explicitly evaluate known semantic content containers too (e.g. short docs or div-only posts).
+  for (const selector of CONTENT_SELECTORS) {
+    for (const element of Array.from(root.querySelectorAll(selector))) {
+      if (!scores.has(element)) {
+        scores.set(element, getElementSemanticWeight(String(element.tagName || ''), getElementClassAndId(element)))
+      }
+    }
+  }
+
+  let bestElement: Element = root
+  let bestScore = -Infinity
+
+  for (const [element, rawScore] of scores) {
+    const text = cleanText(element.textContent || '')
+    if (text.length < 40) {
+      continue
+    }
+    const linkDensity = getLinkDensity(element, text.length)
+    const lengthBonus = Math.min(60, text.length / 60)
+    const finalScore = (rawScore + lengthBonus) * (1 - linkDensity * 0.85)
+    if (finalScore > bestScore) {
+      bestScore = finalScore
+      bestElement = element
+    }
+  }
+
+  return bestElement
+}
+
+function extractReadableText(
+  element: Element | null | undefined,
+  options: { alreadyPruned?: boolean } = {}
+): string {
   if (!element) {
     return ''
   }
 
-  const clone = element.cloneNode(true) as Element
-  clone.querySelectorAll(NOISE_SELECTOR).forEach((node) => node.remove())
-  const blocks = Array.from(clone.querySelectorAll('p, li, blockquote, pre, h1, h2, h3')).flatMap((combineValue, combineIndex, combineArray) => { const combinedResult = ((node) => cleanText(node.textContent || ''))(combineValue); return ((text) => text.length >= 18)(combinedResult) ? [combinedResult] : [] })
-  const text = blocks.length >= 3
-    ? blocks.join('\n\n')
-    : cleanText(clone.textContent || '')
+  const working = options.alreadyPruned ? element : (element.cloneNode(true) as Element)
+  if (!options.alreadyPruned) {
+    working.querySelectorAll(NOISE_SELECTOR).forEach((node) => node.remove())
+  }
 
-  return text
+  const rawBlocks = Array.from(working.querySelectorAll(READABLE_BLOCK_SELECTOR))
+  const collected: string[] = []
+  let previousBlock = ''
+
+  for (const node of rawBlocks) {
+    // Avoid duplicating nested blocks like <blockquote><p>...</p></blockquote> or <li><p>...</p></li>.
+    const tag = String(node.tagName || '').toLowerCase()
+    if ((tag === 'li' || tag === 'blockquote' || tag === 'dd') && node.querySelector(NESTED_BLOCK_SELECTOR)) {
+      continue
+    }
+    const text = cleanText(node.textContent || '')
+    const isHeading = tag === 'h1' || tag === 'h2' || tag === 'h3' || tag === 'h4'
+    const minLength = isHeading ? 4 : 18
+    if (text.length < minLength || text === previousBlock) {
+      continue
+    }
+    collected.push(text)
+    previousBlock = text
+  }
+
+  return collected.length >= 3
+    ? collected.join('\n\n')
+    : cleanText(working.textContent || '')
+}
+
+function flattenJsonLdNodes(input: unknown, depth = 0): Array<Record<string, unknown>> {
+  if (!input || depth > 5) return []
+  if (Array.isArray(input)) {
+    return input.flatMap((entry) => flattenJsonLdNodes(entry, depth + 1))
+  }
+  if (typeof input !== 'object') return []
+  const record = input as Record<string, unknown>
+  const nodes: Array<Record<string, unknown>> = [record]
+  if (Array.isArray(record['@graph'])) {
+    for (const child of record['@graph']) {
+      nodes.push(...flattenJsonLdNodes(child, depth + 1))
+    }
+  }
+  return nodes
+}
+
+function readJsonLdTypes(rawType: unknown): string[] {
+  if (typeof rawType === 'string') return [rawType.trim()]
+  if (Array.isArray(rawType)) {
+    return rawType.filter((item): item is string => typeof item === 'string' && item.trim().length > 0)
+  }
+  return []
+}
+
+function readJsonLdString(value: unknown): string {
+  if (typeof value === 'string') return value.trim()
+  if (Array.isArray(value)) {
+    const first = value.find((item) => typeof item === 'string' && item.trim().length > 0)
+    return typeof first === 'string' ? first.trim() : ''
+  }
+  if (value && typeof value === 'object' && typeof (value as Record<string, unknown>).name === 'string') {
+    return String((value as Record<string, unknown>).name).trim()
+  }
+  return ''
+}
+
+function mapJsonLdTypeToHint(types: readonly string[]): string {
+  const joined = types.join(' ').toLowerCase()
+  if (/scholarlyarticle/.test(joined)) return 'paper'
+  if (/techarticle|apidocumentation/.test(joined)) return 'documentation'
+  if (/videoobject/.test(joined)) return 'video'
+  if (/product/.test(joined)) return 'product'
+  if (/discussionforumposting|qapage/.test(joined)) return 'forum'
+  if (/article|blogposting|newsarticle/.test(joined)) return 'article'
+  return ''
 }
 
 function buildMainTextExcerpt(text: string, limit: number): string {

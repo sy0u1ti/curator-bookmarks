@@ -17,7 +17,7 @@ import type {
   PopupFolderPickerState,
   PopupSmartClassifierViewModel
 } from './components/PopupViewModels'
-import type { PopupFolderSortMode } from './popup-folder-management'
+import type { PopupBookmarkSelection, PopupFolderSortMode } from './popup-folder-management'
 
 export interface PopupAutoAnalyzeStatusView {
   id?: string
@@ -50,7 +50,6 @@ export interface PopupContentChangeDetail {
 
 export interface PopupContentActionDetail {
   action: string
-  baseSelectedIds?: string[]
   bookmarkId?: string
   bookmarkIds?: string[]
   collapsed?: boolean
@@ -64,9 +63,8 @@ export interface PopupContentActionDetail {
   returnFocusElement?: HTMLElement | null
   shiftKey?: boolean
   sortMode?: PopupFolderSortMode
-  startBookmarkId?: string
+  swipeSelection?: PopupBookmarkSelection
   tagIndex?: import('../shared/bookmark-tags').BookmarkTagIndex
-  targetSelected?: boolean
   value?: string
 }
 

@@ -3,6 +3,7 @@ import {
   useAiAnalysisDecisionMetrics
 } from './ai-analysis-status-store.js'
 import { AI_ANALYSIS_METRIC_LABEL_CLASS } from './ai-analysis-classes.js'
+import { RollingNumber } from '../../ui/motion/RollingNumber'
 
 const metrics: Array<{
   key: keyof AiAnalysisDecisionMetricsState
@@ -30,13 +31,13 @@ export function AiAnalysisDecisionMetrics() {
     <div className={AI_ANALYSIS_DECISION_CLASS}>
       <div className={AI_ANALYSIS_PRIMARY_CLASS}>
         <span className={AI_ANALYSIS_METRIC_LABEL_CLASS}>{metrics[0].label}</span>
-        <strong className={AI_ANALYSIS_PRIMARY_VALUE_CLASS}>{state.eligible}</strong>
+        <strong className={AI_ANALYSIS_PRIMARY_VALUE_CLASS}><RollingNumber text={state.eligible} /></strong>
       </div>
       <dl className={AI_ANALYSIS_SECONDARY_CLASS}>
         {metrics.slice(1).map((metric) => (
           <div className={AI_ANALYSIS_SECONDARY_ITEM_CLASS} key={metric.key}>
             <dt className={AI_ANALYSIS_METRIC_LABEL_CLASS}>{metric.label}</dt>
-            <dd className={AI_ANALYSIS_SECONDARY_VALUE_CLASS}>{state[metric.key]}</dd>
+            <dd className={AI_ANALYSIS_SECONDARY_VALUE_CLASS}><RollingNumber text={state[metric.key]} /></dd>
           </div>
         ))}
       </dl>

@@ -367,6 +367,59 @@ test('filterBookmarkHighlightEntries filters by mode, tag, query, and sorts stab
   })
   assert.deepEqual(byQueryNote.map((entry) => entry.bookmarkId), ['entry-b'])
 
+  // Cross-field multi-term query: title word + clip quote word
+  const byCrossField = filterBookmarkHighlightEntries(entries, {
+    mode: 'all',
+    query: 'beta tokenized',
+    tag: '',
+    sort: 'updated-desc'
+  })
+  assert.deepEqual(byCrossField.map((entry) => entry.bookmarkId), ['entry-a'])
+
+  // Quoted exact phrase + negative exclusion
+  const byQuotedAndExcluded = filterBookmarkHighlightEntries(entries, {
+    mode: 'all',
+    query: '"Clip one" -Alpha',
+    tag: '',
+    sort: 'updated-desc'
+  })
+  assert.deepEqual(byQuotedAndExcluded.map((entry) => entry.bookmarkId), ['entry-c'])
+
+  const byTagWithExclusion = filterBookmarkHighlightEntries(entries, {
+    mode: 'all',
+    query: '前端 -性能',
+    tag: '',
+    sort: 'updated-desc'
+  })
+  assert.deepEqual(byTagWithExclusion.map((entry) => entry.bookmarkId), ['entry-b'])
+
+  // Diacritic folding across title and notes
+  const diacriticEntries: BookmarkHighlightEntry[] = [
+    ...entries,
+    {
+      bookmarkId: 'entry-d',
+      sourceRecordId: 'entry-d',
+      fallbackOrphanIds: [],
+      title: 'Café Architecture Résumé',
+      url: 'https://coffee.example.com/arch',
+      domain: 'coffee.example.com',
+      path: '书签栏 / 笔记',
+      tags: ['架构'],
+      notes: 'Éclair pattern notes',
+      clips: [],
+      plainNotes: 'Éclair pattern notes',
+      updatedAt: 2000,
+      existsInBookmarks: true
+    }
+  ]
+  const byDiacritic = filterBookmarkHighlightEntries(diacriticEntries, {
+    mode: 'all',
+    query: 'cafe eclair',
+    tag: '',
+    sort: 'updated-desc'
+  })
+  assert.deepEqual(byDiacritic.map((entry) => entry.bookmarkId), ['entry-d'])
+
   const tagCounts = collectHighlightTags(entries)
   assert.deepEqual(tagCounts, [
     { tag: '前端', count: 2 },

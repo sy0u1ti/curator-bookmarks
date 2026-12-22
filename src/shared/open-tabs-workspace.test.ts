@@ -40,6 +40,51 @@ test('normalizeOpenWindowTabs filters internal URLs and flags canonical bookmark
   assert.deepEqual(filtered.map((t) => t.tabId), [4])
 })
 
+test('filterOpenWindowTabs supports quoted phrases, negation, diacritics, acronyms, and relevance ranking', () => {
+  const tabs = [
+    { tabId: 1, windowId: 1, title: 'Notes on React legacy migration', url: 'https://blog.example/react', domain: 'blog.example', favIconUrl: '', active: false, pinned: false, bookmarked: false },
+    { tabId: 2, windowId: 1, title: 'React Compiler Guide', url: 'https://react.dev/compiler', domain: 'react.dev', favIconUrl: '', active: false, pinned: false, bookmarked: false },
+    { tabId: 3, windowId: 1, title: 'Café Espresso Bar', url: 'https://coffee.example/menu', domain: 'coffee.example', favIconUrl: '', active: false, pinned: false, bookmarked: true, bookmarkedFolder: '生活' },
+    { tabId: 4, windowId: 1, title: 'React Docs Reference', url: 'https://react.dev/reference', domain: 'react.dev', favIconUrl: '', active: false, pinned: false, bookmarked: false }
+  ]
+
+  // Relevance ranking: title prefix beats mid-title match
+  assert.deepEqual(
+    filterOpenWindowTabs(tabs, 'react').map((t) => t.tabId),
+    [2, 4, 1]
+  )
+  // Exclusion term filters out unwanted tab
+  assert.deepEqual(
+    filterOpenWindowTabs(tabs, 'react -legacy').map((t) => t.tabId),
+    [2, 4]
+  )
+  // Trailing lone "-" while typing does not drop results
+  assert.deepEqual(
+    filterOpenWindowTabs(tabs, 'react -').map((t) => t.tabId),
+    [2, 4, 1]
+  )
+  // Quoted exact phrase
+  assert.deepEqual(
+    filterOpenWindowTabs(tabs, '"react docs"').map((t) => t.tabId),
+    [4]
+  )
+  // Diacritic folding
+  assert.deepEqual(
+    filterOpenWindowTabs(tabs, 'cafe').map((t) => t.tabId),
+    [3]
+  )
+  // Multi-word acronym match ("rcg" -> React Compiler Guide)
+  assert.deepEqual(
+    filterOpenWindowTabs(tabs, 'rcg').map((t) => t.tabId),
+    [2]
+  )
+  // Pure exclusion preserves original tab order
+  assert.deepEqual(
+    filterOpenWindowTabs(tabs, '-react').map((t) => t.tabId),
+    [3]
+  )
+})
+
 test('archiveSelectedOpenTabs saves selected subset to folder and closes only archived tabs', async () => {
   const created = []
   const closed = []

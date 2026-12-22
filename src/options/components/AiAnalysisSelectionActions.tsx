@@ -1,4 +1,6 @@
 import { Button } from '../../ui/base/Button'
+import { RollingNumber } from '../../ui/motion/RollingNumber'
+import { TextSwap } from '../../ui/motion/TextSwap'
 import { SelectionDock } from './SelectionDock'
 import {
   AI_ANALYSIS_SELECTION_GROUP_CLASS,
@@ -23,7 +25,7 @@ export function AiAnalysisSelectionActions() {
         <div className={AI_SELECTION_HEADER_CLASS}>
           <div className={AI_SELECTION_HEADER_COPY_CLASS}>
             <strong className={AI_SELECTION_HEADER_TITLE_CLASS}>
-              <span className="tabular-nums">{state.countLabel}</span>
+              <RollingNumber text={state.countLabel} />
             </strong>
           </div>
           <div className={AI_SELECTION_ACTIONS_CLASS}>
@@ -50,7 +52,7 @@ export function AiAnalysisSelectionActions() {
               focusableWhenDisabled={state.moveDisabled}
               onClick={() => handleAiAnalysisAction('move-selection-to-suggested')}
             >
-              {state.moveLabel}
+              <TextSwap animate text={state.moveLabel} className="t-text-swap--center" />
             </Button>
             <Button
               className={AI_ANALYSIS_SMALL_BUTTON_CLASS}

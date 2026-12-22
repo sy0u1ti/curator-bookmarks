@@ -4,7 +4,7 @@ import {
   setLocalStorage,
   withLocalStorageTransaction
 } from './storage.js'
-import { extractDomain } from './text.js'
+import { extractDomain, foldSearchDiacritics } from './text.js'
 
 export const BOOKMARK_ROUTING_RULES_STORAGE_KEY = 'curatorBookmarkRoutingRules'
 export const BOOKMARK_TAG_GOVERNANCE_EPOCH_STORAGE_KEY = 'curatorTagGovernanceEpoch'
@@ -21,6 +21,8 @@ export interface BookmarkRoutingRule {
   pattern: string
   targetFolderPath: string
   addTags: string[]
+  autoCaptureSnapshot?: boolean
+  autoAddToReadLater?: boolean
   createdAt: number
 }
 
@@ -170,8 +172,10 @@ export function normalizeBookmarkRoutingRules(raw: unknown): BookmarkRoutingRule
     const targetFolderPath =
       typeof candidate.targetFolderPath === 'string' ? candidate.targetFolderPath.trim() : ''
     const addTags = normalizeTagList(candidate.addTags)
+    const autoCaptureSnapshot = candidate.autoCaptureSnapshot === true
+    const autoAddToReadLater = candidate.autoAddToReadLater === true
 
-    if (!targetFolderPath && addTags.length === 0) {
+    if (!targetFolderPath && addTags.length === 0 && !autoCaptureSnapshot && !autoAddToReadLater) {
       continue
     }
 
@@ -198,6 +202,8 @@ export function normalizeBookmarkRoutingRules(raw: unknown): BookmarkRoutingRule
       pattern,
       targetFolderPath,
       addTags,
+      ...(autoCaptureSnapshot ? { autoCaptureSnapshot: true } : null),
+      ...(autoAddToReadLater ? { autoAddToReadLater: true } : null),
       createdAt
     })
   }
@@ -224,9 +230,11 @@ export function createBookmarkRoutingRule(
   const targetFolderPath =
     typeof input.targetFolderPath === 'string' ? input.targetFolderPath.trim() : ''
   const addTags = normalizeTagList(input.addTags)
+  const autoCaptureSnapshot = input.autoCaptureSnapshot === true
+  const autoAddToReadLater = input.autoAddToReadLater === true
 
-  if (!targetFolderPath && addTags.length === 0) {
-    throw new Error('Routing rule must specify a targetFolderPath or at least one tag')
+  if (!targetFolderPath && addTags.length === 0 && !autoCaptureSnapshot && !autoAddToReadLater) {
+    throw new Error('Routing rule must specify a targetFolderPath, at least one tag, or a tiered archive action')
   }
 
   const explicitId = typeof input.id === 'string' ? input.id.trim() : ''
@@ -245,6 +253,8 @@ export function createBookmarkRoutingRule(
     pattern,
     targetFolderPath,
     addTags,
+    ...(autoCaptureSnapshot ? { autoCaptureSnapshot: true } : null),
+    ...(autoAddToReadLater ? { autoAddToReadLater: true } : null),
     createdAt
   }
 }
@@ -253,10 +263,41 @@ function normalizeDomainRulePattern(rawPattern: string): string {
   return rawPattern
     .trim()
     .toLowerCase()
+    .replace(/^(?:https?:\/\/|\/\/)/, '')
+    .replace(/[/?#].*$/, '')
+    .replace(/:\d+$/, '')
     .replace(/^(?:\*\.)+/, '')
     .replace(/^\.+/, '')
     .replace(/^www\./, '')
     .replace(/\.+$/, '')
+}
+
+// Linear backtrack-free glob matcher supporting '*' (Russ Cox two-pointer algorithm).
+function matchWildcardFull(text: string, pattern: string): boolean {
+  let ti = 0
+  let pi = 0
+  let star = -1
+  let match = 0
+  while (ti < text.length) {
+    if (pi < pattern.length && pattern[pi] === text[ti]) {
+      ti += 1
+      pi += 1
+    } else if (pi < pattern.length && pattern[pi] === '*') {
+      star = pi
+      pi += 1
+      match = ti
+    } else if (star !== -1) {
+      pi = star + 1
+      match += 1
+      ti = match
+    } else {
+      return false
+    }
+  }
+  while (pi < pattern.length && pattern[pi] === '*') {
+    pi += 1
+  }
+  return pi === pattern.length
 }
 
 function matchesDomainBoundary(
@@ -312,10 +353,27 @@ export function matchesBookmarkRoutingRule(
   } else if (rule.field === 'url') {
     fieldValue = String(bookmark.url ?? '').trim().toLowerCase()
   } else if (rule.field === 'title') {
-    fieldValue = String(bookmark.title ?? '').trim().toLowerCase()
+    fieldValue = foldSearchDiacritics(String(bookmark.title ?? '').trim()).toLowerCase()
+    patternLower = foldSearchDiacritics(rawPattern).toLowerCase()
   }
 
   if (!fieldValue || !patternLower) {
+    return false
+  }
+
+  if (patternLower.includes('*')) {
+    if (rule.operator === 'equals') {
+      return matchWildcardFull(fieldValue, patternLower)
+    }
+    if (rule.operator === 'startsWith') {
+      return matchWildcardFull(fieldValue, `${patternLower}*`)
+    }
+    if (rule.operator === 'endsWith') {
+      return matchWildcardFull(fieldValue, `*${patternLower}`)
+    }
+    if (rule.operator === 'contains') {
+      return matchWildcardFull(fieldValue, `*${patternLower}*`)
+    }
     return false
   }
 
@@ -508,6 +566,8 @@ function areRoutingRulesEqual(left: BookmarkRoutingRule, right: BookmarkRoutingR
     left.pattern === right.pattern &&
     left.targetFolderPath === right.targetFolderPath &&
     left.createdAt === right.createdAt &&
+    Boolean(left.autoCaptureSnapshot) === Boolean(right.autoCaptureSnapshot) &&
+    Boolean(left.autoAddToReadLater) === Boolean(right.autoAddToReadLater) &&
     areStringListsEqual(left.addTags, right.addTags)
   )
 }

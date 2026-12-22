@@ -11,6 +11,10 @@ import {
   normalizeNewTabModuleSettings
 } from './module-settings.js'
 import { isPrivacySensitiveNewTabModule } from './newtab-privacy.js'
+import {
+  computeBookmarkGridWindow,
+  getGridWindowPadding
+} from './components/useBookmarkGridWindow.js'
 
 const newtabCss = readFileSync('src/newtab/newtab.css', 'utf8')
 const globalsCss = readFileSync('src/styles/globals.css', 'utf8')
@@ -37,6 +41,8 @@ const newtabBodyClasses = readFileSync('src/newtab/components/NewtabBodyClassesH
 const wallpaperAdjustments = readFileSync('src/newtab/wallpaper-adjustments.ts', 'utf8')
 const viteConfig = readFileSync('vite.config.ts', 'utf8')
 const selectSource = readFileSync('src/ui/base/Select.tsx', 'utf8')
+const virtualListSource = readFileSync('src/ui/base/VirtualList.tsx', 'utf8')
+const openTabsLens = readFileSync('src/newtab/components/NewtabOpenTabsLens.tsx', 'utf8')
 const instantWallpaperBoot = readFileSync('src/newtab/instant-wallpaper-boot.ts', 'utf8')
 const instantWallpaper = readFileSync('src/newtab/instant-wallpaper.ts', 'utf8')
 const newtabHtml = readFileSync('src/newtab/newtab.html', 'utf8')
@@ -50,6 +56,7 @@ const bookmarkMenusHost = readFileSync('src/newtab/components/BookmarkMenusHost.
 const bookmarkPeekHost = readFileSync('src/newtab/components/NewtabBookmarkPeekHost.tsx', 'utf8')
 const customBangsSection = readFileSync('src/newtab/components/CustomBangsSection.tsx', 'utf8')
 const contentHost = readFileSync('src/newtab/components/NewtabContentHost.tsx', 'utf8')
+const gridWindowSource = readFileSync('src/newtab/components/useBookmarkGridWindow.ts', 'utf8')
 
 assert.deepEqual(
   NEWTAB_BACKGROUND_TYPE_OPTIONS.map(([value]) => value),
@@ -63,6 +70,13 @@ for (const retiredType of ['featured', 'texture']) {
     `${retiredType} must fall back to solid color so stored selections never leave an empty select.`
   )
 }
+assert.ok(
+  virtualListSource.includes('aria-activedescendant={ariaActiveDescendant}') &&
+    openTabsLens.includes('ariaActiveDescendant=') &&
+    openTabsLens.includes('aria-setsize={view.tabs.length}') &&
+    openTabsLens.includes('aria-posinset={idx + 1}'),
+  'Virtualized open-tabs lists should expose the active descendant and absolute option positions.'
+)
 assert.ok(
   settingsDrawer.includes('options={[...NEWTAB_BACKGROUND_TYPE_OPTIONS]}') &&
     !settingsDrawer.includes("['featured', '精选图库']") &&
@@ -740,7 +754,7 @@ assert.ok(
 )
 
 assert.ok(
-  shortcutsModal.includes('bg-black/45') &&
+  shortcutsModal.includes('bg-ds-overlay') &&
     !shortcutsModal.includes('backdrop-blur') &&
     shortcutsModal.includes('NewtabDialogGlassSurface') &&
     bookmarkMenusHost.includes('NewtabDialogGlassSurface') &&
@@ -784,5 +798,107 @@ assert.ok(
     newtabApp.includes('<NewtabBookmarkInboxButton'),
   'SettingsDrawer must retire the Modules tab, place minimal clock under Appearance, and NewtabApp must host the top-right Bookmark Inbox trigger.'
 )
+
+// VirtualList stability, Select search highlighting & two-stage Escape, and grid window reflow contracts
+assert.ok(
+  virtualListSource.includes('stableGetItemKey') &&
+    virtualListSource.includes('stableEstimateSize') &&
+    virtualListSource.includes('scrollPaddingStart') &&
+    virtualListSource.includes('onVisibleRangeChange') &&
+    virtualListSource.includes('shouldSkipMotion()'),
+  'VirtualList must stabilize TanStack Virtual callbacks, respect reduced motion, and expose scroll padding and visible range callbacks.'
+)
+assert.ok(
+  selectSource.includes('<HighlightedText') &&
+    selectSource.includes("event.key === 'Escape' && searchQuery") &&
+    selectSource.includes('aria-label="清空搜索"'),
+  'Select searchable popup must highlight matching query text, clear query on first Escape, and expose a clear button.'
+)
+assert.ok(
+  gridWindowSource.includes('new ResizeObserver(scheduleElementResize)') &&
+    gridWindowSource.includes('metricsRef.current = null'),
+  'useBookmarkGridWindow must invalidate cached column/row metrics on ResizeObserver updates.'
+)
+{
+  // Responsive column reflow: 6 columns -> 3 columns mid-scroll recalculates indices & zero-drift padding
+  const wide = computeBookmarkGridWindow({
+    columns: 6,
+    pitch: 100,
+    rowGap: 16,
+    totalSlots: 120,
+    initialWindowSize: 24,
+    viewTop: 500,
+    viewportHeight: 600,
+    gridHeight: 2000,
+    scrollTop: 500
+  })
+  assert.equal(wide.columns, 6)
+  assert.equal(wide.start, 12) // (floor(500/100) - 3) * 6 = 2 * 6
+  assert.equal(wide.end, 84) // (ceil(1100/100) + 3) * 6 = 14 * 6
+
+  const narrow = computeBookmarkGridWindow({
+    columns: 3,
+    pitch: 100,
+    rowGap: 16,
+    totalSlots: 120,
+    initialWindowSize: 24,
+    viewTop: 500,
+    viewportHeight: 600,
+    gridHeight: 4000,
+    scrollTop: 500
+  })
+  assert.equal(narrow.columns, 3)
+  assert.equal(narrow.start, 6)
+  assert.equal(narrow.end, 42)
+
+  // Drag lock only expands window monotonically without unmounting already-mounted tiles
+  const duringDrag = computeBookmarkGridWindow({
+    columns: 3,
+    pitch: 100,
+    rowGap: 16,
+    totalSlots: 120,
+    initialWindowSize: 24,
+    viewTop: 900,
+    viewportHeight: 600,
+    gridHeight: 4000,
+    scrollTop: 900,
+    dragging: true,
+    previous: narrow
+  })
+  assert.equal(duringDrag.start, 6)
+  assert.ok(duringDrag.end > narrow.end)
+
+  // Offscreen grid mounts 0 slots while padding preserves exact layout height
+  const offscreen = computeBookmarkGridWindow({
+    columns: 4,
+    pitch: 100,
+    rowGap: 16,
+    totalSlots: 40,
+    initialWindowSize: 12,
+    viewTop: -1200,
+    viewportHeight: 600,
+    gridHeight: 1000,
+    scrollTop: 0
+  })
+  assert.equal(offscreen.start, 0)
+  assert.equal(offscreen.end, 12) // pinned initial snapshot at scrollTop === 0
+
+  const scrolledOffscreen = computeBookmarkGridWindow({
+    columns: 4,
+    pitch: 100,
+    rowGap: 16,
+    totalSlots: 40,
+    initialWindowSize: 12,
+    viewTop: -1200,
+    viewportHeight: 600,
+    gridHeight: 1000,
+    scrollTop: 2000
+  })
+  assert.equal(scrolledOffscreen.start, 0)
+  assert.equal(scrolledOffscreen.end, 0)
+  const pad = getGridWindowPadding(scrolledOffscreen, 40)
+  assert.equal(pad?.paddingTop, 0)
+  assert.equal(pad?.paddingBottom, 10 * 100 - 16)
+}
 
 console.log('newtab UI contract tests passed')

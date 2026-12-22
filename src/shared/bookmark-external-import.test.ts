@@ -522,3 +522,20 @@ test('Markdown export/import preserves parenthesized URLs for duplicate matching
     notes: '持续集成说明 - v2'
   })
 })
+
+test('Netscape HTML import decodes HTML5 typographic entities, Windows-1252 C1 codes, and rejects lone surrogates', () => {
+  const html = [
+    '<!DOCTYPE NETSCAPE-Bookmark-file-1>',
+    '<DL><p>',
+    '  <DT><A HREF="https://example.test/typography">Curator &mdash; Reader&rsquo;s Guide &hellip; &copy; 2026 &#151; &#146;ok&#146; &#xD800;</A>',
+    '</DL><p>'
+  ].join('\n')
+
+  const parsed = parseExternalBookmarksFile(html, 'bookmarks.html')
+  assert.equal(parsed.format, 'netscape-html')
+  assert.equal(parsed.items.length, 1)
+  assert.equal(
+    parsed.items[0].title,
+    'Curator \u2014 Reader\u2019s Guide \u2026 \u00A9 2026 \u2014 \u2019ok\u2019 \uFFFD'
+  )
+})

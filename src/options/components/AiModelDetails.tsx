@@ -1,9 +1,11 @@
+import { scrollAreaRef } from '../../ui/base/scroll-area'
 import { useRef, useState } from 'react'
 import { Button } from '../../ui/base/Button'
 import { Popover } from '../../ui/base/Popover'
 import { SwitchControl } from '../../ui/base/Switch'
 import { StatusButton } from '../../ui/actions/StatusButton'
 import { StatusMessage } from '../../ui/base/StatusMessage'
+import { TextSwap } from '../../ui/motion/TextSwap'
 import { actionFeedback, IDLE_ACTION_FEEDBACK } from '../../shared/action-feedback.js'
 import { formatDateTime } from '../../shared/format.js'
 import { MODELS_DEV_ERROR_LABELS } from '../../shared/models-dev-cache.js'
@@ -81,7 +83,7 @@ export function AiModelDetails({ state }: { state: AiProviderSettingsState }) {
       triggerNativeButton
       trigger={<Button size="sm" variant="ghost" aria-label="查看模型资料">模型资料</Button>}
     >
-      <div className="min-h-0 overflow-y-auto overscroll-contain pr-1 [scrollbar-gutter:stable]">
+      <div ref={scrollAreaRef} className="ds-scrollbar min-h-0 overflow-y-auto overscroll-contain pr-1 [scrollbar-gutter:stable]">
         {model ? (
           <>
             <p className="m-0 mb-3 break-words font-medium text-ds-text-primary">{model.name}</p>
@@ -95,7 +97,10 @@ export function AiModelDetails({ state }: { state: AiProviderSettingsState }) {
           </>
         ) : (
           <p className="m-0 text-[13px] leading-relaxed text-ds-text-secondary">
-            {!catalog.loaded ? '正在读取本地资料…' : catalog.checkedAt ? '未找到可可靠匹配的模型资料。' : '从 models.dev 获取模型资料。'}
+            <TextSwap
+              animate
+              text={!catalog.loaded ? '正在读取本地资料…' : catalog.checkedAt ? '未找到可可靠匹配的模型资料。' : '从 models.dev 获取模型资料。'}
+            />
           </p>
         )}
         {state.reasoningEffortNote ? <p className="m-0 mt-3 text-xs leading-relaxed text-ds-text-secondary">{state.reasoningEffortNote}</p> : null}

@@ -13,7 +13,7 @@ export function getPopupSearchAutocompleteOptionId(index: number): string {
 }
 
 const listboxClass = [
-  'popup-search-autocomplete curator-menu-has-highlight absolute inset-x-0 top-[calc(100%+4px)] z-40 grid gap-0.5',
+  'popup-search-autocomplete curator-menu-has-highlight absolute inset-x-0 top-[calc(100%+4px)] z-40 grid max-h-[260px] gap-0.5 overflow-y-auto overscroll-contain',
   'rounded-ds-menu ds-popover-surface ds-inset-menu'
 ].join(' ')
 
@@ -92,6 +92,12 @@ export function PopupSearchAutocomplete({
     return () => observer.disconnect()
   }, [rendered, below])
 
+  useEffect(() => {
+    if (!visible || !listRef.current) return
+    const activeOption = listRef.current.querySelector<HTMLElement>('[role="option"][data-active="true"]')
+    activeOption?.scrollIntoView?.({ block: 'nearest' })
+  }, [activeIndex, items.length, visible])
+
   if (!rendered) {
     return null
   }
@@ -129,6 +135,8 @@ export function PopupSearchAutocomplete({
             role="option"
             tabIndex={-1}
             aria-selected={active}
+            aria-setsize={displayItems.length}
+            aria-posinset={index + 1}
             className={cx(optionBaseClass, active && optionActiveClass)}
             data-active={active ? 'true' : undefined}
             data-autocomplete-value={item.insertValue}

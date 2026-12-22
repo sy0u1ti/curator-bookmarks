@@ -1,0 +1,121 @@
+.ds-scrollbar,
+.curator-dialog-body,
+.options-modal-panel,
+.base-select-popup,
+.curator-overlay-panel--menu,
+.curator-overlay-panel--popover {
+  scrollbar-width: thin;
+  scrollbar-color: var(--ds-scrollbar-thumb) transparent;
+}
+
+:root[data-scroll-area], :root [data-scroll-area] {
+  scrollbar-width: none;
+  scrollbar-gutter: auto;
+}
+
+[data-scroll-area]::-webkit-scrollbar {
+  display: none;
+}
+
+:is(.popup-main-list, .popup-folder-tree)[data-scroll-area],
+:is(.ds-scrollbar, .curator-dialog-body, .popup-sync-list, .popup-sync-detail, .popup-sync-editor-body,
+    .base-select-popup, .curator-overlay-panel--menu, .curator-overlay-panel--popover,
+    .bookmark-menu-surface, .newtab-search-panel-content, .options-sidebar, .options-settings-search-list-wrap)[data-scrollable] {
+  padding-inline-end: 16px;
+}
+
+.curator-scroll-rail {
+  --rail-inset: 3px;
+  --rail-width: 4px;
+  --rail-ink: 40%;
+  position: absolute;
+  top: calc(anchor(top) + 3px);
+  right: anchor(right);
+  height: calc(anchor-size(height) - 6px);
+  width: 16px;
+  z-index: 12;
+  opacity: 0;
+  pointer-events: none;
+  user-select: none;
+  color: var(--ds-text-primary);
+  transition: opacity var(--ds-motion-standard) var(--ds-ease-standard);
+}
+
+.curator-scroll-rail:dir(rtl) {
+  right: auto;
+  left: anchor(left);
+}
+
+.curator-scroll-rail[data-page] {
+  position: fixed;
+  inset: 3px 0 3px auto;
+  height: auto;
+}
+
+.curator-scroll-rail[data-page]:dir(rtl) {
+  inset-inline: auto 0;
+}
+
+:is(.base-select-popup, .curator-overlay-panel--menu, .curator-overlay-panel--popover, .curator-menu-has-highlight, .bookmark-menu-surface) + .curator-scroll-rail {
+  --rail-inset: 6px;
+  z-index: 10041;
+}
+
+.curator-scroll-rail[data-visible] {
+  opacity: 1;
+}
+
+:root[data-overlay-scrollbars] .curator-scroll-rail {
+  --rail-ink: 30%;
+}
+
+:root[data-overlay-scrollbars] .curator-scroll-rail:not([data-active], [data-hover], [data-dragging]),
+:is([hidden], [inert], [aria-hidden="true"], [data-ending-style]) + .curator-scroll-rail {
+  opacity: 0;
+}
+
+.curator-scroll-rail::before,
+.curator-scroll-rail > span {
+  position: absolute;
+  inset-block-start: 0;
+  inset-inline-end: var(--rail-inset);
+  width: var(--rail-width);
+  border-radius: var(--ds-radius-full);
+  transition: width var(--ds-motion-fast) var(--ds-ease-standard), background-color var(--ds-motion-fast) var(--ds-ease-standard);
+}
+
+.curator-scroll-rail::before {
+  content: '';
+  height: 100%;
+}
+
+.curator-scroll-rail > span {
+  background-color: color-mix(in srgb, currentColor var(--rail-ink), transparent);
+}
+
+.curator-scroll-rail:is([data-hover], [data-dragging]) {
+  --rail-width: 8px;
+}
+
+.curator-scroll-rail:is([data-hover], [data-dragging])::before {
+  background-color: color-mix(in srgb, currentColor 6%, transparent);
+}
+
+.curator-scroll-rail[data-hover] > span { --rail-ink: 50%; }
+.curator-scroll-rail[data-dragging] > span { --rail-ink: 60%; }
+
+:root[data-motion-input="keyboard"] .curator-scroll-rail,
+:root[data-motion-input="keyboard"] .curator-scroll-rail::before,
+:root[data-motion-input="keyboard"] .curator-scroll-rail > span { transition: none; }
+
+@media (prefers-reduced-motion: reduce) {
+  .curator-scroll-rail, .curator-scroll-rail::before, .curator-scroll-rail > span { transition: none; }
+}
+
+@media (forced-colors: active), (pointer: coarse) {
+  :is(.ds-scrollbar, .curator-dialog-body, .options-modal-panel, .base-select-popup, .curator-overlay-panel) {
+    scrollbar-width: auto;
+    scrollbar-color: auto;
+  }
+  .curator-scroll-rail { display: none; }
+}

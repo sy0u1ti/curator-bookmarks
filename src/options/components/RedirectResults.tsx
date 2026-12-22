@@ -32,7 +32,7 @@ const REDIRECT_INLINE_URL_CLASS =
 const REDIRECT_CARD_PATH_CLASS =
   'mt-2 mb-0 text-[13px] leading-[1.6] text-ds-text-muted [overflow-wrap:anywhere] [word-break:break-word]'
 const REDIRECT_STATUS_BADGE_CLASS =
-  'inline-flex min-h-6 max-w-full items-center justify-center rounded-full border border-ds-success/35 bg-ds-success-soft px-2.5 text-xs font-semibold leading-none tracking-[0] text-ds-success-text [overflow-wrap:anywhere]'
+  'inline-flex min-h-6 max-w-full items-center justify-center rounded-full border border-ds-success/35 bg-ds-success-soft px-2.5 text-xs font-semibold leading-none tracking-[0] text-ds-success-text transition-colors duration-ds-fast motion-reduce:transition-none [overflow-wrap:anywhere]'
 
 export function RedirectResults() {
   const state = useRedirectResultsState()

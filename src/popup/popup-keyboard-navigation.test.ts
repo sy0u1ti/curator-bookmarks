@@ -38,6 +38,7 @@ function run(): void {
   testOptionsDocumentKeydownScopeAndBoundaries()
   testControllerOptionsKeyboardActivationAndOverlayGuards()
   testSearchHelpPopoverLazyLoadsWithoutViewportClipping()
+  testSearchAutocompleteComboboxSemanticsAndHomeRowNavigation()
 }
 
 function testReturningFromFoldersRestoresFirstBookmarkWhenSelectionWasCleared(): void {
@@ -477,6 +478,30 @@ function testSearchHelpPopoverLazyLoadsWithoutViewportClipping(): void {
       !popover.includes('100cqi') &&
       popover.includes('var(--available-height'),
     'search help must lazy-mount, align with its trigger on either toolbar, and fit the available space without viewport units or clipping'
+  )
+}
+
+function testSearchAutocompleteComboboxSemanticsAndHomeRowNavigation(): void {
+  const autocomplete = readFileSync('src/popup/components/PopupSearchAutocomplete.tsx', 'utf8')
+  const chrome = readFileSync('src/popup/components/PopupChromeHost.tsx', 'utf8')
+  const workspaceState = readFileSync('src/popup/popup-workspace-state.ts', 'utf8')
+
+  assert(
+    autocomplete.includes('aria-setsize={displayItems.length}') &&
+      autocomplete.includes('aria-posinset={index + 1}') &&
+      autocomplete.includes("scrollIntoView?.({ block: 'nearest' })") &&
+      autocomplete.includes('max-h-[260px]'),
+    'PopupSearchAutocomplete must expose option position semantics, bounded height, and keep the active option scrolled into view'
+  )
+  assert(
+    chrome.includes("event.key.toLowerCase() === 'n'") &&
+      chrome.includes("event.key.toLowerCase() === 'p'") &&
+      chrome.includes("'aria-haspopup': 'listbox' as const"),
+    'PopupChromeHost must support Ctrl+N/Ctrl+P autocomplete navigation and switch aria-haspopup to listbox while autocomplete is open'
+  )
+  assert(
+    workspaceState.includes("'aria-busy': state.pending || undefined"),
+    'usePopupSearchInputAria must reflect pending search state via aria-busy'
   )
 }
 

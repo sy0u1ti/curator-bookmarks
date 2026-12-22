@@ -1,3 +1,4 @@
+import { scrollAreaRef, useScrollAreaRef } from '../../ui/base/scroll-area'
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react'
 import { getSnapshotFaviconSrc } from '../../shared/content-snapshot-reader'
 import { closeTransientPopup } from '../../shared/extension-surfaces'
@@ -8,7 +9,8 @@ import {
   buildCanonicalOpenTabKey,
   closeOpenWindowTab,
   filterOpenWindowTabs,
-  queryCurrentWindowSaveableTabs,
+  normalizeOpenWindowTabs,
+  queryCurrentWindowRawTabs,
   type OpenWindowTabItem
 } from '../../shared/open-tabs-workspace'
 import { enqueueReadLaterItem } from '../../shared/read-later'
@@ -17,19 +19,22 @@ import { Button } from '../../ui/base/Button'
 import { EmptyState } from '../../ui/base/EmptyState'
 import { Input } from '../../ui/base/Input'
 import { Popover } from '../../ui/base/Popover'
-import { SkeletonList } from '../../ui/base/SkeletonList'
 import { StableLabel, StatusMessage } from '../../ui/base/StatusMessage'
 import { Tooltip } from '../../ui/base/Tooltip'
 import { cx } from '../../ui/base/utils'
 import { Icon } from '../../ui/icons/Icon'
-import { NumberPop } from '../../ui/motion/NumberPop'
+import { RollingNumber } from '../../ui/motion/RollingNumber'
 import { useListExit } from '../../ui/motion/useListExit'
 import { useSearchResultScroll } from '../../ui/motion/useSearchResultScroll'
 import { hasOpenTabsPermission, requestOpenTabsPermissionGrant } from '../open-tabs-permission'
 import { popupActivities } from '../popup-activity-store'
 import { refreshPopupBookmarks } from '../popup-controller'
 import { usePopupLiveBookmarksSnapshot } from '../popup-live-bookmarks-store'
-import { setPopupOpenTabsOpen } from '../popup-open-tabs-state'
+import {
+  getPopupOpenTabsCache,
+  setPopupOpenTabsCache,
+  setPopupOpenTabsOpen
+} from '../popup-open-tabs-state'
 import { PopupFolderPicker } from './PopupFolderPicker'
 import type { PopupFolderPickerState, PopupFolderTreeOptionViewModel } from './PopupViewModels'
 
@@ -59,15 +64,48 @@ function TabFavicon({ url, favIconUrl }: { url: string; favIconUrl: string }) {
   )
 }
 
+function areOpenWindowTabsEqual(
+  left: readonly OpenWindowTabItem[],
+  right: readonly OpenWindowTabItem[]
+): boolean {
+  if (left.length !== right.length) return false
+  for (let i = 0; i < left.length; i += 1) {
+    const a = left[i]
+    const b = right[i]
+    if (
+      a.tabId !== b.tabId ||
+      a.windowId !== b.windowId ||
+      a.title !== b.title ||
+      a.url !== b.url ||
+      a.favIconUrl !== b.favIconUrl ||
+      a.active !== b.active ||
+      a.pinned !== b.pinned ||
+      a.groupId !== b.groupId ||
+      a.bookmarked !== b.bookmarked ||
+      a.bookmarkedFolder !== b.bookmarkedFolder
+    ) {
+      return false
+    }
+  }
+  return true
+}
+
 export function PopupOpenTabsPanel({ className }: { className?: string }) {
   const { bookmarks, selectableFolders } = usePopupLiveBookmarksSnapshot()
   const bookmarkLookup = useMemo(() => buildCanonicalBookmarkLookup(bookmarks), [bookmarks])
   const bookmarkLookupRef = useRef(bookmarkLookup)
   bookmarkLookupRef.current = bookmarkLookup
 
-  const [permissionGranted, setPermissionGranted] = useState<boolean | null>(null)
-  const [tabs, setTabs] = useState<OpenWindowTabItem[]>([])
-  const [loading, setLoading] = useState(true)
+  const initialCache = getPopupOpenTabsCache()
+  const [permissionGranted, setPermissionGranted] = useState<boolean | null>(() =>
+    initialCache.hydrated ? initialCache.permissionGranted : null
+  )
+  const [tabs, setTabs] = useState<OpenWindowTabItem[]>(() =>
+    initialCache.hydrated && initialCache.permissionGranted
+      ? normalizeOpenWindowTabs(initialCache.rawTabs, bookmarkLookup)
+      : []
+  )
+  const [loading, setLoading] = useState(() => !initialCache.hydrated)
   const [error, setError] = useState('')
   const [query, setQuery] = useState('')
   const [activeIndex, setActiveIndex] = useState(0)
@@ -89,19 +127,27 @@ export function PopupOpenTabsPanel({ className }: { className?: string }) {
       if (runId !== refreshRunRef.current) return
       setPermissionGranted(granted)
       if (!granted) {
-        setTabs([])
+        setPopupOpenTabsCache({ permissionGranted: false, rawTabs: [] })
+        setTabs((prev) => (prev.length ? [] : prev))
         setLoading(false)
         if (!preserveError) setError('')
         return
       }
-      const nextTabs = await queryCurrentWindowSaveableTabs(bookmarkLookupRef.current)
+      const rawTabs = await queryCurrentWindowRawTabs()
       if (runId !== refreshRunRef.current) return
-      setTabs(nextTabs)
+      setPopupOpenTabsCache({ permissionGranted: true, rawTabs })
+      const nextTabs = normalizeOpenWindowTabs(rawTabs, bookmarkLookupRef.current)
+      setTabs((prev) => (areOpenWindowTabsEqual(prev, nextTabs) ? prev : nextTabs))
       setSelectedIds((prev) => {
+        if (!prev.size) return prev
         const valid = new Set(nextTabs.map((t) => t.tabId))
+        let changed = false
         const filtered = new Set<number>()
-        for (const id of prev) if (valid.has(id)) filtered.add(id)
-        return filtered
+        for (const id of prev) {
+          if (valid.has(id)) filtered.add(id)
+          else changed = true
+        }
+        return changed ? filtered : prev
       })
       if (!preserveError) setError('')
     } catch (reason) {
@@ -116,7 +162,6 @@ export function PopupOpenTabsPanel({ className }: { className?: string }) {
   }, [])
 
   useEffect(() => {
-    setLoading(true)
     void loadTabs()
   }, [loadTabs])
 
@@ -163,6 +208,7 @@ export function PopupOpenTabsPanel({ className }: { className?: string }) {
   const filteredTabs = useMemo(() => filterOpenWindowTabs(tabs, query), [tabs, query])
   const tabEntries = useListExit(filteredTabs, (tab) => String(tab.tabId), query)
   const listRef = useSearchResultScroll(query, activeIndex, loading)
+  const listAreaRef = useScrollAreaRef(listRef)
   const activeTab = filteredTabs[activeIndex]
 
   useEffect(() => {
@@ -411,7 +457,7 @@ export function PopupOpenTabsPanel({ className }: { className?: string }) {
           <Icon name="Layers" size={14} className="text-ds-accent-text" aria-hidden="true" />
           <span className="@max-[420px]/popup:hidden">窗口标签</span>
           <span className="inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-ds-surface-3 px-1 font-mono text-[10px] font-semibold tabular-nums text-ds-text-secondary">
-            <NumberPop text={tabs.length} />
+            <RollingNumber text={tabs.length} />
           </span>
         </span>
         <input
@@ -476,7 +522,7 @@ export function PopupOpenTabsPanel({ className }: { className?: string }) {
           </Button>
         </div>
       ) : loading ? (
-        <SkeletonList variant="compact-rows" rows={5} label="读取窗口标签页…" className="flex-1 p-2" />
+        <div className="min-h-0 flex-1" aria-busy="true" />
       ) : tabEntries.length === 0 ? (
         <div className="flex flex-1 items-center justify-center p-4">
           <EmptyState
@@ -493,7 +539,7 @@ export function PopupOpenTabsPanel({ className }: { className?: string }) {
           />
         </div>
       ) : (
-        <div ref={listRef} id="popup-open-tabs-list" role="listbox" aria-label="当前窗口标签页列表" className="ds-scrollbar min-h-0 flex-1 overflow-y-auto p-1.5 [scrollbar-gutter:stable]">
+        <div ref={listAreaRef} id="popup-open-tabs-list" role="listbox" aria-label="当前窗口标签页列表" className="ds-scrollbar min-h-0 flex-1 overflow-y-auto p-1.5 [scrollbar-gutter:stable]">
           <div className="grid">
             {tabEntries.map((entry) => {
               const tab = entry.item
@@ -650,7 +696,7 @@ export function PopupOpenTabsPanel({ className }: { className?: string }) {
               <StableLabel text={allVisibleSelected ? '取消全选' : '全选'} reserve={['取消全选', '全选']} />
             </Button>
             <span className="text-xs tabular-nums text-ds-text-secondary">
-              已选 <strong className="inline-block min-w-[2ch] text-right font-semibold text-ds-text-primary">{selectedIds.size}</strong>
+              已选 <strong className="inline-block min-w-[2ch] text-right font-semibold text-ds-text-primary"><RollingNumber text={selectedIds.size} /></strong>
             </span>
           </div>
 
@@ -716,7 +762,7 @@ export function PopupOpenTabsPanel({ className }: { className?: string }) {
                 aria-label="搜索目标文件夹"
                 className="h-7 text-xs"
               />
-              <div role="tree" aria-label="选择目标文件夹" className="ds-scrollbar max-h-[180px] overflow-y-auto [scrollbar-gutter:stable]">
+              <div ref={scrollAreaRef} role="tree" aria-label="选择目标文件夹" className="ds-scrollbar max-h-[180px] overflow-y-auto [scrollbar-gutter:stable]">
                 <PopupFolderPicker
                   state={pickerState}
                   onClearQuery={() => setFolderQuery('')}

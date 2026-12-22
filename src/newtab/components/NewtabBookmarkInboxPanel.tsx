@@ -1,3 +1,4 @@
+import { scrollAreaRef } from '../../ui/base/scroll-area'
 import {
   useCallback,
   useEffect,
@@ -37,6 +38,7 @@ import { SkeletonList } from '../../ui/base/SkeletonList'
 import { TabsIndicator, TabsList, TabsRoot, TabsTab } from '../../ui/base/Tabs'
 import { cx } from '../../ui/base/utils'
 import { Icon } from '../../ui/icons/Icon'
+import { RollingNumber } from '../../ui/motion/RollingNumber'
 import { useSlidingPillIndicator } from '../../ui/motion/useSlidingPillIndicator'
 import { useTabSlideDirection } from '../../ui/motion/useTabSlideDirection'
 import { dispatchNewtabBookmarkSnapshotTarget } from '../newtab-bookmark-menu-store'
@@ -537,11 +539,11 @@ export function NewtabBookmarkInboxPanel() {
               <span
                 aria-hidden={inboxState.pendingCount === 0}
                 className={cx(
-                  'inline-flex min-w-[2.5ch] justify-center text-[11px] font-semibold tabular-nums leading-none text-ds-text-muted',
-                  inboxState.pendingCount === 0 && 'invisible opacity-0'
+                  'inline-flex min-w-[2.5ch] justify-center text-[11px] font-semibold tabular-nums leading-none text-ds-text-muted transition-opacity duration-ds-fast ease-ds-standard motion-reduce:transition-none',
+                  inboxState.pendingCount === 0 ? 'pointer-events-none opacity-0' : 'opacity-100'
                 )}
               >
-                {inboxState.pendingCount}
+                <RollingNumber text={inboxState.pendingCount} />
               </span>
             </TabsTab>
             <TabsTab id="newtab-inbox-tab-read-later" value="read-later" className={TAB_CLASS}>
@@ -549,11 +551,11 @@ export function NewtabBookmarkInboxPanel() {
               <span
                 aria-hidden={readLaterController.counts.unreadCount === 0}
                 className={cx(
-                  'inline-flex min-w-[2.5ch] justify-center text-[11px] font-semibold tabular-nums leading-none text-ds-text-muted',
-                  readLaterController.counts.unreadCount === 0 && 'invisible opacity-0'
+                  'inline-flex min-w-[2.5ch] justify-center text-[11px] font-semibold tabular-nums leading-none text-ds-text-muted transition-opacity duration-ds-fast ease-ds-standard motion-reduce:transition-none',
+                  readLaterController.counts.unreadCount === 0 ? 'pointer-events-none opacity-0' : 'opacity-100'
                 )}
               >
-                {readLaterController.counts.unreadCount}
+                <RollingNumber text={readLaterController.counts.unreadCount} />
               </span>
             </TabsTab>
             <TabsTab id="newtab-inbox-tab-reminders" value="reminders" className={TAB_CLASS}>
@@ -561,12 +563,12 @@ export function NewtabBookmarkInboxPanel() {
               <span
                 aria-hidden={pendingReminders.length === 0}
                 className={cx(
-                  'inline-flex min-w-[2.5ch] justify-center text-[11px] font-semibold tabular-nums leading-none',
+                  'inline-flex min-w-[2.5ch] justify-center text-[11px] font-semibold tabular-nums leading-none transition-[opacity,color] duration-ds-fast ease-ds-standard motion-reduce:transition-none',
                   overdueCount > 0 ? 'text-ds-warning-text' : 'text-ds-text-muted',
-                  pendingReminders.length === 0 && 'invisible opacity-0'
+                  pendingReminders.length === 0 ? 'pointer-events-none opacity-0' : 'opacity-100'
                 )}
               >
-                {pendingReminders.length}
+                <RollingNumber text={pendingReminders.length} />
               </span>
             </TabsTab>
           </TabsList>
@@ -733,7 +735,7 @@ export function NewtabBookmarkInboxPanel() {
         </div>
       </header>
 
-      <div className="ds-scrollbar flex min-h-0 flex-1 flex-col overflow-x-hidden overflow-y-auto pr-0.5 [scrollbar-gutter:stable]">
+      <div ref={scrollAreaRef} className="ds-scrollbar flex min-h-0 flex-1 flex-col overflow-x-hidden overflow-y-auto pr-0.5 [scrollbar-gutter:stable]">
         <div
           key={mainTabSlide.key}
           data-tab-direction={mainTabSlide.direction}
@@ -786,7 +788,7 @@ export function NewtabBookmarkInboxPanel() {
                     )}
                   >
                     <span>待回看</span>
-                    <span className="inline-block min-w-[2ch] text-center tabular-nums">{pendingReminders.length}</span>
+                    <span className="inline-block min-w-[2ch] text-center tabular-nums"><RollingNumber text={pendingReminders.length} /></span>
                   </Button>
                   <Button
                     type="button"
@@ -801,7 +803,7 @@ export function NewtabBookmarkInboxPanel() {
                     )}
                   >
                     <span>已完成</span>
-                    <span className="inline-block min-w-[2ch] text-center tabular-nums">{doneReminders.length}</span>
+                    <span className="inline-block min-w-[2ch] text-center tabular-nums"><RollingNumber text={doneReminders.length} /></span>
                   </Button>
                 </div>
               </div>

@@ -2,8 +2,16 @@ import { parseBookmarkNotesBlocks } from './bookmark-highlights.js'
 import { splitBookmarkPath } from './bookmark-path.js'
 import { getEffectiveBookmarkTags, normalizeBookmarkTags, type BookmarkTagIndex } from './bookmark-tags.js'
 import { isSearchContentForBookmark } from './search/content-identity.js'
+import { findPinyinMatchIndex } from './search/pinyin-match.js'
+import { buildPinyinTokensSync, getPinyinHighlightTerms } from './search/pinyin.js'
 import type { SearchHasFilter } from './search-query.js'
-import { extractDomain, normalizeText, stripCommonUrlPrefix } from './text.js'
+import {
+  extractDomain,
+  foldSearchDiacritics,
+  normalizeSearchTextCompact,
+  normalizeText,
+  stripCommonUrlPrefix
+} from './text.js'
 
 export const SEARCH_AUTOCOMPLETE_LIMIT = 6
 export const SEARCH_AUTOCOMPLETE_DOMAIN_LIMIT = 30
@@ -464,20 +472,91 @@ export function parseActiveSearchSyntaxToken(query: string, cursor?: number): Ac
   }
 }
 
-function rankMatchScore(needle: string, primary: string, secondary = '', extras: readonly string[] = []): number {
-  if (!needle) return 3
-  const p = primary.toLowerCase()
-  const s = secondary.toLowerCase()
-  if (p.startsWith(needle)) return 3
-  if (s && s.startsWith(needle)) return 2
-  for (const extra of extras) {
-    if (extra.toLowerCase().startsWith(needle)) return 2
+function matchesPinyinCandidate(text: string, compactNeedle: string): 'exact' | 'prefix' | 'substring' | null {
+  if (!text || !/^[a-z]{2,}$/.test(compactNeedle)) return null
+  const tokens = buildPinyinTokensSync([text])
+  let best: 'exact' | 'prefix' | 'substring' | null = null
+  for (const run of tokens.runs || []) {
+    const fullIndex = findPinyinMatchIndex(run.full, compactNeedle, run.syllableStarts)
+    if (fullIndex >= 0) {
+      if (run.full === compactNeedle) return 'exact'
+      if (fullIndex === 0) best = 'prefix'
+      else if (!best) best = 'substring'
+    }
+    const initialsIndex = findPinyinMatchIndex(run.initials, compactNeedle, null)
+    if (initialsIndex >= 0) {
+      if (run.initials === compactNeedle) return 'exact'
+      if (initialsIndex === 0) best = 'prefix'
+      else if (!best) best = 'substring'
+    }
   }
-  if (p.includes(needle) || (s && s.includes(needle))) return 1
+  return best
+}
+
+function matchesAcronymInitials(text: string, compactNeedle: string): boolean {
+  if (!text || !/^[a-z0-9]{2,12}$/.test(compactNeedle)) return false
+  const words = foldSearchDiacritics(text)
+    .replace(/([a-z])([A-Z])/g, '$1 $2')
+    .toLowerCase()
+    .match(/[a-z0-9]+/g)
+  if (!words || words.length < 2) return false
+  const initials = words.map((word) => word[0]).join('')
+  return initials.startsWith(compactNeedle) || initials.includes(compactNeedle)
+}
+
+function rankMatchCandidate(
+  needle: string,
+  rawQuery: string,
+  primary: string,
+  secondary = '',
+  extras: readonly string[] = []
+): { score: number; highlightTerm: string } {
+  if (!needle) return { score: 6, highlightTerm: rawQuery }
+  const foldedNeedle = foldSearchDiacritics(needle).toLowerCase()
+  const p = foldSearchDiacritics(primary).toLowerCase()
+  const s = foldSearchDiacritics(secondary).toLowerCase()
+  if (p.startsWith(foldedNeedle)) return { score: 6, highlightTerm: rawQuery }
+  if (s && s.startsWith(foldedNeedle)) return { score: 5, highlightTerm: rawQuery }
   for (const extra of extras) {
-    if (extra.toLowerCase().includes(needle)) return 1
+    if (foldSearchDiacritics(extra).toLowerCase().startsWith(foldedNeedle)) {
+      return { score: 5, highlightTerm: rawQuery }
+    }
   }
-  return 0
+  if (p.includes(foldedNeedle) || (s && s.includes(foldedNeedle))) {
+    return { score: 4, highlightTerm: rawQuery }
+  }
+  for (const extra of extras) {
+    if (foldSearchDiacritics(extra).toLowerCase().includes(foldedNeedle)) {
+      return { score: 4, highlightTerm: rawQuery }
+    }
+  }
+
+  const compactNeedle = normalizeSearchTextCompact(rawQuery)
+  if (/^[a-z]{2,}$/.test(compactNeedle)) {
+    const primaryPinyin = matchesPinyinCandidate(primary, compactNeedle)
+    if (primaryPinyin) {
+      const hanziTerm = getPinyinHighlightTerms(primary, rawQuery)[0] || rawQuery
+      return { score: primaryPinyin === 'substring' ? 2 : 3, highlightTerm: hanziTerm }
+    }
+    if (secondary) {
+      const secondaryPinyin = matchesPinyinCandidate(secondary, compactNeedle)
+      if (secondaryPinyin) {
+        const hanziTerm = getPinyinHighlightTerms(secondary, rawQuery)[0] || rawQuery
+        return { score: 2, highlightTerm: hanziTerm }
+      }
+    }
+    for (const extra of extras) {
+      if (matchesPinyinCandidate(extra, compactNeedle)) {
+        return { score: 2, highlightTerm: rawQuery }
+      }
+    }
+  }
+
+  if (matchesAcronymInitials(primary, compactNeedle) || (secondary && matchesAcronymInitials(secondary, compactNeedle))) {
+    return { score: 1, highlightTerm: rawQuery }
+  }
+
+  return { score: 0, highlightTerm: rawQuery }
 }
 
 export function getSearchAutocompleteSuggestions(
@@ -494,19 +573,19 @@ export function getSearchAutocompleteSuggestions(
 
   if (active.kind === 'tag') {
     source.tags.forEach((entry, index) => {
-      const score = rankMatchScore(needle, entry.tag)
-      if (!score) return
+      const match = rankMatchCandidate(needle, active.query, entry.tag)
+      if (!match.score) return
       const needsTagPrefix = (active.prefix === '#' || active.prefix === '-#') && /\s/.test(entry.tag)
       const insertPrefix = needsTagPrefix ? (active.negated ? '-tag:' : 'tag:') : active.prefix
       scored.push({
-        score,
+        score: match.score,
         order: index,
         item: {
           id: `tag:${entry.tag}`,
           kind: 'tag',
           icon: 'Tag',
           label: `${insertPrefix}${entry.tag}`,
-          highlightTerm: active.query,
+          highlightTerm: match.highlightTerm,
           insertPrefix,
           insertValue: entry.tag,
           count: entry.count
@@ -515,10 +594,10 @@ export function getSearchAutocompleteSuggestions(
     })
   } else if (active.kind === 'folder') {
     source.folders.forEach((entry, index) => {
-      const score = rankMatchScore(needle, entry.title, entry.path)
-      if (!score) return
+      const match = rankMatchCandidate(needle, active.query, entry.title, entry.path)
+      if (!match.score) return
       scored.push({
-        score,
+        score: match.score,
         order: index,
         item: {
           id: `folder:${entry.id}`,
@@ -526,7 +605,7 @@ export function getSearchAutocompleteSuggestions(
           icon: 'Folder',
           label: `${active.prefix}${entry.title}`,
           alias: entry.qualifier?.label,
-          highlightTerm: active.query,
+          highlightTerm: match.highlightTerm,
           insertPrefix: active.prefix,
           insertValue: entry.qualifier?.path ?? entry.title,
           count: entry.count
@@ -535,17 +614,17 @@ export function getSearchAutocompleteSuggestions(
     })
   } else if (active.kind === 'site') {
     source.domains.forEach((entry, index) => {
-      const score = rankMatchScore(needle, entry.domain)
-      if (!score) return
+      const match = rankMatchCandidate(needle, active.query, entry.domain)
+      if (!match.score) return
       scored.push({
-        score,
+        score: match.score,
         order: index,
         item: {
           id: `site:${entry.domain}`,
           kind: 'site',
           icon: 'Globe',
           label: `${active.prefix}${entry.domain}`,
-          highlightTerm: active.query,
+          highlightTerm: match.highlightTerm,
           insertPrefix: active.prefix,
           insertValue: entry.domain,
           count: entry.count
@@ -555,11 +634,11 @@ export function getSearchAutocompleteSuggestions(
   } else if (active.kind === 'has' || active.kind === 'is') {
     const dictionary = active.kind === 'is' ? IS_ENUM_ITEMS : HAS_ENUM_ITEMS
     dictionary.forEach((entry, index) => {
-      const score = rankMatchScore(needle, entry.value, entry.alias, entry.keywords)
-      if (!score) return
+      const match = rankMatchCandidate(needle, active.query, entry.value, entry.alias, entry.keywords)
+      if (!match.score) return
       const count = source.hasCounts[entry.value]
       scored.push({
-        score,
+        score: match.score,
         order: index,
         item: {
           id: `${active.kind}:${entry.value}`,
@@ -567,7 +646,7 @@ export function getSearchAutocompleteSuggestions(
           icon: 'Sparkles',
           label: `${active.prefix}${entry.value}`,
           alias: entry.alias,
-          highlightTerm: active.query,
+          highlightTerm: match.highlightTerm,
           insertPrefix: active.prefix,
           insertValue: entry.value,
           count: typeof count === 'number' ? count : undefined
@@ -576,10 +655,10 @@ export function getSearchAutocompleteSuggestions(
     })
   } else if (active.kind === 'sort') {
     SORT_ENUM_ITEMS.forEach((entry, index) => {
-      const score = rankMatchScore(needle, entry.value, entry.alias)
-      if (!score) return
+      const match = rankMatchCandidate(needle, active.query, entry.value, entry.alias)
+      if (!match.score) return
       scored.push({
-        score,
+        score: match.score,
         order: index,
         item: {
           id: `sort:${entry.value}`,
@@ -587,7 +666,7 @@ export function getSearchAutocompleteSuggestions(
           icon: 'Sparkles',
           label: `${active.prefix}${entry.value}`,
           alias: entry.alias,
-          highlightTerm: active.query,
+          highlightTerm: match.highlightTerm,
           insertPrefix: active.prefix,
           insertValue: entry.value
         }

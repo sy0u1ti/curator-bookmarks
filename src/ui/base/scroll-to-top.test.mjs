@@ -8,6 +8,7 @@ const { outputFiles } = await build({
     contents: `
       export { computeNextScrollToTopVisible, DEFAULT_SCROLL_TOP_THRESHOLD } from './src/ui/base/ScrollToTopButton';
       export { computeOptionsScrollTopPlacement } from './src/options/components/OptionsScrollToTop';
+      export { scrollThumbLength, mapScrollPosition } from './src/ui/base/scroll-area';
     `,
     loader: 'ts',
     resolveDir: process.cwd()
@@ -34,8 +35,31 @@ const { outputFiles } = await build({
 const {
   computeNextScrollToTopVisible,
   DEFAULT_SCROLL_TOP_THRESHOLD,
+  scrollThumbLength,
+  mapScrollPosition,
   computeOptionsScrollTopPlacement
 } = await import(`data:text/javascript;base64,${Buffer.from(outputFiles[0].text).toString('base64')}`)
+
+test('scroll thumbs fit a short menu, disappear without overflow and remain draggable on long lists', () => {
+  assert.equal(scrollThumbLength(300, 306, 306), 0)
+  assert.equal(scrollThumbLength(300, 306, 307), 120)
+  assert.equal(scrollThumbLength(300, 306, 1224), 75)
+  assert.equal(scrollThumbLength(300, 306, 1_000_000), 32)
+  assert.equal(scrollThumbLength(24, 30, 120), 24)
+  assert.equal(scrollThumbLength(0, 0, 120), 0)
+})
+
+test('scroll offsets and drag positions round-trip over the available travel, including both ends', () => {
+  const range = 4800
+  const travel = 260 - scrollThumbLength(260, 266, 266 + range)
+  for (const offset of [0, 300, 2400, 4800]) {
+    const position = mapScrollPosition(offset, range, travel)
+    assert.equal(mapScrollPosition(position, travel, range), offset)
+  }
+  assert.equal(mapScrollPosition(-10, travel, range), 0)
+  assert.equal(mapScrollPosition(travel + 10, travel, range), range)
+  assert.equal(mapScrollPosition(5, 0, range), 0)
+})
 
 test('scroll-to-top visibility uses threshold hysteresis and respects suppression', () => {
   assert.equal(DEFAULT_SCROLL_TOP_THRESHOLD, 320)
@@ -144,5 +168,17 @@ test('PopupScrollToTop stays in the pane header instead of overlaying bookmark r
     popupCss,
     /\.popup-scroll-top-slot\s*\{[^}]*display:\s*inline-flex;/s,
     'PopupScrollToTop slot should occupy an inline header slot'
+  )
+})
+
+test('EditBookmarkModal excludes out-of-flow curator-scroll-rail from flow height measurement', async () => {
+  const modalsSource = await readFile('src/popup/components/PopupModalsHost.tsx', 'utf8')
+  const editModalStart = modalsSource.indexOf('function EditBookmarkModal(')
+  assert.ok(editModalStart >= 0, 'EditBookmarkModal should exist in PopupModalsHost.tsx')
+  const editModalBlock = modalsSource.slice(editModalStart, editModalStart + 2500)
+  assert.match(
+    editModalBlock,
+    /flowChildren\s*=\s*Array\.from\(modal\.children\)\.filter\([\s\S]*?curator-scroll-rail/,
+    'EditBookmarkModal must ignore sibling .curator-scroll-rail elements to avoid ResizeObserver feedback loops'
   )
 })

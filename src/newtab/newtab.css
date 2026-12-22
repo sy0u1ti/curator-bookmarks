@@ -200,115 +200,10 @@ body {
   will-change: transform;
 }
 
-:is(#newtab-settings-drawer, .newtab-reload-drawer) .settings-drawer-scroll {
-  scrollbar-width: none;
-  -ms-overflow-style: none;
-}
-
 /* Keep controls on the 8px nested inset, but text 12px from the curved edge.
    This does not move the controls or shrink their hit targets. */
 .settings-control-row > :first-child:where(span, label) {
   padding-inline-start: var(--ds-inset-control);
-}
-
-:is(#newtab-settings-drawer, .newtab-reload-drawer) .settings-drawer-scroll::-webkit-scrollbar {
-  width: 0;
-  height: 0;
-}
-
-:is(#newtab-settings-drawer, .newtab-reload-drawer) .settings-drawer-scrollbar {
-  position: absolute;
-  top: 8px;
-  right: 7px;
-  bottom: 16px;
-  z-index: 3;
-  display: flex;
-  width: 14px;
-  justify-content: center;
-  opacity: 0;
-  pointer-events: none;
-  transform: translateX(2px);
-  transition:
-    opacity var(--ds-motion-fast) var(--ds-ease-standard),
-    transform var(--ds-motion-fast) var(--ds-ease-standard);
-}
-
-:is(#newtab-settings-drawer, .newtab-reload-drawer) .settings-drawer-scrollbar[data-visible="true"] {
-  opacity: 0.58;
-  pointer-events: auto;
-  transform: translateX(0);
-}
-
-#newtab-settings-drawer .settings-drawer-scrollbar[data-dragging="true"] {
-  opacity: 0.92;
-}
-
-@media (hover: hover) and (pointer: fine) {
-  #newtab-settings-drawer .settings-drawer-panel:hover .settings-drawer-scrollbar[data-visible="true"] {
-    opacity: 0.92;
-  }
-}
-
-:is(#newtab-settings-drawer, .newtab-reload-drawer) .settings-drawer-scrollbar-track {
-  position: relative;
-  width: 5px;
-  height: 100%;
-  border-radius: var(--ds-radius-full);
-  background: rgba(245, 245, 247, 0.045);
-  box-shadow: inset 0 0 0 1px rgba(245, 245, 247, 0.045);
-  cursor: pointer;
-  touch-action: none;
-  transition:
-    background-color var(--ds-motion-fast) var(--ds-ease-standard),
-    transform var(--ds-motion-fast) var(--ds-ease-standard);
-}
-
-#newtab-settings-drawer .settings-drawer-scrollbar[data-dragging="true"] .settings-drawer-scrollbar-track {
-  transform: scaleX(1.2);
-  background: rgba(245, 245, 247, 0.07);
-}
-
-@media (hover: hover) and (pointer: fine) {
-  #newtab-settings-drawer .settings-drawer-scrollbar-track:hover {
-    transform: scaleX(1.2);
-    background: rgba(245, 245, 247, 0.07);
-  }
-}
-
-:is(#newtab-settings-drawer, .newtab-reload-drawer) .settings-drawer-scrollbar-thumb {
-  position: absolute;
-  top: 0;
-  left: 0;
-  width: 100%;
-  height: 100%;
-  border-radius: inherit;
-  background: rgba(245, 245, 247, 0.42);
-  box-shadow: none;
-  cursor: grab;
-  transform: translate3d(0, 0, 0) scaleY(1);
-  transform-origin: top;
-  transition:
-    background-color var(--ds-motion-fast) var(--ds-ease-standard);
-}
-
-#newtab-settings-drawer .settings-drawer-scrollbar[data-visible="true"] .settings-drawer-scrollbar-thumb,
-#newtab-settings-drawer .settings-drawer-scrollbar[data-dragging="true"] .settings-drawer-scrollbar-thumb {
-  will-change: transform;
-}
-
-#newtab-settings-drawer .settings-drawer-scrollbar[data-dragging="true"] .settings-drawer-scrollbar-thumb {
-  background: rgba(245, 245, 247, 0.64);
-}
-
-@media (hover: hover) and (pointer: fine) {
-  #newtab-settings-drawer .settings-drawer-scrollbar-track:hover .settings-drawer-scrollbar-thumb,
-  #newtab-settings-drawer .settings-drawer-scrollbar-thumb:hover {
-    background: rgba(245, 245, 247, 0.64);
-  }
-}
-
-#newtab-settings-drawer .settings-drawer-scrollbar[data-dragging="true"] .settings-drawer-scrollbar-thumb {
-  cursor: grabbing;
 }
 
 .newtab-app {
@@ -447,12 +342,6 @@ html[data-newtab-solid] .newtab-solid-background-noise {
   #newtab-settings-drawer .settings-tab-panels > .t-tabs-panel[data-ending-style] {
     transition: none !important;
     transform: none;
-  }
-
-  #newtab-settings-drawer .settings-drawer-scrollbar,
-  #newtab-settings-drawer .settings-drawer-scrollbar-track,
-  #newtab-settings-drawer .settings-drawer-scrollbar-thumb {
-    transition: none !important;
   }
 
   .newtab-solid-background-noise,
@@ -1963,51 +1852,6 @@ html[data-newtab-solid] .newtab-solid-background-noise {
   .bookmark-grid {
     grid-template-columns: minmax(0, 1fr);
   }
-}
-
-@supports not selector(::-webkit-scrollbar) {
-  .newtab-shell,
-  .newtab-search-panel-content {
-    scrollbar-color: rgba(245, 245, 247, 0.22) transparent;
-    scrollbar-width: thin;
-  }
-}
-
-.bookmark-menu-surface::-webkit-scrollbar,
-.newtab-search-panel-content::-webkit-scrollbar,
-.newtab-shell::-webkit-scrollbar {
-  width: 8px;
-  height: 8px;
-}
-
-.bookmark-menu-surface::-webkit-scrollbar-button,
-.newtab-search-panel-content::-webkit-scrollbar-button,
-.newtab-shell::-webkit-scrollbar-button {
-  display: none;
-  width: 0;
-  height: 0;
-}
-
-.bookmark-menu-surface::-webkit-scrollbar-track,
-.newtab-search-panel-content::-webkit-scrollbar-track,
-.newtab-shell::-webkit-scrollbar-track {
-  background: transparent;
-}
-
-.bookmark-menu-surface::-webkit-scrollbar-thumb,
-.newtab-search-panel-content::-webkit-scrollbar-thumb,
-.newtab-shell::-webkit-scrollbar-thumb {
-  border: 2px solid transparent;
-  border-radius: var(--ds-radius-full);
-  background: rgba(245, 245, 247, 0.22);
-  background-clip: padding-box;
-}
-
-.bookmark-menu-surface::-webkit-scrollbar-thumb:hover,
-.newtab-search-panel-content::-webkit-scrollbar-thumb:hover,
-.newtab-shell::-webkit-scrollbar-thumb:hover {
-  background: rgba(245, 245, 247, 0.36);
-  background-clip: padding-box;
 }
 
 .newtab-delete-toast {

@@ -1,3 +1,4 @@
+import { scrollAreaRef } from '../../ui/base/scroll-area'
 import { Fragment } from 'react'
 import { CloseButton } from '../../ui/base/CloseButton'
 import { DialogBackdrop, DialogOverlay, DialogPanel } from '../../ui/base/Dialog'
@@ -138,7 +139,7 @@ export function NewtabShortcutsModal() {
           />
         </header>
 
-        <div className="ds-scrollbar min-h-0 flex-1 divide-y divide-ds-border-subtle overflow-y-auto px-4 py-2 sm:px-5">
+        <div ref={scrollAreaRef} className="ds-scrollbar min-h-0 flex-1 divide-y divide-ds-border-subtle overflow-y-auto px-4 py-2 sm:px-5">
           {SHORTCUT_SECTIONS.map((section) => (
             <section
               key={section.id}

@@ -146,7 +146,7 @@ function FeatureSwitchRow({ item }: { item: FeatureSwitchItemState }) {
             {item.label}
           </strong>
           <span
-            className={`${AI_SETTINGS_INLINE_STATUS_CLASS} ${AI_SETTINGS_STATUS_TONE_CLASS[item.statusTone || 'muted']} ${item.status ? '' : 'invisible'}`}
+            className={`${AI_SETTINGS_INLINE_STATUS_CLASS} ${AI_SETTINGS_STATUS_TONE_CLASS[item.statusTone || 'muted']} ${item.status ? 'opacity-100' : 'opacity-0 pointer-events-none'}`}
             role="status"
             aria-hidden={!item.status || undefined}
           >

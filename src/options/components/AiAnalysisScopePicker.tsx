@@ -1,4 +1,5 @@
 import { Button } from '../../ui/base/Button'
+import { RollingNumber } from '../../ui/motion/RollingNumber'
 import { handleAiAnalysisScopePickerOpen } from '../options-controller'
 import { useAiAnalysisScopePicker } from './ai-analysis-status-store.js'
 import {
@@ -25,7 +26,7 @@ export function AiAnalysisScopePickerButton({ className = '' }: { className?: st
       unstyled
     >
       <span className={SCOPE_PICKER_LABEL_CLASS}>{state.label}</span>
-      {state.countLabel ? <span id="ai-scope-count" className="shrink-0 text-xs font-medium text-ds-text-secondary tabular-nums">{state.countLabel}</span> : null}
+      {state.countLabel ? <span id="ai-scope-count" className="shrink-0 text-xs font-medium text-ds-text-secondary tabular-nums"><RollingNumber text={state.countLabel} /></span> : null}
     </Button>
   )
 }

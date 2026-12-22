@@ -1,3 +1,4 @@
+import { useScrollAreaRef } from '../base/scroll-area'
 import { Combobox as BaseCombobox } from '@base-ui/react/combobox'
 import { Dialog as BaseDialog } from '@base-ui/react/dialog'
 import { useEffect, useRef, useState, type ComponentPropsWithoutRef, type ReactNode } from 'react'
@@ -231,6 +232,7 @@ export function ModelSelectorList({
   ...props
 }: ModelSelectorListProps) {
   const listRef = useRef<HTMLDivElement | null>(null)
+  const modelsScrollRef = useScrollAreaRef(listRef)
   useListFlip(listRef, {
     idAttribute: 'data-ai-model-id',
     itemSelector: '[data-ai-model-id]',
@@ -245,7 +247,7 @@ export function ModelSelectorList({
 
   return (
     <BaseCombobox.List
-      ref={listRef}
+      ref={modelsScrollRef}
       data-filtering={query.trim() ? 'true' : undefined}
       className={cx(MODEL_SELECTOR_LIST_CLASS, className)}
       {...props}

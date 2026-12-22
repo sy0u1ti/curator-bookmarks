@@ -154,6 +154,7 @@ export interface PopupBookmarkReorderViewModel {
 export interface PopupSelectionViewModel {
   active: boolean
   allSelected: boolean
+  anchorId?: string
   busy: boolean
   canEnter: boolean
   selectedCount: number

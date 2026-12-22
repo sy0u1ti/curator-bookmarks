@@ -324,3 +324,64 @@ test('scanBookmarksForTrackingUrls flags existing-bookmark duplicate conflicts a
   assert.equal(candidates[2]?.bookmarkId, 'bm-batch-second')
   assert.equal(candidates[2]?.duplicateConflict, 'batch')
 })
+
+test('cleanTrackingUrl unwraps known outbound tracking redirects safely and cleans target params', () => {
+  const zhihuJump = cleanTrackingUrl(
+    'https://link.zhihu.com/?target=https%3A%2F%2Fdocs.example.com%2Fguide%3Futm_source%3Dzhihu%26tab%3Dapi'
+  )
+  assert.equal(zhihuJump.changed, true)
+  assert.equal(zhihuJump.unwrappedRedirect, true)
+  assert.equal(zhihuJump.cleanedUrl, 'https://docs.example.com/guide?tab=api')
+  assert.deepEqual(zhihuJump.removedParams, ['redirect:link.zhihu.com', 'utm_source'])
+
+  const googleJump = cleanTrackingUrl(
+    'https://www.google.com/url?q=https%3A%2F%2Fexample.org%2Fpost%3Ffbclid%3D999&sa=D'
+  )
+  assert.equal(googleJump.cleanedUrl, 'https://example.org/post')
+  assert.equal(googleJump.unwrappedRedirect, true)
+
+  const nestedJump = cleanTrackingUrl(
+    'https://l.facebook.com/l.php?u=https%3A%2F%2Flink.juejin.cn%2F%3Ftarget%3Dhttps%253A%252F%252Fweb.dev%252Fperf%253F_gl%253D1'
+  )
+  assert.equal(nestedJump.cleanedUrl, 'https://web.dev/perf')
+  assert.deepEqual(nestedJump.removedParams, ['redirect:l.facebook.com', 'redirect:link.juejin.cn', '_gl'])
+
+  // Never unwrap unsafe or relative redirect targets
+  const unsafeJump = cleanTrackingUrl('https://link.zhihu.com/?target=javascript%3Aalert(1)')
+  assert.equal(unsafeJump.changed, false)
+  assert.equal(unsafeJump.cleanedUrl, 'https://link.zhihu.com/?target=javascript%3Aalert(1)')
+})
+
+test('cleanTrackingUrl cleans Amazon path /ref= segments and WeChat, Xiaohongshu, Reddit, and Brave rules', () => {
+  const amazonPathOnly = cleanTrackingUrl('https://www.amazon.com/dp/B08N5WRWNW/ref=sr_1_1')
+  assert.equal(amazonPathOnly.changed, true)
+  assert.equal(amazonPathOnly.cleanedUrl, 'https://www.amazon.com/dp/B08N5WRWNW')
+  assert.deepEqual(amazonPathOnly.removedParams, ['path:ref'])
+
+  const wechat = cleanTrackingUrl(
+    'https://mp.weixin.qq.com/s?__biz=MzA1&mid=123&idx=1&sn=abc&chksm=999&scene=21&wx_header=3#wechat_redirect'
+  )
+  assert.equal(
+    wechat.cleanedUrl,
+    'https://mp.weixin.qq.com/s?__biz=MzA1&mid=123&idx=1&sn=abc#wechat_redirect'
+  )
+  assert.deepEqual(wechat.removedParams, ['chksm', 'scene', 'wx_header'])
+
+  const xhs = cleanTrackingUrl(
+    'https://www.xiaohongshu.com/explore/abc123?xsec_token=KEEP_ME&xsec_source=pc_feed&xhsshare=CopyLink&appuid=77'
+  )
+  assert.equal(xhs.cleanedUrl, 'https://www.xiaohongshu.com/explore/abc123?xsec_token=KEEP_ME')
+  assert.deepEqual(xhs.removedParams, ['xsec_source', 'xhsshare', 'appuid'])
+
+  const reddit = cleanTrackingUrl(
+    'https://www.reddit.com/r/typescript/comments/xyz/title/?context=3&share_id=abc&rdt_cid=def'
+  )
+  assert.equal(reddit.cleanedUrl, 'https://www.reddit.com/r/typescript/comments/xyz/title/?context=3')
+  assert.deepEqual(reddit.removedParams, ['share_id', 'rdt_cid'])
+
+  const globalClearUrls = cleanTrackingUrl(
+    'https://example.com/blog?page=2&_gl=1*abc&epik=dj0y&igsh=xyz&li_fat_id=123&stm_source=mail&at_medium=rss'
+  )
+  assert.equal(globalClearUrls.cleanedUrl, 'https://example.com/blog?page=2')
+  assert.deepEqual(globalClearUrls.removedParams, ['_gl', 'epik', 'igsh', 'li_fat_id', 'stm_source', 'at_medium'])
+})

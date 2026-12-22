@@ -1,3 +1,4 @@
+import { scrollAreaRef, useScrollAreaRef } from '../../ui/base/scroll-area'
 import { useMemo, useRef, useState } from 'react'
 import { parsePastedBookmarks } from '../../shared/bookmark-external-import'
 import type { BatchRecycleBookmarkInput } from '../../shared/recycle-bin'
@@ -7,10 +8,13 @@ import { CloseButton } from '../../ui/base/CloseButton'
 import { DialogBackdrop, DialogOverlay, DialogPanel, DialogTitle } from '../../ui/base/Dialog'
 import { Input } from '../../ui/base/Input'
 import { Select } from '../../ui/base/Select'
+import { StableLabel } from '../../ui/base/StatusMessage'
 import { Textarea } from '../../ui/base/Textarea'
 import { BookmarkFavicon } from '../../ui/components/BookmarkFavicon'
 import { Icon } from '../../ui/icons/Icon'
 import { MotionDisclosure } from '../../ui/motion/MotionDisclosure'
+import { RollingNumber } from '../../ui/motion/RollingNumber'
+import { TextSwap } from '../../ui/motion/TextSwap'
 import { useTabSlideDirection } from '../../ui/motion/useTabSlideDirection'
 import { setBookmarkPasteRequest, type BookmarkPasteRequest } from '../newtab-paste-store'
 import { bookmarkPasteLibrary, savePastedBookmarks } from '../pasted-bookmarks'
@@ -36,6 +40,7 @@ export default function NewtabPasteDialog({ request }: { request: BookmarkPasteR
   const savedRef = useRef<BatchRecycleBookmarkInput[]>([])
   const savingRef = useRef<AbortController | null>(null)
   const scrollRef = useRef<HTMLDivElement>(null)
+  const pasteAreaRef = useScrollAreaRef(scrollRef)
   const sourceRef = useRef<HTMLTextAreaElement>(null)
   const titleRef = useRef<HTMLInputElement>(null)
   const folderRef = useRef<HTMLButtonElement>(null)
@@ -160,7 +165,7 @@ export default function NewtabPasteDialog({ request }: { request: BookmarkPasteR
             <CloseButton label="关闭收藏预览" size="icon-sm" variant="ghost" disabled={busy} onClick={requestClose} />
           </header>
 
-          <div ref={scrollRef} className="ds-scrollbar min-h-0 overflow-y-auto overscroll-contain px-4 pb-2 sm:px-5">
+          <div ref={pasteAreaRef} className="ds-scrollbar min-h-0 overflow-y-auto overscroll-contain px-4 pb-2 sm:px-5">
             <MotionDisclosure open={!preview}>
               <Textarea
                 ref={sourceRef}
@@ -191,7 +196,10 @@ export default function NewtabPasteDialog({ request }: { request: BookmarkPasteR
                     className="shrink-0"
                     onClick={() => setExcluded(selected.length === pending.length ? new Set(pending.map(item => item.url)) : new Set())}
                   >
-                    {selected.length === pending.length ? '取消全选' : '全选'}
+                    <StableLabel
+                      text={selected.length === pending.length ? '取消全选' : '全选'}
+                      reserve={['取消全选', '全选']}
+                    />
                   </Button>
                 )}
               </div>
@@ -247,7 +255,7 @@ export default function NewtabPasteDialog({ request }: { request: BookmarkPasteR
             </MotionDisclosure>
           </div>
 
-          <footer className="ds-scrollbar grid max-h-[55dvh] shrink-0 gap-3 overflow-y-auto border-t border-ds-border-subtle px-4 py-4 sm:px-5">
+          <footer ref={scrollAreaRef} className="ds-scrollbar grid max-h-[55dvh] shrink-0 gap-3 overflow-y-auto border-t border-ds-border-subtle px-4 py-4 sm:px-5">
             {error || confirmDiscard ? (
               <p role="alert" className="m-0 text-xs text-ds-danger-text [overflow-wrap:anywhere]">
                 {confirmDiscard ? '关闭会丢弃尚未保存的修改。' : error}
@@ -259,7 +267,7 @@ export default function NewtabPasteDialog({ request }: { request: BookmarkPasteR
                   <Icon name="ArrowLeft" size={15} />上一页
                 </Button>
                 <span className="text-xs tabular-nums text-ds-text-secondary" role="status">
-                  {start + 1}–{start + visibleItems.length} / {items.length}
+                  <RollingNumber text={start + 1} />–<RollingNumber text={start + visibleItems.length} /> / <RollingNumber text={items.length} />
                 </span>
                 <Button variant="ghost" size="sm" disabled={busy || page + 1 === pageCount} onClick={() => showPage(page + 1)}>
                   下一页<Icon name="ArrowRight" size={15} />
@@ -286,8 +294,8 @@ export default function NewtabPasteDialog({ request }: { request: BookmarkPasteR
             )}
             <div className="flex flex-wrap items-center justify-end gap-2">
               {!preview && text.trim() && (
-                <span className="mr-auto text-xs text-ds-text-secondary" role="status">
-                  {items.length ? `识别到 ${items.length} 条链接` : '请粘贴有效的网页链接'}
+                <span className="mr-auto text-xs tabular-nums text-ds-text-secondary" role="status">
+                  <TextSwap animate text={items.length ? `识别到 ${items.length} 条链接` : '请粘贴有效的网页链接'} />
                 </span>
               )}
               {confirmDiscard ? (
@@ -300,12 +308,16 @@ export default function NewtabPasteDialog({ request }: { request: BookmarkPasteR
               ) : (
                 <>
                   <Button variant="ghost" onClick={busy ? () => savingRef.current?.abort() : requestClose}>
-                    {busy ? '停止' : '取消'}
+                    <StableLabel text={busy ? '停止' : '取消'} reserve={['停止', '取消']} />
                   </Button>
                   {preview ? (
                     <Button variant="primary" disabled={busy || !selected.length || !folderId} onClick={() => void save()}>
                       <Icon name="BookmarkPlus" size={16} />
-                      {busy ? `正在保存 ${progress}/${selected.length}` : `保存 ${selected.length} 个书签`}
+                      <StableLabel
+                        className="tabular-nums"
+                        text={busy ? `正在保存 ${progress}/${selected.length}` : `保存 ${selected.length} 个书签`}
+                        reserve={[`正在保存 ${selected.length}/${selected.length}`, `保存 ${selected.length} 个书签`]}
+                      />
                     </Button>
                   ) : (
                     <Button variant="primary" disabled={!items.length} onClick={() => toggleEditor(false)}>

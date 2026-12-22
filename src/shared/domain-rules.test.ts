@@ -200,6 +200,107 @@ test('matchesBookmarkRoutingRule supports domain, url, and title across all oper
   )
 })
 
+test('matchesBookmarkRoutingRule strips pasted URLs in domain rules and supports linear wildcards and diacritics', () => {
+  // Pasted full URL, path, or port in a domain rule still normalizes cleanly to the host
+  const pastedUrlDomain = createBookmarkRoutingRule({
+    enabled: true,
+    name: 'Pasted GitHub Docs',
+    field: 'domain',
+    operator: 'equals',
+    pattern: 'https://www.docs.github.com:443/en/actions?tab=1#top',
+    targetFolderPath: 'Dev / Docs',
+    addTags: []
+  })
+  assert.equal(
+    matchesBookmarkRoutingRule(pastedUrlDomain, { url: 'https://docs.github.com/zh/get-started' }),
+    true
+  )
+  assert.equal(
+    matchesBookmarkRoutingRule(pastedUrlDomain, { url: 'https://evil-docs.github.com/' }),
+    false
+  )
+
+  const pastedPathDomain = createBookmarkRoutingRule({
+    enabled: true,
+    name: 'Pasted Path',
+    field: 'domain',
+    operator: 'endsWith',
+    pattern: 'github.com/openai/codex',
+    targetFolderPath: 'Dev / GitHub',
+    addTags: []
+  })
+  assert.equal(
+    matchesBookmarkRoutingRule(pastedPathDomain, { url: 'https://gist.github.com/user' }),
+    true
+  )
+
+  // Linear '*' wildcard matching across URL and title operators
+  const urlWildcardStartsWith = createBookmarkRoutingRule({
+    enabled: true,
+    name: 'GitHub Issues Wildcard',
+    field: 'url',
+    operator: 'startsWith',
+    pattern: 'https://github.com/*/issues',
+    targetFolderPath: 'Dev / Issues',
+    addTags: ['issue']
+  })
+  assert.equal(
+    matchesBookmarkRoutingRule(urlWildcardStartsWith, { url: 'https://github.com/openai/codex/issues/42' }),
+    true
+  )
+  assert.equal(
+    matchesBookmarkRoutingRule(urlWildcardStartsWith, { url: 'https://github.com/openai/codex/pulls/42' }),
+    false
+  )
+
+  const urlWildcardEquals = createBookmarkRoutingRule({
+    enabled: true,
+    name: 'Exact Docs Wildcard',
+    field: 'url',
+    operator: 'equals',
+    pattern: 'https://*.example.com/docs',
+    targetFolderPath: 'Docs',
+    addTags: []
+  })
+  assert.equal(
+    matchesBookmarkRoutingRule(urlWildcardEquals, { url: 'https://api.example.com/docs' }),
+    true
+  )
+  assert.equal(
+    matchesBookmarkRoutingRule(urlWildcardEquals, { url: 'https://api.example.com/docs/v2' }),
+    false
+  )
+
+  const titleWildcardAndDiacritic = createBookmarkRoutingRule({
+    enabled: true,
+    name: 'RFC Draft Title',
+    field: 'title',
+    operator: 'contains',
+    pattern: 'cafe*draft',
+    targetFolderPath: 'Design',
+    addTags: []
+  })
+  assert.equal(
+    matchesBookmarkRoutingRule(titleWildcardAndDiacritic, { title: 'Q4 Café Architecture Draft v2' }),
+    true
+  )
+
+  // Pathological repeated '*' pattern stays linear without ReDoS stall
+  const adversarialRule = createBookmarkRoutingRule({
+    enabled: true,
+    name: 'Adversarial Wildcard',
+    field: 'url',
+    operator: 'equals',
+    pattern: 'a*a*a*a*a*a*a*a*a*a*b',
+    targetFolderPath: 'Test',
+    addTags: []
+  })
+  assert.equal(
+    matchesBookmarkRoutingRule(adversarialRule, { url: `${'a'.repeat(5000)}c` }),
+    false
+  )
+})
+
 test('matchesBookmarkRoutingRule enforces dot-boundary matching for domain rules', () => {
   const patterns = ['x.com', '.x.com', '*.x.com']
   const operators: Array<'endsWith' | 'contains'> = ['endsWith', 'contains']

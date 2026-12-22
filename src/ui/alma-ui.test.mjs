@@ -6,8 +6,23 @@ async function load(entry) {
   const { outputFiles } = await build({ entryPoints: [entry], bundle: true, write: false, platform: 'node', format: 'esm' })
   return import(`data:text/javascript;base64,${Buffer.from(outputFiles[0].text).toString('base64')}`)
 }
-const { searchSettings, resolveSettingsSearchTarget, SETTINGS_SEARCH_ITEMS } = await load('src/options/settings-search.ts')
+const { searchSettings, getSettingsHighlightTerms, resolveSettingsSearchTarget, SETTINGS_SEARCH_ITEMS } = await load('src/options/settings-search.ts')
 const { synchronizeAmbientAnimations } = await load('src/shared/ambient-motion.ts')
+const { splitHighlightText } = await load('src/ui/base/HighlightedText.tsx')
+
+test('settings lookup supports pinyin, initials, abbreviations, typo tolerance and diacritic highlights', () => {
+  assert.equal(searchSettings('tongbu')[0].id, 'backup:sync')
+  assert.equal(searchSettings('kjj')[0].id, 'general:shortcuts')
+  assert.equal(searchSettings('guangbiao')[0].id, 'general:input-caret')
+  assert.equal(searchSettings('shorcut')[0].id, 'general:shortcuts')
+  assert.ok(searchSettings('webdv').some((item) => item.id === 'backup:sync'))
+  assert.ok(getSettingsHighlightTerms('同步', 'tongbu').includes('同步'))
+  const foldedParts = splitHighlightText('Pokémon Café Menu', ['pokemon', 'cafe'])
+  assert.deepEqual(
+    foldedParts.filter((part) => part.highlight).map((part) => part.text),
+    ['Pokémon', 'Café']
+  )
+})
 
 test('settings lookup ranks public labels, accepts normalized aliases and requires every query term', () => {
   assert.equal(searchSettings('光标')[0].id, 'general:input-caret')

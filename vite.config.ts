@@ -355,6 +355,7 @@ function sharedSearchUtilsChunks(id: string): string | undefined {
     normalizedId.includes('/src/shared/search/date.ts') ||
     normalizedId.includes('/src/shared/search/content-identity.ts') ||
     normalizedId.includes('/src/shared/search/frecency.ts') ||
+    normalizedId.includes('/src/shared/search/fuzzy-title.ts') ||
     normalizedId.includes('/src/shared/search/scheduler.ts') ||
     normalizedId.includes('/src/shared/search/pinyin-match.ts')
   ) {

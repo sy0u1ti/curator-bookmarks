@@ -40,7 +40,9 @@ import {
   CURATOR_DATA_DB_NAME,
   CURATOR_DATA_DB_VERSION,
   CURATOR_DATA_STORES,
+  readCuratorDataStore,
   readCuratorDataStoreMeta,
+  resetCuratorDataDbForTest,
   setCuratorDataDbFailureForTest
 } from './repositories/curator-data-db.js'
 import { applyBookmarkTagRecordsDeltaInRepository } from './repositories/tag-repository.js'
@@ -1467,4 +1469,49 @@ test('compactContentFullTextStorage prunes orphan full-text blobs, compresses le
   )
   assert.equal(Object.keys(polluted.records).length, 0)
   assert.equal(({} as { snapshotId?: string }).snapshotId, undefined)
+})
+
+test('curator-data-db transparently reconnects once when a cached IDBDatabase throws InvalidStateError on closing', async () => {
+  resetCuratorDataDbForTest()
+  const baseFactory = new IDBFactory()
+  let openCalls = 0
+  let simulatedStaleOnce = false
+  const originalIndexedDb = globalThis.indexedDB
+
+  Object.defineProperty(globalThis, 'indexedDB', {
+    configurable: true,
+    value: {
+      open: (name: string, version?: number) => {
+        openCalls += 1
+        const request = baseFactory.open(name, version)
+        if (openCalls === 1) {
+          request.addEventListener('success', () => {
+            const db = request.result
+            const originalTransaction = db.transaction.bind(db)
+            db.transaction = ((storeNames: string | string[], mode?: IDBTransactionMode) => {
+              if (!simulatedStaleOnce) {
+                simulatedStaleOnce = true
+                throw new DOMException('Failed to execute transaction: The database connection is closing.', 'InvalidStateError')
+              }
+              return originalTransaction(storeNames, mode)
+            }) as typeof db.transaction
+          })
+        }
+        return request
+      }
+    }
+  })
+
+  try {
+    const records = await readCuratorDataStore(CURATOR_DATA_STORES.bookmarkTags)
+    assert.deepEqual(records, [])
+    assert.equal(simulatedStaleOnce, true, 'stale closing error should have been triggered once')
+    assert.equal(openCalls, 2, 'curator-data-db should invalidate the stale handle and reopen cleanly')
+  } finally {
+    resetCuratorDataDbForTest()
+    Object.defineProperty(globalThis, 'indexedDB', {
+      configurable: true,
+      value: originalIndexedDb
+    })
+  }
 })

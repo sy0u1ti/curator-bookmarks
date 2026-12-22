@@ -1,3 +1,4 @@
+import { scrollAreaRef, useScrollAreaRef } from '../../ui/base/scroll-area'
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react'
 import { STORAGE_KEYS } from '../../shared/constants'
 import { getSnapshotFaviconSrc, isSafeSnapshotExternalUrl } from '../../shared/content-snapshot-reader'
@@ -30,7 +31,7 @@ import { SkeletonList } from '../../ui/base/SkeletonList'
 import { Tooltip } from '../../ui/base/Tooltip'
 import { cx } from '../../ui/base/utils'
 import { Icon } from '../../ui/icons/Icon'
-import { NumberPop } from '../../ui/motion/NumberPop'
+import { RollingNumber } from '../../ui/motion/RollingNumber'
 import { useListExit } from '../../ui/motion/useListExit'
 import { getPopupQuicklinkView, usePopupModalsView } from '../popup-controller-store'
 import { isPopupInboxOpen, setPopupInboxOpen, usePopupInboxOpen } from '../popup-inbox-state'
@@ -297,7 +298,7 @@ export function PopupInboxPill() {
     >
       <Icon name="Inbox" size={12} aria-hidden="true" className="shrink-0" />
       <span>Inbox ·</span>
-      <NumberPop text={pendingCount} />
+      <RollingNumber text={pendingCount} />
       <span className="alt-shortcut-badge" data-alt-hint-key="B" aria-hidden="true">B</span>
     </button>
   )
@@ -324,7 +325,7 @@ export function PopupInboxTrigger() {
       onClick={() => setPopupInboxOpen(!open)}
     >
       <Icon name="Inbox" size={16} aria-hidden="true" />
-      {pendingCount > 0 ? <NumberPop text={pendingCount} className={open ? undefined : 'text-ds-warning-text'} /> : null}
+      {pendingCount > 0 ? <RollingNumber text={pendingCount} className={open ? undefined : 'text-ds-warning-text'} /> : null}
       <span className="alt-shortcut-badge" data-alt-hint-key="B" aria-hidden="true">B</span>
     </Button>
   )
@@ -346,6 +347,7 @@ export function PopupInboxTriagePanel({
   const runnerRef = useRef(createInboxSerialRunner())
   const panelRef = useRef<HTMLElement | null>(null)
   const listRef = useRef<HTMLDivElement | null>(null)
+  const listAreaRef = useScrollAreaRef(listRef)
   const mountedRef = useRef(true)
   const folderLoadIdRef = useRef(0)
   const initialFocusedRef = useRef(false)
@@ -649,7 +651,7 @@ export function PopupInboxTriagePanel({
           <Icon name="Inbox" size={14} className="shrink-0 text-ds-warning-text" aria-hidden="true" />
           <span className="truncate text-xs font-semibold text-ds-text-primary">待整理</span>
           <span className="inline-flex h-5 min-w-[2.5ch] items-center justify-center rounded-full bg-ds-warning-soft px-1.5 text-[11px] font-medium tabular-nums text-ds-warning-text">
-            <NumberPop text={pendingItems.length} />
+            <RollingNumber text={pendingItems.length} />
           </span>
         </div>
         <div className="flex shrink-0 items-center gap-1">
@@ -679,7 +681,7 @@ export function PopupInboxTriagePanel({
         </div>
       </header>
 
-      <div ref={listRef} role="list" className="ds-scrollbar flex min-h-0 flex-1 flex-col gap-1 overflow-y-auto p-1.5 [scrollbar-gutter:stable]">
+      <div ref={listAreaRef} role="list" className="ds-scrollbar flex min-h-0 flex-1 flex-col gap-1 overflow-y-auto p-1.5 [scrollbar-gutter:stable]">
         {!snapshot.loaded ? (
           <SkeletonList variant="compact-rows" rows={4} label="正在读取待整理…" className="p-1" />
         ) : snapshot.loadError ? (
@@ -816,20 +818,20 @@ export function PopupInboxTriagePanel({
                     </button>
 
                     {isAnalyzing ? (
-                      <span className="inline-flex h-5 shrink-0 items-center gap-1 rounded-full bg-ds-accent-soft px-2 text-[11px] font-medium leading-none text-ds-accent-text">
+                      <span className="inline-flex h-5 shrink-0 items-center gap-1 rounded-full bg-ds-accent-soft px-2 text-[11px] font-medium leading-none text-ds-accent-text animate-[curator-value-fade_var(--text-swap-dur)_var(--text-swap-ease)_both] motion-reduce:animate-none">
                         <Icon name="LoaderCircle" size={11} className="animate-spin motion-reduce:animate-none" aria-hidden="true" />
                         <span className="@max-[380px]/popup:hidden">分析中</span>
                       </span>
                     ) : recommendedLabel ? (
                       <span
                         title={recommendedPath}
-                        className="inline-flex h-5 max-w-[128px] shrink-0 items-center gap-1 rounded-full border border-ds-border-subtle bg-ds-surface-1 px-2 text-[11px] font-medium leading-none text-ds-text-secondary @max-[380px]/popup:max-w-[74px]"
+                        className="inline-flex h-5 max-w-[128px] shrink-0 items-center gap-1 rounded-full border border-ds-border-subtle bg-ds-surface-1 px-2 text-[11px] font-medium leading-none text-ds-text-secondary animate-[curator-value-fade_var(--text-swap-dur)_var(--text-swap-ease)_both] motion-reduce:animate-none @max-[380px]/popup:max-w-[74px]"
                       >
                         <Icon name="Folder" size={11} className="shrink-0 text-ds-text-muted" aria-hidden="true" />
                         <span className="truncate">{recommendedLabel}</span>
                       </span>
                     ) : isFailed ? (
-                      <span className="inline-flex h-5 shrink-0 items-center rounded-full bg-ds-danger-soft px-2 text-[11px] font-medium leading-none text-ds-danger-text @max-[380px]/popup:hidden">
+                      <span className="inline-flex h-5 shrink-0 items-center rounded-full bg-ds-danger-soft px-2 text-[11px] font-medium leading-none text-ds-danger-text animate-[curator-value-fade_var(--text-swap-dur)_var(--text-swap-ease)_both] motion-reduce:animate-none @max-[380px]/popup:hidden">
                         待重试
                       </span>
                     ) : null}
@@ -905,7 +907,7 @@ export function PopupInboxTriagePanel({
                           className="h-7 text-xs"
                           autoFocus
                         />
-                        <div role="tree" aria-label="选择目标目录" className="ds-scrollbar max-h-[188px] overflow-y-auto [scrollbar-gutter:stable]">
+                        <div ref={scrollAreaRef} role="tree" aria-label="选择目标目录" className="ds-scrollbar max-h-[188px] overflow-y-auto [scrollbar-gutter:stable]">
                           <PopupFolderPicker
                             state={pickerState}
                             onClearQuery={() => setFolderQuery('')}

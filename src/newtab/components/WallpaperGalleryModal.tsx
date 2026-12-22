@@ -1,3 +1,4 @@
+import { useScrollAreaRef } from '../../ui/base/scroll-area'
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type SyntheticEvent } from 'react'
 import { Button } from '../../ui/base/Button'
 import { CloseButton } from '../../ui/base/CloseButton'
@@ -961,6 +962,8 @@ export function WallpaperGalleryModal({
     setGridScrollElement(node)
   }, [])
 
+  const gridAreaRef = useScrollAreaRef(handleGridScrollRef)
+
   const clearScrollPause = useCallback(() => {
     if (scrollPauseTimerRef.current !== null) {
       globalThis.clearTimeout(scrollPauseTimerRef.current)
@@ -1880,7 +1883,7 @@ export function WallpaperGalleryModal({
         </div>
 
         <div
-          ref={handleGridScrollRef}
+          ref={gridAreaRef}
           id="wallpaper-gallery-grid"
           role="tabpanel"
           aria-label={activeCategoryMeta?.label || '精选图库'}

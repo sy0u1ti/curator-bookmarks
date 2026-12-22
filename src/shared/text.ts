@@ -1,7 +1,78 @@
 const NON_ASCII_PATTERN = /[^\x00-\x7F]/
+const LATIN_DIACRITIC_TEST_PATTERN = /[\u00C0-\u024F\u1E00-\u1EFF\u0300-\u036F]/
+const LATIN_DIACRITIC_SPAN_PATTERN = /[\u00C0-\u024F\u1E00-\u1EFF\u0300-\u036F]+/g
+const COMBINING_DIACRITICAL_PATTERN = /[\u0300-\u036F]+/g
+const LATIN_SPECIAL_FOLD_MAP: Record<string, string> = {
+  ß: 'ss',
+  ẞ: 'SS',
+  æ: 'ae',
+  Æ: 'AE',
+  œ: 'oe',
+  Œ: 'OE',
+  ø: 'o',
+  Ø: 'O',
+  ł: 'l',
+  Ł: 'L',
+  đ: 'd',
+  Đ: 'D',
+  ð: 'd',
+  Ð: 'D',
+  þ: 'th',
+  Þ: 'TH'
+}
+const SIMPLE_FILTER_TOKEN_PATTERN = /(?:(-)?(?:"([^"]*)(?:"|$)|'([^']*)')|(\S+))/g
 const ASCII_COMPACT_STRIP_PATTERN = /[^a-z0-9+#]+/g
 const UNICODE_COMPACT_STRIP_PATTERN = /[^\p{L}\p{N}+#]+/gu
 const WHITESPACE_COLLAPSE_PATTERN = /[\t\r\n\f\v\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000\ufeff]| {2}/
+
+/**
+ * Folds Latin diacritics and common ligatures to plain ASCII equivalents
+ * (inspired by Lucene ASCIIFoldingFilter / Meilisearch Charabia) while leaving
+ * CJK characters, Japanese kana voicing marks (dakuten/handakuten), and Hangul
+ * completely untouched.
+ */
+export function foldSearchDiacritics(value: string): string {
+  if (!value || !LATIN_DIACRITIC_TEST_PATTERN.test(value)) {
+    return value
+  }
+  return value.replace(LATIN_DIACRITIC_SPAN_PATTERN, (segment) => {
+    let out = ''
+    for (const ch of segment) {
+      const mapped = LATIN_SPECIAL_FOLD_MAP[ch]
+      if (mapped) {
+        out += mapped
+      } else {
+        out += ch.normalize('NFD').replace(COMBINING_DIACRITICAL_PATTERN, '')
+      }
+    }
+    return out
+  })
+}
+
+export function parseSimpleFilterQuery(rawQuery: string): { include: string[]; exclude: string[] } {
+  const include: string[] = []
+  const exclude: string[] = []
+  const input = String(rawQuery ?? '').trim()
+  if (!input) {
+    return { include, exclude }
+  }
+  SIMPLE_FILTER_TOKEN_PATTERN.lastIndex = 0
+  let match: RegExpExecArray | null
+  while ((match = SIMPLE_FILTER_TOKEN_PATTERN.exec(input)) !== null) {
+    const quoted = match[2] ?? match[3]
+    if (quoted !== undefined) {
+      const value = foldSearchDiacritics(quoted).trim().toLowerCase()
+      if (value) (match[1] ? exclude : include).push(value)
+      continue
+    }
+    const rawToken = match[4] ?? ''
+    if (!rawToken || rawToken === '-') continue
+    const negated = rawToken.startsWith('-') && rawToken.length > 1
+    const value = foldSearchDiacritics(negated ? rawToken.slice(1) : rawToken).trim().toLowerCase()
+    if (value) (negated ? exclude : include).push(value)
+  }
+  return { include, exclude }
+}
 
 export function normalizeText(value: unknown): string {
   if (!value) {
@@ -44,7 +115,7 @@ export function normalizeSearchTextCompact(value: unknown): string {
       .toLowerCase()
       .replace(ASCII_COMPACT_STRIP_PATTERN, '')
   }
-  return normalizeText(stripCommonUrlPrefix(raw.normalize('NFKC')))
+  return normalizeText(stripCommonUrlPrefix(foldSearchDiacritics(raw.normalize('NFKC'))))
     .replace(UNICODE_COMPACT_STRIP_PATTERN, '')
     .trim()
 }

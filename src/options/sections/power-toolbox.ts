@@ -81,6 +81,8 @@ export interface RoutingRulePreset {
   pattern: string
   targetFolderPath: string
   addTags: string[]
+  autoCaptureSnapshot?: boolean
+  autoAddToReadLater?: boolean
 }
 
 export const ROUTING_RULE_PRESETS: readonly RoutingRulePreset[] = [
@@ -93,6 +95,18 @@ export const ROUTING_RULE_PRESETS: readonly RoutingRulePreset[] = [
     pattern: 'github.com',
     targetFolderPath: '开发/GitHub',
     addTags: ['GitHub', '开源']
+  },
+  {
+    id: 'preset-longread-archive',
+    label: '长文自动留底',
+    name: '博客长文自动快照并稍后读',
+    field: 'url',
+    operator: 'contains',
+    pattern: '/blog/',
+    targetFolderPath: '深度阅读',
+    addTags: ['长文'],
+    autoCaptureSnapshot: true,
+    autoAddToReadLater: true
   },
   {
     id: 'preset-bilibili',

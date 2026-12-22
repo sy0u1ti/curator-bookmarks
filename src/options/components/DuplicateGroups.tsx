@@ -272,8 +272,11 @@ const DuplicateGroupCard = memo(function DuplicateGroupCard({
       <div className={GROUP_HEADER_CLASS}>
         <div className={GROUP_COPY_CLASS}>
           <strong className={GROUP_TITLE_CLASS} title={group.displayUrl}>{group.displayUrl}</strong>
-          <p className={`${GROUP_SUBTITLE_CLASS} tabular-nums ${keepCount === 0 ? 'text-ds-danger-text' : ''}`}>
-            {selectedCount > 0 ? `已选 ${selectedCount} 条，保留 ${keepCount} 条` : `${group.items.length} 个副本，分布在 ${group.folders.length} 个文件夹`}
+          <p className={`${GROUP_SUBTITLE_CLASS} tabular-nums transition-colors duration-ds-fast ease-ds-standard motion-reduce:transition-none ${keepCount === 0 ? 'text-ds-danger-text' : ''}`}>
+            <TextSwap
+              animate
+              text={selectedCount > 0 ? `已选 ${selectedCount} 条，保留 ${keepCount} 条` : `${group.items.length} 个副本，分布在 ${group.folders.length} 个文件夹`}
+            />
           </p>
         </div>
         <Button
@@ -349,7 +352,7 @@ function DuplicateItemRow({
       <div className={ITEM_COPY_CLASS}>
         <div className={ITEM_META_CLASS}>
           <strong className={ITEM_TITLE_CLASS} title={`${item.title || '未命名书签'}\n${item.url}`}>{item.title || '未命名书签'}</strong>
-          <span className={`inline-flex h-5 w-fit items-center justify-center justify-self-end rounded-full border px-2 text-[11px] font-medium leading-none ${selected ? 'border-ds-danger/35 bg-ds-danger-soft text-ds-danger-text' : recommended ? 'border-ds-success/30 bg-ds-success-soft text-ds-success-text' : 'border-ds-border-subtle bg-ds-surface-2 text-ds-text-muted'}`}>
+          <span className={`inline-flex h-5 w-fit items-center justify-center justify-self-end rounded-full border px-2 text-[11px] font-medium leading-none transition-colors duration-ds-fast ease-ds-standard motion-reduce:transition-none ${selected ? 'border-ds-danger/35 bg-ds-danger-soft text-ds-danger-text' : recommended ? 'border-ds-success/30 bg-ds-success-soft text-ds-success-text' : 'border-ds-border-subtle bg-ds-surface-2 text-ds-text-muted'}`}>
             <StableLabel
               text={selected ? '待删除' : recommended ? '推荐保留' : '保留'}
               reserve={['推荐保留', '待删除', '保留']}

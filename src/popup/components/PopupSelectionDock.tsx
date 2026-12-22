@@ -1,15 +1,18 @@
 import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react'
 import { shouldSkipMotion } from '../../shared/motion'
 import { Button } from '../../ui/base/Button'
+import { StableLabel } from '../../ui/base/StatusMessage'
 import { Tooltip } from '../../ui/base/Tooltip'
 import { Icon } from '../../ui/icons/Icon'
-import { NumberPop } from '../../ui/motion/NumberPop'
+import { preloadPopupAiContextPack } from '../popup-ai-context-preload'
+import { RollingNumber } from '../../ui/motion/RollingNumber'
 import { isKeyboardMotionInput, readBoxRect, waitForElementAnimations } from '../../ui/motion/continuity'
 import { flyIcon } from '../../ui/motion/icon-flight'
 import type { PopupContentMainRowViewModel, PopupSelectionViewModel } from './PopupViewModels'
 
 export interface PopupSelectionDockHandlers {
   onBatchAddReadLaterSelected?: () => void
+  onBatchAiContextSelected?: () => void
   onBatchCopyMarkdownSelected?: () => void
   onBatchDeleteSelected?: () => void
   onBatchMoveSelected?: (returnFocusElement?: HTMLElement | null) => void
@@ -168,7 +171,7 @@ export function PopupSelectionDock({
         {hasSelected ? (
           <>
             <span className="@max-[460px]/selection:hidden">已选 </span>
-            <NumberPop animate className="popup-selection-total" text={activeSelection.selectedCount} />
+            <RollingNumber className="popup-selection-total" text={activeSelection.selectedCount} />
             <span className="@max-[460px]/selection:hidden"> 项</span>
           </>
         ) : (
@@ -189,7 +192,7 @@ export function PopupSelectionDock({
             onClick={() => handlers?.onToggleSelectAll?.()}
             unstyled
           >
-            {activeSelection.allSelected ? '取消' : '全选'}
+            <StableLabel text={activeSelection.allSelected ? '取消' : '全选'} reserve={['取消', '全选']} />
           </Button>
         </Tooltip>
         <Tooltip content="在标签页组中打开已选书签 (G)" side="top">
@@ -218,6 +221,22 @@ export function PopupSelectionDock({
           >
             <Icon name="Clock" size={13} aria-hidden="true" />
             <span className="@max-[720px]/selection:hidden">稍后读</span>
+          </Button>
+        </Tooltip>
+        <Tooltip content="打包已选书签给 AI（含摘要、划线与正文快照）" side="top">
+          <Button
+            id="popup-selection-ai-context"
+            className="popup-selection-dock-btn popup-selection-dock-secondary"
+            type="button"
+            aria-label="打包已选书签给 AI"
+            disabled={activeSelection.busy || !hasSelected}
+            onPointerEnter={preloadPopupAiContextPack}
+            onFocus={preloadPopupAiContextPack}
+            onClick={() => handlers?.onBatchAiContextSelected?.()}
+            unstyled
+          >
+            <Icon name="Package" size={13} aria-hidden="true" />
+            <span className="@max-[720px]/selection:hidden">给 AI</span>
           </Button>
         </Tooltip>
         <Tooltip content="复制已选书签为 Markdown" side="top">

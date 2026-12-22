@@ -1,9 +1,11 @@
+import { scrollAreaRef } from '../../ui/base/scroll-area'
 import { useState } from 'react'
 import { Button } from '../../ui/base/Button'
 import { CloseButton } from '../../ui/base/CloseButton'
 import { OptionActionsMenu, type OptionMenuAction } from '../../ui/base/OptionActionsMenu'
 import { Tooltip } from '../../ui/base/Tooltip'
 import { DialogBackdrop, DialogOverlay, DialogPanel, DialogTitle } from '../../ui/base/Dialog'
+import { cx } from '../../ui/base/utils'
 import { Icon } from '../../ui/icons/Icon'
 import {
   closeTransientPopup,
@@ -11,10 +13,13 @@ import {
   isSidePanelSurface,
   openBookmarkManagerWorkspace,
   openBookmarkSidePanel,
+  openBundleArchiveWorkspace,
   openExtensionManagement,
   openPageArchiveWorkspace
 } from '../../shared/extension-surfaces'
-import { getPopupCurrentBookmarkManagerTarget } from '../popup-controller'
+import { getPopupCurrentBookmarkManagerTarget, openCurrentPopupViewAiContextPack } from '../popup-controller'
+import { preloadPopupAiContextPack } from '../popup-ai-context-preload'
+import { closePopupAiContextPack, usePopupAiContextPackOpen } from '../popup-ai-context-store'
 import { setPopupKeyboardHelpOpen, usePopupKeyboardHelpOpen } from '../popup-workspace-state'
 
 export const HERO_NARROW_HIDDEN_CLASS = '@max-[390px]/popup:hidden'
@@ -84,7 +89,7 @@ export function PopupKeyboardHelpDialog() {
           </DialogTitle>
           <CloseButton label="关闭键盘帮助" size="icon-sm" variant="ghost" iconSize={16} onClick={() => setPopupKeyboardHelpOpen(false)} />
         </header>
-        <div className="popup-kbd-help-body ds-scrollbar min-h-0 flex-1 overflow-y-auto overscroll-contain px-4">
+        <div ref={scrollAreaRef} className="popup-kbd-help-body ds-scrollbar min-h-0 flex-1 overflow-y-auto overscroll-contain px-4">
           <div className="grid divide-y divide-ds-border-subtle">
             {shortcutGroups.map((group) => (
               <section className="grid gap-1 py-3 first:pt-1" key={group.title} aria-label={group.title}>
@@ -134,6 +139,7 @@ export function PopupKeyboardHelpButton({ className }: { className?: string } = 
 }
 
 export function PopupWorkspaceTools() {
+  const aiContextPackOpen = usePopupAiContextPackOpen()
   const [opening, setOpening] = useState(false)
   const [error, setError] = useState<{ message: string; manageExtension?: boolean } | null>(null)
   async function openPanel() {
@@ -165,8 +171,22 @@ export function PopupWorkspaceTools() {
     setError(null)
     void openPageArchiveWorkspace().catch(reason => setError({ message: reason.message }))
   }
+  function openBundleArchive() {
+    setError(null)
+    void openBundleArchiveWorkspace().catch(reason => setError({ message: reason.message }))
+  }
+  function toggleAiContextPack() {
+    setError(null)
+    if (aiContextPackOpen) {
+      closePopupAiContextPack()
+      return
+    }
+    openCurrentPopupViewAiContextPack()
+  }
   const toolActions: OptionMenuAction[] = [
+    { id: 'ai-context-pack', label: aiContextPackOpen ? '返回书签列表' : '打包当前列表给 AI', icon: 'Package', onSelect: toggleAiContextPack },
     { id: 'archive', label: '存档当前页面', icon: 'Save', onSelect: openArchive },
+    { id: 'bundle-archive', label: '多页带目录打包', icon: 'Layers', onSelect: openBundleArchive },
     ...(isOptionsSurface() ? [] : [{ id: 'full-manager', label: '全页书签管理', icon: 'Maximize2' as const, onSelect: () => void openFullManager() }])
   ]
   const narrowActions: OptionMenuAction[] = [
@@ -176,6 +196,24 @@ export function PopupWorkspaceTools() {
 
   return (
     <div className="relative flex items-center gap-1">
+      <Tooltip content={aiContextPackOpen ? '返回书签列表' : '打包当前列表给 AI'} side="bottom">
+        <Button
+          id="open-ai-context-pack"
+          className={cx(
+            HERO_COMPACT_HIDDEN_CLASS,
+            aiContextPackOpen && 'bg-ds-accent-soft text-ds-accent-text hover:bg-ds-accent-soft hover:text-ds-accent-text'
+          )}
+          size="icon-sm"
+          variant="ghost"
+          aria-pressed={aiContextPackOpen}
+          aria-label={aiContextPackOpen ? '返回书签列表' : '打包当前列表给 AI'}
+          onPointerEnter={preloadPopupAiContextPack}
+          onFocus={preloadPopupAiContextPack}
+          onClick={toggleAiContextPack}
+        >
+          <Icon name="Package" size={16} />
+        </Button>
+      </Tooltip>
       <Tooltip content="存档当前页面" side="bottom"><Button id="open-page-archive" className={HERO_COMPACT_HIDDEN_CLASS} size="icon-sm" variant="ghost" aria-label="存档当前页面" onClick={openArchive}><Icon name="Save" size={16} /></Button></Tooltip>
       {!isSidePanelSurface() && <Tooltip content="打开常驻书签侧栏" side="bottom"><Button id="open-side-panel" size="icon-sm" variant="ghost" aria-label="打开常驻书签侧栏" disabled={opening} onClick={() => void openPanel()}><Icon name="PanelRight" size={16} /></Button></Tooltip>}
       {!isOptionsSurface() && <Tooltip content="全页书签管理" side="bottom"><Button id="open-bookmark-manager" className={HERO_COMPACT_HIDDEN_CLASS} size="icon-sm" variant="ghost" aria-label="在全页管理书签" onClick={() => void openFullManager()}><Icon name="Maximize2" size={15} /></Button></Tooltip>}

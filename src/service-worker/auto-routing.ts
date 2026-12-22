@@ -70,6 +70,8 @@ export interface AutoRoutingResult {
   movedToFolderId?: string
   targetFolderPath?: string
   appliedTags: string[]
+  autoCaptureSnapshot?: boolean
+  autoAddToReadLater?: boolean
 }
 
 export interface AutoRoutingDependencies {
@@ -443,7 +445,7 @@ async function applyAutoRoutingForBookmarkInternal(
   const bookmarkMatchInput = { title: String(bookmark.title || ''), url: bookmarkUrl }
   const bookmarkTagTarget = { id: bookmarkId, title: String(bookmark.title || ''), url: bookmarkUrl }
 
-  // Fast path: folder-only rules are untouched by tag governance, so skip extra rule reads.
+  // Fast path: folder-only / tiered-action rules are untouched by tag governance, so skip extra rule reads.
   if (matchedRule.addTags.length === 0) {
     let movedToFolderId: string | undefined
     const targetFolderPath = matchedRule.targetFolderPath.trim()
@@ -454,12 +456,16 @@ async function applyAutoRoutingForBookmarkInternal(
         movedToFolderId = targetFolderId
       }
     }
+    const hasTieredAction = Boolean(matchedRule.autoCaptureSnapshot || matchedRule.autoAddToReadLater)
+    const applied = Boolean(movedToFolderId || hasTieredAction)
     return {
-      applied: Boolean(movedToFolderId),
-      ruleId: movedToFolderId ? matchedRule.id : undefined,
+      applied,
+      ruleId: applied ? matchedRule.id : undefined,
       movedToFolderId,
       targetFolderPath: movedToFolderId ? targetFolderPath : undefined,
-      appliedTags: []
+      appliedTags: [],
+      ...(matchedRule.autoCaptureSnapshot ? { autoCaptureSnapshot: true } : null),
+      ...(matchedRule.autoAddToReadLater ? { autoAddToReadLater: true } : null)
     }
   }
 
@@ -485,11 +491,14 @@ async function applyAutoRoutingForBookmarkInternal(
   }
   const activeRule: BookmarkRoutingRule = selectedRule
   if (!needsFolderMove) {
-    const applied = directAppliedTags.length > 0
+    const hasTieredAction = Boolean(activeRule.autoCaptureSnapshot || activeRule.autoAddToReadLater)
+    const applied = directAppliedTags.length > 0 || hasTieredAction
     return {
       applied,
       ruleId: applied ? activeRule.id : undefined,
-      appliedTags: directAppliedTags
+      appliedTags: directAppliedTags,
+      ...(activeRule.autoCaptureSnapshot ? { autoCaptureSnapshot: true } : null),
+      ...(activeRule.autoAddToReadLater ? { autoAddToReadLater: true } : null)
     }
   }
 
@@ -529,13 +538,16 @@ async function applyAutoRoutingForBookmarkInternal(
     }
   }
 
-  const applied = Boolean(movedToFolderId || appliedTags.length > 0)
+  const hasTieredAction = Boolean(activeRule.autoCaptureSnapshot || activeRule.autoAddToReadLater)
+  const applied = Boolean(movedToFolderId || appliedTags.length > 0 || hasTieredAction)
   return {
     applied,
     ruleId: applied ? activeRule.id : undefined,
     movedToFolderId,
     targetFolderPath: movedToFolderId ? selectedTargetFolderPath : undefined,
-    appliedTags
+    appliedTags,
+    ...(activeRule.autoCaptureSnapshot ? { autoCaptureSnapshot: true } : null),
+    ...(activeRule.autoAddToReadLater ? { autoAddToReadLater: true } : null)
   }
 }
 

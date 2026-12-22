@@ -122,6 +122,13 @@
   color: var(--ds-text-secondary);
   font-size: 12px;
   white-space: nowrap;
+  transition:
+    background-color var(--ds-motion-fast) var(--ds-ease-standard),
+    color var(--ds-motion-fast) var(--ds-ease-standard);
+}
+.popup-sync-toggle .t-text-swap--animate .t-text-swap-value[data-swap="true"][data-prev]::before {
+  inset-inline-start: 50%;
+  translate: -50% 0;
 }
 .popup-sync-toggle:enabled:active { box-shadow: inset 0 0 0 1px var(--ds-border-hover); }
 .popup-sync-toggle[data-tone="error"] { color: var(--ds-danger-text); background: var(--ds-danger-soft); }
@@ -145,6 +152,9 @@
   border-radius: 999px;
   background: var(--ds-surface-2);
   color: var(--ds-text-secondary);
+  transition:
+    background-color var(--ds-motion-fast) var(--ds-ease-standard),
+    color var(--ds-motion-fast) var(--ds-ease-standard);
 }
 .popup-sync-header-icon[data-tone="success"] {
   background: var(--ds-success-soft);
@@ -727,40 +737,6 @@
   gap: 14px;
   padding: 14px 16px 18px;
   overscroll-behavior: contain;
-}
-@supports not selector(::-webkit-scrollbar) {
-  .popup-sync-list,
-  .popup-sync-detail,
-  .popup-sync-editor-body {
-    scrollbar-width: thin;
-    scrollbar-color: var(--ds-border-hover) transparent;
-  }
-}
-.popup-sync-list::-webkit-scrollbar,
-.popup-sync-detail::-webkit-scrollbar,
-.popup-sync-editor-body::-webkit-scrollbar {
-  width: 8px;
-  height: 8px;
-}
-.popup-sync-list::-webkit-scrollbar-button,
-.popup-sync-detail::-webkit-scrollbar-button,
-.popup-sync-editor-body::-webkit-scrollbar-button {
-  display: none;
-  width: 0;
-  height: 0;
-}
-.popup-sync-list::-webkit-scrollbar-track,
-.popup-sync-detail::-webkit-scrollbar-track,
-.popup-sync-editor-body::-webkit-scrollbar-track {
-  background: transparent;
-}
-.popup-sync-list::-webkit-scrollbar-thumb,
-.popup-sync-detail::-webkit-scrollbar-thumb,
-.popup-sync-editor-body::-webkit-scrollbar-thumb {
-  border: 2px solid transparent;
-  border-radius: var(--ds-radius-full);
-  background: var(--ds-border-hover);
-  background-clip: padding-box;
 }
 .popup-sync-editor-footer {
   flex: none;

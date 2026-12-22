@@ -33,6 +33,7 @@ export interface BookmarkSnapshotDetail {
   record: ContentSnapshotRecord | null
   title: string
   url: string
+  sourceLabel: string
   extractedDateLabel: string
   headings: SnapshotHeadingAnchor[]
   summary: string
@@ -60,6 +61,16 @@ export interface LoadBookmarkSnapshotDetailOptions {
   loadIndex?: () => Promise<ContentSnapshotIndex>
   loadFullText?: (snapshotId: string) => Promise<string>
   loadTagIndex?: () => Promise<BookmarkTagIndex>
+}
+
+export function formatSnapshotSourceLabel(source: unknown): string {
+  const normalized = String(source || '').trim().toLowerCase()
+  if (!normalized) return ''
+  if (normalized === 'live-tab') return '当前页面直抓'
+  if (normalized === 'direct-fetch') return '公开抓取'
+  if (normalized === 'jina-reader') return '辅助解析'
+  if (normalized === 'combined') return '组合抓取'
+  return ''
 }
 
 export function isSafeSnapshotExternalUrl(rawUrl: string): boolean {
@@ -619,6 +630,7 @@ export async function loadBookmarkSnapshotDetail(
       record: null,
       title: fallbackTitle,
       url: fallbackUrl,
+      sourceLabel: '',
       extractedDateLabel: '',
       headings: [],
       summary: '',
@@ -649,6 +661,7 @@ export async function loadBookmarkSnapshotDetail(
       record: null,
       title: fallbackTitle,
       url: fallbackUrl,
+      sourceLabel: '',
       extractedDateLabel: '',
       headings: [],
       summary: '',
@@ -676,6 +689,7 @@ export async function loadBookmarkSnapshotDetail(
   const summary = String(record.summary || '').trim()
   const resolvedTitle = record.title || fallbackTitle || record.finalUrl || record.url || fallbackUrl || '未命名书签'
   const resolvedUrl = record.finalUrl || record.url || fallbackUrl
+  const sourceLabel = formatSnapshotSourceLabel(record.source)
   const extractedDateLabel = formatSnapshotExtractedDate(record.extractedAt)
   const savedHighlights = await readSavedHighlightsSafely(
     normalizedBookmarkId,
@@ -691,6 +705,7 @@ export async function loadBookmarkSnapshotDetail(
       record,
       title: resolvedTitle,
       url: resolvedUrl,
+      sourceLabel,
       extractedDateLabel,
       headings: built.anchors,
       summary,
@@ -715,6 +730,7 @@ export async function loadBookmarkSnapshotDetail(
       record,
       title: resolvedTitle,
       url: resolvedUrl,
+      sourceLabel,
       extractedDateLabel,
       headings: built.anchors,
       summary,
@@ -737,6 +753,7 @@ export async function loadBookmarkSnapshotDetail(
     record,
     title: resolvedTitle,
     url: resolvedUrl,
+    sourceLabel,
     extractedDateLabel,
     headings: (record.headings || []).map((label, index) => ({ index, label, paragraphId: null })),
     summary: '',
@@ -751,6 +768,104 @@ export async function loadBookmarkSnapshotDetail(
     savedHighlights,
     warnings: record.warnings || []
   }
+}
+
+export const SNAPSHOT_READING_PROGRESS_STORAGE_KEY = 'curator:snapshot-reading-progress:v1'
+export const SNAPSHOT_READING_PROGRESS_MAX_ENTRIES = 64
+const SNAPSHOT_PROGRESS_MIN_RATIO = 0.03
+const SNAPSHOT_PROGRESS_DONE_RATIO = 0.98
+
+interface StoredReadingProgressEntry {
+  ratio: number
+  updatedAt: number
+}
+
+function readReadingProgressMap(
+  storage?: Pick<Storage, 'getItem'> | null
+): Record<string, StoredReadingProgressEntry> {
+  try {
+    const store = storage ?? (typeof window !== 'undefined' ? window.localStorage : null)
+    const raw = store?.getItem(SNAPSHOT_READING_PROGRESS_STORAGE_KEY)
+    if (!raw) return {}
+    const parsed = JSON.parse(raw)
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {}
+    const clean: Record<string, StoredReadingProgressEntry> = {}
+    for (const [id, value] of Object.entries(parsed as Record<string, unknown>)) {
+      if (!id || !value || typeof value !== 'object') continue
+      const ratio = Number((value as StoredReadingProgressEntry).ratio)
+      const updatedAt = Number((value as StoredReadingProgressEntry).updatedAt)
+      if (Number.isFinite(ratio) && ratio >= SNAPSHOT_PROGRESS_MIN_RATIO && ratio < SNAPSHOT_PROGRESS_DONE_RATIO) {
+        clean[id] = { ratio, updatedAt: Number.isFinite(updatedAt) ? updatedAt : 0 }
+      }
+    }
+    return clean
+  } catch {
+    return {}
+  }
+}
+
+export function readSnapshotReadingProgress(
+  bookmarkId: string,
+  storage?: Pick<Storage, 'getItem'> | null
+): number | null {
+  const id = String(bookmarkId || '').trim()
+  if (!id) return null
+  const entry = readReadingProgressMap(storage)[id]
+  return entry ? entry.ratio : null
+}
+
+export function writeSnapshotReadingProgress(
+  bookmarkId: string,
+  ratio: number,
+  storage?: Pick<Storage, 'getItem' | 'setItem'> | null,
+  now = Date.now()
+): void {
+  const id = String(bookmarkId || '').trim()
+  if (!id || !Number.isFinite(ratio)) return
+  try {
+    const store = storage ?? (typeof window !== 'undefined' ? window.localStorage : null)
+    if (!store) return
+    const map = readReadingProgressMap(store)
+    if (ratio < SNAPSHOT_PROGRESS_MIN_RATIO || ratio >= SNAPSHOT_PROGRESS_DONE_RATIO) {
+      if (!(id in map)) return
+      delete map[id]
+    } else {
+      map[id] = { ratio: Math.round(ratio * 1000) / 1000, updatedAt: now }
+      const entries = Object.entries(map)
+      if (entries.length > SNAPSHOT_READING_PROGRESS_MAX_ENTRIES) {
+        entries.sort((left, right) => right[1].updatedAt - left[1].updatedAt)
+        const trimmed: Record<string, StoredReadingProgressEntry> = {}
+        for (const [key, value] of entries.slice(0, SNAPSHOT_READING_PROGRESS_MAX_ENTRIES)) {
+          trimmed[key] = value
+        }
+        store.setItem(SNAPSHOT_READING_PROGRESS_STORAGE_KEY, JSON.stringify(trimmed))
+        return
+      }
+    }
+    store.setItem(SNAPSHOT_READING_PROGRESS_STORAGE_KEY, JSON.stringify(map))
+  } catch {
+    // Ignore storage quota or sandbox errors.
+  }
+}
+
+export function resolveAdjacentHeadingAnchor(
+  anchors: readonly SnapshotHeadingAnchor[],
+  primaryIndex: number | null,
+  direction: 1 | -1
+): SnapshotHeadingAnchor | null {
+  const linked = anchors.filter((anchor) => Boolean(anchor.paragraphId))
+  if (linked.length === 0) return null
+  if (primaryIndex === null) {
+    return direction > 0 ? linked[0] : linked[linked.length - 1]
+  }
+  const currentPos = linked.findIndex((anchor) => anchor.index === primaryIndex)
+  if (currentPos === -1) {
+    return direction > 0
+      ? (linked.find((anchor) => anchor.index > primaryIndex) ?? linked[linked.length - 1])
+      : ([...linked].reverse().find((anchor) => anchor.index < primaryIndex) ?? linked[0])
+  }
+  const nextPos = Math.max(0, Math.min(linked.length - 1, currentPos + direction))
+  return linked[nextPos] ?? null
 }
 
 export async function loadContentSnapshotBookmarkIdSet(

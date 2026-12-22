@@ -18,6 +18,13 @@ import {
   type ContentSnapshotSaveInput
 } from './content-snapshots.js'
 import type { ContentSnapshotRecord, ContentSnapshotSettings } from './content-snapshot-search.js'
+import {
+  buildPageContentContextFromLiveDocument,
+  extractLiveTabDocument,
+  type LiveTabExtractedDocument,
+  type LiveTabPermissionsApi,
+  type LiveTabScriptingApi
+} from './live-tab-capture.js'
 
 const DEFAULT_CAPTURE_TIMEOUT_MS = 15_000
 const MAX_CAPTURE_HTML_CHARS = 2 * 1024 * 1024
@@ -50,6 +57,21 @@ export interface CaptureSingleBookmarkSnapshotInput {
 export interface CaptureSingleBookmarkSnapshotResult {
   record: ContentSnapshotRecord
   context: PageContentContext
+}
+
+export interface CaptureLiveTabBookmarkSnapshotInput {
+  bookmarkId: string
+  tabId: number
+  title?: string
+  url: string
+  requireOriginPermission?: boolean
+  permissionsApi?: LiveTabPermissionsApi
+  scriptingApi?: LiveTabScriptingApi
+  saveSnapshot?: (input: ContentSnapshotSaveInput) => Promise<ContentSnapshotRecord | null>
+}
+
+export interface CaptureLiveTabBookmarkSnapshotResult extends CaptureSingleBookmarkSnapshotResult {
+  liveDocument: LiveTabExtractedDocument
 }
 
 function requestOriginPermissionInGesture(
@@ -94,7 +116,7 @@ function requestOriginPermissionInGesture(
 
 function formatHttpCaptureError(status: number): string {
   if (status === 401 || status === 403) {
-    return `目标网页需要登录或拒绝访问（HTTP ${status}），无法直接抓取。`
+    return `目标网页需要登录或拒绝访问（HTTP ${status}），无法直接抓取。可先在浏览器打开该页，再点「从已打开页面抓取」。`
   }
   if (status === 404) {
     return '目标网页不存在或已移除（HTTP 404）。'
@@ -230,7 +252,7 @@ export async function captureSingleBookmarkSnapshot({
   })
 
   if (!context.mainText.trim() && !context.description.trim()) {
-    throw new Error('未能从该网页提取到有效正文（可能为登录页或纯脚本渲染页面）。')
+    throw new Error('未能从该网页提取到有效正文（可能为登录页或纯脚本渲染页面）。可先打开原网页，再点「从已打开页面抓取」。')
   }
 
   const record = await saveSnapshot({
@@ -248,6 +270,59 @@ export async function captureSingleBookmarkSnapshot({
   }
 
   return { record, context }
+}
+
+export async function captureLiveTabBookmarkSnapshot({
+  bookmarkId,
+  tabId,
+  title = '',
+  url,
+  requireOriginPermission = false,
+  permissionsApi,
+  scriptingApi,
+  saveSnapshot = saveContentSnapshotFromContext
+}: CaptureLiveTabBookmarkSnapshotInput): Promise<CaptureLiveTabBookmarkSnapshotResult> {
+  const normalizedBookmarkId = String(bookmarkId || '').trim()
+  const normalizedUrl = String(url || '').trim()
+  const normalizedTitle = String(title || '').trim()
+
+  if (!normalizedBookmarkId) {
+    throw new Error('缺少书签标识，无法保存本地快照。')
+  }
+  if (!isSafeSnapshotExternalUrl(normalizedUrl)) {
+    throw new Error('仅支持抓取普通 HTTP/HTTPS 网页正文。')
+  }
+
+  const liveDocument = await extractLiveTabDocument({
+    tabId,
+    url: normalizedUrl,
+    title: normalizedTitle,
+    requireOriginPermission,
+    includeStandaloneHtml: false,
+    permissionsApi,
+    scriptingApi
+  })
+
+  const context = buildPageContentContextFromLiveDocument(liveDocument, normalizedTitle)
+  if (!context.mainText.trim() && !context.description.trim()) {
+    throw new Error('当前打开的页面暂无可读正文，请待页面加载完成后重试。')
+  }
+
+  const record = await saveSnapshot({
+    bookmark: {
+      id: normalizedBookmarkId,
+      title: context.title || normalizedTitle || normalizedUrl,
+      url: normalizedUrl
+    },
+    context,
+    settings: ON_DEMAND_FULL_TEXT_SETTINGS
+  })
+
+  if (!record) {
+    throw new Error('保存本地快照失败，请检查存储空间后重试。')
+  }
+
+  return { record, context, liveDocument }
 }
 
 export interface AppendSnapshotHighlightInput {

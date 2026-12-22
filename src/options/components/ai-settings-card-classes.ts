@@ -24,10 +24,10 @@ export const AI_SETTINGS_SUBTITLE_CLASS =
   'mt-1.5 mb-0 text-[13px] leading-[1.55] text-ds-text-secondary'
 
 export const AI_SETTINGS_STATUS_BADGE_CLASS =
-  'inline-flex min-h-6 w-fit flex-none items-center justify-center rounded-full border border-ds-border bg-ds-page px-2.5 text-xs font-medium leading-none tracking-[0] text-ds-text-secondary'
+  'inline-flex min-h-6 w-fit flex-none items-center justify-center rounded-full border border-ds-border bg-ds-page px-2.5 text-xs font-medium leading-none tracking-[0] text-ds-text-secondary transition-[opacity,color,background-color,border-color] duration-ds-standard ease-ds-standard motion-reduce:transition-none'
 
 export const AI_SETTINGS_INLINE_STATUS_CLASS =
-  'inline-flex min-h-6 w-fit flex-none items-center justify-center rounded-full border px-2.5 text-xs font-medium leading-none tracking-[0]'
+  'inline-flex min-h-6 w-fit flex-none items-center justify-center rounded-full border px-2.5 text-xs font-medium leading-none tracking-[0] transition-[opacity,color,background-color,border-color] duration-ds-standard ease-ds-standard motion-reduce:transition-none'
 
 export const AI_SETTINGS_STATUS_TONE_CLASS = {
   muted: 'border-ds-border bg-ds-page text-ds-text-secondary',

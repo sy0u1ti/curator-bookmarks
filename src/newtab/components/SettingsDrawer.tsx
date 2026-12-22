@@ -1,14 +1,13 @@
+import { useScrollAreaRef } from '../../ui/base/scroll-area'
 import {
   memo,
   useCallback,
   useEffect,
-  useEffectEvent,
   useLayoutEffect,
   useMemo,
   useRef,
   useState,
   type CSSProperties,
-  type PointerEvent as ReactPointerEvent,
   type ReactNode,
   type Ref,
   type RefObject
@@ -185,8 +184,8 @@ const SETTINGS_PICKER_BUTTON_CLASS = 'min-h-9 min-w-32 max-w-56 justify-center o
 const SETTINGS_FILE_INPUT_CLASS = 'sr-only'
 const SETTINGS_STATUS_CLASS = 'block min-h-8 rounded-ds-sm border border-ds-border bg-ds-surface-2 px-2.5 py-2 text-xs leading-snug text-ds-text-secondary data-[tone=error]:border-ds-danger/60 data-[tone=error]:text-ds-danger-text data-[tone=success]:text-ds-text-primary'
 const FOLDER_STACK_CLASS = 'grid min-w-0 gap-2'
-const FOLDER_SUMMARY_CLASS = 'grid grid-cols-[minmax(0,1fr)_auto] items-center gap-2 rounded-ds-lg border-0 bg-ds-surface-2 p-2'
-const FOLDER_SELECTED_COPY_CLASS = 'grid min-w-0 gap-0.5 p-1 text-xs leading-[18px] text-ds-text-secondary'
+const FOLDER_SUMMARY_CLASS = 'grid min-w-0 grid-cols-[minmax(0,1fr)_auto_auto] items-center gap-3 px-3 py-2 @max-[360px]/settings:grid-cols-[minmax(0,1fr)_auto] @max-[360px]/settings:gap-x-2 @max-[360px]/settings:gap-y-0.5'
+const FOLDER_SELECTED_COPY_CLASS = 'grid min-w-0 gap-0.5 text-xs leading-[18px] text-ds-text-secondary'
 const FOLDER_REMOVE_BUTTON_CLASS = 'curator-compact-hit-target group/folder-remove inline-flex size-8 min-h-8 min-w-8 items-center justify-center rounded-ds-sm border border-ds-border-subtle bg-ds-surface-2 p-0 text-ds-text-secondary outline-none transition-[background-color,border-color,color,scale] duration-ds-fast ease-ds-standard hover:border-ds-danger/45 hover:bg-ds-danger-soft hover:text-ds-danger-text focus-visible:border-ds-danger/55 focus-visible:bg-ds-danger-soft focus-visible:text-ds-danger-text focus-visible:shadow-ds-focus active:scale-[var(--ds-press-scale)] motion-reduce:transition-colors motion-reduce:active:scale-100 [&_svg]:size-[15px] [&_svg]:stroke-[1.9]'
 const FOLDER_EMPTY_CLASS = SETTINGS_NOTE_CLASS
 const FOLDER_CANDIDATES_PANEL_CLASS = cx('grid gap-2 p-2', SETTINGS_NESTED_SURFACE_CLASS)
@@ -224,7 +223,6 @@ const ICON_TITLE_LINES_ITEMS = [
 ]
 const SETTINGS_SEGMENTED_CLASS = 'inline-flex min-h-9 items-center gap-1 rounded-ds-menu border border-ds-border bg-ds-surface-2 ds-inset-menu @max-[440px]/settings:w-full'
 const ICON_CONTROL_ROW_CLASS = 'grid-cols-[minmax(0,1fr)_auto]'
-const SETTINGS_SCROLLBAR_MIN_THUMB_HEIGHT = 40
 
 function settingsControlClassName(...classNames: Array<string | false | null | undefined>): string {
   return cx(SETTINGS_CONTROL_CLASS, ...classNames)
@@ -558,219 +556,6 @@ function SettingsTabPanel({
   )
 }
 
-interface SettingsScrollBarState {
-  hidden: boolean
-  thumbHeight: number
-  thumbTop: number
-}
-
-const SETTINGS_SCROLLBAR_HIDDEN_STATE: SettingsScrollBarState = {
-  hidden: true,
-  thumbHeight: 100,
-  thumbTop: 0
-}
-
-function clampNumber(value: number, min: number, max: number): number {
-  return Math.min(Math.max(value, min), max)
-}
-
-function getSettingsScrollBarState(
-  scrollHost: HTMLElement | null,
-  trackElement: HTMLElement | null
-): SettingsScrollBarState {
-  if (!scrollHost || scrollHost.scrollHeight <= scrollHost.clientHeight + 1) {
-    return SETTINGS_SCROLLBAR_HIDDEN_STATE
-  }
-
-  const trackHeight = Math.max(trackElement?.clientHeight || scrollHost.clientHeight, 1)
-  const maxScroll = Math.max(scrollHost.scrollHeight - scrollHost.clientHeight, 1)
-  const minThumbHeight = (SETTINGS_SCROLLBAR_MIN_THUMB_HEIGHT / trackHeight) * 100
-  const thumbHeight = clampNumber((scrollHost.clientHeight / scrollHost.scrollHeight) * 100, minThumbHeight, 100)
-  const thumbTop = clampNumber((scrollHost.scrollTop / maxScroll) * (100 - thumbHeight), 0, 100 - thumbHeight)
-
-  return {
-    hidden: false,
-    thumbHeight: Number(thumbHeight.toFixed(3)),
-    thumbTop: Number(thumbTop.toFixed(3))
-  }
-}
-
-function SettingsDrawerScrollBar({
-  activeGroup,
-  open,
-  scrollHostRef
-}: {
-  activeGroup: SettingsDrawerSection
-  open: boolean
-  scrollHostRef: RefObject<HTMLDivElement | null>
-}) {
-  const [dragging, setDragging] = useState(false)
-  const rootRef = useRef<HTMLDivElement | null>(null)
-  const trackRef = useRef<HTMLDivElement | null>(null)
-  const thumbRef = useRef<HTMLSpanElement | null>(null)
-  const dragThumbOffsetRef = useRef<number | null>(null)
-  const syncFrameRef = useRef(0)
-
-  const syncScrollBarNow = useCallback(() => {
-    syncFrameRef.current = 0
-    const nextState = getSettingsScrollBarState(scrollHostRef.current, trackRef.current)
-    const root = rootRef.current
-    const thumb = thumbRef.current
-    if (!root || !thumb) {
-      return
-    }
-    thumb.style.transform = `translate3d(0, ${nextState.thumbTop}%, 0) scaleY(${nextState.thumbHeight / 100})`
-    root.dataset.visible = open && !nextState.hidden ? 'true' : 'false'
-  }, [open, scrollHostRef])
-
-  const syncScrollBar = useCallback(() => {
-    if (syncFrameRef.current) {
-      return
-    }
-    syncFrameRef.current = window.requestAnimationFrame(syncScrollBarNow)
-  }, [syncScrollBarNow])
-
-  const scrollToClientY = useCallback((clientY: number) => {
-    const scrollHost = scrollHostRef.current
-    const trackElement = trackRef.current
-
-    if (!scrollHost || !trackElement) {
-      return
-    }
-
-    const maxScroll = scrollHost.scrollHeight - scrollHost.clientHeight
-
-    if (maxScroll <= 0) {
-      return
-    }
-
-    const trackRect = trackElement.getBoundingClientRect()
-    const thumbHeight = clampNumber(
-      (scrollHost.clientHeight / scrollHost.scrollHeight) * trackRect.height,
-      SETTINGS_SCROLLBAR_MIN_THUMB_HEIGHT,
-      trackRect.height
-    )
-    const maxThumbTop = Math.max(trackRect.height - thumbHeight, 1)
-    const thumbOffset = dragThumbOffsetRef.current ?? thumbHeight / 2
-    const thumbTop = clampNumber(clientY - trackRect.top - thumbOffset, 0, maxThumbTop)
-
-    scrollHost.scrollTop = (thumbTop / maxThumbTop) * maxScroll
-  }, [scrollHostRef])
-  const scrollToClientYFromEffect = useEffectEvent((clientY: number) => {
-    scrollToClientY(clientY)
-  })
-
-  useLayoutEffect(() => {
-    const scrollHost = scrollHostRef.current
-
-    if (!scrollHost) {
-      if (rootRef.current) {
-        rootRef.current.dataset.visible = 'false'
-      }
-      return
-    }
-
-    syncScrollBar()
-    scrollHost.addEventListener('scroll', syncScrollBar, { passive: true })
-
-    const contentElement = scrollHost.firstElementChild
-    const resizeObserver = typeof ResizeObserver === 'undefined'
-      ? null
-      : new ResizeObserver(syncScrollBar)
-
-    resizeObserver?.observe(scrollHost)
-
-    if (contentElement) {
-      resizeObserver?.observe(contentElement)
-    }
-
-    window.addEventListener('resize', syncScrollBar)
-    const frameId = window.requestAnimationFrame(syncScrollBar)
-
-    return () => {
-      scrollHost.removeEventListener('scroll', syncScrollBar)
-      resizeObserver?.disconnect()
-      window.removeEventListener('resize', syncScrollBar)
-      window.cancelAnimationFrame(frameId)
-      window.cancelAnimationFrame(syncFrameRef.current)
-      syncFrameRef.current = 0
-    }
-  }, [activeGroup, syncScrollBar, scrollHostRef])
-
-  useLayoutEffect(() => {
-    syncScrollBar()
-  }, [open, syncScrollBar])
-
-  useEffect(() => {
-    if (!dragging) {
-      return
-    }
-
-    const handlePointerMove = (event: PointerEvent) => {
-      event.preventDefault()
-      scrollToClientYFromEffect(event.clientY)
-    }
-    const handlePointerUp = () => {
-      dragThumbOffsetRef.current = null
-      setDragging(false)
-    }
-
-    window.addEventListener('pointermove', handlePointerMove, { passive: false })
-    window.addEventListener('pointerup', handlePointerUp)
-    window.addEventListener('pointercancel', handlePointerUp)
-
-    return () => {
-      window.removeEventListener('pointermove', handlePointerMove)
-      window.removeEventListener('pointerup', handlePointerUp)
-      window.removeEventListener('pointercancel', handlePointerUp)
-    }
-  }, [dragging])
-
-  const handleTrackPointerDown = (event: ReactPointerEvent<HTMLDivElement>) => {
-    if (event.button !== 0) {
-      return
-    }
-
-    event.preventDefault()
-    dragThumbOffsetRef.current = null
-    scrollToClientY(event.clientY)
-    setDragging(true)
-  }
-
-  const handleThumbPointerDown = (event: ReactPointerEvent<HTMLSpanElement>) => {
-    if (event.button !== 0) {
-      return
-    }
-
-    event.preventDefault()
-    event.stopPropagation()
-    dragThumbOffsetRef.current = event.clientY - event.currentTarget.getBoundingClientRect().top
-    setDragging(true)
-  }
-
-  return (
-    <div
-      aria-hidden="true"
-      className="settings-drawer-scrollbar"
-      data-dragging={dragging ? 'true' : 'false'}
-      data-visible="false"
-      ref={rootRef}
-    >
-      <div
-        className="settings-drawer-scrollbar-track"
-        onPointerDown={handleTrackPointerDown}
-        ref={trackRef}
-      >
-        <span
-          className="settings-drawer-scrollbar-thumb"
-          onPointerDown={handleThumbPointerDown}
-          ref={thumbRef}
-        />
-      </div>
-    </div>
-  )
-}
-
 const AdvancedSettingsSection = memo(function AdvancedSettingsSection({
   firstControlRef,
   sectionRef
@@ -787,27 +572,9 @@ const AdvancedSettingsSection = memo(function AdvancedSettingsSection({
       <h2 id="settings-general-title" className="sr-only">高级</h2>
       <Surface className={SETTINGS_MODULE_GROUP_CLASS} variant="plain">
         <SwitchRow
-          id="general-hide-settings-trigger"
-          title="隐藏设置图标"
-          description="开启后默认隐藏入口，悬停右上角渐显；触屏设备始终可见。"
-          controlRef={firstControlRef}
-          checked={folderSource.general.hideSettingsTrigger}
-          onCheckedChange={(checked) => {
-            dispatchNewtabGeneralSettingToggle('hideSettingsTrigger', checked)
-          }}
-        />
-        <SwitchRow
-          id="general-privacy-mode"
-          title="演示隐私护盾"
-          description="共享屏幕时一键遮蔽书签、书签收件箱与本地建议（Alt+P）。"
-          checked={privacyMode}
-          onCheckedChange={(checked) => {
-            void setNewtabPrivacyMode(checked)
-          }}
-        />
-        <SwitchRow
           id="general-open-bookmarks-new-tab"
           title="在新标签页打开书签"
+          controlRef={firstControlRef}
           checked={folderSource.general.openBookmarksInNewTab}
           onCheckedChange={(checked) => {
             dispatchNewtabGeneralSettingToggle('openBookmarksInNewTab', checked)
@@ -836,6 +603,24 @@ const AdvancedSettingsSection = memo(function AdvancedSettingsSection({
           disabled={bookmarkPeekState.loading || bookmarkPeekState.saving}
           onCheckedChange={(checked) => {
             void setBookmarkPeekEnabled(checked)
+          }}
+        />
+        <SwitchRow
+          id="general-privacy-mode"
+          title="演示隐私护盾"
+          description="共享屏幕时一键遮蔽书签、书签收件箱与本地建议（Alt+P）。"
+          checked={privacyMode}
+          onCheckedChange={(checked) => {
+            void setNewtabPrivacyMode(checked)
+          }}
+        />
+        <SwitchRow
+          id="general-hide-settings-trigger"
+          title="隐藏设置图标"
+          description="开启后默认隐藏入口，悬停右上角渐显；触屏设备始终可见。"
+          checked={folderSource.general.hideSettingsTrigger}
+          onCheckedChange={(checked) => {
+            dispatchNewtabGeneralSettingToggle('hideSettingsTrigger', checked)
           }}
         />
       </Surface>
@@ -893,6 +678,7 @@ const SourceSettingsSection = memo(function SourceSettingsSection({
   const folderCandidateFocusRequest = useNewtabFolderCandidateFocusRequest()
   const candidatesExpanded = folderSource.candidatesExpanded
   const candidateListRef = useRef<HTMLDivElement | null>(null)
+  const candidateScrollRef = useScrollAreaRef(candidateListRef)
   const candidateSignature = useMemo(
     () => (folderSource.candidates.type === 'items'
       ? folderSource.candidates.items.map((item) => item.folderId).join('|')
@@ -927,7 +713,7 @@ const SourceSettingsSection = memo(function SourceSettingsSection({
       </div>
       <Surface className={SETTINGS_LIST_CLASS} variant="plain">
         <div className={FOLDER_STACK_CLASS}>
-          <div id="folder-selected-list" className={cx(FOLDER_STACK_CLASS, 'min-h-[64px] content-center')}>
+          <div id="folder-selected-list" className="grid min-h-[56px] min-w-0 content-center rounded-ds-lg bg-ds-surface-2">
             <SelectedFolderSourceList state={folderSource.selected} />
           </div>
           <CollapsibleRoot
@@ -977,7 +763,7 @@ const SourceSettingsSection = memo(function SourceSettingsSection({
                   />
                 </label>
                 <div
-                  ref={candidateListRef}
+                  ref={candidateScrollRef}
                   id="folder-candidate-list"
                   className={FOLDER_CANDIDATE_LIST_CLASS}
                   aria-label="候选文件夹列表"
@@ -1039,11 +825,11 @@ function SelectedFolderSourceList({ state }: { state: NewtabSelectedFolderSource
   const entries = useListExit(items, (item) => item.folderId)
 
   if (state.type === 'empty' && entries.length === 0) {
-    return <p className={FOLDER_EMPTY_CLASS}>{state.message}</p>
+    return <p className={cx(FOLDER_EMPTY_CLASS, 'px-3 py-2')}>{state.message}</p>
   }
 
   return (
-    <div className="grid min-w-0" style={{ '--list-exit-gap': '8px' } as CSSProperties}>
+    <div className="grid min-w-0 divide-y divide-ds-border-subtle" style={{ '--list-exit-gap': '0px' } as CSSProperties}>
       {entries.map((entry) => {
         const item = entry.item
         return (
@@ -1058,14 +844,14 @@ function SelectedFolderSourceList({ state }: { state: NewtabSelectedFolderSource
             <div className="t-list-exit-inner">
               <div className={FOLDER_SUMMARY_CLASS}>
                 <span className={FOLDER_SELECTED_COPY_CLASS}>
-                  <strong className={SETTINGS_LABEL_CLASS}>{item.title}</strong>
+                  <strong className={cx(SETTINGS_LABEL_CLASS, 'truncate')} title={item.title}>{item.title}</strong>
                   {getFolderSourceSecondaryPath(item.title, item.path) ? (
-                    <span className="overflow-hidden text-ellipsis whitespace-nowrap">{item.path}</span>
+                    <span className="truncate" title={item.path}>{item.path}</span>
                   ) : null}
-                  <span className="overflow-hidden text-ellipsis whitespace-nowrap">{item.stats}</span>
                 </span>
+                <span className="text-xs tabular-nums text-ds-text-secondary @max-[360px]/settings:col-start-1">{item.stats}</span>
                 <Button
-                  className={FOLDER_REMOVE_BUTTON_CLASS}
+                  className={cx(FOLDER_REMOVE_BUTTON_CLASS, '@max-[360px]/settings:col-start-2 @max-[360px]/settings:row-span-2 @max-[360px]/settings:row-start-1')}
                   type="button"
                   disabled={entry.exiting}
                   data-folder-remove-id={item.folderId}
@@ -1182,6 +968,29 @@ function handleBackgroundFileChange(mediaType: 'image' | 'video', file: File | n
   dispatchNewtabBackgroundFileSelect(mediaType, file)
 }
 
+const AppearanceStyleSection = memo(function AppearanceStyleSection({
+  sectionRef
+}: {
+  sectionRef?: SettingsSectionRef
+}) {
+  return (
+    <section ref={sectionRef} className={SETTINGS_SECTION_CLASS} data-settings-group="appearance" aria-labelledby="settings-style-title">
+      <h2 id="settings-style-title" className={SETTINGS_SECTION_TITLE_CLASS}>外观风格</h2>
+      <Surface className={SETTINGS_MODULE_GROUP_CLASS} variant="plain">
+        <div className={SETTINGS_ROW_STACKED_CLASS}>
+          <SettingLabelStack
+            title="界面主题"
+            description="仅作用于弹窗、侧边栏与设置页"
+            descriptionId="settings-theme-mode-description"
+          />
+          <ThemeModeSegmented compact describedBy="settings-theme-mode-description" />
+        </div>
+        <GlassStylePresetRow />
+      </Surface>
+    </section>
+  )
+})
+
 const BackgroundSettingsSection = memo(function BackgroundSettingsSection({
   firstControlRef,
   panelElement,
@@ -1210,15 +1019,6 @@ const BackgroundSettingsSection = memo(function BackgroundSettingsSection({
         </StatusMessage>
       </div>
       <Surface className={SETTINGS_MODULE_GROUP_CLASS} variant="plain">
-        <div className={SETTINGS_ROW_STACKED_CLASS}>
-          <SettingLabelStack
-            title="界面主题"
-            description="仅作用于弹窗、侧边栏与设置页"
-            descriptionId="settings-theme-mode-description"
-          />
-          <ThemeModeSegmented compact describedBy="settings-theme-mode-description" />
-        </div>
-        <GlassStylePresetRow />
         <SettingsSelect
           id="background-type"
           label="背景类型"
@@ -1766,6 +1566,7 @@ function SettingsDrawer({ open, activeGroup, onActiveGroupChange, onOpenChange }
     source: null
   })
   const scrollHostRef = useRef<HTMLDivElement | null>(null)
+  const drawerScrollRef = useScrollAreaRef(scrollHostRef)
   const tabPanelsRef = useRef<HTMLDivElement | null>(null)
   const folderCandidateSearchRef = useRef<HTMLInputElement | null>(null)
   const sectionRefs = useRef<Record<SettingsDrawerSection, HTMLElement | null>>({
@@ -1916,7 +1717,7 @@ function SettingsDrawer({ open, activeGroup, onActiveGroupChange, onOpenChange }
             <SettingsDrawerTabs />
           </div>
           <div className="relative min-h-0 overflow-hidden">
-            <div className={SETTINGS_DRAWER_SCROLL_CLASS} ref={scrollHostRef}>
+            <div className={SETTINGS_DRAWER_SCROLL_CLASS} ref={drawerScrollRef}>
               <div className={SETTINGS_TAB_PANELS_CLASS} ref={tabPanelsRef}>
                 <SettingsTabPanel value="advanced" active={activeGroup === 'advanced'} visited={visitedGroups.has('advanced')}>
                   <AdvancedSettingsSection
@@ -1932,12 +1733,13 @@ function SettingsDrawer({ open, activeGroup, onActiveGroupChange, onOpenChange }
                   />
                 </SettingsTabPanel>
                 <SettingsTabPanel value="appearance" active={activeGroup === 'appearance'} visited={visitedGroups.has('appearance')}>
-                  <ClockSettingsSection />
-                  <IconSettingsSection
+                  <AppearanceStyleSection sectionRef={setAppearanceSectionRef} />
+                  <BackgroundSettingsSection
                     firstControlRef={setAppearanceFirstControlRef}
-                    sectionRef={setAppearanceSectionRef}
+                    panelElement={panelElement}
                   />
-                  <BackgroundSettingsSection panelElement={panelElement} />
+                  <IconSettingsSection />
+                  <ClockSettingsSection />
                 </SettingsTabPanel>
                 <SettingsTabPanel value="search" active={activeGroup === 'search'} visited={visitedGroups.has('search')}>
                   <SearchSettingsSection
@@ -1949,11 +1751,6 @@ function SettingsDrawer({ open, activeGroup, onActiveGroupChange, onOpenChange }
                 </SettingsTabPanel>
               </div>
             </div>
-            <SettingsDrawerScrollBar
-              activeGroup={activeGroup}
-              open={open}
-              scrollHostRef={scrollHostRef}
-            />
           </div>
         </TabsRoot>
       </DrawerPanel>

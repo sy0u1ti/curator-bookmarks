@@ -472,6 +472,21 @@ for (const word of [...identityWords, 'a', 'r', 'ａｎｙ', '卡网', 'kw']) {
   }
 }
 
+// Cross-word abbreviation scoring & versioned title tokens (VS Code / fzf style)
+const abbrevBookmarks = index([
+  record('vsc-exact', 'Visual Studio Code', 'https://code.visualstudio.com'),
+  record('vsc-gapped', 'Visual New Studio Code', 'https://example.org/vnsc'),
+  record('rsc-gapped', 'React Server Data Components', 'https://react.dev/rsc'),
+  record('next-15', 'Next.js 15 Release Notes', 'https://nextjs.org/blog/next-15'),
+  record('gpt-4o', 'OpenAI GPT-4o Developer Guide', 'https://platform.openai.com/docs/gpt4o')
+])
+const vscIds = rows(engine.searchBookmarks('vscode', abbrevBookmarks)).map(item => item.id)
+equal(vscIds[0], 'vsc-exact', 'contiguous title abbreviation must rank ahead of gapped abbreviation')
+equal(vscIds.includes('vsc-gapped'), true, 'abbreviation with a single intervening word should still recover')
+equal(rows(engine.searchBookmarks('rsc', abbrevBookmarks))[0]?.id, 'rsc-gapped', 'cross-word abbreviation should recover across one intervening word')
+equal(rows(engine.searchBookmarks('next15', abbrevBookmarks))[0]?.id, 'next-15', 'alphanumeric version abbreviation next15 should match Next.js 15')
+equal(rows(engine.searchBookmarks('gpt4', abbrevBookmarks))[0]?.id, 'gpt-4o', 'alphanumeric version abbreviation gpt4 should match GPT-4o')
+
 let active = true
 await assert.rejects(engine.searchBookmarksCooperatively('react', index(createSearchBenchmarkRecords(1300)), {
   isActive: () => active,

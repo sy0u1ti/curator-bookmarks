@@ -4,6 +4,12 @@ import { READ_LATER_STORAGE_KEY, type ReadLaterItem, type ReadLaterState } from 
 import { isPopupInboxOpen, setPopupInboxOpen } from './popup-inbox-state.js'
 import { isPopupOpenTabsOpen, setPopupOpenTabsOpen } from './popup-open-tabs-state.js'
 import {
+  clearPopupAiContextPackPayload,
+  closePopupAiContextPack,
+  isPopupAiContextPackOpen,
+  openPopupAiContextPack
+} from './popup-ai-context-store.js'
+import {
   clearCompletedPopupReadLaterItems,
   filterPopupReadLaterItems,
   getPopupReadLaterStoreSnapshot,
@@ -160,10 +166,33 @@ test('popup read-later panel enforces mutual exclusion with inbox, open tabs, an
     setPopupInboxOpen(true)
     assert.equal(isPopupInboxOpen(), true)
     assert.equal(isPopupReadLaterOpen(), false)
+
+    openPopupAiContextPack({
+      scopeLabel: '测试列表',
+      bookmarks: [{ id: 'bm-1', title: 'Example', url: 'https://example.com' }]
+    })
+    assert.equal(isPopupAiContextPackOpen(), true)
+    assert.equal(isPopupInboxOpen(), false)
+    assert.equal(isPopupOpenTabsOpen(), false)
+    assert.equal(isPopupReadLaterOpen(), false)
+
+    setPopupReadLaterOpen(true)
+    assert.equal(isPopupReadLaterOpen(), true)
+    assert.equal(isPopupAiContextPackOpen(), false)
+
+    openPopupAiContextPack({
+      scopeLabel: '测试列表',
+      bookmarks: [{ id: 'bm-1', title: 'Example', url: 'https://example.com' }]
+    })
+    setPopupOpenTabsOpen(true)
+    assert.equal(isPopupOpenTabsOpen(), true)
+    assert.equal(isPopupAiContextPackOpen(), false)
   } finally {
     unregister()
     setPopupInboxOpen(false)
     setPopupOpenTabsOpen(false)
+    closePopupAiContextPack()
+    clearPopupAiContextPackPayload()
     resetPopupReadLaterStoreForTest()
   }
 })

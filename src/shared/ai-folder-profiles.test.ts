@@ -97,3 +97,43 @@ test('同一视频服务跟随用户已有分类，目录名称、顺序和模�
   assert.equal(findSupportedFolder(alternatives), '')
   assert.equal(findSupportedFolder(alternatives.reverse()), '')
 })
+
+test('BM25 与 IDF 区分稀有特征词与跨目录通用词，且避免大目录被小目录偶然命中误压', () => {
+  const manyFolders = [
+    { id: 'rust', title: '系统编程', path: '开发 / 系统编程', depth: 2 },
+    { id: 'misc', title: '杂项', path: '收集 / 杂项', depth: 2 },
+    { id: 'web', title: '前端', path: '开发 / 前端', depth: 2 },
+    { id: 'ops', title: '运维', path: '开发 / 运维', depth: 2 }
+  ]
+  const evidence = [
+    // Large curated Rust folder (20 bookmarks, 10 mention tokio/async, all share generic "github guide")
+    ...Array.from({ length: 20 }, (_, idx) =>
+      member(`rust-${idx}`, 'rust', idx < 10 ? 'github guide tokio async runtime rust' : 'github guide cargo crates rust')
+    ),
+    // Tiny folder (2 bookmarks) with 1 incidental mention of tokio
+    member('misc-0', 'misc', 'github guide random note tokio'),
+    member('misc-1', 'misc', 'github guide recipe café'),
+    // Sibling folders sharing ubiquitous "github guide"
+    member('web-0', 'web', 'github guide react hooks'),
+    member('ops-0', 'ops', 'github guide docker compose')
+  ]
+  const index = createAiFolderProfileIndex(evidence)
+  const ranked = buildProfiledAiFolderCandidates(manyFolders, index, {
+    title: 'Tokio Async Guide',
+    url: 'https://tokio.rs/tutorial',
+    mainText: 'github guide tokio async runtime'
+  }, undefined, true)
+
+  assert.equal(ranked[0].folderId, 'rust')
+  assert.equal(findSupportedFolder(ranked), 'rust')
+  // Distinctive topics ("rust", "tokio") should outrank cross-folder ubiquitous words ("github", "guide")
+  const rustTopics = ranked[0].memberProfile?.topics || []
+  assert.ok(rustTopics.indexOf('rust') < rustTopics.indexOf('github'))
+  // Diacritic folding matches "café" with "cafe"
+  const cafeRanked = buildProfiledAiFolderCandidates(manyFolders, index, {
+    title: 'Cafe Recipe',
+    url: 'https://coffee.example/brew',
+    mainText: 'cafe recipe espresso'
+  })
+  assert.equal(cafeRanked[0].folderId, 'misc')
+})

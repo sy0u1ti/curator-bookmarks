@@ -3,6 +3,7 @@ import { AiProviderCard } from '../../ui/ai/AiProviderCard'
 import { Button } from '../../ui/base/Button.js'
 import { StableLabel, StatusMessage } from '../../ui/base/StatusMessage.js'
 import { Icon } from '../../ui/icons/Icon.js'
+import { RollingNumber } from '../../ui/motion/RollingNumber'
 import { STORAGE_KEYS } from '../../shared/constants.js'
 import { formatBytes as size } from '../../shared/format.js'
 import { requestStorageUsage } from '../../shared/messages.js'
@@ -275,11 +276,11 @@ export function StorageManagement({ active = true, onRequestConfirmation }: Stor
       ) : null}
       {usage ? <>
         {usage.sync?.profiles || usage.sync?.logLines ? <BackupRow title="同步数据"
-          detail={<p className={`${BACKUP_ROW_DETAIL_CLASS} tabular-nums`}>{usage.sync.profiles} 项配置 · {size(usage.sync.bytes)} · 日志 {size(usage.sync.logBytes)}</p>}>
+          detail={<p className={`${BACKUP_ROW_DETAIL_CLASS} tabular-nums`}><RollingNumber text={usage.sync.profiles} /> 项配置 · <RollingNumber text={size(usage.sync.bytes)} numericValue={usage.sync.bytes} /> · 日志 <RollingNumber text={size(usage.sync.logBytes)} numericValue={usage.sync.logBytes} /></p>}>
           <Button size="sm" variant="secondary" disabled={busy || !usage.sync.logLines} aria-label="清除同步日志"
             onClick={() => void clean('sync-logs')}>清除日志</Button>
         </BackupRow> : null}
-        <BackupRow title="自定义图标" detail={<p className={`${BACKUP_ROW_DETAIL_CLASS} tabular-nums`}>{usage.icons.count} 张 · {size(usage.icons.bytes)}{usage.icons.unused ? ` · ${usage.icons.unused} 张闲置` : ''}</p>}>
+        <BackupRow title="自定义图标" detail={<p className={`${BACKUP_ROW_DETAIL_CLASS} tabular-nums`}><RollingNumber text={usage.icons.count} /> 张 · <RollingNumber text={size(usage.icons.bytes)} numericValue={usage.icons.bytes} />{usage.icons.unused ? <> · <RollingNumber text={usage.icons.unused} /> 张闲置</> : ''}</p>}>
           <Button size="sm" variant="secondary" disabled={busy || !usage.icons.unused} aria-label="清理闲置图标" onClick={() => void clean('icons')}>清理</Button>
         </BackupRow>
         {usage.missingIcons > 0 ? (
@@ -287,7 +288,7 @@ export function StorageManagement({ active = true, onRequestConfirmation }: Stor
             <Button size="sm" variant="secondary" disabled={busy} aria-label="移除失效图标引用" onClick={() => void clean('missing-icons')}>移除引用</Button>
           </BackupRow>
         ) : null}
-        <BackupRow title="本地正文" detail={<p className={`${BACKUP_ROW_DETAIL_CLASS} tabular-nums`}>{usage.fullText.count} 份 · {size(usage.fullText.bytes)} · 清除后无法按正文检索</p>}>
+        <BackupRow title="本地正文" detail={<p className={`${BACKUP_ROW_DETAIL_CLASS} tabular-nums`}><RollingNumber text={usage.fullText.count} /> 份 · <RollingNumber text={size(usage.fullText.bytes)} numericValue={usage.fullText.bytes} /> · 清除后无法按正文检索</p>}>
           <Button ref={clearFullTextButtonRef} size="sm" variant="secondary" disabled={busy || !usage.fullText.count} aria-label="清除本地正文" onClick={() => void handleClearFullText()}>清除</Button>
         </BackupRow>
         {usage.autoBackups && (usage.autoBackups.count > 0 || usage.fullText.count > 0) ? (
@@ -295,9 +296,9 @@ export function StorageManagement({ active = true, onRequestConfirmation }: Stor
             title="自动恢复点与无损压缩"
             detail={
               <p className={`${BACKUP_ROW_DETAIL_CLASS} tabular-nums`}>
-                {usage.autoBackups.count} 份恢复点 · {size(usage.autoBackups.bytes)}
+                <RollingNumber text={usage.autoBackups.count} /> 份恢复点 · <RollingNumber text={size(usage.autoBackups.bytes)} numericValue={usage.autoBackups.bytes} />
                 {usage.autoBackups.rawBytes > usage.autoBackups.bytes
-                  ? `（原约 ${size(usage.autoBackups.rawBytes)}，已 gzip 压缩）`
+                  ? <>（原约 <RollingNumber text={size(usage.autoBackups.rawBytes)} numericValue={usage.autoBackups.rawBytes} />，已 gzip 压缩）</>
                   : ''}
                 {' · 无损压缩旧数据并清理孤儿正文'}
               </p>

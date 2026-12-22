@@ -285,13 +285,44 @@ export function computeMultiSelectToggle(
   return { anchorId: normalizedTargetId, selectedIds: nextSelected }
 }
 
+export interface PopupBookmarkSelection {
+  anchorId: string
+  selectedIds: Set<string>
+}
+
+export function createPopupSelectionSwipe(
+  rows: readonly { bookmarkId: string; selected?: boolean }[],
+  startIndex: number,
+  anchorId: string
+) {
+  const ids = rows.map(row => row.bookmarkId)
+  const selectedIds = new Set(rows.filter(row => row.selected).map(row => row.bookmarkId))
+  const base = { anchorId, selectedIds }
+  const selecting = !selectedIds.has(ids[startIndex])
+  let directionFromStart: -1 | 0 | 1 = 0
+  return {
+    base,
+    get direction(): -1 | 0 | 1 {
+      return directionFromStart
+    },
+    at(index: number, revertStart = false): PopupBookmarkSelection {
+      if (index !== startIndex) {
+        directionFromStart = Math.sign(index - startIndex) as -1 | 1
+      } else if (revertStart && directionFromStart !== 0) {
+        return base
+      }
+      return computeMultiSelectSwipeRange(selectedIds, ids, startIndex, index, selecting)
+    }
+  }
+}
+
 export function computeMultiSelectSwipeRange(
   baseSelectedIds: ReadonlySet<string>,
   orderedVisibleIds: readonly string[],
   startIndex: number,
   endIndex: number,
   targetSelected: boolean
-): { anchorId: string; selectedIds: Set<string> } {
+): PopupBookmarkSelection {
   const nextSelected = new Set(baseSelectedIds)
   if (!orderedVisibleIds.length) {
     return { anchorId: '', selectedIds: nextSelected }

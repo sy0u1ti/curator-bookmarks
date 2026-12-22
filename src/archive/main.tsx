@@ -1,3 +1,4 @@
+import { scrollAreaRef } from '../ui/base/scroll-area'
 import { createRoot } from 'react-dom/client'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import '../styles/globals.css'
@@ -7,12 +8,25 @@ import { Checkbox } from '../ui/base/Checkbox'
 import { ErrorState } from '../ui/base/ErrorState'
 import { StableLabel, StatusMessage } from '../ui/base/StatusMessage'
 import { Surface } from '../ui/base/Surface'
+import { ToggleGroup } from '../ui/base/ToggleGroup'
 import { Icon } from '../ui/icons/Icon'
 import { ThemeProvider } from '../ui/theme/ThemeProvider'
+import { getEffectiveBookmarkTags, loadBookmarkTagIndex, normalizeBookmarkTagUrl, type BookmarkTagRecord } from '../shared/bookmark-tags'
 import { STORAGE_KEYS } from '../shared/constants'
 import { downloadBlobFile } from '../shared/download'
 import { openBookmarkManagerWorkspace } from '../shared/extension-surfaces'
 import { formatBytes, formatDateTime } from '../shared/format'
+import {
+  buildOriginPatternForLiveTab,
+  extractLiveTabDocument
+} from '../shared/live-tab-capture'
+import {
+  buildSinglePageMarkdownArchive,
+  buildSinglePageReaderHtmlArchive,
+  getArchiveFilenameForFormat,
+  type SinglePageArchiveFormat
+} from './archive-formats'
+import { ArchiveBundlePanel } from './ArchiveBundlePanel'
 import {
   capturePageArchive,
   getArchiveSourceTab,
@@ -29,8 +43,27 @@ import {
 } from './page-archive'
 import { InputCaretHost } from '../ui/input-caret/InputCaretHost'
 
-const tabId = parseArchiveTabId(new URLSearchParams(location.search).get('tabId'))
+const searchParams = new URLSearchParams(location.search)
+const tabId = parseArchiveTabId(searchParams.get('tabId'))
+const initialArchiveMode: 'single' | 'bundle' = searchParams.get('mode') === 'bundle' ? 'bundle' : 'single'
 const archivePrivacyNote = '存档内容保存在下载文件中。该操作不使用 AI，也不上传到 Curator 服务。'
+
+const ARCHIVE_MODE_ITEMS = [
+  { value: 'single', label: '单页存档' },
+  { value: 'bundle', label: '多页带目录打包' }
+]
+
+const SINGLE_FORMAT_ITEMS = [
+  { value: 'mhtml', label: 'MHTML 完整包' },
+  { value: 'html', label: '独立单页 HTML' },
+  { value: 'markdown', label: '干净 Markdown' }
+]
+
+const SINGLE_FORMAT_HINTS: Record<SinglePageArchiveFormat, string> = {
+  mhtml: 'Chrome 原生整页打包，原样保留图片与样式，可用 Chrome 或 Edge 离线打开。',
+  html: 'SingleFile 风格单文件 HTML，去除脚本并内联样式与可见图片，电脑手机各浏览器都能直接打开。',
+  markdown: '自动提取正文、元信息、标签与划线摘录为干净 .md 文件，最适合笔记软件（Obsidian/Notion）和喂给 AI。'
+}
 
 const INITIAL_LIBRARY_STATE: ArchiveLibraryState = {
   available: isArchiveBookmarkApiAvailable(),
@@ -45,6 +78,9 @@ const INITIAL_LIBRARY_STATE: ArchiveLibraryState = {
 }
 
 function ArchivePage() {
+  useEffect(() => scrollAreaRef(document.documentElement), [])
+  const [archiveMode, setArchiveMode] = useState<'single' | 'bundle'>(initialArchiveMode)
+  const [singleFormat, setSingleFormat] = useState<SinglePageArchiveFormat>('mhtml')
   const [source, setSource] = useState<chrome.tabs.Tab | null>(null)
   const [busy, setBusy] = useState(false)
   const [loading, setLoading] = useState(false)
@@ -165,6 +201,7 @@ function ArchivePage() {
       const syncResult = await syncArchiveSourceToLibrary({
         url: targetUrl,
         title: targetTab.title || '',
+        tabId: typeof targetTab.id === 'number' ? targetTab.id : tabId,
         existingBookmarkId: options.existingBookmarkId || syncedBookmarkId || libraryState.bookmarkId,
         originPermission: options.originPermission ?? null
       })
@@ -199,6 +236,7 @@ function ArchivePage() {
     if (running.current || tabId === null) return
     const request = ++generation.current
     const snapshotOriginPattern = syncToLibrary ? resolveArchiveSnapshotOriginPattern(source?.url) : ''
+    const liveOriginPattern = buildOriginPatternForLiveTab(source?.url || '')
     running.current = true
     setBusy(true)
     setError('')
@@ -207,24 +245,85 @@ function ArchivePage() {
     let capturedTab: chrome.tabs.Tab | null = null
     let originPermission: ArchiveOriginPermissionDecision | null = null
     try {
-      const permissionResult = await requestArchiveSavePermissions(
-        snapshotOriginPattern ? { snapshotOriginPattern } : {}
-      )
-      if (request !== generation.current) return
-      if (!permissionResult.pageCaptureGranted) {
-        setError('未授予页面存档权限。你可以再次点击保存并选择允许。')
-        return
+      if (singleFormat === 'mhtml') {
+        const permissionResult = await requestArchiveSavePermissions(
+          snapshotOriginPattern ? { snapshotOriginPattern } : {}
+        )
+        if (request !== generation.current) return
+        if (!permissionResult.pageCaptureGranted) {
+          setError('未授予页面存档权限。你可以再次点击保存并选择允许。')
+          return
+        }
+        originPermission = permissionResult.snapshotOriginPermission
+        const current = await getArchiveSourceTab(tabId)
+        if (request !== generation.current) return
+        setSource(current)
+        const blob = await capturePageArchive(tabId)
+        if (request !== generation.current) return
+        const filename = getPageArchiveFilename(current.title || source?.title || '网页存档')
+        setResult({ blob, filename })
+        downloadBlobFile(filename, blob)
+        capturedTab = current
+      } else {
+        // Request host permission synchronously inside the user gesture before reading the live tab DOM.
+        const requestedPattern = liveOriginPattern || snapshotOriginPattern
+        if (requestedPattern) {
+          const granted = await requestArchiveSnapshotOriginPermission(requestedPattern)
+          if (request !== generation.current) return
+          originPermission = { originPattern: requestedPattern, granted }
+          if (!granted) {
+            setError('未授予读取该网页内容的权限。你可以再次点击保存并选择允许。')
+            return
+          }
+        }
+        const current = await getArchiveSourceTab(tabId)
+        if (request !== generation.current) return
+        setSource(current)
+        const targetUrl = String(current.url || source?.url || '').trim()
+        const liveDoc = await extractLiveTabDocument({
+          tabId,
+          url: targetUrl,
+          title: current.title || source?.title || '',
+          requireOriginPermission: false,
+          includeStandaloneHtml: singleFormat === 'html',
+          includeImagesInStandaloneHtml: true
+        })
+        if (request !== generation.current) return
+
+        const tagIndex = await loadBookmarkTagIndex().catch(() => null)
+        const tagRecords: BookmarkTagRecord[] = tagIndex ? Object.values(tagIndex.records) as BookmarkTagRecord[] : []
+        const tagRec = tagIndex
+          ? (libraryState.bookmarkId ? (tagIndex.records[libraryState.bookmarkId] as BookmarkTagRecord | undefined) : undefined) ||
+            tagRecords.find((item) => normalizeBookmarkTagUrl(item.url) === normalizeBookmarkTagUrl(targetUrl)) ||
+            null
+          : null
+        const tags = tagRec ? getEffectiveBookmarkTags(tagRec) : []
+
+        const chapter = {
+          id: `tab-${tabId}`,
+          title: liveDoc.title || current.title || source?.title || '网页存档',
+          url: liveDoc.finalUrl || targetUrl,
+          author: liveDoc.author,
+          publishedTime: liveDoc.publishedTime,
+          folderPath: libraryState.folderPath || undefined,
+          tags,
+          summary: liveDoc.description || tagRec?.summary || '',
+          notes: tagRec?.notes || '',
+          markdownBody: liveDoc.markdownBody || liveDoc.mainText,
+          mainText: liveDoc.mainText,
+          archivedAt: new Date()
+        }
+
+        const content = singleFormat === 'html'
+          ? (liveDoc.standaloneHtml || buildSinglePageReaderHtmlArchive(chapter))
+          : buildSinglePageMarkdownArchive(chapter)
+        const mime = singleFormat === 'html' ? 'text/html;charset=utf-8' : 'text/markdown;charset=utf-8'
+        const blob = new Blob([content], { type: mime })
+        const filename = getArchiveFilenameForFormat(chapter.title, singleFormat, chapter.archivedAt)
+        setResult({ blob, filename })
+        downloadBlobFile(filename, blob)
+        capturedTab = current
       }
-      originPermission = permissionResult.snapshotOriginPermission
-      const current = await getArchiveSourceTab(tabId)
-      if (request !== generation.current) return
-      setSource(current)
-      const blob = await capturePageArchive(tabId)
-      if (request !== generation.current) return
-      const filename = getPageArchiveFilename(current.title || source?.title || '网页存档')
-      setResult({ blob, filename })
-      downloadBlobFile(filename, blob)
-      capturedTab = current
     } catch (reason) {
       console.warn('[Curator] 网页离线存档保存失败', reason)
       if (request === generation.current) setError(reason instanceof Error ? reason.message : '保存失败，请重试。')
@@ -316,13 +415,33 @@ function ArchivePage() {
 
   return <ThemeProvider>
     <InputCaretHost />
-    <main className="mx-auto grid w-full min-w-0 max-w-3xl gap-6 px-6 py-12 text-ds-text-primary [overflow-wrap:anywhere]">
-      <header className="grid gap-2 border-b border-ds-border-subtle pb-5">
-        <div className="flex items-center gap-2 text-xs font-medium text-ds-text-muted"><Icon name="ArchiveRestore" size={16} aria-hidden="true" />Curator</div>
-        <h1 className="m-0 text-lg font-semibold leading-[1.3] tracking-[-0.02em] text-ds-text-primary">网页离线存档</h1>
-        <p className="m-0 text-[13px] leading-relaxed text-ds-text-secondary">将已加载的页面、图片和样式保存为单个 MHTML 文件，可用 Chrome 或 Edge 离线打开。</p>
+    <main className="mx-auto grid w-full min-w-0 max-w-3xl grid-cols-1 gap-5 px-4 py-7 sm:gap-6 sm:px-6 sm:py-12 text-ds-text-primary [overflow-wrap:anywhere]">
+      <header className="grid gap-3 border-b border-ds-border-subtle pb-5">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="grid gap-1">
+            <div className="flex items-center gap-2 text-xs font-medium text-ds-text-muted"><Icon name="ArchiveRestore" size={16} aria-hidden="true" />Curator</div>
+            <h1 className="m-0 text-lg font-semibold leading-[1.3] tracking-[-0.02em] text-ds-text-primary">网页离线存档</h1>
+          </div>
+          <ToggleGroup
+            slidingIndicator
+            value={archiveMode}
+            onValueChange={(vals) => {
+              const next = vals[0]
+              if (next === 'single' || next === 'bundle') setArchiveMode(next)
+            }}
+            items={ARCHIVE_MODE_ITEMS}
+            aria-label="选择离线存档模式"
+          />
+        </div>
+        <p className="m-0 text-[13px] leading-relaxed text-ds-text-secondary">
+          {archiveMode === 'bundle'
+            ? '把多个打开的标签页或整个书签文件夹整理排序，一键生成自带目录的单文件 HTML 或 Markdown 离线合集。'
+            : '支持保存为 MHTML 完整包、独立单页 HTML 或干净 Markdown，离线也能永久查阅。'}
+        </p>
       </header>
-      {tabId === null ? (
+      {archiveMode === 'bundle' ? (
+        <ArchiveBundlePanel />
+      ) : tabId === null ? (
         <section aria-label="未指定来源网页">
           <ErrorState
             surface="card"
@@ -331,7 +450,12 @@ function ArchivePage() {
             titleAs="h2"
             title="未找到来源网页"
             detail={error}
-            actions={<Button variant="secondary" size="sm" onClick={openOptions}>打开设置</Button>}
+            actions={
+              <>
+                <Button variant="primary" size="sm" onClick={() => setArchiveMode('bundle')}>切换到多页带目录打包</Button>
+                <Button variant="secondary" size="sm" onClick={openOptions}>打开设置</Button>
+              </>
+            }
           />
         </section>
       ) : sourceLoadError ? (
@@ -351,8 +475,8 @@ function ArchivePage() {
         </section>
       ) : (
         <>
-          <Surface as="section" className="rounded-ds-lg border border-ds-border-subtle bg-ds-surface-1 p-6 shadow-[inset_0_1px_0_var(--ds-rim-specular)]" aria-label="来源网页" aria-busy={loading}>
-            <h2 className="ds-scrollbar m-0 min-h-[2lh] max-h-[2lh] overflow-auto text-base font-semibold tracking-[-0.01em]" title={source?.title}>
+          <Surface as="section" className="@container/source min-w-0 rounded-ds-lg bg-ds-surface-1 p-4 sm:p-6" aria-label="来源网页" aria-busy={loading}>
+            <h2 className="m-0 min-h-[2lh] text-base font-semibold tracking-[-0.01em]" title={source?.title}>
               {source?.title ? (
                 <span className="archive-source-reveal">{source.title}</span>
               ) : (
@@ -363,7 +487,7 @@ function ArchivePage() {
                 </span>
               )}
             </h2>
-            <p className="ds-scrollbar m-0 mt-2 min-h-[2lh] max-h-[2lh] overflow-auto font-mono text-xs text-ds-text-muted [overflow-wrap:anywhere]">
+            <p className="m-0 mt-2 min-h-[2lh] font-mono text-xs text-ds-text-muted [overflow-wrap:anywhere]">
               {source?.url ? (
                 <span className="archive-source-reveal">{source.url}</span>
               ) : loading && !source ? (
@@ -375,7 +499,7 @@ function ArchivePage() {
                 <span className="invisible select-none" aria-hidden="true">-</span>
               )}
             </p>
-            <div className="mt-3 border-t border-ds-border-subtle pt-3">
+            <div className="mt-3">
               <StatusMessage
                 lines={2}
                 className="archive-library-status text-xs leading-relaxed text-ds-text-secondary"
@@ -383,6 +507,27 @@ function ArchivePage() {
               >
                 {libraryStatusSummary}
               </StatusMessage>
+            </div>
+            <div className="mt-3 grid gap-2 border-t border-ds-border-subtle pt-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-xs font-medium text-ds-text-secondary">存档格式</span>
+                <ToggleGroup
+                  slidingIndicator
+                  value={singleFormat}
+                  onValueChange={(vals) => {
+                    const next = vals[0]
+                    if (next === 'mhtml' || next === 'html' || next === 'markdown') {
+                      setSingleFormat(next)
+                      setError('')
+                    }
+                  }}
+                  items={SINGLE_FORMAT_ITEMS}
+                  className="max-w-full @max-[400px]/source:w-full"
+                  itemClassName="text-balance [overflow-wrap:normal] [word-break:keep-all] @max-[400px]/source:px-1 @max-[400px]/source:text-xs"
+                  aria-label="选择单页存档格式"
+                />
+              </div>
+              <p className="m-0 text-xs leading-relaxed text-ds-text-muted">{SINGLE_FORMAT_HINTS[singleFormat]}</p>
             </div>
             <div className="mt-3 border-t border-ds-border-subtle pt-3">
               <Checkbox
@@ -398,9 +543,12 @@ function ArchivePage() {
                 }}
               />
             </div>
-            <p className="m-0 mt-3 border-t border-ds-border-subtle pt-3 text-[13px] leading-relaxed text-ds-text-secondary">保存前请在来源页展开或加载需要保留的内容，并保持来源标签页打开。脚本交互、流媒体和服务器功能无法离线运行。</p>
+            <p className="m-0 mt-3 text-[13px] leading-relaxed text-ds-text-secondary">保存前请在来源页展开或加载需要保留的内容，并保持来源标签页打开。脚本交互、流媒体和服务器功能无法离线运行。</p>
           </Surface>
           <div className="archive-actions grid grid-cols-2 gap-3">
+            <Button variant="secondary" disabled={busy || loading} onClick={() => void loadSource()}>重新读取来源</Button>
+            <Button variant="secondary" disabled={!source} onClick={() => void returnToSource()}>回到来源网页</Button>
+            <Button variant="secondary" disabled={!result} onClick={() => { if (result) downloadBlobFile(result.filename, result.blob) }}>再次下载</Button>
             <Button variant="primary" disabled={busy || loading || !source} aria-busy={busy} onClick={() => void save()}>
               <span className="t-icon-swap shrink-0" aria-hidden="true">
                 <span className="t-icon" data-visible={saveIconState === 'idle'}>
@@ -415,9 +563,6 @@ function ArchivePage() {
               </span>
               <StableLabel text={busy ? '正在保存…' : result ? '重新保存网页' : '保存离线文件'} reserve={['保存离线文件', '重新保存网页', '正在保存…']} />
             </Button>
-            <Button variant="secondary" disabled={busy || loading} onClick={() => void loadSource()}>重新读取来源</Button>
-            <Button variant="secondary" disabled={!source} onClick={() => void returnToSource()}>回到来源网页</Button>
-            <Button variant="secondary" disabled={!result} onClick={() => { if (result) downloadBlobFile(result.filename, result.blob) }}>再次下载</Button>
           </div>
           <StatusMessage lines={3} className="archive-status text-sm leading-relaxed text-ds-text-secondary" tone={error ? 'error' : 'neutral'}>
             <span className="flex items-start gap-2">
@@ -435,6 +580,7 @@ function ArchivePage() {
                   <Icon name="ArchiveRestore" size={16} />
                 </span>
               </span>
+              {/* motion-contract:allow-raw-status: animated by keyed .archive-status-copy */}
               <span key={statusPhase} className="archive-status-copy min-w-0 flex-1">
                 {error
                   ? error
@@ -490,7 +636,11 @@ function ArchivePage() {
               <Button
                 variant="secondary"
                 size="sm"
-                className={snapshotError ? undefined : 'invisible pointer-events-none'}
+                className={
+                  snapshotError
+                    ? 'opacity-100 transition-opacity duration-ds-fast ease-ds-standard motion-reduce:transition-none'
+                    : 'opacity-0 pointer-events-none transition-opacity duration-ds-fast ease-ds-standard motion-reduce:transition-none'
+                }
                 aria-hidden={!snapshotError || undefined}
                 tabIndex={snapshotError ? undefined : -1}
                 disabled={!snapshotError || snapshotBusy || busy}

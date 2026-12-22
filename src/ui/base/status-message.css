@@ -13,6 +13,15 @@
     overflow-wrap: anywhere;
     overscroll-behavior: contain;
     scrollbar-gutter: stable;
+    transition: color var(--ds-motion-fast) var(--ds-ease-standard);
+  }
+
+  .curator-status-message-content {
+    display: block;
+  }
+
+  .curator-status-message-content[data-swap="true"] {
+    animation: curator-status-arrive var(--text-swap-dur) var(--text-swap-ease) both;
   }
 
   .curator-status-message[data-reserve="true"] {
@@ -64,6 +73,41 @@
 
   .curator-stable-label[data-align="start"] > * {
     justify-content: flex-start;
+  }
+
+  .curator-stable-label-active {
+    overflow: clip;
+    padding-block: 0.14em;
+    margin-block: -0.14em;
+  }
+
+  .curator-stable-label-text {
+    position: relative;
+    display: inline-block;
+    line-height: inherit;
+  }
+
+  .curator-stable-label-text[data-swap="true"] {
+    animation: curator-text-enter var(--text-swap-dur) var(--text-swap-ease) both;
+  }
+
+  .curator-stable-label-text[data-swap="true"][data-prev]::before {
+    content: attr(data-prev);
+    content: attr(data-prev) / "";
+    position: absolute;
+    inset-block-start: 0;
+    left: 50%;
+    translate: -50% 0;
+    white-space: nowrap;
+    pointer-events: none;
+    user-select: none;
+    opacity: 0;
+    animation: curator-text-leave var(--text-swap-dur) var(--text-swap-ease) both;
+  }
+
+  .curator-stable-label[data-align="start"] .curator-stable-label-text[data-swap="true"][data-prev]::before {
+    left: 0;
+    translate: 0 0;
   }
 
   .curator-stable-label-reserve {
@@ -125,6 +169,33 @@
 .curator-status-message[data-empty="true"] {
   border-color: transparent;
   background: transparent;
+}
+
+@keyframes curator-status-arrive {
+  from {
+    opacity: 0.28;
+    transform: translate3d(0, -3px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .curator-status-message {
+    transition-duration: 80ms;
+  }
+
+  .curator-status-message-content[data-swap="true"],
+  .curator-stable-label-text[data-swap="true"] {
+    animation: curator-value-fade var(--duration-micro) linear both;
+  }
+
+  .curator-stable-label-text[data-swap="true"][data-prev]::before {
+    display: none !important;
+    animation: none !important;
+  }
 }
 
 

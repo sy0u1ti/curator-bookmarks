@@ -1,5 +1,5 @@
 import { Button } from '../../ui/base/Button'
-import { TextSwap } from '../../ui/motion/TextSwap'
+import { RollingNumber } from '../../ui/motion/RollingNumber'
 import { SelectionDock } from './SelectionDock'
 import { handleRedirectAction } from '../options-controller'
 import { useRedirectControlsState } from './redirect-controls-store.js'
@@ -24,7 +24,7 @@ export function RedirectControls() {
         <div className="options-selection-bar">
           <div className="options-selection-summary">
             <strong className={REDIRECT_HEADER_TITLE_CLASS}>
-              <TextSwap animate={hasSelection} text={`${state.selectedCount} 条已选择`} />
+              <RollingNumber animate={hasSelection} text={`${state.selectedCount} 条已选择`} numericValue={state.selectedCount} />
             </strong>
           </div>
           <div className="options-selection-actions">

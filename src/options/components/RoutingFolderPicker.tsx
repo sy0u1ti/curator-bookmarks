@@ -1,9 +1,11 @@
+import { scrollAreaRef } from '../../ui/base/scroll-area'
 import { Combobox } from '@base-ui/react/combobox'
 import { useMemo, useState } from 'react'
 import type { FolderRecord } from '../../shared/types.js'
 import { SurfaceMaterial } from '../../ui/base/SurfaceMaterial'
 import { cx } from '../../ui/base/utils'
 import { Icon } from '../../ui/icons/Icon'
+import { TextSwap } from '../../ui/motion/TextSwap'
 import {
   buildRoutingFolderOptions,
   describeRoutingRuleTarget,
@@ -183,7 +185,7 @@ export function RoutingFolderPicker({
       </Combobox.Trigger>
       <Combobox.Portal>
         <Combobox.Positioner className="z-[10040]" align="start" sideOffset={8} collisionPadding={16}>
-          <Combobox.Popup render={<SurfaceMaterial />} className={POPUP_CLASS} aria-label="选择文件夹">
+          <Combobox.Popup ref={scrollAreaRef} render={<SurfaceMaterial />} className={POPUP_CLASS} aria-label="选择文件夹">
             <div className="sticky top-0 z-10 mb-1 border-b border-ds-border-subtle bg-ds-surface-2 pb-1">
               <div className="relative flex items-center">
                 <Icon name="Search" size={13} className="pointer-events-none absolute left-3 text-ds-text-muted" aria-hidden="true" />
@@ -195,7 +197,9 @@ export function RoutingFolderPicker({
               </div>
             </div>
             <Combobox.Empty>
-              <div className={NOTE_CLASS}>{folders ? '没有可选的文件夹' : '正在读取文件夹…'}</div>
+              <div className={NOTE_CLASS}>
+                <TextSwap animate text={folders ? '没有可选的文件夹' : '正在读取文件夹…'} />
+              </div>
             </Combobox.Empty>
             <Combobox.List className="grid gap-1">
               {(item: FolderPickerItem) => (

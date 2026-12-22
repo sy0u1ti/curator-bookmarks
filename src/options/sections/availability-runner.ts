@@ -400,49 +400,128 @@ export async function runAvailabilityQueue<TItem>({
   wait = waitForAvailabilityRunnerDelay, signal = null, onFatalError, onDeferred, onWait, onItemSettled
 }: AvailabilityQueueOptions<TItem>): Promise<void> {
   type Entry = { item: TItem; index: number; url: unknown }
-  type Bucket = { entries: Entry[]; next: number }
+  type Bucket = { entries: Entry[]; next: number; order: number; lastDispatchedSeq: number }
   const domains = new Map<string, Bucket>()
+  let bucketOrder = 0
   items.forEach((item, index) => {
     const url = getUrl(item)
     const key = getAvailabilityDomainKey(url)
     let bucket = domains.get(key)
-    if (!bucket) { bucket = { entries: [], next: 0 }; domains.set(key, bucket) }
+    if (!bucket) {
+      bucket = { entries: [], next: 0, order: bucketOrder++, lastDispatchedSeq: -1 }
+      domains.set(key, bucket)
+    }
     bucket.entries.push({ item, index, url })
   })
-  let buckets = Array.from(domains.values())
-  let head = 0
+
+  // Longest-Processing-Time-First (LPT) binary max-heap inspired by Scrapy /
+  // Crawlee domain schedulers: always pack domains with the most remaining URLs
+  // early so heavy rate-limited hosts overlap with single-URL domains instead
+  // of creating a single-threaded straggler tail. Equal-size buckets rotate
+  // fairly by least-recently-dispatched sequence and initial insertion order.
+  const heap: Bucket[] = []
+  const isHigherPriority = (left: Bucket, right: Bucket): boolean => {
+    const leftRemaining = left.entries.length - left.next
+    const rightRemaining = right.entries.length - right.next
+    if (leftRemaining !== rightRemaining) return leftRemaining > rightRemaining
+    if (left.lastDispatchedSeq !== right.lastDispatchedSeq) {
+      return left.lastDispatchedSeq < right.lastDispatchedSeq
+    }
+    return left.order < right.order
+  }
+  const heapPush = (bucket: Bucket): void => {
+    heap.push(bucket)
+    let index = heap.length - 1
+    while (index > 0) {
+      const parent = (index - 1) >> 1
+      if (!isHigherPriority(heap[index], heap[parent])) break
+      const swap = heap[parent]
+      heap[parent] = heap[index]
+      heap[index] = swap
+      index = parent
+    }
+  }
+  const heapPop = (): Bucket | undefined => {
+    if (heap.length === 0) return undefined
+    const top = heap[0]
+    const last = heap.pop()!
+    if (heap.length > 0) {
+      heap[0] = last
+      let index = 0
+      const length = heap.length
+      while (true) {
+        const left = index * 2 + 1
+        const right = left + 1
+        let best = index
+        if (left < length && isHigherPriority(heap[left], heap[best])) best = left
+        if (right < length && isHigherPriority(heap[right], heap[best])) best = right
+        if (best === index) break
+        const swap = heap[index]
+        heap[index] = heap[best]
+        heap[best] = swap
+        index = best
+      }
+    }
+    return top
+  }
+
+  for (const bucket of domains.values()) {
+    heapPush(bucket)
+  }
+
+  let dispatchSeq = 0
   let pending = items.length
   let failed = false
   let failure: unknown
   const wakeListeners = new Set<() => void>()
   const stopListeners = new Set<() => void>()
   const wake = () => { for (const listener of wakeListeners) listener() }
-  const compact = () => {
-    if (head >= 1024 && head * 2 >= buckets.length) { buckets = buckets.slice(head); head = 0 }
-  }
   const take = (): { entry: Entry; lease?: AvailabilityRunLease; deferredMs?: number } | null => {
-    const count = buckets.length - head
-    for (let scanned = 0; scanned < count; scanned += 1) {
-      const bucket = buckets[head++]
+    const blocked: Bucket[] = []
+    let result: { entry: Entry; lease?: AvailabilityRunLease; deferredMs?: number } | null = null
+    while (heap.length > 0) {
+      const bucket = heapPop()!
+      const prevNext = bucket.next
       while (bucket.next < bucket.entries.length && shouldSkip?.(bucket.entries[bucket.next].item)) {
         bucket.next += 1
         pending -= 1
       }
       if (bucket.next >= bucket.entries.length) continue
+      if (bucket.next !== prevNext && heap.length > 0 && isHigherPriority(heap[0], bucket)) {
+        heapPush(bucket)
+        continue
+      }
       const entry = bucket.entries[bucket.next]
       const deferredMs = onDeferred ? scheduler.getDeferralDelay(entry.url) : 0
       const lease = deferredMs > 0 ? undefined : scheduler.tryAcquire(entry.url) || undefined
       if (lease || deferredMs > 0) {
         bucket.next += 1
         pending -= 1
-        if (bucket.next < bucket.entries.length) buckets.push(bucket)
-        compact()
-        return { entry, lease, deferredMs }
+        bucket.lastDispatchedSeq = ++dispatchSeq
+        if (bucket.next < bucket.entries.length) heapPush(bucket)
+        result = { entry, lease, deferredMs }
+        break
       }
-      buckets.push(bucket)
+      blocked.push(bucket)
     }
-    compact()
-    return null
+    for (const bucket of blocked) {
+      heapPush(bucket)
+    }
+    return result
+  }
+  const computeWaitDelayMs = (): number => {
+    const maxDelay = scheduler.getProfile().pollIntervalMs
+    let bestDelay = maxDelay
+    const scanLimit = Math.min(heap.length, 32)
+    for (let index = 0; index < scanLimit; index += 1) {
+      const bucket = heap[index]
+      if (bucket.next >= bucket.entries.length) continue
+      const delay = scheduler.getCooldownDelay(bucket.entries[bucket.next].url)
+      if (delay > 0 && delay < bestDelay) {
+        bestDelay = delay
+      }
+    }
+    return Math.max(1, bestDelay)
   }
   const waitForWork = async () => {
     const controller = new AbortController()
@@ -455,10 +534,11 @@ export async function runAvailabilityQueue<TItem>({
       if (signal?.aborted || failed || !pending) return
       onWait?.(scheduler.getSnapshot())
       // A released lease wakes idle workers immediately; no polling delay is
-      // added to a healthy domain. Polling still observes pause/resume callbacks.
+      // added to a healthy domain. Cooldown waits wake right at the earliest
+      // domain deadline (bounded by pollIntervalMs for pause/resume callbacks).
       await Promise.race([
         changed,
-        wait(scheduler.getProfile().pollIntervalMs, controller.signal).catch((error) => {
+        wait(computeWaitDelayMs(), controller.signal).catch((error) => {
           if (!controller.signal.aborted || !isAbortError(error)) throw error
         })
       ])

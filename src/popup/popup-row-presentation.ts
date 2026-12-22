@@ -6,7 +6,6 @@ import { getSearchHighlightTerms } from '../shared/search/highlight.js'
 
 // Rendering, virtualization and drag geometry must use the same row pitch.
 export const POPUP_BOOKMARK_ROW_HEIGHT = 60
-export const POPUP_SEARCH_DETAIL_ROW_HEIGHT = 68
 
 export interface PopupOpenTabInfo {
   tabId: number
@@ -235,6 +234,6 @@ export function buildPopupSearchRowPresentation({
     domain, folder, titleTerms: [...titleTerms], domainTerms,
     folderTerms: folder ? [...leafTerms] : [],
     reasonTokens: [...reasonTokens].filter(Boolean),
-    rowHeight: reasonTokens.size ? POPUP_SEARCH_DETAIL_ROW_HEIGHT : POPUP_BOOKMARK_ROW_HEIGHT
+    rowHeight: POPUP_BOOKMARK_ROW_HEIGHT
   }
 }

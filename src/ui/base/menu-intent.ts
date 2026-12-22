@@ -92,6 +92,14 @@ const defaultClock: MenuIntentClock = {
   cancel: timer => clearTimeout(timer as ReturnType<typeof setTimeout>)
 }
 
+const POINTER_TRAIL_MAX = 5
+const POINTER_TRAIL_WINDOW_MS = 120
+const POINTER_REVERSE_ESCAPE_PX = 3
+
+interface TimedMenuPoint extends MenuPoint {
+  t: number
+}
+
 export function createMenuIntent({
   geometry,
   onChange,
@@ -104,8 +112,7 @@ export function createMenuIntent({
   clock?: MenuIntentClock
 }) {
   let snapshot: MenuIntentSnapshot = { openPath: [], hovered: null, pointer: false }
-  let previous: MenuPoint | null = null
-  let current: MenuPoint | null = null
+  const trail: TimedMenuPoint[] = []
   let pending: { row: MenuIntentRow; started: number; delay: number } | null = null
   let hoverTimer: unknown = null
   let closeTimer: unknown = null
@@ -134,7 +141,33 @@ export function createMenuIntent({
   }
 
   function isSafe(depth: number) {
-    return isHeadingToSubmenu(previous, current, geometry(depth))
+    const geo = geometry(depth)
+    if (!geo || trail.length < 2) return false
+    const current = trail[trail.length - 1]
+    const previous = trail[trail.length - 2]
+    const right = geo.side === 'right'
+    // Immediate deliberate reverse toward the parent releases the safe corridor at once.
+    if (right
+      ? current.x <= previous.x - POINTER_REVERSE_ESCAPE_PX
+      : current.x >= previous.x + POINTER_REVERSE_ESCAPE_PX) {
+      return false
+    }
+    if (isHeadingToSubmenu(previous, current, geo)) return true
+    // On high-polling-rate mice/trackpads, a 1px vertical staircase step (dx=0)
+    // should not collapse an active diagonal trajectory within the short trail window.
+    let furthestX = previous.x
+    for (let index = trail.length - 2; index >= 0; index -= 1) {
+      const sample = trail[index]
+      if (current.t - sample.t > POINTER_TRAIL_WINDOW_MS) break
+      if (right ? sample.x > furthestX : sample.x < furthestX) furthestX = sample.x
+      if (right
+        ? current.x <= furthestX - POINTER_REVERSE_ESCAPE_PX
+        : current.x >= furthestX + POINTER_REVERSE_ESCAPE_PX) {
+        return false
+      }
+      if (isHeadingToSubmenu(sample, current, geo)) return true
+    }
+    return false
   }
 
   function activate(row: MenuIntentRow) {
@@ -161,9 +194,10 @@ export function createMenuIntent({
 
   function move(point: MenuPoint) {
     // Repeated/stationary events must not collapse the triangle onto its apex.
+    const current = trail[trail.length - 1]
     if (current?.x === point.x && current?.y === point.y) return
-    previous = current
-    current = point
+    trail.push({ x: point.x, y: point.y, t: clock.now() })
+    if (trail.length > POINTER_TRAIL_MAX) trail.shift()
     if (pending) checkHover()
   }
 
@@ -218,7 +252,7 @@ export function createMenuIntent({
   function keyboard() {
     cancelHover()
     enter()
-    previous = current = null
+    trail.length = 0
     publish({ pointer: false, hovered: null })
   }
 
@@ -232,7 +266,7 @@ export function createMenuIntent({
   function reset() {
     cancelHover()
     enter()
-    previous = current = null
+    trail.length = 0
     publish({ openPath: [], hovered: null, pointer: false })
   }
 
