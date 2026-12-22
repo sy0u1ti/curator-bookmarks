@@ -7,13 +7,43 @@ import { chromium } from 'playwright'
 
 export const EGO_LITE_ENV_KEY = 'EGO_LITE_EXECUTABLE'
 export const CHROMIUM_FALLBACK_ENV_KEY = 'CURATOR_ALLOW_CHROMIUM_FALLBACK'
+export const GITHUB_ACTIONS_ENV_KEY = 'GITHUB_ACTIONS'
 export const HEADLESS_ENV_KEY = 'CURATOR_HEADLESS'
 export const ISOLATED_RUN_PREFIX = 'ib'
 
 const DEFAULT_VIEWPORT = Object.freeze({ width: 1280, height: 800 })
 const DEFAULT_SERVICE_WORKER_TIMEOUT_MS = 20_000
-const DEFAULT_CLEANUP_RETRIES = 25
-const DEFAULT_CLEANUP_RETRY_DELAY_MS = 150
+const DEFAULT_PROXY_BYPASS_LIST = '<-loopback>;127.0.0.1;localhost;update.citrolabs.ai'
+const DISABLED_BROWSER_FEATURES = [
+  'SearchEnginePreconnector',
+  'PreconnectToSearch',
+  'PreconnectToSearchWithPrivacyModeEnabled',
+  'OptimizationHints',
+  'OptimizationGuideModelDownloading',
+  'OptimizationHintsFetching',
+  'OptimizationTargetPrediction',
+  'AutofillServerCommunication',
+  'NetworkTimeServiceQuerying',
+  'ChromeWhatsNewUI',
+  'Translate',
+  'MediaRouter',
+  'DialMediaRouteProvider',
+  'CertificateTransparencyComponentUpdater'
+].join(',')
+
+function formatError(error) {
+  return error instanceof Error ? error.message : String(error)
+}
+
+function combineErrors(primaryError, secondaryMessages) {
+  if (!primaryError && secondaryMessages.length === 0) return null
+  if (!primaryError) return new Error(secondaryMessages.join('; '))
+  if (secondaryMessages.length === 0) return primaryError
+  return new Error(
+    `${formatError(primaryError)} (cleanup also failed: ${secondaryMessages.join('; ')})`,
+    { cause: primaryError }
+  )
+}
 
 function isExistingFile(filePath) {
   try {
@@ -93,7 +123,7 @@ export function getStandardEgoLiteCandidates({
 }
 
 /**
- * Resolves the isolated browser engine following strict Ego-Lite-first rules.
+ * Resolves the isolated browser engine following strict Ego-Lite-first and CI-only fallback rules.
  */
 export function resolveIsolatedBrowserLaunch({
   env = process.env,
@@ -102,13 +132,14 @@ export function resolveIsolatedBrowserLaunch({
   fileExists = isExistingFile,
   log = console.warn
 } = {}) {
-  const rawExplicit = env[EGO_LITE_ENV_KEY]
-  if (typeof rawExplicit === 'string' && rawExplicit.length > 0) {
-    const explicitPath = rawExplicit.trim()
+  const hasExplicitEnv = Object.hasOwn(env, EGO_LITE_ENV_KEY) && env[EGO_LITE_ENV_KEY] !== undefined
+  if (hasExplicitEnv) {
+    const rawExplicit = env[EGO_LITE_ENV_KEY]
+    const explicitPath = typeof rawExplicit === 'string' ? rawExplicit.trim() : ''
     if (!explicitPath || !fileExists(explicitPath)) {
       throw new Error(
-        `Invalid ${EGO_LITE_ENV_KEY}: executable file not found at "${rawExplicit}". ` +
-          `Fix or unset ${EGO_LITE_ENV_KEY} (fallback is disabled when an explicit executable path is invalid).`
+        `Invalid ${EGO_LITE_ENV_KEY}: executable file not found at "${String(rawExplicit)}". ` +
+          `Fix or unset ${EGO_LITE_ENV_KEY} (fallback is disabled when ${EGO_LITE_ENV_KEY} is set).`
       )
     }
     return {
@@ -137,9 +168,11 @@ export function resolveIsolatedBrowserLaunch({
   }
 
   const probedSummary = probedPaths.length > 0 ? probedPaths.join(', ') : '(none)'
-  if (env[CHROMIUM_FALLBACK_ENV_KEY] === '1') {
+  const inGitHubActions = env[GITHUB_ACTIONS_ENV_KEY] === 'true'
+  const fallbackRequested = env[CHROMIUM_FALLBACK_ENV_KEY] === '1'
+  if (inGitHubActions && fallbackRequested) {
     const fallbackReason =
-      `Ego Lite executable not found in standard paths; falling back to Playwright bundled Chromium because ${CHROMIUM_FALLBACK_ENV_KEY}=1.`
+      `Ego Lite executable not found in standard paths; falling back to Playwright bundled Chromium in GitHub Actions (${GITHUB_ACTIONS_ENV_KEY}=true and ${CHROMIUM_FALLBACK_ENV_KEY}=1).`
     log(`[isolated-browser] ${fallbackReason} Probed paths: ${probedSummary}`)
     return {
       engine: 'chromium-fallback',
@@ -152,9 +185,18 @@ export function resolveIsolatedBrowserLaunch({
     }
   }
 
+  if (fallbackRequested && !inGitHubActions) {
+    throw new Error(
+      `Ego Lite executable not found. Probed paths: ${probedSummary}. ` +
+        `${CHROMIUM_FALLBACK_ENV_KEY}=1 is only permitted in GitHub Actions (${GITHUB_ACTIONS_ENV_KEY}=true). ` +
+        `Install Ego Lite or set ${EGO_LITE_ENV_KEY}.`
+    )
+  }
+
   throw new Error(
     `Ego Lite executable not found. Probed paths: ${probedSummary}. ` +
-      `Install Ego Lite, set ${EGO_LITE_ENV_KEY}, or explicitly set ${CHROMIUM_FALLBACK_ENV_KEY}=1 to use Playwright bundled Chromium.`
+      `Install Ego Lite or set ${EGO_LITE_ENV_KEY} ` +
+      `(Playwright Chromium fallback is only permitted in GitHub Actions with ${GITHUB_ACTIONS_ENV_KEY}=true and ${CHROMIUM_FALLBACK_ENV_KEY}=1).`
   )
 }
 
@@ -166,8 +208,15 @@ export function createIsolatedRunId(prefix = ISOLATED_RUN_PREFIX) {
 }
 
 export function resolveIsolatedRunDir(rootDir, runId) {
-  if (!runId || typeof runId !== 'string') {
-    throw new Error('Isolated browser runId must be a non-empty string')
+  if (
+    !runId ||
+    typeof runId !== 'string' ||
+    runId === '.' ||
+    runId === '..' ||
+    runId.includes('/') ||
+    runId.includes('\\')
+  ) {
+    throw new Error(`Isolated browser runId must be a single path segment: ${String(runId)}`)
   }
   const tmpRoot = path.resolve(rootDir, '.tmp-test')
   const runDir = path.resolve(tmpRoot, runId)
@@ -179,16 +228,72 @@ export function resolveIsolatedRunDir(rootDir, runId) {
 }
 
 /**
- * Removes an isolated run directory with bounded retry handling for Windows file handles.
+ * Atomically creates an exclusive directory under .tmp-test; refuses existing paths or symlinks.
  */
-export async function cleanupIsolatedRunDir(
-  runDir,
-  { maxRetries = DEFAULT_CLEANUP_RETRIES, retryDelay = DEFAULT_CLEANUP_RETRY_DELAY_MS } = {}
-) {
+export async function createExclusiveIsolatedDir(rootDir, dirName) {
+  const targetDir = resolveIsolatedRunDir(rootDir, dirName)
+  await mkdir(path.dirname(targetDir), { recursive: true })
+  try {
+    await mkdir(targetDir)
+  } catch (error) {
+    if (error && typeof error === 'object' && error.code === 'EEXIST') {
+      throw new Error(
+        `Refusing to reuse existing isolated directory "${targetDir}" (expected atomic exclusive creation).`,
+        { cause: error }
+      )
+    }
+    throw error
+  }
+  return targetDir
+}
+
+/**
+ * Removes an isolated run directory directly without retry sleeps.
+ */
+export async function cleanupIsolatedRunDir(runDir) {
   if (!runDir) return
-  await rm(runDir, { recursive: true, force: true, maxRetries, retryDelay })
+  await rm(runDir, { recursive: true, force: true })
   if (existsSync(runDir)) {
     throw new Error(`Failed to remove isolated run directory: ${runDir}`)
+  }
+}
+
+async function closeContextAndWaitForExit(context) {
+  const browser = typeof context.browser === 'function' ? context.browser() : null
+  const waitForDisconnect =
+    browser && typeof browser.isConnected === 'function' && browser.isConnected()
+      ? new Promise((resolve) => {
+          browser.once('disconnected', resolve)
+          if (!browser.isConnected()) resolve()
+        })
+      : Promise.resolve()
+
+  const closeErrors = []
+  const pages = typeof context.pages === 'function' ? [...context.pages()] : []
+  for (const page of pages) {
+    if (typeof page.isClosed === 'function' && page.isClosed()) continue
+    try {
+      await page.close({ runBeforeUnload: true })
+    } catch (error) {
+      if (!(typeof page.isClosed === 'function' && page.isClosed())) {
+        closeErrors.push(`page close: ${formatError(error)}`)
+      }
+    }
+  }
+
+  let contextCloseSucceeded = false
+  try {
+    await context.close()
+    contextCloseSucceeded = true
+  } catch (error) {
+    closeErrors.push(`context close: ${formatError(error)}`)
+  }
+
+  if (contextCloseSucceeded) {
+    await waitForDisconnect
+  }
+  if (closeErrors.length > 0) {
+    throw new Error(closeErrors.join('; '))
   }
 }
 
@@ -206,7 +311,11 @@ export async function launchIsolatedExtensionContext({
   headless,
   viewport = DEFAULT_VIEWPORT,
   serviceWorkerTimeoutMs = DEFAULT_SERVICE_WORKER_TIMEOUT_MS,
+  proxyServer = null,
+  proxyBypassList = DEFAULT_PROXY_BYPASS_LIST,
+  hostResolverRules = null,
   extraArgs = [],
+  onContextCreated = null,
   log = console.warn,
   fileExists = isExistingFile,
   chromiumLauncher = chromium
@@ -219,30 +328,60 @@ export async function launchIsolatedExtensionContext({
 
   const browser = resolveIsolatedBrowserLaunch({ env, platform, homeDir, fileExists, log })
   const effectiveHeadless = env[HEADLESS_ENV_KEY] === '1' ? true : (headless ?? true)
-  const runDir = resolveIsolatedRunDir(rootDir, runId)
-  const profileDir = path.join(runDir, 'profile')
+  const hasExplicitProxyArg =
+    Boolean(proxyServer) || extraArgs.some((arg) => arg.startsWith('--proxy-server='))
 
-  await mkdir(profileDir, { recursive: true })
-
+  let runDir = null
+  let ownsRunDir = false
   let context = null
   try {
+    runDir = await createExclusiveIsolatedDir(rootDir, runId)
+    ownsRunDir = true
+    const profileDir = path.join(runDir, 'profile')
+    await mkdir(profileDir)
+
+    const launchArgs = [
+      `--disable-extensions-except=${resolvedDistDir}`,
+      `--load-extension=${resolvedDistDir}`,
+      '--no-first-run',
+      '--no-default-browser-check',
+      '--disable-background-networking',
+      '--disable-component-update',
+      '--disable-sync',
+      '--disable-default-apps',
+      '--disable-domain-reliability',
+      '--disable-client-side-phishing-detection',
+      '--no-pings',
+      '--metrics-recording-only',
+      '--disable-breakpad',
+      '--disable-crash-reporter',
+      '--gaia-url=http://127.0.0.1:1',
+      '--google-base-url=http://127.0.0.1:1',
+      '--component-updater=url-source=http://127.0.0.1:1',
+      `--disable-features=${DISABLED_BROWSER_FEATURES}`
+    ]
+
+    if (proxyServer) {
+      launchArgs.push(`--proxy-server=${proxyServer}`)
+      if (proxyBypassList) launchArgs.push(`--proxy-bypass-list=${proxyBypassList}`)
+    } else if (!hasExplicitProxyArg) {
+      launchArgs.push('--no-proxy-server')
+    }
+    if (hostResolverRules) {
+      launchArgs.push(`--host-resolver-rules=${hostResolverRules}`)
+    }
+    launchArgs.push(...extraArgs)
+
     context = await chromiumLauncher.launchPersistentContext(profileDir, {
       ...browser.launchOptions,
       headless: effectiveHeadless,
       viewport,
-      args: [
-        `--disable-extensions-except=${resolvedDistDir}`,
-        `--load-extension=${resolvedDistDir}`,
-        '--no-first-run',
-        '--no-default-browser-check',
-        '--no-proxy-server',
-        '--disable-background-networking',
-        '--disable-component-update',
-        '--disable-sync',
-        '--disable-default-apps',
-        ...extraArgs
-      ]
+      args: launchArgs
     })
+
+    if (onContextCreated) {
+      await onContextCreated(context)
+    }
 
     const serviceWorker =
       context.serviceWorkers()[0] ??
@@ -256,20 +395,22 @@ export async function launchIsolatedExtensionContext({
     const close = async () => {
       if (closed) return
       closed = true
-      let closeError = null
+      const closeErrors = []
       try {
-        await context.close()
+        await closeContextAndWaitForExit(context)
       } catch (error) {
-        closeError = error
+        closeErrors.push(formatError(error))
       }
-      try {
-        await cleanupIsolatedRunDir(runDir)
-      } catch (cleanupError) {
-        if (!closeError) throw cleanupError
-        const detail = cleanupError instanceof Error ? cleanupError.message : String(cleanupError)
-        throw new Error(`${closeError instanceof Error ? closeError.message : String(closeError)} (cleanup also failed: ${detail})`)
+      if (ownsRunDir) {
+        try {
+          await cleanupIsolatedRunDir(runDir)
+        } catch (cleanupError) {
+          closeErrors.push(`runDir cleanup: ${formatError(cleanupError)}`)
+        }
       }
-      if (closeError) throw closeError
+      if (closeErrors.length > 0) {
+        throw new Error(closeErrors.join('; '))
+      }
     }
 
     return {
@@ -286,8 +427,21 @@ export async function launchIsolatedExtensionContext({
       close
     }
   } catch (error) {
-    if (context) await context.close().catch(() => {})
-    await cleanupIsolatedRunDir(runDir).catch(() => {})
-    throw error
+    const cleanupErrors = []
+    if (context) {
+      try {
+        await closeContextAndWaitForExit(context)
+      } catch (closeError) {
+        cleanupErrors.push(`context close: ${formatError(closeError)}`)
+      }
+    }
+    if (ownsRunDir && runDir) {
+      try {
+        await cleanupIsolatedRunDir(runDir)
+      } catch (cleanupError) {
+        cleanupErrors.push(`runDir cleanup: ${formatError(cleanupError)}`)
+      }
+    }
+    throw combineErrors(error, cleanupErrors)
   }
 }

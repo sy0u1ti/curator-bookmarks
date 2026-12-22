@@ -2,15 +2,18 @@ import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { existsSync } from 'node:fs'
-import { mkdir, mkdtemp, readFile, rmdir, symlink, unlink, writeFile } from 'node:fs/promises'
+import { cp, lstat, mkdir, mkdtemp, readFile, rmdir, symlink, unlink, writeFile } from 'node:fs/promises'
+import { createServer } from 'node:http'
 import path from 'node:path'
 import { test } from 'node:test'
 import { fileURLToPath, pathToFileURL } from 'node:url'
+import { chromium } from 'playwright'
 import {
   CHROMIUM_FALLBACK_ENV_KEY,
   EGO_LITE_ENV_KEY,
   cleanupIsolatedRunDir,
   getStandardEgoLiteCandidates,
+  launchIsolatedExtensionContext,
   resolveIsolatedBrowserLaunch
 } from '../src/testing/isolated-browser.mjs'
 import { isAllowedRealRunUrl, runVerifyRealRun } from './verify-real-run.mjs'
@@ -45,16 +48,105 @@ function extractFixtureUrl(logs) {
   return null
 }
 
-async function removeDirectoryLink(linkPath) {
-  if (!existsSync(linkPath)) return
+async function removeDirectoryLinkStrict(linkPath) {
+  let stats = null
+  try {
+    stats = await lstat(linkPath)
+  } catch (error) {
+    if (error && typeof error === 'object' && error.code === 'ENOENT') return
+    throw error
+  }
+  if (!stats.isSymbolicLink()) {
+    throw new Error(`Refusing to unlink non-symlink directory link: ${linkPath}`)
+  }
   if (process.platform === 'win32') {
     await rmdir(linkPath)
   } else {
     await unlink(linkPath)
   }
+  try {
+    await lstat(linkPath)
+    throw new Error(`Directory link still exists after unlink: ${linkPath}`)
+  } catch (error) {
+    if (error && typeof error === 'object' && error.code === 'ENOENT') return
+    throw error
+  }
 }
 
-test('resolveIsolatedBrowserLaunch enforces Ego-Lite-first selection and explicit fallback rules', () => {
+async function startForbiddenTargetServer() {
+  const sockets = new Set()
+  const stats = { httpHits: 0, wsHits: 0, urls: [] }
+  const server = createServer((req, res) => {
+    stats.httpHits += 1
+    stats.urls.push(req.url ?? '')
+    res.writeHead(200, { 'content-type': 'text/plain; charset=utf-8' })
+    res.end('forbidden target reached')
+  })
+  server.on('upgrade', (req, socket) => {
+    stats.wsHits += 1
+    stats.urls.push(req.url ?? '')
+    socket.destroy()
+  })
+  server.on('connection', (socket) => {
+    sockets.add(socket)
+    socket.on('close', () => sockets.delete(socket))
+  })
+  await new Promise((resolve, reject) => {
+    server.once('error', reject)
+    server.listen(0, '127.0.0.1', resolve)
+  })
+  const address = server.address()
+  if (!address || typeof address === 'string') {
+    throw new Error('Failed to bind forbidden target server')
+  }
+  return {
+    port: address.port,
+    stats,
+    async close() {
+      for (const socket of sockets) socket.destroy()
+      await new Promise((resolve, reject) => {
+        server.close((error) => (error ? reject(error) : resolve()))
+      })
+    }
+  }
+}
+
+function createTrackingChromiumLauncher() {
+  const state = { contextClosed: false, closeEvents: 0 }
+  return {
+    state,
+    launcher: {
+      async launchPersistentContext(userDataDir, options) {
+        const context = await chromium.launchPersistentContext(userDataDir, options)
+        context.on('close', () => {
+          state.contextClosed = true
+          state.closeEvents += 1
+        })
+        return context
+      }
+    }
+  }
+}
+
+function createFakeWorker({ url, onEvaluate } = {}) {
+  const listeners = new Map()
+  return {
+    url: () => url ?? 'chrome-extension://abcdefghijklmnopabcdefghijklmnop/service-worker-loader.js',
+    on(event, handler) {
+      if (!listeners.has(event)) listeners.set(event, new Set())
+      listeners.get(event).add(handler)
+    },
+    emit(event, payload) {
+      for (const handler of listeners.get(event) ?? []) handler(payload)
+    },
+    async evaluate(fn, arg) {
+      if (onEvaluate) return onEvaluate(fn, arg)
+      return []
+    }
+  }
+}
+
+test('resolveIsolatedBrowserLaunch enforces Ego-Lite-first, explicit empty rejection, and CI-only fallback', () => {
   const winCandidates = getStandardEgoLiteCandidates({
     platform: 'win32',
     env: {
@@ -87,7 +179,7 @@ test('resolveIsolatedBrowserLaunch enforces Ego-Lite-first selection and explici
   assert.ok(linuxCandidates.includes('/custom/bin/ego-lite'))
   assert.ok(linuxCandidates.includes('/custom/bin/ego'))
 
-  // Missing Ego Lite without opt-in must fail loudly with probed paths.
+  // Missing Ego Lite without opt-in must fail loudly and state GitHub Actions requirement.
   assert.throws(
     () =>
       resolveIsolatedBrowserLaunch({
@@ -95,22 +187,55 @@ test('resolveIsolatedBrowserLaunch enforces Ego-Lite-first selection and explici
         env: { HOME: '/home/dev', PATH: '/custom/bin' },
         fileExists: () => false
       }),
-    /Ego Lite executable not found.*CURATOR_ALLOW_CHROMIUM_FALLBACK=1/
+    /Ego Lite executable not found.*GITHUB_ACTIONS=true.*CURATOR_ALLOW_CHROMIUM_FALLBACK=1/
   )
 
-  // Invalid EGO_LITE_EXECUTABLE must throw immediately even when fallback is enabled.
+  // Local machine with CURATOR_ALLOW_CHROMIUM_FALLBACK=1 but without GITHUB_ACTIONS=true must reject.
   assert.throws(
     () =>
       resolveIsolatedBrowserLaunch({
-        platform: 'win32',
+        platform: 'linux',
         env: {
-          [EGO_LITE_ENV_KEY]: 'C:\\nonexistent\\ego.exe',
+          HOME: '/home/dev',
+          PATH: '/custom/bin',
           [CHROMIUM_FALLBACK_ENV_KEY]: '1'
         },
         fileExists: () => false
       }),
-    /Invalid EGO_LITE_EXECUTABLE.*fallback is disabled/
+    /GITHUB_ACTIONS=true/
   )
+
+  // GITHUB_ACTIONS=true without CURATOR_ALLOW_CHROMIUM_FALLBACK=1 must reject.
+  assert.throws(
+    () =>
+      resolveIsolatedBrowserLaunch({
+        platform: 'linux',
+        env: {
+          HOME: '/home/dev',
+          PATH: '/custom/bin',
+          GITHUB_ACTIONS: 'true'
+        },
+        fileExists: () => false
+      }),
+    /CURATOR_ALLOW_CHROMIUM_FALLBACK=1/
+  )
+
+  // Explicit empty or whitespace EGO_LITE_EXECUTABLE must throw even in GitHub Actions with fallback enabled.
+  for (const invalidValue of ['', '   ', 'C:\\nonexistent\\ego.exe']) {
+    assert.throws(
+      () =>
+        resolveIsolatedBrowserLaunch({
+          platform: 'win32',
+          env: {
+            [EGO_LITE_ENV_KEY]: invalidValue,
+            GITHUB_ACTIONS: 'true',
+            [CHROMIUM_FALLBACK_ENV_KEY]: '1'
+          },
+          fileExists: () => false
+        }),
+      /Invalid EGO_LITE_EXECUTABLE.*fallback is disabled/
+    )
+  }
 
   // Valid EGO_LITE_EXECUTABLE takes precedence over probed paths.
   const explicit = resolveIsolatedBrowserLaunch({
@@ -137,13 +262,14 @@ test('resolveIsolatedBrowserLaunch enforces Ego-Lite-first selection and explici
   )
   assert.equal(probed.fallbackUsed, false)
 
-  // Explicit CURATOR_ALLOW_CHROMIUM_FALLBACK=1 resolves Chromium and logs reason + probed paths.
+  // GitHub Actions + CURATOR_ALLOW_CHROMIUM_FALLBACK=1 + unset EGO_LITE_EXECUTABLE allows fallback.
   const fallbackLogs = []
   const fallback = resolveIsolatedBrowserLaunch({
     platform: 'linux',
     env: {
       HOME: '/home/dev',
       PATH: '/custom/bin',
+      GITHUB_ACTIONS: 'true',
       [CHROMIUM_FALLBACK_ENV_KEY]: '1'
     },
     fileExists: () => false,
@@ -152,27 +278,121 @@ test('resolveIsolatedBrowserLaunch enforces Ego-Lite-first selection and explici
   assert.equal(fallback.engine, 'chromium-fallback')
   assert.equal(fallback.executablePath, null)
   assert.equal(fallback.fallbackUsed, true)
+  assert.match(fallback.fallbackReason, /GITHUB_ACTIONS=true/)
   assert.match(fallback.fallbackReason, /CURATOR_ALLOW_CHROMIUM_FALLBACK=1/)
   assert.deepEqual(fallback.launchOptions, { channel: 'chromium' })
   assert.equal(fallbackLogs.length, 1)
-  assert.match(fallbackLogs[0], /CURATOR_ALLOW_CHROMIUM_FALLBACK=1/)
   assert.match(fallbackLogs[0], /\/custom\/bin\/ego-lite/)
 
   // Verify outbound allowlist classifies local and external URLs accurately.
   assert.equal(isAllowedRealRunUrl('http://127.0.0.1:4321/fixture/abc'), true)
   assert.equal(isAllowedRealRunUrl('http://localhost:4321/'), true)
+  assert.equal(isAllowedRealRunUrl('ws://127.0.0.1:4321/local'), true)
   assert.equal(isAllowedRealRunUrl('chrome-extension://abcdefghijklmnopabcdefghijklmnop/src/popup/popup.html'), true)
   assert.equal(isAllowedRealRunUrl('data:text/plain,ok'), true)
   assert.equal(isAllowedRealRunUrl('blob:chrome-extension://id/123'), true)
   assert.equal(isAllowedRealRunUrl('about:blank'), true)
   assert.equal(isAllowedRealRunUrl('https://example.com/leak'), false)
   assert.equal(isAllowedRealRunUrl('http://192.168.1.1/leak'), false)
+  assert.equal(isAllowedRealRunUrl('http://blocked.localhost:4321/leak'), false)
+  assert.equal(isAllowedRealRunUrl('ws://blocked.localhost:4321/ws'), false)
+  assert.equal(isAllowedRealRunUrl('wss://example.com/ws'), false)
+  assert.equal(isAllowedRealRunUrl('http://[::1]:4321/leak'), false)
+  assert.equal(isAllowedRealRunUrl('http://127.0.0.2:4321/leak'), false)
 })
 
-test('runVerifyRealRun cleans up browser, server, and .tmp-test dir on step failure and outbound leak', async () => {
+test('launchIsolatedExtensionContext enforces atomic exclusive runDir creation and surfaces cleanup errors', async () => {
+  await mkdir(TMP_TEST_ROOT, { recursive: true })
+  const existingRunId = `ex-${randomUUID().slice(0, 6)}`
+  const existingDir = path.join(TMP_TEST_ROOT, existingRunId)
+  const keepFile = path.join(existingDir, 'keep.txt')
+  const symlinkRunId = `sl-${randomUUID().slice(0, 6)}`
+  const symlinkPath = path.join(TMP_TEST_ROOT, symlinkRunId)
+
+  await mkdir(existingDir, { recursive: true })
+  await writeFile(keepFile, 'must-stay-intact', 'utf8')
+  await symlink(existingDir, symlinkPath, process.platform === 'win32' ? 'junction' : 'dir')
+
+  const mustNotLaunch = {
+    async launchPersistentContext() {
+      throw new Error('Browser must not launch when isolated runDir already exists')
+    }
+  }
+
+  try {
+    await assert.rejects(
+      () =>
+        launchIsolatedExtensionContext({
+          rootDir: REPO_ROOT,
+          runId: existingRunId,
+          chromiumLauncher: mustNotLaunch
+        }),
+      /Refusing to reuse existing isolated directory/
+    )
+    assert.equal(await readFile(keepFile, 'utf8'), 'must-stay-intact')
+
+    await assert.rejects(
+      () =>
+        launchIsolatedExtensionContext({
+          rootDir: REPO_ROOT,
+          runId: symlinkRunId,
+          chromiumLauncher: mustNotLaunch
+        }),
+      /Refusing to reuse existing isolated directory/
+    )
+    assert.equal((await lstat(symlinkPath)).isSymbolicLink(), true)
+    assert.equal(await readFile(keepFile, 'utf8'), 'must-stay-intact')
+  } finally {
+    await removeDirectoryLinkStrict(symlinkPath)
+    await cleanupIsolatedRunDir(existingDir)
+  }
+
+  // Primary launch/setup error and context close error must both surface instead of being swallowed.
+  const failedRunId = `cl-${randomUUID().slice(0, 6)}`
+  const failedRunDir = path.join(TMP_TEST_ROOT, failedRunId)
+  await assert.rejects(
+    () =>
+      launchIsolatedExtensionContext({
+        rootDir: REPO_ROOT,
+        runId: failedRunId,
+        chromiumLauncher: {
+          async launchPersistentContext() {
+            return {
+              browser: () => null,
+              pages: () => [],
+              serviceWorkers: () => [],
+              async waitForEvent() {
+                throw new Error('primary-sw-timeout')
+              },
+              async close() {
+                throw new Error('secondary-close-boom')
+              }
+            }
+          }
+        }
+      }),
+    (error) => {
+      assert.match(error.message, /primary-sw-timeout/)
+      assert.match(error.message, /secondary-close-boom/)
+      return true
+    }
+  )
+  assert.equal(existsSync(failedRunDir), false)
+
+  // cleanupIsolatedRunDir must not keep a retry/sleep loop.
+  const launcherSource = await readFile(
+    path.join(REPO_ROOT, 'src', 'testing', 'isolated-browser.mjs'),
+    'utf8'
+  )
+  assert.equal(launcherSource.includes('maxRetries'), false)
+  assert.equal(launcherSource.includes('retryDelay'), false)
+})
+
+test('runVerifyRealRun cleans up browser (emitting close), server, and .tmp-test dir on step failure and outbound leak', async () => {
   const stepFailRunId = `sf-${process.pid.toString(36)}-${randomUUID().slice(0, 6)}`
   const stepFailDir = path.join(TMP_TEST_ROOT, stepFailRunId)
   const stepFailLogs = []
+  const stepFailTracker = createTrackingChromiumLauncher()
 
   await assert.rejects(
     () =>
@@ -180,12 +400,14 @@ test('runVerifyRealRun cleans up browser, server, and .tmp-test dir on step fail
         rootDir: REPO_ROOT,
         runId: stepFailRunId,
         headless: true,
+        chromiumLauncher: stepFailTracker.launcher,
         log: (line) => stepFailLogs.push(line),
         fixtureHtml: '<!doctype html><meta charset="utf-8"><title>Wrong Title</title><p>missing marker</p>'
       }),
     /Fixture title mismatch/
   )
 
+  assert.equal(stepFailTracker.state.contextClosed, true, 'Browser context must emit close on step failure')
   assert.equal(existsSync(stepFailDir), false, 'Step failure must leave zero .tmp-test/<run-id>/ residue')
   const stepFailFixtureUrl = extractFixtureUrl(stepFailLogs)
   assert.ok(stepFailFixtureUrl, 'Expected fixture URL to be logged before step failure')
@@ -194,6 +416,7 @@ test('runVerifyRealRun cleans up browser, server, and .tmp-test dir on step fail
   const outboundRunId = `ob-${process.pid.toString(36)}-${randomUUID().slice(0, 6)}`
   const outboundDir = path.join(TMP_TEST_ROOT, outboundRunId)
   const outboundLogs = []
+  const outboundTracker = createTrackingChromiumLauncher()
   const outboundUrl = 'https://outbound-sentinel.invalid/verify-leak.png'
 
   await assert.rejects(
@@ -202,6 +425,7 @@ test('runVerifyRealRun cleans up browser, server, and .tmp-test dir on step fail
         rootDir: REPO_ROOT,
         runId: outboundRunId,
         headless: true,
+        chromiumLauncher: outboundTracker.launcher,
         log: (line) => outboundLogs.push(line),
         fixtureHtml: ({ title, marker }) =>
           `<!doctype html><meta charset="utf-8"><title>${title}</title><link rel="icon" href="/favicon.ico"><h1>${title}</h1><p>${marker}</p><img src="${outboundUrl}">`
@@ -213,10 +437,210 @@ test('runVerifyRealRun cleans up browser, server, and .tmp-test dir on step fail
     }
   )
 
+  assert.equal(outboundTracker.state.contextClosed, true, 'Browser context must emit close on outbound failure')
   assert.equal(existsSync(outboundDir), false, 'Outbound failure must leave zero .tmp-test/<run-id>/ residue')
   const outboundFixtureUrl = extractFixtureUrl(outboundLogs)
   assert.ok(outboundFixtureUrl, 'Expected fixture URL to be logged before outbound failure')
   await assert.rejects(() => fetch(outboundFixtureUrl), 'Fixture HTTP server must be closed after outbound failure')
+})
+
+test('runVerifyRealRun blocks 302 cross-host redirects and outbound WebSockets with zero delivery', async () => {
+  const forbidden = await startForbiddenTargetServer()
+  try {
+    const redirectRunId = `rd-${randomUUID().slice(0, 6)}`
+    const redirectTarget = `http://blocked.localhost:${forbidden.port}/redirect-secret`
+    await assert.rejects(
+      () =>
+        runVerifyRealRun({
+          rootDir: REPO_ROOT,
+          runId: redirectRunId,
+          headless: true,
+          log: () => {},
+          onFixtureRequest(req, res) {
+            if ((req.url ?? '').split('?')[0] === '/redirect-outbound') {
+              res.writeHead(302, { location: redirectTarget })
+              res.end()
+              return true
+            }
+            return false
+          },
+          fixtureHtml: ({ title, marker }) =>
+            `<!doctype html><meta charset="utf-8"><title>${title}</title><link rel="icon" href="/favicon.ico"><h1>${title}</h1><p>${marker}</p><script>fetch('/redirect-outbound').catch(() => {})</script>`
+        }),
+      (error) => {
+        assert.match(error.message, /Unexpected outbound network request/)
+        assert.match(error.message, /blocked\.localhost/)
+        return true
+      }
+    )
+    assert.equal(forbidden.stats.httpHits, 0, '302 redirect target must never be reached')
+    assert.equal(existsSync(path.join(TMP_TEST_ROOT, redirectRunId)), false)
+
+    const wsRunId = `wk-${randomUUID().slice(0, 6)}`
+    const wsTarget = `ws://blocked.localhost:${forbidden.port}/ws-secret`
+    await assert.rejects(
+      () =>
+        runVerifyRealRun({
+          rootDir: REPO_ROOT,
+          runId: wsRunId,
+          headless: true,
+          log: () => {},
+          fixtureHtml: ({ title, marker }) =>
+            `<!doctype html><meta charset="utf-8"><title>${title}</title><link rel="icon" href="/favicon.ico"><h1>${title}</h1><p>${marker}</p><script>try { new WebSocket(${JSON.stringify(wsTarget)}); } catch {}</script>`
+        }),
+      (error) => {
+        assert.match(error.message, /Unexpected outbound network request/)
+        assert.match(error.message, /blocked\.localhost/)
+        return true
+      }
+    )
+    assert.equal(forbidden.stats.wsHits, 0, 'Outbound WebSocket target must never be reached')
+    assert.equal(existsSync(path.join(TMP_TEST_ROOT, wsRunId)), false)
+  } finally {
+    await forbidden.close()
+  }
+})
+
+test('runVerifyRealRun captures startup-phase and shutdown-phase outbound leaks and errors', async () => {
+  // Shutdown-phase leak and console error emitted during pagehide when browser closes after step 4.
+  const shutdownRunId = `sd-${randomUUID().slice(0, 6)}`
+  await assert.rejects(
+    () =>
+      runVerifyRealRun({
+        rootDir: REPO_ROOT,
+        runId: shutdownRunId,
+        headless: true,
+        log: () => {},
+        fixtureHtml: ({ title, marker }) =>
+          `<!doctype html><meta charset="utf-8"><title>${title}</title><link rel="icon" href="/favicon.ico"><h1>${title}</h1><p>${marker}</p><script>window.addEventListener('pagehide', () => { console.error('shutdown-pagehide-error'); navigator.sendBeacon('https://shutdown-leak.invalid/bye', '1'); });</script>`
+      }),
+    (error) => {
+      assert.match(error.message, /shutdown-leak\.invalid/)
+      assert.match(error.message, /shutdown-pagehide-error/)
+      return true
+    }
+  )
+  assert.equal(existsSync(path.join(TMP_TEST_ROOT, shutdownRunId)), false)
+
+  // Startup-phase outbound fetch and console error fired by extension SW on boot.
+  await mkdir(TMP_TEST_ROOT, { recursive: true })
+  const startupDir = await mkdtemp(path.join(TMP_TEST_ROOT, 'su-'))
+  const patchedDist = path.join(startupDir, 'dist')
+  try {
+    await cp(path.join(REPO_ROOT, 'dist'), patchedDist, { recursive: true })
+    const loaderPath = path.join(patchedDist, 'service-worker-loader.js')
+    const originalLoader = await readFile(loaderPath, 'utf8')
+    await writeFile(
+      loaderPath,
+      [
+        "console.error('startup-sw-boot-error');",
+        "fetch('https://startup-leak.invalid/sw-boot').catch(() => {});",
+        originalLoader
+      ].join('\n'),
+      'utf8'
+    )
+
+    const startupRunId = `sb-${randomUUID().slice(0, 6)}`
+    await assert.rejects(
+      () =>
+        runVerifyRealRun({
+          rootDir: REPO_ROOT,
+          distDir: patchedDist,
+          runId: startupRunId,
+          headless: true,
+          log: () => {}
+        }),
+      (error) => {
+        assert.match(error.message, /startup-leak\.invalid/)
+        assert.match(error.message, /startup-sw-boot-error/)
+        return true
+      }
+    )
+    assert.equal(existsSync(path.join(TMP_TEST_ROOT, startupRunId)), false)
+  } finally {
+    await cleanupIsolatedRunDir(startupDir)
+  }
+})
+
+test('service worker error monitor surfaces install, late-SW install, collection failures and exited-SW errors', async () => {
+  const { createServiceWorkerErrorMonitor } = await import('./verify-real-run.mjs')
+
+  // 1. Initial SW install failure must be recorded, never swallowed.
+  const installErrors = []
+  const installMonitor = createServiceWorkerErrorMonitor(installErrors)
+  const failingInitSw = createFakeWorker({
+    onEvaluate: async () => {
+      throw new Error('sw-install-denied')
+    }
+  })
+  installMonitor.attachWorker(failingInitSw)
+  await installMonitor.collect({ serviceWorkers: () => [failingInitSw] })
+  assert.ok(installErrors.some((msg) => msg.includes('sw-install-denied')))
+
+  // 2. Late/restarted SW install failure and collection failure must both be recorded.
+  const lateErrors = []
+  const lateMonitor = createServiceWorkerErrorMonitor(lateErrors)
+  let evalCalls = 0
+  const failingCollectSw = createFakeWorker({
+    onEvaluate: async () => {
+      evalCalls += 1
+      if (evalCalls === 1) return undefined
+      throw new Error('sw-collect-crashed')
+    }
+  })
+  const failingLateSw = createFakeWorker({
+    url: 'chrome-extension://abcdefghijklmnopabcdefghijklmnop/restarted.js',
+    onEvaluate: async () => {
+      throw new Error('late-sw-install-boom')
+    }
+  })
+  lateMonitor.attachWorker(failingCollectSw)
+  lateMonitor.attachWorker(failingLateSw)
+  await lateMonitor.collect({ serviceWorkers: () => [failingCollectSw] })
+  assert.ok(lateErrors.some((msg) => msg.includes('sw-collect-crashed')))
+  assert.ok(lateErrors.some((msg) => msg.includes('late-sw-install-boom')))
+
+  // 3. Error emitted by an SW that exits before collect() must still be captured live via console.
+  const exitedErrors = []
+  const exitedMonitor = createServiceWorkerErrorMonitor(exitedErrors)
+  const exitedSw = createFakeWorker({
+    onEvaluate: async (fn, arg) => {
+      if (typeof arg === 'string') return undefined
+      return { installed: true, errors: [] }
+    }
+  })
+  exitedMonitor.attachWorker(exitedSw)
+  exitedSw.emit('console', {
+    type: () => 'error',
+    text: () => '__CURATOR_VERIFY_SW_ERROR__:1:service-worker unhandledrejection: exited-before-collect'
+  })
+  exitedSw.emit('close')
+  await exitedMonitor.collect({ serviceWorkers: () => [] })
+  assert.deepEqual(exitedErrors, ['service-worker unhandledrejection: exited-before-collect'])
+})
+
+test('verify-real-run CLI exits non-zero on failure in a real child process', async () => {
+  const cliScript = path.join(REPO_ROOT, 'scripts', 'verify-real-run.mjs')
+  const invalidPathResult = await runNodeCaptured([cliScript], {
+    cwd: REPO_ROOT,
+    env: {
+      ...process.env,
+      [EGO_LITE_ENV_KEY]: path.join(TMP_TEST_ROOT, 'missing-ego-cli.exe')
+    }
+  })
+  assert.notEqual(invalidPathResult.code, 0)
+  assert.match(invalidPathResult.stderr, /\[verify-real-run\] failed:/)
+  assert.match(invalidPathResult.stderr, /Invalid EGO_LITE_EXECUTABLE/)
+
+  const emptyPathResult = await runNodeCaptured([cliScript], {
+    cwd: REPO_ROOT,
+    env: {
+      ...process.env,
+      [EGO_LITE_ENV_KEY]: ''
+    }
+  })
+  assert.notEqual(emptyPathResult.code, 0)
+  assert.match(emptyPathResult.stderr, /Invalid EGO_LITE_EXECUTABLE/)
 })
 
 test('runVerifyRealRun supports concurrent runs against the same read-only dist/ with zero interference', async () => {
@@ -250,6 +674,7 @@ test('runVerifyRealRun never scans or reads .cindy-worktrees/ sentinel files', a
   const probeScript = path.join(fixtureRoot, 'probe.mjs')
   const reportFile = path.join(fixtureRoot, 'report.json')
   const sentinelRunId = `st-${randomUUID().slice(0, 6)}`
+  let primaryError = null
 
   try {
     await mkdir(sentinelDir, { recursive: true })
@@ -325,8 +750,32 @@ test('runVerifyRealRun never scans or reads .cindy-worktrees/ sentinel files', a
       toPosixRelative(fixtureRoot, sentinelFile),
       '.cindy-worktrees/_real-run-sentinel/poison.verify.test.mjs'
     )
+  } catch (error) {
+    primaryError = error
+    throw error
   } finally {
-    await removeDirectoryLink(linkedDist).catch(() => {})
-    await cleanupIsolatedRunDir(fixtureRoot)
+    const cleanupErrors = []
+    let linkRemoved = false
+    try {
+      await removeDirectoryLinkStrict(linkedDist)
+      linkRemoved = true
+    } catch (error) {
+      cleanupErrors.push(`unlink ${linkedDist}: ${error instanceof Error ? error.message : String(error)}`)
+    }
+    if (linkRemoved) {
+      try {
+        await cleanupIsolatedRunDir(fixtureRoot)
+      } catch (error) {
+        cleanupErrors.push(`remove ${fixtureRoot}: ${error instanceof Error ? error.message : String(error)}`)
+      }
+    }
+    if (cleanupErrors.length > 0) {
+      const detail = cleanupErrors.join('; ')
+      if (!primaryError) throw new Error(`Sentinel test cleanup failed: ${detail}`)
+      throw new Error(
+        `${primaryError instanceof Error ? primaryError.message : String(primaryError)} (cleanup also failed: ${detail})`,
+        { cause: primaryError }
+      )
+    }
   }
 })

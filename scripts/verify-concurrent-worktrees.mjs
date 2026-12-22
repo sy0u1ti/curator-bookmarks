@@ -1,13 +1,41 @@
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
-import { existsSync, lstatSync, realpathSync } from 'node:fs'
-import { mkdir, readdir, rmdir, symlink, unlink } from 'node:fs/promises'
+import { existsSync, realpathSync } from 'node:fs'
+import { lstat, mkdir, readdir, readFile, rmdir, symlink, unlink, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { ISOLATED_RUN_PREFIX, cleanupIsolatedRunDir } from '../src/testing/isolated-browser.mjs'
+import {
+  ISOLATED_RUN_PREFIX,
+  cleanupIsolatedRunDir,
+  createExclusiveIsolatedDir
+} from '../src/testing/isolated-browser.mjs'
 import { REAL_RUN_PREFIX } from './verify-real-run.mjs'
 import { assertIsolatedBuildManifest, resolveNpmCommand } from './verify.mjs'
+
+const BROWSER_TEMP_PREFIXES = [
+  `${REAL_RUN_PREFIX}-`,
+  `${ISOLATED_RUN_PREFIX}-`,
+  'ws-',
+  'sf-',
+  'ob-',
+  'ca-',
+  'cb-',
+  'st-',
+  'rd-',
+  'wk-',
+  'sd-',
+  'sb-',
+  'su-',
+  'ex-',
+  'sl-',
+  'cl-',
+  'cg-'
+]
+
+function formatError(error) {
+  return error instanceof Error ? error.message : String(error)
+}
 
 function runCaptured(command, args, { cwd, env = process.env, shell = false } = {}) {
   return new Promise((resolve, reject) => {
@@ -37,11 +65,11 @@ async function runGit(args, cwd) {
   return result.stdout.trim()
 }
 
-async function resolveSharedNodeModules(repoRoot) {
+async function resolveSharedNodeModules(repoRoot, gitRunner) {
   const direct = path.join(repoRoot, 'node_modules')
   if (existsSync(direct)) return direct
 
-  const gitCommonDirRaw = await runGit(['rev-parse', '--git-common-dir'], repoRoot)
+  const gitCommonDirRaw = await gitRunner(['rev-parse', '--git-common-dir'], repoRoot)
   const gitCommonDir = path.resolve(repoRoot, gitCommonDirRaw)
   const commonParentModules = path.resolve(gitCommonDir, '..', 'node_modules')
   if (existsSync(commonParentModules)) return commonParentModules
@@ -51,9 +79,24 @@ async function resolveSharedNodeModules(repoRoot) {
   )
 }
 
-async function removeNodeModulesLink(linkPath) {
-  if (!existsSync(linkPath)) return
-  const stats = lstatSync(linkPath)
+async function assertPathMissingViaLstat(targetPath) {
+  try {
+    await lstat(targetPath)
+    throw new Error(`Expected path to be absent after unlink, but lstat still found "${targetPath}"`)
+  } catch (error) {
+    if (error && typeof error === 'object' && error.code === 'ENOENT') return
+    throw error
+  }
+}
+
+async function safelyRemoveNodeModulesLink(linkPath) {
+  let stats = null
+  try {
+    stats = await lstat(linkPath)
+  } catch (error) {
+    if (error && typeof error === 'object' && error.code === 'ENOENT') return
+    throw error
+  }
   if (!stats.isSymbolicLink()) {
     throw new Error(`Refusing to unlink non-symlink node_modules at "${linkPath}"`)
   }
@@ -62,9 +105,8 @@ async function removeNodeModulesLink(linkPath) {
   } else {
     await unlink(linkPath)
   }
+  await assertPathMissingViaLstat(linkPath)
 }
-
-const BROWSER_TEMP_PREFIXES = [`${REAL_RUN_PREFIX}-`, `${ISOLATED_RUN_PREFIX}-`, 'ws-', 'sf-', 'ob-', 'ca-', 'cb-', 'st-']
 
 async function findBrowserTempResidue(worktreeDir) {
   const tmpDir = path.join(worktreeDir, '.tmp-test')
@@ -84,122 +126,244 @@ function normalizeComparablePath(targetPath) {
  */
 export async function runConcurrentWorktreesVerify({
   repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..'),
+  runId = `verify-concurrency-${randomUUID().replace(/-/g, '').slice(0, 6)}`,
   env = process.env,
-  log = console.log
+  log = console.log,
+  runProcess = runCaptured,
+  gitRunner = runGit,
+  unlinkNodeModules = safelyRemoveNodeModulesLink
 } = {}) {
-  const runId = `verify-concurrency-${randomUUID().replace(/-/g, '').slice(0, 6)}`
-  const concurrencyRoot = path.join(repoRoot, '.tmp-test', runId)
-  const worktrees = [
-    { label: 'wt-a', dir: path.join(concurrencyRoot, 'a') },
-    { label: 'wt-b', dir: path.join(concurrencyRoot, 'b') }
-  ]
-  const createdWorktrees = []
-  const linkedNodeModules = []
-
-  const sourceNodeModules = await resolveSharedNodeModules(repoRoot)
+  const sourceNodeModules = await resolveSharedNodeModules(repoRoot, gitRunner)
   const linkType = process.platform === 'win32' ? 'junction' : 'dir'
-  await mkdir(concurrencyRoot, { recursive: true })
 
+  let concurrencyRoot = null
+  let ownsConcurrencyRoot = false
+  const worktrees = []
   let primaryError = null
+  let successResult = null
+  const cleanupErrors = []
+
   try {
+    concurrencyRoot = await createExclusiveIsolatedDir(repoRoot, runId)
+    ownsConcurrencyRoot = true
+
+    for (const [label, subdir] of [
+      ['wt-a', 'a'],
+      ['wt-b', 'b']
+    ]) {
+      const dir = path.join(concurrencyRoot, subdir)
+      const sentinelName = `concurrency-sentinel-${label}-${randomUUID().slice(0, 8)}.txt`
+      worktrees.push({
+        label,
+        dir,
+        nodeModulesLinkPath: path.join(dir, 'node_modules'),
+        sentinelName,
+        sentinelPath: path.join(dir, '.tmp-test', sentinelName),
+        sentinelContent: `sentinel:${runId}:${label}:${randomUUID()}`,
+        worktreeAdded: false,
+        nodeModulesLinked: false
+      })
+    }
+
     log(`[verify-concurrency] creating 2 detached worktrees under ${concurrencyRoot}`)
     for (const wt of worktrees) {
-      await runGit(['worktree', 'add', '--detach', wt.dir, 'HEAD'], repoRoot)
-      createdWorktrees.push(wt)
-      const targetNodeModules = path.join(wt.dir, 'node_modules')
-      await symlink(sourceNodeModules, targetNodeModules, linkType)
-      linkedNodeModules.push(targetNodeModules)
+      await gitRunner(['worktree', 'add', '--detach', wt.dir, 'HEAD'], repoRoot)
+      wt.worktreeAdded = true
+      await symlink(sourceNodeModules, wt.nodeModulesLinkPath, linkType)
+      wt.nodeModulesLinked = true
+      await mkdir(path.dirname(wt.sentinelPath), { recursive: true })
+      await writeFile(wt.sentinelPath, wt.sentinelContent, 'utf8')
     }
 
     log('[verify-concurrency] starting concurrent npm run verify in wt-a and wt-b')
     const invocation = resolveNpmCommand(['run', 'verify'], env)
-    const results = await Promise.all(
+    const settled = await Promise.allSettled(
       worktrees.map(async (wt) => {
         const startedAt = Date.now()
-        const run = await runCaptured(invocation.command, invocation.args, {
+        const run = await runProcess(invocation.command, invocation.args, {
           cwd: wt.dir,
           env,
           shell: invocation.shell
         })
         return {
-          ...wt,
+          wt,
           ...run,
           durationMs: Date.now() - startedAt
         }
       })
     )
 
+    const runFailures = []
+    const results = []
+    for (let index = 0; index < settled.length; index += 1) {
+      const outcome = settled[index]
+      const wt = worktrees[index]
+      if (outcome.status === 'rejected') {
+        runFailures.push(`[${wt.label}] spawn/run failed: ${formatError(outcome.reason)}`)
+        continue
+      }
+      const value = outcome.value
+      if (value.code !== 0) {
+        const detail = [value.stdout.trim(), value.stderr.trim()].filter(Boolean).join('\n')
+        runFailures.push(`[${wt.label}] npm run verify failed (exit ${value.code}):\n${detail}`)
+        continue
+      }
+      results.push(value)
+    }
+    if (runFailures.length > 0) {
+      throw new Error(runFailures.join('\n'))
+    }
+
+    const verifiedArtifacts = []
     for (const result of results) {
-      if (result.code !== 0) {
-        const detail = [result.stdout.trim(), result.stderr.trim()].filter(Boolean).join('\n')
+      const { wt } = result
+      log(`[verify-concurrency] ${wt.label} passed in ${(result.durationMs / 1000).toFixed(1)}s`)
+      let actualSentinel = null
+      try {
+        actualSentinel = await readFile(wt.sentinelPath, 'utf8')
+      } catch (error) {
         throw new Error(
-          `[${result.label}] npm run verify failed (exit ${result.code}):\n${detail}`
+          `[${wt.label}] concurrency sentinel missing or unreadable at "${wt.sentinelPath}": ${formatError(error)}`,
+          { cause: error }
         )
       }
-      log(`[verify-concurrency] ${result.label} passed in ${(result.durationMs / 1000).toFixed(1)}s`)
-      await assertIsolatedBuildManifest(result.dir)
-      const residue = await findBrowserTempResidue(result.dir)
+      assert.equal(
+        actualSentinel,
+        wt.sentinelContent,
+        `[${wt.label}] concurrency sentinel content was modified`
+      )
+
+      await assertIsolatedBuildManifest(wt.dir)
+      const distDir = path.join(wt.dir, 'dist')
+      const manifestPath = path.join(distDir, 'manifest.json')
+      const buildInfoPath = path.join(distDir, 'build-info.json')
+      const buildInfo = JSON.parse(await readFile(buildInfoPath, 'utf8'))
+      assert.equal(
+        typeof buildInfo.buildId === 'string' && buildInfo.buildId.length > 0,
+        true,
+        `[${wt.label}] dist/build-info.json must contain a non-empty buildId`
+      )
+
+      const residue = await findBrowserTempResidue(wt.dir)
       assert.deepEqual(
         residue,
         [],
-        `[${result.label}] left isolated browser temp residue: ${residue.join(', ')}`
+        `[${wt.label}] left isolated browser temp residue: ${residue.join(', ')}`
       )
+
+      verifiedArtifacts.push({
+        label: wt.label,
+        sentinelName: wt.sentinelName,
+        tmpDir: path.join(wt.dir, '.tmp-test'),
+        distRealpath: normalizeComparablePath(distDir),
+        manifestRealpath: normalizeComparablePath(manifestPath),
+        buildId: buildInfo.buildId
+      })
     }
 
-    log('[verify-concurrency] both worktrees passed with independent dist/manifest.json and zero key leakage')
-    return { ok: true, runId, results }
+    const [artifactA, artifactB] = verifiedArtifacts
+    assert.notEqual(
+      artifactA.distRealpath,
+      artifactB.distRealpath,
+      'Concurrent worktrees must produce independent dist realpaths'
+    )
+    assert.notEqual(
+      artifactA.manifestRealpath,
+      artifactB.manifestRealpath,
+      'Concurrent worktrees must produce independent dist/manifest.json realpaths'
+    )
+    assert.notEqual(
+      artifactA.buildId,
+      artifactB.buildId,
+      'Concurrent worktrees must produce distinct dist/build-info.json buildId values'
+    )
+    assert.equal(
+      existsSync(path.join(artifactA.tmpDir, artifactB.sentinelName)),
+      false,
+      'Worktree B sentinel must not appear inside worktree A'
+    )
+    assert.equal(
+      existsSync(path.join(artifactB.tmpDir, artifactA.sentinelName)),
+      false,
+      'Worktree A sentinel must not appear inside worktree B'
+    )
+
+    log(
+      `[verify-concurrency] both worktrees passed with intact sentinels, independent dist realpaths, distinct buildIds (${artifactA.buildId} vs ${artifactB.buildId}), and zero key leakage`
+    )
+    successResult = { ok: true, runId, results, artifacts: verifiedArtifacts }
   } catch (error) {
     primaryError = error
-    throw error
   } finally {
-    const cleanupErrors = []
-    for (const linkPath of linkedNodeModules) {
-      try {
-        await removeNodeModulesLink(linkPath)
-      } catch (error) {
-        cleanupErrors.push(`unlink ${linkPath}: ${error instanceof Error ? error.message : String(error)}`)
-      }
-    }
-    for (const wt of createdWorktrees) {
-      try {
-        await runGit(['worktree', 'remove', '--force', wt.dir], repoRoot)
-      } catch (error) {
-        cleanupErrors.push(`worktree remove ${wt.label}: ${error instanceof Error ? error.message : String(error)}`)
-      }
-    }
-    try {
-      await cleanupIsolatedRunDir(concurrencyRoot)
-    } catch (error) {
-      cleanupErrors.push(`remove ${concurrencyRoot}: ${error instanceof Error ? error.message : String(error)}`)
-    }
-    try {
-      await runGit(['worktree', 'prune'], repoRoot)
-    } catch (error) {
-      cleanupErrors.push(`worktree prune: ${error instanceof Error ? error.message : String(error)}`)
-    }
+    let unsafeToRemoveRoot = false
+    const skippedWorktrees = new Set()
 
-    try {
-      const listOutput = await runGit(['worktree', 'list', '--porcelain'], repoRoot)
-      const registeredPaths = listOutput
-        .split(/\r?\n/)
-        .filter((line) => line.startsWith('worktree '))
-        .map((line) => normalizeComparablePath(line.slice('worktree '.length).trim()))
-      for (const wt of worktrees) {
-        const normalizedWt = normalizeComparablePath(wt.dir)
-        if (registeredPaths.includes(normalizedWt)) {
-          cleanupErrors.push(`worktree still listed after prune: ${wt.dir}`)
+    for (const wt of worktrees) {
+      if (!wt.worktreeAdded && !wt.nodeModulesLinked) continue
+      let linkConfirmedGone = false
+      try {
+        await unlinkNodeModules(wt.nodeModulesLinkPath)
+        await assertPathMissingViaLstat(wt.nodeModulesLinkPath)
+        linkConfirmedGone = true
+      } catch (error) {
+        unsafeToRemoveRoot = true
+        skippedWorktrees.add(normalizeComparablePath(wt.dir))
+        cleanupErrors.push(
+          `unlink ${wt.nodeModulesLinkPath} failed (${formatError(error)}); skipped git worktree remove --force for ${wt.label} and skipped recursive deletion of ${concurrencyRoot} to protect shared node_modules`
+        )
+      }
+
+      if (!linkConfirmedGone) continue
+      if (wt.worktreeAdded) {
+        try {
+          await gitRunner(['worktree', 'remove', '--force', wt.dir], repoRoot)
+        } catch (error) {
+          unsafeToRemoveRoot = true
+          cleanupErrors.push(`worktree remove ${wt.label}: ${formatError(error)}`)
         }
       }
-    } catch (error) {
-      cleanupErrors.push(`worktree list check: ${error instanceof Error ? error.message : String(error)}`)
     }
 
-    if (cleanupErrors.length > 0) {
-      const detail = `verify-concurrency cleanup failed: ${cleanupErrors.join('; ')}`
-      if (!primaryError) throw new Error(detail)
-      log(`[verify-concurrency] ${detail}`)
+    if (ownsConcurrencyRoot && concurrencyRoot && !unsafeToRemoveRoot) {
+      try {
+        await cleanupIsolatedRunDir(concurrencyRoot)
+      } catch (error) {
+        cleanupErrors.push(`remove ${concurrencyRoot}: ${formatError(error)}`)
+      }
+    }
+
+    const addedWorktrees = worktrees.filter((wt) => wt.worktreeAdded)
+    if (addedWorktrees.length > 0) {
+      try {
+        const listOutput = await gitRunner(['worktree', 'list', '--porcelain'], repoRoot)
+        const registeredPaths = listOutput
+          .split(/\r?\n/)
+          .filter((line) => line.startsWith('worktree '))
+          .map((line) => normalizeComparablePath(line.slice('worktree '.length).trim()))
+        for (const wt of addedWorktrees) {
+          const normalizedWt = normalizeComparablePath(wt.dir)
+          if (skippedWorktrees.has(normalizedWt)) continue
+          if (registeredPaths.includes(normalizedWt)) {
+            cleanupErrors.push(`worktree still listed after removal: ${wt.dir}`)
+          }
+        }
+      } catch (error) {
+        cleanupErrors.push(`worktree list check: ${formatError(error)}`)
+      }
     }
   }
+
+  if (primaryError && cleanupErrors.length > 0) {
+    throw new Error(
+      `${formatError(primaryError)}\nverify-concurrency cleanup also failed: ${cleanupErrors.join('; ')}`,
+      { cause: primaryError }
+    )
+  }
+  if (primaryError) throw primaryError
+  if (cleanupErrors.length > 0) {
+    throw new Error(`verify-concurrency cleanup failed: ${cleanupErrors.join('; ')}`)
+  }
+  return successResult
 }
 
 function isMainModule() {
@@ -212,7 +376,7 @@ function isMainModule() {
 
 if (isMainModule()) {
   runConcurrentWorktreesVerify().catch((error) => {
-    console.error('[verify-concurrency] failed:', error instanceof Error ? error.message : error)
+    console.error('[verify-concurrency] failed:', formatError(error))
     process.exitCode = 1
   })
 }
