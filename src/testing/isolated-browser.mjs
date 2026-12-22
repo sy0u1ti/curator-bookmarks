@@ -13,7 +13,8 @@ export const ISOLATED_RUN_PREFIX = 'ib'
 
 const DEFAULT_VIEWPORT = Object.freeze({ width: 1280, height: 800 })
 const DEFAULT_SERVICE_WORKER_TIMEOUT_MS = 20_000
-const DEFAULT_PROXY_BYPASS_LIST = '<-loopback>;127.0.0.1;localhost;update.citrolabs.ai'
+const DEFAULT_PROXY_BYPASS_LIST = '<-loopback>;127.0.0.1;localhost'
+const EGO_LITE_PROXY_BYPASS_LIST = '<-loopback>;127.0.0.1;localhost;update.citrolabs.ai'
 const DISABLED_BROWSER_FEATURES = [
   'SearchEnginePreconnector',
   'PreconnectToSearch',
@@ -312,10 +313,12 @@ export async function launchIsolatedExtensionContext({
   viewport = DEFAULT_VIEWPORT,
   serviceWorkerTimeoutMs = DEFAULT_SERVICE_WORKER_TIMEOUT_MS,
   proxyServer = null,
-  proxyBypassList = DEFAULT_PROXY_BYPASS_LIST,
+  proxyBypassList,
   hostResolverRules = null,
+  enableNetLog = false,
   extraArgs = [],
   onContextCreated = null,
+  onBeforeCleanup = null,
   log = console.warn,
   fileExists = isExistingFile,
   chromiumLauncher = chromium
@@ -328,10 +331,17 @@ export async function launchIsolatedExtensionContext({
 
   const browser = resolveIsolatedBrowserLaunch({ env, platform, homeDir, fileExists, log })
   const effectiveHeadless = env[HEADLESS_ENV_KEY] === '1' ? true : (headless ?? true)
+  const effectiveProxyBypassList =
+    proxyBypassList !== undefined
+      ? proxyBypassList
+      : browser.engine === 'ego-lite'
+        ? EGO_LITE_PROXY_BYPASS_LIST
+        : DEFAULT_PROXY_BYPASS_LIST
   const hasExplicitProxyArg =
     Boolean(proxyServer) || extraArgs.some((arg) => arg.startsWith('--proxy-server='))
 
   let runDir = null
+  let netLogPath = null
   let ownsRunDir = false
   let context = null
   try {
@@ -339,6 +349,9 @@ export async function launchIsolatedExtensionContext({
     ownsRunDir = true
     const profileDir = path.join(runDir, 'profile')
     await mkdir(profileDir)
+    if (enableNetLog) {
+      netLogPath = path.join(runDir, 'netlog.json')
+    }
 
     const launchArgs = [
       `--disable-extensions-except=${resolvedDistDir}`,
@@ -363,12 +376,15 @@ export async function launchIsolatedExtensionContext({
 
     if (proxyServer) {
       launchArgs.push(`--proxy-server=${proxyServer}`)
-      if (proxyBypassList) launchArgs.push(`--proxy-bypass-list=${proxyBypassList}`)
+      if (effectiveProxyBypassList) launchArgs.push(`--proxy-bypass-list=${effectiveProxyBypassList}`)
     } else if (!hasExplicitProxyArg) {
       launchArgs.push('--no-proxy-server')
     }
     if (hostResolverRules) {
       launchArgs.push(`--host-resolver-rules=${hostResolverRules}`)
+    }
+    if (netLogPath) {
+      launchArgs.push(`--log-net-log=${netLogPath}`)
     }
     launchArgs.push(...extraArgs)
 
@@ -401,6 +417,13 @@ export async function launchIsolatedExtensionContext({
       } catch (error) {
         closeErrors.push(formatError(error))
       }
+      if (onBeforeCleanup) {
+        try {
+          await onBeforeCleanup({ runDir, netLogPath, browser })
+        } catch (hookError) {
+          closeErrors.push(`before-cleanup audit: ${formatError(hookError)}`)
+        }
+      }
       if (ownsRunDir) {
         try {
           await cleanupIsolatedRunDir(runDir)
@@ -420,6 +443,7 @@ export async function launchIsolatedExtensionContext({
       extensionBaseUrl: `chrome-extension://${extensionId}`,
       runId,
       runDir,
+      netLogPath,
       profileDir,
       distDir: resolvedDistDir,
       headless: effectiveHeadless,
@@ -433,6 +457,13 @@ export async function launchIsolatedExtensionContext({
         await closeContextAndWaitForExit(context)
       } catch (closeError) {
         cleanupErrors.push(`context close: ${formatError(closeError)}`)
+      }
+      if (onBeforeCleanup) {
+        try {
+          await onBeforeCleanup({ runDir, netLogPath, browser })
+        } catch (hookError) {
+          cleanupErrors.push(`before-cleanup audit: ${formatError(hookError)}`)
+        }
       }
     }
     if (ownsRunDir && runDir) {

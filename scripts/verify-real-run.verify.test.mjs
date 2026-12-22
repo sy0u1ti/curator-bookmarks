@@ -4,6 +4,7 @@ import { randomUUID } from 'node:crypto'
 import { existsSync } from 'node:fs'
 import { cp, lstat, mkdir, mkdtemp, readFile, rmdir, symlink, unlink, writeFile } from 'node:fs/promises'
 import { createServer } from 'node:http'
+import { createConnection } from 'node:net'
 import path from 'node:path'
 import { test } from 'node:test'
 import { fileURLToPath, pathToFileURL } from 'node:url'
@@ -16,7 +17,12 @@ import {
   launchIsolatedExtensionContext,
   resolveIsolatedBrowserLaunch
 } from '../src/testing/isolated-browser.mjs'
-import { isAllowedRealRunUrl, runVerifyRealRun } from './verify-real-run.mjs'
+import {
+  isAllowedRealRunUrl,
+  parseNetLogOutboundRequests,
+  runVerifyRealRun,
+  startLocalOutboundBlockingProxy
+} from './verify-real-run.mjs'
 import { toPosixRelative } from './verify.mjs'
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
@@ -299,19 +305,31 @@ test('resolveIsolatedBrowserLaunch enforces Ego-Lite-first, explicit empty rejec
   assert.equal(isAllowedRealRunUrl('wss://example.com/ws'), false)
   assert.equal(isAllowedRealRunUrl('http://[::1]:4321/leak'), false)
   assert.equal(isAllowedRealRunUrl('http://127.0.0.2:4321/leak'), false)
+
+  // NetLog parser allows only Ego Lite built-in activity_reporter, rejecting extension/page hits to update.citrolabs.ai.
+  const sampleNetLog = {
+    constants: { logEventTypes: { URL_REQUEST_START_JOB: 136, CORS_REQUEST: 607 } },
+    events: [
+      { source: { id: 1 }, type: 607, phase: 1, params: { url: 'https://update.citrolabs.ai/service/update2?cup2key=1', request_headers: { headers: ['X-Goog-Update-Updater: activity_reporter-0.6.5.39'] } } },
+      { source: { id: 1 }, type: 136, phase: 1, params: { url: 'https://update.citrolabs.ai/service/update2?cup2key=1', initiator: 'not an origin', method: 'POST' } },
+      { source: { id: 2 }, type: 136, phase: 1, params: { url: 'https://update.citrolabs.ai/service/update2', initiator: 'chrome-extension://abcdefghijklmnopabcdefghijklmnop', method: 'POST' } }
+    ]
+  }
+  assert.deepEqual(parseNetLogOutboundRequests(sampleNetLog, { allowEgoLiteBuiltInUpdateProbe: true }), ['https://update.citrolabs.ai/service/update2'])
+  assert.equal(parseNetLogOutboundRequests(sampleNetLog, { allowEgoLiteBuiltInUpdateProbe: false }).length, 2)
 })
 
 test('launchIsolatedExtensionContext enforces atomic exclusive runDir creation and surfaces cleanup errors', async () => {
   await mkdir(TMP_TEST_ROOT, { recursive: true })
-  const existingRunId = `ex-${randomUUID().slice(0, 6)}`
-  const existingDir = path.join(TMP_TEST_ROOT, existingRunId)
+  const fixtureRoot = await mkdtemp(path.join(TMP_TEST_ROOT, 'ex-'))
+  const fixtureTmpRoot = path.join(fixtureRoot, '.tmp-test')
+  const existingRunId = `dir-${randomUUID().slice(0, 6)}`
+  const existingDir = path.join(fixtureTmpRoot, existingRunId)
   const keepFile = path.join(existingDir, 'keep.txt')
-  const symlinkRunId = `sl-${randomUUID().slice(0, 6)}`
-  const symlinkPath = path.join(TMP_TEST_ROOT, symlinkRunId)
-
-  await mkdir(existingDir, { recursive: true })
-  await writeFile(keepFile, 'must-stay-intact', 'utf8')
-  await symlink(existingDir, symlinkPath, process.platform === 'win32' ? 'junction' : 'dir')
+  const symlinkRunId = `lnk-${randomUUID().slice(0, 6)}`
+  const symlinkPath = path.join(fixtureTmpRoot, symlinkRunId)
+  let symlinkCreated = false
+  let primaryError = null
 
   const mustNotLaunch = {
     async launchPersistentContext() {
@@ -320,10 +338,17 @@ test('launchIsolatedExtensionContext enforces atomic exclusive runDir creation a
   }
 
   try {
+    await mkdir(fixtureTmpRoot, { recursive: true })
+    await mkdir(existingDir)
+    await writeFile(keepFile, 'must-stay-intact', 'utf8')
+    await symlink(existingDir, symlinkPath, process.platform === 'win32' ? 'junction' : 'dir')
+    symlinkCreated = true
+
     await assert.rejects(
       () =>
         launchIsolatedExtensionContext({
-          rootDir: REPO_ROOT,
+          rootDir: fixtureRoot,
+          distDir: path.join(REPO_ROOT, 'dist'),
           runId: existingRunId,
           chromiumLauncher: mustNotLaunch
         }),
@@ -334,7 +359,8 @@ test('launchIsolatedExtensionContext enforces atomic exclusive runDir creation a
     await assert.rejects(
       () =>
         launchIsolatedExtensionContext({
-          rootDir: REPO_ROOT,
+          rootDir: fixtureRoot,
+          distDir: path.join(REPO_ROOT, 'dist'),
           runId: symlinkRunId,
           chromiumLauncher: mustNotLaunch
         }),
@@ -342,9 +368,30 @@ test('launchIsolatedExtensionContext enforces atomic exclusive runDir creation a
     )
     assert.equal((await lstat(symlinkPath)).isSymbolicLink(), true)
     assert.equal(await readFile(keepFile, 'utf8'), 'must-stay-intact')
+  } catch (error) {
+    primaryError = error
   } finally {
-    await removeDirectoryLinkStrict(symlinkPath)
-    await cleanupIsolatedRunDir(existingDir)
+    const cleanupErrors = []
+    if (symlinkCreated) {
+      try {
+        await removeDirectoryLinkStrict(symlinkPath)
+      } catch (error) {
+        cleanupErrors.push(error instanceof Error ? error.message : String(error))
+      }
+    }
+    try {
+      await cleanupIsolatedRunDir(fixtureRoot)
+    } catch (error) {
+      cleanupErrors.push(error instanceof Error ? error.message : String(error))
+    }
+    if (primaryError && cleanupErrors.length > 0) {
+      throw new Error(
+        `${primaryError instanceof Error ? primaryError.message : String(primaryError)} (cleanup also failed: ${cleanupErrors.join('; ')})`,
+        { cause: primaryError }
+      )
+    }
+    if (primaryError) throw primaryError
+    if (cleanupErrors.length > 0) throw new Error(cleanupErrors.join('; '))
   }
 
   // Primary launch/setup error and context close error must both surface instead of being swallowed.
@@ -522,43 +569,170 @@ test('runVerifyRealRun captures startup-phase and shutdown-phase outbound leaks 
   )
   assert.equal(existsSync(path.join(TMP_TEST_ROOT, shutdownRunId)), false)
 
-  // Startup-phase outbound fetch and console error fired by extension SW on boot.
+  // Let the extension SW execute and settle before launchPersistentContext resolves back to the caller.
+  const delayedReturnLauncher = {
+    async launchPersistentContext(userDataDir, options) {
+      const context = await chromium.launchPersistentContext(userDataDir, options)
+      const sw =
+        context.serviceWorkers()[0] ?? (await context.waitForEvent('serviceworker', { timeout: 15_000 }))
+      await sw.evaluate(() => true)
+      return context
+    }
+  }
+
+  // Startup-window-only SW console.error fired before launchPersistentContext returns (0 runtime errors later).
   await mkdir(TMP_TEST_ROOT, { recursive: true })
-  const startupDir = await mkdtemp(path.join(TMP_TEST_ROOT, 'su-'))
-  const patchedDist = path.join(startupDir, 'dist')
+  const startupBootErrDir = await mkdtemp(path.join(TMP_TEST_ROOT, 'se-'))
   try {
+    const patchedDist = path.join(startupBootErrDir, 'dist')
     await cp(path.join(REPO_ROOT, 'dist'), patchedDist, { recursive: true })
     const loaderPath = path.join(patchedDist, 'service-worker-loader.js')
     const originalLoader = await readFile(loaderPath, 'utf8')
     await writeFile(
       loaderPath,
-      [
-        "console.error('startup-sw-boot-error');",
-        "fetch('https://startup-leak.invalid/sw-boot').catch(() => {});",
-        originalLoader
-      ].join('\n'),
+      ["console.error('startup-window-only-sw-error');", originalLoader].join('\n'),
       'utf8'
     )
 
-    const startupRunId = `sb-${randomUUID().slice(0, 6)}`
+    const startupErrRunId = `sw-${randomUUID().slice(0, 6)}`
     await assert.rejects(
       () =>
         runVerifyRealRun({
           rootDir: REPO_ROOT,
           distDir: patchedDist,
-          runId: startupRunId,
+          runId: startupErrRunId,
           headless: true,
+          chromiumLauncher: delayedReturnLauncher,
           log: () => {}
         }),
       (error) => {
-        assert.match(error.message, /startup-leak\.invalid/)
-        assert.match(error.message, /startup-sw-boot-error/)
+        assert.match(error.message, /startup-window-only-sw-error/)
         return true
       }
     )
-    assert.equal(existsSync(path.join(TMP_TEST_ROOT, startupRunId)), false)
+    assert.equal(existsSync(path.join(TMP_TEST_ROOT, startupErrRunId)), false)
   } finally {
-    await cleanupIsolatedRunDir(startupDir)
+    await cleanupIsolatedRunDir(startupBootErrDir)
+  }
+
+  // Startup-window outbound request to update.citrolabs.ai must be audited and rejected (no bypass blind spot).
+  const startupCitroDir = await mkdtemp(path.join(TMP_TEST_ROOT, 'sc-'))
+  try {
+    const patchedDist = path.join(startupCitroDir, 'dist')
+    await cp(path.join(REPO_ROOT, 'dist'), patchedDist, { recursive: true })
+    const loaderPath = path.join(patchedDist, 'service-worker-loader.js')
+    const originalLoader = await readFile(loaderPath, 'utf8')
+    await writeFile(
+      loaderPath,
+      ["fetch('https://update.citrolabs.ai/ext-startup-audit-leak').catch(() => {});", originalLoader].join('\n'),
+      'utf8'
+    )
+
+    const citroRunId = `ci-${randomUUID().slice(0, 6)}`
+    await assert.rejects(
+      () =>
+        runVerifyRealRun({
+          rootDir: REPO_ROOT,
+          distDir: patchedDist,
+          runId: citroRunId,
+          headless: true,
+          chromiumLauncher: delayedReturnLauncher,
+          log: () => {}
+        }),
+      (error) => {
+        assert.match(error.message, /Unexpected outbound network request/)
+        assert.match(error.message, /update\.citrolabs\.ai\/ext-startup-audit-leak/)
+        return true
+      }
+    )
+    assert.equal(existsSync(path.join(TMP_TEST_ROOT, citroRunId)), false)
+  } finally {
+    await cleanupIsolatedRunDir(startupCitroDir)
+  }
+})
+
+test('runVerifyRealRun awaits close-phase new service worker installs before final judgment', async () => {
+  const closeSwRunId = `cs-${randomUUID().slice(0, 6)}`
+  let rejectEvaluate = null
+  let fixtureCloseHooked = false
+  const closePhaseInjector = {
+    async launchPersistentContext(userDataDir, options) {
+      const context = await chromium.launchPersistentContext(userDataDir, options)
+      const swListeners = []
+      const origOn = context.on.bind(context)
+      context.on = (event, handler) => {
+        if (event === 'serviceworker') swListeners.push(handler)
+        return origOn(event, handler)
+      }
+      const origClose = context.close.bind(context)
+      context.close = async () => {
+        const lateWorker = createFakeWorker({
+          url: 'chrome-extension://abcdefghijklmnopabcdefghijklmnop/close-phase-late-sw.js',
+          onEvaluate: () =>
+            new Promise((_, reject) => {
+              rejectEvaluate = reject
+            })
+        })
+        for (const listener of swListeners) listener(lateWorker)
+        return origClose()
+      }
+      return context
+    }
+  }
+
+  await assert.rejects(
+    () =>
+      runVerifyRealRun({
+        rootDir: REPO_ROOT,
+        runId: closeSwRunId,
+        headless: true,
+        chromiumLauncher: closePhaseInjector,
+        onFixtureRequest(req) {
+          if (!fixtureCloseHooked && req.socket?.server) {
+            fixtureCloseHooked = true
+            req.socket.server.once('close', () => {
+              setImmediate(() => rejectEvaluate?.(new Error('close-phase-late-sw-install-failed')))
+            })
+          }
+          return false
+        },
+        log: () => {}
+      }),
+    /close-phase-late-sw-install-failed/
+  )
+  assert.equal(existsSync(path.join(TMP_TEST_ROOT, closeSwRunId)), false)
+})
+
+test('startLocalOutboundBlockingProxy reports unexpected socket errors without crashing via uncaughtException', async () => {
+  const proxyErrors = []
+  const proxy = await startLocalOutboundBlockingProxy({
+    onError: (detail) => proxyErrors.push(detail)
+  })
+  let serverSocket = null
+  const serverSocketReady = new Promise((resolve) => {
+    proxy.server.once('connection', (socket) => {
+      serverSocket = socket
+      resolve(socket)
+    })
+  })
+
+  const client = createConnection({ host: '127.0.0.1', port: proxy.port })
+  client.on('error', () => {})
+  try {
+    const socket = await serverSocketReady
+    const simulatedError = Object.assign(new Error('simulated-proxy-socket-failure'), {
+      code: 'ETIMEDOUT'
+    })
+    socket.emit('error', simulatedError)
+    assert.equal(socket.destroyed, true, 'Unexpected socket error must destroy the proxy socket')
+    assert.ok(
+      proxyErrors.some((msg) => msg.includes('simulated-proxy-socket-failure')),
+      `Expected onError to capture unexpected socket error, got: ${JSON.stringify(proxyErrors)}`
+    )
+  } finally {
+    client.destroy()
+    serverSocket?.destroy()
+    await proxy.close()
   }
 })
 
