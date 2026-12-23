@@ -369,28 +369,6 @@ export function validateBackgroundBlobSize(
   }
 }
 
-function findBookmarkNodeById(
-  node: chrome.bookmarks.BookmarkTreeNode | null | undefined,
-  targetId: string
-): chrome.bookmarks.BookmarkTreeNode | null {
-  if (!node) {
-    return null
-  }
-
-  if (node.id === targetId) {
-    return node
-  }
-
-  for (const child of node.children || []) {
-    const match = findBookmarkNodeById(child, targetId)
-    if (match) {
-      return match
-    }
-  }
-
-  return null
-}
-
 function normalizeUniqueIds(ids: string[]): string[] {
   const seen = new Set<string>()
   const normalized: string[] = []

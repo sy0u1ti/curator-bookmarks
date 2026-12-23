@@ -468,8 +468,7 @@ function BookmarkFolderGrid({
   fixedLayout,
   grid,
   metricsKey,
-  showTitles,
-  title
+  showTitles
 }: {
   dragUi: NewtabDragUiView
   fixedLayout: boolean

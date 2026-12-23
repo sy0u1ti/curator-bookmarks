@@ -182,7 +182,6 @@ const SETTINGS_NOTE_CLASS = 'm-0 text-xs leading-relaxed text-ds-text-secondary'
 const SETTINGS_WIDE_BUTTON_CLASS = 'min-h-9 w-full justify-between px-3 text-xs font-semibold'
 const SETTINGS_PICKER_BUTTON_CLASS = 'min-h-9 min-w-32 max-w-56 justify-center overflow-hidden px-3 text-xs font-semibold text-ellipsis whitespace-nowrap @max-[440px]/settings:w-full @max-[440px]/settings:max-w-none'
 const SETTINGS_FILE_INPUT_CLASS = 'sr-only'
-const SETTINGS_STATUS_CLASS = 'block min-h-8 rounded-ds-sm border border-ds-border bg-ds-surface-2 px-2.5 py-2 text-xs leading-snug text-ds-text-secondary data-[tone=error]:border-ds-danger/60 data-[tone=error]:text-ds-danger-text data-[tone=success]:text-ds-text-primary'
 const FOLDER_STACK_CLASS = 'grid min-w-0 gap-2'
 const FOLDER_SUMMARY_CLASS = 'grid min-w-0 grid-cols-[minmax(0,1fr)_auto_auto] items-center gap-3 px-3 py-2 @max-[360px]/settings:grid-cols-[minmax(0,1fr)_auto] @max-[360px]/settings:gap-x-2 @max-[360px]/settings:gap-y-0.5'
 const FOLDER_SELECTED_COPY_CLASS = 'grid min-w-0 gap-0.5 text-xs leading-[18px] text-ds-text-secondary'
@@ -1418,7 +1417,6 @@ const iconPresetCards = (Object.entries(ICON_PRESET_META) as Array<[
 
 const SearchSettingsSection = memo(function SearchSettingsSection({
   firstControlRef,
-  panelElement,
   sectionRef
 }: {
   firstControlRef?: Ref<HTMLElement>

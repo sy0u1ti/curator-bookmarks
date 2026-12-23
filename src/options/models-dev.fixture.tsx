@@ -7,7 +7,6 @@ import { actionFeedback, IDLE_ACTION_FEEDBACK } from '../shared/action-feedback'
 import { findModelsDevModel } from '../shared/models-dev'
 import { getModelsDevSnapshot, loadModelsDevSnapshot, subscribeModelsDevSnapshot } from '../shared/models-dev-cache'
 import { resolveAiReasoning } from '../shared/ai-reasoning'
-import { STORAGE_KEYS } from '../shared/constants'
 
 const model = {
   id: 'deepseek-flash', name: 'DeepSeek V4.1 Flash 1017',

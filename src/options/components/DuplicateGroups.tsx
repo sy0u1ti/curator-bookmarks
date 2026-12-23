@@ -69,7 +69,6 @@ const ITEM_TITLE_CLASS =
 const ITEM_DETAIL_CLASS = 'text-right text-xs leading-relaxed text-ds-text-secondary tabular-nums'
 const ITEM_PATH_CLASS =
   'min-w-0 truncate text-xs leading-relaxed text-ds-text-secondary max-[520px]:whitespace-normal max-[520px]:[overflow-wrap:anywhere]'
-const ITEM_STATE_CLASS = 'min-w-12 whitespace-nowrap text-right text-xs font-medium leading-relaxed text-ds-text-secondary'
 
 export function DuplicateGroups() {
   const state = useDuplicateGroupsState()

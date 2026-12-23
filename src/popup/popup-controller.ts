@@ -69,10 +69,8 @@ import {
 } from '../shared/bookmark-path.js'
 import {
   displayUrl,
-  extractDomain,
   normalizeText
 } from '../shared/text.js'
-import { normalizeBookmarkSaveUrl } from '../shared/bookmark-save-url.js'
 import {
   checkBookmarkRevision,
   createBookmark,
@@ -317,7 +315,6 @@ import {
 } from './popup-preboot-input.js'
 import { mark as perfMark, measure as perfMeasure } from '../shared/perf.js'
 import { writeClipboardText } from '../shared/clipboard.js'
-import { runIdle } from '../shared/idle.js'
 import { createPopupContentRowCache } from './popup-content-row-cache.js'
 import { consumePopupActiveTab, consumePopupBookmarkTree } from './popup-startup-data.js'
 import {
@@ -3263,7 +3260,7 @@ function getPopupSmartClassifierViewModel(
     loadingStepCount: SMART_LOADING_STEP_COUNT,
     page: getPopupSmartPageViewModel(),
     permissionOrigins: Array.isArray(state.smartPermissionRequest?.origins)
-      ? [...new Set(state.smartPermissionRequest.origins)].flatMap((combineValue, combineIndex, combineArray) => { if (!(Boolean)(combineValue)) return []; const combinedResult = (formatPermissionOrigin)(combineValue); return [combinedResult] })
+      ? [...new Set(state.smartPermissionRequest.origins)].flatMap((combineValue) => { if (!(Boolean)(combineValue)) return []; const combinedResult = (formatPermissionOrigin)(combineValue); return [combinedResult] })
       : [],
     recommendations: getPopupSmartRecommendationViewModels(),
     saved: state.smartSaved,

@@ -1,5 +1,5 @@
 import { useScrollAreaRef } from '../ui/base/scroll-area'
-import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react'
+import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { Button } from '../ui/base/Button'
 import { cx } from '../ui/base/utils'

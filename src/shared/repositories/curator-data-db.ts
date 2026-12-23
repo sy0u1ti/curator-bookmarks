@@ -468,32 +468,6 @@ function openCuratorDataDb(): Promise<IDBDatabase> {
   return curatorDataDbPromise
 }
 
-function runCuratorDataTransaction(
-  storeName: CuratorDataStoreName,
-  mode: IDBTransactionMode,
-  run: (store: IDBObjectStore) => void
-): Promise<void> {
-  return openCuratorDataDb().then((db) =>
-    new Promise<void>((resolve, reject) => {
-      const transaction = db.transaction(storeName, mode)
-      const store = transaction.objectStore(storeName)
-      try {
-        run(store)
-      } catch (error) {
-        reject(error)
-        return
-      }
-      transaction.addEventListener('complete', () => resolve())
-      transaction.addEventListener('error', () => {
-        reject(transaction.error || new Error('数据仓库写入失败。'))
-      })
-      transaction.addEventListener('abort', () => {
-        reject(transaction.error || new Error('数据仓库写入中断。'))
-      })
-    })
-  )
-}
-
 function buildCommittedStoreMeta(
   meta: CuratorDataStoreMeta,
   existingMeta: CuratorDataStoreMeta | null,

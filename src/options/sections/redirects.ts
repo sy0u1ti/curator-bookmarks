@@ -138,7 +138,7 @@ export function synchronizeRedirectResults() {
 }
 
 function getCachedRedirectResults() {
-  return managerState.redirectCache.results.flatMap((flatMapValue, flatMapIndex, flatMapArray) => { const mappedResult = ((cachedResult) => {
+  return managerState.redirectCache.results.flatMap((flatMapValue) => { const mappedResult = ((cachedResult) => {
       const latestBookmark = availabilityState.bookmarkMap.get(String(cachedResult.id))
       if (
         !latestBookmark ||

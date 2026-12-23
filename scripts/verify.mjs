@@ -1,6 +1,7 @@
 import { spawn } from 'node:child_process'
 import { existsSync, realpathSync } from 'node:fs'
 import { readdir, readFile } from 'node:fs/promises'
+import { createRequire } from 'node:module'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -30,6 +31,17 @@ const STYLE_CONTRACT_SEGMENTS = [
   ['src', 'styles', 'design-contracts.test.mjs'],
   ['src', 'ui', 'motion', 'continuity-contracts.test.mjs']
 ]
+
+const REPO_TSC_SCRIPT = path.join(
+  path.dirname(createRequire(import.meta.url).resolve('typescript/package.json')),
+  'bin',
+  'tsc'
+)
+
+function resolveTscScriptPath(rootDir) {
+  const localTsc = path.join(rootDir, 'node_modules', 'typescript', 'bin', 'tsc')
+  return existsSync(localTsc) ? localTsc : REPO_TSC_SCRIPT
+}
 
 const compareLex = (left, right) => (left < right ? -1 : left > right ? 1 : 0)
 
@@ -266,7 +278,19 @@ function createVerifyStages({
     },
     {
       name: 'mechanical-rules',
-      run: () => runNodeScript(path.join(rootDir, 'scripts', 'check-worker-size.mjs'))
+      async run() {
+        const sizeCode = await runNodeScript(path.join(rootDir, 'scripts', 'check-worker-size.mjs'))
+        if (sizeCode !== 0) return sizeCode
+        const tscScript = resolveTscScriptPath(rootDir)
+        const tsconfigPath = path.join(rootDir, 'tsconfig.json')
+        log('[verify] run: tsc --noEmit --noUnusedLocals --noUnusedParameters')
+        const tscResult = await exec(
+          process.execPath,
+          [tscScript, '--noEmit', '--noUnusedLocals', '--noUnusedParameters', '-p', tsconfigPath],
+          { cwd: rootDir, env, shell: false }
+        )
+        return tscResult.code
+      }
     }
   ]
 }

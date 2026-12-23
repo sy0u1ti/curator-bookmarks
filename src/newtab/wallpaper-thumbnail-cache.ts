@@ -1037,7 +1037,7 @@ export function createWallpaperThumbnailCache(
     tasksByUrl.clear()
     queue.length = 0
 
-    for (const [url, entry] of cache.entries()) {
+    for (const entry of cache.values()) {
       entry.evicted = true
       if (entry.refCount <= 0) {
         safelyRevoke(entry)

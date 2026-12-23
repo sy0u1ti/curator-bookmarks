@@ -106,7 +106,7 @@ export function IgnoreRules() {
           />
         </div>
       ) : null}
-      {groups.flatMap((combineValue, combineIndex, combineArray) => { if (!((group) => group.rules.length > 0)(combineValue)) return []; const combinedResult = ((group) => (
+      {groups.flatMap((combineValue) => { if (!((group) => group.rules.length > 0)(combineValue)) return []; const combinedResult = ((group) => (
         <div className={IGNORE_RULE_GROUP_CLASS} key={group.kind}>
           <div className={IGNORE_RULE_HEADER_CLASS}>
             <div className={IGNORE_RULE_HEADER_COPY_CLASS}>

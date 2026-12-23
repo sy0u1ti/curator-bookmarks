@@ -131,7 +131,7 @@ export function normalizeModelIdList(rawModels: unknown, limit = 40): string[] {
       : []
   const seen = new Set<string>()
 
-  return values.flatMap((combineValue, combineIndex, combineArray) => { const combinedFlatValue = (value => { const mappedResult = String(value || '').trim(); return mappedResult ? [mappedResult] : [] })(combineValue); const combinedFlatItems = Array.isArray(combinedFlatValue) ? combinedFlatValue : [combinedFlatValue]; return combinedFlatItems.flatMap((combinedFlatItem) => ((value) => {
+  return values.flatMap((combineValue) => { const combinedFlatValue = (value => { const mappedResult = String(value || '').trim(); return mappedResult ? [mappedResult] : [] })(combineValue); const combinedFlatItems = Array.isArray(combinedFlatValue) ? combinedFlatValue : [combinedFlatValue]; return combinedFlatItems.flatMap((combinedFlatItem) => ((value) => {
       const normalized = normalizeText(value)
       if (!normalized || seen.has(normalized)) {
         return false

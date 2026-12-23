@@ -48,7 +48,6 @@ interface CustomBangStatusState {
 const BUILTIN_KEY_SET = new Set<string>(
   NEWTAB_SEARCH_BANGS.map((item) => normalizeCustomBangKey(item.key))
 )
-const BUILTIN_REFERENCE_LINE = `内置快捷：${NEWTAB_SEARCH_BANGS.map((item) => `!${item.key}`).join(' ')}`
 const BUILTIN_REFERENCE_TITLE = NEWTAB_SEARCH_BANGS.map(
   (item) => `!${item.key} ${item.label}`
 ).join(' · ')

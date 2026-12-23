@@ -741,7 +741,7 @@ function collectHeadings(documentNode: Document): string[] {
 }
 
 function collectLinkContext(documentNode: Document, baseUrl: string): string[] {
-  const links = Array.from(documentNode.querySelectorAll('a[href]')).flatMap((flatMapValue, flatMapIndex, flatMapArray) => { const mappedResult = ((node) => {
+  const links = Array.from(documentNode.querySelectorAll('a[href]')).flatMap((flatMapValue) => { const mappedResult = ((node) => {
       const text = truncateCleanText(node.textContent || '', 72)
       const href = resolveUrl(node.getAttribute('href') || '', baseUrl)
       if (!text || text.length < 3 || !href) {
@@ -1056,7 +1056,7 @@ function matchLine(text: string, pattern: RegExp): string {
 function normalizeTextList(values: unknown, limit: number, itemLimit: number): string[] {
   const source = Array.isArray(values) ? values : []
   const seen = new Set<string>()
-  return source.flatMap((combineValue, combineIndex, combineArray) => { const combinedFlatValue = (value => { const mappedResult = truncateCleanText(value, itemLimit); return mappedResult ? [mappedResult] : [] })(combineValue); const combinedFlatItems = Array.isArray(combinedFlatValue) ? combinedFlatValue : [combinedFlatValue]; return combinedFlatItems.flatMap((combinedFlatItem) => ((value) => {
+  return source.flatMap((combineValue) => { const combinedFlatValue = (value => { const mappedResult = truncateCleanText(value, itemLimit); return mappedResult ? [mappedResult] : [] })(combineValue); const combinedFlatItems = Array.isArray(combinedFlatValue) ? combinedFlatValue : [combinedFlatValue]; return combinedFlatItems.flatMap((combinedFlatItem) => ((value) => {
       const key = value.toLowerCase()
       if (seen.has(key)) {
         return false
@@ -1069,7 +1069,7 @@ function normalizeTextList(values: unknown, limit: number, itemLimit: number): s
 
 function normalizeSourceContexts(values: unknown): PageContentSourceContext[] {
   const source = Array.isArray(values) ? values : []
-  return source.flatMap((combineValue, combineIndex, combineArray) => { const combinedResult = ((value) => {
+  return source.flatMap((combineValue) => { const combinedResult = ((value) => {
       const item = value && typeof value === 'object'
         ? value as Partial<PageContentSourceContext>
         : {}

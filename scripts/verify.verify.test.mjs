@@ -105,7 +105,7 @@ test('runVerify runs all 6 stages in strict order and skips lint duplicate typec
         '[verify] format: skipped (N/A — no formatter configured; LF enforced via .gitattributes)'
       )
     )
-    assert.equal(invocations.length, 9)
+    assert.equal(invocations.length, 10)
     assert.equal(
       toPosixRelative(fixtureRoot, invocations[0].args[0]),
       'src/styles/corners.test.mjs'
@@ -597,5 +597,62 @@ test('resolveNpmCommand resolves npm cross-platform without hardcoded shell pref
 
     const winFallback = resolveNpmCommand(['test'], {}, 'win32', missingExec)
     assert.deepEqual(winFallback, { command: 'npm.cmd', args: ['test'], shell: true })
+  })
+})
+
+test('mechanical-rules stage fails non-zero on unused locals/parameters and passes when clean (ignoring .cindy-worktrees)', async () => {
+  await withFixtureWorkspace(async (fixtureRoot) => {
+    await writeFixtureFile(
+      fixtureRoot,
+      ['tsconfig.json'],
+      JSON.stringify({
+        compilerOptions: { target: 'ES2022', module: 'ESNext', strict: true, noEmit: true },
+        include: ['src'],
+        exclude: ['.cindy-worktrees']
+      })
+    )
+    await writeFixtureFile(
+      fixtureRoot,
+      ['.cindy-worktrees', 'other', 'src', 'ignored.ts'],
+      'const ignoredUnused = 1\nexport function ignoredFn(unusedArg: string) { return 0 }\n'
+    )
+    await writeFixtureFile(
+      fixtureRoot,
+      ['src', 'sample.ts'],
+      'const unusedLocal = 42\nexport function sample(unusedParam: number) { return 1 }\n'
+    )
+
+    const runMechanicalExec = async (command, args, options) => {
+      if (args.at(-1) === 'build') {
+        await writeCleanManifest(fixtureRoot)
+        return { code: 0, signal: null }
+      }
+      if (command === process.execPath && args.includes('--noUnusedLocals')) {
+        return runCommand(command, args, { ...options, stdio: 'pipe' })
+      }
+      return { code: 0, signal: null }
+    }
+
+    const failed = await runVerify({
+      rootDir: fixtureRoot,
+      log: () => {},
+      exec: runMechanicalExec
+    })
+    assert.equal(failed.ok, false, 'mechanical-rules must fail when unused locals/parameters exist')
+    assert.notEqual(failed.exitCode, 0)
+    assert.equal(failed.failedStage, 'mechanical-rules')
+
+    await writeFixtureFile(
+      fixtureRoot,
+      ['src', 'sample.ts'],
+      'export function sample(value: number) { return value + 1 }\n'
+    )
+    const passed = await runVerify({
+      rootDir: fixtureRoot,
+      log: () => {},
+      exec: runMechanicalExec
+    })
+    assert.equal(passed.ok, true, 'mechanical-rules must pass when src has no unused locals/parameters')
+    assert.equal(passed.exitCode, 0)
   })
 })

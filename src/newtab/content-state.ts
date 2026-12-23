@@ -690,29 +690,6 @@ function applyStatusSetsIfNeeded(
   }
 }
 
-function getSearchBookmarkSuggestionsFromIndex(
-  query: string,
-  index: NewTabSearchIndexEntry[] | NewTabPreparedSearchIndex,
-  limit: number,
-  options: NewTabSearchSuggestionOptions = {}
-): SearchBookmarkSuggestion[] {
-  const normalizedQuery = normalizeNewTabSearchText(query)
-  if (!normalizedQuery || limit <= 0) {
-    return []
-  }
-
-  const preparedIndex = Array.isArray(index) ? prepareNewTabSearchIndex(index) : index
-  const parsed = parseSearchQuery(query, options.now)
-  const popupBookmarks = preparedIndex.popupSearchBookmarks ||= getFallbackPopupSearchBookmarks(preparedIndex.entries)
-  applyOpenTabMatcherIfNeeded(parsed, popupBookmarks, options.openTabMatcher)
-  applyStatusSetsIfNeeded(parsed, popupBookmarks, options.statusSets)
-  applyBookmarkActivityFrecency(popupBookmarks, options.activityRecords, options.now)
-  const results = searchBookmarksTopK(parsed, popupBookmarks, limit)
-  return results
-    .map((result) => getSuggestionFromPopupResult(preparedIndex, result))
-    .filter((suggestion): suggestion is SearchBookmarkSuggestion => Boolean(suggestion))
-}
-
 const scheduledPreparedSearchWarmups = new WeakSet<NewTabPreparedSearchIndex>()
 
 export function schedulePreparedNewTabSearchWarmup(index: NewTabPreparedSearchIndex): void {

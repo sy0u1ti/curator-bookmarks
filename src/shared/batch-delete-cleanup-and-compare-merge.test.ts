@@ -26,11 +26,10 @@ import {
 import { STORAGE_KEYS } from './constants.js'
 import { loadContentSnapshotIndex } from './content-snapshot-search.js'
 import {
-  readContentSnapshotFullText,
   removeContentSnapshotsForBookmarks,
   writeContentSnapshotFullTexts
 } from './content-snapshots.js'
-import { READ_LATER_STORAGE_KEY, loadReadLaterStateDetailed } from './read-later.js'
+import { READ_LATER_STORAGE_KEY } from './read-later.js'
 import { cleanupAuxiliaryStoresOnBookmarkRemoved } from './backup-restore-sync.js'
 import {
   deleteBookmarksBatchToRecycle,

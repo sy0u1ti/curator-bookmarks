@@ -28,7 +28,7 @@ export function ScopePickerTrigger({
 }: {
   source: ScopePickerSource
 }) {
-  const state = useScopePickerTrigger(source)
+  useScopePickerTrigger(source)
 
   return (
     <div className={OPTION_GROUP_CLASS}>

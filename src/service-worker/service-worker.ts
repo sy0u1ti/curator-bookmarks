@@ -582,7 +582,7 @@ let nextNavigationRuleId = NAVIGATION_RULE_ID_MIN
 const navigationFirewallReady = clearStaleNavigationOriginFirewalls().catch((error) => {
   console.warn('[Curator] 遗留可用性检测导航规则清理失败', error)
 })
-const navigationProbeSweepReady = sweepOrphanNavigationProbeTabs().catch((error) => {
+void sweepOrphanNavigationProbeTabs().catch((error) => {
   console.warn('[Curator] 遗留检测标签页清理失败', error)
 })
 const autoClassifyInFlight = new Set<string>()
@@ -4460,7 +4460,7 @@ function normalizeBookmarkAddHistoryEntries(rawHistory: unknown): BookmarkAddHis
       ? rawHistory
       : []
 
-  return entries.flatMap((flatMapValue, flatMapIndex, flatMapArray) => { const mappedResult = ((entry: any) => {
+  return entries.flatMap((flatMapValue) => { const mappedResult = ((entry: any) => {
       const bookmarkId = String(entry?.bookmarkId || '').trim()
       const url = String(entry?.url || '').trim()
       const createdAt = Number(entry?.createdAt) || 0
@@ -4700,7 +4700,7 @@ async function clearExpiredAutoAnalyzeStatus(): Promise<void> {
   })
 }
 
-async function applyAutoAnalyzeStatusBadge(status: AutoAnalyzeStatusSnapshot): Promise<void> {
+async function applyAutoAnalyzeStatusBadge(_status: AutoAnalyzeStatusSnapshot): Promise<void> {
   await refreshRestingActionBadge()
 }
 
@@ -5277,7 +5277,7 @@ function getBookmarkTree(): Promise<chrome.bookmarks.BookmarkTreeNode[]> {
 }
 
 function getBookmarkById(bookmarkId: string): Promise<chrome.bookmarks.BookmarkTreeNode | null> {
-  return new Promise((resolve, reject) => {
+  return new Promise((resolve) => {
     chrome.bookmarks.get(bookmarkId, (nodes) => {
       const error = chrome.runtime.lastError
       if (error) {

@@ -6,7 +6,6 @@ import {
 } from '../shared/text.js'
 import { createTopKCollector } from '../shared/search/topk.js'
 import {
-  MAX_FRECENCY_BOOST,
   compareByFrecency,
   computeBookmarkFrecencyBoost,
   resolveBookmarkFrecencyBoost,
@@ -2216,7 +2215,7 @@ function indexApproxTokensFromText(index: SearchAccelerationIndex, text: string,
 
 function addBookmarksToSearchAccelerationIndex(
   index: SearchAccelerationIndex,
-  bookmarks: PopupSearchBookmark[],
+  _bookmarks: PopupSearchBookmark[],
   start: number,
   end: number
 ): void {

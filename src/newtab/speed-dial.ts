@@ -49,7 +49,7 @@ export function createSpeedDialEmptyState(): SpeedDialEmptyState {
   }
 }
 
-export function getSpeedDialStatus(busy: boolean, error: string): string {
+export function getSpeedDialStatus(_busy: boolean, error: string): string {
   return error || ''
 }
 

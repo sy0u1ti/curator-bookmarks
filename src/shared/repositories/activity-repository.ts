@@ -5,7 +5,6 @@ import {
   applyCuratorDataStoreDeltaWithMeta,
   isCuratorDataDbAvailable,
   readExistingCuratorDataStoreWithMeta,
-  resetCuratorDataDbForTest,
   replaceCuratorDataStoreWithMeta,
   type CuratorDataStoreMeta
 } from './curator-data-db.js'

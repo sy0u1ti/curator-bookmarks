@@ -50,7 +50,6 @@ import {
   createWallpaperThumbnailCache,
   createWallpaperThumbnailRevealTracker,
   parseImageHeaderDimensions,
-  resolveWallpaperThumbnailMountDecision,
   resolveWallpaperThumbnailSettledState,
   shouldDownsampleGalleryThumbnail
 } from './wallpaper-thumbnail-cache.js'
@@ -497,7 +496,7 @@ describe('source parsers', () => {
 
 describe('favorites and daily rotation helpers', () => {
   test('normalizes favorites, toggles add/remove, and enforces MAX_FAVORITE_WALLPAPERS cap', () => {
-    const oversized = Array.from({ length: MAX_FAVORITE_WALLPAPERS + 8 }, (unusedEntry, index) =>
+    const oversized = Array.from({ length: MAX_FAVORITE_WALLPAPERS + 8 }, (_, index) =>
       createSampleWallpaper(index)
     )
     const normalized = normalizeWallpaperFavorites([
@@ -934,7 +933,7 @@ describe('storage persistence and daily rotation runner', () => {
 
     const fullFavorites = Array.from(
       { length: MAX_FAVORITE_WALLPAPERS },
-      (unusedEntry, itemIndex) => createSampleWallpaper(itemIndex + 100)
+      (_, itemIndex) => createSampleWallpaper(itemIndex + 100)
     )
     await saveWallpaperFavorites(fullFavorites)
     const overflowResult = await toggleWallpaperFavorite(createSampleWallpaper(999))
@@ -2110,7 +2109,7 @@ describe('wallpaper thumbnail downsampling cache', () => {
       totalRequests += 1
       activeFetches += 1
       maxObservedConcurrency = Math.max(maxObservedConcurrency, activeFetches)
-      return new Promise<Response>((resolve, reject) => {
+      return new Promise<Response>((_resolve, reject) => {
         const finishAbort = () => {
           activeFetches -= 1
           const error = new Error('Aborted')

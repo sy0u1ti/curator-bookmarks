@@ -41,7 +41,6 @@ import { StableLabel } from '../../ui/base/StatusMessage'
 import { StatusButton } from '../../ui/actions/StatusButton'
 import { COPY_ACTION_LABELS } from '../../ui/actions/ActionFeedback'
 import { IDLE_ACTION_FEEDBACK } from '../../shared/action-feedback'
-import { Input } from '../../ui/base/Input'
 import { Icon, type IconName } from '../../ui/icons/Icon'
 import { BookmarkFavicon } from '../../ui/components/BookmarkFavicon'
 import { cx } from '../../ui/base/utils'
@@ -124,9 +123,7 @@ import type {
   PopupContentFolderRowViewModel,
   PopupContentMainRowViewModel,
   PopupContentSearchResultViewModel,
-  PopupContentViewModel,
-  PopupFolderManagementViewModel,
-  PopupSelectionViewModel
+  PopupContentViewModel
 } from './PopupViewModels'
 
 export interface PopupHostEnvironment {
@@ -2199,7 +2196,6 @@ const MemoPopupWorkspaceBackdrop = memo(PopupWorkspaceBackdrop)
 
 function PopupContentSkeleton({
   folderCollapsed = false,
-  mode,
   style,
   title
 }: {

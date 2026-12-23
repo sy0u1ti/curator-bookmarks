@@ -1837,7 +1837,7 @@ function syncAiNamingCatalog({ preserveResults = false } = {}) {
     syncSelectionSet(
       aiNamingState.selectedResultIds,
       new Set(
-        aiNamingState.results.flatMap((combineValue, combineIndex, combineArray) => { if (!((result) => result.status === 'suggested')(combineValue)) return []; const combinedResult = ((result) => String(result.id))(combineValue); return [combinedResult] })
+        aiNamingState.results.flatMap((combineValue) => { if (!((result) => result.status === 'suggested')(combineValue)) return []; const combinedResult = ((result) => String(result.id))(combineValue); return [combinedResult] })
       )
     )
     recalculateAiNamingSummary()
@@ -3135,7 +3135,6 @@ function applyAvailabilityResult(result: AvailabilityResult) {
 function renderAvailabilitySection() {
   synchronizeRedirectResults()
   renderAvailabilityScopeControls()
-  const scopeMeta = getCurrentAvailabilityScopeMeta()
   renderAvailabilitySettingsControl()
   publishAvailabilityControls(getAvailabilityControlsState())
 
@@ -4531,7 +4530,7 @@ function getAiAnalysisPresentation() {
 }
 
 function renderAiNamingSection() {
-  const { hasRequiredConfig, settings } = renderAiProviderConfiguration()
+  const { settings } = renderAiProviderConfiguration()
   const featureSwitchInFlight = aiNamingState.pendingFeatureSwitch
   const featureSwitchesLocked = areAiProviderSettingsLocked()
 
@@ -6241,7 +6240,7 @@ function selectAllAiNamingResults() {
 
 function selectHighConfidenceAiResults() {
   aiNamingState.selectedResultIds = new Set(
-    getSelectableAiNamingResults().flatMap((combineValue, combineIndex, combineArray) => { if (!((result) => result.confidence === 'high')(combineValue)) return []; const combinedResult = ((result) => String(result.id))(combineValue); return [combinedResult] })
+    getSelectableAiNamingResults().flatMap((combineValue) => { if (!((result) => result.confidence === 'high')(combineValue)) return []; const combinedResult = ((result) => String(result.id))(combineValue); return [combinedResult] })
   )
   renderAvailabilitySection()
 }
@@ -6659,36 +6658,6 @@ function getAiNamingPermissionOriginsForBookmarks(
     origins.add(AI_NAMING_JINA_READER_ORIGIN)
   }
   return [...origins]
-}
-
-async function ensureAiNamingPermissionsForBookmarks(bookmarks = [], { interactive = true } = {}) {
-  const origins = getAiNamingPermissionOriginsForBookmarks(bookmarks)
-  if (!origins.length) {
-    aiNamingState.permissionGranted = false
-    return false
-  }
-
-  if (interactive) {
-    aiNamingState.requestingPermission = true
-    renderAvailabilitySection()
-    try {
-      aiNamingState.permissionGranted = await requestPermissions({ origins })
-      return aiNamingState.permissionGranted
-    } catch {
-      aiNamingState.permissionGranted = false
-      return false
-    } finally {
-      aiNamingState.requestingPermission = false
-      renderAvailabilitySection()
-    }
-  }
-
-  try {
-    aiNamingState.permissionGranted = await containsPermissions({ origins })
-  } catch {
-    aiNamingState.permissionGranted = false
-  }
-  return aiNamingState.permissionGranted
 }
 
 function getAiNamingProviderPermissionOrigin(baseUrl = aiNamingManagerState.settings.baseUrl) {
@@ -10114,16 +10083,6 @@ function hasAvailabilityIgnoreRule(
   return true
 }
 
-function getIgnoreKindLabel(kind: IgnoreRuleKind) {
-  if (kind === 'domain') {
-    return '域名'
-  }
-  if (kind === 'folder') {
-    return '文件夹'
-  }
-  return '书签'
-}
-
 function getIgnoreKindActionLabel(kind: IgnoreRuleKind) {
   if (kind === 'domain') {
     return '忽略此域名'
@@ -10727,7 +10686,7 @@ function reconcileCatalogAfterMutation() {
   availabilityState.failedResults = syncBookmarkMetadataForResults(availabilityState.failedResults)
   availabilityState.redirectResults = syncBookmarkMetadataForResults(availabilityState.redirectResults)
   managerState.suppressedResults = syncBookmarkMetadataForResults(managerState.suppressedResults)
-  managerState.currentHistoryEntries = managerState.currentHistoryEntries.flatMap((flatMapValue, flatMapIndex, flatMapArray) => { const mappedResult = ((entry) => {
+  managerState.currentHistoryEntries = managerState.currentHistoryEntries.flatMap((flatMapValue) => { const mappedResult = ((entry) => {
       const latestBookmark = availabilityState.bookmarkMap.get(String(entry.id))
       if (!latestBookmark || String(latestBookmark.url || '') !== String(entry.url || '')) {
         return null

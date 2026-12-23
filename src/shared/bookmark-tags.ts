@@ -1582,7 +1582,7 @@ export function buildBookmarkTagExport(
   bookmarks: Array<Partial<BookmarkRecord> & { id?: unknown }> = []
 ): { app: 'curator-bookmarks'; version: 1; exportedAt: number; records: BookmarkTagRecord[] } {
   const validBookmarkIds = new Set(bookmarks.flatMap(bookmark => { const mappedResult = cleanText(bookmark.id); return mappedResult ? [mappedResult] : [] }))
-  const records = Object.values(index.records).flatMap((combineValue, combineIndex, combineArray) => ((record) => !validBookmarkIds.size || validBookmarkIds.has(record.bookmarkId))(combineValue) ? (record => { const mappedResult = normalizeBookmarkTagRecord(record); return mappedResult ? [mappedResult] : [] })(combineValue) : []) as BookmarkTagRecord[]
+  const records = Object.values(index.records).flatMap((combineValue) => ((record) => !validBookmarkIds.size || validBookmarkIds.has(record.bookmarkId))(combineValue) ? (record => { const mappedResult = normalizeBookmarkTagRecord(record); return mappedResult ? [mappedResult] : [] })(combineValue) : []) as BookmarkTagRecord[]
 
   return {
     app: 'curator-bookmarks',

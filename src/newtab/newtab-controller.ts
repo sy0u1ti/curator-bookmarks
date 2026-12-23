@@ -29,7 +29,7 @@ import {
   saveCurrentWindowTabsToSessionsRoot
 } from '../shared/tab-session-bookmarks.js'
 import { buildBookmarkManagerHash } from '../shared/extension-surfaces.js'
-import { getLocalStorage, setLocalStorage, withLocalStorageTransaction, type LocalStorageTransaction } from '../shared/storage.js'
+import { setLocalStorage, withLocalStorageTransaction, type LocalStorageTransaction } from '../shared/storage.js'
 import { consumeNewtabStartupData, getBookmarkTree } from './newtab-startup-data.js'
 import { createNewtabSettingsPersistence, NEWTAB_SYNCED_SETTING_KEYS } from './newtab-settings-persistence.js'
 import { collectRemovedBookmarkNodeIds, persistNewtabWorkspaceMutation } from './newtab-workspace-persistence.js'
@@ -318,7 +318,6 @@ import {
   isNewtabPrebootStaleForRestore
 } from '../shared/backup-restore-sync.js'
 import { NEWTAB_BOOKMARK_PREBOOT_LOCAL_KEY } from '../shared/newtab-privacy-mirror.js'
-import { computeCardAnchoredOrigin } from '../shared/anchor-origin.js'
 import {
   createDefaultSearchWidgetInteractionState,
   createSearchWidgetActionState,
@@ -365,7 +364,6 @@ import {
   registerNewtabSettingsDrawerActions,
   subscribeNewtabSettingsDrawerNodes
 } from './newtab-settings-drawer-store.js'
-import { isSettingsDrawerModalViewport } from './settings-drawer-mode.js'
 import {
   getNewtabContentLayoutNodes,
   getNewtabContentView,
@@ -4181,7 +4179,7 @@ function syncPersistedBookmarkOrderInState(
     return false
   }
 
-  const nextBookmarkIds = nextChildren.flatMap((combineValue, combineIndex, combineArray) => { if (!((child) => Boolean(child.url))(combineValue)) return []; const combinedResult = ((child) => String(child.id))(combineValue); return [combinedResult] })
+  const nextBookmarkIds = nextChildren.flatMap((combineValue) => { if (!((child) => Boolean(child.url))(combineValue)) return []; const combinedResult = ((child) => String(child.id))(combineValue); return [combinedResult] })
   if (!areStringArraysEqual(nextBookmarkIds, finalBookmarkIds)) {
     return false
   }
@@ -10120,7 +10118,7 @@ function pruneSearchSuggestionCache(
 
 function shouldLoadNaturalSearchSuggestions(
   query: string,
-  directSuggestions: SearchBookmarkSuggestion[]
+  _directSuggestions: SearchBookmarkSuggestion[]
 ): boolean {
   const normalizedQuery = normalizeNewTabSearchText(query)
   if (!normalizedQuery) {
@@ -10980,10 +10978,6 @@ function getNewtabViewportWidth(): number {
 
 function getNewtabViewportHeight(): number {
   return window.innerHeight || 0
-}
-
-function getNewtabViewportRect(): DOMRect {
-  return new DOMRect(0, 0, getNewtabViewportWidth(), getNewtabViewportHeight())
 }
 
 function createBookmarkTileViewModel(
