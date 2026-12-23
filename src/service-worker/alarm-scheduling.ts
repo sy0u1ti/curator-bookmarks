@@ -4,6 +4,7 @@ export interface AlarmSchedulingDeps {
   alarms?: Pick<typeof chrome.alarms, 'create'>
   runtime?: Pick<typeof chrome.runtime, 'lastError'>
   logger?: Pick<Console, 'warn' | 'error'>
+  logRuntimeError?: boolean
 }
 
 function getErrorMessage(error: unknown): string {
@@ -19,18 +20,36 @@ export function isBrowserShutdownAlarmError(error: unknown): boolean {
   return BROWSER_SHUTDOWN_ALARM_ERROR_RE.test(getErrorMessage(error))
 }
 
+function createAlarmRuntimeError(
+  name: string,
+  error: unknown,
+  logger: Pick<Console, 'warn' | 'error'>,
+  shouldLog: boolean
+): Error {
+  const msg = `[Curator] 创建闹钟失败（${name}）: ${getErrorMessage(error)}`
+  const fatal = new Error(msg, error instanceof Error ? { cause: error } : undefined)
+  if (shouldLog) logger.error(msg, error)
+  return fatal
+}
+
 /**
- * Schedules a Chrome MV3 alarm, suppressing only browser-shutdown errors while surfacing runtime failures.
+ * Schedules a Chrome MV3 alarm, suppressing only browser-shutdown errors while surfacing runtime and missing-API failures.
  */
 export function scheduleAlarmSafely(
   name: string,
   alarmInfo: chrome.alarms.AlarmCreateInfo,
   deps: AlarmSchedulingDeps = {}
 ): Promise<void> {
-  const alarms = deps.alarms ?? (typeof chrome !== 'undefined' ? chrome.alarms : undefined)
-  if (!alarms?.create) return Promise.resolve()
-  const runtime = deps.runtime ?? (typeof chrome !== 'undefined' ? chrome.runtime : undefined)
+  const alarms = 'alarms' in deps ? deps.alarms : (typeof chrome !== 'undefined' ? chrome.alarms : undefined)
+  const runtime = 'runtime' in deps ? deps.runtime : (typeof chrome !== 'undefined' ? chrome.runtime : undefined)
   const logger = deps.logger ?? console
+  const shouldLog = deps.logRuntimeError !== false
+
+  if (!alarms?.create) {
+    return Promise.reject(
+      createAlarmRuntimeError(name, new Error('chrome.alarms.create API 不可用'), logger, shouldLog)
+    )
+  }
 
   return new Promise<void>((resolve, reject) => {
     let settled = false
@@ -43,10 +62,7 @@ export function scheduleAlarmSafely(
         resolve()
         return
       }
-      const msg = `[Curator] 创建闹钟失败（${name}）: ${getErrorMessage(error)}`
-      const fatal = new Error(msg, error instanceof Error ? { cause: error } : undefined)
-      logger.error(msg, error)
-      reject(fatal)
+      reject(createAlarmRuntimeError(name, error, logger, shouldLog))
     }
     try {
       const res = alarms.create(name, alarmInfo, () => (runtime?.lastError ? fail(runtime.lastError) : done())) as unknown
@@ -56,5 +72,19 @@ export function scheduleAlarmSafely(
     } catch (error) {
       fail(error)
     }
+  })
+}
+
+/**
+ * Schedules a non-blocking background alarm while explicitly catching and logging runtime failures with zero unhandledRejection.
+ */
+export function scheduleBackgroundAlarmSafely(
+  name: string,
+  alarmInfo: chrome.alarms.AlarmCreateInfo,
+  deps: AlarmSchedulingDeps = {}
+): Promise<void> {
+  const logger = deps.logger ?? console
+  return scheduleAlarmSafely(name, alarmInfo, { ...deps, logRuntimeError: false }).catch((error) => {
+    logger.error(`[Curator] 后台闹钟调度失败（${name}）`, error)
   })
 }

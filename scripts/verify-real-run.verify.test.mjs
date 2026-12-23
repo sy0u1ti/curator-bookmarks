@@ -162,14 +162,8 @@ test('resolveIsolatedBrowserLaunch enforces Ego-Lite-first, explicit empty rejec
     }
   })
   assert.ok(winCandidates.includes('C:\\Program Files\\Citro Labs\\ego lite\\Application\\ego.exe'))
-  assert.ok(
-    winCandidates.includes('C:\\Program Files (x86)\\Citro Labs\\ego lite\\Application\\ego.exe')
-  )
-  assert.ok(
-    winCandidates.includes(
-      'C:\\Users\\Dev\\AppData\\Local\\Citro Labs\\ego lite\\Application\\ego.exe'
-    )
-  )
+  assert.ok(winCandidates.includes('C:\\Program Files (x86)\\Citro Labs\\ego lite\\Application\\ego.exe'))
+  assert.ok(winCandidates.includes('C:\\Users\\Dev\\AppData\\Local\\Citro Labs\\ego lite\\Application\\ego.exe'))
 
   const macCandidates = getStandardEgoLiteCandidates({
     platform: 'darwin',
@@ -185,59 +179,40 @@ test('resolveIsolatedBrowserLaunch enforces Ego-Lite-first, explicit empty rejec
   assert.ok(linuxCandidates.includes('/custom/bin/ego-lite'))
   assert.ok(linuxCandidates.includes('/custom/bin/ego'))
 
-  // Missing Ego Lite without opt-in must fail loudly and state GitHub Actions requirement.
+  // Missing Ego Lite without CI + opt-in must fail loudly.
+  const noEgo = () => false
+  const linuxEnv = { HOME: '/home/dev', PATH: '/custom/bin' }
   assert.throws(
-    () =>
-      resolveIsolatedBrowserLaunch({
-        platform: 'linux',
-        env: { HOME: '/home/dev', PATH: '/custom/bin' },
-        fileExists: () => false
-      }),
+    () => resolveIsolatedBrowserLaunch({ platform: 'linux', env: linuxEnv, fileExists: noEgo }),
     /Ego Lite executable not found.*GITHUB_ACTIONS=true.*CURATOR_ALLOW_CHROMIUM_FALLBACK=1/
   )
-
-  // Local machine with CURATOR_ALLOW_CHROMIUM_FALLBACK=1 but without GITHUB_ACTIONS=true must reject.
   assert.throws(
     () =>
       resolveIsolatedBrowserLaunch({
         platform: 'linux',
-        env: {
-          HOME: '/home/dev',
-          PATH: '/custom/bin',
-          [CHROMIUM_FALLBACK_ENV_KEY]: '1'
-        },
-        fileExists: () => false
+        env: { ...linuxEnv, [CHROMIUM_FALLBACK_ENV_KEY]: '1' },
+        fileExists: noEgo
       }),
     /GITHUB_ACTIONS=true/
   )
-
-  // GITHUB_ACTIONS=true without CURATOR_ALLOW_CHROMIUM_FALLBACK=1 must reject.
   assert.throws(
     () =>
       resolveIsolatedBrowserLaunch({
         platform: 'linux',
-        env: {
-          HOME: '/home/dev',
-          PATH: '/custom/bin',
-          GITHUB_ACTIONS: 'true'
-        },
-        fileExists: () => false
+        env: { ...linuxEnv, GITHUB_ACTIONS: 'true' },
+        fileExists: noEgo
       }),
     /CURATOR_ALLOW_CHROMIUM_FALLBACK=1/
   )
 
-  // Explicit empty or whitespace EGO_LITE_EXECUTABLE must throw even in GitHub Actions with fallback enabled.
+  // Explicit empty, whitespace, or invalid EGO_LITE_EXECUTABLE must throw even in GitHub Actions with fallback enabled.
   for (const invalidValue of ['', '   ', 'C:\\nonexistent\\ego.exe']) {
     assert.throws(
       () =>
         resolveIsolatedBrowserLaunch({
           platform: 'win32',
-          env: {
-            [EGO_LITE_ENV_KEY]: invalidValue,
-            GITHUB_ACTIONS: 'true',
-            [CHROMIUM_FALLBACK_ENV_KEY]: '1'
-          },
-          fileExists: () => false
+          env: { [EGO_LITE_ENV_KEY]: invalidValue, GITHUB_ACTIONS: 'true', [CHROMIUM_FALLBACK_ENV_KEY]: '1' },
+          fileExists: noEgo
         }),
       /Invalid EGO_LITE_EXECUTABLE.*fallback is disabled/
     )
@@ -258,27 +233,18 @@ test('resolveIsolatedBrowserLaunch enforces Ego-Lite-first, explicit empty rejec
   const probed = resolveIsolatedBrowserLaunch({
     platform: 'darwin',
     env: { HOME: '/Users/dev' },
-    fileExists: (candidate) =>
-      candidate === '/Users/dev/Applications/Ego Lite.app/Contents/MacOS/Ego Lite'
+    fileExists: (candidate) => candidate === '/Users/dev/Applications/Ego Lite.app/Contents/MacOS/Ego Lite'
   })
   assert.equal(probed.engine, 'ego-lite')
-  assert.equal(
-    probed.executablePath,
-    '/Users/dev/Applications/Ego Lite.app/Contents/MacOS/Ego Lite'
-  )
+  assert.equal(probed.executablePath, '/Users/dev/Applications/Ego Lite.app/Contents/MacOS/Ego Lite')
   assert.equal(probed.fallbackUsed, false)
 
   // GitHub Actions + CURATOR_ALLOW_CHROMIUM_FALLBACK=1 + unset EGO_LITE_EXECUTABLE allows fallback.
   const fallbackLogs = []
   const fallback = resolveIsolatedBrowserLaunch({
     platform: 'linux',
-    env: {
-      HOME: '/home/dev',
-      PATH: '/custom/bin',
-      GITHUB_ACTIONS: 'true',
-      [CHROMIUM_FALLBACK_ENV_KEY]: '1'
-    },
-    fileExists: () => false,
+    env: { ...linuxEnv, GITHUB_ACTIONS: 'true', [CHROMIUM_FALLBACK_ENV_KEY]: '1' },
+    fileExists: noEgo,
     log: (line) => fallbackLogs.push(line)
   })
   assert.equal(fallback.engine, 'chromium-fallback')
@@ -291,32 +257,60 @@ test('resolveIsolatedBrowserLaunch enforces Ego-Lite-first, explicit empty rejec
   assert.match(fallbackLogs[0], /\/custom\/bin\/ego-lite/)
 
   // Verify outbound allowlist classifies local and external URLs accurately.
-  assert.equal(isAllowedRealRunUrl('http://127.0.0.1:4321/fixture/abc'), true)
-  assert.equal(isAllowedRealRunUrl('http://localhost:4321/'), true)
-  assert.equal(isAllowedRealRunUrl('ws://127.0.0.1:4321/local'), true)
-  assert.equal(isAllowedRealRunUrl('chrome-extension://abcdefghijklmnopabcdefghijklmnop/src/popup/popup.html'), true)
-  assert.equal(isAllowedRealRunUrl('data:text/plain,ok'), true)
-  assert.equal(isAllowedRealRunUrl('blob:chrome-extension://id/123'), true)
-  assert.equal(isAllowedRealRunUrl('about:blank'), true)
-  assert.equal(isAllowedRealRunUrl('https://example.com/leak'), false)
-  assert.equal(isAllowedRealRunUrl('http://192.168.1.1/leak'), false)
-  assert.equal(isAllowedRealRunUrl('http://blocked.localhost:4321/leak'), false)
-  assert.equal(isAllowedRealRunUrl('ws://blocked.localhost:4321/ws'), false)
-  assert.equal(isAllowedRealRunUrl('wss://example.com/ws'), false)
-  assert.equal(isAllowedRealRunUrl('http://[::1]:4321/leak'), false)
-  assert.equal(isAllowedRealRunUrl('http://127.0.0.2:4321/leak'), false)
+  for (const allowedUrl of [
+    'http://127.0.0.1:4321/fixture/abc',
+    'http://localhost:4321/',
+    'ws://127.0.0.1:4321/local',
+    'chrome-extension://abcdefghijklmnopabcdefghijklmnop/src/popup/popup.html',
+    'data:text/plain,ok',
+    'blob:chrome-extension://id/123',
+    'about:blank'
+  ]) {
+    assert.equal(isAllowedRealRunUrl(allowedUrl), true)
+  }
+  for (const blockedUrl of [
+    'https://example.com/leak',
+    'http://192.168.1.1/leak',
+    'http://blocked.localhost:4321/leak',
+    'ws://blocked.localhost:4321/ws',
+    'wss://example.com/ws',
+    'http://[::1]:4321/leak',
+    'http://127.0.0.2:4321/leak'
+  ]) {
+    assert.equal(isAllowedRealRunUrl(blockedUrl), false)
+  }
 
-  // NetLog parser allows only Ego Lite built-in activity_reporter, rejecting extension/page hits to update.citrolabs.ai.
+  // NetLog parser validates structure, checks exact origin (rejects :9443), and enforces expected local URL.
   const sampleNetLog = {
     constants: { logEventTypes: { URL_REQUEST_START_JOB: 136, CORS_REQUEST: 607 } },
     events: [
       { source: { id: 1 }, type: 607, phase: 1, params: { url: 'https://update.citrolabs.ai/service/update2?cup2key=1', request_headers: { headers: ['X-Goog-Update-Updater: activity_reporter-0.6.5.39'] } } },
       { source: { id: 1 }, type: 136, phase: 1, params: { url: 'https://update.citrolabs.ai/service/update2?cup2key=1', initiator: 'not an origin', method: 'POST' } },
-      { source: { id: 2 }, type: 136, phase: 1, params: { url: 'https://update.citrolabs.ai/service/update2', initiator: 'chrome-extension://abcdefghijklmnopabcdefghijklmnop', method: 'POST' } }
+      { source: { id: 2 }, type: 136, phase: 1, params: { url: 'https://update.citrolabs.ai/service/update2', initiator: 'chrome-extension://abcdefghijklmnopabcdefghijklmnop', method: 'POST' } },
+      { source: { id: 3 }, type: 607, phase: 1, params: { url: 'https://update.citrolabs.ai:9443/service/update2', request_headers: { headers: ['X-Goog-Update-Updater: activity_reporter-0.6.5.39'] } } },
+      { source: { id: 3 }, type: 136, phase: 1, params: { url: 'https://update.citrolabs.ai:9443/service/update2', initiator: 'not an origin', method: 'POST' } },
+      { source: { id: 4 }, type: 136, phase: 1, params: { url: 'http://127.0.0.1:4321/fixture/ok', initiator: 'http://127.0.0.1:4321', method: 'GET' } }
     ]
   }
-  assert.deepEqual(parseNetLogOutboundRequests(sampleNetLog, { allowEgoLiteBuiltInUpdateProbe: true }), ['https://update.citrolabs.ai/service/update2'])
-  assert.equal(parseNetLogOutboundRequests(sampleNetLog, { allowEgoLiteBuiltInUpdateProbe: false }).length, 2)
+  assert.deepEqual(
+    parseNetLogOutboundRequests(sampleNetLog, {
+      allowEgoLiteBuiltInUpdateProbe: true,
+      expectedLocalUrl: 'http://127.0.0.1:4321/fixture/ok'
+    }),
+    ['https://update.citrolabs.ai/service/update2', 'https://update.citrolabs.ai:9443/service/update2']
+  )
+  assert.equal(parseNetLogOutboundRequests(sampleNetLog, { allowEgoLiteBuiltInUpdateProbe: false }).length, 3)
+  assert.throws(() => parseNetLogOutboundRequests({}), /Invalid Chromium netlog/)
+  assert.throws(() => parseNetLogOutboundRequests({ events: [] }), /URL_REQUEST_START_JOB/)
+  assert.throws(() => parseNetLogOutboundRequests({ constants: { logEventTypes: { URL_REQUEST_START_JOB: 136 } } }), /events/)
+  assert.throws(
+    () =>
+      parseNetLogOutboundRequests(
+        { constants: { logEventTypes: { URL_REQUEST_START_JOB: 136 } }, events: [] },
+        { expectedLocalUrl: 'http://127.0.0.1:4321/fixture/missing' }
+      ),
+    /fixture\/missing/
+  )
 })
 
 test('launchIsolatedExtensionContext enforces atomic exclusive runDir creation and surfaces cleanup errors', async () => {
@@ -344,28 +338,18 @@ test('launchIsolatedExtensionContext enforces atomic exclusive runDir creation a
     await symlink(existingDir, symlinkPath, process.platform === 'win32' ? 'junction' : 'dir')
     symlinkCreated = true
 
-    await assert.rejects(
-      () =>
-        launchIsolatedExtensionContext({
-          rootDir: fixtureRoot,
-          distDir: path.join(REPO_ROOT, 'dist'),
-          runId: existingRunId,
-          chromiumLauncher: mustNotLaunch
-        }),
-      /Refusing to reuse existing isolated directory/
-    )
-    assert.equal(await readFile(keepFile, 'utf8'), 'must-stay-intact')
-
-    await assert.rejects(
-      () =>
-        launchIsolatedExtensionContext({
-          rootDir: fixtureRoot,
-          distDir: path.join(REPO_ROOT, 'dist'),
-          runId: symlinkRunId,
-          chromiumLauncher: mustNotLaunch
-        }),
-      /Refusing to reuse existing isolated directory/
-    )
+    for (const runId of [existingRunId, symlinkRunId]) {
+      await assert.rejects(
+        () =>
+          launchIsolatedExtensionContext({
+            rootDir: fixtureRoot,
+            distDir: path.join(REPO_ROOT, 'dist'),
+            runId,
+            chromiumLauncher: mustNotLaunch
+          }),
+        /Refusing to reuse existing isolated directory/
+      )
+    }
     assert.equal((await lstat(symlinkPath)).isSymbolicLink(), true)
     assert.equal(await readFile(keepFile, 'utf8'), 'must-stay-intact')
   } catch (error) {
@@ -373,17 +357,9 @@ test('launchIsolatedExtensionContext enforces atomic exclusive runDir creation a
   } finally {
     const cleanupErrors = []
     if (symlinkCreated) {
-      try {
-        await removeDirectoryLinkStrict(symlinkPath)
-      } catch (error) {
-        cleanupErrors.push(error instanceof Error ? error.message : String(error))
-      }
+      await removeDirectoryLinkStrict(symlinkPath).catch((e) => cleanupErrors.push(e instanceof Error ? e.message : String(e)))
     }
-    try {
-      await cleanupIsolatedRunDir(fixtureRoot)
-    } catch (error) {
-      cleanupErrors.push(error instanceof Error ? error.message : String(error))
-    }
+    await cleanupIsolatedRunDir(fixtureRoot).catch((e) => cleanupErrors.push(e instanceof Error ? e.message : String(e)))
     if (primaryError && cleanupErrors.length > 0) {
       throw new Error(
         `${primaryError instanceof Error ? primaryError.message : String(primaryError)} (cleanup also failed: ${cleanupErrors.join('; ')})`,
@@ -408,12 +384,8 @@ test('launchIsolatedExtensionContext enforces atomic exclusive runDir creation a
               browser: () => null,
               pages: () => [],
               serviceWorkers: () => [],
-              async waitForEvent() {
-                throw new Error('primary-sw-timeout')
-              },
-              async close() {
-                throw new Error('secondary-close-boom')
-              }
+              waitForEvent: async () => { throw new Error('primary-sw-timeout') },
+              close: async () => { throw new Error('secondary-close-boom') }
             }
           }
         }
@@ -427,10 +399,7 @@ test('launchIsolatedExtensionContext enforces atomic exclusive runDir creation a
   assert.equal(existsSync(failedRunDir), false)
 
   // cleanupIsolatedRunDir must not keep a retry/sleep loop.
-  const launcherSource = await readFile(
-    path.join(REPO_ROOT, 'src', 'testing', 'isolated-browser.mjs'),
-    'utf8'
-  )
+  const launcherSource = await readFile(path.join(REPO_ROOT, 'src', 'testing', 'isolated-browser.mjs'), 'utf8')
   assert.equal(launcherSource.includes('maxRetries'), false)
   assert.equal(launcherSource.includes('retryDelay'), false)
 })
@@ -569,86 +538,97 @@ test('runVerifyRealRun captures startup-phase and shutdown-phase outbound leaks 
   )
   assert.equal(existsSync(path.join(TMP_TEST_ROOT, shutdownRunId)), false)
 
-  // Let the extension SW execute and settle before launchPersistentContext resolves back to the caller.
+  // Let the extension SW settle before returning context; close context on failure to prevent leaks.
   const delayedReturnLauncher = {
     async launchPersistentContext(userDataDir, options) {
       const context = await chromium.launchPersistentContext(userDataDir, options)
-      const sw =
-        context.serviceWorkers()[0] ?? (await context.waitForEvent('serviceworker', { timeout: 15_000 }))
-      await sw.evaluate(() => true)
-      return context
+      try {
+        const sw =
+          context.serviceWorkers()[0] ?? (await context.waitForEvent('serviceworker', { timeout: 15_000 }))
+        await sw.evaluate(() => true)
+        return context
+      } catch (error) {
+        try {
+          await context.close()
+        } catch (closeError) {
+          throw new Error(
+            `${error instanceof Error ? error.message : String(error)} (context close failed: ${closeError instanceof Error ? closeError.message : String(closeError)})`,
+            { cause: error }
+          )
+        }
+        throw error
+      }
+    }
+  }
+
+  const runWithPatchedSwLoader = async (prefix, runPrefix, injectedLine, expectedError) => {
+    await mkdir(TMP_TEST_ROOT, { recursive: true })
+    const workDir = await mkdtemp(path.join(TMP_TEST_ROOT, prefix))
+    try {
+      const patchedDist = path.join(workDir, 'dist')
+      await cp(path.join(REPO_ROOT, 'dist'), patchedDist, { recursive: true })
+      const loaderPath = path.join(patchedDist, 'service-worker-loader.js')
+      await writeFile(loaderPath, `${injectedLine}\n${await readFile(loaderPath, 'utf8')}`, 'utf8')
+      const runId = `${runPrefix}-${randomUUID().slice(0, 6)}`
+      await assert.rejects(
+        () =>
+          runVerifyRealRun({
+            rootDir: REPO_ROOT,
+            distDir: patchedDist,
+            runId,
+            headless: true,
+            chromiumLauncher: delayedReturnLauncher,
+            log: () => {}
+          }),
+        expectedError
+      )
+      assert.equal(existsSync(path.join(TMP_TEST_ROOT, runId)), false)
+    } finally {
+      await cleanupIsolatedRunDir(workDir)
     }
   }
 
   // Startup-window-only SW console.error fired before launchPersistentContext returns (0 runtime errors later).
-  await mkdir(TMP_TEST_ROOT, { recursive: true })
-  const startupBootErrDir = await mkdtemp(path.join(TMP_TEST_ROOT, 'se-'))
-  try {
-    const patchedDist = path.join(startupBootErrDir, 'dist')
-    await cp(path.join(REPO_ROOT, 'dist'), patchedDist, { recursive: true })
-    const loaderPath = path.join(patchedDist, 'service-worker-loader.js')
-    const originalLoader = await readFile(loaderPath, 'utf8')
-    await writeFile(
-      loaderPath,
-      ["console.error('startup-window-only-sw-error');", originalLoader].join('\n'),
-      'utf8'
-    )
-
-    const startupErrRunId = `sw-${randomUUID().slice(0, 6)}`
-    await assert.rejects(
-      () =>
-        runVerifyRealRun({
-          rootDir: REPO_ROOT,
-          distDir: patchedDist,
-          runId: startupErrRunId,
-          headless: true,
-          chromiumLauncher: delayedReturnLauncher,
-          log: () => {}
-        }),
-      (error) => {
-        assert.match(error.message, /startup-window-only-sw-error/)
-        return true
-      }
-    )
-    assert.equal(existsSync(path.join(TMP_TEST_ROOT, startupErrRunId)), false)
-  } finally {
-    await cleanupIsolatedRunDir(startupBootErrDir)
-  }
+  await runWithPatchedSwLoader(
+    'se-',
+    'sw',
+    "console.error('startup-window-only-sw-error');",
+    /startup-window-only-sw-error/
+  )
 
   // Startup-window outbound request to update.citrolabs.ai must be audited and rejected (no bypass blind spot).
-  const startupCitroDir = await mkdtemp(path.join(TMP_TEST_ROOT, 'sc-'))
-  try {
-    const patchedDist = path.join(startupCitroDir, 'dist')
-    await cp(path.join(REPO_ROOT, 'dist'), patchedDist, { recursive: true })
-    const loaderPath = path.join(patchedDist, 'service-worker-loader.js')
-    const originalLoader = await readFile(loaderPath, 'utf8')
-    await writeFile(
-      loaderPath,
-      ["fetch('https://update.citrolabs.ai/ext-startup-audit-leak').catch(() => {});", originalLoader].join('\n'),
-      'utf8'
-    )
+  await runWithPatchedSwLoader(
+    'sc-',
+    'ci',
+    "fetch('https://update.citrolabs.ai/ext-startup-audit-leak').catch(() => {});",
+    (error) => {
+      assert.match(error.message, /Unexpected outbound network request/)
+      assert.match(error.message, /update\.citrolabs\.ai\/ext-startup-audit-leak/)
+      return true
+    }
+  )
 
-    const citroRunId = `ci-${randomUUID().slice(0, 6)}`
-    await assert.rejects(
-      () =>
-        runVerifyRealRun({
-          rootDir: REPO_ROOT,
-          distDir: patchedDist,
-          runId: citroRunId,
-          headless: true,
-          chromiumLauncher: delayedReturnLauncher,
-          log: () => {}
-        }),
-      (error) => {
-        assert.match(error.message, /Unexpected outbound network request/)
-        assert.match(error.message, /update\.citrolabs\.ai\/ext-startup-audit-leak/)
-        return true
-      }
-    )
-    assert.equal(existsSync(path.join(TMP_TEST_ROOT, citroRunId)), false)
-  } finally {
-    await cleanupIsolatedRunDir(startupCitroDir)
-  }
+  // Missing Chromium netlog file must fail the run rather than silently passing as 0 outbound requests.
+  const missingNetLogRunId = `nl-${randomUUID().slice(0, 6)}`
+  await assert.rejects(
+    () =>
+      runVerifyRealRun({
+        rootDir: REPO_ROOT,
+        runId: missingNetLogRunId,
+        headless: true,
+        log: () => {},
+        chromiumLauncher: {
+          launchPersistentContext(userDataDir, options) {
+            return chromium.launchPersistentContext(userDataDir, {
+              ...options,
+              args: options.args.filter((arg) => !arg.startsWith('--log-net-log='))
+            })
+          }
+        }
+      }),
+    /Chromium netlog missing/
+  )
+  assert.equal(existsSync(path.join(TMP_TEST_ROOT, missingNetLogRunId)), false)
 })
 
 test('runVerifyRealRun awaits close-phase new service worker installs before final judgment', async () => {
@@ -709,17 +689,23 @@ test('startLocalOutboundBlockingProxy reports unexpected socket errors without c
     onError: (detail) => proxyErrors.push(detail)
   })
   let serverSocket = null
-  const serverSocketReady = new Promise((resolve) => {
+  let allowExpectedClientDisconnect = false
+  let client = null
+  const serverSocketReady = new Promise((resolve, reject) => {
     proxy.server.once('connection', (socket) => {
       serverSocket = socket
       resolve(socket)
     })
+    client = createConnection({ host: '127.0.0.1', port: proxy.port })
+    client.on('error', (error) => {
+      if (allowExpectedClientDisconnect) return
+      reject(error)
+    })
   })
 
-  const client = createConnection({ host: '127.0.0.1', port: proxy.port })
-  client.on('error', () => {})
   try {
     const socket = await serverSocketReady
+    allowExpectedClientDisconnect = true
     const simulatedError = Object.assign(new Error('simulated-proxy-socket-failure'), {
       code: 'ETIMEDOUT'
     })
@@ -730,7 +716,8 @@ test('startLocalOutboundBlockingProxy reports unexpected socket errors without c
       `Expected onError to capture unexpected socket error, got: ${JSON.stringify(proxyErrors)}`
     )
   } finally {
-    client.destroy()
+    allowExpectedClientDisconnect = true
+    client?.destroy()
     serverSocket?.destroy()
     await proxy.close()
   }
@@ -791,6 +778,56 @@ test('service worker error monitor surfaces install, late-SW install, collection
   exitedSw.emit('close')
   await exitedMonitor.collect({ serviceWorkers: () => [] })
   assert.deepEqual(exitedErrors, ['service-worker unhandledrejection: exited-before-collect'])
+
+  // 4. Independent SW detach/destroy, malformed CDP JSON, and silent hang must all fail promptly without hanging.
+  const cdpErrors = []
+  const cdpMonitor = createServiceWorkerErrorMonitor(cdpErrors, { cdpCommandTimeoutMs: 120 })
+  const cdpListeners = new Map()
+  const fakeCdp = {
+    on(event, handler) {
+      if (!cdpListeners.has(event)) cdpListeners.set(event, new Set())
+      cdpListeners.get(event).add(handler)
+    },
+    emit(event, payload) {
+      for (const handler of cdpListeners.get(event) ?? []) handler(payload)
+    },
+    async send(method, params) {
+      if (method === 'Target.setDiscoverTargets') return {}
+      if (method === 'Target.getTargets') {
+        return {
+          targetInfos: [
+            { targetId: 'sw-detach', type: 'service_worker', url: 'chrome-extension://id/detach.js' },
+            { targetId: 'sw-badjson', type: 'service_worker', url: 'chrome-extension://id/bad.js' },
+            { targetId: 'sw-timeout', type: 'service_worker', url: 'chrome-extension://id/hang.js' }
+          ]
+        }
+      }
+      if (method === 'Target.attachToTarget') return { sessionId: `sess-${params.targetId}` }
+      if (method === 'Target.sendMessageToTarget') {
+        if (params.sessionId === 'sess-sw-detach') {
+          setImmediate(() => {
+            fakeCdp.emit('Target.detachedFromTarget', { sessionId: 'sess-sw-detach', targetId: 'sw-detach' })
+            fakeCdp.emit('Target.targetDestroyed', { targetId: 'sw-detach' })
+          })
+        } else if (params.sessionId === 'sess-sw-badjson') {
+          setImmediate(() => {
+            fakeCdp.emit('Target.receivedMessageFromTarget', { sessionId: 'sess-sw-badjson', message: '{invalid-json' })
+          })
+        }
+        return {}
+      }
+      return {}
+    }
+  }
+  const fakeContext = { browser: () => ({ once: () => {}, newBrowserCDPSession: async () => fakeCdp }) }
+  const attachOutcome = await Promise.race([
+    cdpMonitor.attachBrowserCdp(fakeContext, { isClosing: () => false }).then(() => 'settled'),
+    new Promise((resolve) => setTimeout(() => resolve('hung'), 1000))
+  ])
+  assert.equal(attachOutcome, 'settled', 'CDP attach must not hang when SW target detaches, emits bad JSON, or stalls')
+  assert.ok(cdpErrors.some((msg) => msg.includes('Target detached') || msg.includes('Target destroyed')))
+  assert.ok(cdpErrors.some((msg) => msg.includes('protocol parse failed')))
+  assert.ok(cdpErrors.some((msg) => msg.includes('timed out')))
 })
 
 test('verify-real-run CLI exits non-zero on failure in a real child process', async () => {

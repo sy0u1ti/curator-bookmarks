@@ -211,3 +211,101 @@ test('scheduleAlarmSafely never swallows normal runtime errors in callback or Pr
   )
   assert.equal(syncLogs.errors.length, 1)
 })
+
+test('scheduleAlarmSafely rejects and logs error when chrome.alarms.create API is unavailable', async () => {
+  const { scheduleAlarmSafely } = await loadAlarmSchedulingModule()
+  const { warnings, errors, logger } = createFakeLogger()
+
+  await assert.rejects(
+    () =>
+      scheduleAlarmSafely(
+        'missing-api-alarm',
+        { delayInMinutes: 1 },
+        { alarms: undefined, runtime: undefined, logger }
+      ),
+    (error) => {
+      assert.match(error.message, /missing-api-alarm/)
+      assert.match(error.message, /chrome\.alarms\.create/)
+      return true
+    }
+  )
+  assert.equal(warnings.length, 0)
+  assert.equal(errors.length, 1)
+  assert.match(String(errors[0][0]), /missing-api-alarm/)
+})
+
+test('critical await caller aborts before mutating while background alarm helper handles rejections with zero unhandledRejection', async () => {
+  const { scheduleAlarmSafely, scheduleBackgroundAlarmSafely } = await loadAlarmSchedulingModule()
+  const unhandled = []
+  const onUnhandled = (reason) => unhandled.push(reason)
+  process.on('unhandledRejection', onUnhandled)
+
+  try {
+    // 1. Critical caller awaiting recovery alarm aborts before running restore mutation on error.
+    let restored = false
+    const criticalLogs = createFakeLogger()
+    const runCriticalRestore = async () => {
+      await scheduleAlarmSafely(
+        'curator-backup-restore-recovery',
+        { delayInMinutes: 1 },
+        {
+          alarms: {
+            create() {
+              return Promise.reject(new Error('Alarm quota exceeded'))
+            }
+          },
+          runtime: { lastError: undefined },
+          logger: criticalLogs.logger
+        }
+      )
+      restored = true
+    }
+    await assert.rejects(() => runCriticalRestore(), /curator-backup-restore-recovery.*Alarm quota exceeded/)
+    assert.equal(restored, false, 'Backup restore must not proceed when recovery alarm creation fails')
+
+    // 2. Background caller catches runtime error, logs alarm name via console.error, and emits 0 unhandledRejection.
+    const bgRuntimeLogs = createFakeLogger()
+    scheduleBackgroundAlarmSafely(
+      'curator-auto-analyze-queue',
+      { delayInMinutes: 0.5 },
+      {
+        alarms: {
+          create() {
+            return Promise.reject(new Error('Alarm quota exceeded'))
+          }
+        },
+        runtime: { lastError: undefined },
+        logger: bgRuntimeLogs.logger
+      }
+    )
+    await new Promise((resolve) => setImmediate(resolve))
+    assert.equal(unhandled.length, 0, 'Background alarm failure must not emit unhandledRejection')
+    assert.equal(bgRuntimeLogs.warnings.length, 0)
+    assert.equal(bgRuntimeLogs.errors.length, 1)
+    assert.match(String(bgRuntimeLogs.errors[0][0]), /curator-auto-analyze-queue/)
+    assert.match(String(bgRuntimeLogs.errors[0][1]), /Alarm quota exceeded/)
+
+    // 3. Background caller during browser shutdown logs only warn and emits 0 errors and 0 unhandledRejection.
+    const bgShutdownLogs = createFakeLogger()
+    scheduleBackgroundAlarmSafely(
+      'curator-command-feedback-badge-clear',
+      { delayInMinutes: 0.1 },
+      {
+        alarms: {
+          create() {
+            return Promise.reject(new Error('The browser is shutting down.'))
+          }
+        },
+        runtime: { lastError: undefined },
+        logger: bgShutdownLogs.logger
+      }
+    )
+    await new Promise((resolve) => setImmediate(resolve))
+    assert.equal(unhandled.length, 0)
+    assert.equal(bgShutdownLogs.errors.length, 0)
+    assert.equal(bgShutdownLogs.warnings.length, 1)
+    assert.match(String(bgShutdownLogs.warnings[0][0]), /curator-command-feedback-badge-clear/)
+  } finally {
+    process.off('unhandledRejection', onUnhandled)
+  }
+})

@@ -17,8 +17,9 @@ const ALLOWED_LOCAL_HOSTS = new Set(['127.0.0.1', 'localhost'])
 const SW_ERROR_PREFIX = '__CURATOR_VERIFY_SW_ERROR__:'
 const LOCAL_ONLY_HOST_RESOLVER_RULES = 'MAP * ~NOTFOUND, EXCLUDE 127.0.0.1, EXCLUDE localhost'
 const EXPECTED_ABORT_SOCKET_CODES = new Set(['ECONNRESET', 'EPIPE', 'ERR_SOCKET_CLOSED'])
-const CDP_CLOSED_ERROR_RE = /Target closed|No target with given id|Session closed|Connection closed|Target detached/i
+const CDP_CLOSED_ERROR_RE = /Target closed|No target with given id|Session closed|Connection closed|Target detached|Target destroyed/i
 const EGO_LITE_ACTIVITY_REPORTER_HEADER_RE = /^X-Goog-Update-Updater:\s*activity_reporter-/i
+const DEFAULT_CDP_COMMAND_TIMEOUT_MS = 10_000
 export const REAL_RUN_PREFIX = 'vr'
 const FIXTURE_FAVICON_SVG =
   '<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32"><rect width="32" height="32" rx="6" fill="#2563eb"/></svg>'
@@ -149,11 +150,13 @@ export async function startLocalFixtureServer({ marker, title, fixtureHtml, onFi
       : (fixtureHtml ?? buildDefaultFixtureHtml({ title: effectiveTitle, marker: effectiveMarker }))
 
   const sockets = new Set()
+  let pageServed = false
   const server = createServer((req, res) => {
+    const requestPath = (req.url ?? '/').split('?')[0]
+    if (requestPath === pagePath) pageServed = true
     if (onFixtureRequest && onFixtureRequest(req, res, { marker: effectiveMarker, title: effectiveTitle, pagePath })) {
       return
     }
-    const requestPath = (req.url ?? '/').split('?')[0]
     if (requestPath === '/favicon.ico' || requestPath === '/apple-touch-icon.png') {
       res.writeHead(200, { 'content-type': 'image/svg+xml; charset=utf-8' })
       res.end(FIXTURE_FAVICON_SVG)
@@ -196,16 +199,35 @@ export async function startLocalFixtureServer({ marker, title, fixtureHtml, onFi
     marker: effectiveMarker,
     title: effectiveTitle,
     url: `http://127.0.0.1:${address.port}${pagePath}`,
+    wasPageServed: () => pageServed,
     close
   }
+}
+
+function withTimeout(promise, timeoutMs, label) {
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => {
+      reject(new Error(`${label} timed out after ${timeoutMs}ms`))
+    }, timeoutMs)
+    if (typeof timer.unref === 'function') timer.unref()
+    Promise.resolve(promise).then(
+      (value) => {
+        clearTimeout(timer)
+        resolve(value)
+      },
+      (error) => {
+        clearTimeout(timer)
+        reject(error)
+      }
+    )
+  })
 }
 
 function isBenignEgoLiteBuiltInUpdateProbe(rawUrl, record) {
   try {
     const parsed = new URL(rawUrl)
     if (
-      parsed.protocol !== 'https:' ||
-      parsed.hostname !== 'update.citrolabs.ai' ||
+      parsed.origin !== 'https://update.citrolabs.ai' ||
       parsed.pathname !== '/service/update2'
     ) {
       return false
@@ -218,17 +240,25 @@ function isBenignEgoLiteBuiltInUpdateProbe(rawUrl, record) {
 }
 
 /**
- * Parses a Chromium --log-net-log JSON capture and returns all disallowed outbound request URLs.
+ * Validates and parses a Chromium --log-net-log JSON capture, returning disallowed outbound URLs.
  */
 export function parseNetLogOutboundRequests(
   netlog,
-  { allowEgoLiteBuiltInUpdateProbe = false } = {}
+  { allowEgoLiteBuiltInUpdateProbe = false, expectedLocalUrl = null } = {}
 ) {
-  const urlRequestStartType = netlog?.constants?.logEventTypes?.URL_REQUEST_START_JOB
-  const events = Array.isArray(netlog?.events) ? netlog.events : []
-  const bySource = new Map()
+  if (!netlog || typeof netlog !== 'object') {
+    throw new Error('Invalid Chromium netlog: expected JSON object')
+  }
+  const urlRequestStartType = netlog.constants?.logEventTypes?.URL_REQUEST_START_JOB
+  if (typeof urlRequestStartType !== 'number') {
+    throw new Error('Invalid Chromium netlog: missing constants.logEventTypes.URL_REQUEST_START_JOB')
+  }
+  if (!Array.isArray(netlog.events)) {
+    throw new Error('Invalid Chromium netlog: missing events array')
+  }
 
-  for (const event of events) {
+  const bySource = new Map()
+  for (const event of netlog.events) {
     const sourceId = event?.source?.id
     if (sourceId === undefined || sourceId === null) continue
     let record = bySource.get(sourceId)
@@ -251,10 +281,12 @@ export function parseNetLogOutboundRequests(
     }
   }
 
+  const observedUrls = new Set()
   const forbidden = []
   for (const record of bySource.values()) {
     if (!record.hasUrlRequestStart) continue
     for (const url of record.urls) {
+      observedUrls.add(url)
       if (isAllowedRealRunUrl(url)) continue
       if (allowEgoLiteBuiltInUpdateProbe && isBenignEgoLiteBuiltInUpdateProbe(url, record)) {
         continue
@@ -262,21 +294,27 @@ export function parseNetLogOutboundRequests(
       if (!forbidden.includes(url)) forbidden.push(url)
     }
   }
+  if (expectedLocalUrl && !observedUrls.has(expectedLocalUrl)) {
+    throw new Error(
+      `Invalid Chromium netlog: expected local fixture request "${expectedLocalUrl}" was not observed`
+    )
+  }
   return forbidden
 }
 
 async function auditNetLogOutboundRequests({
   netLogPath,
   browserEngine,
-  expectNetLog,
+  expectedLocalUrl,
   recordOutboundRequest,
   recordRuntimeError
 }) {
-  if (!netLogPath) return
+  if (!netLogPath) {
+    recordRuntimeError('Chromium netlog auditing was enabled without a netlog path')
+    return
+  }
   if (!existsSync(netLogPath)) {
-    if (expectNetLog) {
-      recordRuntimeError(`Chromium netlog missing after browser close: ${netLogPath}`)
-    }
+    recordRuntimeError(`Chromium netlog missing after browser close: ${netLogPath}`)
     return
   }
   let netlog = null
@@ -286,9 +324,16 @@ async function auditNetLogOutboundRequests({
     recordRuntimeError(`Failed to parse Chromium netlog (${netLogPath}): ${formatError(error)}`)
     return
   }
-  const forbiddenUrls = parseNetLogOutboundRequests(netlog, {
-    allowEgoLiteBuiltInUpdateProbe: browserEngine === 'ego-lite'
-  })
+  let forbiddenUrls = []
+  try {
+    forbiddenUrls = parseNetLogOutboundRequests(netlog, {
+      allowEgoLiteBuiltInUpdateProbe: browserEngine === 'ego-lite',
+      expectedLocalUrl
+    })
+  } catch (error) {
+    recordRuntimeError(`Invalid Chromium netlog (${netLogPath}): ${formatError(error)}`)
+    return
+  }
   for (const url of forbiddenUrls) {
     recordOutboundRequest(url)
   }
@@ -304,7 +349,10 @@ function formatCdpRemoteArg(arg) {
 /**
  * Tracks all service worker error hooks, CDP startup replay, live console forwarding, and failures.
  */
-export function createServiceWorkerErrorMonitor(runtimeErrors) {
+export function createServiceWorkerErrorMonitor(
+  runtimeErrors,
+  { cdpCommandTimeoutMs = DEFAULT_CDP_COMMAND_TIMEOUT_MS } = {}
+) {
   const attachedWorkers = new WeakSet()
   const workerSeenSeq = new WeakMap()
   const workerInstallFailed = new WeakSet()
@@ -358,26 +406,30 @@ export function createServiceWorkerErrorMonitor(runtimeErrors) {
 
     const installPromise = Promise.resolve()
       .then(() =>
-        worker.evaluate((prefix) => {
-          if (globalThis.__curatorVerifySwErrorHookInstalled) return
-          globalThis.__curatorVerifySwErrorHookInstalled = true
-          globalThis.__curatorVerifySwErrorSeq = 0
-          const errors = (globalThis.__curatorVerifySwErrors = [])
-          const report = (detail) => {
-            const seq = ++globalThis.__curatorVerifySwErrorSeq
-            errors.push({ seq, detail })
-            console.error(`${prefix}${seq}:${detail}`)
-          }
-          self.addEventListener('error', (event) => {
-            report(`service-worker error: ${event.message || String(event.error || event)}`)
-          })
-          self.addEventListener('unhandledrejection', (event) => {
-            const reason = event.reason
-            report(
-              `service-worker unhandledrejection: ${reason instanceof Error ? reason.message : String(reason)}`
-            )
-          })
-        }, SW_ERROR_PREFIX)
+        withTimeout(
+          worker.evaluate((prefix) => {
+            if (globalThis.__curatorVerifySwErrorHookInstalled) return
+            globalThis.__curatorVerifySwErrorHookInstalled = true
+            globalThis.__curatorVerifySwErrorSeq = 0
+            const errors = (globalThis.__curatorVerifySwErrors = [])
+            const report = (detail) => {
+              const seq = ++globalThis.__curatorVerifySwErrorSeq
+              errors.push({ seq, detail })
+              console.error(`${prefix}${seq}:${detail}`)
+            }
+            self.addEventListener('error', (event) => {
+              report(`service-worker error: ${event.message || String(event.error || event)}`)
+            })
+            self.addEventListener('unhandledrejection', (event) => {
+              const reason = event.reason
+              report(
+                `service-worker unhandledrejection: ${reason instanceof Error ? reason.message : String(reason)}`
+              )
+            })
+          }, SW_ERROR_PREFIX),
+          cdpCommandTimeoutMs,
+          `service-worker error-hook install (${worker.url()})`
+        )
       )
       .catch((error) => {
         workerInstallFailed.add(worker)
@@ -398,15 +450,53 @@ export function createServiceWorkerErrorMonitor(runtimeErrors) {
 
     const cdp = await browser.newBrowserCDPSession()
     const pendingCdpCalls = new Map()
+    const sessionToTargetId = new Map()
+    const targetToSessionIds = new Map()
     const attachedTargetIds = new Set()
     let nextMessageId = 1
 
-    const rejectAllPending = (reason) => {
-      for (const entry of pendingCdpCalls.values()) {
-        entry.reject(new Error(reason))
-      }
-      pendingCdpCalls.clear()
+    const settlePendingEntry = (key, entry, error) => {
+      pendingCdpCalls.delete(key)
+      clearTimeout(entry.timer)
+      entry.reject(error)
     }
+
+    const rejectPendingForSession = (sessionId, reason) => {
+      const targetId = sessionToTargetId.get(sessionId)
+      sessionToTargetId.delete(sessionId)
+      if (targetId && targetToSessionIds.has(targetId)) {
+        targetToSessionIds.get(targetId).delete(sessionId)
+      }
+      for (const [key, entry] of [...pendingCdpCalls.entries()]) {
+        if (entry.sessionId === sessionId) {
+          settlePendingEntry(key, entry, new Error(reason))
+        }
+      }
+    }
+
+    const rejectPendingForTarget = (targetId, reason) => {
+      const sessions = targetToSessionIds.get(targetId)
+      targetToSessionIds.delete(targetId)
+      if (sessions) {
+        for (const sessionId of [...sessions]) {
+          rejectPendingForSession(sessionId, reason)
+        }
+      }
+      for (const [key, entry] of [...pendingCdpCalls.entries()]) {
+        if (entry.targetId === targetId) {
+          settlePendingEntry(key, entry, new Error(reason))
+        }
+      }
+    }
+
+    const rejectAllPending = (reason) => {
+      sessionToTargetId.clear()
+      targetToSessionIds.clear()
+      for (const [key, entry] of [...pendingCdpCalls.entries()]) {
+        settlePendingEntry(key, entry, new Error(reason))
+      }
+    }
+
     if (typeof browser.once === 'function') {
       browser.once('disconnected', () => rejectAllPending('Session closed'))
     }
@@ -414,17 +504,32 @@ export function createServiceWorkerErrorMonitor(runtimeErrors) {
       cdp.on('close', () => rejectAllPending('Session closed'))
     }
 
+    cdp.on('Target.detachedFromTarget', ({ sessionId, targetId } = {}) => {
+      if (sessionId) rejectPendingForSession(sessionId, `Target detached (${sessionId})`)
+      if (targetId) rejectPendingForTarget(targetId, `Target detached (${targetId})`)
+    })
+
+    cdp.on('Target.targetDestroyed', ({ targetId } = {}) => {
+      if (targetId) rejectPendingForTarget(targetId, `Target destroyed (${targetId})`)
+    })
+
     cdp.on('Target.receivedMessageFromTarget', ({ sessionId, message }) => {
       let msg = null
       try {
         msg = JSON.parse(message)
-      } catch {
+      } catch (error) {
+        const detail = formatError(error)
+        recordUniqueError(
+          `service-worker cdp protocol parse failed (session ${sessionId ?? 'unknown'}): ${detail}`
+        )
+        if (sessionId) rejectPendingForSession(sessionId, `CDP protocol parse failed: ${detail}`)
         return
       }
       const key = `${sessionId}:${msg.id}`
       if (msg.id && pendingCdpCalls.has(key)) {
         const entry = pendingCdpCalls.get(key)
         pendingCdpCalls.delete(key)
+        clearTimeout(entry.timer)
         if (msg.error) entry.reject(new Error(msg.error.message || 'CDP target command failed'))
         else entry.resolve(msg.result)
         return
@@ -442,11 +547,17 @@ export function createServiceWorkerErrorMonitor(runtimeErrors) {
       }
     })
 
-    const sendToSession = (sessionId, method, params = {}) =>
+    const sendToSession = (sessionId, targetId, method, params = {}) =>
       new Promise((resolve, reject) => {
         const id = nextMessageId++
         const key = `${sessionId}:${id}`
-        pendingCdpCalls.set(key, { resolve, reject })
+        const timer = setTimeout(() => {
+          if (!pendingCdpCalls.has(key)) return
+          pendingCdpCalls.delete(key)
+          reject(new Error(`CDP ${method} timed out after ${cdpCommandTimeoutMs}ms (${sessionId})`))
+        }, cdpCommandTimeoutMs)
+        if (typeof timer.unref === 'function') timer.unref()
+        pendingCdpCalls.set(key, { sessionId, targetId, resolve, reject, timer })
         cdp
           .send('Target.sendMessageToTarget', {
             sessionId,
@@ -454,8 +565,8 @@ export function createServiceWorkerErrorMonitor(runtimeErrors) {
           })
           .catch((error) => {
             if (!pendingCdpCalls.has(key)) return
-            pendingCdpCalls.delete(key)
-            reject(error)
+            const entry = pendingCdpCalls.get(key)
+            settlePendingEntry(key, entry, error)
           })
       })
 
@@ -463,12 +574,21 @@ export function createServiceWorkerErrorMonitor(runtimeErrors) {
       if (targetInfo?.type !== 'service_worker' || attachedTargetIds.has(targetInfo.targetId)) return
       attachedTargetIds.add(targetInfo.targetId)
       const task = (async () => {
-        const { sessionId } = await cdp.send('Target.attachToTarget', {
-          targetId: targetInfo.targetId,
-          flatten: false
-        })
-        await sendToSession(sessionId, 'Runtime.enable')
-        await sendToSession(sessionId, 'Log.enable')
+        const { sessionId } = await withTimeout(
+          cdp.send('Target.attachToTarget', {
+            targetId: targetInfo.targetId,
+            flatten: false
+          }),
+          cdpCommandTimeoutMs,
+          `CDP Target.attachToTarget (${targetInfo.targetId})`
+        )
+        sessionToTargetId.set(sessionId, targetInfo.targetId)
+        if (!targetToSessionIds.has(targetInfo.targetId)) {
+          targetToSessionIds.set(targetInfo.targetId, new Set())
+        }
+        targetToSessionIds.get(targetInfo.targetId).add(sessionId)
+        await sendToSession(sessionId, targetInfo.targetId, 'Runtime.enable')
+        await sendToSession(sessionId, targetInfo.targetId, 'Log.enable')
       })()
         .catch((error) => {
           const message = formatError(error)
@@ -482,8 +602,16 @@ export function createServiceWorkerErrorMonitor(runtimeErrors) {
     }
 
     cdp.on('Target.targetCreated', ({ targetInfo }) => attachCdpTarget(targetInfo))
-    await cdp.send('Target.setDiscoverTargets', { discover: true })
-    const { targetInfos } = await cdp.send('Target.getTargets')
+    await withTimeout(
+      cdp.send('Target.setDiscoverTargets', { discover: true }),
+      cdpCommandTimeoutMs,
+      'CDP Target.setDiscoverTargets'
+    )
+    const { targetInfos } = await withTimeout(
+      cdp.send('Target.getTargets'),
+      cdpCommandTimeoutMs,
+      'CDP Target.getTargets'
+    )
     for (const targetInfo of targetInfos) {
       attachCdpTarget(targetInfo)
     }
@@ -506,14 +634,18 @@ export function createServiceWorkerErrorMonitor(runtimeErrors) {
     for (const worker of context.serviceWorkers()) {
       if (workerInstallFailed.has(worker)) continue
       try {
-        const snapshot = await worker.evaluate(() => {
-          const installed = Boolean(globalThis.__curatorVerifySwErrorHookInstalled)
-          const list = Array.isArray(globalThis.__curatorVerifySwErrors)
-            ? [...globalThis.__curatorVerifySwErrors]
-            : []
-          globalThis.__curatorVerifySwErrors = []
-          return { installed, errors: list }
-        })
+        const snapshot = await withTimeout(
+          worker.evaluate(() => {
+            const installed = Boolean(globalThis.__curatorVerifySwErrorHookInstalled)
+            const list = Array.isArray(globalThis.__curatorVerifySwErrors)
+              ? [...globalThis.__curatorVerifySwErrors]
+              : []
+            globalThis.__curatorVerifySwErrors = []
+            return { installed, errors: list }
+          }),
+          cdpCommandTimeoutMs,
+          `service-worker error collection (${worker.url()})`
+        )
         if (!snapshot?.installed) {
           recordUniqueError(
             `service-worker error-hook missing during collection (${worker.url()})`
@@ -645,7 +777,7 @@ export async function runVerifyRealRun({
         await auditNetLogOutboundRequests({
           netLogPath,
           browserEngine: browser.engine,
-          expectNetLog: !chromiumLauncher,
+          expectedLocalUrl: fixture.wasPageServed() ? fixture.url : null,
           recordOutboundRequest,
           recordRuntimeError
         })

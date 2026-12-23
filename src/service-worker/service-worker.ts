@@ -1,5 +1,5 @@
 import { installFolderIndexer } from './folder-indexer.js'
-import { scheduleAlarmSafely } from './alarm-scheduling.js'
+import { scheduleAlarmSafely, scheduleBackgroundAlarmSafely } from './alarm-scheduling.js'
 import {
   buildClassificationRequest,
   normalizeClassification,
@@ -1172,7 +1172,7 @@ async function performJournaledBackupRestore(
 
   const backup = parseCuratorBackupFile(message.backup)
   let applied = false
-  scheduleBackupRestoreRecoveryAlarm()
+  await scheduleBackupRestoreRecoveryAlarm()
   try {
     const result = await withBookmarkMutationSuppressed(() =>
       executeJournaledCuratorBackupRestore(
@@ -1224,7 +1224,9 @@ async function runBackupRestoreRecovery(): Promise<void> {
     backupRestoreRecoveryError = error instanceof Error
       ? error
       : new Error('中断的备份恢复回滚失败。')
-    scheduleBackupRestoreRecoveryAlarm()
+    await scheduleBackupRestoreRecoveryAlarm().catch((alarmError) => {
+      console.error(`[Curator] 安排备份恢复重试闹钟失败（${BACKUP_RESTORE_RECOVERY_ALARM}）`, alarmError)
+    })
     throw backupRestoreRecoveryError
   }
 }
@@ -1291,8 +1293,8 @@ function withAvailabilityMutationLock<T>(
   )
 }
 
-function scheduleBackupRestoreRecoveryAlarm(): void {
-  void scheduleAlarmSafely(BACKUP_RESTORE_RECOVERY_ALARM, { delayInMinutes: 1 })
+function scheduleBackupRestoreRecoveryAlarm(): Promise<void> {
+  return scheduleAlarmSafely(BACKUP_RESTORE_RECOVERY_ALARM, { delayInMinutes: 1 })
 }
 
 function clearBackupRestoreRecoveryAlarm(): Promise<void> {
@@ -2073,7 +2075,7 @@ async function showTransientCommandBadge(text: string, color: string): Promise<v
 }
 
 function scheduleCommandFeedbackBadgeClear(): void {
-  void scheduleAlarmSafely(COMMAND_FEEDBACK_BADGE_CLEAR_ALARM, {
+  void scheduleBackgroundAlarmSafely(COMMAND_FEEDBACK_BADGE_CLEAR_ALARM, {
     delayInMinutes: Math.max(0.1, COMMAND_FEEDBACK_BADGE_TTL_MS / 60000)
   })
 }
@@ -3665,7 +3667,7 @@ function getNextAutoAnalyzeQueueWakeAt(
 }
 
 function scheduleAutoAnalyzeQueueAlarm(delayMs: number): void {
-  void scheduleAlarmSafely(AUTO_ANALYZE_QUEUE_ALARM, {
+  void scheduleBackgroundAlarmSafely(AUTO_ANALYZE_QUEUE_ALARM, {
     delayInMinutes: Math.max(0.1, delayMs / 60000)
   })
 }
@@ -4719,7 +4721,7 @@ function getAutoAnalyzeStatusBadge(status: AutoAnalyzeStatusKind): { text: strin
 }
 
 function scheduleAutoAnalyzeStatusClear(expiresAt: number): void {
-  void scheduleAlarmSafely(AUTO_ANALYZE_STATUS_CLEAR_ALARM, {
+  void scheduleBackgroundAlarmSafely(AUTO_ANALYZE_STATUS_CLEAR_ALARM, {
     delayInMinutes: Math.max(0.1, (expiresAt - Date.now()) / 60000)
   })
 }
