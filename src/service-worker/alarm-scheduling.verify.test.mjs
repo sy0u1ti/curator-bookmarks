@@ -1,9 +1,310 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
+import { runInNewContext } from 'node:vm'
 import { build } from 'esbuild'
+import { IDBFactory } from 'fake-indexeddb'
 
 const MODULE_PATH = fileURLToPath(new URL('./alarm-scheduling.ts', import.meta.url))
+const SERVICE_WORKER_PATH = fileURLToPath(new URL('./service-worker.ts', import.meta.url))
+
+let cachedServiceWorkerCode = null
+
+async function compileProductionServiceWorker() {
+  if (cachedServiceWorkerCode) return cachedServiceWorkerCode
+  const bundled = await build({
+    entryPoints: [SERVICE_WORKER_PATH],
+    bundle: true,
+    write: false,
+    format: 'iife',
+    platform: 'browser',
+    define: {
+      __CURATOR_BUILD_ID__: '"verify-test-build"',
+      __CURATOR_BADGE_COLORS__: JSON.stringify({
+        accent: '#2563eb',
+        'accent-contrast': '#ffffff',
+        danger: '#dc2626',
+        success: '#16a34a',
+        warning: '#d97706',
+        'surface-3': '#e5e7eb',
+        'text-primary': '#111827'
+      })
+    },
+    plugins: [
+      {
+        name: 'stub-sync-engine',
+        setup(buildApi) {
+          buildApi.onResolve({ filter: /^virtual:curator-sync-engine$/ }, () => ({
+            path: 'virtual:curator-sync-engine',
+            namespace: 'stub'
+          }))
+          buildApi.onLoad({ filter: /.*/, namespace: 'stub' }, () => ({
+            contents: 'export default async function loadSyncEngine() { return {} }',
+            loader: 'js'
+          }))
+        }
+      }
+    ]
+  })
+  cachedServiceWorkerCode = bundled.outputFiles[0].text
+  return cachedServiceWorkerCode
+}
+
+function createFakeEvent() {
+  const listeners = new Set()
+  return {
+    listeners,
+    addListener(fn) {
+      listeners.add(fn)
+    },
+    removeListener(fn) {
+      listeners.delete(fn)
+    },
+    hasListener(fn) {
+      return listeners.has(fn)
+    }
+  }
+}
+
+function withAutoEvents(base = {}) {
+  const events = new Map()
+  return new Proxy(base, {
+    get(target, prop, receiver) {
+      if (Reflect.has(target, prop)) return Reflect.get(target, prop, receiver)
+      if (typeof prop === 'string' && prop.startsWith('on')) {
+        if (!events.has(prop)) events.set(prop, createFakeEvent())
+        return events.get(prop)
+      }
+      return undefined
+    }
+  })
+}
+
+async function bootProductionServiceWorker({ onAlarmCreate }) {
+  const code = await compileProductionServiceWorker()
+  const logs = createFakeLogger()
+  const timers = new Set()
+  const alarmCalls = []
+  const writes = { bookmarks: 0, storage: 0 }
+  const onMessage = createFakeEvent()
+  const extId = 'verify-ext-id'
+
+  const createStorageArea = () => ({
+    get(_keys, cb) {
+      const result = {}
+      if (typeof cb === 'function') {
+        cb(result)
+        return undefined
+      }
+      return Promise.resolve(result)
+    },
+    set(_items, cb) {
+      writes.storage += 1
+      if (typeof cb === 'function') {
+        cb()
+        return undefined
+      }
+      return Promise.resolve()
+    },
+    remove(_keys, cb) {
+      writes.storage += 1
+      if (typeof cb === 'function') {
+        cb()
+        return undefined
+      }
+      return Promise.resolve()
+    },
+    clear(cb) {
+      writes.storage += 1
+      if (typeof cb === 'function') {
+        cb()
+        return undefined
+      }
+      return Promise.resolve()
+    },
+    getBytesInUse(_keys, cb) {
+      if (typeof cb === 'function') {
+        cb(0)
+        return undefined
+      }
+      return Promise.resolve(0)
+    }
+  })
+
+  const minimalTree = [
+    {
+      id: '0',
+      title: '',
+      children: [{ id: '1', parentId: '0', title: 'Bookmarks Bar', children: [] }]
+    }
+  ]
+
+  const chrome = {
+    runtime: withAutoEvents({
+      id: extId,
+      lastError: undefined,
+      getURL: (p = '') => `chrome-extension://${extId}/${String(p).replace(/^\/+/, '')}`,
+      getManifest: () => ({ version: '1.6.3' }),
+      onMessage,
+      sendMessage: () => Promise.resolve()
+    }),
+    alarms: withAutoEvents({
+      create(name, info, cb) {
+        alarmCalls.push({ name, info })
+        return onAlarmCreate(name, info, cb)
+      },
+      clear: (_name, cb) => (typeof cb === 'function' ? cb(true) : Promise.resolve(true)),
+      get: (_name, cb) => (typeof cb === 'function' ? cb(null) : Promise.resolve(null))
+    }),
+    storage: withAutoEvents({
+      local: createStorageArea(),
+      sync: createStorageArea(),
+      session: createStorageArea()
+    }),
+    bookmarks: withAutoEvents({
+      getTree: (cb) =>
+        typeof cb === 'function'
+          ? cb(structuredClone(minimalTree))
+          : Promise.resolve(structuredClone(minimalTree)),
+      get: (_id, cb) => (typeof cb === 'function' ? cb([]) : Promise.resolve([])),
+      search: (_q, cb) => (typeof cb === 'function' ? cb([]) : Promise.resolve([])),
+      create(_details, cb) {
+        writes.bookmarks += 1
+        const created = { id: 'new-bm', title: 'x' }
+        return typeof cb === 'function' ? cb(created) : Promise.resolve(created)
+      },
+      remove(_id, cb) {
+        writes.bookmarks += 1
+        return typeof cb === 'function' ? cb() : Promise.resolve()
+      },
+      removeTree(_id, cb) {
+        writes.bookmarks += 1
+        return typeof cb === 'function' ? cb() : Promise.resolve()
+      },
+      move(_id, _dest, cb) {
+        writes.bookmarks += 1
+        return typeof cb === 'function' ? cb({ id: _id }) : Promise.resolve({ id: _id })
+      },
+      update(_id, _changes, cb) {
+        writes.bookmarks += 1
+        return typeof cb === 'function' ? cb({ id: _id }) : Promise.resolve({ id: _id })
+      }
+    }),
+    action: {
+      setBadgeText: (_details, cb) => (typeof cb === 'function' ? cb() : Promise.resolve()),
+      setBadgeBackgroundColor: (_details, cb) =>
+        typeof cb === 'function' ? cb() : Promise.resolve(),
+      setBadgeTextColor: (_details, cb) => (typeof cb === 'function' ? cb() : Promise.resolve())
+    },
+    tabs: withAutoEvents({
+      query: (_q, cb) => (typeof cb === 'function' ? cb([]) : Promise.resolve([])),
+      get: (_id, cb) => (typeof cb === 'function' ? cb(null) : Promise.resolve(null))
+    }),
+    windows: withAutoEvents({}),
+    webNavigation: withAutoEvents({}),
+    webRequest: withAutoEvents({}),
+    omnibox: withAutoEvents({ setDefaultSuggestion() {} }),
+    commands: withAutoEvents({}),
+    contextMenus: withAutoEvents({
+      removeAll: (cb) => cb?.(),
+      create: (_props, cb) => cb?.()
+    }),
+    notifications: withAutoEvents({
+      create: (_id, _opts, cb) => cb?.('notif-1'),
+      clear: (_id, cb) => cb?.(true)
+    }),
+    permissions: withAutoEvents({
+      contains: (_perms, cb) => (typeof cb === 'function' ? cb(false) : Promise.resolve(false))
+    }),
+    scripting: { executeScript: () => Promise.resolve([]) }
+  }
+
+  const sandbox = {
+    chrome,
+    console: { ...console, warn: logs.logger.warn, error: logs.logger.error },
+    URL,
+    URLSearchParams,
+    TextEncoder,
+    TextDecoder,
+    atob,
+    btoa,
+    DOMException,
+    queueMicrotask,
+    AbortController,
+    AbortSignal,
+    crypto,
+    indexedDB: new IDBFactory(),
+    structuredClone,
+    addEventListener() {},
+    removeEventListener() {},
+    navigator: { locks: { request: (_name, _opts, fn) => (typeof _opts === 'function' ? _opts({}) : fn({})) } },
+    setTimeout(fn, ms, ...args) {
+      const id = setTimeout(() => {
+        timers.delete(id)
+        fn(...args)
+      }, ms)
+      if (typeof id.unref === 'function') id.unref()
+      timers.add(id)
+      return id
+    },
+    clearTimeout(id) {
+      timers.delete(id)
+      clearTimeout(id)
+    },
+    setInterval(fn, ms, ...args) {
+      const id = setInterval(fn, ms, ...args)
+      if (typeof id.unref === 'function') id.unref()
+      timers.add(id)
+      return id
+    },
+    clearInterval(id) {
+      timers.delete(id)
+      clearInterval(id)
+    }
+  }
+  sandbox.self = sandbox
+  sandbox.globalThis = sandbox
+
+  runInNewContext(code, sandbox, { filename: 'service-worker.bundle.js' })
+  // Flush startup microtasks so top-level background alarms and recovery init settle.
+  await new Promise((resolve) => setTimeout(resolve, 20))
+
+  const dispatchRuntimeMessage = (message, sender) =>
+    new Promise((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error('Runtime message sendResponse timed out')), 3000)
+      if (typeof timer.unref === 'function') timer.unref()
+      let handled = false
+      for (const listener of onMessage.listeners) {
+        const ret = listener(message, sender, (response) => {
+          clearTimeout(timer)
+          resolve(response)
+        })
+        if (ret === true) handled = true
+      }
+      if (!handled) {
+        clearTimeout(timer)
+        reject(new Error(`No runtime.onMessage listener handled message type=${message?.type}`))
+      }
+    })
+
+  const cleanup = () => {
+    for (const id of timers) {
+      clearTimeout(id)
+      clearInterval(id)
+    }
+    timers.clear()
+  }
+
+  return {
+    chrome,
+    logs,
+    writes,
+    alarmCalls,
+    optionsSender: { id: extId, url: `chrome-extension://${extId}/src/options/options.html` },
+    dispatchRuntimeMessage,
+    cleanup
+  }
+}
 
 async function loadAlarmSchedulingModule() {
   const bundled = await build({
@@ -234,78 +535,107 @@ test('scheduleAlarmSafely rejects and logs error when chrome.alarms.create API i
   assert.match(String(errors[0][0]), /missing-api-alarm/)
 })
 
-test('critical await caller aborts before mutating while background alarm helper handles rejections with zero unhandledRejection', async () => {
-  const { scheduleAlarmSafely, scheduleBackgroundAlarmSafely } = await loadAlarmSchedulingModule()
+test('production service-worker aborts backup:restore with zero writes on alarm failure and handles background alarms with zero unhandledRejection', async () => {
   const unhandled = []
   const onUnhandled = (reason) => unhandled.push(reason)
   process.on('unhandledRejection', onUnhandled)
 
-  try {
-    // 1. Critical caller awaiting recovery alarm aborts before running restore mutation on error.
-    let restored = false
-    const criticalLogs = createFakeLogger()
-    const runCriticalRestore = async () => {
-      await scheduleAlarmSafely(
-        'curator-backup-restore-recovery',
-        { delayInMinutes: 1 },
-        {
-          alarms: {
-            create() {
-              return Promise.reject(new Error('Alarm quota exceeded'))
-            }
-          },
-          runtime: { lastError: undefined },
-          logger: criticalLogs.logger
-        }
-      )
-      restored = true
+  const TARGET_ALARMS = new Set([
+    'curator-auto-analyze-queue',
+    'curator-auto-analyze-status-clear',
+    'curator-command-feedback-badge-clear',
+    'curator-backup-restore-recovery'
+  ])
+
+  // 1. Runtime alarm failure on real compiled service-worker.ts.
+  const runtimeSw = await bootProductionServiceWorker({
+    onAlarmCreate: (name, _info, cb) => {
+      if (TARGET_ALARMS.has(name)) {
+        return Promise.reject(new Error('Alarm quota exceeded'))
+      }
+      cb?.()
+      return Promise.resolve()
     }
-    await assert.rejects(() => runCriticalRestore(), /curator-backup-restore-recovery.*Alarm quota exceeded/)
-    assert.equal(restored, false, 'Backup restore must not proceed when recovery alarm creation fails')
-
-    // 2. Background caller catches runtime error, logs alarm name via console.error, and emits 0 unhandledRejection.
-    const bgRuntimeLogs = createFakeLogger()
-    scheduleBackgroundAlarmSafely(
-      'curator-auto-analyze-queue',
-      { delayInMinutes: 0.5 },
-      {
-        alarms: {
-          create() {
-            return Promise.reject(new Error('Alarm quota exceeded'))
-          }
-        },
-        runtime: { lastError: undefined },
-        logger: bgRuntimeLogs.logger
-      }
+  })
+  try {
+    // Top-level startup invokes real scheduleAutoAnalyzeQueueAlarm -> must log error with alarm name and 0 unhandledRejection.
+    assert.ok(
+      runtimeSw.alarmCalls.some((call) => call.name === 'curator-auto-analyze-queue'),
+      'Expected production service-worker startup to schedule curator-auto-analyze-queue'
     )
-    await new Promise((resolve) => setImmediate(resolve))
-    assert.equal(unhandled.length, 0, 'Background alarm failure must not emit unhandledRejection')
-    assert.equal(bgRuntimeLogs.warnings.length, 0)
-    assert.equal(bgRuntimeLogs.errors.length, 1)
-    assert.match(String(bgRuntimeLogs.errors[0][0]), /curator-auto-analyze-queue/)
-    assert.match(String(bgRuntimeLogs.errors[0][1]), /Alarm quota exceeded/)
-
-    // 3. Background caller during browser shutdown logs only warn and emits 0 errors and 0 unhandledRejection.
-    const bgShutdownLogs = createFakeLogger()
-    scheduleBackgroundAlarmSafely(
-      'curator-command-feedback-badge-clear',
-      { delayInMinutes: 0.1 },
-      {
-        alarms: {
-          create() {
-            return Promise.reject(new Error('The browser is shutting down.'))
-          }
-        },
-        runtime: { lastError: undefined },
-        logger: bgShutdownLogs.logger
-      }
+    assert.ok(
+      runtimeSw.logs.errors.some(
+        (args) =>
+          args.some((part) => String(part).includes('curator-auto-analyze-queue')) &&
+          args.some((part) => String(part).includes('Alarm quota exceeded'))
+      ),
+      `Expected alarm-scoped console.error for background alarm, got: ${JSON.stringify(runtimeSw.logs.errors)}`
     )
-    await new Promise((resolve) => setImmediate(resolve))
-    assert.equal(unhandled.length, 0)
-    assert.equal(bgShutdownLogs.errors.length, 0)
-    assert.equal(bgShutdownLogs.warnings.length, 1)
-    assert.match(String(bgShutdownLogs.warnings[0][0]), /curator-command-feedback-badge-clear/)
+    assert.equal(unhandled.length, 0, 'Background alarm failure must emit 0 unhandledRejection')
+
+    // Reset write counters before triggering real backup:restore production entry point.
+    runtimeSw.writes.bookmarks = 0
+    runtimeSw.writes.storage = 0
+    const restoreResponse = await runtimeSw.dispatchRuntimeMessage(
+      {
+        type: 'backup:restore',
+        operationId: 'restore-verify-alarm-fail',
+        mode: 'safeFull',
+        expectedRecycleIds: [],
+        backup: {
+          app: 'curator-bookmarks',
+          kind: 'full-backup',
+          schemaVersion: 1,
+          exportedAt: '2026-01-01T00:00:00.000Z',
+          extensionVersion: '1.6.3',
+          chromeBookmarks: { exportedAt: '2026-01-01T00:00:00.000Z', tree: [] },
+          storage: {}
+        }
+      },
+      runtimeSw.optionsSender
+    )
+
+    assert.ok(
+      runtimeSw.alarmCalls.some((call) => call.name === 'curator-backup-restore-recovery'),
+      'Expected backup:restore to invoke chrome.alarms.create for curator-backup-restore-recovery'
+    )
+    assert.equal(restoreResponse?.ok, false, 'backup:restore must reject when recovery alarm creation fails')
+    assert.match(String(restoreResponse?.error ?? ''), /curator-backup-restore-recovery/)
+    assert.match(String(restoreResponse?.error ?? ''), /Alarm quota exceeded/)
+    assert.equal(runtimeSw.writes.bookmarks, 0, 'Bookmark write count must be strictly 0 when recovery alarm fails')
+    assert.equal(runtimeSw.writes.storage, 0, 'Storage write count must be strictly 0 when recovery alarm fails')
+    assert.equal(unhandled.length, 0, 'Critical restore failure must not leak unhandledRejection')
   } finally {
+    runtimeSw.cleanup()
+  }
+
+  // 2. Browser shutdown alarm error on real compiled service-worker.ts logs only warn and emits 0 errors / 0 unhandledRejection.
+  const shutdownSw = await bootProductionServiceWorker({
+    onAlarmCreate: (name, _info, cb) => {
+      if (TARGET_ALARMS.has(name)) {
+        return Promise.reject(new Error('The browser is shutting down.'))
+      }
+      cb?.()
+      return Promise.resolve()
+    }
+  })
+  try {
+    assert.ok(
+      shutdownSw.logs.warnings.some((args) =>
+        args.some((part) => String(part).includes('curator-auto-analyze-queue'))
+      ),
+      `Expected shutdown warning for curator-auto-analyze-queue, got: ${JSON.stringify(shutdownSw.logs.warnings)}`
+    )
+    assert.equal(
+      shutdownSw.logs.errors.filter((args) =>
+        args.some((part) => String(part).includes('curator-auto-analyze-queue'))
+      ).length,
+      0,
+      'Shutdown alarm error must not emit console.error'
+    )
+    assert.equal(unhandled.length, 0)
+  } finally {
+    shutdownSw.cleanup()
     process.off('unhandledRejection', onUnhandled)
   }
 })
