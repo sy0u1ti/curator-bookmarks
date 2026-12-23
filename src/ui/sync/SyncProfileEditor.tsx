@@ -51,6 +51,7 @@ const SELECT_POSITIONER_CLASS = 'z-[10000]'
 const BODY_CLASS = 'ds-scrollbar grid gap-5 pr-1'
 const GRID_CLASS = 'grid grid-cols-2 items-start gap-x-3.5 gap-y-4 @max-[560px]/sync-editor:grid-cols-1'
 const SECTION_CLASS = 'grid gap-4 border-t border-ds-border-subtle pt-5'
+const TOGGLE_GROUP_CLASS = 'grid gap-1.5'
 const NOTE_CLASS = 'm-0 text-[13px] leading-[1.6] text-ds-text-secondary'
 const SAVED_SECRET_PLACEHOLDER = '已保存，留空不修改'
 
@@ -524,15 +525,17 @@ export function SyncProfileEditor({ profile, onClose, onSaved, embedded = false,
                 }} />}
             </Field>
           </div>
-          <Toggle label={tabs ? '标签页变化后同步' : '书签变化后同步'} checked={Boolean(draft.enabled)} onChange={enabled => set({ enabled })} />
-          <Toggle label="浏览器启动时同步" checked={Boolean(draft.syncOnStartupEnabled)} onChange={syncOnStartupEnabled => set({ syncOnStartupEnabled })} />
-          <Toggle label="只检查，不自动同步"
-            checked={Boolean(draft.notifyOnly)} onChange={notifyOnly => set(notifyOnly ? { notifyOnly } : { notifyOnly, notificationsEnabled: false })} />
-          {draft.notifyOnly ? (
-            <div className="sync-inline-reveal">
-              <Toggle label="有待同步的更改时发系统通知" checked={Boolean(draft.notificationsEnabled)} onChange={notificationsEnabled => set({ notificationsEnabled })} />
-            </div>
-          ) : null}
+          <div className={TOGGLE_GROUP_CLASS}>
+            <Toggle label={tabs ? '标签页变化后同步' : '书签变化后同步'} checked={Boolean(draft.enabled)} onChange={enabled => set({ enabled })} />
+            <Toggle label="浏览器启动时同步" checked={Boolean(draft.syncOnStartupEnabled)} onChange={syncOnStartupEnabled => set({ syncOnStartupEnabled })} />
+            <Toggle label="只检查，不自动同步"
+              checked={Boolean(draft.notifyOnly)} onChange={notifyOnly => set(notifyOnly ? { notifyOnly } : { notifyOnly, notificationsEnabled: false })} />
+            {draft.notifyOnly ? (
+              <div className="sync-inline-reveal">
+                <Toggle label="有待同步的更改时发系统通知" checked={Boolean(draft.notificationsEnabled)} onChange={notificationsEnabled => set({ notificationsEnabled })} />
+              </div>
+            ) : null}
+          </div>
         </section>
 
         <div className="border-t border-ds-border-subtle pt-4">
@@ -540,8 +543,7 @@ export function SyncProfileEditor({ profile, onClose, onSaved, embedded = false,
           <CollapsibleTrigger className="w-fit" render={<Button size="sm" variant="ghost" />}>
             高级
           </CollapsibleTrigger>
-          {/* Focus in a scrolling form needs the expanded geometry immediately. */}
-          <CollapsiblePanel keepMounted={false} style={{ transition: 'none' }} className="mt-4 grid gap-4">
+          <CollapsiblePanel className="mt-4 grid gap-4">
             <Field label="名称" wide>
               {id => <Input id={id} className={INPUT_CLASS} value={draft.label || ''} placeholder="可选，用于区分同一服务器上的多项同步"
                 onValueChange={label => set({ label })} />}
@@ -582,32 +584,34 @@ export function SyncProfileEditor({ profile, onClose, onSaved, embedded = false,
                 </div>
               </div> : null}
             </> : null}
-            <Toggle label="安全保护" detail="一次同步会删除或新增大量书签时停止，等你确认"
-              checked={draft.failsafe !== false} onChange={failsafe => set({ failsafe })} />
-            {!tabs ? (
-              <Toggle label="包含其他同步项的文件夹"
-                checked={Boolean(draft.nestedSync)} onChange={nestedSync => set({ nestedSync })} />
-            ) : null}
-            {type === 'linkwarden' ? (
-              <Toggle
-                label="同步书签和文件夹顺序"
-                detail="需要 Linkwarden 2.17 或更高版本，文件夹会保持在书签上方。已有配置开启前建议先关闭并同步一次，开启后再用“上传一次”同步。"
-                checked={Boolean(draft.syncOrder)}
-                onChange={syncOrder => set({ syncOrder })}
-              />
-            ) : null}
-            {type === 'nextcloud-bookmarks' ? (
-              <Toggle label="统计点击次数" detail="需要读取浏览历史，把书签的访问次数记到 Nextcloud"
-                checked={Boolean(draft.clickCountEnabled)} onChange={clickCountEnabled => set({ clickCountEnabled })} />
-            ) : null}
-            {adapter.clientCert ? (
-              <Toggle label="发送 Cookie 和客户端证书" detail="服务器位于需要它们的代理之后时开启"
-                checked={Boolean(draft.includeCredentials)} onChange={includeCredentials => set({ includeCredentials })} />
-            ) : null}
-            {adapter.redirects ? (
-              <Toggle label="允许重定向" detail="仅当服务器地址有意跳转到别处时开启"
-                checked={Boolean(draft.allowRedirects)} onChange={allowRedirects => set({ allowRedirects })} />
-            ) : null}
+            <div className={TOGGLE_GROUP_CLASS}>
+              <Toggle label="安全保护" detail="一次同步会删除或新增大量书签时停止，等你确认"
+                checked={draft.failsafe !== false} onChange={failsafe => set({ failsafe })} />
+              {!tabs ? (
+                <Toggle label="包含其他同步项的文件夹"
+                  checked={Boolean(draft.nestedSync)} onChange={nestedSync => set({ nestedSync })} />
+              ) : null}
+              {type === 'linkwarden' ? (
+                <Toggle
+                  label="同步书签和文件夹顺序"
+                  detail="需要 Linkwarden 2.17 或更高版本，文件夹会保持在书签上方。已有配置开启前建议先关闭并同步一次，开启后再用“上传一次”同步。"
+                  checked={Boolean(draft.syncOrder)}
+                  onChange={syncOrder => set({ syncOrder })}
+                />
+              ) : null}
+              {type === 'nextcloud-bookmarks' ? (
+                <Toggle label="统计点击次数" detail="需要读取浏览历史，把书签的访问次数记到 Nextcloud"
+                  checked={Boolean(draft.clickCountEnabled)} onChange={clickCountEnabled => set({ clickCountEnabled })} />
+              ) : null}
+              {adapter.clientCert ? (
+                <Toggle label="发送 Cookie 和客户端证书" detail="服务器位于需要它们的代理之后时开启"
+                  checked={Boolean(draft.includeCredentials)} onChange={includeCredentials => set({ includeCredentials })} />
+              ) : null}
+              {adapter.redirects ? (
+                <Toggle label="允许重定向" detail="仅当服务器地址有意跳转到别处时开启"
+                  checked={Boolean(draft.allowRedirects)} onChange={allowRedirects => set({ allowRedirects })} />
+              ) : null}
+            </div>
             {profile ? (
               <div className="grid min-h-9 grid-cols-[minmax(0,1fr)_auto] items-center gap-4">
                 <div className="min-w-0">
