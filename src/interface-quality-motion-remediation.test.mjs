@@ -9,7 +9,9 @@ const tokens = read('src/styles/tokens.css')
 const fontsCss = read('src/styles/fonts.css')
 const tailwind = read('src/styles/tailwind.css')
 const motionPanel = read('src/ui/motion/MotionPanel.tsx')
-const motionEntrance = read('src/ui/motion/useMotionEntrance.ts')
+const motionDisclosure = read('src/ui/motion/MotionDisclosure.tsx')
+const collapsibleRoot = read('src/ui/base/CollapsibleRoot.tsx')
+const collapsiblePanel = read('src/ui/base/CollapsiblePanel.tsx')
 const modelSelector = read('src/ui/ai/ModelSelector.tsx')
 const sharedMotion = read('src/shared/motion.ts')
 const inlineMenu = read('src/ui/base/InlineMenu.tsx')
@@ -96,7 +98,11 @@ assert.ok(
 )
 
 assert.ok(
-  motionEntrance.includes('entered: active') &&
+  !existsSync('src/ui/motion/useMotionEntrance.ts') &&
+    motionDisclosure.includes('data-motion-initial={!changed || undefined}') &&
+    collapsibleRoot.includes('const [changed, setChanged] = useState(false)') &&
+    collapsiblePanel.includes('data-motion-initial={!changed || undefined}') &&
+    globals.includes('.t-acc-panel[data-motion-initial]') &&
     globals.includes('.curator-motion-surface[data-motion-enter="true"]') &&
     !/@starting-style\s*{\s*\.curator-motion-surface\s*{/.test(globals),
   'Initial page content must paint settled; entrance motion is opt-in after the first commit.'

@@ -1413,7 +1413,6 @@ function getAutoAnalyzeStatusViewModel(): PopupAutoAnalyzeStatusView {
   const status = state.autoAnalyzeStatus
   if (!status) {
     return {
-      collapsed: true,
       detail: '',
       showHistory: false,
       status: null,
@@ -1425,7 +1424,6 @@ function getAutoAnalyzeStatusViewModel(): PopupAutoAnalyzeStatusView {
   return {
     id: `${status.bookmarkId}:${status.createdAt}`,
     subject: status.title,
-    collapsed: state.autoAnalyzeCollapsed,
     detail: view.detail,
     showHistory: status.status === 'completed',
     status: status.status,

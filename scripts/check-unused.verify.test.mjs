@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
+import { existsSync } from 'node:fs'
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { createRequire } from 'node:module'
 import path from 'node:path'
@@ -46,6 +47,59 @@ function hasGlobMeta(pattern) {
   return /[*?[\]{}]/.test(pattern)
 }
 
+function parseSafeRelativeSegments(relativePosixPath, rootLabel) {
+  if (
+    typeof relativePosixPath !== 'string' ||
+    relativePosixPath.length === 0 ||
+    relativePosixPath.includes('\0') ||
+    relativePosixPath.includes('\\') ||
+    relativePosixPath.startsWith('/') ||
+    /^[A-Za-z]:/.test(relativePosixPath) ||
+    path.isAbsolute(relativePosixPath)
+  ) {
+    throw new Error(`Path "${relativePosixPath}" escapes ${rootLabel}`)
+  }
+  const segments = relativePosixPath.split('/')
+  for (const segment of segments) {
+    if (!segment || segment === '.' || segment === '..') {
+      throw new Error(`Path "${relativePosixPath}" escapes ${rootLabel}`)
+    }
+  }
+  return segments
+}
+
+function resolveSafeFixturePath(rootDir, segments, rootLabel = 'fixture root') {
+  if (!Array.isArray(segments) || segments.length === 0) {
+    throw new Error(`Path "" escapes ${rootLabel}`)
+  }
+  for (const segment of segments) {
+    if (
+      typeof segment !== 'string' ||
+      segment.length === 0 ||
+      segment === '.' ||
+      segment === '..' ||
+      segment.includes('\0') ||
+      segment.includes('/') ||
+      segment.includes('\\') ||
+      /^[A-Za-z]:/.test(segment)
+    ) {
+      throw new Error(`Path "${segments.join('/')}" escapes ${rootLabel}`)
+    }
+  }
+  const resolvedRoot = path.resolve(rootDir)
+  const resolvedTarget = path.resolve(resolvedRoot, ...segments)
+  const relative = path.relative(resolvedRoot, resolvedTarget)
+  if (
+    !relative ||
+    relative === '..' ||
+    relative.startsWith(`..${path.sep}`) ||
+    path.isAbsolute(relative)
+  ) {
+    throw new Error(`Path "${segments.join('/')}" escapes ${rootLabel}`)
+  }
+  return resolvedTarget
+}
+
 function assertStrictKnipConfig(config) {
   assert.equal(
     config.includeEntryExports,
@@ -64,6 +118,9 @@ function assertStrictKnipConfig(config) {
         `knip.json entry contains disallowed glob wildcard "${rawEntry}"`
       )
       seenGlobs.add(normalized)
+    } else {
+      const segments = parseSafeRelativeSegments(normalized, 'repository root')
+      resolveSafeFixturePath(REPO_ROOT, segments, 'repository root')
     }
   }
 
@@ -138,15 +195,26 @@ async function withIsolatedFixtureWorkspace(callback) {
 }
 
 async function writeFixtureFile(rootDir, segments, content) {
-  const target = path.join(rootDir, ...segments)
+  const target = resolveSafeFixturePath(rootDir, segments, 'fixture root')
   await mkdir(path.dirname(target), { recursive: true })
   await writeFile(target, content, 'utf8')
   return target
 }
 
-async function writeRealConfigFixtureRepo(fixtureRoot) {
-  const rawKnipConfig = await readFile(REPO_KNIP_CONFIG_PATH, 'utf8')
-  const parsedConfig = JSON.parse(rawKnipConfig)
+async function writeRealConfigFixtureRepo(fixtureRoot, configOverride = null) {
+  const rawKnipConfig = configOverride
+    ? JSON.stringify(configOverride, null, 2)
+    : await readFile(REPO_KNIP_CONFIG_PATH, 'utf8')
+  const parsedConfig = configOverride ?? JSON.parse(rawKnipConfig)
+  const entries = Array.isArray(parsedConfig.entry) ? parsedConfig.entry : []
+  const literalEntrySegments = []
+  for (const rawEntry of entries) {
+    const cleanPath = String(rawEntry).replace(/!$/, '')
+    if (hasGlobMeta(cleanPath)) continue
+    const segments = parseSafeRelativeSegments(cleanPath, 'fixture root')
+    resolveSafeFixturePath(fixtureRoot, segments, 'fixture root')
+    literalEntrySegments.push(segments)
+  }
 
   await writeFixtureFile(fixtureRoot, ['knip.json'], rawKnipConfig)
   await writeFixtureFile(
@@ -181,11 +249,8 @@ async function writeRealConfigFixtureRepo(fixtureRoot) {
     })
   )
 
-  const entries = Array.isArray(parsedConfig.entry) ? parsedConfig.entry : []
-  for (const rawEntry of entries) {
-    const cleanPath = String(rawEntry).replace(/!$/, '')
-    if (hasGlobMeta(cleanPath)) continue
-    await writeFixtureFile(fixtureRoot, cleanPath.split('/'), "console.log('entry')\n")
+  for (const segments of literalEntrySegments) {
+    await writeFixtureFile(fixtureRoot, segments, "console.log('entry')\n")
   }
 
   await writeFixtureFile(
@@ -280,6 +345,47 @@ test('strict knip.json validation rejects broad wildcards, relaxed ignore, or mi
     () => assertStrictKnipConfig({ ...realConfig, includeEntryExports: false }),
     /includeEntryExports: true/
   )
+
+  for (const unsafeEntry of ['../sibling-review-only.mjs', 'src/../../sibling-review-only.mjs', '/abs/entry.mjs']) {
+    assert.throws(
+      () => assertStrictKnipConfig({ ...realConfig, entry: [...realConfig.entry, unsafeEntry] }),
+      /escapes repository root/,
+      `assertStrictKnipConfig must reject "${unsafeEntry}"`
+    )
+  }
+})
+
+test('fixture materializer rejects ../ traversal entries without writing outside fixtureRoot', async () => {
+  await withIsolatedFixtureWorkspace(async (sandboxRoot) => {
+    const fixtureRoot = path.join(sandboxRoot, 'workspace')
+    const escapedSibling = path.join(sandboxRoot, 'sibling-review-only.mjs')
+    await mkdir(fixtureRoot, { recursive: true })
+    const realConfig = JSON.parse(await readFile(REPO_KNIP_CONFIG_PATH, 'utf8'))
+    const poisonedConfig = {
+      ...realConfig,
+      entry: [...realConfig.entry, '../sibling-review-only.mjs']
+    }
+
+    await assert.rejects(
+      () => writeRealConfigFixtureRepo(fixtureRoot, poisonedConfig),
+      /escapes fixture root/
+    )
+    assert.equal(
+      existsSync(escapedSibling),
+      false,
+      'traversal entry must never write outside fixtureRoot'
+    )
+
+    await assert.rejects(
+      () => writeFixtureFile(fixtureRoot, ['..', 'sibling-review-only.mjs'], "console.log('escape')\n"),
+      /escapes fixture root/
+    )
+    assert.equal(
+      existsSync(escapedSibling),
+      false,
+      'writeFixtureFile must never write outside fixtureRoot'
+    )
+  })
 })
 
 test('mechanical-rules fails non-zero when src contains an orphan file using real knip.json', async () => {

@@ -22,7 +22,6 @@ import type { PopupBookmarkSelection, PopupFolderSortMode } from './popup-folder
 export interface PopupAutoAnalyzeStatusView {
   id?: string
   subject?: string
-  collapsed: boolean
   detail: string
   showHistory: boolean
   status: string | null
@@ -226,7 +225,6 @@ export interface PopupActivityActionDetail {
 }
 
 const EMPTY_POPUP_AUTO_ANALYZE_STATUS: PopupAutoAnalyzeStatusView = {
-  collapsed: true,
   detail: '',
   showHistory: false,
   status: null,

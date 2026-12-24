@@ -24,6 +24,21 @@ import {
   subscribeToOptionsSectionChanges
 } from '../options-section-store.js'
 import { useOptionsFocusTargetRef } from './options-focus-target-store.js'
+import {
+  beginStorageRefresh,
+  completeStorageRefresh,
+  createInitialStorageRefreshState,
+  deriveStorageRefreshFeedback,
+  failStorageRefresh,
+  hydratePersistedStorageRefreshTime,
+  readPersistedStorageRefreshTime,
+  settleStorageRefreshIdle,
+  STORAGE_REFRESH_BUTTON_RESERVE,
+  STORAGE_REFRESH_COPY,
+  STORAGE_REFRESH_STATUS_RESERVE,
+  writePersistedStorageRefreshTime,
+  type StorageRefreshState
+} from './storage-refresh-state.js'
 
 const CLEAR_FULL_TEXT_FOCUS_TARGET_ID = 'storage-clear-full-text-button'
 
@@ -49,6 +64,9 @@ export function StorageManagement({ active = true, onRequestConfirmation }: Stor
   const [failed, setFailed] = useState(false)
   const [needsReload, setNeedsReload] = useState(false)
   const [storageIssue, setStorageIssue] = useState('')
+  const [refreshState, setRefreshState] = useState<StorageRefreshState>(() =>
+    beginStorageRefresh(createInitialStorageRefreshState())
+  )
   const generation = useRef(0)
   const pending = useRef(false)
   const activeRef = useRef(active)
@@ -66,6 +84,10 @@ export function StorageManagement({ active = true, onRequestConfirmation }: Stor
     setBusy(true)
     setStatus('')
     setFailed(false)
+    let refreshStarted = !category
+    if (!category) {
+      setRefreshState((current) => beginStorageRefresh(current))
+    }
     let message = ''
     try {
       await ensureBackgroundReady()
@@ -77,17 +99,38 @@ export function StorageManagement({ active = true, onRequestConfirmation }: Stor
       if (category === 'full-text' && request === generation.current) {
         setUsage((current) => (current ? { ...current, fullText: { count: 0, bytes: 0 } } : current))
       }
+      if (category) {
+        refreshStarted = true
+        setRefreshState((current) => beginStorageRefresh(current))
+      }
       const next = await requestStorageUsage()
       if (request !== generation.current) return
+      const refreshedAt = Date.now()
       setUsage(next)
       setNeedsReload(false)
       setStatus(message)
+      setRefreshState((current) => completeStorageRefresh(current, refreshedAt))
+      void writePersistedStorageRefreshTime(refreshedAt)
     } catch (error) {
       if (request === generation.current) {
         const detail = error instanceof Error ? error.message : '请重试。'
-        setFailed(true)
-        setNeedsReload(isBackgroundRuntimeError(error) && error.code === 'background-outdated')
-        setStatus(message ? `${message} 用量刷新失败：${detail}` : `用量读取或清理失败：${detail}`)
+        const outdated = isBackgroundRuntimeError(error) && error.code === 'background-outdated'
+        setNeedsReload(outdated)
+        if (category) {
+          setFailed(true)
+          setStatus(message ? `${message} 用量刷新失败：${detail}` : `用量读取或清理失败：${detail}`)
+          if (refreshStarted) {
+            setRefreshState((current) => settleStorageRefreshIdle(current))
+          }
+        } else if (outdated) {
+          setFailed(true)
+          setStatus(`用量读取或清理失败：${detail}`)
+          setRefreshState((current) => settleStorageRefreshIdle(current))
+        } else {
+          setFailed(false)
+          setStatus('')
+          setRefreshState((current) => failStorageRefresh(current))
+        }
       }
     } finally {
       if (request === generation.current) { pending.current = false; setBusy(false) }
@@ -100,12 +143,22 @@ export function StorageManagement({ active = true, onRequestConfirmation }: Stor
     }
   }, [active])
   useEffect(() => {
+    let activeMount = true
+    void readPersistedStorageRefreshTime().then((persistedAt) => {
+      if (activeMount && persistedAt !== null) {
+        setRefreshState((current) => hydratePersistedStorageRefreshTime(current, persistedAt))
+      }
+    })
     void run()
     void chrome.storage.local.get(STORAGE_KEYS.storageIssue).then((stored) => {
+      if (!activeMount) return
       const issue = stored?.[STORAGE_KEYS.storageIssue] as { message?: string } | undefined
       setStorageIssue(String(issue?.message || ''))
-    }).catch(() => {})
+    }).catch((error) => {
+      console.warn('[Curator] 读取存储异常提示失败', error)
+    })
     return () => {
+      activeMount = false
       generation.current++
       pending.current = false
       if (activeConfirmAbortRef.current) {
@@ -225,8 +278,14 @@ export function StorageManagement({ active = true, onRequestConfirmation }: Stor
   const summary = usage
     ? `配置与搜索索引约 ${size(usage.localBytes)}${usage.originBytes !== null ? `，站点存储约 ${size(usage.originBytes)}` : ''}`
     : busy ? '正在读取用量…' : '用量暂不可用'
+  const refreshFeedback = deriveStorageRefreshFeedback(refreshState)
+  const refreshButtonLabel = needsReload
+    ? '扩展管理'
+    : refreshState.status === 'refreshing'
+      ? STORAGE_REFRESH_COPY.refreshing
+      : STORAGE_REFRESH_COPY.buttonLabel
 
-  const showSkeletonRows = !usage && busy && !failed
+  const showSkeletonRows = !usage && busy && !failed && refreshState.status !== 'failed'
 
   return (
     <AiProviderCard
@@ -237,14 +296,24 @@ export function StorageManagement({ active = true, onRequestConfirmation }: Stor
       className={AI_SETTINGS_CARD_CLASS}
       title={<h2 id="storage-management-title" className={AI_SETTINGS_TITLE_CLASS}>存储空间</h2>}
       description={
-        <StatusMessage className={AI_SETTINGS_SUBTITLE_CLASS} reserve={[summary]} tone={failed ? 'error' : 'neutral'}>
-          {status || summary}
-        </StatusMessage>
+        <div className="grid min-w-0 gap-1">
+          <StatusMessage className={AI_SETTINGS_SUBTITLE_CLASS} reserve={[summary]} tone={failed ? 'error' : 'neutral'}>
+            {status || summary}
+          </StatusMessage>
+          <StatusMessage
+            data-storage-refresh-status="true"
+            className="m-0 text-xs leading-[1.5] tabular-nums text-ds-text-muted"
+            reserve={STORAGE_REFRESH_STATUS_RESERVE}
+            tone={refreshFeedback.tone}
+          >
+            {refreshFeedback.text}
+          </StatusMessage>
+        </div>
       }
       status={
-        <Button size="sm" variant="secondary" aria-label={needsReload ? '打开扩展管理' : '刷新用量'} disabled={busy}
+        <Button size="sm" variant="secondary" aria-label={needsReload ? '打开扩展管理' : STORAGE_REFRESH_COPY.buttonLabel} disabled={busy}
           onClick={() => needsReload ? void openExtensionManager() : void run()}>
-          <StableLabel reserve={['刷新', '扩展管理']} text={needsReload ? '扩展管理' : '刷新'} />
+          <StableLabel reserve={STORAGE_REFRESH_BUTTON_RESERVE} text={refreshButtonLabel} />
         </Button>
       }
       headerClassName={usage || storageIssue || showSkeletonRows ? AI_SETTINGS_HEADER_CLASS : AI_SETTINGS_HEADER_BORDERLESS_CLASS}

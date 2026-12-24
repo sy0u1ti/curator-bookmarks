@@ -72,8 +72,7 @@
     "src/ui/layout-stability-scenarios.mjs",
     "src/ui/layout-stability.fixture.tsx",
     "src/ui/motion/motion-coverage-scenarios.mjs",
-    "src/ui/motion/motion-coverage.fixture.tsx",
-    "src/ui/motion/useMotionEntrance.ts"
+    "src/ui/motion/motion-coverage.fixture.tsx"
   ],
   "project": [
     "src/**/*.{ts,tsx,js,mjs,css}",

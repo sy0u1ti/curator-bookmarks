@@ -180,7 +180,7 @@ function phase(name: string) {
     view.chrome.loadError = error && surface !== 'popup-dialog' ? message : ''
     view.autoAnalyzeStatus = {
       status: name === 'idle' || error ? null : name === 'success' ? 'completed' : 'processing',
-      collapsed: name === 'collapsed', detail: '正在分析刚收藏的参考页面', title: '自动分析',
+      detail: '正在分析刚收藏的参考页面', title: '自动分析',
       showHistory: name === 'success'
     }
     if (surface === 'popup-dialog') {

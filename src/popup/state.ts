@@ -175,7 +175,6 @@ export interface PopupState {
   smartRunId: number
   smartPermissionRequest: { origins?: string[] } | null
   autoAnalyzeStatus: PopupAutoAnalyzeStatus | null
-  autoAnalyzeCollapsed: boolean
   modalError: string
   modalErrorAction: PopupModalErrorActionViewModel | null
 }
@@ -331,7 +330,6 @@ export const state: PopupState = {
   smartRunId: 0,
   smartPermissionRequest: null,
   autoAnalyzeStatus: null,
-  autoAnalyzeCollapsed: true,
   modalError: '',
   modalErrorAction: null
 }

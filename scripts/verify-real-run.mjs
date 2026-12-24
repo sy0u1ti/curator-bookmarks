@@ -143,7 +143,7 @@ function buildDefaultFixtureHtml({ title, marker }) {
 /**
  * Starts an ephemeral 127.0.0.1 HTTP server serving a unique local fixture page.
  */
-async function startLocalFixtureServer({ marker, title, fixtureHtml, onFixtureRequest } = {}) {
+export async function startLocalFixtureServer({ marker, title, fixtureHtml, onFixtureRequest } = {}) {
   const effectiveMarker = marker ?? randomUUID().replace(/-/g, '').slice(0, 8)
   const effectiveTitle = title ?? `Curator Verify ${effectiveMarker}`
   const pagePath = `/fixture/${effectiveMarker}`
