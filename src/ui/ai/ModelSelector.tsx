@@ -338,10 +338,6 @@ export function ModelSelectorItemIndicator({
   )
 }
 
-export type ModelSelectorShortcutProps = ComponentPropsWithoutRef<'span'>
-
-export type ModelSelectorSeparatorProps = ComponentPropsWithoutRef<'hr'>
-
 export interface ModelSelectorLogoProps extends Omit<ComponentPropsWithoutRef<'img'>, 'src' | 'alt'> {
   provider: string
 }

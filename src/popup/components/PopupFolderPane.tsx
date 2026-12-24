@@ -308,7 +308,7 @@ function PopupFolderFilterField({
   )
 }
 
-export function PopupFolderRow({
+function PopupFolderRow({
   activeFolderRef,
   dropOver = false,
   handlers,

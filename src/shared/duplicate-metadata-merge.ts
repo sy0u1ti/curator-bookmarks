@@ -17,16 +17,16 @@ import { applyContentSnapshotRecordsDeltaInRepository, loadContentSnapshotIndexF
 import { normalizeCustomIconEntries, prepareCustomIconReferences } from './repositories/custom-icon-repository.js'
 import { getLocalStorage, setLocalStorage, withLocalStorageTransaction, type LocalStorageTransaction } from './storage.js'
 
-export interface DuplicateMetadataMergeBookmark { id: string; url: string; title?: string; path?: string }
+interface DuplicateMetadataMergeBookmark { id: string; url: string; title?: string; path?: string }
 export interface DuplicateMetadataMergeGroup { keep: DuplicateMetadataMergeBookmark; sources: DuplicateMetadataMergeBookmark[] }
 export interface DuplicateMetadataMergeNotesResult { notes: string; changed: boolean; truncatedCount: number }
-export interface DuplicateMetadataMergeTagResult { record: BookmarkTagRecord | null; changed: boolean; tagsChanged: boolean; notesChanged: boolean; truncatedNotesCount: number }
-export interface DuplicateSourceSnapshotBackup { sourceId: string; record: ContentSnapshotRecord; fullText: string | null }
-export interface DuplicateMetadataMergeGroupRollback { keepId: string; sourceIds: string[]; tagChanged: boolean; previousTagRecord: BookmarkTagRecord | null; snapshotChanged: boolean; previousSnapshotRecord: ContentSnapshotRecord | null; previousSnapshotFullText: string | null; migratedSnapshotFullTextRef: string | null; iconChanged: boolean; previousCustomIcon: string | null; sourceSnapshots: DuplicateSourceSnapshotBackup[] }
+interface DuplicateMetadataMergeTagResult { record: BookmarkTagRecord | null; changed: boolean; tagsChanged: boolean; notesChanged: boolean; truncatedNotesCount: number }
+interface DuplicateSourceSnapshotBackup { sourceId: string; record: ContentSnapshotRecord; fullText: string | null }
+interface DuplicateMetadataMergeGroupRollback { keepId: string; sourceIds: string[]; tagChanged: boolean; previousTagRecord: BookmarkTagRecord | null; snapshotChanged: boolean; previousSnapshotRecord: ContentSnapshotRecord | null; previousSnapshotFullText: string | null; migratedSnapshotFullTextRef: string | null; iconChanged: boolean; previousCustomIcon: string | null; sourceSnapshots: DuplicateSourceSnapshotBackup[] }
 export interface DuplicateMetadataMergeRollback { groups: DuplicateMetadataMergeGroupRollback[] }
 export interface DuplicateMetadataMergeSummary { mergedGroupCount: number; mergedTagGroupCount: number; mergedNotesGroupCount: number; migratedSnapshotCount: number; migratedIconCount: number; truncatedNotesCount: number; truncatedGroupCount: number }
 export interface DuplicateMetadataMergeResult { summary: DuplicateMetadataMergeSummary; rollback: DuplicateMetadataMergeRollback; tagIndex: BookmarkTagIndex; snapshotIndex: ContentSnapshotIndex }
-export interface RestoredDuplicateSourceMapping { oldBookmarkId: string; newBookmarkId: string; title?: string; url?: string }
+interface RestoredDuplicateSourceMapping { oldBookmarkId: string; newBookmarkId: string; title?: string; url?: string }
 export interface RollbackDuplicateMetadataMergeOptions { keepIds?: Iterable<string>; restoredSources?: readonly RestoredDuplicateSourceMapping[]; now?: number }
 export interface RollbackDuplicateMetadataMergeResult { tagIndex: BookmarkTagIndex; snapshotIndex: ContentSnapshotIndex; restoredKeepCount: number; restoredSourceSnapshotCount: number }
 
@@ -116,7 +116,7 @@ export function mergeBookmarkNotesWithDedupe(
   return { notes: assembled, changed: assembled !== baseline, truncatedCount }
 }
 
-export function mergeBookmarkTagRecords(
+function mergeBookmarkTagRecords(
   keep: DuplicateMetadataMergeBookmark,
   keepRecord: BookmarkTagRecord | null,
   sourceRecords: readonly BookmarkTagRecord[],
@@ -159,7 +159,7 @@ export function mergeBookmarkTagRecords(
   return { record: normalized, changed: true, tagsChanged, notesChanged: notesMerge.changed, truncatedNotesCount: notesMerge.truncatedCount }
 }
 
-export function isValidContentSnapshotRecord(record: ContentSnapshotRecord | null | undefined): record is ContentSnapshotRecord {
+function isValidContentSnapshotRecord(record: ContentSnapshotRecord | null | undefined): record is ContentSnapshotRecord {
   if (!record || !record.snapshotId || !record.bookmarkId) return false
   const hasLocalBody = record.hasFullText && record.fullTextStorage === 'local' && Boolean(String(record.fullText || '').trim())
   const hasIdbBody = record.hasFullText && record.fullTextStorage === 'idb' && Boolean(String(record.fullTextRef || '').trim())

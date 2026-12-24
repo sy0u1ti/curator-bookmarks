@@ -1,4 +1,4 @@
-export const OPTION_PANEL_ENTER_CLASS = [
+const OPTION_PANEL_ENTER_CLASS = [
   '[.options-motion-ready_&:not([hidden])]:transition-opacity',
   '[.options-motion-ready_&:not([hidden])]:duration-[var(--ds-motion-enter-opacity)]',
   '[.options-motion-ready_&:not([hidden])]:ease-[var(--ds-ease-standard)]',
@@ -6,20 +6,17 @@ export const OPTION_PANEL_ENTER_CLASS = [
   'motion-reduce:[.options-motion-ready_&:not([hidden])]:duration-[80ms]'
 ].join(' ')
 
-export const OPTION_PANEL_BASE_CLASS =
+const OPTION_PANEL_BASE_CLASS =
   `mx-auto min-w-0 ${OPTION_PANEL_ENTER_CLASS} max-[920px]:mx-0 max-[920px]:w-full max-[760px]:max-w-full`
 
 const OPTION_PANEL_SURFACE_RESET_CLASS =
   'pt-2 px-0 pb-16 border-0 rounded-none bg-transparent shadow-none'
 
-export const OPTION_PANEL_STANDARD_LAYOUT_CLASS =
+const OPTION_PANEL_STANDARD_LAYOUT_CLASS =
   `${OPTION_PANEL_BASE_CLASS} w-[min(100%,1120px)]`
 
-export const OPTION_PANEL_SETTINGS_LAYOUT_CLASS =
+const OPTION_PANEL_SETTINGS_LAYOUT_CLASS =
   `${OPTION_PANEL_BASE_CLASS} w-[min(100%,860px)]`
-
-export const OPTION_PANEL_WIDE_LAYOUT_CLASS =
-  `${OPTION_PANEL_BASE_CLASS} w-[min(100%,1880px)]`
 
 export const OPTION_PANEL_CLASS =
   `${OPTION_PANEL_STANDARD_LAYOUT_CLASS} ${OPTION_PANEL_SURFACE_RESET_CLASS}`
@@ -29,9 +26,6 @@ export const OPTION_PANEL_SETTINGS_CLASS =
 
 export const OPTION_SURFACE_CLASS =
   'rounded-ds-lg border border-ds-border-subtle bg-ds-surface-1 shadow-none'
-
-export const OPTION_INSET_CLASS =
-  'rounded-ds-sm border border-ds-border-subtle bg-ds-app/80 shadow-none'
 
 export const OPTION_GROUP_CLASS =
   `options-interactive-surface curator-motion-surface mt-6 ${OPTION_SURFACE_CLASS} py-1 max-[760px]:mt-5`
@@ -61,9 +55,6 @@ export const OPTION_RUN_CELL_CLASS =
 export const OPTION_RUN_CELL_TITLE_CLASS =
   'block text-xs font-medium leading-4 tracking-[0.02em] text-ds-text-muted'
 
-export const OPTION_RUN_CELL_TEXT_CLASS =
-  'mt-2 mb-0 text-[13px] leading-[1.6] text-ds-text-secondary'
-
 export const OPTION_RUN_ACTIONS_CLASS =
   'grid min-w-0 grid-cols-1 content-center gap-2.5 bg-transparent px-6 py-5 max-[760px]:p-4'
 
@@ -87,15 +78,6 @@ export const OPTION_COPY_TEXT_CLASS =
 
 export const OPTION_EMPTY_STATE_CLASS =
   'options-interactive-surface curator-motion-surface rounded-ds-lg border border-ds-border-subtle bg-ds-surface-1 px-8 py-12 text-center shadow-none'
-
-export const OPTION_EMPTY_STATE_TITLE_CLASS =
-  'm-0 text-sm font-semibold leading-[1.4] text-ds-text-primary'
-
-export const OPTION_EMPTY_STATE_TEXT_CLASS =
-  'm-0 mt-2 max-w-[620px] text-[13px] leading-[1.65] text-ds-text-secondary'
-
-export const OPTION_EMPTY_STATE_ACTIONS_CLASS =
-  'mt-4 flex flex-wrap items-center gap-2.5'
 
 export const OPTION_PANEL_TITLE_CLASS =
   'm-0 max-w-[780px] text-[28px] font-semibold leading-[1.16] tracking-[-0.032em] text-ds-text-primary max-[760px]:text-[22px]'

@@ -7,7 +7,6 @@ import {
   type ComponentPropsWithoutRef,
   type KeyboardEvent,
   type MouseEvent,
-  type ReactNode,
   type Ref
 } from 'react'
 import { cx } from './utils'
@@ -44,11 +43,6 @@ export type SwitchControlProps = Omit<BaseSwitchRootProps, 'className' | 'childr
   syncInputState?: boolean
   thumbClassName?: string
   unstyled?: boolean
-}
-
-export type SwitchProps = SwitchControlProps & {
-  children?: ReactNode
-  label?: ReactNode
 }
 
 export function SwitchControl({

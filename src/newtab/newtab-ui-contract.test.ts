@@ -26,7 +26,6 @@ const glassCss = readFileSync('src/newtab/glass-surface.css', 'utf8')
 const glassSettings = readFileSync('src/newtab/glass-settings.ts', 'utf8')
 const inboxButton = readFileSync('src/newtab/components/NewtabBookmarkInboxButton.tsx', 'utf8')
 const inboxPanel = readFileSync('src/newtab/components/NewtabBookmarkInboxPanel.tsx', 'utf8')
-const widgetTypes = readFileSync('src/newtab/components/widgets/types.ts', 'utf8')
 const bookmarkIconShell = readFileSync('src/newtab/components/BookmarkIconShell.tsx', 'utf8')
 const activeFavicon = readFileSync('src/newtab/active-favicon.ts', 'utf8')
 const bookmarkPreboot = readFileSync('src/newtab/newtab-bookmark-preboot.ts', 'utf8')
@@ -622,7 +621,9 @@ assert.ok(
   controller.includes('getActiveFaviconSource(url)') &&
     controller.includes('loadActiveFaviconStore()') &&
     controller.includes('clearActiveFaviconSource(String(bookmark.url') &&
-    widgetTypes.includes('pageUrl,') &&
+    bookmarkIconShell.includes('isActiveFaviconKnownMissing(favicon.pageUrl)') &&
+    bookmarkIconShell.includes('clearActiveFaviconSource(favicon.pageUrl)') &&
+    controller.includes('pageUrl: item.favicon.pageUrl') &&
     controller.includes('pageUrl: url'),
   'The bookmark controller must prefer cached active site icons and refresh them with the icon refresh action.'
 )

@@ -5,7 +5,7 @@ import { createUiViewStoreSlice, useUiViewStoreSlice } from '../shared/ui-view-s
 
 const noop = () => undefined
 
-export interface SearchWidgetButtonState {
+interface SearchWidgetButtonState {
   ariaLabel: string
   label: string
   title: string
@@ -29,11 +29,11 @@ export interface SearchWidgetShellState {
   width: number
 }
 
-export interface SearchWidgetButtonStates {
+interface SearchWidgetButtonStates {
   natural: SearchWidgetNaturalButtonState
 }
 
-export interface SearchWidgetPanelState {
+interface SearchWidgetPanelState {
   panelVisible: boolean
   suggestionsVisible: boolean
 }
@@ -50,7 +50,7 @@ export function createSearchWidgetActionState(value: string): SearchWidgetAction
   }
 }
 
-export interface SearchWidgetComboboxState {
+interface SearchWidgetComboboxState {
   activeDescendantId: string
   expanded: boolean
 }
@@ -150,7 +150,7 @@ export function createDefaultSearchWidgetInteractionState(): SearchWidgetInterac
   }
 }
 
-export function createEmptySearchWidgetNodes(): NewtabSearchWidgetNodes {
+function createEmptySearchWidgetNodes(): NewtabSearchWidgetNodes {
   return {
     input: null,
     slot: null

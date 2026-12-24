@@ -1,18 +1,18 @@
 export const NEWTAB_CALCULATOR_STORAGE_KEY = 'curatorNewtabCalculatorState'
-export const MAX_CALCULATOR_HISTORY = 15
-export const DEFAULT_CALCULATOR_BASE_FONT_SIZE_PX = 16
-export const MIN_CALCULATOR_BASE_FONT_SIZE_PX = 8
-export const MAX_CALCULATOR_BASE_FONT_SIZE_PX = 32
-export const MAX_CALCULATOR_EXPRESSION_LENGTH = 240
-export const MAX_CALCULATOR_RESULT_LENGTH = 160
-export const MAX_CALCULATOR_ID_LENGTH = 64
+const MAX_CALCULATOR_HISTORY = 15
+const DEFAULT_CALCULATOR_BASE_FONT_SIZE_PX = 16
+const MIN_CALCULATOR_BASE_FONT_SIZE_PX = 8
+const MAX_CALCULATOR_BASE_FONT_SIZE_PX = 32
+const MAX_CALCULATOR_EXPRESSION_LENGTH = 240
+const MAX_CALCULATOR_RESULT_LENGTH = 160
+const MAX_CALCULATOR_ID_LENGTH = 64
 
 const MAX_RAW_HISTORY_SCAN = 64
 const CONTROL_CHAR_PATTERN = /[\u0000-\u001F\u007F-\u009F\u200B-\u200D\uFEFF]/g
 
-export type CalculatorCategory = 'math' | 'unit' | 'color' | 'timestamp' | 'base'
+type CalculatorCategory = 'math' | 'unit' | 'color' | 'timestamp' | 'base'
 
-export interface CalculatorHistoryEntry {
+interface CalculatorHistoryEntry {
   id: string
   expression: string
   result: string
@@ -27,7 +27,7 @@ export interface NewtabCalculatorState {
   history: CalculatorHistoryEntry[]
 }
 
-export function cleanCalculatorText(raw: unknown, maxLength: number): string {
+function cleanCalculatorText(raw: unknown, maxLength: number): string {
   return String(raw ?? '')
     .replace(CONTROL_CHAR_PATTERN, ' ')
     .replace(/\s+/g, ' ')
@@ -35,7 +35,7 @@ export function cleanCalculatorText(raw: unknown, maxLength: number): string {
     .slice(0, maxLength)
 }
 
-export function isValidCalculatorCategory(value: unknown): value is CalculatorCategory {
+function isValidCalculatorCategory(value: unknown): value is CalculatorCategory {
   return (
     value === 'math' ||
     value === 'unit' ||
@@ -45,7 +45,7 @@ export function isValidCalculatorCategory(value: unknown): value is CalculatorCa
   )
 }
 
-export function normalizeCalculatorBaseFontSize(raw: unknown): number {
+function normalizeCalculatorBaseFontSize(raw: unknown): number {
   if (typeof raw !== 'number' && (typeof raw !== 'string' || raw.trim() === '')) {
     return DEFAULT_CALCULATOR_BASE_FONT_SIZE_PX
   }
@@ -63,7 +63,7 @@ export function normalizeCalculatorBaseFontSize(raw: unknown): number {
   return rounded
 }
 
-export function createDefaultNewtabCalculatorState(updatedAt = 0): NewtabCalculatorState {
+function createDefaultNewtabCalculatorState(updatedAt = 0): NewtabCalculatorState {
   const safeUpdatedAt =
     typeof updatedAt === 'number' && Number.isFinite(updatedAt) && updatedAt > 0
       ? Math.round(updatedAt)

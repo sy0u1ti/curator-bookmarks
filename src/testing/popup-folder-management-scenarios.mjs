@@ -44,6 +44,7 @@ async function waitForDockText(page, substring) {
   )
 }
 
+/** @dynamic-entry */
 export async function runPopupFolderManagementChecks(task, config) {
   const management = (await task.pages())[0] ?? await task.newPage()
   await ensureNormalWindow(task, management)

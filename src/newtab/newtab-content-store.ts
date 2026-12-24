@@ -81,7 +81,7 @@ export function dispatchNewtabContentShellPointerDownCapture(
   newtabContentShellActions.onPointerDownCapture(event)
 }
 
-export function createEmptyNewtabContentLayoutNodes(): NewtabContentLayoutNodes {
+function createEmptyNewtabContentLayoutNodes(): NewtabContentLayoutNodes {
   return {
     page: null,
     primaryContent: null,

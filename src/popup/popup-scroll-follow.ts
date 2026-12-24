@@ -3,7 +3,7 @@ export const POPUP_SELECTION_MOVE_MS = 100
 export const POPUP_SELECTION_EASING = 'cubic-bezier(0.22, 1, 0.36, 1)'
 const REPEAT_FRAME_OVERLAP_MS = 1000 / 60
 
-export type PopupScrollPhase = 'dock' | 'step'
+type PopupScrollPhase = 'dock' | 'step'
 
 export interface PopupScrollPort {
   read: () => number

@@ -15,7 +15,7 @@ import {
   type LocalStorageTransaction
 } from './storage.js'
 
-export interface RecycleWorkspacePinSlot { workspaceId: string; index: number; beforeIds?: string[]; afterIds?: string[] }
+interface RecycleWorkspacePinSlot { workspaceId: string; index: number; beforeIds?: string[]; afterIds?: string[] }
 export interface RecycleAuxiliarySnapshot { reminders?: BookmarkReminderItem[]; workspacePinSlots?: RecycleWorkspacePinSlot[]; readLaterItemIds?: string[] }
 interface KeyRollbackEntry { existed: boolean; rawValue: unknown }
 export interface RecycleAuxiliaryRollbackSnapshot {
@@ -79,7 +79,7 @@ function captureKeyRollback(stored: Record<string, unknown>, key: string): KeyRo
   return { existed, rawValue: existed ? structuredClone(stored[key]) : undefined }
 }
 
-export function normalizeRecycleAuxiliarySnapshot(raw: unknown): RecycleAuxiliarySnapshot | null {
+function normalizeRecycleAuxiliarySnapshot(raw: unknown): RecycleAuxiliarySnapshot | null {
   if (!isPlainRecord(raw)) return null
   const reminders = Array.isArray(raw.reminders)
     ? normalizeBookmarkRemindersState({ version: 1, updatedAt: 1, items: raw.reminders }).items

@@ -1,6 +1,6 @@
 export const SIDEPANEL_FOLDER_HEIGHT_MIN = 120
 export const SIDEPANEL_FOLDER_HEIGHT_MAX = 640
-export const SIDEPANEL_FOLDER_HEIGHT_MAX_VIEWPORT_RATIO = 0.58
+const SIDEPANEL_FOLDER_HEIGHT_MAX_VIEWPORT_RATIO = 0.58
 
 export interface PopupPreferences {
   animatedCaret: boolean

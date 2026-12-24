@@ -2,7 +2,7 @@ import { getAiProviderModelsEndpoint, resolveAiApiStyle, type AiEndpointSettings
 import type { ModelsDevMatch } from './models-dev.js'
 
 /** Unknown/custom IDs stay selectable; only clearly non-text families are excluded. */
-export function isTextGenerationModelId(model: unknown): boolean {
+function isTextGenerationModelId(model: unknown): boolean {
   const value = String(model ?? '').trim().toLowerCase()
   return Boolean(value) && !/(?:^|[/_-])(?:embeddings?|rerank(?:er)?|whisper|tts|dall-e|gpt-image|imagen|veo|moderation)(?:[\d/_.:-]|$)/.test(value) &&
     !/^(?:text-embedding|nomic-embed|mxbai-embed|embeddinggemma|dall-e|gpt-image|imagen|veo)/.test(value)

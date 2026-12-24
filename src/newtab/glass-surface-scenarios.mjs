@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { writeFile } from 'node:fs/promises'
 import { verifySearchReturnContour } from './newtab-search-return-scenarios.mjs'
 
-export function readGlassSurfaceInventory() {
+function readGlassSurfaceInventory() {
   const selectors = [
     '.newtab-search-surface', '.bookmark-tile',
     '.settings-trigger', '.folder-section-header',
@@ -40,6 +40,7 @@ export function readGlassSurfaceInventory() {
   }
 }
 
+/** @dynamic-entry */
 export async function runGlassSurfaceChecks(page, origin, directory) {
   const checks = []
   const url = `${origin}/src/newtab/newtab.html`

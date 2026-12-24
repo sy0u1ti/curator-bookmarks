@@ -68,6 +68,7 @@ async function collectPageErrors(page, label, target) {
   for (const message of errors) target.push(`${label}: ${message}`)
 }
 
+/** @dynamic-entry */
 export async function runExtensionBookmarkManagementChecks(task, config) {
   const management = (await task.pages())[0] ?? await task.newPage()
   await ensureNormalWindow(task, management)

@@ -7,7 +7,7 @@ export interface NewtabGlassSettings {
   brightness: number
   highlight: number
 }
-export type NewtabGlassSettingKey = keyof NewtabGlassSettings
+type NewtabGlassSettingKey = keyof NewtabGlassSettings
 export type NewtabGlassPresetKey = 'clear' | 'frosted' | 'dark'
 export const GLASS_SETTINGS_CACHE_KEY = NEWTAB_GLASS_SETTINGS_LOCAL_CACHE_KEY
 
@@ -38,7 +38,7 @@ export function resolveGlassStylePreset(settings: NewtabGlassSettings): NewtabGl
   return 'custom'
 }
 
-export const GLASS_SETTING_LIMITS: Record<NewtabGlassSettingKey, readonly [number, number, number]> = {
+const GLASS_SETTING_LIMITS: Record<NewtabGlassSettingKey, readonly [number, number, number]> = {
   tint: [0, 60, 1],
   blur: [0, 12, 0.5], saturation: [0, 200, 1],
   brightness: [80, 120, 1], highlight: [0, 150, 1]

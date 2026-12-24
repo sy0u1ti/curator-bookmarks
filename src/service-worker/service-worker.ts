@@ -479,18 +479,6 @@ interface PendingCheckReservation {
   cancelled: boolean
 }
 
-export interface ServiceWorkerDebugSnapshot {
-  pendingNavigationChecks: number
-  pendingNavigationListeners: number
-  pendingNavigationIds: number
-  autoAnalyzeInFlight: number
-  suppressedAutoBookmarkUrls: number
-  autoAnalyzeQueueProcessing: boolean
-  autoAnalyzeQueueTimerActive: boolean
-  lastAppliedBadgeText: string | null
-  lastAppliedBadgeColor: string | null
-}
-
 interface WebRequestListenerSet {
   beforeRequest: (details: chrome.webRequest.OnBeforeRequestDetails) => chrome.webRequest.BlockingResponse | undefined
   beforeRedirect: (details: chrome.webRequest.OnBeforeRedirectDetails) => void
@@ -7108,18 +7096,4 @@ function closeTab(tabId: number): Promise<void> {
       resolve()
     })
   })
-}
-
-export function __getServiceWorkerDebugSnapshot(): ServiceWorkerDebugSnapshot {
-  return {
-    pendingNavigationChecks: pendingCheckReservations.size,
-    pendingNavigationListeners: Array.from(pendingChecks.values()).filter((state) => Boolean(state.webRequestListeners)).length,
-    pendingNavigationIds: pendingCheckReservations.size,
-    autoAnalyzeInFlight: autoClassifyInFlight.size,
-    suppressedAutoBookmarkUrls: suppressedAutoBookmarkUrls.size,
-    autoAnalyzeQueueProcessing,
-    autoAnalyzeQueueTimerActive: autoAnalyzeQueueTimer !== 0,
-    lastAppliedBadgeText,
-    lastAppliedBadgeColor
-  }
 }

@@ -1,4 +1,4 @@
-export type RedirectAction =
+type RedirectAction =
   | 'clear-selection'
   | 'delete-all'
   | 'delete-selected'

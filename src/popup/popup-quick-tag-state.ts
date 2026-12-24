@@ -37,10 +37,6 @@ export function resetPopupQuickTagState(): void {
   popupQuickTagStore.setState({ target: null, tagIndex: null })
 }
 
-export function getPopupQuickTagTarget(): BookmarkQuickTagTarget | null {
-  return popupQuickTagStore.getState().target
-}
-
 export function isPopupQuickTagOpen(): boolean {
   return Boolean(popupQuickTagStore.getState().target)
 }

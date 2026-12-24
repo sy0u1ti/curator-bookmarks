@@ -1,9 +1,9 @@
 import { assessSensitiveExternalUrl, type SensitiveExternalUrlReason } from './sensitive-url.js'
 import { cleanTrackingUrl } from './url-cleaner.js'
 
-export const WAYBACK_ARCHIVE_HOST = 'web.archive.org'
+const WAYBACK_ARCHIVE_HOST = 'web.archive.org'
 export const WAYBACK_API_ORIGIN_PATTERN = 'https://archive.org/*'
-export const WAYBACK_API_ENDPOINT = 'https://archive.org/wayback/available'
+const WAYBACK_API_ENDPOINT = 'https://archive.org/wayback/available'
 const DEFAULT_WAYBACK_TIMEOUT_MS = 10000
 const DEFAULT_WAYBACK_MAX_RETRIES = 1
 const DEFAULT_WAYBACK_RETRY_BASE_MS = 400
@@ -12,7 +12,7 @@ const RETRYABLE_WAYBACK_STATUSES = new Set([429, 502, 503, 504])
 const WAYBACK_NOTE_PREFIX = '原失效链接（已通过时光机'
 const CONTROL_CHAR_PATTERN = /[\u0000-\u001F\u007F-\u009F\u200B-\u200D\uFEFF]/g
 
-export type WaybackIneligibleReason =
+type WaybackIneligibleReason =
   | SensitiveExternalUrlReason
   | 'already-archived'
 
@@ -84,7 +84,7 @@ function buildIneligibleMessage(reason: WaybackIneligibleReason): string {
   }
 }
 
-export function buildWaybackCalendarUrl(normalizedUrl: string): string {
+function buildWaybackCalendarUrl(normalizedUrl: string): string {
   return `https://${WAYBACK_ARCHIVE_HOST}/web/*/${normalizedUrl}`
 }
 

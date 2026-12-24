@@ -1,3 +1,4 @@
+/** @dynamic-entry */
 export async function runSearchExpansionChecks(page, origin, directory) {
   const report = { checks: [], failures: [], measurements: [], recordings: [] }
   const check = (name, pass, detail) => {

@@ -73,17 +73,6 @@ export function DialogAnchorProvider({
   )
 }
 
-export interface DialogProps {
-  open?: boolean
-  defaultOpen?: boolean
-  onOpenChange?: (open: boolean) => void
-  trigger?: ReactNode
-  title: ReactNode
-  description?: ReactNode
-  children: ReactNode
-  footer?: ReactNode
-}
-
 type BaseDialogRootProps = ComponentPropsWithoutRef<typeof BaseDialog.Root>
 type BaseDialogPortalProps = ComponentPropsWithoutRef<typeof BaseDialog.Portal>
 type BaseDialogPopupProps = ComponentPropsWithoutRef<typeof BaseDialog.Popup>

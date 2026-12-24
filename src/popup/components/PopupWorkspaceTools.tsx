@@ -76,7 +76,7 @@ const shortcutGroups = [
   }
 ]
 
-export function PopupKeyboardHelpDialog() {
+function PopupKeyboardHelpDialog() {
   const open = usePopupKeyboardHelpOpen()
   return (
     <DialogOverlay open={open} onOpenChange={setPopupKeyboardHelpOpen} keepMounted={false} className="fixed inset-0 z-[200] grid place-items-center p-3">

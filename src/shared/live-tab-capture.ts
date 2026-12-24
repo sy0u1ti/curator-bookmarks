@@ -31,7 +31,7 @@ export interface LiveTabExtractedDocument {
   warnings: string[]
 }
 
-export interface LiveTabDomExtractionOptions {
+interface LiveTabDomExtractionOptions {
   maxTextChars?: number
   maxHeadings?: number
   includeStandaloneHtml?: boolean
@@ -88,7 +88,7 @@ export function buildOriginPatternForLiveTab(rawUrl: string): string {
   }
 }
 
-export function buildLiveTabCanonicalKey(rawUrl: string): string {
+function buildLiveTabCanonicalKey(rawUrl: string): string {
   const trimmed = String(rawUrl || '').trim()
   if (!isSafeSnapshotExternalUrl(trimmed)) {
     return ''
@@ -119,7 +119,7 @@ function queryChromeTabs(queryInfo: chrome.tabs.QueryInfo, tabsApi?: LiveTabTabs
   })
 }
 
-export async function checkLiveTabOriginPermission(
+async function checkLiveTabOriginPermission(
   rawUrl: string,
   permissionsApi?: Pick<LiveTabPermissionsApi, 'contains'>
 ): Promise<boolean> {
@@ -269,7 +269,7 @@ export async function findMatchingOpenTabForUrl(
  * Self-contained DOM extractor designed to run inside the target tab via
  * `chrome.scripting.executeScript`. Must not reference any outer module symbols!
  */
-export async function collectLiveTabDomContent(
+async function collectLiveTabDomContent(
   options: LiveTabDomExtractionOptions = {}
 ): Promise<LiveTabExtractedDocument> {
   const maxTextChars = Math.max(2000, Number(options.maxTextChars) || 36_000)

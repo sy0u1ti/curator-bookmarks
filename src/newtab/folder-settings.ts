@@ -21,7 +21,7 @@ export const DEFAULT_FOLDER_SETTINGS: NewTabFolderSettings = {
   browseMode: 'expanded'
 }
 
-export function normalizeBookmarkBrowseMode(value: unknown): NewTabBookmarkBrowseMode {
+function normalizeBookmarkBrowseMode(value: unknown): NewTabBookmarkBrowseMode {
   return value === 'navigation' ? 'navigation' : 'expanded'
 }
 

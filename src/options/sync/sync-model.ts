@@ -12,7 +12,7 @@ import {
   type SyncStrategy
 } from '../../shared/sync/sync-contract.js'
 
-export type SyncTextField =
+type SyncTextField =
   | 'url' | 'username' | 'password' | 'serverRoot' | 'serverFolder' | 'bookmark_file' | 'branch' | 'region' | 'bucket'
 
 export interface SyncFieldSpec {
@@ -298,7 +298,7 @@ export function classifySyncImportErrorReason(reason: unknown): string {
   return 'unknown-error'
 }
 
-export type SyncProfileState =
+type SyncProfileState =
   | 'syncing' | 'scheduled' | 'authorize' | 'folder' | 'error' | 'pending' | 'stale' | 'manual' | 'ok' | 'never'
 
 export interface SyncProfileStatus {

@@ -1,6 +1,6 @@
 import { createUiViewStoreSlice, useUiViewStoreSlice } from '../shared/ui-view-store.js'
 
-export type NewtabBackgroundMediaKind = 'image' | 'none' | 'video'
+type NewtabBackgroundMediaKind = 'image' | 'none' | 'video'
 
 export interface NewtabBackgroundMediaView {
   backgroundPosition: string

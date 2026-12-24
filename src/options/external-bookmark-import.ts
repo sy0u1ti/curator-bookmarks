@@ -88,7 +88,7 @@ export async function previewExternalBookmarkFileImport(
   }
 }
 
-export interface ExistingImportBookmarkMatch {
+interface ExistingImportBookmarkMatch {
   id: string
   url: string
   title: string
@@ -133,7 +133,7 @@ interface CreatedImportFolder {
   label: string
 }
 
-export function collectExistingBookmarksByUrlKey(
+function collectExistingBookmarksByUrlKey(
   nodes: readonly chrome.bookmarks.BookmarkTreeNode[]
 ): Map<string, ExistingImportBookmarkMatch[]> {
   const bookmarksByUrlKey = new Map<string, ExistingImportBookmarkMatch[]>()

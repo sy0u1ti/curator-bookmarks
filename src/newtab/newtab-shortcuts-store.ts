@@ -24,12 +24,6 @@ export function closeNewtabShortcutsModal(): void {
   newtabShortcutsModalStore.setState(false)
 }
 
-export function toggleNewtabShortcutsModal(): boolean {
-  const nextOpen = !newtabShortcutsModalStore.getState()
-  newtabShortcutsModalStore.setState(nextOpen)
-  return nextOpen
-}
-
 export function useNewtabShortcutsOpen(): boolean {
   return useUiViewStoreSlice(newtabShortcutsModalStore)
 }

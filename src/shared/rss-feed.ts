@@ -4,14 +4,14 @@ import { getLocalStorage, setLocalStorage, withLocalStorageTransaction } from '.
 export const RSS_FEEDS_STORAGE_KEY = 'curatorNewtabRssFeeds'
 export const RSS_CACHE_STORAGE_KEY = 'curatorNewtabRssCache'
 export const MAX_RSS_FEEDS = 12
-export const MAX_RSS_ITEMS_PER_FEED = 20
-export const MAX_RSS_READ_IDS = 500
-export const MAX_RSS_AUTO_COLLECTED_IDS = 600
-export const MAX_RSS_KEYWORD_FILTER_LENGTH = 160
-export const DEFAULT_RSS_REFRESH_MINUTES = 30
-export const MIN_RSS_REFRESH_MINUTES = 10
-export const MAX_RSS_REFRESH_MINUTES = 240
-export const MAX_RSS_RESPONSE_BYTES = 1_500_000
+const MAX_RSS_ITEMS_PER_FEED = 20
+const MAX_RSS_READ_IDS = 500
+const MAX_RSS_AUTO_COLLECTED_IDS = 600
+const MAX_RSS_KEYWORD_FILTER_LENGTH = 160
+const DEFAULT_RSS_REFRESH_MINUTES = 30
+const MIN_RSS_REFRESH_MINUTES = 10
+const MAX_RSS_REFRESH_MINUTES = 240
+const MAX_RSS_RESPONSE_BYTES = 1_500_000
 const DEFAULT_RSS_TIMEOUT_MS = 12000
 const MAX_FEED_TITLE_LENGTH = 80
 const MAX_ITEM_TITLE_LENGTH = 160
@@ -155,7 +155,7 @@ export interface RssFeedFetchSuccess {
   discoveredFeedUrl?: string
 }
 
-export interface RssFeedFetchNotModified {
+interface RssFeedFetchNotModified {
   ok: true
   notModified: true
   document?: undefined
@@ -274,11 +274,11 @@ function fnv1aHash(input: string): string {
   return (hash >>> 0).toString(36)
 }
 
-export function buildRssFeedId(normalizedUrl: string): string {
+function buildRssFeedId(normalizedUrl: string): string {
   return `rss_${fnv1aHash(normalizedUrl.toLowerCase())}`
 }
 
-export function buildRssItemId(feedId: string, itemUrlOrKey: string): string {
+function buildRssItemId(feedId: string, itemUrlOrKey: string): string {
   return `${feedId}:${fnv1aHash(itemUrlOrKey)}`
 }
 
@@ -1166,18 +1166,6 @@ export function markRssItemsReadBatch(
   }
 }
 
-export function isRssCacheEntryStale(
-  entry: RssFeedCacheEntry | undefined,
-  refreshMinutes: number,
-  now = Date.now()
-): boolean {
-  if (!entry || !entry.fetchedAt) {
-    return true
-  }
-  const ttlMs = Math.max(MIN_RSS_REFRESH_MINUTES, refreshMinutes) * 60 * 1000
-  return now - entry.fetchedAt >= ttlMs
-}
-
 async function readBoundedResponseText(response: Response, maxBytes: number): Promise<string> {
   const contentLengthHeader = response.headers.get('content-length')
   if (contentLengthHeader) {
@@ -1490,21 +1478,6 @@ export async function saveRssFeedCacheEntry(
     if (liveFeedIds.has(entry.feedId)) {
       nextEntries[entry.feedId] = entry
     }
-    const normalized = normalizeRssCacheState({ version: 1, entries: nextEntries })
-    await setLocalStorage({ [RSS_CACHE_STORAGE_KEY]: normalized }, { transaction })
-    return normalized
-  })
-}
-
-export async function removeRssFeedCacheEntry(feedId: string): Promise<RssFeedCacheState> {
-  return withLocalStorageTransaction(async (transaction) => {
-    const stored = await getLocalStorage([RSS_CACHE_STORAGE_KEY])
-    const current = normalizeRssCacheState(stored[RSS_CACHE_STORAGE_KEY])
-    if (!(feedId in current.entries)) {
-      return current
-    }
-    const nextEntries = { ...current.entries }
-    delete nextEntries[feedId]
     const normalized = normalizeRssCacheState({ version: 1, entries: nextEntries })
     await setLocalStorage({ [RSS_CACHE_STORAGE_KEY]: normalized }, { transaction })
     return normalized

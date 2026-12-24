@@ -1,5 +1,5 @@
 export const POPUP_PREBOOT_SHELL_ID = 'popup-preboot-shell'
-export const POPUP_PREBOOT_SEARCH_INPUT_ID = 'popup-preboot-search-input'
+const POPUP_PREBOOT_SEARCH_INPUT_ID = 'popup-preboot-search-input'
 
 const MAX_PREBOOT_QUERY_LENGTH = 512
 
@@ -119,7 +119,7 @@ export function getPopupPrebootSearchAdoptionQuery(
   return query
 }
 
-export function focusPopupPrebootSearchInput(documentRef: Document = document): boolean {
+function focusPopupPrebootSearchInput(documentRef: Document = document): boolean {
   const input = getPopupPrebootSearchInput(documentRef)
   if (!input || input.disabled) {
     return false

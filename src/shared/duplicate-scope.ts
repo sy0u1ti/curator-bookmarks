@@ -3,9 +3,9 @@ import { BOOKMARKS_BAR_ID } from './constants.js'
 // New Tab shortcut folders mirror bookmarks that already live elsewhere, so
 // every duplicate count must leave them out. Duplicate detection and library
 // insights share this scope to report the same numbers.
-export const NEW_TAB_SHORTCUT_FOLDER_TITLE = '标签页'
+const NEW_TAB_SHORTCUT_FOLDER_TITLE = '标签页'
 
-export function getSelectedNewTabFolderIds(rawFolderSettings?: unknown): string[] {
+function getSelectedNewTabFolderIds(rawFolderSettings?: unknown): string[] {
   if (!rawFolderSettings || typeof rawFolderSettings !== 'object' || Array.isArray(rawFolderSettings)) {
     return []
   }

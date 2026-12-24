@@ -1,4 +1,4 @@
-export type DuplicateAction =
+type DuplicateAction =
   | 'clear-selection'
   | 'delete-selection'
   | 'group-strategy'
@@ -13,7 +13,7 @@ export interface DuplicateActionDetail {
   strategy?: string
 }
 
-export interface DuplicateControlsSummary {
+interface DuplicateControlsSummary {
   crossFolderGroups: number
   deleteCandidates: number
   highRiskGroups: number
@@ -22,7 +22,7 @@ export interface DuplicateControlsSummary {
   totalGroups: number
 }
 
-export interface DuplicateControlsSelectionStats {
+interface DuplicateControlsSelectionStats {
   deleteCount: number
   groupCount: number
   keepCount: number

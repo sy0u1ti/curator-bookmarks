@@ -18,7 +18,7 @@ export type ReasoningEffortId =
   | 'xhigh'
   | 'max'
 
-export type ReasoningCapabilitySource = 'metadata' | 'models_dev' | 'model_rule' | 'fallback'
+type ReasoningCapabilitySource = 'metadata' | 'models_dev' | 'model_rule' | 'fallback'
 
 export const REASONING_EFFORT_LABELS: Record<ReasoningEffortId, string> = {
   default: '默认',
@@ -31,7 +31,7 @@ export const REASONING_EFFORT_LABELS: Record<ReasoningEffortId, string> = {
   max: '最高'
 }
 
-export const REASONING_EFFORT_HINTS: Record<ReasoningEffortId, string> = {
+const REASONING_EFFORT_HINTS: Record<ReasoningEffortId, string> = {
   default: '不发送推理参数，由服务商或模型决定',
   none: '关闭额外推理，延迟最低',
   minimal: '几乎不额外推理，最快最省',
@@ -106,8 +106,6 @@ export type ReasoningTransport =
   | { kind: 'fixed_with_budget'; budgetByEffort: ThinkingBudgets }
   | { kind: 'gemini_budget'; budgetByEffort: ThinkingBudgets }
   | { kind: 'gemini_level' | 'gemini_interactions' }
-
-export type ReasoningTransportKind = ReasoningTransport['kind']
 
 interface ProviderReasoningMatch {
   profile?: ModelReasoningProfile
@@ -2293,7 +2291,7 @@ function normalizeCapabilityLevels(value: unknown): ReasoningEffortId[] {
 }
 
 /** 清洗从存储或服务商元数据得到的能力对象。 */
-export function normalizeModelReasoningCapability(value: unknown): ModelReasoningCapability | null {
+function normalizeModelReasoningCapability(value: unknown): ModelReasoningCapability | null {
   if (
     !isRecord(value) ||
     (!Array.isArray(value.levels) && typeof value.levels !== 'string')
@@ -2318,7 +2316,7 @@ export function normalizeModelReasoningCapability(value: unknown): ModelReasonin
   return capability
 }
 
-export function getReasoningCapabilityKey(model: unknown): string {
+function getReasoningCapabilityKey(model: unknown): string {
   return String(model ?? '').trim().toLowerCase()
 }
 
@@ -2626,7 +2624,7 @@ export interface ReasoningEffortOption {
   hint: string
 }
 
-export function getModelReasoningCapability(
+function getModelReasoningCapability(
   capabilities: unknown,
   model: unknown
 ): ModelReasoningCapability | null {

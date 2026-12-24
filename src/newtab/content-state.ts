@@ -39,13 +39,13 @@ export interface NewTabOnboardingModule {
   placement: 'utility'
 }
 
-export interface NewTabSearchModule {
+interface NewTabSearchModule {
   id: 'search'
   kind: 'search'
   placement: 'utility'
 }
 
-export interface NewTabClockModule {
+interface NewTabClockModule {
   id: 'clock'
   kind: 'clock'
   placement: 'utility'
@@ -101,7 +101,7 @@ export interface NewTabStateView {
 
 export type NewTabContentView = NewTabPageView | NewTabStateView
 
-export interface NewTabSearchIndexBookmark {
+interface NewTabSearchIndexBookmark {
   id: string
   title?: string
   url?: string
@@ -151,7 +151,7 @@ export interface NewTabSearchIndexEntry {
   sourceSnapshotRecord?: ContentSnapshotRecord | null
 }
 
-export interface NewTabPopupSearchSourceEntry {
+interface NewTabPopupSearchSourceEntry {
   entryId: string
   bookmark: BookmarkRecord
   tagRecord: BookmarkTagRecord | null
@@ -183,12 +183,6 @@ export interface SearchBookmarkSuggestion {
   matchedField?: string
   score: number
   order: number
-}
-
-export interface PortalBookmarkActivityRecord {
-  bookmarkId: string
-  openCount: number
-  lastOpenedAt: number
 }
 
 export interface PortalBookmarkSourceItem {
@@ -379,42 +373,6 @@ export function getAutoCenteredSearchOffsetY({
   const centeredTop = availableTop + ((availableBottom - availableTop - searchHeight) / 2)
   const offset = Math.round(currentOffsetY + centeredTop - searchTop)
   return clampNumber(offset, min, max, fallback)
-}
-
-export interface BlockCenteredSearchOffsetInput {
-  baseSearchTop: number
-  blockHeight: number
-  availableTop: number
-  availableBottom: number
-  minOffsetY?: number
-  maxOffsetY?: number
-}
-
-export function getBlockCenteredSearchOffsetY({
-  baseSearchTop,
-  blockHeight,
-  availableTop,
-  availableBottom,
-  minOffsetY = DEFAULT_ADAPTIVE_SEARCH_OFFSET_MIN,
-  maxOffsetY = DEFAULT_ADAPTIVE_SEARCH_OFFSET_MAX
-}: BlockCenteredSearchOffsetInput): number {
-  const min = Math.min(minOffsetY, maxOffsetY)
-  const max = Math.max(minOffsetY, maxOffsetY)
-  if (
-    !Number.isFinite(baseSearchTop) ||
-    !Number.isFinite(blockHeight) ||
-    blockHeight <= 0 ||
-    !Number.isFinite(availableTop) ||
-    !Number.isFinite(availableBottom)
-  ) {
-    return clampNumber(0, min, max, 0)
-  }
-  const availableHeight = availableBottom - availableTop
-  if (availableHeight < blockHeight) {
-    return clampNumber(0, min, max, 0)
-  }
-  const centeredTop = availableTop + ((availableHeight - blockHeight) / 2)
-  return clampNumber(Math.round(centeredTop - baseSearchTop), min, max, 0)
 }
 
 export interface FlowCenteredSearchOffsetInput {

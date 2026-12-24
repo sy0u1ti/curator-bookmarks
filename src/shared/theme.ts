@@ -10,32 +10,32 @@ export interface ThemeTransitionOrigin {
   y: number
 }
 
-export interface ThemeSnapshot {
+interface ThemeSnapshot {
   mode: ThemeMode
   resolved: ResolvedTheme
 }
 
-export const DEFAULT_THEME_MODE: ThemeMode = 'dark'
-export const LOCAL_THEME_MODE_KEY = 'curatorThemeMode'
-export const LOCAL_THEME_RESOLVED_KEY = 'curatorThemeResolved'
-export const DARK_THEME_COLOR = '#131313'
-export const LIGHT_THEME_COLOR = '#DAD6CD'
+const DEFAULT_THEME_MODE: ThemeMode = 'dark'
+const LOCAL_THEME_MODE_KEY = 'curatorThemeMode'
+const LOCAL_THEME_RESOLVED_KEY = 'curatorThemeResolved'
+const DARK_THEME_COLOR = '#131313'
+const LIGHT_THEME_COLOR = '#DAD6CD'
 
 const THEME_TRANSITION_DURATION_MS = 380
 const THEME_TRANSITION_EASING = 'cubic-bezier(0.22, 1, 0.36, 1)'
 
-export function normalizeThemeMode(value: unknown): ThemeMode {
+function normalizeThemeMode(value: unknown): ThemeMode {
   return value === 'light' || value === 'dark' || value === 'system' ? value : DEFAULT_THEME_MODE
 }
 
-export function getSystemTheme(): ResolvedTheme {
+function getSystemTheme(): ResolvedTheme {
   if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') {
     return 'dark'
   }
   return window.matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark'
 }
 
-export function resolveTheme(mode: ThemeMode): ResolvedTheme {
+function resolveTheme(mode: ThemeMode): ResolvedTheme {
   return mode === 'system' ? getSystemTheme() : mode
 }
 
@@ -44,7 +44,7 @@ export function resolveTheme(mode: ThemeMode): ResolvedTheme {
 // other extension pages. Keep in sync with theme-preboot.ts.
 const THEME_LOCKED_SURFACES: Readonly<Record<string, ResolvedTheme>> = { newtab: 'dark' }
 
-export function getDocumentThemeLock(): ResolvedTheme | null {
+function getDocumentThemeLock(): ResolvedTheme | null {
   if (typeof document === 'undefined') {
     return null
   }
@@ -94,7 +94,7 @@ function updateSnapshot(mode: ThemeMode, resolved: ResolvedTheme): boolean {
   return true
 }
 
-export function applyThemeToDocument(mode: ThemeMode, preferredTheme: ResolvedTheme): void {
+function applyThemeToDocument(mode: ThemeMode, preferredTheme: ResolvedTheme): void {
   if (typeof document === 'undefined') {
     return
   }
@@ -253,7 +253,7 @@ function commitThemeWithOptionalTransition(
   }
 }
 
-export function setThemeMode(
+function setThemeMode(
   nextMode: ThemeMode,
   options?: { origin?: ThemeTransitionOrigin }
 ): void {
@@ -270,7 +270,7 @@ export function setThemeMode(
   }
 }
 
-export function toggleResolvedTheme(origin?: ThemeTransitionOrigin): void {
+function toggleResolvedTheme(origin?: ThemeTransitionOrigin): void {
   const nextMode: ThemeMode = currentSnapshot.resolved === 'dark' ? 'light' : 'dark'
   setThemeMode(nextMode, { origin })
 }
@@ -360,11 +360,11 @@ export function observeThemePreference(): () => void {
   }
 }
 
-export function getThemeSnapshot(): ThemeSnapshot {
+function getThemeSnapshot(): ThemeSnapshot {
   return currentSnapshot
 }
 
-export function subscribeTheme(listener: () => void): () => void {
+function subscribeTheme(listener: () => void): () => void {
   listeners.add(listener)
   return () => {
     listeners.delete(listener)

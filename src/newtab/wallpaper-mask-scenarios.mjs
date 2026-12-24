@@ -10,6 +10,7 @@ const properties = [
   '--wallpaper-filter', '--wallpaper-overscan', '--wallpaper-dim', '--wallpaper-dim-image'
 ]
 
+/** @dynamic-entry */
 export async function runWallpaperMaskChecks(page, origin, directory) {
   const report = { checks: [], screenshots: [], errors: [] }
   const url = `${origin}/src/newtab/newtab.html`

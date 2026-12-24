@@ -1,11 +1,10 @@
 import type {
   BuildSpeedDialInput,
   SpeedDialBookmarkLike,
-  SpeedDialEmptyState,
   SpeedDialItem
 } from './speed-dial-types.js'
 
-export const DEFAULT_SPEED_DIAL_LIMIT = 12
+const DEFAULT_SPEED_DIAL_LIMIT = 12
 
 export function buildSpeedDialItems({
   pinnedIds,
@@ -42,13 +41,7 @@ export function buildSpeedDialItems({
   return items
 }
 
-export function createSpeedDialEmptyState(): SpeedDialEmptyState {
-  return {
-    title: '暂无固定入口',
-    detail: '打开任意书签的菜单并选择“设为固定入口”，固定后可拖拽调整顺序。'
-  }
-}
-
+/** @esbuild-test */
 export function getSpeedDialStatus(_busy: boolean, error: string): string {
   return error || ''
 }

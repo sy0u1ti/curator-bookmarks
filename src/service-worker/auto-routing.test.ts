@@ -10,12 +10,13 @@ import {
   type BookmarkRoutingRule
 } from '../shared/domain-rules.js'
 import {
+  AUTO_CLEAN_ON_CREATE_STORAGE_KEY as SHARED_AUTO_CLEAN_ON_CREATE_STORAGE_KEY
+} from '../shared/url-cleaner.js'
+import {
   AUTO_CLEAN_ON_CREATE_STORAGE_KEY,
-  AUTO_CLEAN_URL_ON_CREATE_STORAGE_KEY,
   applyAutoRoutingForBookmark,
   ensureFolderPathInTree,
   runAutoCleanOnBookmarkCreated,
-  runAutoRoutingForCreatedBookmark,
   type AutoRoutingFolderNode
 } from './auto-routing.js'
 
@@ -293,7 +294,7 @@ test('applyAutoRoutingForBookmark skips disabled rules without moving or tagging
 
 test('runAutoCleanOnBookmarkCreated cleans tracking params when enabled', async () => {
   assert.equal(AUTO_CLEAN_ON_CREATE_STORAGE_KEY, 'curatorAutoCleanUrlOnCreate')
-  assert.equal(AUTO_CLEAN_URL_ON_CREATE_STORAGE_KEY, 'curatorAutoCleanUrlOnCreate')
+  assert.equal(AUTO_CLEAN_ON_CREATE_STORAGE_KEY, SHARED_AUTO_CLEAN_ON_CREATE_STORAGE_KEY)
   const updatedCalls: Array<{ bookmarkId: string; changes: { url: string } }> = []
 
   const result = await runAutoCleanOnBookmarkCreated(
@@ -410,7 +411,7 @@ test('concurrent auto-routing calls serialize folder creation and create each ne
 
   const results = await Promise.all(
     Array.from({ length: 5 }, (_unused, index) =>
-      runAutoRoutingForCreatedBookmark(
+      applyAutoRoutingForBookmark(
         {
           id: `concurrent-bm-${index + 1}`,
           title: `Rust Doc ${index + 1}`,

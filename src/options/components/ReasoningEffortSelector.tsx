@@ -22,7 +22,7 @@ import { OPTIONS_REDUCED_MOTION_SURFACE_CLASS } from './options-motion-classes.j
  * only the reasoning levels its current model actually supports.
  */
 
-export interface ReasoningEffortLevel {
+interface ReasoningEffortLevel {
   id: string
   label: string
   hint?: string

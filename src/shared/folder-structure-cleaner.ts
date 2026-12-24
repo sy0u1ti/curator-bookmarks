@@ -8,9 +8,9 @@ import {
 } from './bookmarks-api.js'
 import { readRecreatedFolderAliasesFromJournal } from './folder-reference-sync.js'
 
-export const BOOKMARK_ROOT_CONTAINER_ID = '0'
+const BOOKMARK_ROOT_CONTAINER_ID = '0'
 
-export const PROTECTED_ROOT_FOLDER_IDS: ReadonlySet<string> = new Set(['0', '1', '2', '3'])
+const PROTECTED_ROOT_FOLDER_IDS: ReadonlySet<string> = new Set(['0', '1', '2', '3'])
 
 const MAX_TREE_DEPTH = 64
 
@@ -39,7 +39,7 @@ export interface EmptyFolderIssue {
   previewDescription: string
 }
 
-export interface WrapperChainNodeInfo {
+interface WrapperChainNodeInfo {
   folderId: string
   title: string
   path: string
@@ -66,7 +66,7 @@ export interface WrapperChainIssue {
   previewDescription: string
 }
 
-export interface DuplicateSiblingFolderInfo {
+interface DuplicateSiblingFolderInfo {
   folderId: string
   title: string
   path: string
@@ -97,7 +97,7 @@ export type FolderStructureIssue =
   | WrapperChainIssue
   | DuplicateSiblingGroupIssue
 
-export interface FolderStructureScanSummary {
+interface FolderStructureScanSummary {
   totalIssues: number
   emptyFolderIssueCount: number
   totalEmptyFoldersToRemove: number
@@ -117,13 +117,13 @@ export interface FolderStructureScanPlan {
   allIssues: FolderStructureIssue[]
 }
 
-export interface EmptyFolderTreeSnapshotNode {
+interface EmptyFolderTreeSnapshotNode {
   originalId: string
   title: string
   children: EmptyFolderTreeSnapshotNode[]
 }
 
-export interface EmptyFolderRemoveUndoRecord {
+interface EmptyFolderRemoveUndoRecord {
   kind: 'empty'
   candidateId: string
   parentId: string
@@ -131,7 +131,7 @@ export interface EmptyFolderRemoveUndoRecord {
   rootNode: EmptyFolderTreeSnapshotNode
 }
 
-export interface WrapperUnwrapUndoRecord {
+interface WrapperUnwrapUndoRecord {
   kind: 'wrapper'
   candidateId: string
   outerParentId: string
@@ -144,7 +144,7 @@ export interface WrapperUnwrapUndoRecord {
   survivingWrapperId?: string
 }
 
-export interface DuplicateSiblingMovedChildUndoEntry {
+interface DuplicateSiblingMovedChildUndoEntry {
   nodeId: string
   isFolder: boolean
   title: string
@@ -152,7 +152,7 @@ export interface DuplicateSiblingMovedChildUndoEntry {
   originalIndex: number
 }
 
-export interface DuplicateSiblingMergedFolderUndoEntry {
+interface DuplicateSiblingMergedFolderUndoEntry {
   removedFolderId: string
   title: string
   parentId: string
@@ -162,7 +162,7 @@ export interface DuplicateSiblingMergedFolderUndoEntry {
   originalChildOrder?: ReadonlyArray<{ nodeId: string; originalIndex: number }>
 }
 
-export interface DuplicateSiblingMergeUndoRecord {
+interface DuplicateSiblingMergeUndoRecord {
   kind: 'duplicate-sibling'
   candidateId: string
   keeperFolderId: string
@@ -170,7 +170,7 @@ export interface DuplicateSiblingMergeUndoRecord {
   mergedDuplicates: DuplicateSiblingMergedFolderUndoEntry[]
 }
 
-export type FolderStructureUndoRecord =
+type FolderStructureUndoRecord =
   | EmptyFolderRemoveUndoRecord
   | WrapperUnwrapUndoRecord
   | DuplicateSiblingMergeUndoRecord
@@ -291,7 +291,7 @@ function isUnmodifiableNode(node: chrome.bookmarks.BookmarkTreeNode | null | und
   return Boolean(node && typeof node === 'object' && node.unmodifiable)
 }
 
-export function isProtectedBookmarkFolder(
+function isProtectedBookmarkFolder(
   node: chrome.bookmarks.BookmarkTreeNode | null | undefined,
   parentIdOverride?: string
 ): boolean {
@@ -314,7 +314,7 @@ export function isProtectedBookmarkFolder(
   return false
 }
 
-export function normalizeFolderTitleKey(title: unknown): string {
+function normalizeFolderTitleKey(title: unknown): string {
   if (typeof title !== 'string') {
     return ''
   }

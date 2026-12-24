@@ -177,7 +177,7 @@ export function getFolderPickerSelectSelector(mode: PopupFolderPickerMode): stri
   return '[data-select-edit-folder]'
 }
 
-export function getEnabledFolderPickerOptions(
+function getEnabledFolderPickerOptions(
   container: HTMLElement | null,
   mode: PopupFolderPickerMode
 ): HTMLButtonElement[] {

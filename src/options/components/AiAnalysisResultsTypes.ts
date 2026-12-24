@@ -44,7 +44,7 @@ export interface AiAnalysisActionDetail {
   action: AiAnalysisAction
 }
 
-export type AiAnalysisResultAction =
+type AiAnalysisResultAction =
   | 'apply'
   | 'move-recommended'
   | 'reject'
@@ -57,14 +57,14 @@ export interface AiAnalysisResultActionDetail {
   id: string
 }
 
-export type AiAnalysisResultsPaginationDirection = 'next' | 'prev'
+type AiAnalysisResultsPaginationDirection = 'next' | 'prev'
 
 export interface AiAnalysisResultsPaginationActionDetail {
   direction: AiAnalysisResultsPaginationDirection
 }
 
-export type AiAnalysisResultsFilterKey = 'query' | 'status'
-export type AiAnalysisResultsFilterAction = 'change' | 'clear'
+type AiAnalysisResultsFilterKey = 'query' | 'status'
+type AiAnalysisResultsFilterAction = 'change' | 'clear'
 
 export interface AiAnalysisResultsFilterActionDetail {
   action: AiAnalysisResultsFilterAction

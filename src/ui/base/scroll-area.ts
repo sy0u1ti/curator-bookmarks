@@ -36,11 +36,13 @@ function unwatchSystemBars() {
   document.documentElement.removeAttribute('data-overlay-scrollbars')
 }
 
+/** @esbuild-test */
 export function scrollThumbLength(track: number, viewport: number, content: number) {
   if (track <= 0 || viewport <= 0 || content <= viewport) return 0
   return Math.min(track, Math.max(32, track * Math.min(0.4, viewport / content)))
 }
 
+/** @esbuild-test */
 export function mapScrollPosition(offset: number, fromRange: number, toRange: number) {
   if (fromRange <= 0 || toRange <= 0) return 0
   return Math.max(0, Math.min(1, offset / fromRange)) * toRange

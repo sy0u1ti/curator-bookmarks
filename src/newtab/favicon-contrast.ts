@@ -5,6 +5,7 @@ const CACHE_LIMIT = 512
 const contrastCache = new Map<string, FaviconContrast>()
 let sampleCanvas: HTMLCanvasElement | null = null
 
+/** @esbuild-test */
 export function classifyFaviconContrast(pixels: Uint8ClampedArray): FaviconContrast {
   let opacity = 0
   let luminance = 0

@@ -1,7 +1,7 @@
 import { useDelayedLoading } from '../motion/useDelayedLoading'
 import { cx } from './utils'
 
-export type SkeletonListVariant = 'rows' | 'compact-rows' | 'article' | 'tags' | 'lines'
+type SkeletonListVariant = 'rows' | 'compact-rows' | 'article' | 'tags' | 'lines'
 
 export interface SkeletonListProps {
   className?: string

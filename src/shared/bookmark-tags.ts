@@ -19,15 +19,14 @@ import type { BookmarkRecord } from './types.js'
 
 export const BOOKMARK_TAG_SCHEMA_VERSION = 1
 export const BOOKMARK_TAG_INDEX_VERSION = 1
-export const BOOKMARK_TAG_SUMMARY_LIMIT = 500
+const BOOKMARK_TAG_SUMMARY_LIMIT = 500
 export const BOOKMARK_TAG_NOTES_LIMIT = 1000
 export const BOOKMARK_TAG_TOPICS_LIMIT = 8
 export const BOOKMARK_TAG_TAGS_LIMIT = 12
-export const MAX_BOOKMARK_TAGS = BOOKMARK_TAG_TAGS_LIMIT
 export const BOOKMARK_TAG_ALIASES_LIMIT = 20
 export const BOOKMARK_TAG_FIELD_LIMIT = 40
 export const BOOKMARK_TAG_TAG_TEXT_LIMIT = 24
-export const BOOKMARK_TAG_INDEX_SAFE_BYTES = 4 * 1024 * 1024
+const BOOKMARK_TAG_INDEX_SAFE_BYTES = 4 * 1024 * 1024
 
 const TRACKING_PARAM_NAMES = new Set([
   'fbclid',
@@ -164,7 +163,7 @@ export interface BackfillBookmarkMetadataPreview {
   actionableEntries: BookmarkMetadataBackfillEntry[]
 }
 
-export interface LiveBookmarkMetadataTarget {
+interface LiveBookmarkMetadataTarget {
   url: string
   title?: string
   path?: string
@@ -179,7 +178,7 @@ export interface BookmarkTagRestoreScope {
   duplicateKeys?: Iterable<string>
 }
 
-export interface BookmarkTagImportPayload {
+interface BookmarkTagImportPayload {
   app?: string
   version?: number
   exportedAt?: number
@@ -483,7 +482,7 @@ export function normalizeBookmarkTags(rawList: unknown, limit = BOOKMARK_TAG_TAG
   return output
 }
 
-export function estimateJsonSizeBytes(value: unknown): number {
+function estimateJsonSizeBytes(value: unknown): number {
   const json = JSON.stringify(value)
   if (typeof TextEncoder !== 'undefined') {
     return new TextEncoder().encode(json).length
@@ -1512,7 +1511,7 @@ export function collectBookmarkLibraryTags(
     .map((entry) => entry.label)
 }
 
-export async function clearManualBookmarkTags(bookmarkId: unknown): Promise<BookmarkTagIndex> {
+async function clearManualBookmarkTags(bookmarkId: unknown): Promise<BookmarkTagIndex> {
   const id = cleanText(bookmarkId)
   return updateBookmarkTagIndex((current) => {
     const existingRecord = id ? current.records[id] : null

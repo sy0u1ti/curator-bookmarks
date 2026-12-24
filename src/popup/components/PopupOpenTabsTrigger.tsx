@@ -13,7 +13,7 @@ import { closePopupQuickTag } from '../popup-quick-tag-state'
 import { setPopupReadLaterOpen } from '../popup-read-later-state'
 import { setPopupSyncOpen } from '../popup-sync-state'
 
-export function togglePopupOpenTabsPanel(): void {
+function togglePopupOpenTabsPanel(): void {
   const next = !isPopupOpenTabsOpen()
   if (next) {
     setPopupInboxOpen(false)

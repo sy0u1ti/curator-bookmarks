@@ -3,7 +3,7 @@ import { shouldSkipMotion } from '../../shared/motion'
 import { CONTINUITY_EASE_REORDER, CONTINUITY_EASE_SETTLE, readBoxRect, revealSearchResult, type BoxRect } from './continuity'
 import { reconcileListExit, type ListExitEntry } from './list-exit-state'
 
-export type { ListExitEntry } from './list-exit-state'
+
 
 export type MountedListEntry<T> = ListExitEntry<T> & { ref: RefCallback<HTMLDivElement> }
 type ExitWork<T> = { entry: ListExitEntry<T>; cancel: () => void }

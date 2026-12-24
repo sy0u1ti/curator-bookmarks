@@ -1,6 +1,6 @@
 import { useSyncExternalStore } from 'react'
 
-export const SETTINGS_DRAWER_MODAL_MEDIA_QUERY = '(max-width: 600px)'
+const SETTINGS_DRAWER_MODAL_MEDIA_QUERY = '(max-width: 600px)'
 
 function getSettingsDrawerMediaQuery(): MediaQueryList | null {
   if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') {

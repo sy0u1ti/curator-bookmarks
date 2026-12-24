@@ -1,4 +1,4 @@
-export interface ShortcutCommandViewModel {
+interface ShortcutCommandViewModel {
   name: string
   title: string
   detail: string

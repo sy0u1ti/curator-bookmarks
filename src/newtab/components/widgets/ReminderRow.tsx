@@ -13,11 +13,12 @@ import { Icon } from '../../../ui/icons/Icon'
 import { useListFlip } from '../../../ui/motion/useListFlip'
 import type { NewTabRecordOpenHandler } from './types'
 
-export interface ReminderSnapshotCapability {
+interface ReminderSnapshotCapability {
   canOpenSnapshot: boolean
   disabledReason: string
 }
 
+/** @esbuild-test */
 export function resolveReminderSnapshotCapability(itemUrl: string): ReminderSnapshotCapability {
   if (!isSafeHttpUrl(itemUrl)) {
     return { canOpenSnapshot: false, disabledReason: '仅支持公开的 http/https 网页精读快照' }
@@ -34,7 +35,7 @@ const ACTION_ICON_CLASS =
 const ACTION_DELETE_CLASS =
   'inline-flex h-6 w-6 shrink-0 cursor-pointer items-center justify-center rounded-ds-xs text-ds-text-muted transition-colors duration-ds-fast ease-ds-standard hover:bg-ds-hover hover:text-ds-danger-text focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--ds-accent)] disabled:pointer-events-none disabled:opacity-35'
 
-export interface ReminderRowProps {
+interface ReminderRowProps {
   item: BookmarkReminderItem
   nowMs: number
   nowDate: Date
@@ -47,6 +48,7 @@ export interface ReminderRowProps {
   onDelete: (item: BookmarkReminderItem) => void
 }
 
+/** @esbuild-test */
 export function ReminderRow({
   item,
   nowMs,

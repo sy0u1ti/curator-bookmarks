@@ -17,7 +17,7 @@ export const DEFAULT_NEW_TAB_MODULE_SETTINGS: NewTabModuleSettings = {
   clock: false
 }
 
-export const NEW_TAB_MODULE_SETTING_LABELS: Record<NewTabModuleSettingKey, string> = {
+const NEW_TAB_MODULE_SETTING_LABELS: Record<NewTabModuleSettingKey, string> = {
   clock: '极简时钟'
 }
 

@@ -105,7 +105,7 @@ test('runVerify runs all 6 stages in strict order and skips lint duplicate typec
         '[verify] format: skipped (N/A — no formatter configured; LF enforced via .gitattributes)'
       )
     )
-    assert.equal(invocations.length, 10)
+    assert.equal(invocations.length, 11)
     assert.equal(
       toPosixRelative(fixtureRoot, invocations[0].args[0]),
       'src/styles/corners.test.mjs'
@@ -133,6 +133,9 @@ test('runVerify runs all 6 stages in strict order and skips lint duplicate typec
       toPosixRelative(fixtureRoot, invocations[8].args[0]),
       'scripts/check-worker-size.mjs'
     )
+    assert.ok(invocations[9].args.includes('--noUnusedLocals'))
+    assert.ok(invocations[9].args.includes('--noUnusedParameters'))
+    assert.equal(path.basename(invocations[10].args[0]), 'knip.js')
   })
 })
 

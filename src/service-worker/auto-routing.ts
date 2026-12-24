@@ -14,17 +14,13 @@ import { DEFAULT_INBOX_FOLDER_TITLE, LEGACY_INBOX_FOLDER_TITLES } from '../share
 import { loadInboxSettings, loadInboxState } from '../shared/inbox.js'
 import {
   AUTO_CLEAN_ON_CREATE_STORAGE_KEY,
-  AUTO_CLEAN_URL_ON_CREATE_STORAGE_KEY,
   cleanTrackingUrl,
-  loadAutoCleanOnCreateEnabled,
-  saveAutoCleanOnCreateEnabled
+  loadAutoCleanOnCreateEnabled
 } from '../shared/url-cleaner.js'
 
 export {
   AUTO_CLEAN_ON_CREATE_STORAGE_KEY,
-  AUTO_CLEAN_URL_ON_CREATE_STORAGE_KEY,
-  loadAutoCleanOnCreateEnabled,
-  saveAutoCleanOnCreateEnabled
+  loadAutoCleanOnCreateEnabled
 }
 
 export interface AutoCleanOnCreateBookmarkNode {
@@ -562,8 +558,6 @@ export async function applyAutoRoutingForBookmark(
   }
   return enqueueAutoRoutingTask(() => applyAutoRoutingForBookmarkInternal(bookmark, dependencies))
 }
-
-export const runAutoRoutingForCreatedBookmark = applyAutoRoutingForBookmark
 
 function getDefaultAutoCleanDependencies(): AutoCleanOnCreateDependencies {
   return {

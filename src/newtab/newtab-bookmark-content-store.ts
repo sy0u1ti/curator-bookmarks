@@ -22,7 +22,7 @@ export interface SourceNavigationState {
   totalBookmarkCount: number
 }
 
-export interface QuickAccessLinkViewModel {
+interface QuickAccessLinkViewModel {
   badge: string
   detail: string
   id: string
@@ -33,7 +33,7 @@ export interface QuickAccessLinkViewModel {
   url: string
 }
 
-export interface QuickAccessGroupViewModel {
+interface QuickAccessGroupViewModel {
   items: QuickAccessLinkViewModel[]
   label: string
 }
@@ -154,7 +154,7 @@ export interface BookmarkNavigationViewModel extends EmptyFolderState {
   items: BookmarkTileViewModel[]
 }
 
-export interface BookmarkReorderStatusViewModel {
+interface BookmarkReorderStatusViewModel {
   message: string
   tone: string
 }
@@ -192,7 +192,7 @@ export function getNewtabBookmarkContentView(): BookmarkContentViewModel | null 
   return bookmarkContentStore.getState()
 }
 
-export function createEmptyNewtabBookmarkContentNodes(): NewtabBookmarkContentNodes {
+function createEmptyNewtabBookmarkContentNodes(): NewtabBookmarkContentNodes {
   return {
     folderHeaders: new Map(),
     folderSections: new Map(),

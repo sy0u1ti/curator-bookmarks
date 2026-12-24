@@ -7,8 +7,8 @@ import { chromium } from 'playwright'
 
 export const EGO_LITE_ENV_KEY = 'EGO_LITE_EXECUTABLE'
 export const CHROMIUM_FALLBACK_ENV_KEY = 'CURATOR_ALLOW_CHROMIUM_FALLBACK'
-export const GITHUB_ACTIONS_ENV_KEY = 'GITHUB_ACTIONS'
-export const HEADLESS_ENV_KEY = 'CURATOR_HEADLESS'
+const GITHUB_ACTIONS_ENV_KEY = 'GITHUB_ACTIONS'
+const HEADLESS_ENV_KEY = 'CURATOR_HEADLESS'
 export const ISOLATED_RUN_PREFIX = 'ib'
 
 const DEFAULT_VIEWPORT = Object.freeze({ width: 1280, height: 800 })
@@ -208,7 +208,7 @@ export function createIsolatedRunId(prefix = ISOLATED_RUN_PREFIX) {
   return `${prefix}-${pidPart}-${timePart}-${randPart}`
 }
 
-export function resolveIsolatedRunDir(rootDir, runId) {
+function resolveIsolatedRunDir(rootDir, runId) {
   if (
     !runId ||
     typeof runId !== 'string' ||

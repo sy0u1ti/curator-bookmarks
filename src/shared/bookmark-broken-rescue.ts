@@ -113,7 +113,7 @@ export function extractBookmarkBrokenDetail(input: {
   }
 }
 
-export function requestWaybackApiPermission(): Promise<WaybackPermissionResult> {
+function requestWaybackApiPermission(): Promise<WaybackPermissionResult> {
   const permissionsApi = typeof chrome !== 'undefined' ? chrome?.permissions : undefined
   if (!permissionsApi || typeof permissionsApi.request !== 'function') {
     return Promise.resolve({ ok: true })

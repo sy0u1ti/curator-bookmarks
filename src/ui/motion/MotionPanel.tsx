@@ -3,7 +3,7 @@ import type { ComponentPropsWithRef } from 'react'
 import { cx } from '../base/utils'
 import { SurfaceMaterial } from '../base/SurfaceMaterial'
 
-export type MotionPanelVariant = 'dialog' | 'drawer' | 'list' | 'menu' | 'popover'
+type MotionPanelVariant = 'dialog' | 'drawer' | 'list' | 'menu' | 'popover'
 
 export type MotionPanelProps = ComponentPropsWithRef<'div'> & {
   variant?: MotionPanelVariant

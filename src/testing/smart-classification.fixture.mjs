@@ -379,6 +379,7 @@ export async function isolatedWorkspace(root, profile) {
   return { task, page }
 }
 
+/** @dynamic-entry */
 export async function runChecks({ root, profile, build, buildId, screenshotDir }) {
   const { task, page } = await isolatedWorkspace(root, profile)
   const receipts = []

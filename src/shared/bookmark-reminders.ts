@@ -2,12 +2,12 @@ import { getLocalStorage, setLocalStorage, withLocalStorageTransaction } from '.
 
 export const BOOKMARK_REMINDERS_STORAGE_KEY = 'curatorBookmarkRemindersState'
 export const BOOKMARK_REMINDER_ALARM_NAME = 'curator-bookmark-reminder-check'
-export const BOOKMARK_REMINDER_NOTIFICATION_PREFIX = 'curator-bookmark-reminder:'
+const BOOKMARK_REMINDER_NOTIFICATION_PREFIX = 'curator-bookmark-reminder:'
 
 export const MAX_BOOKMARK_REMINDERS = 100
 export const MAX_REMINDER_TITLE_LENGTH = 160
 export const MAX_REMINDER_NOTE_LENGTH = 200
-export const MAX_REMINDER_URL_LENGTH = 2048
+const MAX_REMINDER_URL_LENGTH = 2048
 export const MAX_REMINDER_ID_LENGTH = 80
 
 const MAX_RAW_REMINDERS_SCAN = 200
@@ -16,7 +16,7 @@ const MAX_VALID_EPOCH_MS = Date.UTC(2100, 0, 1)
 const CONTROL_CHAR_PATTERN = /[\u0000-\u001F\u007F-\u009F\u200B-\u200D\uFEFF]/g
 const UNSAFE_URL_CONTROL_OR_SPACE_PATTERN = /[\u0000-\u001F\u007F\s]/
 
-export type BookmarkReminderStatus = 'pending' | 'done'
+type BookmarkReminderStatus = 'pending' | 'done'
 
 export type ReminderPresetKey =
   | 'in-1h'
@@ -189,7 +189,7 @@ export function createDefaultBookmarkRemindersState(updatedAt = 0): BookmarkRemi
   }
 }
 
-export function sortBookmarkReminders(
+function sortBookmarkReminders(
   items: readonly BookmarkReminderItem[]
 ): BookmarkReminderItem[] {
   return [...items].sort((leftItem, rightItem) => {
@@ -674,14 +674,6 @@ export function formatReminderRelativeLabel(remindAt: number, nowDate: Date = ne
 export async function loadBookmarkRemindersState(): Promise<BookmarkRemindersState> {
   const stored = await getLocalStorage([BOOKMARK_REMINDERS_STORAGE_KEY])
   return normalizeBookmarkRemindersState(stored[BOOKMARK_REMINDERS_STORAGE_KEY])
-}
-
-export async function saveBookmarkRemindersState(
-  state: BookmarkRemindersState
-): Promise<BookmarkRemindersState> {
-  const normalized = normalizeBookmarkRemindersState(state)
-  await setLocalStorage({ [BOOKMARK_REMINDERS_STORAGE_KEY]: normalized })
-  return normalized
 }
 
 export async function mutateBookmarkRemindersState<TResult>(

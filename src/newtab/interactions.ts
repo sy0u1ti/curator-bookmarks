@@ -10,7 +10,7 @@ export interface BookmarkMoveOperation {
   index: number
 }
 
-export interface BookmarkTileRectLike {
+interface BookmarkTileRectLike {
   left: number
   top: number
   width: number

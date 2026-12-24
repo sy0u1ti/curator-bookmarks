@@ -1,4 +1,4 @@
-export type ResultsPaginationDirection = 'next' | 'prev'
+type ResultsPaginationDirection = 'next' | 'prev'
 
 export interface ResultsPaginationActionDetail {
   direction: ResultsPaginationDirection

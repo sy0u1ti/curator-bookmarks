@@ -1,12 +1,12 @@
 export type OptionsModalKey = 'confirm' | 'move' | 'scope'
 
-export type OptionsModalAction = 'cancel' | 'confirm' | 'dismiss' | 'search-change'
+type OptionsModalAction = 'cancel' | 'confirm' | 'dismiss' | 'search-change'
 
 export type OptionsModalActionDetail =
   | { modal: 'confirm'; action: Exclude<OptionsModalAction, 'search-change'>; requestId: number }
   | { modal: Exclude<OptionsModalKey, 'confirm'>; action: OptionsModalAction; query?: string }
 
-export interface ConfirmModalState {
+interface ConfirmModalState {
   requestId: number
   holdToConfirm: boolean
   cancelLabel: string
@@ -18,14 +18,14 @@ export interface ConfirmModalState {
   title: string
 }
 
-export interface MoveModalState {
+interface MoveModalState {
   copy: string
   finalFocusId: string
   open: boolean
   query: string
 }
 
-export interface ScopeModalState {
+interface ScopeModalState {
   copy: string
   finalFocusId: string
   open: boolean

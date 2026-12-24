@@ -11,7 +11,7 @@ export type DangerousOperationKind =
   | 'redirect-url-update' | 'batch-tag-update' | 'tag-import' | 'external-import'
   | 'restore' | 'sync-download'
 
-export type AutoBackupStagePhase = 'staged' | 'writing'
+type AutoBackupStagePhase = 'staged' | 'writing'
 
 export interface AutoBackupMutationBaseline {
   tagUpdatedAt: number
@@ -58,7 +58,7 @@ export interface AutoBackupIndexEntry extends AutoBackupHookResult {
   committedSeq?: number
 }
 
-export interface AutoBackupSettlementIntent {
+interface AutoBackupSettlementIntent {
   action: 'commit' | 'discard'
   retentionLimit: number
 }
@@ -307,7 +307,7 @@ function getCommittedSeq(entry: AutoBackupIndexEntry): number {
     : 0
 }
 
-export function compareCommittedAutoBackupEntries(left: AutoBackupIndexEntry, right: AutoBackupIndexEntry): number {
+function compareCommittedAutoBackupEntries(left: AutoBackupIndexEntry, right: AutoBackupIndexEntry): number {
   const leftSeq = getCommittedSeq(left)
   const rightSeq = getCommittedSeq(right)
   if (leftSeq > 0 && rightSeq > 0) return rightSeq - leftSeq

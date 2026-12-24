@@ -384,6 +384,7 @@ function sharedSearchChunks(id: string): string | undefined {
   return undefined
 }
 
+/** @dynamic-entry */
 export default defineConfig(({ mode }) => {
   const debugSourcemap = mode === 'debug' || process.env.CURATOR_DEBUG_SOURCEMAP === '1'
   const ignoreLocalEnv = process.env.CURATOR_IGNORE_LOCAL_ENV === '1'

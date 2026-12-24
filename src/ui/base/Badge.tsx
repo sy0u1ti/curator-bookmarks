@@ -22,8 +22,6 @@ const badgeVariants = cva(
 
 type BadgeVariantProps = VariantProps<typeof badgeVariants>
 
-export type BadgeTone = NonNullable<BadgeVariantProps['tone']>
-
 export type BadgeProps = HTMLAttributes<HTMLSpanElement> & BadgeVariantProps & {
   /**
    * 让徽标在出现时演一次 scale + fade。徽标内容变化时元素会被 React 复用，

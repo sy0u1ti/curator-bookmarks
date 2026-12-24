@@ -49,14 +49,14 @@ export interface NavigationAttempt {
   networkEvidence?: NavigationNetworkEvidence
 }
 
-export interface NavigationNetworkRedirect {
+interface NavigationNetworkRedirect {
   url: string
   redirectUrl: string
   statusCode: number
   elapsedMs?: number
 }
 
-export interface NavigationNetworkTiming {
+interface NavigationNetworkTiming {
   requestStartMs?: number
   responseStartMs?: number
   completedMs?: number
@@ -115,7 +115,7 @@ export interface NavigationEvidence {
   onlyAmbiguousErrors: boolean
 }
 
-export type AvailabilityStatus = 'available' | 'redirected' | 'review' | 'failed'
+type AvailabilityStatus = 'available' | 'redirected' | 'review' | 'failed'
 
 export interface AvailabilityResult extends BookmarkRecord {
   status: AvailabilityStatus

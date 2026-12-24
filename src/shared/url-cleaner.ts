@@ -2,7 +2,6 @@ import { getLocalStorage, setLocalStorage } from './storage.js'
 import { buildDuplicateKey } from './text.js'
 
 export const AUTO_CLEAN_ON_CREATE_STORAGE_KEY = 'curatorAutoCleanUrlOnCreate'
-export const AUTO_CLEAN_URL_ON_CREATE_STORAGE_KEY = AUTO_CLEAN_ON_CREATE_STORAGE_KEY
 
 export interface UrlCleanResult {
   originalUrl: string
@@ -12,7 +11,7 @@ export interface UrlCleanResult {
   unwrappedRedirect?: boolean
 }
 
-export type UrlCleanDuplicateConflict = 'existing' | 'batch'
+type UrlCleanDuplicateConflict = 'existing' | 'batch'
 
 export interface BookmarkUrlCleanCandidate {
   bookmarkId: string

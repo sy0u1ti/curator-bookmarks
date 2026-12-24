@@ -14,7 +14,7 @@ export const usePopupSearchComposing = () => useUiViewStoreSlice(popupSearchComp
 export interface PopupSearchAccessibility { query: string; activeId: string; count: number; pending: boolean }
 const empty: PopupSearchAccessibility = { query: '', activeId: '', count: 0, pending: false }
 const accessibility = createUiViewStoreSlice('popup', 'search-accessibility', empty)
-export const usePopupSearchAccessibility = () => useUiViewStoreSlice(accessibility)
+const usePopupSearchAccessibility = () => useUiViewStoreSlice(accessibility)
 export function usePopupSearchInputAria(query: string) {
   const state = usePopupSearchAccessibility()
   const expanded = Boolean(query.trim() && query.trim() === state.query && state.count)

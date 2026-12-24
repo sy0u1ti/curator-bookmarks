@@ -133,7 +133,7 @@ function indexLiveBookmarksById(
   return bookmarkMap
 }
 
-export function UrlCleanerSection({ active = true }: { active?: boolean } = {}) {
+function UrlCleanerSection({ active = true }: { active?: boolean } = {}) {
   const initialAnchor = readOptionsSectionKey() === 'url-cleaner' ? readOptionsSectionAnchor() : ''
   const initialTab = resolveUrlCleanerTabFromAnchor(initialAnchor)
   const [activeTab, setActiveTab] = useState<UrlCleanerTab>(() => initialTab)

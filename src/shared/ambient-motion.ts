@@ -2,6 +2,7 @@
 // deliberate stagger and direct manipulation keep their own timing.
 const AMBIENT_ANIMATIONS = new Set(['t-shimmer', 'sheen-progress-sweep'])
 
+/** @esbuild-test */
 export function synchronizeAmbientAnimations(animations: Animation[], timelineTime: number | null): void {
   if (timelineTime === null || !Number.isFinite(timelineTime)) return
   for (const animation of animations) {

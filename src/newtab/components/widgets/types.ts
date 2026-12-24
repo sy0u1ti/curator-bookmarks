@@ -1,8 +1,5 @@
 import type { MouseEvent as ReactMouseEvent } from 'react'
 import { isSafeHttpUrl } from '../../../shared/safe-url'
-import { buildChromeFaviconUrl } from '../../../shared/favicon-cache'
-import { getSpeedDialFaviconLoadAttributes } from '../../speed-dial-load-attributes'
-import type { BookmarkIconShellFavicon } from '../BookmarkIconShell'
 
 export interface NewTabBookmarkItem {
   id: string
@@ -21,53 +18,8 @@ export interface NewTabRecordOpenPayload {
 
 export type NewTabRecordOpenHandler = (bookmark: NewTabRecordOpenPayload) => void
 
-export const NEWTAB_FOCUS_MODULE_TAB_EVENT = 'curator:newtab-focus-module-tab'
-
-export interface NewtabFocusModuleTabDetail {
-  module?: string
-  tab?: string
-}
-
-export function extractFocusModuleTab(
-  event: Event,
-  expectedModule: string
-): string | null {
-  const customEvent = event as CustomEvent<NewtabFocusModuleTabDetail | null | undefined>
-  const detail = customEvent.detail
-  if (!detail || detail.module !== expectedModule || typeof detail.tab !== 'string') {
-    return null
-  }
-  const tab = detail.tab.trim()
-  return tab || null
-}
-
 export function stopModuleContextMenu(event: ReactMouseEvent<HTMLElement>): void {
   event.stopPropagation()
-}
-
-export function getExtensionFaviconUrl(pageUrl: string, size = 32): string {
-  if (typeof chrome === 'undefined' || typeof chrome.runtime?.getURL !== 'function') {
-    return ''
-  }
-  try {
-    const endpoint = chrome.runtime.getURL('/_favicon/')
-    return buildChromeFaviconUrl(endpoint, pageUrl, { size })
-  } catch {
-    return ''
-  }
-}
-
-export function buildWidgetBookmarkFavicon(
-  pageUrl: string,
-  renderIndex: number
-): BookmarkIconShellFavicon {
-  const loadAttrs = getSpeedDialFaviconLoadAttributes(renderIndex)
-  return {
-    src: getExtensionFaviconUrl(pageUrl, 32),
-    pageUrl,
-    loading: loadAttrs.loading,
-    fetchpriority: loadAttrs.fetchpriority
-  }
 }
 
 function isSafeWidgetTabUrl(targetUrl: string): boolean {

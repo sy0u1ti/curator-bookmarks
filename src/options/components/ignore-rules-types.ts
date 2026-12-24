@@ -1,6 +1,6 @@
 export type IgnoreRuleKind = 'bookmark' | 'domain' | 'folder'
 
-export type IgnoreRuleAction =
+type IgnoreRuleAction =
   | 'clear'
   | 'remove'
 

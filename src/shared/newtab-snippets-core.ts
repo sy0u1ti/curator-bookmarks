@@ -3,19 +3,12 @@ import { foldSearchDiacritics, parseSimpleFilterQuery } from './text.js'
 
 export const NEWTAB_SNIPPETS_STORAGE_KEY = 'curatorNewtabSnippetsState'
 
-export const SNIPPET_CATEGORIES = ['all', 'command', 'template', 'prompt', 'other'] as const
+const SNIPPET_CATEGORIES = ['all', 'command', 'template', 'prompt', 'other'] as const
 
-export type SnippetCategoryFilter = (typeof SNIPPET_CATEGORIES)[number]
+type SnippetCategoryFilter = (typeof SNIPPET_CATEGORIES)[number]
 export type SnippetCategory = 'command' | 'template' | 'prompt' | 'other'
 
-export const EDITABLE_SNIPPET_CATEGORIES: readonly SnippetCategory[] = [
-  'command',
-  'template',
-  'prompt',
-  'other'
-]
-
-export const SNIPPET_CATEGORY_LABELS: Readonly<Record<SnippetCategoryFilter, string>> = {
+const SNIPPET_CATEGORY_LABELS: Readonly<Record<SnippetCategoryFilter, string>> = {
   all: '全部',
   command: '指令',
   template: '模板',
@@ -23,10 +16,10 @@ export const SNIPPET_CATEGORY_LABELS: Readonly<Record<SnippetCategoryFilter, str
   other: '其他'
 }
 
-export const MAX_SNIPPETS = 60
-export const MAX_SNIPPET_TITLE_LENGTH = 80
-export const MAX_SNIPPET_CONTENT_LENGTH = 2000
-export const MAX_SNIPPET_ID_LENGTH = 64
+const MAX_SNIPPETS = 60
+const MAX_SNIPPET_TITLE_LENGTH = 80
+const MAX_SNIPPET_CONTENT_LENGTH = 2000
+const MAX_SNIPPET_ID_LENGTH = 64
 
 const MAX_RAW_SNIPPETS_SCAN = 180
 const NON_WHITESPACE_CONTROL_PATTERN = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F-\u009F\u200B-\u200D\uFEFF]/g
@@ -67,7 +60,7 @@ function normalizeNullableTimestamp(raw: unknown): number | null {
   return Math.min(Number.MAX_SAFE_INTEGER, Math.floor(raw))
 }
 
-export function isSnippetCategory(value: unknown): value is SnippetCategory {
+function isSnippetCategory(value: unknown): value is SnippetCategory {
   return (
     value === 'command' ||
     value === 'template' ||
@@ -76,11 +69,11 @@ export function isSnippetCategory(value: unknown): value is SnippetCategory {
   )
 }
 
-export function isSnippetCategoryFilter(value: unknown): value is SnippetCategoryFilter {
+function isSnippetCategoryFilter(value: unknown): value is SnippetCategoryFilter {
   return value === 'all' || isSnippetCategory(value)
 }
 
-export function cleanSnippetTitle(raw: unknown): string {
+function cleanSnippetTitle(raw: unknown): string {
   if (typeof raw !== 'string') {
     return ''
   }
@@ -92,7 +85,7 @@ export function cleanSnippetTitle(raw: unknown): string {
     .trim()
 }
 
-export function cleanSnippetContent(raw: unknown): string {
+function cleanSnippetContent(raw: unknown): string {
   if (typeof raw !== 'string') {
     return ''
   }
@@ -104,7 +97,7 @@ export function cleanSnippetContent(raw: unknown): string {
     .trim()
 }
 
-export function cleanSnippetId(raw: unknown): string {
+function cleanSnippetId(raw: unknown): string {
   if (typeof raw !== 'string') {
     return ''
   }
@@ -113,7 +106,7 @@ export function cleanSnippetId(raw: unknown): string {
     .slice(0, MAX_SNIPPET_ID_LENGTH)
 }
 
-export function createDefaultNewtabSnippetsState(updatedAt = 0): NewtabSnippetsState {
+function createDefaultNewtabSnippetsState(updatedAt = 0): NewtabSnippetsState {
   return {
     version: 1,
     updatedAt: normalizeNonNegativeInt(updatedAt),
@@ -192,35 +185,6 @@ export function normalizeNewtabSnippetsState(raw: unknown): NewtabSnippetsState 
     updatedAt,
     items
   }
-}
-
-export function sortSnippets(items: readonly NewtabSnippetItem[]): NewtabSnippetItem[] {
-  return [...items].sort((left, right) => {
-    if (left.pinned !== right.pinned) {
-      return right.pinned ? 1 : -1
-    }
-    if (left.copyCount !== right.copyCount) {
-      return right.copyCount - left.copyCount
-    }
-    const leftLastCopied = left.lastCopiedAt ?? -1
-    const rightLastCopied = right.lastCopiedAt ?? -1
-    if (leftLastCopied !== rightLastCopied) {
-      return rightLastCopied - leftLastCopied
-    }
-    if (left.updatedAt !== right.updatedAt) {
-      return right.updatedAt - left.updatedAt
-    }
-    if (left.createdAt !== right.createdAt) {
-      return right.createdAt - left.createdAt
-    }
-    if (left.id < right.id) {
-      return -1
-    }
-    if (left.id > right.id) {
-      return 1
-    }
-    return 0
-  })
 }
 
 const SNIPPET_ACRONYM_TERM_RE = /^[a-z][a-z0-9]{1,23}$/

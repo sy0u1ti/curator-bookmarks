@@ -48,14 +48,14 @@ export async function getStorageUsage() {
   }
 }
 
-export interface StorageCompactionResult {
+interface StorageCompactionResult {
   prunedOrphanFullTexts: number
   compactedFullTexts: number
   compactedAutoBackups: number
   reclaimedBytes: number
 }
 
-export async function compactExtensionStorage(): Promise<StorageCompactionResult> {
+async function compactExtensionStorage(): Promise<StorageCompactionResult> {
   const [fullTextReport, backupReport] = await Promise.all([
     compactContentFullTextStorage().catch(() => ({ prunedOrphans: 0, compactedRecords: 0, reclaimedBytes: 0 })),
     compactStoredAutoBackups().catch(() => ({ compacted: 0, reclaimedBytes: 0 }))

@@ -2,7 +2,7 @@ import { createUiViewStoreSlice, useUiViewStoreSlice } from '../shared/ui-view-s
 import type { SettingsDrawerSection } from './settings-group-sync'
 
 export type NewtabSettingsSaveState = 'idle' | 'saving' | 'saved' | 'error'
-export type NewtabSettingsDrawerLayoutAction =
+type NewtabSettingsDrawerLayoutAction =
   | 'none'
   | 'focus-first-control'
   | 'focus-section'

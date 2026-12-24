@@ -1,7 +1,7 @@
-export type AvailabilityRunKind = 'full' | 'retest'
-export type AvailabilityRunPhase = 'authorizing' | 'running' | 'finalizing' | 'stopping'
+type AvailabilityRunKind = 'full' | 'retest'
+type AvailabilityRunPhase = 'authorizing' | 'running' | 'finalizing' | 'stopping'
 
-export interface AvailabilityRunSession {
+interface AvailabilityRunSession {
   id: string
   kind: AvailabilityRunKind
   phase: AvailabilityRunPhase

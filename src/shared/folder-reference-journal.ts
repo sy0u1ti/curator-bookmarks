@@ -6,7 +6,7 @@ import { NEWTAB_BOOKMARK_PREBOOT_LOCAL_KEY } from './newtab-privacy-mirror.js'
 import { getLocalStorage, setLocalStorage, withLocalStorageTransaction } from './storage.js'
 
 export const FOLDER_CLEANUP_REDIRECT_JOURNAL_KEY = 'curatorBookmarkFolderRedirectJournal'
-export const MAX_FOLDER_REDIRECT_JOURNAL_ENTRIES = 128
+const MAX_FOLDER_REDIRECT_JOURNAL_ENTRIES = 128
 
 const failedJournalMirrorByStorage = new WeakMap<object, FolderRedirectJournalState>()
 
@@ -45,7 +45,7 @@ export interface FolderRedirectJournalState {
   recreatedAliases: Record<string, string>
 }
 
-export interface FolderReferenceRetryStores {
+interface FolderReferenceRetryStores {
   newTab: boolean
   recent: boolean
   ignore: boolean
@@ -276,7 +276,7 @@ export function normalizeRedirectJournalState(raw: unknown): FolderRedirectJourn
   }
 }
 
-export function capRecreatedAliases(aliases: Record<string, string>): Record<string, string> {
+function capRecreatedAliases(aliases: Record<string, string>): Record<string, string> {
   return Object.fromEntries(Object.entries(aliases).slice(-MAX_FOLDER_REDIRECT_JOURNAL_ENTRIES))
 }
 

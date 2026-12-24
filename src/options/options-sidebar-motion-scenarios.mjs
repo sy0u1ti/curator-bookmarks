@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 
+/** @dynamic-entry */
 export async function runSidebarMotionScenarios(page, output) {
   const report = { checks: [], screenshots: [], traces: {} }
   const desktop = '.options-sidebar:not(.options-mobile-sidebar)'

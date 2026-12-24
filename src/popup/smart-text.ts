@@ -23,7 +23,7 @@ export function normalizeSmartError(error: unknown): string {
 }
 
 /** The AI may return a deep path; only its first five segments are kept. */
-export function splitSmartFolderPath(value: unknown): string[] {
+function splitSmartFolderPath(value: unknown): string[] {
   return splitAiFolderPath(value)
 }
 

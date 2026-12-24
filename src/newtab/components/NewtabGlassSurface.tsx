@@ -2,7 +2,7 @@ import type { ComponentPropsWithRef, ElementType } from 'react'
 import { GlassSurface, type GlassSurfaceProps } from '../../vendor/react-bits/GlassSurface'
 import { cx } from '../../ui/base/utils'
 
-export type NewtabGlassTone = 'surface' | 'panel' | 'chip'
+type NewtabGlassTone = 'surface' | 'panel' | 'chip'
 export type NewtabGlassSurfaceProps<T extends ElementType = 'div'> = GlassSurfaceProps<T> & {
   tone?: NewtabGlassTone
 }

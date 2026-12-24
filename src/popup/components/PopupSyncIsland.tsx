@@ -31,7 +31,7 @@ function loadWorkspace() {
   })
 }
 
-export function PopupSyncTrigger() {
+function PopupSyncTrigger() {
   const { status, error } = usePopupSyncStatus()
   const open = usePopupSyncOpen()
   if (!error && !status?.count) return null

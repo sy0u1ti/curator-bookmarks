@@ -165,7 +165,7 @@ export async function loadInboxState(): Promise<InboxState> {
   return normalizeInboxState(stored[STORAGE_KEYS.inboxState])
 }
 
-export async function saveInboxState(state: InboxState, transaction?: LocalStorageTransaction): Promise<InboxState> {
+async function saveInboxState(state: InboxState, transaction?: LocalStorageTransaction): Promise<InboxState> {
   const normalized = normalizeInboxState(state)
   await setLocalStorage({
     [STORAGE_KEYS.inboxState]: normalized

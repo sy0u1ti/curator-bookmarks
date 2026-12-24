@@ -4,7 +4,7 @@ import type {
 } from '../../shared/backup.js'
 import type { ActionFeedback } from '../../shared/action-feedback.js'
 
-export type BackupAction =
+type BackupAction =
   | 'export-backup'
   | 'export-html'
   | 'export-markdown'
@@ -22,10 +22,6 @@ export interface BackupActionDetail {
   file?: File
   backupId?: string
   mode?: BackupRestoreMode
-}
-
-export interface BackupPreviewState {
-  preview: BackupRestorePreview | null
 }
 
 export interface BackupControlsState {

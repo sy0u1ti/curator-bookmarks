@@ -21,7 +21,6 @@ export {
   confirmTabSessionsRootClaim,
   releaseProvisionalClaimWithoutDeleting,
   rollbackTabSessionsRootClaim,
-  type CleanupFailureDetail,
   type ProvisionalRootClaim
 }
 
@@ -49,14 +48,14 @@ export interface TabSessionBookmarkNode {
   children?: readonly TabSessionBookmarkNode[]
 }
 
-export interface SavedTabSessionTab {
+interface SavedTabSessionTab {
   id: string
   title: string
   url: string
   domain: string
 }
 
-export interface SavedTabSessionGroup {
+interface SavedTabSessionGroup {
   id: string
   title: string
   tabs: Array<{ id: string; title: string; url: string; domain: string }>
@@ -75,7 +74,7 @@ export interface SavedTabSessionSummary {
   ungroupedTabs: Array<{ id: string; title: string; url: string; domain: string }>
 }
 
-export interface RestoredTabSessionGroupResult {
+interface RestoredTabSessionGroupResult {
   title: string
   openedCount: number
   grouped: boolean
@@ -98,19 +97,19 @@ export interface LocatedTabSessionFolder {
   index?: number
 }
 
-export interface DeletedTabSessionBookmarkNode {
+interface DeletedTabSessionBookmarkNode {
   kind: 'bookmark'
   title: string
   url: string
 }
 
-export interface DeletedTabSessionFolderNode {
+interface DeletedTabSessionFolderNode {
   kind: 'folder'
   title: string
   children: DeletedTabSessionChildNode[]
 }
 
-export type DeletedTabSessionChildNode =
+type DeletedTabSessionChildNode =
   | DeletedTabSessionBookmarkNode
   | DeletedTabSessionFolderNode
 
@@ -165,7 +164,7 @@ export interface SaveWindowTabsDeps {
   getBookmarkTree?: () => Promise<readonly TabSessionBookmarkNode[]>
 }
 
-export interface ResolvedTabSessionsRootFolder {
+interface ResolvedTabSessionsRootFolder {
   folderId: string
   created: boolean
   folderTitle: string
@@ -291,11 +290,11 @@ export function buildTabSessionFolderTitle(date?: Date, prefix?: string): string
   return `${resolvedPrefix} ${year}-${month}-${day} ${hours}:${minutes}`
 }
 
-export function isTabSessionsRootFolderTitle(title: string | undefined): boolean {
+function isTabSessionsRootFolderTitle(title: string | undefined): boolean {
   return String(title ?? '').normalize('NFKC').trim() === TAB_SESSIONS_ROOT_FOLDER_TITLE
 }
 
-export function isTimestampedTabSessionTitle(title: string | undefined): boolean {
+function isTimestampedTabSessionTitle(title: string | undefined): boolean {
   const normalizedTitle = String(title ?? '').normalize('NFKC').trim()
   return TIMESTAMPED_TAB_SESSION_PATTERN.test(normalizedTitle)
 }

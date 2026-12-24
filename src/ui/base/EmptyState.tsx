@@ -2,7 +2,7 @@ import type { ReactNode } from 'react'
 import { Icon, type IconName } from '../icons/Icon'
 import { cx } from './utils'
 
-export type EmptyStateSize = 'page' | 'card' | 'inline'
+type EmptyStateSize = 'page' | 'card' | 'inline'
 
 export interface EmptyStateProps {
   actions?: ReactNode

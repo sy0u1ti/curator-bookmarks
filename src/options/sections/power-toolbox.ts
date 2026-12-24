@@ -27,7 +27,7 @@ import {
 import { extractDomain } from '../../shared/text.js'
 import type { BookmarkRecord, ExtractedBookmarkData, FolderRecord } from '../../shared/types.js'
 
-export const STALE_BOOKMARK_DAYS_THRESHOLD = 180
+const STALE_BOOKMARK_DAYS_THRESHOLD = 180
 export const STALE_BOOKMARKS_LIMIT = 12
 
 const MS_PER_DAY = 24 * 60 * 60 * 1000
@@ -42,7 +42,7 @@ export interface BookmarkInsightInputRecord {
   dateAdded?: number
 }
 
-export interface StaleBookmarkSummaryItem {
+interface StaleBookmarkSummaryItem {
   id: string
   title: string
   url: string

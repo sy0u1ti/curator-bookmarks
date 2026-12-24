@@ -22,15 +22,10 @@ import type { PopupBookmarkSelection, PopupFolderSortMode } from './popup-folder
 export interface PopupAutoAnalyzeStatusView {
   id?: string
   subject?: string
-  collapsed: boolean
   detail: string
   showHistory: boolean
   status: string | null
   title: string
-}
-
-export interface PopupAutoAnalyzeStatusActionDetail {
-  action: string
 }
 
 export interface PopupSearchChipView {
@@ -109,7 +104,7 @@ export interface PopupChromeActionDetail {
   value?: string
 }
 
-export interface PopupSearchFocusRequestDetail {
+interface PopupSearchFocusRequestDetail {
   select: boolean
 }
 
@@ -229,8 +224,7 @@ export interface PopupActivityActionDetail {
   activityId: string
 }
 
-export const EMPTY_POPUP_AUTO_ANALYZE_STATUS: PopupAutoAnalyzeStatusView = {
-  collapsed: true,
+const EMPTY_POPUP_AUTO_ANALYZE_STATUS: PopupAutoAnalyzeStatusView = {
   detail: '',
   showHistory: false,
   status: null,
@@ -241,19 +235,6 @@ export const EMPTY_POPUP_AUTO_ANALYZE_STATUS: PopupAutoAnalyzeStatusView = {
 // the tree loads. Start from the last loaded title so the caption, and the
 // toolbar wrapping it decides in a narrow side panel, does not change on load.
 const BOOKMARKS_BAR_TITLE_STORAGE_KEY = 'curatorPopupBookmarksBarTitle'
-const storedBookmarksBarTitle = readStoredBookmarksBarTitle()
-
-function readStoredBookmarksBarTitle(): string {
-  try {
-    return globalThis.localStorage?.getItem(BOOKMARKS_BAR_TITLE_STORAGE_KEY) || ''
-  } catch {
-    return ''
-  }
-}
-
-export function getInitialBookmarksBarTitle(): string {
-  return storedBookmarksBarTitle || '书签栏'
-}
 
 export function rememberBookmarksBarTitle(title: string): void {
   if (!title) {
@@ -268,7 +249,7 @@ export function rememberBookmarksBarTitle(title: string): void {
   }
 }
 
-export const EMPTY_POPUP_CHROME_VIEW: PopupChromeView = {
+const EMPTY_POPUP_CHROME_VIEW: PopupChromeView = {
   loadError: '',
   search: {
     ariaLabel: '关键词搜索书签标题、网址、标签或高级语法',
@@ -286,7 +267,7 @@ export const EMPTY_POPUP_CHROME_VIEW: PopupChromeView = {
   viewCaptionPending: false
 }
 
-export const EMPTY_POPUP_CONTENT_CHANGE_DETAIL: PopupContentChangeDetail = {
+const EMPTY_POPUP_CONTENT_CHANGE_DETAIL: PopupContentChangeDetail = {
   preserveScroll: false,
   state: {
     loading: true,
@@ -295,7 +276,7 @@ export const EMPTY_POPUP_CONTENT_CHANGE_DETAIL: PopupContentChangeDetail = {
   }
 }
 
-export const EMPTY_POPUP_MODALS_VIEW: PopupModalsView = {
+const EMPTY_POPUP_MODALS_VIEW: PopupModalsView = {
   active: null,
   aiProvider: { open: false },
   batchTag: {
@@ -400,7 +381,7 @@ export const EMPTY_POPUP_SMART_CLASSIFIER: PopupSmartClassifierViewModel = {
   suggestedTitle: ''
 }
 
-export function getEmptyPopupFolderPickerState(mode: PopupFolderPickerState['mode']): PopupFolderPickerState {
+function getEmptyPopupFolderPickerState(mode: PopupFolderPickerState['mode']): PopupFolderPickerState {
   return {
     empty: null,
     mode,
@@ -427,7 +408,6 @@ interface PopupViewStoreSnapshot {
 }
 
 interface PopupActionHandlers {
-  autoAnalyzeStatus?: (detail: PopupAutoAnalyzeStatusActionDetail) => void
   chrome?: (detail: PopupChromeActionDetail) => void
   content?: (detail: PopupContentActionDetail) => void
   folderPicker?: (detail: PopupFolderPickerActionDetail) => void
@@ -575,10 +555,6 @@ export function usePopupSmartClassifierView(): PopupSmartClassifierViewModel {
 
 export function dispatchPopupAutoAnalyzeStatusChange(state: PopupAutoAnalyzeStatusView): void {
   updatePopupViewStore({ autoAnalyzeStatus: { ...state } })
-}
-
-export function dispatchPopupAutoAnalyzeStatusAction(action: string): void {
-  popupActionHandlers.autoAnalyzeStatus?.({ action })
 }
 
 export function dispatchPopupSearchChipsChange(chips: PopupSearchChipView[]): void {

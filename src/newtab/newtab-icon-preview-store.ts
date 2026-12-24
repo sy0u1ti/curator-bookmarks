@@ -1,7 +1,7 @@
 import { createUiViewStoreSlice, useUiViewStoreSlice } from '../shared/ui-view-store.js'
 import type { IconLayoutPresetKey, IconSettings } from './icon-settings'
 
-export interface NewtabIconPreviewTile {
+interface NewtabIconPreviewTile {
   id: string
   iconSource: string
   mark: string

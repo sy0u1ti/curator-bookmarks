@@ -24,7 +24,7 @@ export function evidenceRows(value: unknown, field: 'results' | 'runs'): unknown
   return Array.isArray(list) ? list : []
 }
 
-export function sameCheckedBookmark(value: unknown, id: string, url: string): boolean {
+function sameCheckedBookmark(value: unknown, id: string, url: string): boolean {
   const row = asRow(value)
   return Boolean(id && url && text(row?.id) === id && text(row?.url) === url)
 }

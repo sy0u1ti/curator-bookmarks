@@ -14,7 +14,7 @@ export interface FolderDropRectLike {
   width: number
 }
 
-export type BookmarkFolderDropTargetKind = 'folder-card' | 'breadcrumb' | 'folder-header'
+type BookmarkFolderDropTargetKind = 'folder-card' | 'breadcrumb' | 'folder-header'
 
 export interface BookmarkFolderDropCandidate<T = unknown> {
   folderId: string
@@ -29,7 +29,7 @@ export interface BookmarkFolderDropTarget {
   kind: BookmarkFolderDropTargetKind
 }
 
-export const FOLDER_DROP_HOTZONE_RATIO = 0.7
+const FOLDER_DROP_HOTZONE_RATIO = 0.7
 
 const FOLDER_DROP_SELECTOR = '[data-folder-card-id], [data-folder-drop-id], [data-folder-drag-handle]'
 const OCCLUDING_OVERLAY_SELECTOR = [
@@ -61,7 +61,7 @@ export function isDropTargetOccludedInHitStack(
   return false
 }
 
-export function isPointInRect(
+function isPointInRect(
   x: number,
   y: number,
   rect: FolderDropRectLike

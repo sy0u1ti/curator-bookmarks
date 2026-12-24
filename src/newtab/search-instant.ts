@@ -2196,5 +2196,3 @@ export function resolveNewtabInstantSearch(
     return []
   }
 }
-
-export const evaluateInstantSearch = resolveNewtabInstantSearch

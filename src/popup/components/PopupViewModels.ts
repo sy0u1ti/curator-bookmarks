@@ -57,7 +57,7 @@ export interface PopupFolderPickerState {
   treeOptions?: PopupFolderTreeOptionViewModel[]
 }
 
-export interface PopupActionMenuItemViewModel {
+interface PopupActionMenuItemViewModel {
   action: string
   ariaLabel: string
   bookmarkId: string
@@ -141,7 +141,7 @@ export type PopupContentMainRowViewModel =
   | PopupContentBookmarkRowViewModel
   | PopupContentSearchResultViewModel
 
-export interface PopupBookmarkReorderViewModel {
+interface PopupBookmarkReorderViewModel {
   active: boolean
   announcement: string
   busy: boolean
@@ -230,7 +230,7 @@ export interface PopupSmartPageViewModel {
   fallbackIcon: string
 }
 
-export interface PopupSmartRecommendationViewModel {
+interface PopupSmartRecommendationViewModel {
   scoreLabel?: string
   reason?: string
   confidence: number

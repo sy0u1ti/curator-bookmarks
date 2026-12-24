@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type RefObject } from 'react'
 import type { SnapshotHeadingAnchor } from '../../shared/content-snapshot-reader.js'
 import { getMotionAwareScrollBehavior } from '../../shared/motion.js'
 
-export const SNAPSHOT_SECTION_VIEWPORT_BUFFER_PX = 16
+const SNAPSHOT_SECTION_VIEWPORT_BUFFER_PX = 16
 
 export interface SnapshotParagraphBox { id: string; top: number; bottom: number }
 export interface SnapshotSectionRange { index: number; start: number; end: number }

@@ -119,7 +119,7 @@ interface RoutingUndoSnapshot {
   createdFolderIds: string[]
 }
 
-export interface DomainRulesSectionProps {
+interface DomainRulesSectionProps {
   active?: boolean
 }
 
@@ -234,7 +234,7 @@ function buildBookmarkTreeUndoIndex(roots: readonly chrome.bookmarks.BookmarkTre
   return { nodeById, childCountByParentId }
 }
 
-export function DomainRulesSection({ active = true }: DomainRulesSectionProps = {}) {
+function DomainRulesSection({ active = true }: DomainRulesSectionProps = {}) {
   const [rules, setRules] = useState<BookmarkRoutingRule[]>([])
   const [loadingRules, setLoadingRules] = useState(true)
   const [savingRules, setSavingRules] = useState(false)

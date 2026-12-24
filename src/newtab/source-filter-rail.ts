@@ -1,8 +1,3 @@
-export interface SourceFilterSectionLike {
-  id: string
-  bookmarks?: ReadonlyArray<{ id?: string; url?: string }>
-}
-
 export function resolveNextSourceFilterFolderId(
   currentActiveId: string | null,
   clickedFolderId: string | null

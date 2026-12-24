@@ -7,7 +7,7 @@ export interface BookmarkHtmlNode {
   children?: BookmarkHtmlNode[]
 }
 
-export interface BookmarkHtmlMetadata {
+interface BookmarkHtmlMetadata {
   tags?: readonly string[]
   notes?: string
 }

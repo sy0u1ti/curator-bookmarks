@@ -38,7 +38,7 @@ export interface RoutingRuleMatch {
   needsTags: boolean
 }
 
-export interface RoutingRuleTagUndoEntry {
+interface RoutingRuleTagUndoEntry {
   ruleId: string
   originalIndex: number
   precedingRuleIds?: string[]

@@ -24,7 +24,7 @@ function formatError(error) {
   return error instanceof Error ? error.message : String(error)
 }
 
-export async function auditNetLogFile({
+async function auditNetLogFile({
   netLogPath,
   browserEngine,
   expectedLocalUrl,
@@ -61,7 +61,7 @@ export async function auditNetLogFile({
   }
 }
 
-export function collectCombinedErrors({
+function collectCombinedErrors({
   primaryError = null,
   cleanupErrors = [],
   runtimeErrors = [],
@@ -78,7 +78,7 @@ export function collectCombinedErrors({
   return errors.length === 1 ? errors[0] : new AggregateError(errors, `Multiple failures (${errors.length})`)
 }
 
-export async function withIsolatedTempDir(
+async function withIsolatedTempDir(
   prefix,
   fn,
   {
@@ -109,7 +109,7 @@ export async function withIsolatedTempDir(
   return result
 }
 
-export async function runSyncEditorAuditLifecycle({
+async function runSyncEditorAuditLifecycle({
   rootDir = process.cwd(),
   distDir = process.env.CURATOR_DIST_DIR || path.join(rootDir, 'dist'),
   startProxy = startLocalOutboundBlockingProxy,

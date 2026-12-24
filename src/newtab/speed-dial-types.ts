@@ -20,8 +20,3 @@ export interface BuildSpeedDialInput {
   bookmarks: SpeedDialBookmarkLike[] | Map<string, SpeedDialBookmarkLike>
   limit?: number
 }
-
-export interface SpeedDialEmptyState {
-  title: string
-  detail: string
-}

@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 
+/** @dynamic-entry */
 export async function runContinuityScenarios(page, origin, directory) {
   const report = { checks: [], failures: [], screenshots: [] }
   const check = async (name, run) => {

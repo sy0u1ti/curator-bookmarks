@@ -48,7 +48,7 @@ export interface ArchiveLibraryState {
   snapshotHasFullText: boolean
 }
 
-export interface ArchiveInboxCaptureResult {
+interface ArchiveInboxCaptureResult {
   id: string
   title: string
   url: string
@@ -315,7 +315,7 @@ export async function inspectArchiveSourceLibraryState(
   }
 }
 
-export async function ensureArchiveSourceBookmark(
+async function ensureArchiveSourceBookmark(
   source: { url: string; title?: string; existingBookmarkId?: string },
   deps: ArchiveLibraryDeps = {}
 ): Promise<{ bookmarkId: string; title: string; url: string; folderPath: string; created: boolean }> {

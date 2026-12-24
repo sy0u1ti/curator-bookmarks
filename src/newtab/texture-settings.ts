@@ -1,3 +1,4 @@
+/** @esbuild-test */
 export const TEXTURE_PRESETS = [
   { id: 'current', label: '线流', opacity: 0.18 },
   { id: 'settle', label: '错落', opacity: 0.18 },

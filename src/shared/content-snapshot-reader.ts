@@ -25,7 +25,7 @@ export interface SnapshotHeadingAnchor {
   paragraphId: string | null
 }
 
-export type BookmarkSnapshotReadStatus = 'ready' | 'summary-only' | 'empty'
+type BookmarkSnapshotReadStatus = 'ready' | 'summary-only' | 'empty'
 
 export interface BookmarkSnapshotDetail {
   status: BookmarkSnapshotReadStatus
@@ -439,7 +439,7 @@ function selectBestOrderedMatches(
   return result
 }
 
-export function splitSnapshotParagraphs(rawText: string, headings: readonly string[] = []): string[] {
+function splitSnapshotParagraphs(rawText: string, headings: readonly string[] = []): string[] {
   const normalized = String(rawText || '').replace(/\r\n?/g, '\n').trim()
   if (!normalized) {
     return []
@@ -536,7 +536,7 @@ export function splitLeadingHeadingFromParagraph(
   }
 }
 
-export function buildSnapshotReaderSegments(
+function buildSnapshotReaderSegments(
   rawText: string,
   headings: readonly string[],
   highlightTerms: readonly string[]
@@ -770,7 +770,7 @@ export async function loadBookmarkSnapshotDetail(
   }
 }
 
-export const SNAPSHOT_READING_PROGRESS_STORAGE_KEY = 'curator:snapshot-reading-progress:v1'
+const SNAPSHOT_READING_PROGRESS_STORAGE_KEY = 'curator:snapshot-reading-progress:v1'
 export const SNAPSHOT_READING_PROGRESS_MAX_ENTRIES = 64
 const SNAPSHOT_PROGRESS_MIN_RATIO = 0.03
 const SNAPSHOT_PROGRESS_DONE_RATIO = 0.98

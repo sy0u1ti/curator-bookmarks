@@ -1,9 +1,9 @@
 import { createUiViewStoreSlice, useUiViewStoreSlice } from '../shared/ui-view-store.js'
 import { DEFAULT_SEARCH_LAYOUT, normalizeSearchHeight, SEARCH_WIDTH_MAX_VW, SEARCH_WIDTH_MIN_VW } from './search-layout.js'
 
-export const NEWTAB_SEARCH_BACKGROUND_MIN = 52
-export const NEWTAB_SEARCH_BACKGROUND_DEFAULT = 60
-export const NEWTAB_SEARCH_BACKGROUND_MAX = 92
+const NEWTAB_SEARCH_BACKGROUND_MIN = 52
+const NEWTAB_SEARCH_BACKGROUND_DEFAULT = 60
+const NEWTAB_SEARCH_BACKGROUND_MAX = 92
 
 export interface NewtabSearchSettingsView {
   autoVerticalCenter: boolean

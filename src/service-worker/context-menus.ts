@@ -665,8 +665,6 @@ export function appendSelectionHighlightToNotes(
   return tryAppendHighlightClipToNotes(existingNotes, rawSelection, fragmentUrl, maxLength).notes
 }
 
-export const appendHighlightClipToNotes = appendSelectionHighlightToNotes
-
 function deriveTitleFromUrl(parsedUrl: URL): string {
   const host = parsedUrl.hostname.replace(/^www\./i, '')
   const rawPath = parsedUrl.pathname.replace(/\/+$/g, '')

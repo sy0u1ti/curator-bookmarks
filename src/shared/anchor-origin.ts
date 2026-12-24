@@ -18,7 +18,7 @@ export interface MenuAnchorOrigin {
   enterY: number
 }
 
-export interface CardAnchorOrigin {
+interface CardAnchorOrigin {
   origin: string
   originX: number
   originY: number
@@ -81,6 +81,7 @@ export function computeMenuAnchorOrigin(
   }
 }
 
+/** @esbuild-test */
 export function computeCardAnchoredOrigin(
   card: SurfaceBox,
   preview: SurfaceBox,

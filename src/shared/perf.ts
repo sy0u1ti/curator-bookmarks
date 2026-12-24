@@ -85,11 +85,3 @@ export function measureNow<T>(name: string, fn: () => T): T {
     }
   }
 }
-
-export function logCount(name: string, count: number): void {
-  if (!readPerfFlag()) {
-    return
-  }
-
-  perfConsole.log(`${PERF_LOG_PREFIX} ${name} count=${count}`)
-}

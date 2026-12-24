@@ -3,7 +3,7 @@ import {
   normalizeBookmarkTags
 } from '../shared/bookmark-tags.js'
 
-export interface PopupEditBookmarkDraftBookmark {
+interface PopupEditBookmarkDraftBookmark {
   title?: string
   url?: string
   parentId?: string

@@ -7,7 +7,7 @@ const manual = {
   strategy: 'default', nestedSync: true, failsafe: false,
 }
 
-export function createSyncTestDevice(page) {
+function createSyncTestDevice(page) {
   const send = message => page.evaluate(async message => {
     if (!chrome.runtime.getManifest().name.startsWith('Curator QA ')) throw new Error('QA only')
     const response = await chrome.runtime.sendMessage(message)
@@ -63,7 +63,7 @@ export function createSyncTestDevice(page) {
   return { page, send, list, profile, wait, sync, folder, add, remove, update, tree, recovery, control, alarm }
 }
 
-export async function runDirectionalMatrix(a, b, definition, note) {
+async function runDirectionalMatrix(a, b, definition, note) {
   const label = definition.name || definition.type
   const prefix = `https://curator-qa.invalid/${encodeURIComponent(label)}/`
   const folderA = await a.folder(`${label} A`), folderB = await b.folder(`${label} B`)
@@ -175,6 +175,7 @@ export async function runDirectionalMatrix(a, b, definition, note) {
   }
 }
 
+/** @dynamic-entry */
 export async function runSyncModeChecks(task, config) {
   const management = (await task.pages())[0] ?? await task.newPage()
   await management.goto('chrome://extensions/')

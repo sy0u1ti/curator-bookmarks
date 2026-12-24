@@ -38,9 +38,21 @@ const REPO_TSC_SCRIPT = path.join(
   'tsc'
 )
 
+const REPO_KNIP_SCRIPT = path.resolve(
+  path.dirname(createRequire(import.meta.url).resolve('knip')),
+  '..',
+  'bin',
+  'knip.js'
+)
+
 function resolveTscScriptPath(rootDir) {
   const localTsc = path.join(rootDir, 'node_modules', 'typescript', 'bin', 'tsc')
   return existsSync(localTsc) ? localTsc : REPO_TSC_SCRIPT
+}
+
+function resolveKnipScriptPath(rootDir) {
+  const localKnip = path.join(rootDir, 'node_modules', 'knip', 'bin', 'knip.js')
+  return existsSync(localKnip) ? localKnip : REPO_KNIP_SCRIPT
 }
 
 const compareLex = (left, right) => (left < right ? -1 : left > right ? 1 : 0)
@@ -289,7 +301,15 @@ function createVerifyStages({
           [tscScript, '--noEmit', '--noUnusedLocals', '--noUnusedParameters', '-p', tsconfigPath],
           { cwd: rootDir, env, shell: false }
         )
-        return tscResult.code
+        if (tscResult.code !== 0) return tscResult.code
+        const knipScript = resolveKnipScriptPath(rootDir)
+        log('[verify] run: knip')
+        const knipResult = await exec(process.execPath, [knipScript], {
+          cwd: rootDir,
+          env,
+          shell: false
+        })
+        return knipResult.code
       }
     }
   ]

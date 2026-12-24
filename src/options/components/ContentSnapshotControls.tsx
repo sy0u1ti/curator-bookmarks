@@ -4,10 +4,10 @@ import { SwitchControl } from '../../ui/base/Switch'
 import { StatusMessage } from '../../ui/base/StatusMessage'
 import {
   AI_SETTINGS_BODY_CLASS,
+  AI_SETTINGS_CARD_CLASS,
   AI_SETTINGS_COPY_CLASS,
   AI_SETTINGS_HEADER_CLASS,
   AI_SETTINGS_LOADING_SWITCH_CLASS,
-  AI_SETTINGS_NARROW_CARD_CLASS,
   AI_SETTINGS_READY_BODY_CLASS,
   AI_SETTINGS_ROW_CLASS,
   AI_SETTINGS_ROW_TITLE_CLASS,
@@ -29,7 +29,7 @@ export function ContentSnapshotControls() {
 
   return (
     <AiProviderCard
-      className={AI_SETTINGS_NARROW_CARD_CLASS}
+      className={AI_SETTINGS_CARD_CLASS}
       title={contentSnapshotTitle}
       description={<StatusMessage className={AI_SETTINGS_SUBTITLE_CLASS} reserve={contentSnapshotStatusReserve} tone={state.statusTone || 'neutral'}>
         {state.loading ? '正在读取本地设置…' : state.statusCopy || contentSnapshotDescription}

@@ -10,9 +10,9 @@ export const INBOX_WORKFLOW_STATUS_COPY = {
   analyze: '不受“自动分析”开关影响；分析失败时保留在待整理。'
 } as const
 
-export type FeatureSwitchStatusTone = 'muted' | 'success' | 'warning'
+type FeatureSwitchStatusTone = 'muted' | 'success' | 'warning'
 
-export type FeatureSettingKey =
+type FeatureSettingKey =
   | 'allowRemoteParsing'
   | 'autoAnalyzeBookmarks'
 

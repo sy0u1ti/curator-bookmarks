@@ -7,7 +7,6 @@ import {
   convertOfflineUnit,
   decodeBase64Utf8,
   encodeBase64Utf8,
-  evaluateInstantSearch,
   evaluateSafeMathExpression,
   generateStrongPassword,
   generateUuidV4,
@@ -615,7 +614,7 @@ describe('resolveNewtabInstantSearch', () => {
     const encodedUtf8 = encodeBase64Utf8(sampleUtf8)
     assert.equal(decodeBase64Utf8(encodedUtf8), sampleUtf8)
 
-    const b64EncodeItems = evaluateInstantSearch(`b64 ${sampleUtf8}`)
+    const b64EncodeItems = resolveNewtabInstantSearch(`b64 ${sampleUtf8}`)
     assert.equal(b64EncodeItems.length, 1)
     if (b64EncodeItems[0].kind === 'copy') {
       assert.equal(b64EncodeItems[0].copyValue, encodedUtf8)

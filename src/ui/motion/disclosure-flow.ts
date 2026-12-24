@@ -51,7 +51,3 @@ export function observeDisclosureFlow(panel: HTMLElement, sidePanel = false) {
   observer.observe(panel)
   return () => observer.disconnect()
 }
-
-export function connectDisclosureContent(inner: HTMLDivElement | null) {
-  if (inner?.parentElement) return observeDisclosureFlow(inner.parentElement)
-}

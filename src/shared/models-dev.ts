@@ -5,7 +5,7 @@ export const MODELS_DEV_ORIGIN = 'https://models.dev/*'
 export const MODELS_DEV_MAX_BYTES = 16 * 1024 * 1024
 export const MODELS_DEV_REFRESH_MS = 24 * 60 * 60 * 1000
 
-export type ModelsDevReasoningOption =
+type ModelsDevReasoningOption =
   | { type: 'effort'; values: string[] }
   | { type: 'toggle' }
   | { type: 'budget_tokens'; min?: number; max?: number }
@@ -28,7 +28,7 @@ export interface ModelsDevModel {
   cost?: { input?: number; output?: number; cacheRead?: number; cacheWrite?: number }
 }
 
-export interface ModelsDevProvider {
+interface ModelsDevProvider {
   id: string
   name: string
   api?: string

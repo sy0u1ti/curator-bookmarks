@@ -83,6 +83,7 @@ export function springSettled(
 /**
  * Computes the perceptual settling duration (seconds) of a spring transition
  * using the analytical solver (Motion `calcGeneratorDuration` pattern).
+ * @esbuild-test
  */
 export function estimateSpringDuration(
   distance: number,
@@ -109,6 +110,7 @@ export function estimateSpringDuration(
 /**
  * Apple iOS UIScrollView / Motion inertia projection:
  * estimates where a moving object will naturally come to rest under friction.
+ * @esbuild-test
  */
 export function projectSpringTarget(
   position: number,

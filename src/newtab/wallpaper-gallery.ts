@@ -91,7 +91,7 @@ export const WALLPAPER_CATEGORY_HOST_PERMISSIONS: Readonly<
   favorites: []
 }
 
-export const WALLPAPER_CATEGORY_DATA_SOURCES: Readonly<
+const WALLPAPER_CATEGORY_DATA_SOURCES: Readonly<
   Record<WallpaperGalleryCategoryId, string>
 > = {
   featured: '',

@@ -1,9 +1,6 @@
-import { CONTENT_SNAPSHOT_LOCAL_TEXT_LIMIT, STORAGE_KEYS } from './constants.js'
+import { CONTENT_SNAPSHOT_LOCAL_TEXT_LIMIT } from './constants.js'
 import { compressUtf8Gzip, decompressUtf8Gzip } from './gzip-codec.js'
-import {
-  setLocalStorage,
-  withLocalStorageTransaction
-} from './storage.js'
+import { withLocalStorageTransaction } from './storage.js'
 import {
   applyContentSnapshotRecordsDeltaInRepository,
   loadContentSnapshotIndexFromRepository,
@@ -11,7 +8,6 @@ import {
   updateContentSnapshotIndexInRepository
 } from './repositories/snapshot-repository.js'
 import {
-  buildContentSnapshotSearchMap,
   cleanContentSnapshotText as cleanText,
   normalizeContentSnapshotIndex,
   normalizeContentSnapshotSettings,
@@ -26,8 +22,6 @@ import type { BookmarkRecord } from './types.js'
 
 export {
   DEFAULT_CONTENT_SNAPSHOT_SETTINGS,
-  buildContentSnapshotSearchMap,
-  buildContentSnapshotSearchText,
   loadContentSnapshotIndex,
   loadContentSnapshotSettings,
   normalizeContentSnapshotIndex,
@@ -42,7 +36,7 @@ export type {
 export const HEAVY_USER_DB_NAME = 'curatorBookmarkHeavyUserData'
 export const HEAVY_USER_DB_VERSION = 2
 export const CONTENT_FULL_TEXT_STORE = 'contentFullText'
-export const AUTO_BACKUP_STORE = 'autoBackups'
+const AUTO_BACKUP_STORE = 'autoBackups'
 
 let contentSnapshotIndexWriteQueue: Promise<unknown> = Promise.resolve()
 interface ContentFullTextOperations {
@@ -140,14 +134,6 @@ export interface ContentSnapshotSaveInput {
   context: ContentSnapshotSourceContext
   settings?: ContentSnapshotSettings
   now?: number
-}
-
-export async function saveContentSnapshotSettings(settings: unknown): Promise<ContentSnapshotSettings> {
-  const normalized = normalizeContentSnapshotSettings(settings)
-  await setLocalStorage({
-    [STORAGE_KEYS.contentSnapshotSettings]: normalized
-  })
-  return normalized
 }
 
 export async function saveContentSnapshotFromContext({
@@ -379,28 +365,6 @@ export function buildContentSnapshotRecord({
   }
 }
 
-export async function buildContentSnapshotSearchMapWithFullText(
-  index: ContentSnapshotIndex,
-  options: { includeFullText?: boolean; isActive?: () => boolean } = {}
-): Promise<Map<string, string>> {
-  const searchMap = new Map<string, string>()
-  const records = Object.values(index.records)
-  for (let offset = 0; offset < records.length; offset += 128) {
-    if (options.isActive && !options.isActive()) return searchMap
-    const batch = records.slice(offset, offset + 128)
-    const light = buildContentSnapshotSearchMap({ ...index, records: Object.fromEntries(batch.map(record => [record.bookmarkId, record])) }, options)
-    const refs = options.includeFullText
-      ? batch.filter(record => record.fullTextStorage === 'idb' && record.fullTextRef).map(record => record.fullTextRef!) : []
-    const fullTexts = refs.length ? await contentFullTextOperations.getMany(refs) : new Map<string, string>()
-    for (const record of batch) {
-      const text = normalizeText(`${light.get(record.bookmarkId) || ''} ${fullTexts.get(record.fullTextRef || '') || ''}`)
-      if (text) searchMap.set(record.bookmarkId, text)
-    }
-    if (offset + 128 < records.length) await new Promise<void>(resolve => setTimeout(resolve, 0))
-  }
-  return searchMap
-}
-
 /** Body-only data: light metadata is already indexed and must not be appended twice. */
 export async function buildContentSnapshotFullTextMap(
   index: ContentSnapshotIndex,
@@ -423,10 +387,11 @@ export async function buildContentSnapshotFullTextMap(
   return output
 }
 
-export async function putContentFullText(record: ContentFullTextRecord): Promise<void> {
+async function putContentFullText(record: ContentFullTextRecord): Promise<void> {
   await putContentFullTexts([record])
 }
 
+/** @esbuild-test */
 export async function putContentFullTexts(records: ContentFullTextRecord[]): Promise<void> {
   const normalizedRecords = Array.from(new Map(
     records
@@ -500,7 +465,7 @@ export async function getContentFullText(snapshotId: string, ownerId?: string): 
   return await decodeStoredFullText(record)
 }
 
-export async function getContentFullTexts(snapshotIds: string[]): Promise<Map<string, string>> {
+async function getContentFullTexts(snapshotIds: string[]): Promise<Map<string, string>> {
   const uniqueSnapshotIds = Array.from(new Set(
     snapshotIds.flatMap(snapshotId => { const mappedResult = String(snapshotId || '').trim(); return mappedResult ? [mappedResult] : [] })
   ))
@@ -537,7 +502,7 @@ export async function getContentFullTexts(snapshotIds: string[]): Promise<Map<st
   return fullTexts
 }
 
-export async function deleteContentFullText(snapshotId: string): Promise<void> {
+async function deleteContentFullText(snapshotId: string): Promise<void> {
   await deleteContentFullTexts([snapshotId])
 }
 
@@ -581,7 +546,7 @@ export async function clearContentSnapshotFullTexts(): Promise<void> {
   })
 }
 
-export async function deleteContentFullTexts(snapshotIds: string[]): Promise<void> {
+async function deleteContentFullTexts(snapshotIds: string[]): Promise<void> {
   const normalizedSnapshotIds = Array.from(new Set(
     snapshotIds
       .map((snapshotId) => String(snapshotId || '').trim())

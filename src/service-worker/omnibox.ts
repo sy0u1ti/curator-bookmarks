@@ -235,7 +235,7 @@ function isPreparedOmniboxCandidate(
   return Boolean(entry && typeof entry === 'object' && 'prepared' in entry && entry.prepared === true)
 }
 
-export function prepareOmniboxCandidate(
+function prepareOmniboxCandidate(
   candidate: OmniboxBookmarkCandidate,
   options: { precomputePinyin?: boolean } = {}
 ): PreparedOmniboxCandidate | null {

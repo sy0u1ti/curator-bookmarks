@@ -14,7 +14,6 @@ import {
   normalizeBookmarkTags,
   normalizeBookmarkTagUrl,
   normalizeTagTextList,
-  saveBookmarkTagIndex,
   type BookmarkTagIndex,
   type BookmarkTagRecord
 } from './bookmark-tags.js'
@@ -45,7 +44,7 @@ export interface TagInventoryItem {
   bookmarkIds: string[]
 }
 
-export interface TagMutationUndoEntry {
+interface TagMutationUndoEntry {
   before: BookmarkTagRecord | null
   afterUpdatedAt: number
 }
@@ -94,7 +93,7 @@ export interface TagDeletePlan {
   normalizedTag: string
 }
 
-export interface TagMutationExecutionResult {
+interface TagMutationExecutionResult {
   previousIndex: BookmarkTagIndex
   nextIndex: BookmarkTagIndex
   affectedCount: number
@@ -221,7 +220,7 @@ export function buildTagSearchQuery(tag: string): string {
   return `tag:"${trimmedTag.replace(/"/g, '')}"`
 }
 
-export function cloneBookmarkTagIndex(index: BookmarkTagIndex | null | undefined): BookmarkTagIndex {
+function cloneBookmarkTagIndex(index: BookmarkTagIndex | null | undefined): BookmarkTagIndex {
   const normalized = normalizeBookmarkTagIndex(index)
   const clonedRecords: Record<string, BookmarkTagRecord> = {}
   for (const [recordKey, record] of Object.entries(normalized.records)) {
@@ -463,14 +462,6 @@ export function planTagDelete(
     affectedBookmarkIds,
     normalizedTag
   }
-}
-
-export async function applyTagIndexMutation(
-  nextIndex: BookmarkTagIndex,
-  options: TagMutationOptions = {}
-): Promise<BookmarkTagIndex> {
-  const updatedAt = options.now ?? (nextIndex.updatedAt || Date.now())
-  return saveBookmarkTagIndex(nextIndex, { updatedAt })
 }
 
 export async function restoreTagIndexMutation(

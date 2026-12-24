@@ -36,7 +36,7 @@ export function TaskPanel({ hidden, sectionKey }: OptionsPanelVisibilityProps & 
   return <RecyclePanel hidden={hidden} />
 }
 
-export function HistoryPanel({ hidden }: OptionsPanelVisibilityProps) {
+function HistoryPanel({ hidden }: OptionsPanelVisibilityProps) {
   return (
     <section id="history" className={OPTION_PANEL_CLASS} aria-labelledby="history-title" hidden={hidden}>
       <OptionPanelHeader titleId="history-title" title="检测历史" />
@@ -48,7 +48,7 @@ export function HistoryPanel({ hidden }: OptionsPanelVisibilityProps) {
   )
 }
 
-export function BackupPanel({ hidden }: OptionsPanelVisibilityProps) {
+function BackupPanel({ hidden }: OptionsPanelVisibilityProps) {
   return (
     <section id="backup" className={OPTION_PANEL_SETTINGS_CLASS} aria-labelledby="backup-title" hidden={hidden}>
       <OptionPanelHeader titleId="backup-title" title="数据与备份" />
@@ -58,7 +58,7 @@ export function BackupPanel({ hidden }: OptionsPanelVisibilityProps) {
   )
 }
 
-export function RedirectsPanel({ hidden }: OptionsPanelVisibilityProps) {
+function RedirectsPanel({ hidden }: OptionsPanelVisibilityProps) {
   return (
     <section id="redirects" className={OPTION_PANEL_CLASS} aria-labelledby="redirects-title" hidden={hidden}>
       <OptionPanelHeader titleId="redirects-title" title="网址更新" />
@@ -70,7 +70,7 @@ export function RedirectsPanel({ hidden }: OptionsPanelVisibilityProps) {
   )
 }
 
-export function DuplicatesPanel({ hidden }: OptionsPanelVisibilityProps) {
+function DuplicatesPanel({ hidden }: OptionsPanelVisibilityProps) {
   return (
     <section id="duplicates" className={OPTION_PANEL_CLASS} aria-labelledby="duplicates-title" hidden={hidden}>
       <OptionPanelHeader titleId="duplicates-title" title="重复书签检测" />
@@ -82,7 +82,7 @@ export function DuplicatesPanel({ hidden }: OptionsPanelVisibilityProps) {
   )
 }
 
-export function IgnoreRulesPanel({ hidden }: OptionsPanelVisibilityProps) {
+function IgnoreRulesPanel({ hidden }: OptionsPanelVisibilityProps) {
   return (
     <section id="ignore" className={OPTION_PANEL_CLASS} aria-labelledby="ignore-title" hidden={hidden}>
       <OptionPanelHeader titleId="ignore-title" title="忽略规则" />
@@ -92,7 +92,7 @@ export function IgnoreRulesPanel({ hidden }: OptionsPanelVisibilityProps) {
   )
 }
 
-export function RecyclePanel({ hidden }: OptionsPanelVisibilityProps) {
+function RecyclePanel({ hidden }: OptionsPanelVisibilityProps) {
   return (
     <section id="recycle" className={OPTION_PANEL_CLASS} aria-labelledby="recycle-title" hidden={hidden}>
       <OptionPanelHeader titleId="recycle-title" title="回收站" />

@@ -48,8 +48,6 @@ export const AI_PROVIDER_MODEL_SELECT_HOST_CLASS =
 export const AI_PROVIDER_EFFORT_HOST_CLASS =
   'ai-provider-effort-host flex min-h-[42px] min-w-0 w-full items-center [&>*]:w-full'
 
-export const AI_PROVIDER_HINTS_CLASS = 'flex min-w-0 flex-col gap-1.5'
-
 export const AI_PROVIDER_SELECT_HOST_CLASS = 'min-w-0'
 
 export const AI_PROVIDER_SELECT_ROOT_CLASS = 'w-full'
@@ -60,37 +58,11 @@ export const AI_PROVIDER_SELECT_TRIGGER_CLASS =
 export const AI_PROVIDER_FETCH_BUTTON_CLASS =
   'min-h-[40px] min-w-[116px] flex-none whitespace-nowrap px-3.5'
 
-export const AI_PROVIDER_CHECK_CLASS =
-  'inline-flex w-fit cursor-pointer items-center gap-2 text-xs text-ds-text-secondary'
-
-export const AI_PROVIDER_CONNECTIVITY_CLASS =
-  'relative m-0 pl-[18px] text-[13px] font-medium leading-[1.65] before:absolute before:left-0 before:top-[7px] before:size-2 before:rounded-full'
-
-export const AI_PROVIDER_CONNECTIVITY_TONE_CLASS: Record<string, string> = {
-  danger: 'text-ds-danger-text before:bg-ds-danger',
-  muted: 'text-ds-text-muted before:bg-ds-text-disabled',
-  success: 'text-ds-success-text before:bg-ds-success',
-  warning: 'text-ds-warning-text before:bg-ds-warning'
-}
-
 export const AI_PROVIDER_ACTIONS_CLASS =
   'mt-2 grid grid-cols-[minmax(0,1fr)_auto] items-center gap-4 border-t border-ds-border-subtle pt-5 max-[520px]:grid-cols-1'
 
 export const AI_PROVIDER_ACTION_BUTTONS_CLASS =
   'ml-auto flex items-center justify-end gap-2.5'
-
-export const AI_PROVIDER_SAVE_STATE_CLASS =
-  'relative inline-flex min-h-[34px] items-center rounded-full pl-[18px] text-[13px] font-semibold before:absolute before:left-0 before:size-2 before:rounded-full'
-
-export const AI_PROVIDER_SAVE_TONE_CLASS: Record<string, string> = {
-  danger: 'text-ds-danger-text before:bg-ds-danger',
-  muted: 'text-ds-text-muted before:bg-ds-text-disabled',
-  success: 'text-ds-success-text before:bg-ds-success',
-  warning: 'text-ds-warning-text before:bg-ds-warning'
-}
-
-export const AI_PROVIDER_FIELD_TIP_CLASS =
-  'm-0 text-[13px] leading-[1.7] text-ds-text-muted'
 
 export const AI_PROVIDER_ADVANCED_CLASS =
   'mt-0 pt-1'
@@ -133,12 +105,6 @@ export const AI_PROVIDER_DIALOG_ACTIONS_CLASS =
 
 export const AI_PROVIDER_DIALOG_CLOSE_CLASS =
   'inline-flex h-9 items-center justify-center gap-2 rounded-ds-sm border border-ds-border bg-ds-surface-2 px-3 text-sm font-medium leading-none text-ds-text-primary outline-none transition-colors hover:border-ds-border-hover hover:bg-ds-hover focus-visible:border-ds-border-hover focus-visible:bg-ds-hover focus-visible:shadow-ds-focus'
-
-export const AI_CONFIG_LINK_CLASS =
-  'inline-flex min-h-10 cursor-pointer appearance-none items-center justify-center rounded-ds-sm border px-4 text-xs font-medium leading-[1.2] no-underline transition-colors focus-visible:outline-none'
-
-export const AI_CONFIG_LINK_DEFAULT_CLASS =
-  'border-ds-border bg-ds-surface-2 text-ds-text-primary hover:border-ds-border-hover hover:bg-ds-hover focus-visible:border-ds-border-hover focus-visible:bg-ds-hover'
 
 export function aiProviderToneClass(tone: string | undefined, classes: Record<string, string>) {
   return classes[tone || 'muted'] || classes.muted || ''

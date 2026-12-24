@@ -21,16 +21,7 @@ import { writeClipboardText } from '../../shared/clipboard'
 import { downloadBlobFile } from '../../shared/download'
 import { Button } from '../base/Button'
 import { Checkbox } from '../base/Checkbox'
-import { CloseButton } from '../base/CloseButton'
-import {
-  DialogBackdrop,
-  DialogBody,
-  DialogFooter,
-  DialogHeader,
-  DialogOverlay,
-  DialogPanel,
-  DialogTitle
-} from '../base/Dialog'
+import { DialogBody, DialogFooter } from '../base/Dialog'
 import { Select, type SelectOption } from '../base/Select'
 import { SkeletonList } from '../base/SkeletonList'
 import { StableLabel, StatusMessage } from '../base/StatusMessage'
@@ -75,12 +66,6 @@ function getMatchingAiContextPackSnapshot(
     return lastBuiltAiContextPackSnapshot
   }
   return null
-}
-
-export interface AiContextPackDialogProps extends AiContextPackDialogContentProps {
-  onOpenChange: (open: boolean) => void
-  onOpenChangeComplete?: (open: boolean) => void
-  compact?: boolean
 }
 
 type ResourceLoadState = 'idle' | 'loading' | 'ready' | 'error'
@@ -902,70 +887,5 @@ export function AiContextPackDialogContent({
         {actionButtons}
       </DialogFooter>
     </>
-  )
-}
-
-export function AiContextPackDialog({
-  open,
-  onOpenChange,
-  onOpenChangeComplete,
-  scopeLabel,
-  bookmarks,
-  compact = false,
-  portalContainer
-}: AiContextPackDialogProps) {
-  const validItemCount = useMemo(
-    () => countValidAiContextPackBookmarks(bookmarks),
-    [bookmarks]
-  )
-
-  return (
-    <DialogOverlay
-      open={open}
-      onOpenChange={onOpenChange}
-      onOpenChangeComplete={onOpenChangeComplete}
-      modal
-      keepMounted={false}
-      portalContainer={portalContainer ?? undefined}
-      className={cx(
-        'fixed inset-0 z-[10120] flex items-center justify-center',
-        compact ? 'p-2' : 'p-5',
-        !open && 'pointer-events-none'
-      )}
-    >
-      <DialogBackdrop className="absolute inset-0 bg-ds-overlay" />
-      <DialogPanel
-        id="ai-context-pack-dialog"
-        className={cx(
-          'ds-modal-surface @container/pack relative z-10 flex min-h-0 w-full flex-col overflow-hidden text-ds-text-primary outline-none',
-          compact
-            ? 'max-h-[calc(100dvh-16px)] max-w-[min(560px,calc(100vw-16px))] rounded-ds-md p-3.5'
-            : 'max-h-[min(86dvh,760px)] max-w-[min(680px,calc(100vw-24px))] rounded-ds-workspace ds-inset-workspace'
-        )}
-      >
-        <DialogHeader className="flex shrink-0 items-start justify-between gap-2 border-b border-ds-border-subtle pb-3">
-          <div className="flex min-w-0 flex-1 items-center gap-2.5">
-            <span className="inline-flex size-7 shrink-0 items-center justify-center rounded-ds-sm bg-ds-accent-soft text-ds-accent-text" aria-hidden="true">
-              <Icon name="Package" size={15} />
-            </span>
-            <div className="grid min-w-0 flex-1 gap-0.5">
-              <DialogTitle as="h2" className="m-0 truncate text-sm font-semibold leading-snug text-ds-text-primary">
-                打包给 AI
-              </DialogTitle>
-              <span className="truncate text-xs text-ds-text-muted">
-                {scopeLabel || '已选书签'} · {validItemCount} 条有效网址
-              </span>
-            </div>
-          </div>
-          <CloseButton label="关闭 AI 资料打包" size="icon-sm" variant="ghost" iconSize={15} onClick={() => onOpenChange(false)} />
-        </DialogHeader>
-        <AiContextPackDialogContent
-          open={open}
-          scopeLabel={scopeLabel}
-          bookmarks={bookmarks}
-          portalContainer={portalContainer}
-        />
-      </DialogPanel>
-    </DialogOverlay>
   )
 }

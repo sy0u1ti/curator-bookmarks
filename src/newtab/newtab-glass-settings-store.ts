@@ -9,7 +9,6 @@ import {
   normalizeGlassSettings,
   readGlassSettingsCache,
   type NewtabGlassPresetKey,
-  type NewtabGlassSettingKey,
   type NewtabGlassSettings
 } from './glass-settings.js'
 
@@ -17,17 +16,15 @@ interface GlassSettingsView {
   settings: NewtabGlassSettings
   ready: boolean
   saveState: 'idle' | 'saving' | 'saved' | 'error'
-  canUndo: boolean
 }
 const store = createUiViewStoreSlice<GlassSettingsView>('newtab', 'glass-settings', {
-  settings: { ...DEFAULT_GLASS_SETTINGS }, ready: false, saveState: 'idle', canUndo: false
+  settings: { ...DEFAULT_GLASS_SETTINGS }, ready: false, saveState: 'idle'
 })
 let started = false
 let generation = 0
 let saveTimer: ReturnType<typeof setTimeout> | undefined
 let writeQueue: Promise<void> = Promise.resolve()
 let closing = false
-let editBaseline: NewtabGlassSettings | null = null
 
 function writeSettings(settings: NewtabGlassSettings): Promise<void> {
   // This is one complete, atomic storage value. Do not wait for the shared
@@ -42,7 +39,7 @@ function writeSettings(settings: NewtabGlassSettings): Promise<void> {
 }
 
 function publish(settings: NewtabGlassSettings, saveState: GlassSettingsView['saveState'], ready = true): void {
-  store.setState({ settings, ready, saveState, canUndo: Boolean(editBaseline && JSON.stringify(editBaseline) !== JSON.stringify(settings)) })
+  store.setState({ settings, ready, saveState })
   applyGlassSettingsCss(settings)
   try { localStorage.setItem(GLASS_SETTINGS_CACHE_KEY, JSON.stringify(settings)) } catch { /* Chrome storage remains authoritative. */ }
 }
@@ -106,22 +103,7 @@ function update(next: NewtabGlassSettings): void {
   if (saveTimer) clearTimeout(saveTimer)
   saveTimer = setTimeout(() => { saveTimer = undefined; persist() }, 180)
 }
-export function changeNewtabGlassSetting(key: NewtabGlassSettingKey, value: number): void {
-  const current = store.getState().settings
-  const next = normalizeGlassSettings({ ...current, [key]: value })
-  if (next[key] !== current[key]) update(next)
-}
-export function resetNewtabGlassSettings(): void { update({ ...DEFAULT_GLASS_SETTINGS }) }
 
 export function applyNewtabGlassPreset(preset: NewtabGlassPresetKey): void {
   update({ ...GLASS_STYLE_PRESETS[preset] })
-}
-
-export function beginNewtabGlassEditSession(): void {
-  editBaseline = { ...store.getState().settings }
-  store.setState({ ...store.getState(), canUndo: false })
-}
-
-export function undoNewtabGlassEditSession(): void {
-  if (editBaseline && store.getState().ready) update({ ...editBaseline })
 }

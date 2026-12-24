@@ -45,7 +45,8 @@ export const STORAGE_KEYS = {
   contentSnapshotSettings: 'curatorBookmarkContentSnapshotSettings',
   contentSnapshotIndex: 'curatorBookmarkContentSnapshotIndex',
   recentTargetFolderIds: 'curatorBookmarkRecentTargetFolderIds',
-  backupRestoredAt: 'curatorBookmarkBackupRestoredAt'
+  backupRestoredAt: 'curatorBookmarkBackupRestoredAt',
+  storageUsageRefreshedAt: 'curatorBookmarkStorageUsageRefreshedAt'
 } as const
 
 export const BOOKMARK_ADD_HISTORY_LIMIT = 200

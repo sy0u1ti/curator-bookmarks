@@ -110,7 +110,7 @@ export function recordAiGenerationFailure(
   }
 }
 
-export function isImmediateAiGenerationFailure(error: unknown): boolean {
+function isImmediateAiGenerationFailure(error: unknown): boolean {
   if (!error || typeof error !== 'object') {
     return false
   }
