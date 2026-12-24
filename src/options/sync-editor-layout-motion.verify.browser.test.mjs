@@ -78,6 +78,37 @@ export function collectCombinedErrors({
   return errors.length === 1 ? errors[0] : new AggregateError(errors, `Multiple failures (${errors.length})`)
 }
 
+export async function withIsolatedTempDir(
+  prefix,
+  fn,
+  {
+    createDir = () => createExclusiveIsolatedDir(process.cwd(), createIsolatedRunId(prefix)),
+    cleanupDir = cleanupIsolatedRunDir
+  } = {}
+) {
+  let tmpDir = null
+  let result
+  let primaryError = null
+  const cleanupErrors = []
+  try {
+    tmpDir = await createDir()
+    result = await fn(tmpDir)
+  } catch (error) {
+    primaryError = error
+  } finally {
+    if (tmpDir !== null) {
+      try {
+        await cleanupDir(tmpDir)
+      } catch (error) {
+        cleanupErrors.push(error)
+      }
+    }
+  }
+  const combined = collectCombinedErrors({ primaryError, cleanupErrors })
+  if (combined) throw combined
+  return result
+}
+
 export async function runSyncEditorAuditLifecycle({
   rootDir = process.cwd(),
   distDir = process.env.CURATOR_DIST_DIR || path.join(rootDir, 'dist'),
@@ -300,8 +331,19 @@ async function assertTabFocusesNameInput(page, phaseLabel) {
   assert.equal(state.inBody, true, `${phaseLabel}: Tab-focused Name input must be visible inside dialog body`)
 }
 
-async function assertTabBypassesPanel(page, phaseLabel, { requireEndingActive = false } = {}) {
-  for (const key of ['Tab', 'Shift+Tab']) {
+async function assertTabBypassesPanel(page, phaseLabel, { requireEndingActive = false, expectedNextButtonText = '取消' } = {}) {
+  const startOnTrigger = await page.evaluate((dialogSelector) => {
+    const dialog = document.querySelector(dialogSelector)
+    const trigger = [...(dialog?.querySelectorAll('button') || [])].find((btn) => btn.textContent?.trim() === '高级')
+    return Boolean(trigger && document.activeElement === trigger)
+  }, DIALOG)
+  assert.equal(startOnTrigger, true, `${phaseLabel}: keyboard traversal must start from 高级 trigger`)
+
+  const steps = [
+    { key: 'Tab', expectNext: true },
+    { key: 'Shift+Tab', expectNext: false }
+  ]
+  for (const step of steps) {
     const beforeEnding = await page.evaluate((dialogSelector) => {
       const panel = document.querySelector(`${dialogSelector} .t-acc-panel`)
       return Boolean(
@@ -309,14 +351,17 @@ async function assertTabBypassesPanel(page, phaseLabel, { requireEndingActive = 
           panel.getAnimations({ subtree: true }).some((anim) => anim.playState === 'running')
       )
     }, DIALOG)
-    await page.keyboard.press(key)
+    await page.keyboard.press(step.key)
     const state = await page.evaluate((dialogSelector) => {
       const dialog = document.querySelector(dialogSelector)
       const panel = dialog?.querySelector('.t-acc-panel')
+      const trigger = [...(dialog?.querySelectorAll('button') || [])].find((btn) => btn.textContent?.trim() === '高级')
       const active = document.activeElement
       return {
         isBody: active === document.body || active === document.documentElement || !active,
         insidePanel: Boolean(panel && active && panel.contains(active)),
+        onTrigger: Boolean(trigger && active === trigger),
+        activeText: active?.textContent?.trim() || '',
         endingActive: Boolean(
           panel?.hasAttribute('data-ending-style') &&
             panel.getAnimations({ subtree: true }).some((anim) => anim.playState === 'running')
@@ -325,10 +370,28 @@ async function assertTabBypassesPanel(page, phaseLabel, { requireEndingActive = 
       }
     }, DIALOG)
     if (requireEndingActive) {
-      assert.equal(beforeEnding && state.endingActive, true, `${phaseLabel} (${key}): collapse ending animation must stay running across keystroke`)
+      assert.equal(
+        beforeEnding && state.endingActive,
+        true,
+        `${phaseLabel} (${step.key}): collapse ending animation must stay running across keystroke`
+      )
     }
-    assert.equal(state.insidePanel, false, `${phaseLabel} (${key}): focus must not enter collapsed/closing panel`)
-    assert.equal(state.isBody, false, `${phaseLabel} (${key}): focus must not fall to body (got ${state.tag})`)
+    assert.equal(state.insidePanel, false, `${phaseLabel} (${step.key}): focus must not enter collapsed/closing panel`)
+    assert.equal(state.isBody, false, `${phaseLabel} (${step.key}): focus must not fall to body (got ${state.tag})`)
+    if (step.expectNext) {
+      assert.equal(state.onTrigger, false, `${phaseLabel} (Tab): focus must advance past 高级 trigger instead of staying put`)
+      assert.equal(
+        state.activeText,
+        expectedNextButtonText,
+        `${phaseLabel} (Tab): focus must land on "${expectedNextButtonText}" button, got "${state.activeText}" (${state.tag})`
+      )
+    } else {
+      assert.equal(
+        state.onTrigger,
+        true,
+        `${phaseLabel} (Shift+Tab): focus must return to 高级 trigger, got "${state.activeText}" (${state.tag})`
+      )
+    }
   }
 }
 
@@ -389,12 +452,14 @@ test('sync profile editor uses compact checkbox spacing, inert-safe collapse, an
         const nameInput = dialog?.querySelector('.t-acc-panel input[placeholder*="可选"]')
         const focusedBeforeCollapse = document.activeElement === nameInput
         trigger?.click()
+        const focusReturnedSynchronously = document.activeElement === trigger
         await new Promise((resolve) => requestAnimationFrame(resolve))
         await new Promise((resolve) => requestAnimationFrame(resolve))
         const anims = panel?.getAnimations({ subtree: true }) || []
         for (const anim of anims) anim.playbackRate = 0.05
         return {
           focusedBeforeCollapse,
+          focusReturnedSynchronously,
           inert: Boolean(panel?.inert),
           focusReturnedToTrigger: document.activeElement === trigger,
           attrs: {
@@ -408,8 +473,9 @@ test('sync profile editor uses compact checkbox spacing, inert-safe collapse, an
         }
       }, DIALOG)
       assert.equal(collapseStart.focusedBeforeCollapse, true, 'Name input must still hold focus right before collapse click')
+      assert.equal(collapseStart.focusReturnedSynchronously, true, 'focus must return synchronously to 高级 trigger upon collapse click')
       assert.equal(collapseStart.inert, true, 'panel must become inert immediately upon collapse request')
-      assert.equal(collapseStart.focusReturnedToTrigger, true, 'focus inside panel must return directly to 高级 trigger')
+      assert.equal(collapseStart.focusReturnedToTrigger, true, 'focus must remain on 高级 trigger after collapse commit')
       assert.equal(collapseStart.endingActive, true, `collapse ending transition must be running after trigger click: ${JSON.stringify(collapseStart)}`)
       await assertTabBypassesPanel(page, 'collapse-ending', { requireEndingActive: true })
 
@@ -502,13 +568,20 @@ test('sync profile editor uses compact checkbox spacing, inert-safe collapse, an
         const dialog = document.querySelector(dialogSelector)
         const trigger = [...(dialog?.querySelectorAll('button') || [])].find((btn) => btn.textContent?.trim() === '高级')
         const panel = dialog?.querySelector('.t-acc-panel')
+        const nameInput = dialog?.querySelector('.t-acc-panel input[placeholder*="可选"]')
+        const focusedBeforeCollapse = document.activeElement === nameInput
         trigger?.click()
+        const focusReturnedSynchronously = document.activeElement === trigger
         await new Promise((resolve) => requestAnimationFrame(resolve))
         return {
+          focusedBeforeCollapse,
+          focusReturnedSynchronously,
           inert: Boolean(panel?.inert),
           focusReturnedToTrigger: document.activeElement === trigger
         }
       }, DIALOG)
+      assert.equal(reducedCollapseStart.focusedBeforeCollapse, true)
+      assert.equal(reducedCollapseStart.focusReturnedSynchronously, true)
       assert.equal(reducedCollapseStart.inert, true)
       assert.equal(reducedCollapseStart.focusReturnedToTrigger, true)
       await waitForAnimations(page, `${DIALOG} .t-acc-panel`)
@@ -573,8 +646,7 @@ test('runSyncEditorAuditLifecycle cleans up acquired proxy and aggregates errors
 
 test('auditNetLogFile rejects missing path, missing file, bad JSON, empty events, missing probe, and accepts valid probe', async () => {
   const probeUrl = 'http://127.0.0.1:45678/fixture/probe'
-  const tmpDir = await createExclusiveIsolatedDir(process.cwd(), createIsolatedRunId('netlog-audit'))
-  try {
+  await withIsolatedTempDir('netlog-audit', async (tmpDir) => {
     const badJsonPath = path.join(tmpDir, 'bad.json')
     const emptyEventsPath = path.join(tmpDir, 'empty-events.json')
     const missingProbePath = path.join(tmpDir, 'missing-probe.json')
@@ -629,9 +701,48 @@ test('auditNetLogFile rejects missing path, missing file, bad JSON, empty events
     })
     assert.deepEqual(validErrors, [])
     assert.deepEqual(validOutbound, [])
-  } finally {
-    await cleanupIsolatedRunDir(tmpDir)
-  }
+  })
+})
+
+test('withIsolatedTempDir preserves both primary assertion failure and cleanup error in AggregateError', async () => {
+  let cleanupCalls = 0
+  await assert.rejects(
+    withIsolatedTempDir(
+      'netlog-dual-fail',
+      async () => {
+        throw new Error('PRIMARY_NETLOG_ASSERT_ERR')
+      },
+      {
+        createDir: async () => '/fake/tmp-netlog-dir',
+        cleanupDir: async () => {
+          cleanupCalls += 1
+          throw new Error('CLEANUP_NETLOG_ERROR')
+        }
+      }
+    ),
+    (error) => {
+      assert.ok(error instanceof AggregateError)
+      const messages = error.errors.map((err) => err.message).join(' | ')
+      assert.match(messages, /PRIMARY_NETLOG_ASSERT_ERR/)
+      assert.match(messages, /CLEANUP_NETLOG_ERROR/)
+      return true
+    }
+  )
+  assert.equal(cleanupCalls, 1)
+
+  await assert.rejects(
+    withIsolatedTempDir(
+      'netlog-cleanup-only-fail',
+      async () => 'ok',
+      {
+        createDir: async () => '/fake/tmp-netlog-dir-2',
+        cleanupDir: async () => {
+          throw new Error('CLEANUP_ONLY_ERROR')
+        }
+      }
+    ),
+    /CLEANUP_ONLY_ERROR/
+  )
 })
 
 test('runSyncEditorAuditLifecycle aggregates main, close, late page/SW, proxy, and netlog errors via real callbacks', async () => {
