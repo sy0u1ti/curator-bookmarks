@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import path from 'node:path'
 import { test } from 'node:test'
-import { formatError, withIsolatedT19Session, withManagedPage } from './t19-browser-harness.mjs'
+import { formatError, resetLibraryState, withIsolatedT19Session, withManagedPage } from './t19-browser-harness.mjs'
 
 test('T19: tag manager loading state machine distinguishes deferred, loading, error, empty, and populated states with verbatim copy', async () => {
   const mod = await import('./components/tag-manager-loading-state.ts')
@@ -417,4 +417,167 @@ test('T19 contracts: loadPowerToolboxLibrarySnapshot reads fresh tree and TagMan
   )
   assert.ok(!loadCatchBlock.includes('formatErrorReason('), 'TagManagerPanel refresh catch must not leak raw English error text')
   assert.ok(loadCatchBlock.includes('T19_LOAD_ERROR_DESC'), 'TagManagerPanel refresh catch must use approved Chinese copy')
+})
+
+test('T19 harness: withManagedPage rejects when fn succeeds but page.close throws and returns fn value otherwise', async () => {
+  const okValue = await withManagedPage(
+    { async newPage() { return { async close() {} } } },
+    async () => 'managed-ok'
+  )
+  assert.equal(okValue, 'managed-ok')
+
+  let caught = null
+  try {
+    await withManagedPage(
+      {
+        async newPage() {
+          return {
+            async close() {
+              throw new Error('APP_CLOSE_FAILURE')
+            }
+          }
+        }
+      },
+      async () => 'fn-succeeded'
+    )
+  } catch (error) {
+    caught = error
+  }
+  assert.ok(caught instanceof Error, `expected close failure to reject, got ${caught}`)
+  assert.ok(formatError(caught).includes('APP_CLOSE_FAILURE'), `unexpected error: ${formatError(caught)}`)
+})
+
+test('T19 harness: resetLibraryState enforces strict ok === true and rebuilds AggregateError on dual seed + end failure', async () => {
+  const prevChrome = globalThis.chrome
+  const prevIndexedDb = globalThis.indexedDB
+  const runWithMockedBrowser = async ({ sendMessage, getTree }) => {
+    globalThis.chrome = {
+      runtime: { sendMessage },
+      bookmarks: {
+        getTree: getTree ?? (async () => []),
+        removeTree: async () => {},
+        create: async () => ({ id: 'b1' })
+      },
+      storage: { local: { set: async () => {} } }
+    }
+    globalThis.indexedDB = {
+      deleteDatabase() {
+        const req = {}
+        queueMicrotask(() => req.onsuccess?.())
+        return req
+      }
+    }
+    const fakePage = {
+      async evaluate(fn, arg) {
+        return await fn(arg)
+      }
+    }
+    return resetLibraryState(fakePage, { bookmarks: [], routingRules: [] })
+  }
+
+  try {
+    await assert.rejects(
+      () => runWithMockedBrowser({ sendMessage: async () => ({ ok: 'false' }) }),
+      /Failed to begin auto-mutation suppression/
+    )
+
+    await assert.rejects(
+      () =>
+        runWithMockedBrowser({
+          sendMessage: async (msg) => (msg.action === 'begin' ? { ok: true } : { ok: 'false' })
+        }),
+      /Failed to end auto-mutation suppression/
+    )
+
+    let dualCaught = null
+    try {
+      await runWithMockedBrowser({
+        sendMessage: async (msg) => (msg.action === 'begin' ? { ok: true } : { ok: false }),
+        getTree: async () => {
+          throw new Error('SEED_FAILURE')
+        }
+      })
+    } catch (error) {
+      dualCaught = error
+    }
+    assert.ok(dualCaught instanceof AggregateError, `expected AggregateError, got ${dualCaught}`)
+    assert.equal(dualCaught.errors.length, 2)
+    const msgs = dualCaught.errors.map(formatError)
+    assert.ok(msgs.some((m) => m.includes('SEED_FAILURE')), `missing SEED_FAILURE in ${JSON.stringify(msgs)}`)
+    assert.ok(
+      msgs.some((m) => m.includes('Failed to end auto-mutation suppression')),
+      `missing suppression end failure in ${JSON.stringify(msgs)}`
+    )
+  } finally {
+    if (prevChrome === undefined) delete globalThis.chrome
+    else globalThis.chrome = prevChrome
+    if (prevIndexedDb === undefined) delete globalThis.indexedDB
+    else globalThis.indexedDB = prevIndexedDb
+  }
+})
+
+test('T19 harness: records early route handler rejection alone and aggregates with primary error', async () => {
+  const runEarlyRouteCase = async (fn) => {
+    let triggerRoute = null
+    const mockSwMonitor = {
+      attachWorker() {},
+      async attachBrowserCdp() {},
+      async waitForPendingInstalls() {},
+      async collect() {}
+    }
+    return withIsolatedT19Session(
+      async () => {
+        triggerRoute({
+          request() {
+            throw new Error('ROUTE_REQUEST_FAILURE')
+          }
+        })
+        await new Promise((resolve) => setImmediate(resolve))
+        await fn()
+      },
+      {
+        swMonitor: mockSwMonitor,
+        startProxy: async () => ({ url: 'http://127.0.0.1:0', async close() {} }),
+        startProbe: async () => ({ url: 'http://127.0.0.1:0/probe', wasPageServed: () => true, async close() {} }),
+        launchContext: async ({ onContextCreated }) => {
+          const fakeContext = {
+            setDefaultTimeout() {},
+            pages: () => [],
+            serviceWorkers: () => [],
+            on() {},
+            async route(_pattern, handler) {
+              triggerRoute = handler
+            },
+            async newPage() {
+              return { async goto() {}, async close() {} }
+            }
+          }
+          await onContextCreated(fakeContext)
+          return { context: fakeContext, serviceWorker: {}, async close() {} }
+        }
+      }
+    )
+  }
+
+  let soloCaught = null
+  try {
+    await runEarlyRouteCase(async () => {})
+  } catch (error) {
+    soloCaught = error
+  }
+  assert.ok(soloCaught instanceof Error, `expected early route rejection to fail session, got ${soloCaught}`)
+  assert.ok(formatError(soloCaught).includes('ROUTE_REQUEST_FAILURE'), `unexpected error: ${formatError(soloCaught)}`)
+
+  let dualCaught = null
+  try {
+    await runEarlyRouteCase(async () => {
+      throw new Error('PRIMARY_TEST_FAILURE')
+    })
+  } catch (error) {
+    dualCaught = error
+  }
+  assert.ok(dualCaught instanceof AggregateError, `expected AggregateError, got ${dualCaught}`)
+  const msgs = dualCaught.errors.map(formatError)
+  assert.ok(msgs.some((m) => m.includes('PRIMARY_TEST_FAILURE')), `missing PRIMARY_TEST_FAILURE in ${JSON.stringify(msgs)}`)
+  assert.ok(msgs.some((m) => m.includes('ROUTE_REQUEST_FAILURE')), `missing ROUTE_REQUEST_FAILURE in ${JSON.stringify(msgs)}`)
 })

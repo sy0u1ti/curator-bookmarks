@@ -17,114 +17,12 @@ import {
   T19_LOADING_SKELETON_LABEL,
   T19_LOADING_STATUS
 } from './components/tag-manager-loading-state.ts'
-import { withIsolatedT19Session, withManagedPage } from './t19-browser-harness.mjs'
+import { resetLibraryState, withIsolatedT19Session, withManagedPage } from './t19-browser-harness.mjs'
 
 const DESKTOP_NAV = 'aside[aria-label="设置导航"]'
 
 function optionsUrl(session, hash) {
   return `${session.extensionBaseUrl}/src/options/options.html${hash}`
-}
-
-async function resetLibraryState(page, spec) {
-  await page.evaluate(async (config) => {
-    const token = `t19-seed-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
-    const beginResp = await chrome.runtime.sendMessage({
-      type: 'curator:suppress-auto-bookmark-mutations',
-      action: 'begin',
-      token,
-      reason: 't19-test-seed',
-      ttlMs: 30_000,
-      suppressRemovalCleanup: true
-    })
-    if (!beginResp?.ok) {
-      throw new Error(`Failed to begin auto-mutation suppression: ${JSON.stringify(beginResp)}`)
-    }
-
-    let hasSeedError = false
-    let seedError
-    let hasEndError = false
-    let endError
-    try {
-      const tree = await chrome.bookmarks.getTree()
-      for (const root of tree) {
-        for (const bar of root.children ?? []) {
-          for (const child of [...(bar.children ?? [])]) {
-            await chrome.bookmarks.removeTree(child.id)
-          }
-        }
-      }
-
-      const records = {}
-      const now = Date.now()
-      for (const item of config.bookmarks ?? []) {
-        const created = await chrome.bookmarks.create({
-          parentId: '1',
-          title: item.title,
-          url: item.url
-        })
-        if (item.manualTags?.length || item.aiTags?.length) {
-          records[created.id] = {
-            schemaVersion: 1,
-            bookmarkId: created.id,
-            url: item.url,
-            normalizedUrl: item.url,
-            duplicateKey: item.url,
-            title: item.title,
-            path: '书签栏',
-            summary: '',
-            contentType: 'article',
-            topics: [],
-            tags: item.aiTags ?? [],
-            manualTags: item.manualTags ?? [],
-            manualUpdatedAt: item.manualTags?.length ? now : undefined,
-            aliases: [],
-            confidence: 0.9,
-            source: item.aiTags?.length ? 'ai_naming' : 'manual',
-            model: 'test-model',
-            extraction: { status: 'ok', source: 'test', warnings: [] },
-            generatedAt: now,
-            updatedAt: now
-          }
-        }
-      }
-
-      await new Promise((resolve, reject) => {
-        const req = indexedDB.deleteDatabase('curatorData')
-        req.onsuccess = () => resolve()
-        req.onerror = () => reject(req.error || new Error('Failed to delete curatorData IDB'))
-        req.onblocked = () => reject(new Error('Deleting curatorData IDB was blocked by an open connection'))
-      })
-
-      await chrome.storage.local.set({
-        curatorBookmarkTagIndex: { version: 1, updatedAt: now, records },
-        curatorBookmarkRoutingRules: config.routingRules ?? []
-      })
-    } catch (error) {
-      hasSeedError = true
-      seedError = error
-    } finally {
-      try {
-        const endResp = await chrome.runtime.sendMessage({
-          type: 'curator:suppress-auto-bookmark-mutations',
-          action: 'end',
-          token
-        })
-        if (!endResp?.ok) {
-          throw new Error(`Failed to end auto-mutation suppression: ${JSON.stringify(endResp)}`)
-        }
-      } catch (error) {
-        hasEndError = true
-        endError = error
-      }
-    }
-
-    const fmt = (err) => (err instanceof Error ? err.message : String(err))
-    if (hasSeedError && hasEndError) {
-      throw new Error(`Seed failed: ${fmt(seedError)}; suppression end failed: ${fmt(endError)}`)
-    }
-    if (hasSeedError) throw seedError
-    if (hasEndError) throw endError
-  }, spec)
 }
 
 test('T19 browser: tag manager avoids flash-0 through full release lifecycle, populates accurately, and preserves counts across silent refresh and refresh failure', async () => {
@@ -221,11 +119,16 @@ test('T19 browser: tag manager avoids flash-0 through full release lifecycle, po
           }))
           const badgeEl = main.querySelector('[data-tag-list-badge="true"]')
           const badgeText = badgeEl ? (badgeEl.textContent || '').trim() : null
+          const mainText = main.textContent || ''
           window.__t19Samples.push({
             phase: window.__t19SamplePhase,
             source,
             metrics,
             badgeText,
+            hasLoadedTags:
+              mainText.includes('frontend') &&
+              mainText.includes('architecture') &&
+              mainText.includes('automation'),
             loadingCard: Boolean(main.querySelector('[data-tag-manager-state="loading"]')),
             emptyCard: Boolean(main.querySelector('[data-tag-manager-state="empty"]')),
             errorCard: Boolean(main.querySelector('[data-tag-manager-state="error"]'))
@@ -323,15 +226,37 @@ test('T19 browser: tag manager avoids flash-0 through full release lifecycle, po
 
       const preSamples = fullLifecycle.samples.filter((s) => s.phase === 'pre-release')
       const postSamples = fullLifecycle.samples.filter((s) => s.phase === 'post-release')
-      assert.ok(preSamples.length > 0, 'must collect samples while initial load is paused')
-      assert.ok(postSamples.length > 0, 'must continue sampling through release to settled loaded render')
+      const preRafSamples = preSamples.filter((s) => s.source === 'raf')
+      const preMutationSamples = preSamples.filter((s) => s.source === 'mutation')
+      const postRafSamples = postSamples.filter((s) => s.source === 'raf')
+      const postMutationSamples = postSamples.filter((s) => s.source === 'mutation')
+      assert.ok(preRafSamples.length > 0, `must collect rAF samples while initial load is paused (mutation=${preMutationSamples.length})`)
+      assert.ok(postRafSamples.length > 0, `must collect rAF samples after release through settled render (mutation=${postMutationSamples.length})`)
+      assert.ok(
+        preRafSamples.some((s) => s.badgeText === T19_LOADING_BADGE_PLACEHOLDER && s.metrics.length === 4),
+        'pre-release rAF samples must observe placeholder badge and all 4 placeholder metrics'
+      )
+      const settledPostRafSample = postRafSamples.find((s) => {
+        if (s.badgeText !== '3 个标签' || !s.hasLoadedTags || s.metrics.length !== 4) return false
+        const byKey = Object.fromEntries(s.metrics.map((m) => [m.key, m.text]))
+        return byKey.total === '3' && byKey.tagged === '2' && byKey.manual === '1' && byKey.ai === '1'
+      })
+      assert.ok(settledPostRafSample, 'post-release rAF samples must observe settled real counts and populated tag rows')
 
       for (const sample of fullLifecycle.samples) {
         assert.equal(sample.emptyCard, false, `empty state flashed during ${sample.phase}/${sample.source}`)
         assert.equal(sample.errorCard, false, `error state flashed during ${sample.phase}/${sample.source}`)
-        if (sample.badgeText !== null) {
-          assert.ok(!sample.badgeText.includes('0 个标签'), `badge flashed 0 个标签 during ${sample.phase}/${sample.source}: ${sample.badgeText}`)
-          assert.ok(!sample.badgeText.startsWith('0 /'), `badge flashed 0 / during ${sample.phase}/${sample.source}: ${sample.badgeText}`)
+        if (sample.badgeText !== null && sample.badgeText !== '') {
+          if (sample.phase === 'pre-release') {
+            assert.equal(
+              sample.badgeText,
+              T19_LOADING_BADGE_PLACEHOLDER,
+              `pre-release badge must equal placeholder during ${sample.source}, got ${sample.badgeText}`
+            )
+          } else {
+            assert.ok(!sample.badgeText.includes('0 个标签'), `badge flashed 0 个标签 during ${sample.phase}/${sample.source}: ${sample.badgeText}`)
+            assert.ok(!sample.badgeText.startsWith('0 /'), `badge flashed 0 / during ${sample.phase}/${sample.source}: ${sample.badgeText}`)
+          }
         }
         for (const m of sample.metrics) {
           assert.notEqual(m.text, '0', `metric ${m.key} flashed 0 during ${sample.phase}/${sample.source}`)
@@ -382,7 +307,7 @@ test('T19 browser: tag manager avoids flash-0 through full release lifecycle, po
       })
       await page.locator('#options-main button', { hasText: '刷新' }).click()
       await page.waitForFunction((prev) => window.__t19GetFailedCount() > prev, beforeFailedCount)
-      await page.locator('#options-main [role="alert"]').waitFor({ state: 'visible' })
+      await page.locator('#options-main [role="alert"] .curator-status-message-live').waitFor({ state: 'visible' })
 
       const afterRefreshFailure = await page.evaluate(() => {
         const main = document.querySelector('#options-main')
@@ -393,11 +318,11 @@ test('T19 browser: tag manager avoids flash-0 through full release lifecycle, po
           ])
         )
         const badgeText = (main.querySelector('[data-tag-list-badge="true"]')?.textContent || '').trim()
-        const alertText = (main.querySelector('[role="alert"]')?.textContent || '').trim()
+        const liveAlertText = (main.querySelector('[role="alert"] .curator-status-message-live')?.textContent || '').trim()
         return {
           metrics,
           badgeText,
-          alertText,
+          liveAlertText,
           text: main.textContent || '',
           hasErrorCard: Boolean(main.querySelector('[data-tag-manager-state="error"]')),
           hasEmptyCard: Boolean(main.querySelector('[data-tag-manager-state="empty"]'))
@@ -414,7 +339,8 @@ test('T19 browser: tag manager avoids flash-0 through full release lifecycle, po
       assert.ok(afterRefreshFailure.text.includes('frontend'))
       assert.ok(afterRefreshFailure.text.includes('architecture'))
       assert.ok(afterRefreshFailure.text.includes('automation'))
-      assert.ok(afterRefreshFailure.alertText.includes(T19_LOAD_ERROR_DESC))
+      assert.equal(afterRefreshFailure.liveAlertText, T19_LOAD_ERROR_DESC)
+      assert.ok(!afterRefreshFailure.liveAlertText.includes('RAW_BACKGROUND_REFRESH_ENGLISH_ERROR_999'), 'live alert must never leak raw English message')
       assert.ok(!afterRefreshFailure.text.includes('RAW_BACKGROUND_REFRESH_ENGLISH_ERROR_999'), 'refresh error must never leak raw English message')
     })
   })
@@ -554,12 +480,25 @@ test('T19 browser: reduced-motion theme switch applies synchronously without sta
         const supported = typeof document.startViewTransition === 'function'
         window.__t19VtCalls = 0
         window.__t19TransitioningEverSeen = false
+        window.__t19SyncClickSnapshots = []
         const observer = new MutationObserver(() => {
           if (document.documentElement.hasAttribute('data-theme-transitioning')) {
             window.__t19TransitioningEverSeen = true
           }
         })
         observer.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme-transitioning'] })
+        window.addEventListener('click', (event) => {
+          const radio = event.target instanceof Element
+            ? event.target.closest('#options-theme-mode-control [role="radio"]')
+            : null
+          if (!radio) return
+          window.__t19SyncClickSnapshots.push({
+            option: radio.getAttribute('data-theme-option'),
+            theme: document.documentElement.dataset.theme,
+            transitioning: document.documentElement.hasAttribute('data-theme-transitioning'),
+            vtCalls: window.__t19VtCalls
+          })
+        })
         if (supported) {
           const orig = document.startViewTransition.bind(document)
           document.startViewTransition = function wrappedStartViewTransition(...args) {
@@ -573,18 +512,25 @@ test('T19 browser: reduced-motion theme switch applies synchronously without sta
 
       await page.locator('#options-theme-mode-control [role="radio"]', { hasText: '亮色' }).click()
       const immediateLight = await page.evaluate(() => ({
+        syncSnapshot: window.__t19SyncClickSnapshots.at(-1) ?? null,
         theme: document.documentElement.dataset.theme,
         transitioning: document.documentElement.hasAttribute('data-theme-transitioning'),
         transitioningEverSeen: window.__t19TransitioningEverSeen,
         vtCalls: window.__t19VtCalls
       }))
-      assert.equal(immediateLight.theme, 'light', 'reduced-motion switch to light must take effect immediately')
+      assert.deepEqual(
+        immediateLight.syncSnapshot,
+        { option: 'light', theme: 'light', transitioning: false, vtCalls: 0 },
+        'reduced-motion switch to light must apply synchronously in the click call stack'
+      )
+      assert.equal(immediateLight.theme, 'light')
       assert.equal(immediateLight.transitioning, false)
       assert.equal(immediateLight.transitioningEverSeen, false)
       assert.equal(immediateLight.vtCalls, 0)
 
       await page.locator('#options-theme-mode-control [role="radio"]', { hasText: '暗色' }).click()
       const immediateDark = await page.evaluate(() => ({
+        syncSnapshot: window.__t19SyncClickSnapshots.at(-1) ?? null,
         theme: document.documentElement.dataset.theme,
         transitioning: document.documentElement.hasAttribute('data-theme-transitioning'),
         transitioningEverSeen: window.__t19TransitioningEverSeen,
@@ -592,7 +538,12 @@ test('T19 browser: reduced-motion theme switch applies synchronously without sta
         reducedMedia: window.matchMedia('(prefers-reduced-motion: reduce)').matches
       }))
       assert.equal(immediateDark.reducedMedia, true)
-      assert.equal(immediateDark.theme, 'dark', 'reduced-motion switch to dark must take effect immediately')
+      assert.deepEqual(
+        immediateDark.syncSnapshot,
+        { option: 'dark', theme: 'dark', transitioning: false, vtCalls: 0 },
+        'reduced-motion switch to dark must apply synchronously in the click call stack'
+      )
+      assert.equal(immediateDark.theme, 'dark')
       assert.equal(immediateDark.transitioning, false)
       assert.equal(immediateDark.transitioningEverSeen, false)
       assert.equal(immediateDark.vtCalls, 0, 'reduced motion must never invoke document.startViewTransition')
@@ -600,6 +551,7 @@ test('T19 browser: reduced-motion theme switch applies synchronously without sta
       await page.emulateMedia({ reducedMotion: 'no-preference' })
       await page.evaluate(() => {
         window.__t19VtCalls = 0
+        window.__t19SyncClickSnapshots = []
       })
 
       await page.locator('#options-theme-mode-control [role="radio"]', { hasText: '亮色' }).click()
@@ -609,12 +561,15 @@ test('T19 browser: reduced-motion theme switch applies synchronously without sta
       )
 
       const normalResult = await page.evaluate(() => ({
+        syncSnapshot: window.__t19SyncClickSnapshots.at(-1) ?? null,
         vtCalls: window.__t19VtCalls,
         theme: document.documentElement.dataset.theme,
         transitioning: document.documentElement.hasAttribute('data-theme-transitioning'),
         reducedMedia: window.matchMedia('(prefers-reduced-motion: reduce)').matches
       }))
       assert.equal(normalResult.reducedMedia, false)
+      assert.equal(normalResult.syncSnapshot?.option, 'light')
+      assert.ok((normalResult.syncSnapshot?.vtCalls ?? 0) > 0, 'normal click must start view transition in click stack')
       assert.equal(normalResult.theme, 'light')
       assert.equal(normalResult.transitioning, false)
       assert.ok(normalResult.vtCalls > 0, `normal motion must invoke document.startViewTransition, got ${normalResult.vtCalls}`)

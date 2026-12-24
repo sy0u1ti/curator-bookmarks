@@ -24,12 +24,13 @@ export function formatError(error) {
 
 export async function withManagedPage(context, fn) {
   const page = await context.newPage()
+  let result
   let hasPrimaryError = false
   let primaryError
   let hasCloseError = false
   let closeError
   try {
-    return await fn(page)
+    result = await fn(page)
   } catch (error) {
     hasPrimaryError = true
     primaryError = error
@@ -48,6 +49,118 @@ export async function withManagedPage(context, fn) {
   }
   if (hasPrimaryError) throw primaryError
   if (hasCloseError) throw new Error(`app page close: ${formatError(closeError)}`, { cause: closeError })
+  return result
+}
+
+export async function resetLibraryState(page, spec) {
+  const outcome = await page.evaluate(async (config) => {
+    const fmt = (err) => (err instanceof Error ? err.message : String(err))
+    const token = `t19-seed-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
+    const beginResp = await chrome.runtime.sendMessage({
+      type: 'curator:suppress-auto-bookmark-mutations',
+      action: 'begin',
+      token,
+      reason: 't19-test-seed',
+      ttlMs: 30_000,
+      suppressRemovalCleanup: true
+    })
+    if (beginResp?.ok !== true) {
+      return {
+        hasPrimaryError: true,
+        primaryError: `Failed to begin auto-mutation suppression: ${JSON.stringify(beginResp)}`,
+        hasEndError: false,
+        endError: null
+      }
+    }
+
+    let hasPrimaryError = false
+    let primaryError = null
+    let hasEndError = false
+    let endError = null
+    try {
+      const tree = await chrome.bookmarks.getTree()
+      for (const root of tree) {
+        for (const bar of root.children ?? []) {
+          for (const child of [...(bar.children ?? [])]) {
+            await chrome.bookmarks.removeTree(child.id)
+          }
+        }
+      }
+
+      const records = {}
+      const now = Date.now()
+      for (const item of config.bookmarks ?? []) {
+        const created = await chrome.bookmarks.create({
+          parentId: '1',
+          title: item.title,
+          url: item.url
+        })
+        if (item.manualTags?.length || item.aiTags?.length) {
+          records[created.id] = {
+            schemaVersion: 1,
+            bookmarkId: created.id,
+            url: item.url,
+            normalizedUrl: item.url,
+            duplicateKey: item.url,
+            title: item.title,
+            path: '书签栏',
+            summary: '',
+            contentType: 'article',
+            topics: [],
+            tags: item.aiTags ?? [],
+            manualTags: item.manualTags ?? [],
+            manualUpdatedAt: item.manualTags?.length ? now : undefined,
+            aliases: [],
+            confidence: 0.9,
+            source: item.aiTags?.length ? 'ai_naming' : 'manual',
+            model: 'test-model',
+            extraction: { status: 'ok', source: 'test', warnings: [] },
+            generatedAt: now,
+            updatedAt: now
+          }
+        }
+      }
+
+      await new Promise((resolve, reject) => {
+        const req = indexedDB.deleteDatabase('curatorData')
+        req.onsuccess = () => resolve()
+        req.onerror = () => reject(req.error || new Error('Failed to delete curatorData IDB'))
+        req.onblocked = () => reject(new Error('Deleting curatorData IDB was blocked by an open connection'))
+      })
+
+      await chrome.storage.local.set({
+        curatorBookmarkTagIndex: { version: 1, updatedAt: now, records },
+        curatorBookmarkRoutingRules: config.routingRules ?? []
+      })
+    } catch (error) {
+      hasPrimaryError = true
+      primaryError = fmt(error)
+    } finally {
+      try {
+        const endResp = await chrome.runtime.sendMessage({
+          type: 'curator:suppress-auto-bookmark-mutations',
+          action: 'end',
+          token
+        })
+        if (endResp?.ok !== true) {
+          throw new Error(`Failed to end auto-mutation suppression: ${JSON.stringify(endResp)}`)
+        }
+      } catch (error) {
+        hasEndError = true
+        endError = fmt(error)
+      }
+    }
+
+    return { hasPrimaryError, primaryError, hasEndError, endError }
+  }, spec)
+
+  if (outcome?.hasPrimaryError && outcome?.hasEndError) {
+    const primaryObj = new Error(String(outcome.primaryError))
+    const endObj = new Error(String(outcome.endError))
+    throw new AggregateError([primaryObj, endObj], `${primaryObj.message}\n${endObj.message}`)
+  }
+  if (outcome?.hasPrimaryError) throw new Error(String(outcome.primaryError))
+  if (outcome?.hasEndError) throw new Error(String(outcome.endError))
 }
 
 function isExpectedTargetClosedError(error) {
@@ -181,12 +294,17 @@ export async function withIsolatedT19Session(fn, deps = {}) {
               }
             }
           })()
-          pendingRouteTasks.add(task)
-          void task.then(
-            () => pendingRouteTasks.delete(task),
-            () => pendingRouteTasks.delete(task)
+          const handledTask = task.then(
+            () => {
+              pendingRouteTasks.delete(handledTask)
+            },
+            (error) => {
+              pendingRouteTasks.delete(handledTask)
+              cleanupErrorObjects.push(new Error(`route handler: ${formatError(error)}`, { cause: error }))
+            }
           )
-          return task
+          pendingRouteTasks.add(handledTask)
+          return handledTask
         })
 
         context.on('request', (request) => {
