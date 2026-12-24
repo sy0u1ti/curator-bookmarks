@@ -147,6 +147,7 @@ async function runCase(task, page, { root, build, model, port }, name, rows, exp
   assert.equal(result.pageReads, 1, 'Duplicate background page read')
 }
 
+/** @dynamic-entry */
 export async function runChecks(config) {
   const { task, page } = await isolatedWorkspace(config.root, config.profile)
   await page.cdp('Emulation.setDeviceMetricsOverride', { width: 800, height: 700, deviceScaleFactor: 1, mobile: false })

@@ -1,3 +1,4 @@
+/** @dynamic-entry */
 export async function runAlmaUiChecks(page, origin, directory) {
   const report = { checks: [], failures: [], screenshots: [] }
   const check = (name, pass, detail) => {

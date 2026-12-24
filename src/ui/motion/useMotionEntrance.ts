@@ -8,6 +8,7 @@ type MotionEntranceAction =
   | { type: 'enter' }
   | { type: 'retarget'; active: boolean }
 
+/** @esbuild-test */
 export function useMotionEntrance(active = true) {
   const [state, dispatch] = useReducer(motionEntranceReducer, active, createMotionEntranceState)
 

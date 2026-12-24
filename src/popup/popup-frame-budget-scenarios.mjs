@@ -53,7 +53,7 @@ async function readFrameTrace(page) {
   return JSON.parse(chunks.join('')).traceEvents
 }
 
-export async function measurePopupNativeFrames(page, origin, directory, {
+async function measurePopupNativeFrames(page, origin, directory, {
   label = 'frames', pane = 'bookmarks', direction = 1, durationMs = 5000, hz = 30,
   width = 800, height = 600, surface = 'popup', capture = false, control = false
 } = {}) {
@@ -163,6 +163,7 @@ export async function measurePopupNativeFrames(page, origin, directory, {
   }
 }
 
+/** @dynamic-entry */
 export async function runPopupFrameBudgetChecks(page, origin, directory, {
   durationMs = 10000, capture = false, requireZero = false
 } = {}) {

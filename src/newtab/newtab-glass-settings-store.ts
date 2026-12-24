@@ -16,17 +16,15 @@ interface GlassSettingsView {
   settings: NewtabGlassSettings
   ready: boolean
   saveState: 'idle' | 'saving' | 'saved' | 'error'
-  canUndo: boolean
 }
 const store = createUiViewStoreSlice<GlassSettingsView>('newtab', 'glass-settings', {
-  settings: { ...DEFAULT_GLASS_SETTINGS }, ready: false, saveState: 'idle', canUndo: false
+  settings: { ...DEFAULT_GLASS_SETTINGS }, ready: false, saveState: 'idle'
 })
 let started = false
 let generation = 0
 let saveTimer: ReturnType<typeof setTimeout> | undefined
 let writeQueue: Promise<void> = Promise.resolve()
 let closing = false
-let editBaseline: NewtabGlassSettings | null = null
 
 function writeSettings(settings: NewtabGlassSettings): Promise<void> {
   // This is one complete, atomic storage value. Do not wait for the shared
@@ -41,7 +39,7 @@ function writeSettings(settings: NewtabGlassSettings): Promise<void> {
 }
 
 function publish(settings: NewtabGlassSettings, saveState: GlassSettingsView['saveState'], ready = true): void {
-  store.setState({ settings, ready, saveState, canUndo: Boolean(editBaseline && JSON.stringify(editBaseline) !== JSON.stringify(settings)) })
+  store.setState({ settings, ready, saveState })
   applyGlassSettingsCss(settings)
   try { localStorage.setItem(GLASS_SETTINGS_CACHE_KEY, JSON.stringify(settings)) } catch { /* Chrome storage remains authoritative. */ }
 }

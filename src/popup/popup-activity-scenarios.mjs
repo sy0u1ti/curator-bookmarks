@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 
+/** @dynamic-entry */
 export async function runPopupActivityChecks(page, origin, directory, { cases } = {}) {
   const report = { checks: [], failures: [], screenshots: [] }
   const verify = (name, value, message = name) => {

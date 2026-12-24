@@ -9,12 +9,85 @@ import { runVerify } from './verify.mjs'
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const TMP_TEST_ROOT = path.join(REPO_ROOT, '.tmp-test')
+const REPO_KNIP_CONFIG_PATH = path.join(REPO_ROOT, 'knip.json')
 const REPO_KNIP_SCRIPT = path.resolve(
   path.dirname(createRequire(import.meta.url).resolve('knip')),
   '..',
   'bin',
   'knip.js'
 )
+
+const ALLOWED_ENTRY_GLOBS = new Set([
+  'scripts/*.verify.test.mjs',
+  'src/**/*.verify.test.mjs',
+  'src/**/*.verify.browser.test.mjs'
+])
+
+const REQUIRED_EXACT_ENTRIES = [
+  'vite.config.ts',
+  'src/service-worker/service-worker.ts!',
+  'src/popup/main.tsx!',
+  'src/options/main.tsx!',
+  'src/newtab/main.tsx!',
+  'src/sidepanel/main.tsx!',
+  'src/archive/main.tsx!',
+  'scripts/verify.mjs',
+  'scripts/verify-real-run.mjs'
+]
+
+const REQUIRED_EXACT_IGNORES = [
+  'src/vendor/**',
+  '.cindy-worktrees/**',
+  '.tmp-test/**',
+  'dist/**'
+]
+
+function hasGlobMeta(pattern) {
+  return /[*?[\]{}]/.test(pattern)
+}
+
+function assertStrictKnipConfig(config) {
+  assert.equal(
+    config.includeEntryExports,
+    true,
+    'knip.json must enable includeEntryExports: true'
+  )
+
+  const entries = Array.isArray(config.entry) ? config.entry : []
+  const seenGlobs = new Set()
+  for (const rawEntry of entries) {
+    assert.equal(typeof rawEntry, 'string', 'knip.json entry items must be strings')
+    const normalized = rawEntry.replace(/!$/, '')
+    if (hasGlobMeta(normalized)) {
+      assert.ok(
+        ALLOWED_ENTRY_GLOBS.has(normalized),
+        `knip.json entry contains disallowed glob wildcard "${rawEntry}"`
+      )
+      seenGlobs.add(normalized)
+    }
+  }
+
+  for (const requiredGlob of ALLOWED_ENTRY_GLOBS) {
+    assert.ok(
+      seenGlobs.has(requiredGlob),
+      `knip.json entry must include exact verify test glob "${requiredGlob}"`
+    )
+  }
+
+  for (const requiredEntry of REQUIRED_EXACT_ENTRIES) {
+    assert.ok(
+      entries.includes(requiredEntry),
+      `knip.json entry must explicitly list "${requiredEntry}"`
+    )
+  }
+
+  const ignores = Array.isArray(config.ignore) ? config.ignore : []
+  assert.deepEqual(
+    [...ignores].sort(),
+    [...REQUIRED_EXACT_IGNORES].sort(),
+    'knip.json ignore must match the exact 4 allowed directories without extra exemptions'
+  )
+}
 
 function spawnCaptured(command, args, options) {
   return new Promise((resolve, reject) => {
@@ -71,16 +144,23 @@ async function writeFixtureFile(rootDir, segments, content) {
   return target
 }
 
-async function writeCleanFixtureRepo(fixtureRoot) {
+async function writeRealConfigFixtureRepo(fixtureRoot) {
+  const rawKnipConfig = await readFile(REPO_KNIP_CONFIG_PATH, 'utf8')
+  const parsedConfig = JSON.parse(rawKnipConfig)
+
+  await writeFixtureFile(fixtureRoot, ['knip.json'], rawKnipConfig)
   await writeFixtureFile(
     fixtureRoot,
     ['package.json'],
     JSON.stringify({
-      name: 'curator-unused-fixture',
+      name: 'curator-unused-real-config-fixture',
       private: true,
       type: 'module',
       scripts: {
-        allowed: 'node scripts/allowed.mjs'
+        verify: 'node scripts/verify.mjs',
+        'test:verify-concurrency': 'node scripts/verify-concurrent-worktrees.mjs',
+        'test:worker-size': 'node scripts/check-worker-size.mjs',
+        'bench:ai-folders': 'node scripts/bench-ai-folders.mjs'
       }
     })
   )
@@ -88,39 +168,55 @@ async function writeCleanFixtureRepo(fixtureRoot) {
     fixtureRoot,
     ['tsconfig.json'],
     JSON.stringify({
-      compilerOptions: { target: 'ES2022', module: 'ESNext', strict: true, noEmit: true },
+      compilerOptions: {
+        target: 'ES2022',
+        module: 'ESNext',
+        moduleResolution: 'bundler',
+        jsx: 'react-jsx',
+        strict: true,
+        noEmit: true
+      },
       include: ['src'],
       exclude: ['.cindy-worktrees']
     })
   )
+
+  const entries = Array.isArray(parsedConfig.entry) ? parsedConfig.entry : []
+  for (const rawEntry of entries) {
+    const cleanPath = String(rawEntry).replace(/!$/, '')
+    if (hasGlobMeta(cleanPath)) continue
+    await writeFixtureFile(fixtureRoot, cleanPath.split('/'), "console.log('entry')\n")
+  }
+
   await writeFixtureFile(
     fixtureRoot,
-    ['knip.json'],
-    JSON.stringify({
-      entry: ['src/main.ts!', 'scripts/*.verify.test.mjs'],
-      project: ['src/**/*.{ts,tsx,js,mjs,css}', 'scripts/**/*.{ts,js,mjs}'],
-      ignore: ['src/vendor/**', '.cindy-worktrees/**', '.tmp-test/**', 'dist/**']
-    })
-  )
-  await writeFixtureFile(
-    fixtureRoot,
-    ['src', 'used.ts'],
+    ['src', 'shared', 'used-helper.ts'],
     'export function usedHelper(value: number) {\n  return value + 1\n}\n'
   )
   await writeFixtureFile(
     fixtureRoot,
-    ['src', 'main.ts'],
-    "import { usedHelper } from './used.js'\nconsole.log(usedHelper(1))\n"
+    ['src', 'options', 'main.tsx'],
+    "import { usedHelper } from '../shared/used-helper.js'\nconsole.log(usedHelper(1))\n"
   )
   await writeFixtureFile(
     fixtureRoot,
-    ['scripts', 'allowed.mjs'],
-    "console.log('allowed script')\n"
+    ['scripts', 'verify.mjs'],
+    'export function runVerify() {\n  return true\n}\n'
   )
   await writeFixtureFile(
     fixtureRoot,
-    ['scripts', 'gate.verify.test.mjs'],
-    "console.log('verify test ok')\n"
+    ['scripts', 'verify.verify.test.mjs'],
+    "import { runVerify } from './verify.mjs'\nconsole.log(runVerify())\n"
+  )
+  await writeFixtureFile(
+    fixtureRoot,
+    ['src', 'service-worker', 'alarm-scheduling.verify.test.mjs'],
+    "console.log('verify unit ok')\n"
+  )
+  await writeFixtureFile(
+    fixtureRoot,
+    ['src', 'shared', 'sample.verify.browser.test.mjs'],
+    "console.log('verify browser ok')\n"
   )
 }
 
@@ -152,35 +248,44 @@ async function runMechanicalKnipViaVerify(fixtureRoot) {
   return { result, knipInvocations, knipOutput }
 }
 
-test('repo knip.json uses an exact whitelist without broad scripts/* or src/**/* wildcards', async () => {
-  const config = JSON.parse(await readFile(path.join(REPO_ROOT, 'knip.json'), 'utf8'))
-  const entries = Array.isArray(config.entry) ? config.entry : []
-  const ignores = Array.isArray(config.ignore) ? config.ignore : []
-  const forbiddenWildcards = new Set(['scripts/*', 'scripts/**', 'src/*', 'src/**', 'src/**/*'])
-
-  for (const entry of entries) {
-    assert.equal(
-      forbiddenWildcards.has(entry),
-      false,
-      `knip.json entry must not use broad wildcard "${entry}"`
-    )
-  }
-  for (const requiredIgnore of ['src/vendor/**', '.cindy-worktrees/**', '.tmp-test/**', 'dist/**']) {
-    assert.ok(
-      ignores.includes(requiredIgnore),
-      `knip.json ignore must include "${requiredIgnore}"`
-    )
-  }
+test('repo knip.json enforces includeEntryExports, exact glob allowlist, and exact ignore list', async () => {
+  const realConfig = JSON.parse(await readFile(REPO_KNIP_CONFIG_PATH, 'utf8'))
+  assertStrictKnipConfig(realConfig)
 })
 
-test('mechanical-rules fails non-zero when src contains an orphan file', async () => {
-  await withIsolatedFixtureWorkspace(async (fixtureRoot) => {
-    await writeCleanFixtureRepo(fixtureRoot)
-    await writeFixtureFile(
-      fixtureRoot,
-      ['src', 'orphan.ts'],
-      'export const deadFileValue = 1\n'
+test('strict knip.json validation rejects broad wildcards, relaxed ignore, or missing includeEntryExports', async () => {
+  const realConfig = JSON.parse(await readFile(REPO_KNIP_CONFIG_PATH, 'utf8'))
+  assertStrictKnipConfig(realConfig)
+
+  for (const badGlob of [
+    'scripts/*.mjs',
+    'scripts/*',
+    'scripts/**',
+    'src/**/*',
+    'src/**/*.verify*.test.mjs'
+  ]) {
+    assert.throws(
+      () => assertStrictKnipConfig({ ...realConfig, entry: [...realConfig.entry, badGlob] }),
+      /disallowed glob wildcard/,
+      `assertStrictKnipConfig must reject "${badGlob}"`
     )
+  }
+
+  assert.throws(
+    () => assertStrictKnipConfig({ ...realConfig, ignore: [...realConfig.ignore, 'src/dead/**'] }),
+    /exact 4 allowed directories/
+  )
+
+  assert.throws(
+    () => assertStrictKnipConfig({ ...realConfig, includeEntryExports: false }),
+    /includeEntryExports: true/
+  )
+})
+
+test('mechanical-rules fails non-zero when src contains an orphan file using real knip.json', async () => {
+  await withIsolatedFixtureWorkspace(async (fixtureRoot) => {
+    await writeRealConfigFixtureRepo(fixtureRoot)
+    await writeFixtureFile(fixtureRoot, ['src', 'orphan.ts'], 'export const deadFileValue = 1\n')
 
     const { result, knipInvocations, knipOutput } = await runMechanicalKnipViaVerify(fixtureRoot)
     assert.equal(knipInvocations, 1, 'verify mechanical-rules stage must run knip')
@@ -191,12 +296,12 @@ test('mechanical-rules fails non-zero when src contains an orphan file', async (
   })
 })
 
-test('mechanical-rules fails non-zero when src contains an unused export', async () => {
+test('mechanical-rules fails non-zero when a normal src module contains an unused export using real knip.json', async () => {
   await withIsolatedFixtureWorkspace(async (fixtureRoot) => {
-    await writeCleanFixtureRepo(fixtureRoot)
+    await writeRealConfigFixtureRepo(fixtureRoot)
     await writeFixtureFile(
       fixtureRoot,
-      ['src', 'used.ts'],
+      ['src', 'shared', 'used-helper.ts'],
       [
         'export function usedHelper(value: number) {',
         '  return value + 1',
@@ -215,9 +320,56 @@ test('mechanical-rules fails non-zero when src contains an unused export', async
   })
 })
 
-test('mechanical-rules fails non-zero when scripts contains an orphan script', async () => {
+test('mechanical-rules fails non-zero when entry file src/options/main.tsx contains an unused export using real knip.json', async () => {
   await withIsolatedFixtureWorkspace(async (fixtureRoot) => {
-    await writeCleanFixtureRepo(fixtureRoot)
+    await writeRealConfigFixtureRepo(fixtureRoot)
+    await writeFixtureFile(
+      fixtureRoot,
+      ['src', 'options', 'main.tsx'],
+      [
+        "import { usedHelper } from '../shared/used-helper.js'",
+        'console.log(usedHelper(1))',
+        'export const deadOptionsEntryExport = 1',
+        ''
+      ].join('\n')
+    )
+
+    const { result, knipInvocations, knipOutput } = await runMechanicalKnipViaVerify(fixtureRoot)
+    assert.equal(knipInvocations, 1, 'verify mechanical-rules stage must run knip')
+    assert.equal(result.ok, false)
+    assert.notEqual(result.exitCode, 0)
+    assert.equal(result.failedStage, 'mechanical-rules')
+    assert.match(knipOutput, /deadOptionsEntryExport/)
+  })
+})
+
+test('mechanical-rules fails non-zero when entry file scripts/verify.mjs contains an unused export using real knip.json', async () => {
+  await withIsolatedFixtureWorkspace(async (fixtureRoot) => {
+    await writeRealConfigFixtureRepo(fixtureRoot)
+    await writeFixtureFile(
+      fixtureRoot,
+      ['scripts', 'verify.mjs'],
+      [
+        'export function runVerify() {',
+        '  return true',
+        '}',
+        'export const deadVerifyEntryExport = 1',
+        ''
+      ].join('\n')
+    )
+
+    const { result, knipInvocations, knipOutput } = await runMechanicalKnipViaVerify(fixtureRoot)
+    assert.equal(knipInvocations, 1, 'verify mechanical-rules stage must run knip')
+    assert.equal(result.ok, false)
+    assert.notEqual(result.exitCode, 0)
+    assert.equal(result.failedStage, 'mechanical-rules')
+    assert.match(knipOutput, /deadVerifyEntryExport/)
+  })
+})
+
+test('mechanical-rules fails non-zero when scripts contains an orphan script using real knip.json', async () => {
+  await withIsolatedFixtureWorkspace(async (fixtureRoot) => {
+    await writeRealConfigFixtureRepo(fixtureRoot)
     await writeFixtureFile(
       fixtureRoot,
       ['scripts', 'orphan-script.mjs'],
@@ -233,9 +385,9 @@ test('mechanical-rules fails non-zero when scripts contains an orphan script', a
   })
 })
 
-test('mechanical-rules passes when orphan files exist only under .cindy-worktrees', async () => {
+test('mechanical-rules passes when orphan files exist only under .cindy-worktrees using real knip.json', async () => {
   await withIsolatedFixtureWorkspace(async (fixtureRoot) => {
-    await writeCleanFixtureRepo(fixtureRoot)
+    await writeRealConfigFixtureRepo(fixtureRoot)
     await writeFixtureFile(
       fixtureRoot,
       ['.cindy-worktrees', 'other-task', 'src', 'orphan.ts'],
@@ -247,9 +399,9 @@ test('mechanical-rules passes when orphan files exist only under .cindy-worktree
       "console.log('ignored orphan script')\n"
     )
 
-    const { result, knipInvocations } = await runMechanicalKnipViaVerify(fixtureRoot)
+    const { result, knipInvocations, knipOutput } = await runMechanicalKnipViaVerify(fixtureRoot)
     assert.equal(knipInvocations, 1, 'verify mechanical-rules stage must run knip')
-    assert.equal(result.ok, true)
+    assert.equal(result.ok, true, `Expected clean fixture to pass knip:\n${knipOutput}`)
     assert.equal(result.exitCode, 0)
   })
 })

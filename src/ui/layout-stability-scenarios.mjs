@@ -18,6 +18,7 @@ const cases = {
   archive: { selectors: ['main', '[aria-label="来源网页"]', '.archive-actions', '.archive-status'] }
 }
 
+/** @dynamic-entry */
 export async function runLayoutStabilityChecks(page, origin, directory, options = {}) {
   const report = { checks: [], failures: [], screenshots: [], frames: 0, samples: 0, typography: {}, deadSpace: {} }
   const widths = options.widths || [1440, 768, 390]

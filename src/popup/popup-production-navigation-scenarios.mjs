@@ -48,7 +48,7 @@ async function loadIsolatedProductionDocument(page, url, origin, surface) {
   await page.cdp('Page.setDocumentContent', { frameId: frameTree.frame.id, html: document })
 }
 
-export async function measureProductionHold(page, {
+async function measureProductionHold(page, {
   pane = 'bookmarks', start = 100, direction = 1, durationMs = 30000, hz = 30, sampleEdges = true
 } = {}) {
   // Use a lighter capture during the long throughput sample. Its rAF timing
@@ -163,10 +163,6 @@ export async function measureProductionHold(page, {
   }
 }
 
-export async function saveProductionMeasurement(path, measurement) {
-  await writeFile(path, JSON.stringify(measurement, null, 2))
-}
-
 export async function centerProductionSelection(page, pane, index = 100) {
   await keepProductionFrames(page, 1)
   await page.evaluate(({ pane, index }) => {
@@ -197,7 +193,7 @@ export async function centerProductionSelection(page, pane, index = 100) {
 
 // Geometry reads belong to this short motion-correctness check, not the
 // separate throughput benchmark. Record the journey, not just its endpoint.
-export async function captureProductionMotion(page, {
+async function captureProductionMotion(page, {
   pane = 'bookmarks', durationMs = 300, events = [{ at: 0, key: 'ArrowDown', repeat: false }]
 } = {}) {
   await keepProductionFrames(page, 1)
@@ -274,6 +270,7 @@ function assertHeldRowsAnimate(report, label) {
   assert.ok(phases.size >= 4, `${label}: rows must interpolate between keys, not merely jump under a moving highlight`)
 }
 
+/** @dynamic-entry */
 export async function runProductionNavigationChecks(page, origin, directory, { durationMs = 10000, isolated = false } = {}) {
   const report = []
   for (const viewport of [

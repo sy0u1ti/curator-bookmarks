@@ -237,7 +237,6 @@ import {
   registerPopupActionHandlers,
   rememberBookmarksBarTitle,
   resetPopupViewStore,
-  type PopupAutoAnalyzeStatusActionDetail,
   type PopupAutoAnalyzeStatusView,
   type PopupChromeActionDetail,
   type PopupChromeView,
@@ -840,7 +839,6 @@ function flushPendingBookmarkManagerTarget(): void {
 
 function bindEvents() {
   unregisterPopupActionHandlers = registerPopupActionHandlers({
-    autoAnalyzeStatus: handleAutoAnalyzeStatusAction,
     chrome: handleChromeAction,
     content: handleContentAction,
     folderPicker: handleFolderPickerAction,
@@ -1180,21 +1178,6 @@ async function hydrateAutoAnalyzeStatus(prefetchedStoragePromise?: Promise<Recor
   } catch (error) {
   }
 }
-async function dismissAutoAnalyzeStatus() {
-  const status = state.autoAnalyzeStatus
-  popupAutoAnalyzeStatusVersion++
-  try {
-    await withLocalStorageTransaction(async transaction => {
-      const stored = await getLocalStorage(STORAGE_KEYS.autoAnalyzeStatus)
-      const current = stored[STORAGE_KEYS.autoAnalyzeStatus] as typeof status
-      if (!status || !current || current.bookmarkId !== status.bookmarkId || current.updatedAt !== status.updatedAt || current.status !== status.status) return
-      await removeLocalStorage([STORAGE_KEYS.autoAnalyzeStatus, STORAGE_KEYS.pendingAutoAnalyzeNotice], { transaction })
-      // The worker owns the shared action badge and observes this storage change.
-    })
-  } catch (error) {
-    showActivity({ type: 'error', message: error instanceof Error ? error.message : '提示关闭失败，请重试。' })
-  }
-}
 async function acknowledgeAutoAnalyzeBadge(status = state.autoAnalyzeStatus) {
   if (!status) {
     return
@@ -1359,21 +1342,6 @@ function handlePopupStorageChanged(
   const popupIntentChange = changes[STORAGE_KEYS.popupCommandIntent]
   if (popupIntentChange?.newValue) {
     void consumePopupCommandIntent(popupIntentChange.newValue)
-  }
-}
-function handleAutoAnalyzeStatusAction(detail: PopupAutoAnalyzeStatusActionDetail) {
-  const action = detail.action
-  if (action === 'toggle') {
-    state.autoAnalyzeCollapsed = !state.autoAnalyzeCollapsed
-    renderAutoAnalyzeStatus()
-    return
-  }
-  if (action === 'dismiss') {
-    void dismissAutoAnalyzeStatus()
-    return
-  }
-  if (action === 'history') {
-    void openBookmarkHistoryPage()
   }
 }
 

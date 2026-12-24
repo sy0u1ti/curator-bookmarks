@@ -29,10 +29,6 @@ export interface PopupAutoAnalyzeStatusView {
   title: string
 }
 
-export interface PopupAutoAnalyzeStatusActionDetail {
-  action: string
-}
-
 export interface PopupSearchChipView {
   kind: string
   label: string
@@ -414,7 +410,6 @@ interface PopupViewStoreSnapshot {
 }
 
 interface PopupActionHandlers {
-  autoAnalyzeStatus?: (detail: PopupAutoAnalyzeStatusActionDetail) => void
   chrome?: (detail: PopupChromeActionDetail) => void
   content?: (detail: PopupContentActionDetail) => void
   folderPicker?: (detail: PopupFolderPickerActionDetail) => void

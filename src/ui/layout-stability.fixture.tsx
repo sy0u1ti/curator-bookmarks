@@ -233,7 +233,6 @@ function phase(name: string) {
   }
 }
 registerPopupActionHandlers({
-  autoAnalyzeStatus: ({ action }) => phase(action === 'dismiss' ? 'idle' : 'collapsed'),
   modal: () => phase('saving')
 })
 registerNewtabSettingsDrawerActions({

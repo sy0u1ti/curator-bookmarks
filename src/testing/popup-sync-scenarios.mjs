@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { readFile, writeFile } from 'node:fs/promises'
 import { extensionCommand } from './ego-extension-command.mjs'
 
+/** @dynamic-entry */
 export async function runPopupSyncChecks(task, config) {
   const page = (await task.pages())[0]
   const management = await task.newPage()

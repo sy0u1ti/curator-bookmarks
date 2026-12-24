@@ -1,3 +1,4 @@
+/** @dynamic-entry */
 export async function runInputCaretChecks(page, origin, directory) {
   const report = { checks: [], failures: [], measurements: [], frames: [] }
   await page.cdp('Emulation.setFocusEmulationEnabled', { enabled: true })

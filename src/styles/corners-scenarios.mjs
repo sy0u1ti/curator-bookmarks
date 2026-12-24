@@ -10,6 +10,7 @@ const settled = page => page.evaluate(async () => {
     .map(animation => animation.finished.catch(() => {})))
 })
 
+/** @dynamic-entry */
 export async function runCornerGeometryChecks(page, origin, directory) {
   const report = []
   for (const deviceScaleFactor of [1, 1.25, 1.5, 2]) {

@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 
+/** @dynamic-entry */
 export async function runModelsDevBrowserChecks(page, origin, directory) {
   const report = { checks: [], screenshots: [] }
   const details = 'loc=role:button[name="查看模型资料"]'

@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 
+/** @dynamic-entry */
 export async function runMotionCoverage(page) {
   const report = {}
   const passed = (name, description) => {

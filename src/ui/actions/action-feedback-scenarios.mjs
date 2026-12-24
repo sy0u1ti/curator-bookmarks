@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { runAiProviderLayoutChecks } from '../../options/options-ai-provider-layout-scenarios.mjs'
 
+/** @dynamic-entry */
 export async function runActionFeedbackChecks(page, origin, directory, startAt = 'controls') {
   const report = { checks: [], screenshots: [] }
   const surfaces = ['controls', 'options', 'popup', 'sidepanel', 'newtab']

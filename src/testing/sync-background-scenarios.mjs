@@ -3,6 +3,7 @@ import { readFile, writeFile } from 'node:fs/promises'
 import { extensionCommand } from './ego-extension-command.mjs'
 import { runBackupInterfaceChecks } from './backup-interface-scenarios.mjs'
 
+/** @dynamic-entry */
 export async function runBackgroundChecks(task, config) {
   const page = (await task.pages())[0] ?? await task.newPage()
   const management = await task.newPage()

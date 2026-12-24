@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { writeFile } from 'node:fs/promises'
 
+/** @dynamic-entry */
 export async function runAvailabilityWorkflowScenarios(page, url, output) {
   const checks = []
   const screenshots = []

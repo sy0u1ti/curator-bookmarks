@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { writeFile } from 'node:fs/promises'
 
+/** @dynamic-entry */
 export async function runSliderWeightChecks(page, origin, directory) {
   const report = { checks: [], failures: [], screenshots: [] }
   const record = (name, detail = {}) => report.checks.push({ name, pass: true, detail })

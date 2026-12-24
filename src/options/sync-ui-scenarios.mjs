@@ -1,6 +1,7 @@
 import { writeFile } from 'node:fs/promises'
 
 // Runs inside ego-browser's Node.js runtime; `page` is an Ego Page.
+/** @dynamic-entry */
 export async function runSyncInterfaceChecks(page, url, directory) {
   const report = { checks: 0, failures: [], screenshots: [] }
   let viewport = 0
