@@ -1,6 +1,5 @@
 import { scrollAreaRef } from '../../ui/base/scroll-area'
-import { RollingNumber } from '../../ui/motion/RollingNumber'
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react'
 import { createAutoBackupBeforeDangerousOperation } from '../../shared/backup.js'
 import { getEffectiveBookmarkTags, loadBookmarkTagIndex } from '../../shared/bookmark-tags.js'
 import { STORAGE_KEYS } from '../../shared/constants.js'
@@ -39,7 +38,6 @@ import {
 import { Badge } from '../../ui/base/Badge'
 import { Button } from '../../ui/base/Button'
 import { Input } from '../../ui/base/Input'
-import { SkeletonList } from '../../ui/base/SkeletonList'
 import { StableLabel, StatusMessage } from '../../ui/base/StatusMessage'
 import { Icon } from '../../ui/icons/Icon'
 import { useListExit } from '../../ui/motion/useListExit'
@@ -51,8 +49,23 @@ import {
   subscribeToBookmarkLibraryChanges
 } from '../sections/power-toolbox.js'
 import { OPTION_PANEL_CLASS } from './option-layout-classes.js'
-import { OptionEmptyState } from './OptionEmptyState.js'
 import { OptionPanelHeader } from './OptionPanelHeader.js'
+import {
+  createInitialTagManagerLoadState,
+  deriveTagManagerPresentation,
+  formatTagManagerErrorReason as formatErrorReason,
+  formatTagRuleSyncSummary as formatRoutingRuleSyncSummary,
+  formatTagSourceBreakdown as formatSourceBreakdown,
+  reduceTagManagerLoadState,
+  TAG_MANAGER_STATUS_RESERVE,
+  type TagManagerStatusTone as StatusTone
+} from './tag-manager-loading-state.js'
+import {
+  TagManagerEmptyView,
+  TagManagerLoadErrorView,
+  TagManagerLoadingView,
+  TagManagerSummaryCards
+} from './TagManagerStateViews.js'
 
 export interface TagManagerPanelProps {
   active?: boolean
@@ -61,7 +74,6 @@ export interface TagManagerPanelProps {
 
 const TAG_STORAGE_DEBOUNCE_MS = 180
 
-type StatusTone = 'neutral' | 'success' | 'warning' | 'error'
 type RowActionMode = 'rename' | 'merge' | 'delete'
 
 interface ActiveRowAction {
@@ -79,12 +91,6 @@ interface TagUndoSnapshot {
   description: string
 }
 
-const SUMMARY_GRID_CLASS =
-  'options-interactive-surface m-0 mt-4 grid grid-cols-4 gap-px overflow-hidden rounded-ds-lg border border-ds-border-subtle bg-ds-border-subtle max-[760px]:grid-cols-2'
-const SUMMARY_CELL_CLASS = 'grid content-center gap-2 bg-ds-surface-1 px-4 py-4'
-const SUMMARY_LABEL_CLASS = 'block text-xs font-medium leading-4 text-ds-text-muted'
-const SUMMARY_VALUE_CLASS =
-  'm-0 text-2xl font-semibold leading-none tracking-[-0.03em] text-ds-text-primary tabular-nums'
 const TOOLBAR_CLASS =
   'mt-4 flex flex-wrap items-center justify-between gap-3'
 const SEARCH_BOX_CLASS = 'relative flex min-w-[220px] flex-1 max-w-[360px] items-center'
@@ -114,16 +120,6 @@ const SUGGESTION_CHIP_ACTIVE_CLASS =
 const INLINE_EDITOR_CLASS =
   'mt-3 flex flex-wrap items-center gap-2 border-t border-ds-border-subtle pt-3'
 
-const RESTING_STATUS_RESERVE = ['标签更改前会自动创建恢复点，支持一键撤销上次操作。'] as const
-
-function formatSourceBreakdown(item: ManagedTagInventoryItem): string {
-  const parts: string[] = []
-  if (item.manualCount > 0) parts.push(`手动 ${item.manualCount}`)
-  if (item.aiCount > 0) parts.push(`AI ${item.aiCount}`)
-  if (item.ruleCount > 0) parts.push(`归类规则 ${item.ruleCount}`)
-  return parts.join(' · ') || 'AI 0'
-}
-
 function mergeRoutingRuleTagsIntoInventory(
   bookmarkInventory: readonly TagInventoryItem[],
   routingRules: readonly BookmarkRoutingRule[]
@@ -142,20 +138,6 @@ function mergeRoutingRuleTagsIntoInventory(
     if (right.ruleCount !== left.ruleCount) return right.ruleCount - left.ruleCount
     return left.tag.localeCompare(right.tag, 'zh-Hans-CN')
   })
-}
-
-function formatErrorReason(error: unknown, fallback: string): string {
-  if (error instanceof Error && error.message.trim()) return error.message.trim()
-  if (typeof error === 'string' && error.trim()) return error.trim()
-  const msg = error && typeof error === 'object' ? (error as { message?: unknown }).message : null
-  return typeof msg === 'string' && msg.trim() ? msg.trim() : fallback
-}
-
-function formatRoutingRuleSyncSummary(result: RoutingRuleTagSyncResult): string {
-  if (result.updatedRuleCount > 0 && result.removedRuleCount > 0) return `同步更新 ${result.updatedRuleCount} 条自动归类规则并清理 ${result.removedRuleCount} 条空动作规则`
-  if (result.updatedRuleCount > 0) return `同步更新 ${result.updatedRuleCount} 条自动归类规则`
-  if (result.removedRuleCount > 0) return `同步清理 ${result.removedRuleCount} 条仅含该标签的空动作规则`
-  return ''
 }
 
 async function runRoutingRuleTagSync(
@@ -187,7 +169,11 @@ export function TagManagerPanel({ active = true, onOpenTagFilter }: TagManagerPa
   const [inventory, setInventory] = useState<ManagedTagInventoryItem[]>([])
   const [taggedBookmarkCount, setTaggedBookmarkCount] = useState(0)
   const [searchQuery, setSearchQuery] = useState('')
-  const [loading, setLoading] = useState(active)
+  const [loadState, dispatchLoad] = useReducer(
+    reduceTagManagerLoadState,
+    active,
+    createInitialTagManagerLoadState
+  )
   const [busyAction, setBusyAction] = useState<'idle' | 'mutating' | 'undoing'>('idle')
   const [statusMessage, setStatusMessage] = useState('')
   const [statusTone, setStatusTone] = useState<StatusTone>('neutral')
@@ -196,6 +182,7 @@ export function TagManagerPanel({ active = true, onOpenTagFilter }: TagManagerPa
   const [lastUndo, setLastUndo] = useState<TagUndoSnapshot | null>(null)
   const [visibleLimit, setVisibleLimit] = useState(100)
 
+  const loading = loadState.refreshing
   const mountedRef = useRef(true)
   const mutatingRef = useRef(false)
   const loadVersionRef = useRef(0)
@@ -213,7 +200,7 @@ export function TagManagerPanel({ active = true, onOpenTagFilter }: TagManagerPa
 
   const loadInventory = useCallback(async (options?: { preserveStatus?: boolean }) => {
     const currentVersion = ++loadVersionRef.current
-    setLoading(true)
+    dispatchLoad({ type: 'start', version: currentVersion })
     try {
       const [snapshot, routingRules] = await Promise.all([
         loadPowerToolboxLibrarySnapshot(),
@@ -234,13 +221,19 @@ export function TagManagerPanel({ active = true, onOpenTagFilter }: TagManagerPa
         }
       }
       setTaggedBookmarkCount(effectiveTaggedCount)
+      dispatchLoad({ type: 'success', version: currentVersion })
       if (!options?.preserveStatus) {
         updateStatus('', 'neutral')
       }
     } catch (error) {
       if (!mountedRef.current || currentVersion !== loadVersionRef.current) return
-      const loadReason = formatErrorReason(error, '加载标签清单失败，请稍后重试。')
       console.warn('[Curator] 刷新标签清单失败：', error)
+      dispatchLoad({ type: 'error', version: currentVersion })
+      if (!hasLoadedOnceRef.current) {
+        updateStatus('', 'neutral')
+        return
+      }
+      const loadReason = formatErrorReason(error, '加载标签清单失败，请稍后重试。')
       if (options?.preserveStatus && statusRef.current.message) {
         const prev = statusRef.current
         const refreshNote = `列表刷新失败（${loadReason}）`
@@ -250,10 +243,6 @@ export function TagManagerPanel({ active = true, onOpenTagFilter }: TagManagerPa
         updateStatus(nextMessage, prev.tone === 'error' ? 'error' : 'warning')
       } else {
         updateStatus(loadReason, 'error')
-      }
-    } finally {
-      if (mountedRef.current && currentVersion === loadVersionRef.current) {
-        setLoading(false)
       }
     }
   }, [updateStatus])
@@ -632,28 +621,37 @@ export function TagManagerPanel({ active = true, onOpenTagFilter }: TagManagerPa
     }
   }
 
-  const visibleStatusText = statusMessage || RESTING_STATUS_RESERVE[0]
+  const presentation = useMemo(
+    () => deriveTagManagerPresentation(loadState, {
+      inventoryCount: inventory.length,
+      filteredCount: filteredInventory.length,
+      taggedBookmarkCount,
+      manualTagTypeCount,
+      aiTagTypeCount,
+      statusMessage,
+      statusTone
+    }),
+    [
+      loadState,
+      inventory.length,
+      filteredInventory.length,
+      taggedBookmarkCount,
+      manualTagTypeCount,
+      aiTagTypeCount,
+      statusMessage,
+      statusTone
+    ]
+  )
 
   return (
     <div>
-      <dl className={SUMMARY_GRID_CLASS}>
-        <div className={SUMMARY_CELL_CLASS}>
-          <dt className={SUMMARY_LABEL_CLASS}>总标签数</dt>
-          <dd className={SUMMARY_VALUE_CLASS}><RollingNumber text={inventory.length} /></dd>
-        </div>
-        <div className={SUMMARY_CELL_CLASS}>
-          <dt className={SUMMARY_LABEL_CLASS}>已标注书签数</dt>
-          <dd className={SUMMARY_VALUE_CLASS}><RollingNumber text={taggedBookmarkCount} /></dd>
-        </div>
-        <div className={SUMMARY_CELL_CLASS}>
-          <dt className={SUMMARY_LABEL_CLASS}>手动标签种类</dt>
-          <dd className={SUMMARY_VALUE_CLASS}><RollingNumber text={manualTagTypeCount} /></dd>
-        </div>
-        <div className={SUMMARY_CELL_CLASS}>
-          <dt className={SUMMARY_LABEL_CLASS}>AI 标签 / 主题</dt>
-          <dd className={SUMMARY_VALUE_CLASS}><RollingNumber text={aiTagTypeCount} /></dd>
-        </div>
-      </dl>
+      <TagManagerSummaryCards
+        loaded={presentation.metricsLoaded}
+        totalTags={inventory.length}
+        taggedBookmarks={taggedBookmarkCount}
+        manualTagTypes={manualTagTypeCount}
+        aiTagTypes={aiTagTypeCount}
+      />
 
       <div className={TOOLBAR_CLASS}>
         <div className={SEARCH_BOX_CLASS}>
@@ -724,27 +722,19 @@ export function TagManagerPanel({ active = true, onOpenTagFilter }: TagManagerPa
 
       <StatusMessage
         className={STATUS_CLASS}
-        reserve={RESTING_STATUS_RESERVE}
-        tone={statusTone}
+        reserve={TAG_MANAGER_STATUS_RESERVE}
+        tone={presentation.statusTone}
       >
-        {visibleStatusText}
+        {presentation.statusText}
       </StatusMessage>
 
-      {!loading && inventory.length === 0 ? (
-        <div className="mt-4">
-          <OptionEmptyState
-            className="[&>div]:gap-2 [&_button]:!px-3"
-            title="暂无可管理的书签标签"
-            description="在书签管理中手动添加标签，或使用 AI 分析生成标签与主题后，即可在这里统一重命名、合并或清理。"
-            actions={[
-              {
-                label: '前往书签管理',
-                variant: 'secondary',
-                onClick: () => navigateToOptionsSectionHash(buildBookmarkManagerHash())
-              }
-            ]}
-          />
-        </div>
+      {presentation.bodyMode === 'error' ? (
+        <TagManagerLoadErrorView disabled={isBusy} onRetry={() => void loadInventory()} />
+      ) : presentation.bodyMode === 'empty' ? (
+        <TagManagerEmptyView
+          onOpenBookmarks={() => navigateToOptionsSectionHash(buildBookmarkManagerHash())}
+          onOpenAiAnalysis={() => navigateToOptionsSectionHash('#ai')}
+        />
       ) : (
         <section className={TAG_LIST_SECTION_CLASS} aria-labelledby="tag-manager-list-title">
           <div className={TAG_LIST_HEADER_CLASS}>
@@ -759,20 +749,13 @@ export function TagManagerPanel({ active = true, onOpenTagFilter }: TagManagerPa
                 </p>
               </div>
             </div>
-            <Badge tone="neutral" className="tabular-nums !py-1">
-              {filteredInventory.length === inventory.length
-                ? `${inventory.length} 个标签`
-                : `${filteredInventory.length} / ${inventory.length} 个`}
+            <Badge tone="neutral" className="tabular-nums !py-1" data-tag-list-badge="true">
+              {presentation.badgeText}
             </Badge>
           </div>
 
-          {loading && inventory.length === 0 ? (
-            <SkeletonList
-              variant="rows"
-              rows={5}
-              label="正在加载标签清单…"
-              className="p-4"
-            />
+          {presentation.bodyMode === 'loading' ? (
+            <TagManagerLoadingView />
           ) : visibleEntries.length === 0 ? (
             <div className="px-4 py-6 text-xs text-ds-text-secondary">
               未找到包含「{searchQuery.trim()}」的标签。

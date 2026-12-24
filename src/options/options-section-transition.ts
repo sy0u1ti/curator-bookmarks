@@ -5,6 +5,11 @@ import {
   readBoxRect,
   REDUCED_MOTION_FADE_MS
 } from '../ui/motion/continuity'
+import {
+  computeSectionSwapTiming,
+  shouldUseSectionGhostSwap,
+  type SectionSwapTiming
+} from './options-section-transition-timing.js'
 
 const GHOST_CLASS = 'options-section-ghost'
 const SWAP_DURATION_MS = 190
@@ -68,6 +73,7 @@ function createPaneGhost(pane: HTMLElement): HTMLElement | null {
   ghost.style.top = `${rect.top}px`
   ghost.style.width = `${rect.width}px`
   ghost.style.height = `${rect.height}px`
+  ghost.style.pointerEvents = 'none'
   const background = opaqueSurfaceColor(pane)
   if (background) ghost.style.backgroundColor = background
 
@@ -142,21 +148,18 @@ function maybeFinishSwap(swap: ActiveSwap): void {
  * Fades the arriving section in place as one coherent surface (header and body
  * together) with no positional travel.
  */
-function animateEnteringSection(duration: number, onFinish: () => void): Animation[] {
+function animateEnteringSection(timing: SectionSwapTiming, onFinish: () => void): Animation[] {
   if (typeof document === 'undefined') return []
   const pane = readPane()
-  const target =
-    pane?.querySelector<HTMLElement>(':scope > section:not([hidden])') ??
-    (pane?.firstElementChild instanceof HTMLElement ? pane.firstElementChild : null)
-  if (!target || typeof target.animate !== 'function') return []
-  const animation = target.animate(
+  if (!pane || typeof pane.animate !== 'function') return []
+  const animation = pane.animate(
     [
       { opacity: 0 },
       { opacity: 1 }
     ],
     {
-      duration: Math.max(1, Math.round(duration * 0.88)),
-      delay: Math.round(duration * 0.12),
+      duration: timing.enterFadeInMs,
+      delay: timing.enterDelayMs,
       easing: SWAP_EASE_STANDARD,
       fill: 'backwards'
     }
@@ -184,13 +187,15 @@ export function runOptionsSectionUpdate(update: () => void): void {
   const pane = readPane()
   const duration = swapDurationMs()
   const reduced = prefersReducedMotion()
+  const keyboard = isKeyboardMotionInput()
 
-  if (!pane || reduced || typeof pane.animate !== 'function' || duration <= 0) {
+  if (!pane || typeof pane.animate !== 'function' || !shouldUseSectionGhostSwap({ reducedMotion: reduced, keyboardInput: keyboard, durationMs: duration })) {
     update()
     if (reduced) fadePaneIn(readPane())
     return
   }
 
+  const timing = computeSectionSwapTiming(duration)
   const ghost = createPaneGhost(pane)
   const html = document.documentElement
   html.dataset.sectionSwap = ''
@@ -198,9 +203,7 @@ export function runOptionsSectionUpdate(update: () => void): void {
   const swap: ActiveSwap = { ghost, animations: [], cleanupTimer: null }
   activeSwap = swap
 
-  // Committing synchronously before starting both fades keeps the outgoing
-  // snapshot and arriving section aligned on the same compositor frame even
-  // when a heavy outgoing panel (such as the bookmark manager) unmounts.
+  // Commit synchronously so the outgoing ghost and arriving section share one compositor frame.
   flushSync(update)
 
   if (ghost) {
@@ -210,7 +213,7 @@ export function runOptionsSectionUpdate(update: () => void): void {
         { opacity: 0 }
       ],
       {
-        duration: Math.max(1, Math.round(duration * 0.45)),
+        duration: timing.ghostFadeOutMs,
         easing: SWAP_EASE_STANDARD,
         fill: 'forwards'
       }
@@ -222,12 +225,13 @@ export function runOptionsSectionUpdate(update: () => void): void {
     swap.animations.push(ghostAnimation)
   }
 
-  swap.animations.push(...animateEnteringSection(duration, () => maybeFinishSwap(swap)))
+  const enterTiming = ghost ? timing : { ...timing, enterDelayMs: 0 }
+  swap.animations.push(...animateEnteringSection(enterTiming, () => maybeFinishSwap(swap)))
 
   if (swap.animations.length === 0) {
     finishSwap(swap)
     return
   }
 
-  swap.cleanupTimer = window.setTimeout(() => finishSwap(swap), duration + 80)
+  swap.cleanupTimer = window.setTimeout(() => finishSwap(swap), timing.totalMs + 80)
 }
