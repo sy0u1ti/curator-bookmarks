@@ -1,9 +1,15 @@
 import assert from 'node:assert/strict'
+import { EventEmitter } from 'node:events'
 import { existsSync } from 'node:fs'
-import { readFile } from 'node:fs/promises'
+import { readFile, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import test from 'node:test'
-import { launchIsolatedExtensionContext } from '../testing/isolated-browser.mjs'
+import {
+  cleanupIsolatedRunDir,
+  createExclusiveIsolatedDir,
+  createIsolatedRunId,
+  launchIsolatedExtensionContext
+} from '../testing/isolated-browser.mjs'
 import {
   createServiceWorkerErrorMonitor,
   isAllowedRealRunUrl,
@@ -70,6 +76,113 @@ export function collectCombinedErrors({
   if (netLogViolations.length > 0) errors.push(new Error(`NetLog outbound violations: ${JSON.stringify(netLogViolations)}`))
   if (errors.length === 0) return null
   return errors.length === 1 ? errors[0] : new AggregateError(errors, `Multiple failures (${errors.length})`)
+}
+
+export async function runSyncEditorAuditLifecycle({
+  rootDir = process.cwd(),
+  distDir = process.env.CURATOR_DIST_DIR || path.join(rootDir, 'dist'),
+  startProxy = startLocalOutboundBlockingProxy,
+  startFixture = startLocalFixtureServer,
+  launchSession = launchIsolatedExtensionContext,
+  createSwMonitor = createServiceWorkerErrorMonitor,
+  auditNetLog = auditNetLogFile,
+  runScenario
+}) {
+  const blockedOutbound = []
+  const netLogViolations = []
+  const runtimeErrors = []
+  const cleanupErrors = []
+  const swMonitor = createSwMonitor(runtimeErrors)
+
+  let proxy = null
+  let fixture = null
+  let session = null
+  let closing = false
+  let primaryError = null
+  const attachedPages = new WeakSet()
+
+  const attachPageListeners = (page) => {
+    if (attachedPages.has(page)) return
+    attachedPages.add(page)
+    page.on('pageerror', (error) => runtimeErrors.push(`pageerror (${page.url()}): ${error.message}`))
+    page.on('console', (message) => {
+      if (message.type() === 'error') runtimeErrors.push(`console.error (${page.url()}): ${message.text()}`)
+    })
+    page.on('websocket', (socket) => {
+      const wsUrl = socket.url()
+      if (!isAllowedRealRunUrl(wsUrl)) blockedOutbound.push({ method: 'WEBSOCKET', url: wsUrl })
+    })
+  }
+
+  try {
+    proxy = await startProxy({
+      onBlocked: (entry) => blockedOutbound.push(entry),
+      onError: (error) => runtimeErrors.push(`proxy error: ${formatError(error)}`)
+    })
+    fixture = await startFixture({
+      marker: 't10f-netlog-probe',
+      title: 'T10f Local NetLog Probe'
+    })
+    session = await launchSession({
+      rootDir,
+      distDir,
+      runPrefix: 'sync-editor-lm',
+      headless: true,
+      enableNetLog: true,
+      proxyServer: proxy.url,
+      hostResolverRules: 'MAP * ~NOTFOUND, EXCLUDE 127.0.0.1, EXCLUDE localhost',
+      onContextCreated: async (context) => {
+        for (const p of context.pages()) attachPageListeners(p)
+        context.on('page', attachPageListeners)
+        for (const worker of context.serviceWorkers()) swMonitor.attachWorker(worker)
+        context.on('serviceworker', (worker) => swMonitor.attachWorker(worker))
+        await swMonitor.attachBrowserCdp(context, { isClosing: () => closing })
+      },
+      onBeforeCleanup: async ({ netLogPath, browser }) => {
+        await auditNetLog({
+          netLogPath,
+          browserEngine: browser?.engine,
+          expectedLocalUrl: fixture.wasPageServed() ? fixture.url : null,
+          recordOutboundRequest: (url) => netLogViolations.push(url),
+          recordRuntimeError: (message) => runtimeErrors.push(message)
+        })
+      }
+    })
+    await runScenario({ session, fixture })
+  } catch (error) {
+    primaryError = error
+  } finally {
+    closing = true
+    if (session) {
+      try {
+        await session.close()
+      } catch (error) {
+        cleanupErrors.push(error)
+      }
+    }
+    try {
+      await swMonitor.waitForPendingInstalls()
+    } catch (error) {
+      cleanupErrors.push(error)
+    }
+    if (proxy) {
+      try {
+        await proxy.close()
+      } catch (error) {
+        cleanupErrors.push(error)
+      }
+    }
+    if (fixture) {
+      try {
+        await fixture.close()
+      } catch (error) {
+        cleanupErrors.push(error)
+      }
+    }
+  }
+
+  const combined = collectCombinedErrors({ primaryError, cleanupErrors, runtimeErrors, blockedOutbound, netLogViolations })
+  if (combined) throw combined
 }
 
 async function waitForAnimations(page, selector) {
@@ -152,14 +265,50 @@ async function installPanelTransitionRecorder(page) {
 
 async function readAndClearTransitionLog(page) {
   return page.evaluate(() => {
-    const copy = [...(window.__t10fTransitionLog || [])]
-    window.__t10fTransitionLog = []
-    return copy
+    const log = window.__t10fTransitionLog
+    if (!Array.isArray(log)) return []
+    return log.splice(0, log.length)
   })
 }
 
-async function assertTabBypassesPanel(page, phaseLabel) {
+function assertHeightAndOpacityTransitions(log, phaseLabel) {
+  for (const [target, property] of [['panel', 'grid-template-rows'], ['inner', 'opacity']]) {
+    assert.ok(
+      log.some((e) => e.type === 'run' && e.target === target && e.property === property),
+      `${phaseLabel}: expected ${target} ${property} transitionrun, got ${JSON.stringify(log)}`
+    )
+    assert.ok(
+      log.some((e) => e.type === 'end' && e.target === target && e.property === property),
+      `${phaseLabel}: expected ${target} ${property} transitionend, got ${JSON.stringify(log)}`
+    )
+  }
+}
+
+async function assertTabFocusesNameInput(page, phaseLabel) {
+  await page.keyboard.press('Tab')
+  const state = await page.evaluate((dialogSelector) => {
+    const dialog = document.querySelector(dialogSelector)
+    const nameInput = dialog?.querySelector('.t-acc-panel input[placeholder*="可选"]')
+    const bodyRect = dialog?.querySelector('.curator-dialog-body')?.getBoundingClientRect()
+    const inputRect = nameInput?.getBoundingClientRect()
+    return {
+      focused: document.activeElement === nameInput,
+      inBody: Boolean(bodyRect && inputRect && inputRect.top >= bodyRect.top && inputRect.bottom <= bodyRect.bottom)
+    }
+  }, DIALOG)
+  assert.equal(state.focused, true, `${phaseLabel}: Tab from 高级 trigger must focus Name input`)
+  assert.equal(state.inBody, true, `${phaseLabel}: Tab-focused Name input must be visible inside dialog body`)
+}
+
+async function assertTabBypassesPanel(page, phaseLabel, { requireEndingActive = false } = {}) {
   for (const key of ['Tab', 'Shift+Tab']) {
+    const beforeEnding = await page.evaluate((dialogSelector) => {
+      const panel = document.querySelector(`${dialogSelector} .t-acc-panel`)
+      return Boolean(
+        panel?.hasAttribute('data-ending-style') &&
+          panel.getAnimations({ subtree: true }).some((anim) => anim.playState === 'running')
+      )
+    }, DIALOG)
     await page.keyboard.press(key)
     const state = await page.evaluate((dialogSelector) => {
       const dialog = document.querySelector(dialogSelector)
@@ -168,298 +317,391 @@ async function assertTabBypassesPanel(page, phaseLabel) {
       return {
         isBody: active === document.body || active === document.documentElement || !active,
         insidePanel: Boolean(panel && active && panel.contains(active)),
+        endingActive: Boolean(
+          panel?.hasAttribute('data-ending-style') &&
+            panel.getAnimations({ subtree: true }).some((anim) => anim.playState === 'running')
+        ),
         tag: active?.tagName || ''
       }
     }, DIALOG)
+    if (requireEndingActive) {
+      assert.equal(beforeEnding && state.endingActive, true, `${phaseLabel} (${key}): collapse ending animation must stay running across keystroke`)
+    }
     assert.equal(state.insidePanel, false, `${phaseLabel} (${key}): focus must not enter collapsed/closing panel`)
     assert.equal(state.isBody, false, `${phaseLabel} (${key}): focus must not fall to body (got ${state.tag})`)
   }
 }
 
 test('sync profile editor uses compact checkbox spacing, inert-safe collapse, and verified transitions', async () => {
-  const rootDir = process.cwd()
-  const distDir = process.env.CURATOR_DIST_DIR || path.join(rootDir, 'dist')
-  const blockedOutbound = []
-  const netLogViolations = []
-  const runtimeErrors = []
-  const cleanupErrors = []
-  const swMonitor = createServiceWorkerErrorMonitor(runtimeErrors)
+  await runSyncEditorAuditLifecycle({
+    runScenario: async ({ session, fixture }) => {
+      // Visit local fixture once so NetLog auditing proves real network capture.
+      const probePage = await session.context.newPage()
+      await probePage.goto(fixture.url, { waitUntil: 'domcontentloaded' })
+      assert.equal(fixture.wasPageServed(), true, 'local NetLog probe fixture must be served')
+      await probePage.close()
 
-  const proxy = await startLocalOutboundBlockingProxy({
-    onBlocked: (entry) => blockedOutbound.push(entry),
-    onError: (error) => runtimeErrors.push(`proxy error: ${formatError(error)}`)
-  })
-  const fixture = await startLocalFixtureServer({
-    marker: 't10f-netlog-probe',
-    title: 'T10f Local NetLog Probe'
-  })
+      const page = await session.context.newPage()
+      await openSyncEditorModal(page, session.extensionId)
 
-  let session = null
-  let closing = false
-  let primaryError = null
-  const attachedPages = new WeakSet()
+      // 1. Default WebDAV: primary checkboxes + conditional notification checkbox.
+      const primaryRects = await measureCheckboxLabels(page, ['书签变化后同步', '浏览器启动时同步', '只检查，不自动同步'])
+      assertCompactCheckboxGroup(primaryRects, 'webdav-primary')
+      await page.locator(`${DIALOG} [role="checkbox"][aria-label="只检查，不自动同步"]`).click()
+      await page.locator(`${DIALOG} [role="checkbox"][aria-label="有待同步的更改时发系统通知"]`).waitFor({ state: 'visible' })
+      const notifyRects = await measureCheckboxLabels(page, ['只检查，不自动同步', '有待同步的更改时发系统通知'])
+      assertCompactCheckboxGroup(notifyRects, 'webdav-notify')
 
-  const attachPageListeners = (page) => {
-    if (attachedPages.has(page)) return
-    attachedPages.add(page)
-    page.on('pageerror', (error) => runtimeErrors.push(`pageerror (${page.url()}): ${error.message}`))
-    page.on('console', (message) => {
-      if (message.type() === 'error') runtimeErrors.push(`console.error (${page.url()}): ${message.text()}`)
-    })
-    page.on('websocket', (socket) => {
-      const wsUrl = socket.url()
-      if (!isAllowedRealRunUrl(wsUrl)) blockedOutbound.push({ method: 'WEBSOCKET', url: wsUrl })
-    })
-  }
+      // 2. Verify real open/close transitions (run + end) and natural keyboard focus handling.
+      await installPanelTransitionRecorder(page)
+      const advancedBtn = page.locator(`${DIALOG} button:has-text("高级")`)
+      await advancedBtn.scrollIntoViewIfNeeded()
+      await advancedBtn.click()
+      await waitForAnimations(page, `${DIALOG} .t-acc-panel`)
+      const openLog = await readAndClearTransitionLog(page)
+      assertHeightAndOpacityTransitions(openLog, 'normal-open')
 
-  try {
-    session = await launchIsolatedExtensionContext({
-      rootDir,
-      distDir,
-      runPrefix: 'sync-editor-lm',
-      headless: true,
-      enableNetLog: true,
-      proxyServer: proxy.url,
-      hostResolverRules: 'MAP * ~NOTFOUND, EXCLUDE 127.0.0.1, EXCLUDE localhost',
-      onContextCreated: async (context) => {
-        for (const p of context.pages()) attachPageListeners(p)
-        context.on('page', attachPageListeners)
-        for (const worker of context.serviceWorkers()) swMonitor.attachWorker(worker)
-        context.on('serviceworker', (worker) => swMonitor.attachWorker(worker))
-        await swMonitor.attachBrowserCdp(context, { isClosing: () => closing })
-      },
-      onBeforeCleanup: async ({ netLogPath, browser }) => {
-        await auditNetLogFile({
-          netLogPath,
-          browserEngine: browser?.engine,
-          expectedLocalUrl: fixture.wasPageServed() ? fixture.url : null,
-          recordOutboundRequest: (url) => netLogViolations.push(url),
-          recordRuntimeError: (message) => runtimeErrors.push(message)
-        })
-      }
-    })
+      const openGeometry = await page.evaluate((dialogSelector) => {
+        const panel = document.querySelector(`${dialogSelector} .t-acc-panel`)
+        const inner = panel?.querySelector('.t-acc-panel-inner')
+        return {
+          open: panel?.hasAttribute('data-open') || false,
+          inert: Boolean(panel?.inert),
+          height: panel?.getBoundingClientRect().height || 0,
+          opacity: inner ? Number.parseFloat(getComputedStyle(inner).opacity) : 0
+        }
+      }, DIALOG)
+      assert.equal(openGeometry.open, true)
+      assert.equal(openGeometry.inert, false)
+      assert.ok(openGeometry.height > 40)
+      assert.equal(openGeometry.opacity, 1)
 
-    // Visit local fixture once so NetLog auditing proves real network capture.
-    const probePage = await session.context.newPage()
-    await probePage.goto(fixture.url, { waitUntil: 'domcontentloaded' })
-    assert.equal(fixture.wasPageServed(), true, 'local NetLog probe fixture must be served')
-    await probePage.close()
+      await assertTabFocusesNameInput(page, 'normal-open')
+      const webdavAdvancedRects = await measureCheckboxLabels(page, ['安全保护', '包含其他同步项的文件夹'])
+      assertCompactCheckboxGroup(webdavAdvancedRects, 'webdav-advanced')
 
-    const page = await session.context.newPage()
-    await openSyncEditorModal(page, session.extensionId)
+      // Restore pointer modality without moving focus off Name input, then trigger non-focus-stealing collapse.
+      await page.mouse.move(10, 10)
+      const collapseStart = await page.evaluate(async (dialogSelector) => {
+        const dialog = document.querySelector(dialogSelector)
+        const trigger = [...(dialog?.querySelectorAll('button') || [])].find((btn) => btn.textContent?.trim() === '高级')
+        const panel = dialog?.querySelector('.t-acc-panel')
+        const nameInput = dialog?.querySelector('.t-acc-panel input[placeholder*="可选"]')
+        const focusedBeforeCollapse = document.activeElement === nameInput
+        trigger?.click()
+        await new Promise((resolve) => requestAnimationFrame(resolve))
+        await new Promise((resolve) => requestAnimationFrame(resolve))
+        const anims = panel?.getAnimations({ subtree: true }) || []
+        for (const anim of anims) anim.playbackRate = 0.05
+        return {
+          focusedBeforeCollapse,
+          inert: Boolean(panel?.inert),
+          focusReturnedToTrigger: document.activeElement === trigger,
+          attrs: {
+            open: panel?.hasAttribute('data-open'),
+            ending: panel?.hasAttribute('data-ending-style'),
+            hidden: panel?.hidden,
+            height: panel?.getBoundingClientRect().height,
+            anims: anims.map((a) => ({ prop: a.transitionProperty, state: a.playState }))
+          },
+          endingActive: Boolean(panel?.hasAttribute('data-ending-style') && anims.some((a) => a.playState === 'running'))
+        }
+      }, DIALOG)
+      assert.equal(collapseStart.focusedBeforeCollapse, true, 'Name input must still hold focus right before collapse click')
+      assert.equal(collapseStart.inert, true, 'panel must become inert immediately upon collapse request')
+      assert.equal(collapseStart.focusReturnedToTrigger, true, 'focus inside panel must return directly to 高级 trigger')
+      assert.equal(collapseStart.endingActive, true, `collapse ending transition must be running after trigger click: ${JSON.stringify(collapseStart)}`)
+      await assertTabBypassesPanel(page, 'collapse-ending', { requireEndingActive: true })
 
-    // 1. Default WebDAV: primary checkboxes + conditional notification checkbox.
-    const primaryRects = await measureCheckboxLabels(page, ['书签变化后同步', '浏览器启动时同步', '只检查，不自动同步'])
-    assertCompactCheckboxGroup(primaryRects, 'webdav-primary')
-    await page.locator(`${DIALOG} [role="checkbox"][aria-label="只检查，不自动同步"]`).click()
-    await page.locator(`${DIALOG} [role="checkbox"][aria-label="有待同步的更改时发系统通知"]`).waitFor({ state: 'visible' })
-    const notifyRects = await measureCheckboxLabels(page, ['只检查，不自动同步', '有待同步的更改时发系统通知'])
-    assertCompactCheckboxGroup(notifyRects, 'webdav-notify')
+      await page.evaluate((dialogSelector) => {
+        const panel = document.querySelector(`${dialogSelector} .t-acc-panel`)
+        for (const anim of panel?.getAnimations({ subtree: true }) || []) anim.playbackRate = 1
+      }, DIALOG)
+      await waitForAnimations(page, `${DIALOG} .t-acc-panel`)
+      const closeLog = await readAndClearTransitionLog(page)
+      assertHeightAndOpacityTransitions(closeLog, 'normal-close')
 
-    // 2. Verify real open/close transitions (panel height + inner opacity) and keyboard Tab navigation.
-    await installPanelTransitionRecorder(page)
-    const advancedBtn = page.locator(`${DIALOG} button:has-text("高级")`)
-    await advancedBtn.scrollIntoViewIfNeeded()
-    await advancedBtn.click()
-    await waitForAnimations(page, `${DIALOG} .t-acc-panel`)
+      const settledClose = await page.evaluate((dialogSelector) => {
+        const panel = document.querySelector(`${dialogSelector} .t-acc-panel`)
+        return {
+          open: panel?.hasAttribute('data-open') || false,
+          hidden: Boolean(panel?.hidden),
+          inert: Boolean(panel?.inert),
+          height: panel?.getBoundingClientRect().height || 0
+        }
+      }, DIALOG)
+      assert.equal(settledClose.open, false)
+      assert.equal(settledClose.hidden, true)
+      assert.equal(settledClose.inert, true)
+      assert.equal(settledClose.height, 0)
+      await assertTabBypassesPanel(page, 'collapse-settled')
 
-    const openLog = await readAndClearTransitionLog(page)
-    assert.ok(openLog.some((e) => e.type === 'run' && e.target === 'panel' && e.property === 'grid-template-rows'),
-      `expected panel grid-template-rows transitionrun on open, got ${JSON.stringify(openLog)}`)
-    assert.ok(openLog.some((e) => e.type === 'run' && e.target === 'inner' && e.property === 'opacity'),
-      `expected inner opacity transitionrun on open, got ${JSON.stringify(openLog)}`)
+      // 3. Google Drive OAuth mode: customOAuth closed (compact 6px) and expanded (preserves field spacing).
+      await page.locator(`${DIALOG} [aria-label="同步服务"]`).scrollIntoViewIfNeeded()
+      await page.locator(`${DIALOG} [aria-label="同步服务"]`).click()
+      await page.locator('[role="option"]:has-text("Google Drive")').click()
+      await advancedBtn.scrollIntoViewIfNeeded()
+      await advancedBtn.click()
+      await waitForAnimations(page, `${DIALOG} .t-acc-panel`)
+      await readAndClearTransitionLog(page)
+      const oauthClosedRects = await measureCheckboxLabels(page, ['使用自定义 OAuth 客户端', '安全保护', '包含其他同步项的文件夹'])
+      assertCompactCheckboxGroup(oauthClosedRects, 'google-drive-oauth-closed')
+      await page.locator(`${DIALOG} [role="checkbox"][aria-label="使用自定义 OAuth 客户端"]`).click()
+      await page.locator(`${DIALOG} code`).waitFor({ state: 'visible' })
+      const oauthOpenGap = await page.evaluate((dialogSelector) => {
+        const dialog = document.querySelector(dialogSelector)
+        const reveal = dialog?.querySelector('.t-acc-panel .sync-inline-reveal')
+        const failsafe = dialog?.querySelector('[role="checkbox"][aria-label="安全保护"]')?.closest('label')
+        return (failsafe?.getBoundingClientRect().top || 0) - (reveal?.getBoundingClientRect().bottom || 0)
+      }, DIALOG)
+      assert.ok(oauthOpenGap >= 8, `expected clear spacing (>=8px) after expanded custom OAuth fields, got ${oauthOpenGap}px`)
 
-    const openGeometry = await page.evaluate((dialogSelector) => {
-      const panel = document.querySelector(`${dialogSelector} .t-acc-panel`)
-      const inner = panel?.querySelector('.t-acc-panel-inner')
-      return {
-        open: panel?.hasAttribute('data-open') || false,
-        inert: Boolean(panel?.inert),
-        height: panel?.getBoundingClientRect().height || 0,
-        opacity: inner ? Number.parseFloat(getComputedStyle(inner).opacity) : 0
-      }
-    }, DIALOG)
-    assert.equal(openGeometry.open, true)
-    assert.equal(openGeometry.inert, false)
-    assert.ok(openGeometry.height > 40)
-    assert.equal(openGeometry.opacity, 1)
-
-    // Natural keyboard Tab from "高级" trigger moves focus into Name input inside dialog body.
-    await page.keyboard.press('Tab')
-    const tabFocus = await page.evaluate((dialogSelector) => {
-      const dialog = document.querySelector(dialogSelector)
-      const nameInput = dialog?.querySelector('.t-acc-panel input[placeholder*="可选"]')
-      const bodyRect = dialog?.querySelector('.curator-dialog-body')?.getBoundingClientRect()
-      const inputRect = nameInput?.getBoundingClientRect()
-      return {
-        focused: document.activeElement === nameInput,
-        activeHtml: document.activeElement?.outerHTML?.slice(0, 160) || '',
-        inBody: Boolean(bodyRect && inputRect && inputRect.top >= bodyRect.top && inputRect.bottom <= bodyRect.bottom)
-      }
-    }, DIALOG)
-    assert.equal(tabFocus.focused, true, `Tab from 高级 trigger must focus Name input naturally (active: ${tabFocus.activeHtml})`)
-    assert.equal(tabFocus.inBody, true, 'Tab-focused Name input must be visible inside dialog body')
-
-    const webdavAdvancedRects = await measureCheckboxLabels(page, ['安全保护', '包含其他同步项的文件夹'])
-    assertCompactCheckboxGroup(webdavAdvancedRects, 'webdav-advanced')
-
-    // Click "高级" to collapse: during ending animation, panel must be inert and Tab/Shift+Tab must bypass it.
-    await advancedBtn.scrollIntoViewIfNeeded()
-    await advancedBtn.click()
-    const endingState = await page.evaluate((dialogSelector) => {
-      const panel = document.querySelector(`${dialogSelector} .t-acc-panel`)
-      const active = document.activeElement
-      const animProps = (panel?.getAnimations({ subtree: true }) || []).map((a) => a.transitionProperty || '')
-      return {
-        inert: Boolean(panel?.inert),
-        insidePanel: Boolean(panel && active && panel.contains(active)),
-        animProps
-      }
-    }, DIALOG)
-    assert.equal(endingState.inert, true, 'panel must become inert immediately upon collapse request')
-    assert.equal(endingState.insidePanel, false, 'focus must leave panel immediately upon collapse request')
-    await assertTabBypassesPanel(page, 'collapse-ending')
-
-    await waitForAnimations(page, `${DIALOG} .t-acc-panel`)
-    const closeLog = await readAndClearTransitionLog(page)
-    assert.ok(
-      closeLog.some((e) => e.type === 'run' && e.target === 'panel' && e.property === 'grid-template-rows') ||
-        endingState.animProps.includes('grid-template-rows'),
-      `expected panel grid-template-rows transition on close, got log=${JSON.stringify(closeLog)} anims=${JSON.stringify(endingState.animProps)}`
-    )
-    assert.ok(
-      closeLog.some((e) => e.type === 'run' && e.target === 'inner' && e.property === 'opacity') ||
-        endingState.animProps.includes('opacity'),
-      `expected inner opacity transition on close, got log=${JSON.stringify(closeLog)} anims=${JSON.stringify(endingState.animProps)}`
-    )
-
-    const settledClose = await page.evaluate((dialogSelector) => {
-      const panel = document.querySelector(`${dialogSelector} .t-acc-panel`)
-      return { open: panel?.hasAttribute('data-open') || false, hidden: Boolean(panel?.hidden), height: panel?.getBoundingClientRect().height || 0 }
-    }, DIALOG)
-    assert.equal(settledClose.open, false)
-    assert.equal(settledClose.hidden, true)
-    assert.equal(settledClose.height, 0)
-    await assertTabBypassesPanel(page, 'collapse-settled')
-
-    // 3. Google Drive OAuth mode: customOAuth closed (compact 6px) and expanded (preserves field spacing).
-    await page.locator(`${DIALOG} [aria-label="同步服务"]`).scrollIntoViewIfNeeded()
-    await page.locator(`${DIALOG} [aria-label="同步服务"]`).click()
-    await page.locator('[role="option"]:has-text("Google Drive")').click()
-    await advancedBtn.scrollIntoViewIfNeeded()
-    await advancedBtn.click()
-    await waitForAnimations(page, `${DIALOG} .t-acc-panel`)
-    const oauthClosedRects = await measureCheckboxLabels(page, ['使用自定义 OAuth 客户端', '安全保护', '包含其他同步项的文件夹'])
-    assertCompactCheckboxGroup(oauthClosedRects, 'google-drive-oauth-closed')
-    await page.locator(`${DIALOG} [role="checkbox"][aria-label="使用自定义 OAuth 客户端"]`).click()
-    await page.locator(`${DIALOG} code`).waitFor({ state: 'visible' })
-    const oauthOpenGap = await page.evaluate((dialogSelector) => {
-      const dialog = document.querySelector(dialogSelector)
-      const reveal = dialog?.querySelector('.t-acc-panel .sync-inline-reveal')
-      const failsafe = dialog?.querySelector('[role="checkbox"][aria-label="安全保护"]')?.closest('label')
-      return (failsafe?.getBoundingClientRect().top || 0) - (reveal?.getBoundingClientRect().bottom || 0)
-    }, DIALOG)
-    assert.ok(oauthOpenGap >= 8, `expected clear spacing (>=8px) after expanded custom OAuth fields, got ${oauthOpenGap}px`)
-
-    // 4. Tabs mode: primary checkboxes compact spacing.
-    const tabsRadio = page.locator(`${DIALOG} [aria-label="同步内容"] button:has-text("标签页")`)
-    if ((await tabsRadio.count()) > 0) {
-      await tabsRadio.scrollIntoViewIfNeeded()
-      await tabsRadio.click()
+      // 4. Tabs mode via "要同步的本地文件夹" -> "标签页（所有普通窗口）" (no conditional skip).
+      const folderSelect = page.locator(`${DIALOG} [aria-label="要同步的本地文件夹"]`)
+      await folderSelect.scrollIntoViewIfNeeded()
+      await folderSelect.click()
+      const tabsOption = page.locator('[role="option"]:has-text("标签页（所有普通窗口）")')
+      await tabsOption.waitFor({ state: 'visible', timeout: 10_000 })
+      await tabsOption.click()
+      await page.locator(`${DIALOG} [role="checkbox"][aria-label="标签页变化后同步"]`).waitFor({ state: 'visible', timeout: 10_000 })
       const tabsRects = await measureCheckboxLabels(page, ['标签页变化后同步', '浏览器启动时同步', '只检查，不自动同步'])
       assertCompactCheckboxGroup(tabsRects, 'tabs-mode-primary')
+
+      // 5. prefers-reduced-motion: reduce disables height transitions in both directions while keeping focus/collapse intact.
+      await advancedBtn.scrollIntoViewIfNeeded()
+      await advancedBtn.click()
+      await waitForAnimations(page, `${DIALOG} .t-acc-panel`)
+      await readAndClearTransitionLog(page)
+
+      await page.emulateMedia({ reducedMotion: 'reduce' })
+      await advancedBtn.click()
+      await waitForAnimations(page, `${DIALOG} .t-acc-panel`)
+      const reducedOpenLog = await readAndClearTransitionLog(page)
+      assert.equal(
+        reducedOpenLog.some((e) => e.target === 'panel' && e.property === 'grid-template-rows'),
+        false,
+        `reduced-motion open must disable panel height transition, got ${JSON.stringify(reducedOpenLog)}`
+      )
+      const reducedOpenState = await page.evaluate((dialogSelector) => {
+        const panel = document.querySelector(`${dialogSelector} .t-acc-panel`)
+        return {
+          open: panel?.hasAttribute('data-open') || false,
+          inert: Boolean(panel?.inert),
+          transitionDuration: panel ? getComputedStyle(panel).transitionDuration : '',
+          height: panel?.getBoundingClientRect().height || 0
+        }
+      }, DIALOG)
+      assert.equal(reducedOpenState.open, true)
+      assert.equal(reducedOpenState.inert, false)
+      assert.equal(reducedOpenState.transitionDuration, '0s')
+      assert.ok(reducedOpenState.height > 40)
+      await assertTabFocusesNameInput(page, 'reduced-motion-open')
+      await page.mouse.move(10, 10)
+
+      const reducedCollapseStart = await page.evaluate(async (dialogSelector) => {
+        const dialog = document.querySelector(dialogSelector)
+        const trigger = [...(dialog?.querySelectorAll('button') || [])].find((btn) => btn.textContent?.trim() === '高级')
+        const panel = dialog?.querySelector('.t-acc-panel')
+        trigger?.click()
+        await new Promise((resolve) => requestAnimationFrame(resolve))
+        return {
+          inert: Boolean(panel?.inert),
+          focusReturnedToTrigger: document.activeElement === trigger
+        }
+      }, DIALOG)
+      assert.equal(reducedCollapseStart.inert, true)
+      assert.equal(reducedCollapseStart.focusReturnedToTrigger, true)
+      await waitForAnimations(page, `${DIALOG} .t-acc-panel`)
+      const reducedCloseLog = await readAndClearTransitionLog(page)
+      assert.equal(
+        reducedCloseLog.some((e) => e.target === 'panel' && e.property === 'grid-template-rows'),
+        false,
+        `reduced-motion close must disable panel height transition, got ${JSON.stringify(reducedCloseLog)}`
+      )
+      const reducedClosedState = await page.evaluate((dialogSelector) => {
+        const panel = document.querySelector(`${dialogSelector} .t-acc-panel`)
+        return {
+          open: panel?.hasAttribute('data-open') || false,
+          hidden: Boolean(panel?.hidden),
+          inert: Boolean(panel?.inert),
+          height: panel?.getBoundingClientRect().height || 0
+        }
+      }, DIALOG)
+      assert.equal(reducedClosedState.open, false)
+      assert.equal(reducedClosedState.hidden, true)
+      assert.equal(reducedClosedState.inert, true)
+      assert.equal(reducedClosedState.height, 0)
+      await assertTabBypassesPanel(page, 'reduced-motion-collapsed')
+
+      await page.close()
+    }
+  })
+})
+
+test('runSyncEditorAuditLifecycle cleans up acquired proxy and aggregates errors when fixture start fails', async () => {
+  let proxyCloseCalls = 0
+  let launchCalls = 0
+  await assert.rejects(
+    runSyncEditorAuditLifecycle({
+      startProxy: async () => ({
+        url: 'http://127.0.0.1:43210',
+        close: async () => {
+          proxyCloseCalls += 1
+          throw new Error('PROXY_CLOSE_FAILED')
+        }
+      }),
+      startFixture: async () => {
+        throw new Error('FIXTURE_START_FAILED')
+      },
+      launchSession: async () => {
+        launchCalls += 1
+        throw new Error('SHOULD_NOT_LAUNCH')
+      },
+      runScenario: async () => {}
+    }),
+    (error) => {
+      assert.ok(error instanceof AggregateError)
+      const messages = error.errors.map((e) => e.message).join(' | ')
+      assert.match(messages, /FIXTURE_START_FAILED/)
+      assert.match(messages, /PROXY_CLOSE_FAILED/)
+      return true
+    }
+  )
+  assert.equal(proxyCloseCalls, 1)
+  assert.equal(launchCalls, 0)
+})
+
+test('auditNetLogFile rejects missing path, missing file, bad JSON, empty events, missing probe, and accepts valid probe', async () => {
+  const probeUrl = 'http://127.0.0.1:45678/fixture/probe'
+  const tmpDir = await createExclusiveIsolatedDir(process.cwd(), createIsolatedRunId('netlog-audit'))
+  try {
+    const badJsonPath = path.join(tmpDir, 'bad.json')
+    const emptyEventsPath = path.join(tmpDir, 'empty-events.json')
+    const missingProbePath = path.join(tmpDir, 'missing-probe.json')
+    const validPath = path.join(tmpDir, 'valid.json')
+    await writeFile(badJsonPath, '{broken', 'utf8')
+    await writeFile(emptyEventsPath, JSON.stringify({ constants: { logEventTypes: { URL_REQUEST_START_JOB: 10 } }, events: [] }), 'utf8')
+    await writeFile(
+      missingProbePath,
+      JSON.stringify({
+        constants: { logEventTypes: { URL_REQUEST_START_JOB: 10 } },
+        events: [{ source: { id: 1 }, type: 10, phase: 1, params: { url: 'http://127.0.0.1:45678/other' } }]
+      }),
+      'utf8'
+    )
+    await writeFile(
+      validPath,
+      JSON.stringify({
+        constants: { logEventTypes: { URL_REQUEST_START_JOB: 10 } },
+        events: [{ source: { id: 1 }, type: 10, phase: 1, params: { url: probeUrl } }]
+      }),
+      'utf8'
+    )
+
+    const cases = [
+      { label: 'empty-path', file: '', pattern: /requires a non-empty netLogPath/ },
+      { label: 'missing-file', file: path.join(tmpDir, 'absent.json'), pattern: /netlog missing/ },
+      { label: 'invalid-json', file: badJsonPath, pattern: /Failed to parse Chromium netlog/ },
+      { label: 'empty-events', file: emptyEventsPath, pattern: /no recorded events/ },
+      { label: 'missing-probe', file: missingProbePath, pattern: /expected local fixture request/ }
+    ]
+    for (const item of cases) {
+      const runtimeErrors = []
+      await auditNetLogFile({
+        netLogPath: item.file,
+        browserEngine: 'ego-lite',
+        expectedLocalUrl: probeUrl,
+        recordOutboundRequest: () => {},
+        recordRuntimeError: (msg) => runtimeErrors.push(msg)
+      })
+      assert.equal(runtimeErrors.length, 1, `${item.label}: expected 1 error, got ${JSON.stringify(runtimeErrors)}`)
+      assert.match(runtimeErrors[0], item.pattern)
     }
 
-    // 5. prefers-reduced-motion: reduce disables height transition while open/close stays functional.
-    await advancedBtn.scrollIntoViewIfNeeded()
-    await advancedBtn.click()
-    await waitForAnimations(page, `${DIALOG} .t-acc-panel`)
-    await readAndClearTransitionLog(page)
-    await page.emulateMedia({ reducedMotion: 'reduce' })
-    await advancedBtn.click()
-    await waitForAnimations(page, `${DIALOG} .t-acc-panel`)
-    const reducedOpenLog = await readAndClearTransitionLog(page)
-    assert.equal(reducedOpenLog.some((e) => e.target === 'panel' && e.property === 'grid-template-rows'), false,
-      `reduced-motion must disable panel height transition, got ${JSON.stringify(reducedOpenLog)}`)
-    const reducedStyle = await page.evaluate((dialogSelector) => {
-      const panel = document.querySelector(`${dialogSelector} .t-acc-panel`)
-      return {
-        transitionDuration: panel ? getComputedStyle(panel).transitionDuration : '',
-        height: panel?.getBoundingClientRect().height || 0
-      }
-    }, DIALOG)
-    assert.equal(reducedStyle.transitionDuration, '0s')
-    assert.ok(reducedStyle.height > 40)
-    await advancedBtn.click()
-    await waitForAnimations(page, `${DIALOG} .t-acc-panel`)
-    await page.close()
-  } catch (error) {
-    primaryError = error
+    const validErrors = []
+    const validOutbound = []
+    await auditNetLogFile({
+      netLogPath: validPath,
+      browserEngine: 'ego-lite',
+      expectedLocalUrl: probeUrl,
+      recordOutboundRequest: (url) => validOutbound.push(url),
+      recordRuntimeError: (msg) => validErrors.push(msg)
+    })
+    assert.deepEqual(validErrors, [])
+    assert.deepEqual(validOutbound, [])
   } finally {
-    closing = true
-    if (session) {
-      try {
-        await session.close()
-      } catch (error) {
-        cleanupErrors.push(error)
-      }
-    }
-    try {
-      await swMonitor.waitForPendingInstalls()
-    } catch (error) {
-      cleanupErrors.push(error)
-    }
-    try {
-      await proxy.close()
-    } catch (error) {
-      cleanupErrors.push(error)
-    }
-    try {
-      await fixture.close()
-    } catch (error) {
-      cleanupErrors.push(error)
-    }
+    await cleanupIsolatedRunDir(tmpDir)
   }
-
-  const combined = collectCombinedErrors({ primaryError, cleanupErrors, runtimeErrors, blockedOutbound, netLogViolations })
-  if (combined) throw combined
 })
 
-test('auditNetLogFile rejects missing path, missing file, and empty events', async () => {
-  const errors = []
-  await auditNetLogFile({
-    netLogPath: '',
-    browserEngine: 'ego-lite',
-    expectedLocalUrl: 'http://127.0.0.1:1/probe',
-    recordOutboundRequest: () => {},
-    recordRuntimeError: (msg) => errors.push(msg)
-  })
-  await auditNetLogFile({
-    netLogPath: path.join(process.cwd(), '.tmp-test', 'definitely-missing-netlog.json'),
-    browserEngine: 'ego-lite',
-    expectedLocalUrl: 'http://127.0.0.1:1/probe',
-    recordOutboundRequest: () => {},
-    recordRuntimeError: (msg) => errors.push(msg)
-  })
-  assert.equal(errors.length, 2)
-  assert.match(errors[0], /requires a non-empty netLogPath/)
-  assert.match(errors[1], /netlog missing/)
-})
+test('runSyncEditorAuditLifecycle aggregates main, close, late page/SW, proxy, and netlog errors via real callbacks', async () => {
+  const fakeContext = new EventEmitter()
+  const fakePage = new EventEmitter()
+  fakePage.url = () => 'chrome-extension://fake/src/options/options.html'
+  fakeContext.pages = () => [fakePage]
+  fakeContext.serviceWorkers = () => []
+  fakeContext.browser = () => null
 
-test('collectCombinedErrors aggregates primary, cleanup, runtime, proxy, and netlog errors together', () => {
-  const combined = collectCombinedErrors({
-    primaryError: new Error('MAIN_ERR'),
-    cleanupErrors: [new Error('CLOSE_ERR')],
-    runtimeErrors: ['LATE_PAGE_ERROR'],
-    blockedOutbound: [{ url: 'https://blocked.example' }],
-    netLogViolations: ['https://leaked.example']
+  let proxyHooks = null
+  let resolveLateWorker = null
+  const lateWorkerGate = new Promise((resolve) => {
+    resolveLateWorker = resolve
   })
-  assert.ok(combined instanceof AggregateError)
-  assert.equal(combined.errors.length, 5)
-  const messages = combined.errors.map((err) => err.message).join(' | ')
-  assert.match(messages, /MAIN_ERR/)
-  assert.match(messages, /CLOSE_ERR/)
-  assert.match(messages, /LATE_PAGE_ERROR/)
-  assert.match(messages, /blocked\.example/)
-  assert.match(messages, /leaked\.example/)
+
+  await assert.rejects(
+    runSyncEditorAuditLifecycle({
+      startProxy: async (hooks) => {
+        proxyHooks = hooks
+        return { url: 'http://127.0.0.1:41111', close: async () => {} }
+      },
+      startFixture: async () => ({
+        url: 'http://127.0.0.1:41112/fixture/probe',
+        wasPageServed: () => true,
+        close: async () => {
+          throw new Error('FIXTURE_CLOSE_ERR')
+        }
+      }),
+      launchSession: async ({ onContextCreated, onBeforeCleanup }) => {
+        await onContextCreated(fakeContext)
+        return {
+          context: fakeContext,
+          extensionId: 'fake',
+          close: async () => {
+            fakePage.emit('pageerror', new Error('LATE_PAGE_ERROR'))
+            const lateWorker = Object.assign(new EventEmitter(), {
+              url: () => 'chrome-extension://fake/service-worker-loader.js',
+              evaluate: async () => {
+                await lateWorkerGate
+                throw new Error('LATE_SW_INSTALL_ERR')
+              }
+            })
+            fakeContext.emit('serviceworker', lateWorker)
+            proxyHooks.onError(new Error('PROXY_SOCKET_ERR'))
+            proxyHooks.onBlocked({ method: 'CONNECT', url: 'https://blocked.example:443' })
+            await onBeforeCleanup({ netLogPath: 'fake-netlog.json', browser: { engine: 'ego-lite' } })
+            queueMicrotask(() => resolveLateWorker())
+          }
+        }
+      },
+      auditNetLog: async ({ recordOutboundRequest }) => {
+        recordOutboundRequest('https://leaked.example/ping')
+      },
+      runScenario: async () => {
+        throw new Error('MAIN_SCENARIO_ERR')
+      }
+    }),
+    (error) => {
+      assert.ok(error instanceof AggregateError)
+      assert.equal(error.errors.length, 5)
+      const messages = error.errors.map((err) => err.message).join(' | ')
+      assert.match(messages, /MAIN_SCENARIO_ERR/)
+      assert.match(messages, /FIXTURE_CLOSE_ERR/)
+      assert.match(messages, /LATE_PAGE_ERROR/)
+      assert.match(messages, /LATE_SW_INSTALL_ERR/)
+      assert.match(messages, /PROXY_SOCKET_ERR/)
+      assert.match(messages, /blocked\.example/)
+      assert.match(messages, /leaked\.example/)
+      return true
+    }
+  )
 })
