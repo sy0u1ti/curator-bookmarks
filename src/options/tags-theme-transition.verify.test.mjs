@@ -2,7 +2,13 @@ import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import path from 'node:path'
 import { test } from 'node:test'
-import { formatError, resetLibraryState, withIsolatedT19Session, withManagedPage } from './t19-browser-harness.mjs'
+import {
+  clickThemeOptionSynchronously,
+  formatError,
+  resetLibraryState,
+  withIsolatedT19Session,
+  withManagedPage
+} from './t19-browser-harness.mjs'
 
 test('T19: tag manager loading state machine distinguishes deferred, loading, error, empty, and populated states with verbatim copy', async () => {
   const mod = await import('./components/tag-manager-loading-state.ts')
@@ -580,4 +586,62 @@ test('T19 harness: records early route handler rejection alone and aggregates wi
   const msgs = dualCaught.errors.map(formatError)
   assert.ok(msgs.some((m) => m.includes('PRIMARY_TEST_FAILURE')), `missing PRIMARY_TEST_FAILURE in ${JSON.stringify(msgs)}`)
   assert.ok(msgs.some((m) => m.includes('ROUTE_REQUEST_FAILURE')), `missing ROUTE_REQUEST_FAILURE in ${JSON.stringify(msgs)}`)
+})
+
+test('T19 harness: clickThemeOptionSynchronously rejects microtask-deferred theme updates and passes synchronous updates', async () => {
+  const prevDocument = globalThis.document
+  const prevWindow = globalThis.window
+  const installDomStub = (onClick) => {
+    const attrs = new Set()
+    const dataset = { theme: 'light' }
+    const button = {
+      click() {
+        onClick(dataset, attrs)
+      }
+    }
+    globalThis.window = { __t19VtCalls: 0 }
+    globalThis.document = {
+      documentElement: {
+        dataset,
+        hasAttribute: (name) => attrs.has(name)
+      },
+      querySelector: (selector) => (selector.includes('data-theme-option="dark"') ? button : null)
+    }
+    return dataset
+  }
+
+  try {
+    // Counterexample: deferring dataset.theme update to queueMicrotask must fail synchronous check.
+    const deferredDataset = installDomStub((dataset) => {
+      queueMicrotask(() => {
+        dataset.theme = 'dark'
+      })
+    })
+    const deferredSnap = clickThemeOptionSynchronously('dark')
+    assert.throws(
+      () => assert.equal(deferredSnap.theme, 'dark'),
+      /AssertionError/,
+      'microtask-deferred theme update must fail synchronous assertion'
+    )
+    assert.equal(deferredSnap.theme, 'light')
+    await Promise.resolve()
+    assert.equal(deferredDataset.theme, 'dark', 'deferred update should only apply after microtask flush')
+
+    // Positive control: synchronous update inside click() passes immediately before any microtask.
+    installDomStub((dataset) => {
+      dataset.theme = 'dark'
+    })
+    const syncSnap = clickThemeOptionSynchronously('dark')
+    assert.deepEqual(syncSnap, {
+      option: 'dark',
+      theme: 'dark',
+      transitioning: false,
+      vtCalls: 0
+    })
+  } finally {
+    if (prevDocument === undefined) delete globalThis.document
+    else globalThis.document = prevDocument
+    if (prevWindow === undefined) delete globalThis.window
+    else globalThis.window = prevWindow
+  }
 })

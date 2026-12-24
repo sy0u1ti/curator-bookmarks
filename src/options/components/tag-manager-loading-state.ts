@@ -25,7 +25,7 @@ export const TAG_MANAGER_STATUS_RESERVE = [
   T19_LOAD_ERROR_DESC
 ] as const
 
-export type TagManagerLoadPhase = 'deferred' | 'loading' | 'error' | 'loaded'
+type TagManagerLoadPhase = 'deferred' | 'loading' | 'error' | 'loaded'
 
 export type TagManagerStatusTone = 'neutral' | 'success' | 'warning' | 'error'
 

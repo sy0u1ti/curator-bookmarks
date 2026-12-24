@@ -17,7 +17,12 @@ import {
   T19_LOADING_SKELETON_LABEL,
   T19_LOADING_STATUS
 } from './components/tag-manager-loading-state.ts'
-import { resetLibraryState, withIsolatedT19Session, withManagedPage } from './t19-browser-harness.mjs'
+import {
+  clickThemeOptionSynchronously,
+  resetLibraryState,
+  withIsolatedT19Session,
+  withManagedPage
+} from './t19-browser-harness.mjs'
 
 const DESKTOP_NAV = 'aside[aria-label="设置导航"]'
 
@@ -547,6 +552,23 @@ test('T19 browser: reduced-motion theme switch applies synchronously without sta
       assert.equal(immediateDark.transitioning, false)
       assert.equal(immediateDark.transitioningEverSeen, false)
       assert.equal(immediateDark.vtCalls, 0, 'reduced motion must never invoke document.startViewTransition')
+
+      // Verify inside a non-async page function that HTMLElement.click() updates theme before any microtask.
+      const sameStackLight = await page.evaluate(clickThemeOptionSynchronously, 'light')
+      assert.deepEqual(
+        sameStackLight,
+        { option: 'light', theme: 'light', transitioning: false, vtCalls: 0 },
+        'reduced-motion click handler must commit light theme synchronously before any microtask'
+      )
+      await page.locator('#options-theme-mode-control [role="radio"][data-theme-option="light"][aria-checked="true"]').waitFor({ state: 'visible' })
+      const sameStackDark = await page.evaluate(clickThemeOptionSynchronously, 'dark')
+      assert.deepEqual(
+        sameStackDark,
+        { option: 'dark', theme: 'dark', transitioning: false, vtCalls: 0 },
+        'reduced-motion click handler must commit dark theme synchronously before any microtask'
+      )
+      await page.locator('#options-theme-mode-control [role="radio"][data-theme-option="dark"][aria-checked="true"]').waitFor({ state: 'visible' })
+      assert.equal(await page.evaluate(() => window.__t19TransitioningEverSeen), false)
 
       await page.emulateMedia({ reducedMotion: 'no-preference' })
       await page.evaluate(() => {

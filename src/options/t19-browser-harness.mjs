@@ -22,6 +22,22 @@ export function formatError(error) {
   return error instanceof Error ? error.message : String(error)
 }
 
+export function clickThemeOptionSynchronously(optionValue) {
+  const button = document.querySelector(
+    `#options-theme-mode-control [role="radio"][data-theme-option="${optionValue}"]`
+  )
+  if (!button) {
+    throw new Error(`Theme radio button not found for option: ${optionValue}`)
+  }
+  button.click()
+  return {
+    option: optionValue,
+    theme: document.documentElement.dataset.theme,
+    transitioning: document.documentElement.hasAttribute('data-theme-transitioning'),
+    vtCalls: window.__t19VtCalls ?? 0
+  }
+}
+
 export async function withManagedPage(context, fn) {
   const page = await context.newPage()
   let result
