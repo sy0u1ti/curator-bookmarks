@@ -430,12 +430,17 @@ test('storage usage refresh shows refreshing state, updates persistent second-le
       }
       const waitSettled = (p) =>
         p.waitForFunction((sel) => !document.querySelector(sel)?.hasAttribute('aria-busy'), STORAGE_CARD)
-      const waitFailed = (p) =>
+      const waitFailed = (p, expectedText = null) =>
         p.waitForFunction(
-          ({ cardSel, statusSel }) =>
-            !document.querySelector(cardSel)?.hasAttribute('aria-busy') &&
-            document.querySelector(statusSel)?.getAttribute('data-tone') === 'error',
-          { cardSel: STORAGE_CARD, statusSel: REFRESH_STATUS }
+          ({ cardSel, statusSel, expected }) => {
+            const card = document.querySelector(cardSel)
+            const status = document.querySelector(statusSel)
+            if (card?.hasAttribute('aria-busy') || status?.getAttribute('data-tone') !== 'error') return false
+            if (!expected) return true
+            const live = status.querySelector('.curator-status-message-live')
+            return (live?.innerText?.trim() || '') === expected
+          },
+          { cardSel: STORAGE_CARD, statusSel: REFRESH_STATUS, expected: expectedText }
         )
 
       // 1. Initial load held: shows refreshing button (disabled) + refreshing status; release shows last refreshed timestamp.
@@ -572,10 +577,11 @@ test('storage usage refresh shows refreshing state, updates persistent second-le
       assert.equal(reopenHeld.buttonText, '正在刷新…')
       assert.equal(reopenHeld.statusText, '正在刷新…')
 
+      const expectedReopenFail = `用量刷新失败，请稍后重试（上次刷新：${timeAfterReduced}）。`
       await page2.evaluate(() => window.__storageRefreshHarness.rejectNext('REOPEN_BACKEND_RAW_ERROR'))
-      await waitFailed(page2)
+      await waitFailed(page2, expectedReopenFail)
       const reopenFailed = await readStorageCardMetrics(page2)
-      assert.equal(reopenFailed.statusText, `用量刷新失败，请稍后重试（上次刷新：${timeAfterReduced}）。`)
+      assert.equal(reopenFailed.statusText, expectedReopenFail)
       assert.equal(reopenFailed.visibleCardText.includes('REOPEN_BACKEND_RAW_ERROR'), false)
       assert.equal(await page2.evaluate(() => window.__storageRefreshHarness.persistedSetCalls), 0)
 
@@ -598,14 +604,15 @@ test('storage usage refresh shows refreshing state, updates persistent second-le
       await page2.close()
 
       // 5. Next-day reopen contrast: persisted Day-1 timestamp formats as MM-DD HH:MM:SS on failure with zero set calls.
+      const expectedCrossDayFail = `用量刷新失败，请稍后重试（上次刷新：04-18 ${time3}）。`
       const pageCrossDay = await openOptionsPage({
         initialMode: 'fail',
         baseNowMs: day2MorningMs,
         failMessage: 'CROSS_DAY_RAW_ERR'
       })
-      await waitFailed(pageCrossDay)
+      await waitFailed(pageCrossDay, expectedCrossDayFail)
       const crossDayFailed = await readStorageCardMetrics(pageCrossDay)
-      assert.equal(crossDayFailed.statusText, `用量刷新失败，请稍后重试（上次刷新：04-18 ${time3}）。`)
+      assert.equal(crossDayFailed.statusText, expectedCrossDayFail)
       assert.equal(crossDayFailed.visibleCardText.includes('CROSS_DAY_RAW_ERR'), false)
       assert.equal(await pageCrossDay.evaluate(() => window.__storageRefreshHarness.persistedSetCalls), 0)
       await pageCrossDay.evaluate((key) => chrome.storage.local.remove(key), PERSISTED_REFRESH_KEY)
@@ -774,44 +781,39 @@ test('withIsolatedTempDir preserves both primary assertion failure and cleanup e
   )
 })
 
-test('runStorageRefreshAuditLifecycle collects SW snapshot errors on success and rejects unserved probe with other local URLs', async () => {
-  const probeUrl = 'http://127.0.0.1:45679/fixture/probe'
-  const makeContextWithSnapshotError = () => {
-    let evaluateCalls = 0
-    const worker = new EventEmitter()
-    worker.url = () => 'chrome-extension://fake-ext/sw.js'
-    worker.evaluate = async () => {
-      evaluateCalls += 1
-      if (evaluateCalls === 1) return undefined
-      return { installed: true, errors: [{ seq: 1, detail: 'SW_SNAPSHOT_ERROR' }] }
+function createFakeAuditContext(workers = []) {
+  const ctx = new EventEmitter()
+  ctx.pages = () => []
+  ctx.serviceWorkers = () => workers
+  ctx.browser = () => ({
+    newBrowserCDPSession: async () => {
+      const cdp = new EventEmitter()
+      cdp.send = async (method) => (method === 'Target.getTargets' ? { targetInfos: [] } : {})
+      cdp.detach = async () => {}
+      return cdp
     }
-    const ctx = new EventEmitter()
-    ctx.pages = () => []
-    ctx.serviceWorkers = () => [worker]
-    ctx.browser = () => ({
-      newBrowserCDPSession: async () => {
-        const cdp = new EventEmitter()
-        cdp.send = async (method) => (method === 'Target.getTargets' ? { targetInfos: [] } : {})
-        cdp.detach = async () => {}
-        return cdp
-      }
-    })
-    return ctx
-  }
+  })
+  return ctx
+}
+
+test('runStorageRefreshAuditLifecycle enforces SW snapshot collection and independently validates probe delivery and exact NetLog URL', async () => {
+  const probeUrl = 'http://127.0.0.1:45679/fixture/probe'
+  let evaluateCalls = 0
+  const snapshotWorker = new EventEmitter()
+  snapshotWorker.url = () => 'chrome-extension://fake-ext/sw.js'
+  snapshotWorker.evaluate = async () => (++evaluateCalls === 1 ? undefined : { installed: true, errors: [{ seq: 1, detail: 'SW_SNAPSHOT_ERROR' }] })
 
   await assert.rejects(
     runStorageRefreshAuditLifecycle({
       startProxy: async () => ({ url: 'http://127.0.0.1:1', close: async () => {} }),
       startFixture: async () => ({ url: probeUrl, wasPageServed: () => true, close: async () => {} }),
       launchSession: async ({ onContextCreated, onBeforeCleanup }) => {
-        const ctx = makeContextWithSnapshotError()
+        const ctx = createFakeAuditContext([snapshotWorker])
         await onContextCreated(ctx)
         return {
           context: ctx,
           extensionId: 'fake-ext',
-          close: async () => {
-            await onBeforeCleanup({ netLogPath: '/fake/ok.json', browser: { engine: 'ego-lite' } })
-          }
+          close: async () => onBeforeCleanup({ netLogPath: '/fake/ok.json', browser: { engine: 'ego-lite' } })
         }
       },
       auditNetLog: async () => {},
@@ -820,45 +822,46 @@ test('runStorageRefreshAuditLifecycle collects SW snapshot errors on success and
     /SW_SNAPSHOT_ERROR/
   )
 
-  await withIsolatedTempDir('storage-refresh-unserved-probe', async (tmpDir) => {
+  await withIsolatedTempDir('storage-refresh-probe-matrix', async (tmpDir) => {
     const otherLocalNetLog = path.join(tmpDir, 'other-local.json')
-    await writeFile(
-      otherLocalNetLog,
-      JSON.stringify({
-        constants: { logEventTypes: { URL_REQUEST_START_JOB: 10 } },
-        events: [{ source: { id: 1 }, type: 10, phase: 1, params: { url: 'http://127.0.0.1:45679/other' } }]
-      }),
-      'utf8'
-    )
-    const emptyCtx = new EventEmitter()
-    emptyCtx.pages = () => []
-    emptyCtx.serviceWorkers = () => []
-    emptyCtx.browser = () => ({
-      newBrowserCDPSession: async () => {
-        const cdp = new EventEmitter()
-        cdp.send = async (method) => (method === 'Target.getTargets' ? { targetInfos: [] } : {})
-        cdp.detach = async () => {}
-        return cdp
-      }
-    })
-    await assert.rejects(
+    const exactProbeNetLog = path.join(tmpDir, 'exact-probe.json')
+    const writeNetLog = (file, url) =>
+      writeFile(file, JSON.stringify({ constants: { logEventTypes: { URL_REQUEST_START_JOB: 10 } }, events: [{ source: { id: 1 }, type: 10, phase: 1, params: { url } }] }), 'utf8')
+    await writeNetLog(otherLocalNetLog, 'http://127.0.0.1:45679/other')
+    await writeNetLog(exactProbeNetLog, probeUrl)
+
+    const runProbeCase = ({ served, netLogPath }) =>
       runStorageRefreshAuditLifecycle({
         startProxy: async () => ({ url: 'http://127.0.0.1:1', close: async () => {} }),
-        startFixture: async () => ({ url: probeUrl, wasPageServed: () => false, close: async () => {} }),
+        startFixture: async () => ({ url: probeUrl, wasPageServed: () => served, close: async () => {} }),
         launchSession: async ({ onContextCreated, onBeforeCleanup }) => {
-          await onContextCreated(emptyCtx)
+          const ctx = createFakeAuditContext()
+          await onContextCreated(ctx)
           return {
-            context: emptyCtx,
+            context: ctx,
             extensionId: 'fake-ext',
-            close: async () => {
-              await onBeforeCleanup({ netLogPath: otherLocalNetLog, browser: { engine: 'ego-lite' } })
-            }
+            close: async () => onBeforeCleanup({ netLogPath, browser: { engine: 'ego-lite' } })
           }
         },
         runScenario: async () => {}
-      }),
-      /Local fixture probe was not served|expected local fixture request/
-    )
+      })
+
+    await assert.rejects(runProbeCase({ served: true, netLogPath: otherLocalNetLog }), (err) => {
+      assert.match(err.message, /expected local fixture request/)
+      assert.doesNotMatch(err.message, /Local fixture probe was not served/)
+      return true
+    })
+    await assert.rejects(runProbeCase({ served: false, netLogPath: exactProbeNetLog }), (err) => {
+      assert.match(err.message, /Local fixture probe was not served/)
+      assert.doesNotMatch(err.message, /expected local fixture request/)
+      return true
+    })
+    await assert.rejects(runProbeCase({ served: false, netLogPath: otherLocalNetLog }), (err) => {
+      assert.match(err.message, /Local fixture probe was not served/)
+      assert.match(err.message, /expected local fixture request/)
+      return true
+    })
+    await runProbeCase({ served: true, netLogPath: exactProbeNetLog })
   })
 })
 
@@ -870,25 +873,8 @@ test('runStorageRefreshAuditLifecycle aggregates main, SW snapshot, close, post-
   let workerEvalCalls = 0
   const existingWorker = new EventEmitter()
   existingWorker.url = () => 'chrome-extension://fake-ext/sw.js'
-  existingWorker.evaluate = async () => {
-    workerEvalCalls += 1
-    if (workerEvalCalls === 1) return undefined
-    return { installed: true, errors: [{ seq: 1, detail: 'SW_SNAPSHOT_ERROR' }] }
-  }
-  const fakeContext = new EventEmitter()
-  fakeContext.pages = () => []
-  fakeContext.serviceWorkers = () => [existingWorker]
-  fakeContext.browser = () => ({
-    newBrowserCDPSession: async () => {
-      const cdp = new EventEmitter()
-      cdp.send = async (method) => {
-        if (method === 'Target.getTargets') return { targetInfos: [] }
-        return {}
-      }
-      cdp.detach = async () => {}
-      return cdp
-    }
-  })
+  existingWorker.evaluate = async () => (++workerEvalCalls === 1 ? undefined : { installed: true, errors: [{ seq: 1, detail: 'SW_SNAPSHOT_ERROR' }] })
+  const fakeContext = createFakeAuditContext([existingWorker])
 
   await assert.rejects(
     runStorageRefreshAuditLifecycle({
