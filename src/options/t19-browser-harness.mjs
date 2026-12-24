@@ -22,6 +22,34 @@ export function formatError(error) {
   return error instanceof Error ? error.message : String(error)
 }
 
+export async function withManagedPage(context, fn) {
+  const page = await context.newPage()
+  let hasPrimaryError = false
+  let primaryError
+  let hasCloseError = false
+  let closeError
+  try {
+    return await fn(page)
+  } catch (error) {
+    hasPrimaryError = true
+    primaryError = error
+  } finally {
+    try {
+      await page.close()
+    } catch (error) {
+      hasCloseError = true
+      closeError = error
+    }
+  }
+  if (hasPrimaryError && hasCloseError) {
+    const primaryObj = primaryError instanceof Error ? primaryError : new Error(String(primaryError))
+    const closeObj = new Error(`app page close: ${formatError(closeError)}`, { cause: closeError })
+    throw new AggregateError([primaryObj, closeObj], `${formatError(primaryObj)}\n${formatError(closeObj)}`)
+  }
+  if (hasPrimaryError) throw primaryError
+  if (hasCloseError) throw new Error(`app page close: ${formatError(closeError)}`, { cause: closeError })
+}
+
 function isExpectedTargetClosedError(error) {
   return EXPECTED_TARGET_CLOSED_RE.test(formatError(error))
 }
@@ -98,7 +126,8 @@ export async function withIsolatedT19Session(fn, deps = {}) {
     })
   }
 
-  let primaryError = null
+  let hasPrimaryError = false
+  let primaryError
   try {
     outboundProxy = await startProxy({
       onBlocked: recordOutbound,
@@ -153,7 +182,10 @@ export async function withIsolatedT19Session(fn, deps = {}) {
             }
           })()
           pendingRouteTasks.add(task)
-          task.finally(() => pendingRouteTasks.delete(task))
+          void task.then(
+            () => pendingRouteTasks.delete(task),
+            () => pendingRouteTasks.delete(task)
+          )
           return task
         })
 
@@ -186,6 +218,7 @@ export async function withIsolatedT19Session(fn, deps = {}) {
       cleanupErrorObjects.push(new Error(`sw collect: ${formatError(error)}`, { cause: error }))
     }
   } catch (error) {
+    hasPrimaryError = true
     primaryError = error
     if (session) {
       try {
@@ -242,7 +275,7 @@ export async function withIsolatedT19Session(fn, deps = {}) {
     failures.push(msg)
     errorObjects.push(new Error(msg))
   }
-  if (primaryError) {
+  if (hasPrimaryError) {
     failures.push(formatError(primaryError))
     errorObjects.push(primaryError instanceof Error ? primaryError : new Error(String(primaryError)))
   }

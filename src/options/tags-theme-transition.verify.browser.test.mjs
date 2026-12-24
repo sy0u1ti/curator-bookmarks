@@ -17,9 +17,13 @@ import {
   T19_LOADING_SKELETON_LABEL,
   T19_LOADING_STATUS
 } from './components/tag-manager-loading-state.ts'
-import { withIsolatedT19Session } from './t19-browser-harness.mjs'
+import { withIsolatedT19Session, withManagedPage } from './t19-browser-harness.mjs'
 
 const DESKTOP_NAV = 'aside[aria-label="设置导航"]'
+
+function optionsUrl(session, hash) {
+  return `${session.extensionBaseUrl}/src/options/options.html${hash}`
+}
 
 async function resetLibraryState(page, spec) {
   await page.evaluate(async (config) => {
@@ -32,7 +36,14 @@ async function resetLibraryState(page, spec) {
       ttlMs: 30_000,
       suppressRemovalCleanup: true
     })
-    if (!beginResp?.ok) throw new Error(`Failed to begin auto-mutation suppression: ${JSON.stringify(beginResp)}`)
+    if (!beginResp?.ok) {
+      throw new Error(`Failed to begin auto-mutation suppression: ${JSON.stringify(beginResp)}`)
+    }
+
+    let hasSeedError = false
+    let seedError
+    let hasEndError = false
+    let endError
     try {
       const tree = await chrome.bookmarks.getTree()
       for (const root of tree) {
@@ -81,31 +92,44 @@ async function resetLibraryState(page, spec) {
         const req = indexedDB.deleteDatabase('curatorData')
         req.onsuccess = () => resolve()
         req.onerror = () => reject(req.error || new Error('Failed to delete curatorData IDB'))
-        req.onblocked = () => resolve()
+        req.onblocked = () => reject(new Error('Deleting curatorData IDB was blocked by an open connection'))
       })
 
       await chrome.storage.local.set({
         curatorBookmarkTagIndex: { version: 1, updatedAt: now, records },
         curatorBookmarkRoutingRules: config.routingRules ?? []
       })
+    } catch (error) {
+      hasSeedError = true
+      seedError = error
     } finally {
-      await chrome.runtime.sendMessage({
-        type: 'curator:suppress-auto-bookmark-mutations',
-        action: 'end',
-        token
-      })
+      try {
+        const endResp = await chrome.runtime.sendMessage({
+          type: 'curator:suppress-auto-bookmark-mutations',
+          action: 'end',
+          token
+        })
+        if (!endResp?.ok) {
+          throw new Error(`Failed to end auto-mutation suppression: ${JSON.stringify(endResp)}`)
+        }
+      } catch (error) {
+        hasEndError = true
+        endError = error
+      }
     }
+
+    const fmt = (err) => (err instanceof Error ? err.message : String(err))
+    if (hasSeedError && hasEndError) {
+      throw new Error(`Seed failed: ${fmt(seedError)}; suppression end failed: ${fmt(endError)}`)
+    }
+    if (hasSeedError) throw seedError
+    if (hasEndError) throw endError
   }, spec)
 }
 
-function optionsUrl(session, hash) {
-  return `${session.extensionBaseUrl}/src/options/options.html${hash}`
-}
-
-test('T19 browser: tag manager avoids flash-0 during suspended initial load, populates accurately, and preserves counts across silent refresh', async () => {
+test('T19 browser: tag manager avoids flash-0 through full release lifecycle, populates accurately, and preserves counts across silent refresh and refresh failure', async () => {
   await withIsolatedT19Session(async (session) => {
-    const page = await session.context.newPage()
-    try {
+    await withManagedPage(session.context, async (page) => {
       await page.goto(optionsUrl(session, '#general'), { waitUntil: 'domcontentloaded' })
       await page.locator('#options-main[data-section-key="general"]').waitFor({ state: 'visible' })
 
@@ -136,14 +160,21 @@ test('T19 browser: tag manager avoids flash-0 during suspended initial load, pop
         const storage = chrome.storage.local
         const origGet = storage.get.bind(storage)
         let pauseRoutingReads = true
+        let failNextRoutingRead = false
         let pendingGates = []
         let pausedCount = 0
+        let failedCount = 0
 
         window.__t19PauseNextRoutingRead = () => {
           pauseRoutingReads = true
         }
+        window.__t19FailNextRoutingRead = () => {
+          failNextRoutingRead = true
+        }
         window.__t19GetPausedCount = () => pausedCount
+        window.__t19GetFailedCount = () => failedCount
         window.__t19ReleaseTagsLoad = () => {
+          window.__t19SamplePhase = 'post-release'
           pauseRoutingReads = false
           const gates = pendingGates
           pendingGates = []
@@ -159,6 +190,11 @@ test('T19 browser: tag manager avoids flash-0 during suspended initial load, pop
                 ? Object.keys(keys)
                 : []
           const touchesRules = keyList.includes('curatorBookmarkRoutingRules')
+          if (touchesRules && failNextRoutingRead) {
+            failNextRoutingRead = false
+            failedCount += 1
+            return Promise.reject(new Error('RAW_BACKGROUND_REFRESH_ENGLISH_ERROR_999'))
+          }
           if (touchesRules && pauseRoutingReads) {
             pausedCount += 1
             const gate = new Promise((resolve) => {
@@ -173,6 +209,7 @@ test('T19 browser: tag manager avoids flash-0 during suspended initial load, pop
           return origGet(keys, callback)
         }
 
+        window.__t19SamplePhase = 'pre-release'
         window.__t19Samples = []
         const sampleNow = (source) => {
           const main = document.querySelector('#options-main')
@@ -184,16 +221,14 @@ test('T19 browser: tag manager avoids flash-0 during suspended initial load, pop
           }))
           const badgeEl = main.querySelector('[data-tag-list-badge="true"]')
           const badgeText = badgeEl ? (badgeEl.textContent || '').trim() : null
-          const loadingCard = Boolean(main.querySelector('[data-tag-manager-state="loading"]'))
-          const emptyCard = Boolean(main.querySelector('[data-tag-manager-state="empty"]'))
-          const errorCard = Boolean(main.querySelector('[data-tag-manager-state="error"]'))
           window.__t19Samples.push({
+            phase: window.__t19SamplePhase,
             source,
             metrics,
             badgeText,
-            loadingCard,
-            emptyCard,
-            errorCard
+            loadingCard: Boolean(main.querySelector('[data-tag-manager-state="loading"]')),
+            emptyCard: Boolean(main.querySelector('[data-tag-manager-state="empty"]')),
+            errorCard: Boolean(main.querySelector('[data-tag-manager-state="error"]'))
           })
         }
 
@@ -238,8 +273,7 @@ test('T19 browser: tag manager avoids flash-0 during suspended initial load, pop
         const bodyText = main.innerText || ''
         const skeleton = main.querySelector('[data-tag-manager-state="loading"] [role="status"][aria-busy="true"]')
         const skeletonLabel = (skeleton?.querySelector('.sr-only')?.textContent || '').trim()
-        const samples = [...window.__t19Samples]
-        return { metrics, badgeText, bodyText, skeletonLabel, samples }
+        return { metrics, badgeText, bodyText, skeletonLabel }
       })
 
       assert.equal(preReleaseCheck.metrics.length, 4)
@@ -255,31 +289,21 @@ test('T19 browser: tag manager avoids flash-0 during suspended initial load, pop
       assert.ok(!preReleaseCheck.bodyText.includes(T19_EMPTY_TITLE), 'must not flash empty state while loading')
       assert.ok(!preReleaseCheck.bodyText.includes(T19_DEFERRED_STATUS), 'active tags view must move from deferred to loading')
 
-      assert.ok(preReleaseCheck.samples.length > 0, 'must collect mutation/rAF samples during initial load')
-      for (const sample of preReleaseCheck.samples) {
-        assert.equal(sample.emptyCard, false, `empty state flashed during ${sample.source}`)
-        assert.equal(sample.errorCard, false, `error state flashed during ${sample.source}`)
-        if (sample.badgeText !== null) {
-          assert.ok(!sample.badgeText.includes('0 个标签'), `badge flashed 0 个标签 during ${sample.source}: ${sample.badgeText}`)
-          assert.equal(sample.badgeText, T19_LOADING_BADGE_PLACEHOLDER)
-        }
-        for (const m of sample.metrics) {
-          assert.notEqual(m.text, '0', `metric ${m.key} flashed 0 during ${sample.source}`)
-          assert.equal(m.text, T19_LOADING_METRIC_PLACEHOLDER)
-        }
-      }
-
-      await page.evaluate(() => {
-        window.__t19StopSampling()
-        window.__t19ReleaseTagsLoad()
-      })
-
+      // Keep sampling continuously through release until real counts and tag rows finish settling.
+      await page.evaluate(() => window.__t19ReleaseTagsLoad())
       await page.waitForFunction(() => {
-        const badge = document.querySelector('#options-main [data-tag-list-badge="true"]')
-        return badge && badge.textContent && badge.textContent.includes('3 个标签')
+        const main = document.querySelector('#options-main')
+        if (!main) return false
+        const badge = main.querySelector('[data-tag-list-badge="true"]')?.textContent || ''
+        const total = (main.querySelector('[data-tag-metric="total"]')?.textContent || '').trim()
+        const text = main.textContent || ''
+        return badge.includes('3 个标签') && total === '3' && text.includes('frontend') && text.includes('automation')
       })
 
-      const loadedMetrics = await page.evaluate(() => {
+      await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))))
+
+      const fullLifecycle = await page.evaluate(() => {
+        window.__t19StopSampling()
         const main = document.querySelector('#options-main')
         const metrics = Object.fromEntries(
           [...main.querySelectorAll('[data-tag-metric]')].map((el) => [
@@ -290,18 +314,41 @@ test('T19 browser: tag manager avoids flash-0 during suspended initial load, pop
             }
           ])
         )
-        const text = main.textContent || ''
-        return { metrics, text }
+        return {
+          samples: [...window.__t19Samples],
+          metrics,
+          text: main.textContent || ''
+        }
       })
 
-      assert.equal(loadedMetrics.metrics.total.text, '3')
-      assert.equal(loadedMetrics.metrics.tagged.text, '2')
-      assert.equal(loadedMetrics.metrics.manual.text, '1')
-      assert.equal(loadedMetrics.metrics.ai.text, '1')
-      assert.equal(loadedMetrics.metrics.total.ariaLabel, null)
-      assert.ok(loadedMetrics.text.includes('frontend'))
-      assert.ok(loadedMetrics.text.includes('architecture'))
-      assert.ok(loadedMetrics.text.includes('automation'))
+      const preSamples = fullLifecycle.samples.filter((s) => s.phase === 'pre-release')
+      const postSamples = fullLifecycle.samples.filter((s) => s.phase === 'post-release')
+      assert.ok(preSamples.length > 0, 'must collect samples while initial load is paused')
+      assert.ok(postSamples.length > 0, 'must continue sampling through release to settled loaded render')
+
+      for (const sample of fullLifecycle.samples) {
+        assert.equal(sample.emptyCard, false, `empty state flashed during ${sample.phase}/${sample.source}`)
+        assert.equal(sample.errorCard, false, `error state flashed during ${sample.phase}/${sample.source}`)
+        if (sample.badgeText !== null) {
+          assert.ok(!sample.badgeText.includes('0 个标签'), `badge flashed 0 个标签 during ${sample.phase}/${sample.source}: ${sample.badgeText}`)
+          assert.ok(!sample.badgeText.startsWith('0 /'), `badge flashed 0 / during ${sample.phase}/${sample.source}: ${sample.badgeText}`)
+        }
+        for (const m of sample.metrics) {
+          assert.notEqual(m.text, '0', `metric ${m.key} flashed 0 during ${sample.phase}/${sample.source}`)
+          if (sample.phase === 'pre-release') {
+            assert.equal(m.text, T19_LOADING_METRIC_PLACEHOLDER)
+          }
+        }
+      }
+
+      assert.equal(fullLifecycle.metrics.total.text, '3')
+      assert.equal(fullLifecycle.metrics.tagged.text, '2')
+      assert.equal(fullLifecycle.metrics.manual.text, '1')
+      assert.equal(fullLifecycle.metrics.ai.text, '1')
+      assert.equal(fullLifecycle.metrics.total.ariaLabel, null)
+      assert.ok(fullLifecycle.text.includes('frontend'))
+      assert.ok(fullLifecycle.text.includes('architecture'))
+      assert.ok(fullLifecycle.text.includes('automation'))
 
       const beforeRefreshCount = await page.evaluate(() => {
         window.__t19PauseNextRoutingRead()
@@ -327,16 +374,55 @@ test('T19 browser: tag manager avoids flash-0 during suspended initial load, pop
 
       await page.evaluate(() => window.__t19ReleaseTagsLoad())
       await page.locator('#options-main button', { hasText: '刷新' }).waitFor({ state: 'visible' })
-    } finally {
-      await page.close()
-    }
+
+      // Verify post-loaded refresh failure preserves populated list, real counts, and hides raw English errors.
+      const beforeFailedCount = await page.evaluate(() => {
+        window.__t19FailNextRoutingRead()
+        return window.__t19GetFailedCount()
+      })
+      await page.locator('#options-main button', { hasText: '刷新' }).click()
+      await page.waitForFunction((prev) => window.__t19GetFailedCount() > prev, beforeFailedCount)
+      await page.locator('#options-main [role="alert"]').waitFor({ state: 'visible' })
+
+      const afterRefreshFailure = await page.evaluate(() => {
+        const main = document.querySelector('#options-main')
+        const metrics = Object.fromEntries(
+          [...main.querySelectorAll('[data-tag-metric]')].map((el) => [
+            el.getAttribute('data-tag-metric'),
+            (el.textContent || '').trim()
+          ])
+        )
+        const badgeText = (main.querySelector('[data-tag-list-badge="true"]')?.textContent || '').trim()
+        const alertText = (main.querySelector('[role="alert"]')?.textContent || '').trim()
+        return {
+          metrics,
+          badgeText,
+          alertText,
+          text: main.textContent || '',
+          hasErrorCard: Boolean(main.querySelector('[data-tag-manager-state="error"]')),
+          hasEmptyCard: Boolean(main.querySelector('[data-tag-manager-state="empty"]'))
+        }
+      })
+
+      assert.equal(afterRefreshFailure.hasErrorCard, false, 'post-loaded refresh failure must not wipe list into error card')
+      assert.equal(afterRefreshFailure.hasEmptyCard, false)
+      assert.equal(afterRefreshFailure.metrics.total, '3')
+      assert.equal(afterRefreshFailure.metrics.tagged, '2')
+      assert.equal(afterRefreshFailure.metrics.manual, '1')
+      assert.equal(afterRefreshFailure.metrics.ai, '1')
+      assert.equal(afterRefreshFailure.badgeText, '3 个标签')
+      assert.ok(afterRefreshFailure.text.includes('frontend'))
+      assert.ok(afterRefreshFailure.text.includes('architecture'))
+      assert.ok(afterRefreshFailure.text.includes('automation'))
+      assert.ok(afterRefreshFailure.alertText.includes(T19_LOAD_ERROR_DESC))
+      assert.ok(!afterRefreshFailure.text.includes('RAW_BACKGROUND_REFRESH_ENGLISH_ERROR_999'), 'refresh error must never leak raw English message')
+    })
   })
 })
 
-test('T19 browser: tag manager distinguishes confirmed empty state (with navigation actions) from initial load error (with retry recovery)', async () => {
+test('T19 browser: tag manager distinguishes confirmed empty state from initial load error and recovers strictly via retry button without storage writes', async () => {
   await withIsolatedT19Session(async (session) => {
-    const page = await session.context.newPage()
-    try {
+    await withManagedPage(session.context, async (page) => {
       await page.goto(optionsUrl(session, '#general'), { waitUntil: 'domcontentloaded' })
       await page.locator('#options-main[data-section-key="general"]').waitFor({ state: 'visible' })
       await resetLibraryState(page, { bookmarks: [], routingRules: [] })
@@ -361,16 +447,39 @@ test('T19 browser: tag manager distinguishes confirmed empty state (with navigat
       await page.locator('[data-tag-manager-state="empty"] button', { hasText: T19_EMPTY_ACTION_AI }).click()
       await page.waitForFunction(() => window.location.hash === '#ai')
 
+      // Seed real tagged bookmark and warm IDB migration BEFORE initial failure so recovery has zero storage writes.
       await page.goto(optionsUrl(session, '#general'), { waitUntil: 'domcontentloaded' })
+      await page.locator('#options-main[data-section-key="general"]').waitFor({ state: 'visible' })
+      await resetLibraryState(page, {
+        bookmarks: [{ title: 'Recovered Bookmark', url: 'https://example.test/recovered', manualTags: ['recovered'] }],
+        routingRules: []
+      })
+      await page.goto(optionsUrl(session, '#tags'), { waitUntil: 'domcontentloaded' })
+      await page.waitForFunction(() => {
+        const badge = document.querySelector('#options-main [data-tag-list-badge="true"]')
+        return badge && badge.textContent && badge.textContent.includes('1 个标签')
+      })
+      await page.goto(optionsUrl(session, '#general'), { waitUntil: 'domcontentloaded' })
+      await page.reload({ waitUntil: 'domcontentloaded' })
       await page.locator('#options-main[data-section-key="general"]').waitFor({ state: 'visible' })
 
       await page.evaluate(() => {
         const storage = chrome.storage.local
         const origGet = storage.get.bind(storage)
+        const origSet = storage.set.bind(storage)
         window.__t19FailRoutingRead = true
+        window.__t19RecoveryWrites = 0
+        window.__t19RecoveryStorageEvents = 0
+        chrome.storage.onChanged.addListener(() => {
+          if (!window.__t19FailRoutingRead) window.__t19RecoveryStorageEvents += 1
+        })
         window.__t19RestoreStorageGet = () => {
           window.__t19FailRoutingRead = false
           storage.get = origGet
+          storage.set = function trackedSet(...args) {
+            window.__t19RecoveryWrites += 1
+            return origSet(...args)
+          }
         }
         storage.get = function failingGet(keys, callback) {
           const keyList = Array.isArray(keys)
@@ -414,58 +523,79 @@ test('T19 browser: tag manager distinguishes confirmed empty state (with navigat
       }
 
       await page.evaluate(() => window.__t19RestoreStorageGet())
-      await resetLibraryState(page, {
-        bookmarks: [{ title: 'Recovered Bookmark', url: 'https://example.test/recovered', manualTags: ['recovered'] }],
-        routingRules: []
-      })
       await page.locator('[data-tag-manager-state="error"] button', { hasText: T19_LOAD_ERROR_RETRY }).click()
       await page.waitForFunction(() => {
         const badge = document.querySelector('#options-main [data-tag-list-badge="true"]')
         return badge && badge.textContent && badge.textContent.includes('1 个标签')
       })
 
-      const recoveredText = await page.locator('#options-main').textContent()
-      assert.ok(recoveredText.includes('recovered'))
-    } finally {
-      await page.close()
-    }
+      const recoveryResult = await page.evaluate(() => ({
+        text: document.querySelector('#options-main')?.textContent || '',
+        total: (document.querySelector('#options-main [data-tag-metric="total"]')?.textContent || '').trim(),
+        writesDuringRecovery: window.__t19RecoveryWrites,
+        storageEventsDuringRecovery: window.__t19RecoveryStorageEvents
+      }))
+      assert.equal(recoveryResult.total, '1')
+      assert.ok(recoveryResult.text.includes('recovered'))
+      assert.equal(recoveryResult.writesDuringRecovery, 0, 'recovery must be triggered solely by retry read without storage writes')
+      assert.equal(recoveryResult.storageEventsDuringRecovery, 0, 'recovery must not rely on storage.onChanged')
+    })
   })
 })
 
-test('T19 browser: reduced-motion theme switch skips startViewTransition cleanly while normal mode switches normally', async () => {
+test('T19 browser: reduced-motion theme switch applies synchronously without startViewTransition while normal mode invokes startViewTransition', async () => {
   await withIsolatedT19Session(async (session) => {
-    const page = await session.context.newPage()
-    try {
+    await withManagedPage(session.context, async (page) => {
       await page.emulateMedia({ reducedMotion: 'reduce' })
       await page.goto(optionsUrl(session, '#general'), { waitUntil: 'domcontentloaded' })
       await page.locator('#options-theme-mode-control').waitFor({ state: 'visible' })
 
-      await page.evaluate(() => {
+      const hasStartViewTransition = await page.evaluate(() => {
+        const supported = typeof document.startViewTransition === 'function'
         window.__t19VtCalls = 0
-        if (typeof document.startViewTransition === 'function') {
+        window.__t19TransitioningEverSeen = false
+        const observer = new MutationObserver(() => {
+          if (document.documentElement.hasAttribute('data-theme-transitioning')) {
+            window.__t19TransitioningEverSeen = true
+          }
+        })
+        observer.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme-transitioning'] })
+        if (supported) {
           const orig = document.startViewTransition.bind(document)
           document.startViewTransition = function wrappedStartViewTransition(...args) {
             window.__t19VtCalls += 1
             return orig(...args)
           }
         }
+        return supported
       })
+      assert.equal(hasStartViewTransition, true, 'target Ego Lite build must expose document.startViewTransition')
 
       await page.locator('#options-theme-mode-control [role="radio"]', { hasText: '亮色' }).click()
-      await page.waitForFunction(() => document.documentElement.dataset.theme === 'light')
-      await page.locator('#options-theme-mode-control [role="radio"]', { hasText: '暗色' }).click()
-      await page.waitForFunction(() => document.documentElement.dataset.theme === 'dark')
-
-      const reducedResult = await page.evaluate(() => ({
-        vtCalls: window.__t19VtCalls,
+      const immediateLight = await page.evaluate(() => ({
         theme: document.documentElement.dataset.theme,
         transitioning: document.documentElement.hasAttribute('data-theme-transitioning'),
+        transitioningEverSeen: window.__t19TransitioningEverSeen,
+        vtCalls: window.__t19VtCalls
+      }))
+      assert.equal(immediateLight.theme, 'light', 'reduced-motion switch to light must take effect immediately')
+      assert.equal(immediateLight.transitioning, false)
+      assert.equal(immediateLight.transitioningEverSeen, false)
+      assert.equal(immediateLight.vtCalls, 0)
+
+      await page.locator('#options-theme-mode-control [role="radio"]', { hasText: '暗色' }).click()
+      const immediateDark = await page.evaluate(() => ({
+        theme: document.documentElement.dataset.theme,
+        transitioning: document.documentElement.hasAttribute('data-theme-transitioning'),
+        transitioningEverSeen: window.__t19TransitioningEverSeen,
+        vtCalls: window.__t19VtCalls,
         reducedMedia: window.matchMedia('(prefers-reduced-motion: reduce)').matches
       }))
-      assert.equal(reducedResult.reducedMedia, true)
-      assert.equal(reducedResult.vtCalls, 0, 'reduced motion must never invoke document.startViewTransition')
-      assert.equal(reducedResult.theme, 'dark')
-      assert.equal(reducedResult.transitioning, false)
+      assert.equal(immediateDark.reducedMedia, true)
+      assert.equal(immediateDark.theme, 'dark', 'reduced-motion switch to dark must take effect immediately')
+      assert.equal(immediateDark.transitioning, false)
+      assert.equal(immediateDark.transitioningEverSeen, false)
+      assert.equal(immediateDark.vtCalls, 0, 'reduced motion must never invoke document.startViewTransition')
 
       await page.emulateMedia({ reducedMotion: 'no-preference' })
       await page.evaluate(() => {
@@ -480,7 +610,6 @@ test('T19 browser: reduced-motion theme switch skips startViewTransition cleanly
 
       const normalResult = await page.evaluate(() => ({
         vtCalls: window.__t19VtCalls,
-        hasApi: typeof document.startViewTransition === 'function',
         theme: document.documentElement.dataset.theme,
         transitioning: document.documentElement.hasAttribute('data-theme-transitioning'),
         reducedMedia: window.matchMedia('(prefers-reduced-motion: reduce)').matches
@@ -488,30 +617,70 @@ test('T19 browser: reduced-motion theme switch skips startViewTransition cleanly
       assert.equal(normalResult.reducedMedia, false)
       assert.equal(normalResult.theme, 'light')
       assert.equal(normalResult.transitioning, false)
-      if (normalResult.hasApi) {
-        assert.ok(normalResult.vtCalls >= 1, 'normal motion should use document.startViewTransition when supported')
-      }
-    } finally {
-      await page.close()
-    }
+      assert.ok(normalResult.vtCalls > 0, `normal motion must invoke document.startViewTransition, got ${normalResult.vtCalls}`)
+    })
   })
 })
 
-test('T19 browser: options section switch prevents ghost/incoming overlap, isolates inert ghost, cleans up rapid switches, and skips ghost on keyboard/reduced-motion', async () => {
+test('T19 browser: options section switch samples visible ghost frames, keeps zero overlap across Suspense replacement and rapid interruption, and skips ghost on keyboard/reduced-motion', async () => {
   await withIsolatedT19Session(async (session) => {
-    const page = await session.context.newPage()
-    try {
+    await withManagedPage(session.context, async (page) => {
       await page.emulateMedia({ reducedMotion: 'no-preference' })
       await page.goto(optionsUrl(session, '#general'), { waitUntil: 'domcontentloaded' })
       await page.locator('#options-main[data-section-key="general"]').waitFor({ state: 'visible' })
 
-      await page.evaluate(() => {
+      let releaseChunkGate = null
+      let chunkIntercepted = false
+      const chunkGate = new Promise((resolve) => {
+        releaseChunkGate = resolve
+      })
+      let routeReleased = false
+      const releaseChunkOnce = () => {
+        if (routeReleased) return
+        routeReleased = true
+        releaseChunkGate()
+      }
+      await page.route('**/assets/UrlCleanerSection*.js', async (route) => {
+        chunkIntercepted = true
+        await chunkGate
+        if (page.isClosed()) return
+        await route.continue()
+      })
+
+      let hasSuspensePrimaryError = false
+      let suspensePrimaryError
+      let hasUnrouteError = false
+      let unrouteError
+      try {
+        await page.evaluate(() => {
         const origAnimate = Element.prototype.animate
         window.__t19AnimLog = []
         window.__t19OverlapViolations = []
         window.__t19GhostIntegrityViolations = []
         window.__t19MaxGhostCount = 0
+        window.__t19VisibleGhostFrames = 0
         window.__t19GhostSeenCount = 0
+        window.__t19SuspenseOutputWhileGhostVisible = false
+        window.__t19SuspenseSectionWhileGhostVisible = false
+        window.__t19InterruptedSwapClicks = 0
+        window.__t19ObservedSectionKeys = []
+
+        const recordSectionKey = () => {
+          const key = document.querySelector('#options-main')?.dataset.sectionKey
+          if (key && window.__t19ObservedSectionKeys.at(-1) !== key) {
+            window.__t19ObservedSectionKeys.push(key)
+          }
+        }
+
+        const desktopNav = document.querySelector('aside[aria-label="设置导航"]')
+        desktopNav?.addEventListener('click', () => {
+          if (
+            document.querySelector('.options-section-ghost') ||
+            document.documentElement.hasAttribute('data-section-swap')
+          ) {
+            window.__t19InterruptedSwapClicks += 1
+          }
+        }, true)
 
         Element.prototype.animate = function patchedAnimate(keyframes, options) {
           const isGhost = this.classList?.contains('options-section-ghost')
@@ -527,7 +696,8 @@ test('T19 browser: options section switch prevents ghost/incoming overlap, isola
           return origAnimate.call(this, keyframes, options)
         }
 
-        const sample = () => {
+        const inspectOverlapAndSuspense = () => {
+          recordSectionKey()
           const ghosts = [...document.querySelectorAll('.options-section-ghost')]
           if (ghosts.length > window.__t19MaxGhostCount) {
             window.__t19MaxGhostCount = ghosts.length
@@ -546,10 +716,35 @@ test('T19 browser: options section switch prevents ghost/incoming overlap, isola
             }
             if (main && ghostOpacity > 0.02) {
               const mainOpacity = parseFloat(getComputedStyle(main).opacity)
+              if (main.querySelector(':scope > output')) {
+                window.__t19SuspenseOutputWhileGhostVisible = true
+              }
+              if (window.__t19SuspenseOutputWhileGhostVisible && main.querySelector(':scope > section:not([hidden])')) {
+                window.__t19SuspenseSectionWhileGhostVisible = true
+              }
               if (mainOpacity > 0.02) {
                 window.__t19OverlapViolations.push({ ghostOpacity, mainOpacity })
               }
             }
+          }
+          return ghosts.some((g) => parseFloat(getComputedStyle(g).opacity) > 0.02)
+        }
+
+        const mainEl = document.querySelector('#options-main')
+        const mainObserver = new MutationObserver(() => {
+          inspectOverlapAndSuspense()
+        })
+        if (mainEl) {
+          mainObserver.observe(mainEl, { childList: true, attributes: true, attributeFilter: ['data-section-key'] })
+        }
+        window.__t19StopObservers = () => {
+          window.__t19SamplerRunning = false
+          mainObserver.disconnect()
+        }
+
+        const sample = () => {
+          if (inspectOverlapAndSuspense()) {
+            window.__t19VisibleGhostFrames += 1
           }
           if (window.__t19SamplerRunning) requestAnimationFrame(sample)
         }
@@ -557,23 +752,60 @@ test('T19 browser: options section switch prevents ghost/incoming overlap, isola
         requestAnimationFrame(sample)
       })
 
-      await page.locator(`${DESKTOP_NAV} a[href="#backup"]`).click()
+      // Single switch into a lazy-loaded section with real Suspense fallback -> section swap during visible ghost.
+      await page.locator(`${DESKTOP_NAV} a[href="#url-cleaner"]`).click()
       await page.waitForFunction(() =>
-        document.querySelector('#options-main')?.dataset.sectionKey === 'backup' &&
+        document.querySelector('#options-main')?.dataset.sectionKey === 'url-cleaner' &&
+        Boolean(document.querySelector('#options-main > output')) &&
+        Boolean(document.querySelector('.options-section-ghost'))
+      )
+      releaseChunkOnce()
+
+      await page.waitForFunction(() =>
+        document.querySelector('#options-main')?.dataset.sectionKey === 'url-cleaner' &&
+        Boolean(document.querySelector('#options-main > section:not([hidden])')) &&
         document.querySelectorAll('.options-section-ghost').length === 0 &&
         !document.documentElement.hasAttribute('data-section-swap')
       )
+      } catch (error) {
+        hasSuspensePrimaryError = true
+        suspensePrimaryError = error
+      } finally {
+        releaseChunkOnce()
+        if (!page.isClosed()) {
+          try {
+            await page.unroute('**/assets/UrlCleanerSection*.js')
+          } catch (error) {
+            hasUnrouteError = true
+            unrouteError = error
+          }
+        }
+      }
+      if (hasSuspensePrimaryError && hasUnrouteError) {
+        const p = suspensePrimaryError instanceof Error ? suspensePrimaryError : new Error(String(suspensePrimaryError))
+        const u = unrouteError instanceof Error ? unrouteError : new Error(String(unrouteError))
+        throw new AggregateError([p, u], `${p.message}\n${u.message}`)
+      }
+      if (hasSuspensePrimaryError) throw suspensePrimaryError
+      if (hasUnrouteError) throw unrouteError
 
       const singleSwitch = await page.evaluate(() => ({
         animLog: [...window.__t19AnimLog],
         overlapViolations: [...window.__t19OverlapViolations],
         ghostIntegrityViolations: [...window.__t19GhostIntegrityViolations],
+        visibleGhostFrames: window.__t19VisibleGhostFrames,
+        suspenseOutputWhileGhostVisible: window.__t19SuspenseOutputWhileGhostVisible,
+        suspenseSectionWhileGhostVisible: window.__t19SuspenseSectionWhileGhostVisible,
         maxGhostCount: window.__t19MaxGhostCount,
         ghostCountAfter: document.querySelectorAll('.options-section-ghost').length,
         hasSwapAttr: document.documentElement.hasAttribute('data-section-swap'),
         paneOpacity: parseFloat(getComputedStyle(document.querySelector('#options-main')).opacity)
       }))
 
+      assert.equal(chunkIntercepted, true, 'lazy UrlCleanerSection chunk must be intercepted for Suspense verification')
+      assert.ok(singleSwitch.visibleGhostFrames >= 1, `must sample >= 1 visible ghost frame, got ${singleSwitch.visibleGhostFrames}`)
+      assert.equal(singleSwitch.suspenseOutputWhileGhostVisible, true, 'Suspense fallback must render during visible ghost window')
+      assert.equal(singleSwitch.suspenseSectionWhileGhostVisible, true, 'Suspense section swap must complete during visible ghost window with zero overlap')
       assert.equal(singleSwitch.ghostCountAfter, 0)
       assert.equal(singleSwitch.hasSwapAttr, false)
       assert.equal(singleSwitch.paneOpacity, 1)
@@ -586,16 +818,32 @@ test('T19 browser: options section switch prevents ghost/incoming overlap, isola
       assert.ok(ghostAnim && paneAnim, 'normal pointer switch must animate ghost fade-out and incoming pane fade-in')
       assert.ok(paneAnim.delay >= ghostAnim.duration, `incoming delay (${paneAnim.delay}) must be >= ghost duration (${ghostAnim.duration})`)
 
+      // Rapid consecutive switches that genuinely interrupt an in-flight swap.
       await page.evaluate(() => {
         window.__t19AnimLog = []
         window.__t19OverlapViolations = []
         window.__t19GhostIntegrityViolations = []
         window.__t19MaxGhostCount = 0
+        window.__t19VisibleGhostFrames = 0
+        window.__t19InterruptedSwapClicks = 0
+        window.__t19ObservedSectionKeys = []
       })
 
-      await page.locator(`${DESKTOP_NAV} a[href="#rules"]`).click()
-      await page.locator(`${DESKTOP_NAV} a[href="#tags"]`).click()
-      await page.locator(`${DESKTOP_NAV} a[href="#general"]`).click()
+      await page.evaluate(() => {
+        const nav = document.querySelector('aside[aria-label="设置导航"]')
+        const clickHref = (href) => {
+          const link = nav.querySelector(`a[href="${href}"]`)
+          link.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }))
+        }
+        clickHref('#rules')
+        requestAnimationFrame(() => {
+          clickHref('#tags')
+          requestAnimationFrame(() => {
+            clickHref('#general')
+          })
+        })
+      })
+
       await page.waitForFunction(() =>
         document.querySelector('#options-main')?.dataset.sectionKey === 'general' &&
         document.querySelectorAll('.options-section-ghost').length === 0 &&
@@ -606,12 +854,21 @@ test('T19 browser: options section switch prevents ghost/incoming overlap, isola
       const rapidSwitch = await page.evaluate(() => ({
         overlapViolations: [...window.__t19OverlapViolations],
         ghostIntegrityViolations: [...window.__t19GhostIntegrityViolations],
+        visibleGhostFrames: window.__t19VisibleGhostFrames,
+        interruptedSwapClicks: window.__t19InterruptedSwapClicks,
+        observedSectionKeys: [...window.__t19ObservedSectionKeys],
         maxGhostCount: window.__t19MaxGhostCount,
         ghostCountAfter: document.querySelectorAll('.options-section-ghost').length,
         hasSwapAttr: document.documentElement.hasAttribute('data-section-swap'),
         sectionKey: document.querySelector('#options-main')?.dataset.sectionKey
       }))
+
       assert.equal(rapidSwitch.sectionKey, 'general')
+      assert.ok(rapidSwitch.interruptedSwapClicks >= 1, `rapid clicks must interrupt an active swap, got ${rapidSwitch.interruptedSwapClicks}`)
+      assert.ok(rapidSwitch.observedSectionKeys.includes('rules'), `missing intermediate key rules in ${JSON.stringify(rapidSwitch.observedSectionKeys)}`)
+      assert.ok(rapidSwitch.observedSectionKeys.includes('tags'), `missing intermediate key tags in ${JSON.stringify(rapidSwitch.observedSectionKeys)}`)
+      assert.equal(rapidSwitch.observedSectionKeys.at(-1), 'general')
+      assert.ok(rapidSwitch.visibleGhostFrames >= 1, `rapid switch must sample >= 1 visible ghost frame, got ${rapidSwitch.visibleGhostFrames}`)
       assert.equal(rapidSwitch.ghostCountAfter, 0)
       assert.equal(rapidSwitch.hasSwapAttr, false)
       assert.ok(rapidSwitch.maxGhostCount <= 1, `rapid switch mounted multiple ghosts: ${rapidSwitch.maxGhostCount}`)
@@ -642,7 +899,7 @@ test('T19 browser: options section switch prevents ghost/incoming overlap, isola
       await page.locator(`${DESKTOP_NAV} a[href="#general"]`).click()
       await page.waitForFunction(() => document.querySelector('#options-main')?.dataset.sectionKey === 'general')
       const reducedSwitch = await page.evaluate(() => {
-        window.__t19SamplerRunning = false
+        window.__t19StopObservers()
         return {
           ghostAnims: window.__t19AnimLog.filter((e) => e.target === 'ghost').length,
           ghostSeen: window.__t19GhostSeenCount,
@@ -652,8 +909,6 @@ test('T19 browser: options section switch prevents ghost/incoming overlap, isola
       assert.equal(reducedSwitch.ghostAnims, 0, 'reduced-motion section switch must not create ghost')
       assert.equal(reducedSwitch.ghostSeen, 0)
       assert.equal(reducedSwitch.ghostCountAfter, 0)
-    } finally {
-      await page.close()
-    }
+    })
   })
 })

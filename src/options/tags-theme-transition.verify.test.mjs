@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import path from 'node:path'
 import { test } from 'node:test'
-import { formatError, withIsolatedT19Session } from './t19-browser-harness.mjs'
+import { formatError, withIsolatedT19Session, withManagedPage } from './t19-browser-harness.mjs'
 
 test('T19: tag manager loading state machine distinguishes deferred, loading, error, empty, and populated states with verbatim copy', async () => {
   const mod = await import('./components/tag-manager-loading-state.ts')
@@ -301,4 +301,120 @@ test('T19 harness: cleans up proxy when probe startup fails and preserves Aggreg
   const msgs = caught.errors.map(formatError)
   assert.ok(msgs.some((m) => m.includes('probe-start-err')))
   assert.ok(msgs.some((m) => m.includes('proxy-close-err')))
+})
+
+test('T19 harness: withManagedPage + withIsolatedT19Session preserves APP_NAV_FAILURE and APP_CLOSE_FAILURE together in AggregateError', async () => {
+  let caught = null
+  const mockSwMonitor = {
+    attachWorker() {},
+    async attachBrowserCdp() {},
+    async waitForPendingInstalls() {},
+    async collect() {}
+  }
+  try {
+    await withIsolatedT19Session(
+      async (session) => {
+        await withManagedPage(session.context, async () => {
+          throw new Error('APP_NAV_FAILURE')
+        })
+      },
+      {
+        swMonitor: mockSwMonitor,
+        startProxy: async () => ({ url: 'http://127.0.0.1:0', async close() {} }),
+        startProbe: async () => ({ url: 'http://127.0.0.1:0/probe', wasPageServed: () => true, async close() {} }),
+        launchContext: async ({ onContextCreated }) => {
+          let pageIndex = 0
+          const fakeContext = {
+            setDefaultTimeout() {},
+            pages: () => [],
+            serviceWorkers: () => [],
+            on() {},
+            async route() {},
+            async newPage() {
+              pageIndex += 1
+              if (pageIndex === 1) {
+                return { async goto() {}, async close() {} }
+              }
+              return {
+                async close() { throw new Error('APP_CLOSE_FAILURE') }
+              }
+            }
+          }
+          await onContextCreated(fakeContext)
+          return { context: fakeContext, serviceWorker: {}, async close() {} }
+        }
+      }
+    )
+  } catch (error) {
+    caught = error
+  }
+  assert.ok(caught instanceof AggregateError, `expected AggregateError, got ${caught}`)
+  const msgs = caught.errors.flatMap((entry) =>
+    entry instanceof AggregateError ? entry.errors.map(formatError) : [formatError(entry)]
+  )
+  assert.ok(msgs.some((m) => m.includes('APP_NAV_FAILURE')), `missing APP_NAV_FAILURE in ${JSON.stringify(msgs)}`)
+  assert.ok(msgs.some((m) => m.includes('APP_CLOSE_FAILURE')), `missing APP_CLOSE_FAILURE in ${JSON.stringify(msgs)}`)
+})
+
+test('T19 harness: preserves falsy primary error without dropping it', async () => {
+  let caught = 'NOT_CAUGHT'
+  const mockSwMonitor = {
+    attachWorker() {},
+    async attachBrowserCdp() {},
+    async waitForPendingInstalls() {},
+    async collect() {}
+  }
+  try {
+    await withIsolatedT19Session(
+      async () => {
+        throw ''
+      },
+      {
+        swMonitor: mockSwMonitor,
+        startProxy: async () => ({ url: 'http://127.0.0.1:0', async close() {} }),
+        startProbe: async () => ({ url: 'http://127.0.0.1:0/probe', wasPageServed: () => true, async close() {} }),
+        launchContext: async ({ onContextCreated }) => {
+          const fakeContext = {
+            setDefaultTimeout() {},
+            pages: () => [],
+            serviceWorkers: () => [],
+            on() {},
+            async route() {},
+            async newPage() {
+              return { async goto() {}, async close() {} }
+            }
+          }
+          await onContextCreated(fakeContext)
+          return { context: fakeContext, serviceWorker: {}, async close() {} }
+        }
+      }
+    )
+  } catch (error) {
+    caught = error
+  }
+  assert.notEqual(caught, 'NOT_CAUGHT', 'falsy primary error must not be swallowed')
+})
+
+test('T19 contracts: loadPowerToolboxLibrarySnapshot reads fresh tree and TagManagerPanel hides raw English refresh errors', async () => {
+  const powerToolboxSource = await readFile(
+    path.resolve(process.cwd(), 'src/options/sections/power-toolbox.ts'),
+    'utf8'
+  )
+  const panelSource = await readFile(
+    path.resolve(process.cwd(), 'src/options/components/TagManagerPanel.tsx'),
+    'utf8'
+  )
+  const snapshotBody = powerToolboxSource.slice(
+    powerToolboxSource.indexOf('export async function loadPowerToolboxLibrarySnapshot'),
+    powerToolboxSource.indexOf('export function buildEffectiveTagsByBookmarkId')
+  )
+  assert.ok(snapshotBody.includes('getFreshBookmarkTree()'), 'loadPowerToolboxLibrarySnapshot must call getFreshBookmarkTree()')
+  assert.ok(!snapshotBody.includes('getBookmarkTree()'), 'loadPowerToolboxLibrarySnapshot must not call stale coalesced getBookmarkTree()')
+
+  const loadCatchBlock = panelSource.slice(
+    panelSource.indexOf('const loadInventory = useCallback'),
+    panelSource.indexOf('useEffect(() => {\n    activeRef.current = active')
+  )
+  assert.ok(!loadCatchBlock.includes('formatErrorReason('), 'TagManagerPanel refresh catch must not leak raw English error text')
+  assert.ok(loadCatchBlock.includes('T19_LOAD_ERROR_DESC'), 'TagManagerPanel refresh catch must use approved Chinese copy')
 })

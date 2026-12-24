@@ -9,7 +9,7 @@ import {
   type BookmarkTagIndex
 } from '../../shared/bookmark-tags.js'
 import { extractBookmarkData } from '../../shared/bookmark-tree.js'
-import { createBookmark, getBookmarkById, getBookmarkTree, removeBookmark } from '../../shared/bookmarks-api.js'
+import { createBookmark, getBookmarkById, getBookmarkTree, getFreshBookmarkTree, removeBookmark } from '../../shared/bookmarks-api.js'
 import { BOOKMARKS_BAR_ID } from '../../shared/constants.js'
 import type {
   BookmarkRoutingRule,
@@ -152,7 +152,7 @@ export async function loadPowerToolboxBookmarksOnlySnapshot(): Promise<PowerTool
 export async function loadPowerToolboxLibrarySnapshot(options?: {
   includeInbox?: boolean
 }): Promise<PowerToolboxLibrarySnapshot> {
-  const tree = await getBookmarkTree()
+  const tree = await getFreshBookmarkTree()
   const extracted = extractBookmarkData(tree[0])
   const tagIndex = await loadBookmarkTagIndex()
 

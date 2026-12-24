@@ -6,6 +6,7 @@ import {
   BOOKMARK_TAG_TAGS_LIMIT,
   normalizeBookmarkTags
 } from '../../shared/bookmark-tags.js'
+import { buildTagInventory } from '../../shared/tag-manager.js'
 import {
   createBookmarkRoutingRule,
   planBookmarkRoutingMatches
@@ -29,6 +30,7 @@ import {
   filterRoutingMatchesForTagCap,
   isSameRoutingRuleCondition,
   loadPowerToolboxBookmarksOnlySnapshot,
+  loadPowerToolboxLibrarySnapshot,
   normalizeRoutingFolderQuery,
   normalizeRoutingRulePatternInput,
   parseRuleTagsInput,
@@ -835,5 +837,122 @@ test('R5-4: TagManagerPanel and DomainRulesSection enforce no datalist, fixed ca
     for (const badge of extractOpenTags(src, 'Badge')) {
       assert.ok(badge.includes('!py-1'), `${name} Badge must override py-0.5 to !py-1: ${badge.slice(0, 80)}`)
     }
+  }
+})
+
+test('T19: overlapping loadPowerToolboxLibrarySnapshot reads fresh bookmark tree instead of reusing stale in-flight empty tree', async () => {
+  const originalChrome = globalThis.chrome
+  let getTreeCalls = 0
+  let resolveFirstTree: ((tree: chrome.bookmarks.BookmarkTreeNode[]) => void) | null = null
+  const emptyTree: chrome.bookmarks.BookmarkTreeNode[] = [
+    { id: '0', title: '', syncing: false, children: [{ id: '1', parentId: '0', title: '书签栏', syncing: false, children: [] }] }
+  ]
+  const populatedTree: chrome.bookmarks.BookmarkTreeNode[] = [
+    {
+      id: '0',
+      title: '',
+      syncing: false,
+      children: [
+        {
+          id: '1',
+          parentId: '0',
+          title: '书签栏',
+          syncing: false,
+          children: [{ id: 'bm-t19', parentId: '1', title: 'Tagged Bookmark', url: 'https://example.test/t19', syncing: false }]
+        }
+      ]
+    }
+  ]
+  const storedTagIndex = {
+    version: 1,
+    updatedAt: 1000,
+    records: {
+      'bm-t19': {
+        schemaVersion: 1,
+        bookmarkId: 'bm-t19',
+        url: 'https://example.test/t19',
+        normalizedUrl: 'https://example.test/t19',
+        duplicateKey: 'https://example.test/t19',
+        title: 'Tagged Bookmark',
+        path: '书签栏',
+        summary: '',
+        contentType: 'article',
+        topics: [],
+        tags: [],
+        manualTags: ['alpha'],
+        manualUpdatedAt: 1000,
+        aliases: [],
+        confidence: 1,
+        source: 'manual',
+        model: '',
+        extraction: { status: 'ok', source: 'manual', warnings: [] },
+        generatedAt: 1000,
+        updatedAt: 1000
+      }
+    }
+  }
+
+  try {
+    Object.defineProperty(globalThis, 'chrome', {
+      configurable: true,
+      value: {
+        runtime: {},
+        bookmarks: {
+          getTree(callback?: (tree: chrome.bookmarks.BookmarkTreeNode[]) => void) {
+            getTreeCalls += 1
+            if (getTreeCalls === 1) {
+              return new Promise<chrome.bookmarks.BookmarkTreeNode[]>((resolve) => {
+                resolveFirstTree = (tree) => {
+                  callback?.(tree)
+                  resolve(tree)
+                }
+              })
+            }
+            callback?.(populatedTree)
+            return Promise.resolve(populatedTree)
+          }
+        },
+        storage: {
+          local: {
+            get(_keys: unknown, callback?: (items: Record<string, unknown>) => void) {
+              const items: Record<string, unknown> = { curatorBookmarkTagIndex: storedTagIndex }
+              if (typeof callback === 'function') {
+                callback(items)
+                return undefined
+              }
+              return Promise.resolve(items)
+            }
+          }
+        }
+      }
+    })
+
+    const firstRequest = loadPowerToolboxLibrarySnapshot()
+    assert.equal(getTreeCalls, 1)
+
+    const secondRequest = loadPowerToolboxLibrarySnapshot()
+    const secondSnapshot = await Promise.race([
+      secondRequest,
+      new Promise<never>((_resolve, reject) =>
+        setTimeout(() => reject(new Error('second loadPowerToolboxLibrarySnapshot reused stale in-flight getBookmarkTree promise')), 250)
+      )
+    ])
+
+    assert.equal(getTreeCalls, 2, 'overlapping snapshot must issue a fresh chrome.bookmarks.getTree call')
+    const secondIds = new Set(secondSnapshot.extracted.bookmarks.map((b) => b.id))
+    const secondInventory = buildTagInventory(secondSnapshot.tagIndex, secondIds)
+    assert.deepEqual(secondInventory.map((item) => ({ tag: item.tag, totalCount: item.totalCount })), [
+      { tag: 'alpha', totalCount: 1 }
+    ])
+
+    resolveFirstTree?.(emptyTree)
+    const firstSnapshot = await firstRequest
+    const firstIds = new Set(firstSnapshot.extracted.bookmarks.map((b) => b.id))
+    assert.equal(buildTagInventory(firstSnapshot.tagIndex, firstIds).length, 0)
+  } finally {
+    Object.defineProperty(globalThis, 'chrome', {
+      configurable: true,
+      value: originalChrome
+    })
   }
 })

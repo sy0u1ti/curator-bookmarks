@@ -57,6 +57,7 @@ import {
   formatTagRuleSyncSummary as formatRoutingRuleSyncSummary,
   formatTagSourceBreakdown as formatSourceBreakdown,
   reduceTagManagerLoadState,
+  T19_LOAD_ERROR_DESC,
   TAG_MANAGER_STATUS_RESERVE,
   type TagManagerStatusTone as StatusTone
 } from './tag-manager-loading-state.js'
@@ -233,16 +234,15 @@ export function TagManagerPanel({ active = true, onOpenTagFilter }: TagManagerPa
         updateStatus('', 'neutral')
         return
       }
-      const loadReason = formatErrorReason(error, '加载标签清单失败，请稍后重试。')
       if (options?.preserveStatus && statusRef.current.message) {
         const prev = statusRef.current
-        const refreshNote = `列表刷新失败（${loadReason}）`
+        const refreshNote = `列表刷新失败（${T19_LOAD_ERROR_DESC}）`
         const nextMessage = prev.message.includes(refreshNote)
           ? prev.message
-          : `${prev.message} 另：${refreshNote}。`
+          : `${prev.message} 另：${refreshNote}`
         updateStatus(nextMessage, prev.tone === 'error' ? 'error' : 'warning')
       } else {
-        updateStatus(loadReason, 'error')
+        updateStatus(T19_LOAD_ERROR_DESC, 'error')
       }
     }
   }, [updateStatus])
