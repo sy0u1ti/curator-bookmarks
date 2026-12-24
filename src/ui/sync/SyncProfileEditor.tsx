@@ -51,6 +51,7 @@ const SELECT_POSITIONER_CLASS = 'z-[10000]'
 const BODY_CLASS = 'ds-scrollbar grid gap-5 pr-1'
 const GRID_CLASS = 'grid grid-cols-2 items-start gap-x-3.5 gap-y-4 @max-[560px]/sync-editor:grid-cols-1'
 const SECTION_CLASS = 'grid gap-4 border-t border-ds-border-subtle pt-5'
+const TOGGLE_GROUP_CLASS = 'grid gap-1.5'
 const NOTE_CLASS = 'm-0 text-[13px] leading-[1.6] text-ds-text-secondary'
 const SAVED_SECRET_PLACEHOLDER = '已保存，留空不修改'
 
@@ -137,6 +138,15 @@ export function SyncProfileEditor({ profile, onClose, onSaved, embedded = false,
   const [oauth, setOauth] = useState<SyncOAuthSettings | null>(null)
   const [client, setClient] = useState(initialTransfer?.client || { clientId: '', clientSecret: '' })
   const [customOAuth, setCustomOAuth] = useState(initialTransfer?.customOAuth || false)
+  const [advancedOpen, setAdvancedOpen] = useState(false)
+  const advancedTriggerRef = useRef<HTMLButtonElement | null>(null)
+  const advancedPanelRef = useRef<HTMLDivElement | null>(null)
+  const handleAdvancedOpenChange = (nextOpen: boolean) => {
+    if (!nextOpen && advancedPanelRef.current?.contains(document.activeElement)) {
+      advancedTriggerRef.current?.focus()
+    }
+    setAdvancedOpen(nextOpen)
+  }
   const [status, setStatus] = useState<{ text: string; tone: 'neutral' | 'error' | 'success' }>({ text: '', tone: 'neutral' })
   const [pending, setPending] = useState<'save' | 'test' | 'authorize' | 'login' | 'delete' | 'reset' | 'folder' | null>(null)
   const login = useRef<AbortController | null>(null)
@@ -524,90 +534,93 @@ export function SyncProfileEditor({ profile, onClose, onSaved, embedded = false,
                 }} />}
             </Field>
           </div>
-          <Toggle label={tabs ? '标签页变化后同步' : '书签变化后同步'} checked={Boolean(draft.enabled)} onChange={enabled => set({ enabled })} />
-          <Toggle label="浏览器启动时同步" checked={Boolean(draft.syncOnStartupEnabled)} onChange={syncOnStartupEnabled => set({ syncOnStartupEnabled })} />
-          <Toggle label="只检查，不自动同步"
-            checked={Boolean(draft.notifyOnly)} onChange={notifyOnly => set(notifyOnly ? { notifyOnly } : { notifyOnly, notificationsEnabled: false })} />
-          {draft.notifyOnly ? (
-            <div className="sync-inline-reveal">
-              <Toggle label="有待同步的更改时发系统通知" checked={Boolean(draft.notificationsEnabled)} onChange={notificationsEnabled => set({ notificationsEnabled })} />
-            </div>
-          ) : null}
+          <div className={TOGGLE_GROUP_CLASS}>
+            <Toggle label={tabs ? '标签页变化后同步' : '书签变化后同步'} checked={Boolean(draft.enabled)} onChange={enabled => set({ enabled })} />
+            <Toggle label="浏览器启动时同步" checked={Boolean(draft.syncOnStartupEnabled)} onChange={syncOnStartupEnabled => set({ syncOnStartupEnabled })} />
+            <Toggle label="只检查，不自动同步"
+              checked={Boolean(draft.notifyOnly)} onChange={notifyOnly => set(notifyOnly ? { notifyOnly } : { notifyOnly, notificationsEnabled: false })} />
+            {draft.notifyOnly ? (
+              <div className="sync-inline-reveal">
+                <Toggle label="有待同步的更改时发系统通知" checked={Boolean(draft.notificationsEnabled)} onChange={notificationsEnabled => set({ notificationsEnabled })} />
+              </div>
+            ) : null}
+          </div>
         </section>
 
         <div className="border-t border-ds-border-subtle pt-4">
-        <CollapsibleRoot>
-          <CollapsibleTrigger className="w-fit" render={<Button size="sm" variant="ghost" />}>
+        <CollapsibleRoot open={advancedOpen} onOpenChange={handleAdvancedOpenChange}>
+          <CollapsibleTrigger ref={advancedTriggerRef} className="w-fit" render={<Button size="sm" variant="ghost" />}>
             高级
           </CollapsibleTrigger>
-          {/* Focus in a scrolling form needs the expanded geometry immediately. */}
-          <CollapsiblePanel keepMounted={false} style={{ transition: 'none' }} className="mt-4 grid gap-4">
+          <CollapsiblePanel ref={advancedPanelRef} inert={!advancedOpen} className="mt-4 grid gap-4">
             <Field label="名称" wide>
               {id => <Input id={id} className={INPUT_CLASS} value={draft.label || ''} placeholder="可选，用于区分同一服务器上的多项同步"
                 onValueChange={label => set({ label })} />}
             </Field>
-            {adapter.oauth ? <>
-              <Toggle label="使用自定义 OAuth 客户端" checked={customOAuth} disabled={pending !== null} onChange={setCustomOAuth} />
-              {customOAuth ? <div className="sync-inline-reveal grid gap-4">
-                <p className={NOTE_CLASS}>更换客户端后，此服务的其他同步项需要重新登录。</p>
-                <div className={FIELD_CLASS}>
-                  <span className={LABEL_CLASS}>重定向 URI</span>
-                  <div className="flex min-w-0 items-center gap-2">
-                    <code className="min-w-0 flex-1 rounded-ds-sm bg-ds-surface-3 px-3 py-2 text-xs text-ds-text-primary [overflow-wrap:anywhere]">
-                      {oauth?.redirectUrl || `https://${chrome.runtime.id}.chromiumapp.org/`}
-                    </code>
-                    <Button size="sm" variant="secondary" aria-label="复制重定向 URI" onClick={() => {
-                      const redirect = oauth?.redirectUrl || `https://${chrome.runtime.id}.chromiumapp.org/`
-                      void writeClipboardText(redirect).then(
-                        () => setStatus({ text: '已复制重定向 URI。', tone: 'success' }),
-                        () => setStatus({ text: '复制失败，请手动选择地址复制。', tone: 'error' })
-                      )
-                    }}>复制</Button>
+            <div className={TOGGLE_GROUP_CLASS}>
+              {adapter.oauth ? <>
+                <Toggle label="使用自定义 OAuth 客户端" checked={customOAuth} disabled={pending !== null} onChange={setCustomOAuth} />
+                {customOAuth ? <div className="sync-inline-reveal mb-2.5 grid gap-4">
+                  <p className={NOTE_CLASS}>更换客户端后，此服务的其他同步项需要重新登录。</p>
+                  <div className={FIELD_CLASS}>
+                    <span className={LABEL_CLASS}>重定向 URI</span>
+                    <div className="flex min-w-0 items-center gap-2">
+                      <code className="min-w-0 flex-1 rounded-ds-sm bg-ds-surface-3 px-3 py-2 text-xs text-ds-text-primary [overflow-wrap:anywhere]">
+                        {oauth?.redirectUrl || `https://${chrome.runtime.id}.chromiumapp.org/`}
+                      </code>
+                      <Button size="sm" variant="secondary" aria-label="复制重定向 URI" onClick={() => {
+                        const redirect = oauth?.redirectUrl || `https://${chrome.runtime.id}.chromiumapp.org/`
+                        void writeClipboardText(redirect).then(
+                          () => setStatus({ text: '已复制重定向 URI。', tone: 'success' }),
+                          () => setStatus({ text: '复制失败，请手动选择地址复制。', tone: 'error' })
+                        )
+                      }}>复制</Button>
+                    </div>
                   </div>
-                </div>
-                <div className={layoutGrid}>
-                  <Field label="客户端 ID" wide={type === 'dropbox'}>
-                    {id => <Input id={id} className={INPUT_CLASS} value={client.clientId} spellCheck={false} autoComplete="off"
-                      onValueChange={clientId => setClient(current => ({ ...current, clientId }))} />}
-                  </Field>
-                  {type === 'google-drive' ? (
-                    <Field label="客户端密钥">
-                      {id => <RevealInput id={id} revealLabel="客户端密钥" revealed={revealClientSecret} onRevealChange={setRevealClientSecret}
-                        autoComplete="new-password" className={INPUT_CLASS} value={client.clientSecret}
-                        placeholder={oauth?.clients['google-drive'].hasSecret && client.clientId.trim() === oauth.clients['google-drive'].clientId
-                          ? SAVED_SECRET_PLACEHOLDER : undefined}
-                        onValueChange={clientSecret => setClient(current => ({ ...current, clientSecret }))} />}
+                  <div className={layoutGrid}>
+                    <Field label="客户端 ID" wide={type === 'dropbox'}>
+                      {id => <Input id={id} className={INPUT_CLASS} value={client.clientId} spellCheck={false} autoComplete="off"
+                        onValueChange={clientId => setClient(current => ({ ...current, clientId }))} />}
                     </Field>
-                  ) : null}
-                </div>
-              </div> : null}
-            </> : null}
-            <Toggle label="安全保护" detail="一次同步会删除或新增大量书签时停止，等你确认"
-              checked={draft.failsafe !== false} onChange={failsafe => set({ failsafe })} />
-            {!tabs ? (
-              <Toggle label="包含其他同步项的文件夹"
-                checked={Boolean(draft.nestedSync)} onChange={nestedSync => set({ nestedSync })} />
-            ) : null}
-            {type === 'linkwarden' ? (
-              <Toggle
-                label="同步书签和文件夹顺序"
-                detail="需要 Linkwarden 2.17 或更高版本，文件夹会保持在书签上方。已有配置开启前建议先关闭并同步一次，开启后再用“上传一次”同步。"
-                checked={Boolean(draft.syncOrder)}
-                onChange={syncOrder => set({ syncOrder })}
-              />
-            ) : null}
-            {type === 'nextcloud-bookmarks' ? (
-              <Toggle label="统计点击次数" detail="需要读取浏览历史，把书签的访问次数记到 Nextcloud"
-                checked={Boolean(draft.clickCountEnabled)} onChange={clickCountEnabled => set({ clickCountEnabled })} />
-            ) : null}
-            {adapter.clientCert ? (
-              <Toggle label="发送 Cookie 和客户端证书" detail="服务器位于需要它们的代理之后时开启"
-                checked={Boolean(draft.includeCredentials)} onChange={includeCredentials => set({ includeCredentials })} />
-            ) : null}
-            {adapter.redirects ? (
-              <Toggle label="允许重定向" detail="仅当服务器地址有意跳转到别处时开启"
-                checked={Boolean(draft.allowRedirects)} onChange={allowRedirects => set({ allowRedirects })} />
-            ) : null}
+                    {type === 'google-drive' ? (
+                      <Field label="客户端密钥">
+                        {id => <RevealInput id={id} revealLabel="客户端密钥" revealed={revealClientSecret} onRevealChange={setRevealClientSecret}
+                          autoComplete="new-password" className={INPUT_CLASS} value={client.clientSecret}
+                          placeholder={oauth?.clients['google-drive'].hasSecret && client.clientId.trim() === oauth.clients['google-drive'].clientId
+                            ? SAVED_SECRET_PLACEHOLDER : undefined}
+                          onValueChange={clientSecret => setClient(current => ({ ...current, clientSecret }))} />}
+                      </Field>
+                    ) : null}
+                  </div>
+                </div> : null}
+              </> : null}
+              <Toggle label="安全保护" detail="一次同步会删除或新增大量书签时停止，等你确认"
+                checked={draft.failsafe !== false} onChange={failsafe => set({ failsafe })} />
+              {!tabs ? (
+                <Toggle label="包含其他同步项的文件夹"
+                  checked={Boolean(draft.nestedSync)} onChange={nestedSync => set({ nestedSync })} />
+              ) : null}
+              {type === 'linkwarden' ? (
+                <Toggle
+                  label="同步书签和文件夹顺序"
+                  detail="需要 Linkwarden 2.17 或更高版本，文件夹会保持在书签上方。已有配置开启前建议先关闭并同步一次，开启后再用“上传一次”同步。"
+                  checked={Boolean(draft.syncOrder)}
+                  onChange={syncOrder => set({ syncOrder })}
+                />
+              ) : null}
+              {type === 'nextcloud-bookmarks' ? (
+                <Toggle label="统计点击次数" detail="需要读取浏览历史，把书签的访问次数记到 Nextcloud"
+                  checked={Boolean(draft.clickCountEnabled)} onChange={clickCountEnabled => set({ clickCountEnabled })} />
+              ) : null}
+              {adapter.clientCert ? (
+                <Toggle label="发送 Cookie 和客户端证书" detail="服务器位于需要它们的代理之后时开启"
+                  checked={Boolean(draft.includeCredentials)} onChange={includeCredentials => set({ includeCredentials })} />
+              ) : null}
+              {adapter.redirects ? (
+                <Toggle label="允许重定向" detail="仅当服务器地址有意跳转到别处时开启"
+                  checked={Boolean(draft.allowRedirects)} onChange={allowRedirects => set({ allowRedirects })} />
+              ) : null}
+            </div>
             {profile ? (
               <div className="grid min-h-9 grid-cols-[minmax(0,1fr)_auto] items-center gap-4">
                 <div className="min-w-0">
