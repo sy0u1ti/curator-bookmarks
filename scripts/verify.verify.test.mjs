@@ -600,8 +600,8 @@ test('resolveNpmCommand resolves npm cross-platform without hardcoded shell pref
   })
 })
 
-test('mechanical-rules stage fails non-zero on unused locals/parameters and passes when clean (ignoring .cindy-worktrees)', async () => {
-  await withFixtureWorkspace(async (fixtureRoot) => {
+async function runMechanicalUnusedFixture(sampleSource) {
+  return withFixtureWorkspace(async (fixtureRoot) => {
     await writeFixtureFile(
       fixtureRoot,
       ['tsconfig.json'],
@@ -616,11 +616,7 @@ test('mechanical-rules stage fails non-zero on unused locals/parameters and pass
       ['.cindy-worktrees', 'other', 'src', 'ignored.ts'],
       'const ignoredUnused = 1\nexport function ignoredFn(unusedArg: string) { return 0 }\n'
     )
-    await writeFixtureFile(
-      fixtureRoot,
-      ['src', 'sample.ts'],
-      'const unusedLocal = 42\nexport function sample(unusedParam: number) { return 1 }\n'
-    )
+    await writeFixtureFile(fixtureRoot, ['src', 'sample.ts'], sampleSource)
 
     const runMechanicalExec = async (command, args, options) => {
       if (args.at(-1) === 'build') {
@@ -633,26 +629,36 @@ test('mechanical-rules stage fails non-zero on unused locals/parameters and pass
       return { code: 0, signal: null }
     }
 
-    const failed = await runVerify({
+    return runVerify({
       rootDir: fixtureRoot,
       log: () => {},
       exec: runMechanicalExec
     })
-    assert.equal(failed.ok, false, 'mechanical-rules must fail when unused locals/parameters exist')
-    assert.notEqual(failed.exitCode, 0)
-    assert.equal(failed.failedStage, 'mechanical-rules')
-
-    await writeFixtureFile(
-      fixtureRoot,
-      ['src', 'sample.ts'],
-      'export function sample(value: number) { return value + 1 }\n'
-    )
-    const passed = await runVerify({
-      rootDir: fixtureRoot,
-      log: () => {},
-      exec: runMechanicalExec
-    })
-    assert.equal(passed.ok, true, 'mechanical-rules must pass when src has no unused locals/parameters')
-    assert.equal(passed.exitCode, 0)
   })
+}
+
+test('mechanical-rules stage fails non-zero when src contains only an unused local', async () => {
+  const result = await runMechanicalUnusedFixture(
+    'const unusedLocal = 42\nexport function sample(value: number) { return value + 1 }\n'
+  )
+  assert.equal(result.ok, false, 'mechanical-rules must fail on an unused local variable')
+  assert.notEqual(result.exitCode, 0)
+  assert.equal(result.failedStage, 'mechanical-rules')
+})
+
+test('mechanical-rules stage fails non-zero when src contains only an unused parameter', async () => {
+  const result = await runMechanicalUnusedFixture(
+    'export function sample(unusedParam: number) { return 1 }\n'
+  )
+  assert.equal(result.ok, false, 'mechanical-rules must fail on an unused parameter')
+  assert.notEqual(result.exitCode, 0)
+  assert.equal(result.failedStage, 'mechanical-rules')
+})
+
+test('mechanical-rules stage passes when src is clean even with unused code under .cindy-worktrees', async () => {
+  const result = await runMechanicalUnusedFixture(
+    'export function sample(value: number) { return value + 1 }\n'
+  )
+  assert.equal(result.ok, true, 'mechanical-rules must pass when src has no unused locals/parameters')
+  assert.equal(result.exitCode, 0)
 })

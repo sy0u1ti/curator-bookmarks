@@ -4567,7 +4567,7 @@ async function persistAutoAnalyzeStatus(
     }
     await setLocalStorage({ [STORAGE_KEYS.autoAnalyzeStatus]: status }, { transaction })
     lastPersistedAutoAnalyzeStatusKey = statusKey
-    await applyAutoAnalyzeStatusBadge(status).catch((error) => {
+    await applyAutoAnalyzeStatusBadge().catch((error) => {
       console.warn('[Curator] 自动分析徽标更新失败', error)
     })
     scheduleAutoAnalyzeStatusClear(status.expiresAt)
@@ -4678,7 +4678,7 @@ async function clearExpiredAutoAnalyzeStatus(): Promise<void> {
     return
   }
   if (initialStatus.expiresAt > Date.now()) {
-    if (initialStatus.badgeVisible) await applyAutoAnalyzeStatusBadge(initialStatus).catch(() => {})
+    if (initialStatus.badgeVisible) await applyAutoAnalyzeStatusBadge().catch(() => {})
     else await clearActionBadge().catch(() => {})
     scheduleAutoAnalyzeStatusClear(initialStatus.expiresAt)
     return
@@ -4694,13 +4694,13 @@ async function clearExpiredAutoAnalyzeStatus(): Promise<void> {
       clearAutoAnalyzeStatusAlarm()
       return
     }
-    if (status.badgeVisible) await applyAutoAnalyzeStatusBadge(status).catch(() => {})
+    if (status.badgeVisible) await applyAutoAnalyzeStatusBadge().catch(() => {})
     else await clearActionBadge().catch(() => {})
     scheduleAutoAnalyzeStatusClear(status.expiresAt)
   })
 }
 
-async function applyAutoAnalyzeStatusBadge(_status: AutoAnalyzeStatusSnapshot): Promise<void> {
+async function applyAutoAnalyzeStatusBadge(): Promise<void> {
   await refreshRestingActionBadge()
 }
 

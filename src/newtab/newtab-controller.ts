@@ -8737,7 +8737,7 @@ function initializeSearchWidget(): boolean {
           ],
           { preserveActive, query }
         )
-        if (!shouldLoadNaturalSearchSuggestions(query, directSuggestions)) {
+        if (!shouldLoadNaturalSearchSuggestions(query)) {
           scheduleFilterRecovery(query, isCurrent)
           return
         }
@@ -10116,10 +10116,7 @@ function pruneSearchSuggestionCache(
   }
 }
 
-function shouldLoadNaturalSearchSuggestions(
-  query: string,
-  _directSuggestions: SearchBookmarkSuggestion[]
-): boolean {
+function shouldLoadNaturalSearchSuggestions(query: string): boolean {
   const normalizedQuery = normalizeNewTabSearchText(query)
   if (!normalizedQuery) {
     return false

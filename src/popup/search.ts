@@ -318,7 +318,7 @@ export function warmSearchAcceleration(bookmarks: PopupSearchBookmark[]): void {
   if (bookmarks.length >= SEARCH_PREFILTER_THRESHOLD) {
     buildingIndexes.delete(bookmarks)
     const index = createSearchAccelerationIndex(bookmarks)
-    addBookmarksToSearchAccelerationIndex(index, bookmarks, 0, bookmarks.length)
+    addBookmarksToSearchAccelerationIndex(index, 0, bookmarks.length)
     finalizeSearchAccelerationIndex(index)
     accelerationIndexes.set(bookmarks, index)
   }
@@ -378,7 +378,7 @@ export function scheduleSearchAccelerationWarmup(bookmarks: PopupSearchBookmark[
     }
     do {
       const end = Math.min(bookmarks.length, state.next + ACCELERATION_WARM_CHUNK_SIZE)
-      addBookmarksToSearchAccelerationIndex(state.index, bookmarks, state.next, end)
+      addBookmarksToSearchAccelerationIndex(state.index, state.next, end)
       state.next = end
     } while (state.next < bookmarks.length && performance.now() < deadline)
     if (state.next < bookmarks.length) {
@@ -2215,7 +2215,6 @@ function indexApproxTokensFromText(index: SearchAccelerationIndex, text: string,
 
 function addBookmarksToSearchAccelerationIndex(
   index: SearchAccelerationIndex,
-  _bookmarks: PopupSearchBookmark[],
   start: number,
   end: number
 ): void {
