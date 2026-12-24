@@ -142,6 +142,7 @@ export async function runStorageRefreshAuditLifecycle({
   let fixture = null
   let session = null
   let closing = false
+  let scenarioSucceeded = false
   let primaryError = null
   const attachedPages = new WeakSet()
 
@@ -183,19 +184,31 @@ export async function runStorageRefreshAuditLifecycle({
         await swMonitor.attachBrowserCdp(context, { isClosing: () => closing })
       },
       onBeforeCleanup: async ({ netLogPath, browser }) => {
+        const served = fixture.wasPageServed()
+        if (scenarioSucceeded && !served) {
+          runtimeErrors.push(`Local fixture probe was not served: ${fixture.url}`)
+        }
         await auditNetLog({
           netLogPath,
           browserEngine: browser?.engine,
-          expectedLocalUrl: fixture.wasPageServed() ? fixture.url : null,
+          expectedLocalUrl: scenarioSucceeded || served ? fixture.url : null,
           recordOutboundRequest: (url) => netLogViolations.push(url),
           recordRuntimeError: (message) => runtimeErrors.push(message)
         })
       }
     })
     await runScenario({ session, fixture, attachPageListeners })
+    scenarioSucceeded = true
   } catch (error) {
     primaryError = error
   } finally {
+    if (session) {
+      try {
+        await swMonitor.collect(session.context)
+      } catch (error) {
+        cleanupErrors.push(error)
+      }
+    }
     closing = true
     if (session) {
       try {
@@ -235,17 +248,23 @@ export async function runStorageRefreshAuditLifecycle({
   if (combined) throw combined
 }
 
-async function installStorageRefreshHarness(page, { initialMode = 'hold', initialClockOffsetMs = 0, failMessage = '' } = {}) {
-  await page.addInitScript(({ mode, clockOffsetMs, failError }) => {
+async function installStorageRefreshHarness(
+  page,
+  { initialMode = 'hold', baseNowMs = new Date(2026, 3, 18, 12, 0, 0).getTime(), initialClockOffsetMs = 0, failMessage = '' } = {}
+) {
+  await page.addInitScript(({ mode, fixedBaseMs, clockOffsetMs, failError, persistedKey }) => {
     const origNow = Date.now.bind(Date)
+    const startReal = origNow()
     let offsetMs = clockOffsetMs
-    Date.now = () => origNow() + offsetMs
+    Date.now = () => fixedBaseMs + (origNow() - startReal) + offsetMs
 
     const pending = []
     const harness = {
       mode,
       failError,
       usageCalls: 0,
+      persistedSetCalls: 0,
+      persistedSetValues: [],
       pendingCount: () => pending.length,
       advanceClock: (deltaMs) => {
         offsetMs += deltaMs
@@ -266,6 +285,15 @@ async function installStorageRefreshHarness(page, { initialMode = 'hold', initia
       }
     }
     window.__storageRefreshHarness = harness
+
+    const origSet = chrome.storage.local.set.bind(chrome.storage.local)
+    chrome.storage.local.set = function patchedSet(items, ...args) {
+      if (items && Object.prototype.hasOwnProperty.call(items, persistedKey)) {
+        harness.persistedSetCalls += 1
+        harness.persistedSetValues.push(items[persistedKey])
+      }
+      return origSet(items, ...args)
+    }
 
     const origSend = chrome.runtime.sendMessage.bind(chrome.runtime)
     chrome.runtime.sendMessage = function patchedSend(message, ...args) {
@@ -298,7 +326,13 @@ async function installStorageRefreshHarness(page, { initialMode = 'hold', initia
       }
       return origSend(message, ...args)
     }
-  }, { mode: initialMode, clockOffsetMs: initialClockOffsetMs, failError: failMessage })
+  }, {
+    mode: initialMode,
+    fixedBaseMs: baseNowMs,
+    clockOffsetMs: initialClockOffsetMs,
+    failError: failMessage,
+    persistedKey: PERSISTED_REFRESH_KEY
+  })
 }
 
 async function readStorageCardMetrics(page) {
@@ -307,9 +341,11 @@ async function readStorageCardMetrics(page) {
     const button = document.querySelector(buttonSelector)
     const status = document.querySelector(statusSelector)
     const statusLive = status?.querySelector('.curator-status-message-live')
+    const summaryLive = card?.querySelector('.curator-status-message:not([data-storage-refresh-status]) .curator-status-message-live')
     const alertEl = card?.querySelector('[role="alert"]')
     const alertLive = alertEl?.querySelector('.curator-status-message-live') || alertEl
-    const firstRow = card?.querySelector('.options-inset-rows > div')
+    const rowNodes = Array.from(card?.querySelectorAll('.options-inset-rows > div') || [])
+    const firstRow = rowNodes[0] || null
     const toBox = (el) => {
       if (!el) return null
       const r = el.getBoundingClientRect()
@@ -323,15 +359,20 @@ async function readStorageCardMetrics(page) {
       buttonText: button?.textContent?.trim() || '',
       buttonDisabled: Boolean(button?.disabled),
       ariaBusy: card?.getAttribute('aria-busy') ?? null,
-      statusText: (statusLive || status)?.textContent?.trim() || '',
+      summaryText: summaryLive?.innerText?.trim() || '',
+      statusText: (statusLive || status)?.innerText?.trim() || '',
       statusTone: status?.getAttribute('data-tone') ?? null,
       statusClipped: Boolean(
         statusLive &&
           (statusLive.scrollHeight > statusLive.clientHeight + 1 ||
             statusLive.scrollWidth > statusLive.clientWidth + 1)
       ),
-      cardText: card?.textContent || '',
-      alertText: alertLive?.textContent?.trim() || ''
+      rows: rowNodes.map((row) => ({
+        title: row.querySelector('strong')?.innerText?.trim() || '',
+        detail: row.querySelector('p')?.innerText?.trim() || ''
+      })),
+      visibleCardText: card?.innerText || '',
+      alertText: alertLive?.innerText?.trim() || ''
     }
   }, { cardSelector: STORAGE_CARD, buttonSelector: REFRESH_BUTTON, statusSelector: REFRESH_STATUS })
 }
@@ -368,19 +409,37 @@ test('storage usage refresh shows refreshing state, updates persistent second-le
     runScenario: async ({ session, fixture, attachPageListeners }) => {
       const { context, extensionId } = session
       const optionsUrl = `chrome-extension://${extensionId}/src/options/options.html#backup`
+      const day1NoonMs = new Date(2026, 3, 18, 12, 0, 0).getTime()
+      const day1ReopenMs = new Date(2026, 3, 18, 12, 5, 0).getTime()
+      const day2MorningMs = new Date(2026, 3, 19, 9, 0, 0).getTime()
 
       const probePage = context.pages()[0] || await context.newPage()
       attachPageListeners(probePage)
       await probePage.goto(fixture.url, { waitUntil: 'domcontentloaded' })
       await probePage.close()
+      assert.equal(fixture.wasPageServed(), true, 'local NetLog fixture probe page must be served')
+
+      const openOptionsPage = async (opts) => {
+        const p = await context.newPage()
+        attachPageListeners(p)
+        await p.setViewportSize({ width: 1280, height: 900 })
+        await installStorageRefreshHarness(p, opts)
+        await p.goto(optionsUrl, { waitUntil: 'domcontentloaded' })
+        await p.waitForSelector(REFRESH_BUTTON)
+        return p
+      }
+      const waitSettled = (p) =>
+        p.waitForFunction((sel) => !document.querySelector(sel)?.hasAttribute('aria-busy'), STORAGE_CARD)
+      const waitFailed = (p) =>
+        p.waitForFunction(
+          ({ cardSel, statusSel }) =>
+            !document.querySelector(cardSel)?.hasAttribute('aria-busy') &&
+            document.querySelector(statusSel)?.getAttribute('data-tone') === 'error',
+          { cardSel: STORAGE_CARD, statusSel: REFRESH_STATUS }
+        )
 
       // 1. Initial load held: shows refreshing button (disabled) + refreshing status; release shows last refreshed timestamp.
-      const page1 = await context.newPage()
-      attachPageListeners(page1)
-      await page1.setViewportSize({ width: 1280, height: 900 })
-      await installStorageRefreshHarness(page1, { initialMode: 'hold', initialClockOffsetMs: 0 })
-      await page1.goto(optionsUrl, { waitUntil: 'domcontentloaded' })
-      await page1.waitForSelector(REFRESH_BUTTON)
+      const page1 = await openOptionsPage({ initialMode: 'hold', baseNowMs: day1NoonMs })
       await page1.waitForFunction(() => window.__storageRefreshHarness?.pendingCount() === 1)
 
       const initialHeld = await readStorageCardMetrics(page1)
@@ -391,21 +450,30 @@ test('storage usage refresh shows refreshing state, updates persistent second-le
       assert.equal(initialHeld.statusTone, 'neutral')
 
       await page1.evaluate((usage) => window.__storageRefreshHarness.releaseNext(usage), FIXED_USAGE)
-      await page1.waitForFunction((sel) => !document.querySelector(sel)?.hasAttribute('aria-busy'), STORAGE_CARD)
+      await waitSettled(page1)
 
       const afterFirstLoad = await readStorageCardMetrics(page1)
       assert.equal(afterFirstLoad.buttonText, '刷新用量')
       assert.equal(afterFirstLoad.buttonDisabled, false)
-      assert.match(afterFirstLoad.statusText, /^上次刷新：\d{2}:\d{2}:\d{2}$/)
+      assert.match(afterFirstLoad.statusText, /^上次刷新：12:\d{2}:\d{2}$/)
       assert.equal(afterFirstLoad.statusTone, 'neutral')
       assert.equal(afterFirstLoad.alertText, '')
-      assert.equal(afterFirstLoad.cardText.includes('用量刷新失败'), false)
-      assert.equal(afterFirstLoad.cardText.includes('用量读取失败'), false)
-      assert.match(afterFirstLoad.cardText, /配置与搜索索引约 4 KB，站点存储约 12 KB/)
+      assert.equal(afterFirstLoad.visibleCardText.includes('用量刷新失败'), false)
+      assert.equal(afterFirstLoad.visibleCardText.includes('用量读取失败'), false)
+      assert.equal(afterFirstLoad.summaryText, '配置与搜索索引约 4 KB，站点存储约 12 KB')
+      assert.equal(afterFirstLoad.rows.length, 4)
+      assert.equal(afterFirstLoad.rows[0].title, '同步数据')
+      assert.match(afterFirstLoad.rows[0].detail, /1 项配置.*512 B.*128 B/)
+      assert.equal(afterFirstLoad.rows[1].title, '自定义图标')
+      assert.match(afterFirstLoad.rows[1].detail, /2 张.*2 KB.*1 张闲置/)
+      assert.equal(afterFirstLoad.rows[2].title, '本地正文')
+      assert.match(afterFirstLoad.rows[2].detail, /1 份.*1 KB/)
+      assert.equal(afterFirstLoad.rows[3].title, '自动恢复点与无损压缩')
+      assert.match(afterFirstLoad.rows[3].detail, /1 份恢复点.*1 KB.*2 KB/)
       const time1 = afterFirstLoad.statusText.replace('上次刷新：', '')
       const ts1 = await page1.evaluate(async (key) => (await chrome.storage.local.get(key))[key], PERSISTED_REFRESH_KEY)
-      assert.equal(typeof ts1, 'number')
-      assert.ok(ts1 > 0)
+      assert.equal(Number.isInteger(ts1) && ts1 > 0, true)
+      assert.equal(await page1.evaluate(() => window.__storageRefreshHarness.persistedSetCalls), 1)
 
       // 2. Manual refresh with identical byte payload + >=2s clock advance: zero layout shift and timestamp visibly advances.
       await page1.evaluate(() => {
@@ -432,33 +500,30 @@ test('storage usage refresh shows refreshing state, updates persistent second-le
       )
 
       await page1.evaluate((usage) => window.__storageRefreshHarness.releaseNext(usage), FIXED_USAGE)
-      await page1.waitForFunction((sel) => !document.querySelector(sel)?.hasAttribute('aria-busy'), STORAGE_CARD)
+      await waitSettled(page1)
 
       const afterManualRefresh = await readStorageCardMetrics(page1)
       assert.equal(afterManualRefresh.buttonText, '刷新用量')
       assert.equal(afterManualRefresh.buttonDisabled, false)
-      assert.match(afterManualRefresh.statusText, /^上次刷新：\d{2}:\d{2}:\d{2}$/)
+      assert.match(afterManualRefresh.statusText, /^上次刷新：12:\d{2}:\d{2}$/)
       assert.equal(afterManualRefresh.statusTone, 'neutral')
-      assert.match(afterManualRefresh.cardText, /配置与搜索索引约 4 KB，站点存储约 12 KB/)
+      assert.equal(afterManualRefresh.summaryText, '配置与搜索索引约 4 KB，站点存储约 12 KB')
       const time2 = afterManualRefresh.statusText.replace('上次刷新：', '')
       assert.notEqual(time2, time1, `timestamp must advance even when usage bytes stay identical (${time1} -> ${time2})`)
       assertStableLayout('manual-refresh-done', afterFirstLoad, afterManualRefresh)
 
       const ts2 = await page1.evaluate(async (key) => (await chrome.storage.local.get(key))[key], PERSISTED_REFRESH_KEY)
-      assert.ok(typeof ts2 === 'number' && ts2 > ts1, `persisted timestamp must advance (${ts1} -> ${ts2})`)
+      assert.ok(Number.isInteger(ts2) && ts2 > ts1, `persisted timestamp must advance (${ts1} -> ${ts2})`)
+      assert.equal(await page1.evaluate(() => window.__storageRefreshHarness.persistedSetCalls), 2)
 
-      // 3. Refresh failure with existing record preserves old usage, shows approved copy with last time, hides raw error.
+      // 3. Refresh failure preserves visible summary/rows, shows approved copy with last time, hides raw error, zero set calls.
+      const setCallsBeforeFail = await page1.evaluate(() => window.__storageRefreshHarness.persistedSetCalls)
       await page1.evaluate(() => {
         window.__storageRefreshHarness.advanceClock(3000)
         window.__storageRefreshHarness.setMode('fail', 'INTERNAL_RAW_ERROR_DO_NOT_LEAK')
       })
       await page1.click(REFRESH_BUTTON)
-      await page1.waitForFunction(
-        ({ cardSel, statusSel }) =>
-          !document.querySelector(cardSel)?.hasAttribute('aria-busy') &&
-          document.querySelector(statusSel)?.getAttribute('data-tone') === 'error',
-        { cardSel: STORAGE_CARD, statusSel: REFRESH_STATUS }
-      )
+      await waitFailed(page1)
 
       const afterExistingFail = await readStorageCardMetrics(page1)
       assert.equal(afterExistingFail.buttonText, '刷新用量')
@@ -466,10 +531,13 @@ test('storage usage refresh shows refreshing state, updates persistent second-le
       assert.equal(afterExistingFail.statusTone, 'error')
       assert.equal(afterExistingFail.statusText, `用量刷新失败，请稍后重试（上次刷新：${time2}）。`)
       assert.equal(afterExistingFail.statusClipped, false, 'failure status copy must not clip on desktop width')
-      assert.match(afterExistingFail.cardText, /配置与搜索索引约 4 KB，站点存储约 12 KB/)
-      assert.equal(afterExistingFail.cardText.includes('INTERNAL_RAW_ERROR_DO_NOT_LEAK'), false)
+      assert.equal(afterExistingFail.summaryText, afterManualRefresh.summaryText)
+      assert.deepEqual(afterExistingFail.rows, afterManualRefresh.rows)
+      assert.equal(afterExistingFail.visibleCardText.includes('INTERNAL_RAW_ERROR_DO_NOT_LEAK'), false)
       assertStableLayout('manual-refresh-failed', afterFirstLoad, afterExistingFail)
 
+      const setCallsAfterFail = await page1.evaluate(() => window.__storageRefreshHarness.persistedSetCalls)
+      assert.equal(setCallsAfterFail, setCallsBeforeFail, 'failed refresh must not call chrome.storage.local.set for timestamp')
       const tsAfterFail = await page1.evaluate(async (key) => (await chrome.storage.local.get(key))[key], PERSISTED_REFRESH_KEY)
       assert.equal(tsAfterFail, ts2, 'failed refresh must never overwrite persisted last refreshed timestamp')
 
@@ -486,41 +554,30 @@ test('storage usage refresh shows refreshing state, updates persistent second-le
       assert.equal(reducedHeld.statusText, '正在刷新…')
       assertStableLayout('reduced-motion-held', afterFirstLoad, reducedHeld)
       await page1.evaluate((usage) => window.__storageRefreshHarness.releaseNext(usage), FIXED_USAGE)
-      await page1.waitForFunction((sel) => !document.querySelector(sel)?.hasAttribute('aria-busy'), STORAGE_CARD)
+      await waitSettled(page1)
       const afterReducedRefresh = await readStorageCardMetrics(page1)
       assert.equal(afterReducedRefresh.statusTone, 'neutral')
-      assert.match(afterReducedRefresh.statusText, /^上次刷新：\d{2}:\d{2}:\d{2}$/)
+      assert.match(afterReducedRefresh.statusText, /^上次刷新：12:\d{2}:\d{2}$/)
       const timeAfterReduced = afterReducedRefresh.statusText.replace('上次刷新：', '')
       assert.notEqual(timeAfterReduced, time2)
       assertStableLayout('reduced-motion-done', afterFirstLoad, afterReducedRefresh)
       const tsAfterReduced = await page1.evaluate(async (key) => (await chrome.storage.local.get(key))[key], PERSISTED_REFRESH_KEY)
-      assert.ok(typeof tsAfterReduced === 'number' && tsAfterReduced > ts2)
+      assert.ok(Number.isInteger(tsAfterReduced) && tsAfterReduced > ts2)
       await page1.close()
 
-      // 4. Reopen options.html#backup: failure on new load restores persisted timestamp; next success advances.
-      const page2 = await context.newPage()
-      attachPageListeners(page2)
-      await page2.setViewportSize({ width: 1280, height: 900 })
-      await installStorageRefreshHarness(page2, { initialMode: 'hold', initialClockOffsetMs: 12000 })
-      await page2.goto(optionsUrl, { waitUntil: 'domcontentloaded' })
-      await page2.waitForSelector(REFRESH_BUTTON)
+      // 4. Same-day reopen: failure restores persisted HH:MM:SS without calling set; next success advances.
+      const page2 = await openOptionsPage({ initialMode: 'hold', baseNowMs: day1ReopenMs })
       await page2.waitForFunction(() => window.__storageRefreshHarness?.pendingCount() === 1)
-
       const reopenHeld = await readStorageCardMetrics(page2)
       assert.equal(reopenHeld.buttonText, '正在刷新…')
       assert.equal(reopenHeld.statusText, '正在刷新…')
 
       await page2.evaluate(() => window.__storageRefreshHarness.rejectNext('REOPEN_BACKEND_RAW_ERROR'))
-      await page2.waitForFunction(
-        ({ cardSel, statusSel }) =>
-          !document.querySelector(cardSel)?.hasAttribute('aria-busy') &&
-          document.querySelector(statusSel)?.getAttribute('data-tone') === 'error',
-        { cardSel: STORAGE_CARD, statusSel: REFRESH_STATUS }
-      )
-
+      await waitFailed(page2)
       const reopenFailed = await readStorageCardMetrics(page2)
       assert.equal(reopenFailed.statusText, `用量刷新失败，请稍后重试（上次刷新：${timeAfterReduced}）。`)
-      assert.equal(reopenFailed.cardText.includes('REOPEN_BACKEND_RAW_ERROR'), false)
+      assert.equal(reopenFailed.visibleCardText.includes('REOPEN_BACKEND_RAW_ERROR'), false)
+      assert.equal(await page2.evaluate(() => window.__storageRefreshHarness.persistedSetCalls), 0)
 
       await page2.evaluate(() => {
         window.__storageRefreshHarness.advanceClock(3000)
@@ -529,53 +586,55 @@ test('storage usage refresh shows refreshing state, updates persistent second-le
       await page2.click(REFRESH_BUTTON)
       await page2.waitForFunction(() => window.__storageRefreshHarness?.pendingCount() === 1)
       await page2.evaluate((usage) => window.__storageRefreshHarness.releaseNext(usage), FIXED_USAGE)
-      await page2.waitForFunction((sel) => !document.querySelector(sel)?.hasAttribute('aria-busy'), STORAGE_CARD)
+      await waitSettled(page2)
 
       const reopenRecovered = await readStorageCardMetrics(page2)
       assert.equal(reopenRecovered.statusTone, 'neutral')
-      assert.match(reopenRecovered.statusText, /^上次刷新：\d{2}:\d{2}:\d{2}$/)
+      assert.match(reopenRecovered.statusText, /^上次刷新：12:\d{2}:\d{2}$/)
       const time3 = reopenRecovered.statusText.replace('上次刷新：', '')
       assert.notEqual(time3, timeAfterReduced)
       const ts3 = await page2.evaluate(async (key) => (await chrome.storage.local.get(key))[key], PERSISTED_REFRESH_KEY)
-      assert.ok(typeof ts3 === 'number' && ts3 > tsAfterReduced)
-
-      // 5. Clear persisted record and reopen with failing first load -> approved first-failure copy without raw error.
-      await page2.evaluate((key) => chrome.storage.local.remove(key), PERSISTED_REFRESH_KEY)
+      assert.ok(Number.isInteger(ts3) && ts3 > tsAfterReduced)
       await page2.close()
 
-      const page3 = await context.newPage()
-      attachPageListeners(page3)
-      await page3.setViewportSize({ width: 1280, height: 900 })
-      await installStorageRefreshHarness(page3, {
+      // 5. Next-day reopen contrast: persisted Day-1 timestamp formats as MM-DD HH:MM:SS on failure with zero set calls.
+      const pageCrossDay = await openOptionsPage({
         initialMode: 'fail',
-        initialClockOffsetMs: 15000,
+        baseNowMs: day2MorningMs,
+        failMessage: 'CROSS_DAY_RAW_ERR'
+      })
+      await waitFailed(pageCrossDay)
+      const crossDayFailed = await readStorageCardMetrics(pageCrossDay)
+      assert.equal(crossDayFailed.statusText, `用量刷新失败，请稍后重试（上次刷新：04-18 ${time3}）。`)
+      assert.equal(crossDayFailed.visibleCardText.includes('CROSS_DAY_RAW_ERR'), false)
+      assert.equal(await pageCrossDay.evaluate(() => window.__storageRefreshHarness.persistedSetCalls), 0)
+      await pageCrossDay.evaluate((key) => chrome.storage.local.remove(key), PERSISTED_REFRESH_KEY)
+      await pageCrossDay.close()
+
+      // 6. Cleared record + failing first load -> approved first-failure copy without raw error and zero set calls.
+      const page3 = await openOptionsPage({
+        initialMode: 'fail',
+        baseNowMs: day2MorningMs + 60_000,
         failMessage: 'FIRST_LOAD_RAW_ENGLISH_ERR'
       })
-      await page3.goto(optionsUrl, { waitUntil: 'domcontentloaded' })
-      await page3.waitForSelector(REFRESH_BUTTON)
-      await page3.waitForFunction(
-        ({ cardSel, statusSel }) =>
-          !document.querySelector(cardSel)?.hasAttribute('aria-busy') &&
-          document.querySelector(statusSel)?.getAttribute('data-tone') === 'error',
-        { cardSel: STORAGE_CARD, statusSel: REFRESH_STATUS }
-      )
-
+      await waitFailed(page3)
       const firstLoadFailed = await readStorageCardMetrics(page3)
       assert.equal(firstLoadFailed.buttonText, '刷新用量')
       assert.equal(firstLoadFailed.buttonDisabled, false)
       assert.equal(firstLoadFailed.statusText, '用量读取失败，请点击「刷新用量」重试。')
-      assert.equal(firstLoadFailed.cardText.includes('FIRST_LOAD_RAW_ENGLISH_ERR'), false)
+      assert.equal(firstLoadFailed.visibleCardText.includes('FIRST_LOAD_RAW_ENGLISH_ERR'), false)
+      assert.equal(await page3.evaluate(() => window.__storageRefreshHarness.persistedSetCalls), 0)
 
       await page3.evaluate(() => window.__storageRefreshHarness.setMode('hold'))
       await page3.click(REFRESH_BUTTON)
       await page3.waitForFunction(() => window.__storageRefreshHarness?.pendingCount() === 1)
       await page3.evaluate((usage) => window.__storageRefreshHarness.releaseNext(usage), FIXED_USAGE)
-      await page3.waitForFunction((sel) => !document.querySelector(sel)?.hasAttribute('aria-busy'), STORAGE_CARD)
+      await waitSettled(page3)
 
       const firstLoadRecovered = await readStorageCardMetrics(page3)
       assert.equal(firstLoadRecovered.statusTone, 'neutral')
       assert.equal(firstLoadRecovered.alertText, '')
-      assert.match(firstLoadRecovered.statusText, /^上次刷新：\d{2}:\d{2}:\d{2}$/)
+      assert.match(firstLoadRecovered.statusText, /^上次刷新：09:\d{2}:\d{2}$/)
       await page3.close()
     }
   })
@@ -715,12 +774,110 @@ test('withIsolatedTempDir preserves both primary assertion failure and cleanup e
   )
 })
 
-test('runStorageRefreshAuditLifecycle aggregates main, close, late page/SW, proxy, and netlog errors via real callbacks', async () => {
+test('runStorageRefreshAuditLifecycle collects SW snapshot errors on success and rejects unserved probe with other local URLs', async () => {
+  const probeUrl = 'http://127.0.0.1:45679/fixture/probe'
+  const makeContextWithSnapshotError = () => {
+    let evaluateCalls = 0
+    const worker = new EventEmitter()
+    worker.url = () => 'chrome-extension://fake-ext/sw.js'
+    worker.evaluate = async () => {
+      evaluateCalls += 1
+      if (evaluateCalls === 1) return undefined
+      return { installed: true, errors: [{ seq: 1, detail: 'SW_SNAPSHOT_ERROR' }] }
+    }
+    const ctx = new EventEmitter()
+    ctx.pages = () => []
+    ctx.serviceWorkers = () => [worker]
+    ctx.browser = () => ({
+      newBrowserCDPSession: async () => {
+        const cdp = new EventEmitter()
+        cdp.send = async (method) => (method === 'Target.getTargets' ? { targetInfos: [] } : {})
+        cdp.detach = async () => {}
+        return cdp
+      }
+    })
+    return ctx
+  }
+
+  await assert.rejects(
+    runStorageRefreshAuditLifecycle({
+      startProxy: async () => ({ url: 'http://127.0.0.1:1', close: async () => {} }),
+      startFixture: async () => ({ url: probeUrl, wasPageServed: () => true, close: async () => {} }),
+      launchSession: async ({ onContextCreated, onBeforeCleanup }) => {
+        const ctx = makeContextWithSnapshotError()
+        await onContextCreated(ctx)
+        return {
+          context: ctx,
+          extensionId: 'fake-ext',
+          close: async () => {
+            await onBeforeCleanup({ netLogPath: '/fake/ok.json', browser: { engine: 'ego-lite' } })
+          }
+        }
+      },
+      auditNetLog: async () => {},
+      runScenario: async () => {}
+    }),
+    /SW_SNAPSHOT_ERROR/
+  )
+
+  await withIsolatedTempDir('storage-refresh-unserved-probe', async (tmpDir) => {
+    const otherLocalNetLog = path.join(tmpDir, 'other-local.json')
+    await writeFile(
+      otherLocalNetLog,
+      JSON.stringify({
+        constants: { logEventTypes: { URL_REQUEST_START_JOB: 10 } },
+        events: [{ source: { id: 1 }, type: 10, phase: 1, params: { url: 'http://127.0.0.1:45679/other' } }]
+      }),
+      'utf8'
+    )
+    const emptyCtx = new EventEmitter()
+    emptyCtx.pages = () => []
+    emptyCtx.serviceWorkers = () => []
+    emptyCtx.browser = () => ({
+      newBrowserCDPSession: async () => {
+        const cdp = new EventEmitter()
+        cdp.send = async (method) => (method === 'Target.getTargets' ? { targetInfos: [] } : {})
+        cdp.detach = async () => {}
+        return cdp
+      }
+    })
+    await assert.rejects(
+      runStorageRefreshAuditLifecycle({
+        startProxy: async () => ({ url: 'http://127.0.0.1:1', close: async () => {} }),
+        startFixture: async () => ({ url: probeUrl, wasPageServed: () => false, close: async () => {} }),
+        launchSession: async ({ onContextCreated, onBeforeCleanup }) => {
+          await onContextCreated(emptyCtx)
+          return {
+            context: emptyCtx,
+            extensionId: 'fake-ext',
+            close: async () => {
+              await onBeforeCleanup({ netLogPath: otherLocalNetLog, browser: { engine: 'ego-lite' } })
+            }
+          }
+        },
+        runScenario: async () => {}
+      }),
+      /Local fixture probe was not served|expected local fixture request/
+    )
+  })
+})
+
+test('runStorageRefreshAuditLifecycle aggregates main, SW snapshot, close, post-close SW install, proxy, and netlog errors via real callbacks', async () => {
   let resolveSlowSwInstall
   let pendingSwDrained = false
+  let closeFinished = false
+  let releasedAfterClose = false
+  let workerEvalCalls = 0
+  const existingWorker = new EventEmitter()
+  existingWorker.url = () => 'chrome-extension://fake-ext/sw.js'
+  existingWorker.evaluate = async () => {
+    workerEvalCalls += 1
+    if (workerEvalCalls === 1) return undefined
+    return { installed: true, errors: [{ seq: 1, detail: 'SW_SNAPSHOT_ERROR' }] }
+  }
   const fakeContext = new EventEmitter()
   fakeContext.pages = () => []
-  fakeContext.serviceWorkers = () => []
+  fakeContext.serviceWorkers = () => [existingWorker]
   fakeContext.browser = () => ({
     newBrowserCDPSession: async () => {
       const cdp = new EventEmitter()
@@ -761,18 +918,20 @@ test('runStorageRefreshAuditLifecycle aggregates main, close, late page/SW, prox
             latePage.emit('pageerror', new Error('LATE_PAGE_ERROR'))
 
             const lateWorker = new EventEmitter()
-            lateWorker.url = () => 'chrome-extension://fake-ext/sw.js'
+            lateWorker.url = () => 'chrome-extension://fake-ext/late-sw.js'
             lateWorker.evaluate = () =>
               new Promise((_, reject) => {
                 resolveSlowSwInstall = () => {
+                  releasedAfterClose = closeFinished
                   pendingSwDrained = true
                   reject(new Error('LATE_SW_INSTALL_ERR'))
                 }
               })
             fakeContext.emit('serviceworker', lateWorker)
-            queueMicrotask(() => resolveSlowSwInstall?.())
 
             await onBeforeCleanup({ netLogPath: '/fake/netlog.json', browser: { engine: 'ego-lite' } })
+            closeFinished = true
+            setImmediate(() => resolveSlowSwInstall?.())
           }
         }
       },
@@ -787,6 +946,7 @@ test('runStorageRefreshAuditLifecycle aggregates main, close, late page/SW, prox
       assert.ok(error instanceof AggregateError)
       const messages = error.errors.map((err) => err.message).join(' | ')
       assert.match(messages, /MAIN_SCENARIO_ERR/)
+      assert.match(messages, /SW_SNAPSHOT_ERROR/)
       assert.match(messages, /FIXTURE_CLOSE_ERR/)
       assert.match(messages, /LATE_PAGE_ERROR/)
       assert.match(messages, /LATE_SW_INSTALL_ERR/)
@@ -797,4 +957,5 @@ test('runStorageRefreshAuditLifecycle aggregates main, close, late page/SW, prox
     }
   )
   assert.equal(pendingSwDrained, true)
+  assert.equal(releasedAfterClose, true)
 })

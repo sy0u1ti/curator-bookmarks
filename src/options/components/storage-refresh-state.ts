@@ -43,7 +43,12 @@ function pad2(value: number): string {
 }
 
 export function isValidRefreshTimestamp(value: unknown): value is number {
-  return typeof value === 'number' && Number.isFinite(value) && value > 0
+  return (
+    typeof value === 'number' &&
+    Number.isInteger(value) &&
+    value > 0 &&
+    Number.isFinite(new Date(value).getTime())
+  )
 }
 
 export function formatStorageRefreshTime(timestamp: number, now = Date.now()): string {
@@ -159,7 +164,10 @@ export async function writePersistedStorageRefreshTime(
   storage: StorageRefreshStorageArea = defaultStorageArea(),
   logger: StorageRefreshLogger = console
 ): Promise<boolean> {
-  if (!isValidRefreshTimestamp(timestamp)) return false
+  if (!isValidRefreshTimestamp(timestamp)) {
+    logger.warn('[Curator] 忽略无效的存储用量刷新时间戳，跳过持久化', timestamp)
+    return false
+  }
   try {
     await storage.set({ [STORAGE_KEYS.storageUsageRefreshedAt]: timestamp })
     return true

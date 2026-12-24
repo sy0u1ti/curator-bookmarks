@@ -68,7 +68,6 @@ export function StorageManagement({ active = true, onRequestConfirmation }: Stor
     beginStorageRefresh(createInitialStorageRefreshState())
   )
   const generation = useRef(0)
-  const persistedLoadRef = useRef<Promise<number | null> | null>(null)
   const pending = useRef(false)
   const activeRef = useRef(active)
   activeRef.current = active
@@ -128,13 +127,9 @@ export function StorageManagement({ active = true, onRequestConfirmation }: Stor
           setStatus(`用量读取或清理失败：${detail}`)
           setRefreshState((current) => settleStorageRefreshIdle(current))
         } else {
-          const persistedAt = persistedLoadRef.current ? await persistedLoadRef.current : null
-          if (request !== generation.current) return
           setFailed(false)
           setStatus('')
-          setRefreshState((current) =>
-            failStorageRefresh(hydratePersistedStorageRefreshTime(current, persistedAt))
-          )
+          setRefreshState((current) => failStorageRefresh(current))
         }
       }
     } finally {
@@ -149,13 +144,11 @@ export function StorageManagement({ active = true, onRequestConfirmation }: Stor
   }, [active])
   useEffect(() => {
     let activeMount = true
-    const persistedPromise = readPersistedStorageRefreshTime().then((persistedAt) => {
+    void readPersistedStorageRefreshTime().then((persistedAt) => {
       if (activeMount && persistedAt !== null) {
         setRefreshState((current) => hydratePersistedStorageRefreshTime(current, persistedAt))
       }
-      return persistedAt
     })
-    persistedLoadRef.current = persistedPromise
     void run()
     void chrome.storage.local.get(STORAGE_KEYS.storageIssue).then((stored) => {
       if (!activeMount) return
