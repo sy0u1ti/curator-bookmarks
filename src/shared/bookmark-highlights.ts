@@ -37,8 +37,8 @@ export interface ResolvedHighlightStoredNotes {
   orphanRecordIds: string[]
 }
 
-export type HighlightsFilterMode = 'all' | 'clips-only' | 'notes-only'
-export type HighlightsSortMode = 'updated-desc' | 'clips-desc' | 'title-asc'
+type HighlightsFilterMode = 'all' | 'clips-only' | 'notes-only'
+type HighlightsSortMode = 'updated-desc' | 'clips-desc' | 'title-asc'
 
 export interface HighlightsFilterOptions {
   mode: HighlightsFilterMode
@@ -62,7 +62,7 @@ interface ParsedBlockResult {
   extraPlainText: string
 }
 
-export function parseSafeHttpUrl(candidateUrl: string): URL | null {
+function parseSafeHttpUrl(candidateUrl: string): URL | null {
   if (typeof candidateUrl !== 'string') {
     return null
   }
@@ -85,7 +85,7 @@ export function parseSafeHttpUrl(candidateUrl: string): URL | null {
   }
 }
 
-export function extractSafeDomain(rawUrl: string): string {
+function extractSafeDomain(rawUrl: string): string {
   const parsedUrl = parseSafeHttpUrl(rawUrl)
   if (!parsedUrl) {
     return ''
@@ -686,7 +686,7 @@ function formatExportTimestamp(timestamp: number): string {
   return `${year}-${month}-${day} ${hours}:${minutes}`
 }
 
-export function formatHighlightEntryToMarkdown(entry: BookmarkHighlightEntry): string {
+function formatHighlightEntryToMarkdown(entry: BookmarkHighlightEntry): string {
   const lines: string[] = []
   const safeTitle = escapeMarkdownLinkLabel(entry.title || entry.url || '未命名书签')
   if (parseSafeHttpUrl(entry.url)) {

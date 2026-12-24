@@ -17,7 +17,7 @@ interface FieldChange { value?: unknown; remove?: true; revision: number }
 interface SettingsPatch { set: SettingsValue; remove: string[] }
 interface PendingSettings { version: 1; createdAt: number; patches: Record<string, SettingsPatch> }
 
-export interface NewtabSettingsStorage {
+interface NewtabSettingsStorage {
   get: (keys: string[] | null) => Promise<Record<string, unknown>>
   set: (values: Record<string, unknown>) => Promise<void>
   remove: (keys: string[]) => Promise<void>

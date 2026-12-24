@@ -83,7 +83,7 @@ function normalizeBookmarkAddHistory(rawHistory: unknown): BookmarkAddHistoryEnt
     .slice(0, BOOKMARK_ADD_HISTORY_LIMIT) as BookmarkAddHistoryEntry[]
 }
 
-export function serializeBookmarkAddHistory(
+function serializeBookmarkAddHistory(
   entries: BookmarkAddHistoryEntry[] = managerState.bookmarkAddHistory
 ) {
   return {

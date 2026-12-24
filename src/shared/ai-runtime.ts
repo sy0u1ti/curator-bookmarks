@@ -67,7 +67,7 @@ type AiReasoningRequestSettings = Pick<
   'baseUrl' | 'model' | 'apiStyle' | 'reasoningEffort' | 'reasoningCapabilities' | 'modelMetadata'
 >
 
-export interface AiRuntimeMetadata {
+interface AiRuntimeMetadata {
   endpoint: string
   apiStyle: AiProviderSettings['apiStyle']
   schemaName?: string
@@ -111,7 +111,7 @@ export interface AiStructuredRequest<T> {
 
 export const AI_PROVIDER_RESPONSE_MAX_BYTES = 2 * 1024 * 1024
 
-export interface AiPromptEnvelope {
+interface AiPromptEnvelope {
   settings: AiReasoningRequestSettings
   schema: JsonSchema
   strictSchema: JsonSchema
@@ -120,7 +120,7 @@ export interface AiPromptEnvelope {
   userPrompt: string
 }
 
-export type AiStructuredOutputMode = 'json_schema' | 'json_object' | 'prompt'
+type AiStructuredOutputMode = 'json_schema' | 'json_object' | 'prompt'
 
 export type JsonSchemaType = 'object' | 'array' | 'string' | 'number' | 'integer' | 'boolean' | 'null'
 
@@ -200,7 +200,7 @@ function getInitialOutputMode(settings: AiReasoningRequestSettings): AiStructure
 }
 
 /** 归一推理强度：'default'/空/未知值 → null（不发送任何推理参数）。 */
-export function normalizeReasoningEffortValue(value: unknown): ExplicitReasoningEffort | null {
+function normalizeReasoningEffortValue(value: unknown): ExplicitReasoningEffort | null {
   const effort = normalizeEffortId(value)
   return effort === 'default' ? null : effort
 }
@@ -844,7 +844,7 @@ function normalizeAiRuntimeConfidence(value: unknown): number {
   return Number.isFinite(numeric) ? Math.max(0, Math.min(numeric, 1)) : 0
 }
 
-export function cleanAiRuntimeText(value: unknown, limit = 180): string {
+function cleanAiRuntimeText(value: unknown, limit = 180): string {
   const text = String(value || '')
     .replace(/\s+/g, ' ')
     .trim()

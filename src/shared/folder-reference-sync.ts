@@ -33,15 +33,10 @@ import { getLocalStorage, withLocalStorageTransaction } from './storage.js'
 export {
   FOLDER_CLEANUP_REDIRECT_JOURNAL_KEY,
   readRecreatedFolderAliasesFromJournal,
-  type FolderReferenceIgnoreEntrySnapshot,
-  type FolderReferenceIgnoreRulesPayload,
   type FolderReferenceMapping,
   type FolderReferenceMigrationSnapshot,
-  type FolderReferenceRetryStores,
   type MigrateFolderReferencesOptions,
-  type MigrateFolderReferencesResult,
-  type RestoreFolderReferencesAfterUndoOptions,
-  type RestoreFolderReferencesAfterUndoResult
+  type MigrateFolderReferencesResult
 } from './folder-reference-journal.js'
 
 type CleanSnapshotEmptyNodeLike = { originalId: string; children?: readonly CleanSnapshotEmptyNodeLike[] }
@@ -62,10 +57,6 @@ export async function captureRecentTargetFolderIdsSnapshotDetailed(): Promise<{ 
     console.warn('[Curator] ' + message, error)
     return { error: message }
   }
-}
-
-export async function captureRecentTargetFolderIdsSnapshot(): Promise<string[] | undefined> {
-  return (await captureRecentTargetFolderIdsSnapshotDetailed()).ids
 }
 
 export function collectFolderReferenceMappingsFromCleanResult(

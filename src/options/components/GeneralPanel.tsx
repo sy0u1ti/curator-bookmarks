@@ -1,8 +1,8 @@
 import { AiProviderCard } from '../../ui/ai/AiProviderCard'
 import {
   AI_SETTINGS_BODY_CLASS,
+  AI_SETTINGS_CARD_CLASS,
   AI_SETTINGS_HEADER_CLASS,
-  AI_SETTINGS_NARROW_CARD_CLASS,
   AI_SETTINGS_READY_BODY_CLASS,
   AI_SETTINGS_TITLE_CLASS
 } from './ai-settings-card-classes.js'
@@ -35,7 +35,7 @@ export function GeneralPanel({
       <FeatureSettingsControls />
 
       <AiProviderCard
-        className={AI_SETTINGS_NARROW_CARD_CLASS}
+        className={AI_SETTINGS_CARD_CLASS}
         title={INTERACTION_CARD_TITLE}
         headerClassName={AI_SETTINGS_HEADER_CLASS}
         iconName={false}

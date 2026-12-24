@@ -5,6 +5,7 @@ import {
   type TextureSettings
 } from './texture-settings.js'
 
+/** @esbuild-test */
 export const TEXTURE_SNAPSHOT_KEY = 'curatorNewTabTextureBackground'
 
 export function readTextureBackgroundSnapshot(): TextureSettings | null {

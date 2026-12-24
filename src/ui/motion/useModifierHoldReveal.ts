@@ -1,7 +1,7 @@
 import { useEffect, useRef } from 'react'
 
-export const ALT_HINT_HOLD_DELAY_MS = 220
-export const ALT_HINTS_DATA_ATTR = 'data-alt-hints'
+const ALT_HINT_HOLD_DELAY_MS = 220
+const ALT_HINTS_DATA_ATTR = 'data-alt-hints'
 
 const BLOCKING_OVERLAY_SELECTOR = [
   '[role="dialog"]',

@@ -7,7 +7,6 @@ import { cx } from './utils'
 type BasePopoverRootProps = ComponentPropsWithoutRef<typeof BasePopover.Root>
 type BasePopoverPortalProps = ComponentPropsWithoutRef<typeof BasePopover.Portal>
 type BasePopoverPositionerProps = ComponentPropsWithoutRef<typeof BasePopover.Positioner>
-type BasePopoverPopupProps = ComponentPropsWithoutRef<typeof BasePopover.Popup>
 
 export interface PopoverProps {
   align?: 'start' | 'center' | 'end'
@@ -111,17 +110,9 @@ export function Popover({
   )
 }
 
-export interface PopoverRootProps {
-  open: boolean
-  onOpenChange?: (open: boolean, event?: Event) => void
-  triggerId?: string | null
-  modal?: BasePopoverRootProps['modal']
-  children: ReactNode
-}
+interface PopoverPortalProps extends BasePopoverPortalProps {}
 
-export interface PopoverPortalProps extends BasePopoverPortalProps {}
-
-export function PopoverPortal({
+function PopoverPortal({
   container,
   children,
   ...props
@@ -149,11 +140,5 @@ export function PopoverPortal({
       {children}
     </BasePopover.Portal>
   )
-}
-
-export interface PopoverPositionerProps extends BasePopoverPositionerProps {}
-
-export interface PopoverPopupProps extends BasePopoverPopupProps {
-  unanimated?: boolean
 }
 

@@ -40,7 +40,7 @@ export const ICON_LAYOUT_PRESETS = {
 } as const
 
 export type IconLayoutPresetKey = keyof typeof ICON_LAYOUT_PRESETS
-export type IconLayoutMode = 'auto' | 'fixed'
+type IconLayoutMode = 'auto' | 'fixed'
 
 export interface IconSettings {
   pageWidth: number

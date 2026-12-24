@@ -5,7 +5,7 @@ import {
   type PopupOpenTabInfo
 } from './popup-row-presentation.js'
 
-export interface PopupPermissionsLike {
+interface PopupPermissionsLike {
   contains?: (
     permissions: chrome.permissions.Permissions,
     callback?: (result: boolean) => void
@@ -24,7 +24,7 @@ export interface PopupPermissionsLike {
   }
 }
 
-export interface PopupTabsLike {
+interface PopupTabsLike {
   query?: (
     queryInfo: chrome.tabs.QueryInfo,
     callback?: (result: PopupOpenTabCandidate[]) => void
@@ -51,7 +51,7 @@ export interface PopupRuntimeChromeLike {
   }
 }
 
-export function includesTabsPermission(
+function includesTabsPermission(
   permissions: chrome.permissions.Permissions | null | undefined
 ): boolean {
   return Boolean(
@@ -120,7 +120,7 @@ export function requestOpenTabsPermissionGrant(
   return invokeBooleanPermissionApi(requestMethod, chromeApi)
 }
 
-export function queryOpenTabsIfPermitted(
+function queryOpenTabsIfPermitted(
   chromeApi: PopupRuntimeChromeLike | undefined = typeof chrome !== 'undefined' ? chrome : undefined
 ): Promise<PopupOpenTabCandidate[]> {
   const tabsApi = chromeApi?.tabs

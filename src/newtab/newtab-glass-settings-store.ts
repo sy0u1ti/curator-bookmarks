@@ -9,7 +9,6 @@ import {
   normalizeGlassSettings,
   readGlassSettingsCache,
   type NewtabGlassPresetKey,
-  type NewtabGlassSettingKey,
   type NewtabGlassSettings
 } from './glass-settings.js'
 
@@ -106,22 +105,7 @@ function update(next: NewtabGlassSettings): void {
   if (saveTimer) clearTimeout(saveTimer)
   saveTimer = setTimeout(() => { saveTimer = undefined; persist() }, 180)
 }
-export function changeNewtabGlassSetting(key: NewtabGlassSettingKey, value: number): void {
-  const current = store.getState().settings
-  const next = normalizeGlassSettings({ ...current, [key]: value })
-  if (next[key] !== current[key]) update(next)
-}
-export function resetNewtabGlassSettings(): void { update({ ...DEFAULT_GLASS_SETTINGS }) }
 
 export function applyNewtabGlassPreset(preset: NewtabGlassPresetKey): void {
   update({ ...GLASS_STYLE_PRESETS[preset] })
-}
-
-export function beginNewtabGlassEditSession(): void {
-  editBaseline = { ...store.getState().settings }
-  store.setState({ ...store.getState(), canUndo: false })
-}
-
-export function undoNewtabGlassEditSession(): void {
-  if (editBaseline && store.getState().ready) update({ ...editBaseline })
 }

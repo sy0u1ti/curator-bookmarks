@@ -132,7 +132,7 @@ export function buildSinglePageMarkdownArchive(input: ArchiveChapterInput): stri
   return `${lines.join('\n').trim()}\n`
 }
 
-export function escapeHtmlText(value: unknown): string {
+function escapeHtmlText(value: unknown): string {
   return String(value ?? '')
     .replace(/&/g, '&amp;')
     .replace(/</g, '&lt;')

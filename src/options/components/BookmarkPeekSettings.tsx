@@ -7,10 +7,10 @@ import {
 } from '../../ui/components/bookmark-peek-enabled-store.js'
 import {
   AI_SETTINGS_BODY_CLASS,
+  AI_SETTINGS_CARD_CLASS,
   AI_SETTINGS_COPY_CLASS,
   AI_SETTINGS_HEADER_CLASS,
   AI_SETTINGS_LOADING_SWITCH_CLASS,
-  AI_SETTINGS_NARROW_CARD_CLASS,
   AI_SETTINGS_READY_BODY_CLASS,
   AI_SETTINGS_ROW_CLASS,
   AI_SETTINGS_ROW_TITLE_CLASS,
@@ -67,7 +67,7 @@ export function BookmarkPeekSettings({ embedded = false }: { embedded?: boolean 
 
   return (
     <AiProviderCard
-      className={AI_SETTINGS_NARROW_CARD_CLASS}
+      className={AI_SETTINGS_CARD_CLASS}
       title={CARD_TITLE}
       headerClassName={AI_SETTINGS_HEADER_CLASS}
       iconName={false}

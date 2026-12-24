@@ -78,7 +78,6 @@ export {
   type AutoBackupBeforeDangerousOperationOptions,
   type AutoBackupHookResult,
   type AutoBackupIndexEntry,
-  type BackupRestoreModeSummary,
   type DangerousOperationKind,
   type StagedAutoBackupHandle
 }

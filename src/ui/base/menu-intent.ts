@@ -1,3 +1,4 @@
+/** @esbuild-test */
 export const MENU_INTENT_TIMING = {
   open: 220,
   close: 360,
@@ -45,6 +46,7 @@ export function pointInMenuBounds(point: MenuPoint, bounds: MenuBounds): boolean
     point.y >= bounds.top && point.y <= bounds.bottom
 }
 
+/** @esbuild-test */
 export function isHeadingToSubmenu(
   previous: MenuPoint | null,
   current: MenuPoint | null,

@@ -34,7 +34,7 @@ import {
 export const BOOKMARK_PEEK_HOVER_OPEN_MS = 700
 export const BOOKMARK_PEEK_HOVER_CLOSE_MS = 300
 export const BOOKMARK_PEEK_HOVER_WARM_SWAP_MS = 120
-export const BOOKMARK_PEEK_FAST_POINTER_SPEED_PX_PER_MS = 0.12
+const BOOKMARK_PEEK_FAST_POINTER_SPEED_PX_PER_MS = 0.12
 export const BOOKMARK_PEEK_SCROLL_COOLDOWN_MS = 160
 
 export interface PointerTrailSample {
@@ -73,13 +73,13 @@ export interface BookmarkPeekInput {
   folderPath?: string
 }
 
-export interface BookmarkPeekHighlightPreview {
+interface BookmarkPeekHighlightPreview {
   count: number
   firstQuote: string
   firstFragmentUrl: string
 }
 
-export interface BookmarkPeekReminderPreview {
+interface BookmarkPeekReminderPreview {
   id: string
   remindAt: number
   relativeLabel: string

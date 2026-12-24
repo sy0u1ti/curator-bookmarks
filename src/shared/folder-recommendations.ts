@@ -11,8 +11,8 @@ import {
 } from './storage.js'
 import { extractDomain } from './text.js'
 
-export type RecommendedFolderReason = 'rule' | 'domain' | 'recent'
-export type RecommendedFolderReasonLabel = '规则' | '同域' | '最近'
+type RecommendedFolderReason = 'rule' | 'domain' | 'recent'
+type RecommendedFolderReasonLabel = '规则' | '同域' | '最近'
 
 export interface RecommendedFolderItem {
   folderId: string
@@ -30,7 +30,7 @@ export interface RecommendationFolderCandidate {
   unmodifiable?: string
 }
 
-export interface RecommendationBookmarkTarget {
+interface RecommendationBookmarkTarget {
   id?: string
   title?: string
   url?: string
@@ -38,7 +38,7 @@ export interface RecommendationBookmarkTarget {
   parentId?: string
 }
 
-export interface RecommendationExistingBookmark {
+interface RecommendationExistingBookmark {
   id?: string
   url?: string
   domain?: string
@@ -55,9 +55,9 @@ export interface ComputeRecommendedFoldersInput {
   limit?: number
 }
 
-export const RECENT_TARGET_FOLDER_LIMIT = 5
-export const MAX_RECOMMENDED_FOLDERS = 3
-export const MIN_SAME_DOMAIN_BOOKMARKS = 2
+const RECENT_TARGET_FOLDER_LIMIT = 5
+const MAX_RECOMMENDED_FOLDERS = 3
+const MIN_SAME_DOMAIN_BOOKMARKS = 2
 
 const REASON_LABELS: Record<RecommendedFolderReason, RecommendedFolderReasonLabel> = {
   rule: '规则',

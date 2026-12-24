@@ -6,7 +6,7 @@ export interface OptionsSectionNavigationOptions {
   revealTarget?: boolean
 }
 
-export interface OptionsSectionChangeEvent {
+interface OptionsSectionChangeEvent {
   revealTarget: boolean
 }
 

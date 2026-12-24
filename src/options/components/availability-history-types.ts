@@ -41,14 +41,14 @@ export interface AvailabilityHistoryRunViewModel {
   }
 }
 
-export interface AvailabilityHistoryLogState {
+interface AvailabilityHistoryLogState {
   collapsed: boolean
   emptyCopy: string
   maxAbnormalCount: number
   runs: AvailabilityHistoryRunViewModel[]
 }
 
-export interface AvailabilityRecoveredHistoryState {
+interface AvailabilityRecoveredHistoryState {
   emptyCopy: string
   results: AvailabilityHistoryResultViewModel[]
 }

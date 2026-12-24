@@ -18,10 +18,6 @@ const EMPTY_VIEW: NewtabDragUiView = {
 
 const dragUiStore = createUiViewStoreSlice('newtab', 'drag-ui', EMPTY_VIEW)
 
-export function getNewtabDragUiView(): NewtabDragUiView {
-  return dragUiStore.getState()
-}
-
 export function dispatchNewtabDragUiView(nextView: Partial<NewtabDragUiView>): void {
   const dragUiView = dragUiStore.getState()
   const mergedView = {

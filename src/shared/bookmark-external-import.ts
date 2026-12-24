@@ -321,7 +321,7 @@ export function parseExternalBookmarksFile(
   return parseMarkdownBookmarks(rawContent)
 }
 
-export function parseNetscapeBookmarksHtml(content: string): ExternalBookmarkImportResult {
+function parseNetscapeBookmarksHtml(content: string): ExternalBookmarkImportResult {
   const cleanedContent = stripBom(content)
   const tokens = tokenizeHtml(cleanedContent)
   const items: ExternalBookmarkImportItem[] = []
@@ -506,7 +506,7 @@ export function parseNetscapeBookmarksHtml(content: string): ExternalBookmarkImp
   }
 }
 
-export function parseRaindropBookmarksCsv(content: string): ExternalBookmarkImportResult {
+function parseRaindropBookmarksCsv(content: string): ExternalBookmarkImportResult {
   const cleanedContent = stripBom(content)
   const rows = parseCsvRows(cleanedContent)
   const nonEmptyRows = rows.filter(row => row.some(cell => cell.trim().length > 0))
@@ -591,7 +591,7 @@ function looksLikePocketCsvHeader(content: string): boolean {
   return headerSet.has('url') && (headerSet.has('timeadded') || (headerSet.has('status') && headerSet.has('tags')))
 }
 
-export function parsePocketBookmarksCsv(content: string): ExternalBookmarkImportResult {
+function parsePocketBookmarksCsv(content: string): ExternalBookmarkImportResult {
   const cleanedContent = stripBom(content)
   const rows = parseCsvRows(cleanedContent)
   const nonEmptyRows = rows.filter(row => row.some(cell => cell.trim().length > 0))
@@ -650,7 +650,7 @@ export function parsePocketBookmarksCsv(content: string): ExternalBookmarkImport
   return { format: 'pocket-csv', items, skippedCount }
 }
 
-export function parsePocketBookmarksHtml(content: string): ExternalBookmarkImportResult {
+function parsePocketBookmarksHtml(content: string): ExternalBookmarkImportResult {
   const cleanedContent = stripBom(content)
   const tokens = tokenizeHtml(cleanedContent)
   const items: ExternalBookmarkImportItem[] = []
@@ -803,7 +803,7 @@ function buildImportHighlightBlock(quote: string, annotation?: string): string {
   return cleanNote ? `${quoted}\n${cleanNote}` : quoted
 }
 
-export function parseKarakeepBookmarksJson(content: string): ExternalBookmarkImportResult {
+function parseKarakeepBookmarksJson(content: string): ExternalBookmarkImportResult {
   const parsed = tryParseJsonSafely(content)
   if (!parsed || typeof parsed !== 'object') {
     return { format: 'karakeep-json', items: [], skippedCount: 0 }
@@ -922,7 +922,7 @@ export function parseKarakeepBookmarksJson(content: string): ExternalBookmarkImp
   return { format: 'karakeep-json', items, skippedCount }
 }
 
-export function parseOmnivoreBookmarksJson(content: string): ExternalBookmarkImportResult {
+function parseOmnivoreBookmarksJson(content: string): ExternalBookmarkImportResult {
   const parsed = tryParseJsonSafely(content)
   if (!parsed || typeof parsed !== 'object') {
     return { format: 'omnivore-json', items: [], skippedCount: 0 }
@@ -1063,7 +1063,7 @@ export function parsePastedBookmarks(text: string) {
   return { items: [...items.values()], repeats, skipped }
 }
 
-export function parseMarkdownBookmarks(content: string): ExternalBookmarkImportResult {
+function parseMarkdownBookmarks(content: string): ExternalBookmarkImportResult {
   const cleanedContent = stripBom(content).replace(/\r\n?/g, '\n')
   const lines = cleanedContent.split('\n')
   const items: ExternalBookmarkImportItem[] = []

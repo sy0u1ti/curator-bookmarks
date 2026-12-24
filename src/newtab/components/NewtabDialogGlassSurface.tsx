@@ -3,7 +3,7 @@ import { SurfaceMaterialProvider } from '../../ui/base/SurfaceMaterial'
 import { cx } from '../../ui/base/utils'
 import { NewtabGlassSurface } from './NewtabGlassSurface'
 
-export function NewtabDialogGlassPanel({
+function NewtabDialogGlassPanel({
   className,
   ...props
 }: ComponentPropsWithRef<'div'>) {

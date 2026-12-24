@@ -1,11 +1,11 @@
-export type AiAnalysisRunPhase =
+type AiAnalysisRunPhase =
   | 'authorizing'
   | 'validating'
   | 'running'
   | 'finalizing'
   | 'stopping'
 
-export interface AiAnalysisRunSession {
+interface AiAnalysisRunSession {
   id: string
   phase: AiAnalysisRunPhase
 }

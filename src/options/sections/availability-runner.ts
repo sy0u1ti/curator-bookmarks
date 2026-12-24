@@ -6,7 +6,7 @@ import {
 import { AVAILABILITY_NAVIGATION_CONCURRENCY_LIMIT } from '../../shared/messages.js'
 import { FETCH_TIMEOUT_MS } from './classifier.js'
 
-export type AvailabilitySpeedProfileName = 'balanced'
+type AvailabilitySpeedProfileName = 'balanced'
 export type AvailabilityRunnerUserSettings = Partial<Pick<
   AvailabilitySpeedProfile,
   'concurrency' | 'navigationTimeoutMs'
@@ -41,7 +41,7 @@ export interface AvailabilityTimeoutPolicy {
   probeTimeoutMs: number
 }
 
-export interface AvailabilityRunnerSnapshot extends AvailabilityTimeoutPolicy {
+interface AvailabilityRunnerSnapshot extends AvailabilityTimeoutPolicy {
   profileName: AvailabilitySpeedProfileName
   profileLabel: string
   concurrency: number
@@ -63,12 +63,12 @@ interface AvailabilityRunLease {
   release: () => void
 }
 
-export type AvailabilityRunnerWait = (
+type AvailabilityRunnerWait = (
   ms: number,
   signal?: AbortSignal | null
 ) => Promise<void>
 
-export interface AvailabilityCooldownWaitOptions {
+interface AvailabilityCooldownWaitOptions {
   signal?: AbortSignal | null
   shouldContinue?: () => boolean | Promise<boolean>
   wait?: AvailabilityRunnerWait

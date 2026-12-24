@@ -54,7 +54,7 @@ import { OPTION_PANEL_CLASS } from './option-layout-classes.js'
 import { OptionEmptyState } from './OptionEmptyState.js'
 import { OptionPanelHeader } from './OptionPanelHeader.js'
 
-export interface TagManagerPanelProps {
+interface TagManagerPanelProps {
   active?: boolean
   onOpenTagFilter?: (tag: string) => void
 }
@@ -183,7 +183,7 @@ async function resolveLiveTagMutationScope(
   }
 }
 
-export function TagManagerPanel({ active = true, onOpenTagFilter }: TagManagerPanelProps = {}) {
+function TagManagerPanel({ active = true, onOpenTagFilter }: TagManagerPanelProps = {}) {
   const [inventory, setInventory] = useState<ManagedTagInventoryItem[]>([])
   const [taggedBookmarkCount, setTaggedBookmarkCount] = useState(0)
   const [searchQuery, setSearchQuery] = useState('')

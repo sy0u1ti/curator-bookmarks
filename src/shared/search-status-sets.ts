@@ -31,14 +31,6 @@ export interface BookmarkSearchStatusSets {
   duplicateIds: ReadonlySet<string>
 }
 
-export const EMPTY_BOOKMARK_SEARCH_STATUS_SETS: BookmarkSearchStatusSets = {
-  snapshotIds: new Set<string>(),
-  reminderIds: new Set<string>(),
-  readLaterIds: new Set<string>(),
-  brokenIds: new Set<string>(),
-  duplicateIds: new Set<string>()
-}
-
 const STATUS_SET_FILTERS = new Set<SearchHasFilter>(['snapshot', 'reminder', 'read-later', 'broken', 'duplicate'])
 
 export function bookmarkHasHighlightClips(rawNotes: unknown): boolean {

@@ -21,31 +21,11 @@ export interface NewTabRecordOpenPayload {
 
 export type NewTabRecordOpenHandler = (bookmark: NewTabRecordOpenPayload) => void
 
-export const NEWTAB_FOCUS_MODULE_TAB_EVENT = 'curator:newtab-focus-module-tab'
-
-export interface NewtabFocusModuleTabDetail {
-  module?: string
-  tab?: string
-}
-
-export function extractFocusModuleTab(
-  event: Event,
-  expectedModule: string
-): string | null {
-  const customEvent = event as CustomEvent<NewtabFocusModuleTabDetail | null | undefined>
-  const detail = customEvent.detail
-  if (!detail || detail.module !== expectedModule || typeof detail.tab !== 'string') {
-    return null
-  }
-  const tab = detail.tab.trim()
-  return tab || null
-}
-
 export function stopModuleContextMenu(event: ReactMouseEvent<HTMLElement>): void {
   event.stopPropagation()
 }
 
-export function getExtensionFaviconUrl(pageUrl: string, size = 32): string {
+function getExtensionFaviconUrl(pageUrl: string, size = 32): string {
   if (typeof chrome === 'undefined' || typeof chrome.runtime?.getURL !== 'function') {
     return ''
   }
@@ -57,6 +37,7 @@ export function getExtensionFaviconUrl(pageUrl: string, size = 32): string {
   }
 }
 
+/** @esbuild-test */
 export function buildWidgetBookmarkFavicon(
   pageUrl: string,
   renderIndex: number

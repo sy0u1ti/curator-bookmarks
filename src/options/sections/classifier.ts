@@ -607,7 +607,7 @@ export function shouldFallbackToGet(statusCode: number): boolean {
   return [403, 404, 405, 410, 451, 500, 501, 502, 503, 504].includes(statusCode)
 }
 
-export function classifyProbeResponse(
+function classifyProbeResponse(
   response: Pick<Response, 'ok' | 'status' | 'redirected' | 'url'>,
   method: string
 ): ProbeResult {
@@ -766,7 +766,7 @@ export async function classifyProbeResponseAndDiscardBody(
   return result
 }
 
-export async function discardProbeResponseBody(
+async function discardProbeResponseBody(
   response: Pick<Response, 'body'>
 ): Promise<void> {
   try {

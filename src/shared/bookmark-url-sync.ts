@@ -17,7 +17,7 @@ import { isSearchContentForBookmark } from './search/content-identity.js'
 import { buildDuplicateKey } from './text.js'
 import { cleanTrackingUrl } from './url-cleaner.js'
 
-export type BookmarkUrlSyncMode = 'preserve-snapshot' | 'manual-edit'
+type BookmarkUrlSyncMode = 'preserve-snapshot' | 'manual-edit'
 
 export interface BookmarkUrlChangeEntry {
   bookmarkId: string
@@ -28,10 +28,10 @@ export interface BookmarkUrlChangeEntry {
 }
 
 export interface BookmarkUrlSyncOptions { mode?: BookmarkUrlSyncMode; now?: number; skipTagSync?: boolean }
-export interface BookmarkUrlSyncTagRollback { bookmarkId: string; url: string; normalizedUrl: string; duplicateKey: string; title: string; path: string }
-export interface BookmarkUrlSyncSnapshotRollback { bookmarkId: string; url: string }
-export interface BookmarkUrlSyncReminderRollback { id: string; sourceBookmarkId: string; url: string }
-export interface BookmarkUrlSyncReadLaterRollback { id: string; sourceBookmarkId: string; previousItem: ReadLaterItem }
+interface BookmarkUrlSyncTagRollback { bookmarkId: string; url: string; normalizedUrl: string; duplicateKey: string; title: string; path: string }
+interface BookmarkUrlSyncSnapshotRollback { bookmarkId: string; url: string }
+interface BookmarkUrlSyncReminderRollback { id: string; sourceBookmarkId: string; url: string }
+interface BookmarkUrlSyncReadLaterRollback { id: string; sourceBookmarkId: string; previousItem: ReadLaterItem }
 
 export interface BookmarkUrlSyncRollback {
   tags: BookmarkUrlSyncTagRollback[]
@@ -85,7 +85,7 @@ export function isSameSitePathAfterTrackingCleanup(previousUrl: string, nextUrl:
   return Boolean(prevId && nextId && prevId === nextId)
 }
 
-export function hasBookmarkUrlSyncRollback(rollback: BookmarkUrlSyncRollback | null | undefined): boolean {
+function hasBookmarkUrlSyncRollback(rollback: BookmarkUrlSyncRollback | null | undefined): boolean {
   return Boolean(rollback && (rollback.tags.length || rollback.snapshots.length || rollback.reminders.length || rollback.readLater.length))
 }
 

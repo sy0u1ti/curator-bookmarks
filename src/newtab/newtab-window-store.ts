@@ -26,15 +26,3 @@ export function registerNewtabWindowActions(actions: NewtabWindowActions): () =>
 export function dispatchNewtabWindowResize(event: UIEvent): void {
   newtabWindowActions.onResize(event)
 }
-
-export function dispatchNewtabWindowPointerMove(event: PointerEvent): void {
-  newtabWindowActions.onPointerMove(event)
-}
-
-export function dispatchNewtabWindowPointerUp(event: PointerEvent): void {
-  newtabWindowActions.onPointerUp(event)
-}
-
-export function dispatchNewtabWindowPointerCancel(event: PointerEvent): void {
-  newtabWindowActions.onPointerCancel(event)
-}

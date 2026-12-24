@@ -452,7 +452,7 @@ function SettingsDetails({ id, title, children }: { id: string; title: string; c
   )
 }
 
-export interface SettingsDrawerProps {
+interface SettingsDrawerProps {
   open: boolean
   activeGroup: SettingsDrawerSection
   onActiveGroupChange: (group: SettingsDrawerSection) => void

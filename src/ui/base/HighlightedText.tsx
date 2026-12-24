@@ -27,7 +27,9 @@ export function getHighlightTerms(query: string): string[] {
 }
 
 /** Splits `text` into plain and highlighted parts for the given terms. Terms
- * are matched case-insensitively; overlapping ranges merge into one mark. */
+ * are matched case-insensitively; overlapping ranges merge into one mark.
+ * @esbuild-test
+ */
 export function splitHighlightText(text: string, terms: string[]): Array<{ highlight: boolean; text: string }> {
   const safeText = String(text || '')
   const normalizedTerms = Array.from(new Set(terms.flatMap((term) => {

@@ -120,20 +120,6 @@ export function buildContentSnapshotSearchText(
   ].map(normalizeText).filter(Boolean).join('\u0000')
 }
 
-export function buildContentSnapshotSearchMap(
-  index: ContentSnapshotIndex,
-  options: { includeFullText?: boolean } = {}
-): Map<string, string> {
-  const searchMap = new Map<string, string>()
-  for (const record of Object.values(index.records)) {
-    const text = buildContentSnapshotSearchText(record, options)
-    if (text) {
-      searchMap.set(record.bookmarkId, text)
-    }
-  }
-  return searchMap
-}
-
 export function normalizeContentSnapshotRecord(raw: unknown): ContentSnapshotRecord {
   const source = normalizeContentSnapshotObject(raw)
   const fullTextStorage = ['local', 'idb'].includes(String(source.fullTextStorage))

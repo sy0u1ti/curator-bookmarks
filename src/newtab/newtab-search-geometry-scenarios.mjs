@@ -33,7 +33,7 @@ export function readSearchGeometry() {
   }
 }
 
-export function assertSearchGeometry(geometry, label) {
+function assertSearchGeometry(geometry, label) {
   assert.ok(geometry.field.height >= 36, `${label}: the field must never be shorter than its safe minimum`)
   assert.ok(geometry.field.x >= -1 && geometry.field.right <= geometry.viewport.width + 1, `${label}: the field stays within the viewport`)
   assert.ok(geometry.input.width >= 48, `${label}: the input retains usable space`)

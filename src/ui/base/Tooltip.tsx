@@ -2,8 +2,8 @@ import { Tooltip as BaseTooltip } from '@base-ui/react/tooltip'
 import type { ComponentPropsWithoutRef, ReactElement, ReactNode } from 'react'
 import { cx } from './utils'
 
-export const TOOLTIP_OPEN_DELAY_MS = 500
-export const TOOLTIP_WARM_WINDOW_MS = 400
+const TOOLTIP_OPEN_DELAY_MS = 500
+const TOOLTIP_WARM_WINDOW_MS = 400
 
 export function TooltipProvider({
   children,

@@ -13,11 +13,11 @@ import {
   stripCommonUrlPrefix
 } from './text.js'
 
-export const SEARCH_AUTOCOMPLETE_LIMIT = 6
-export const SEARCH_AUTOCOMPLETE_DOMAIN_LIMIT = 30
+const SEARCH_AUTOCOMPLETE_LIMIT = 6
+const SEARCH_AUTOCOMPLETE_DOMAIN_LIMIT = 30
 
-export type SearchAutocompleteKind = 'tag' | 'folder' | 'site' | 'has' | 'is' | 'sort'
-export type SearchAutocompleteIconName = 'Tag' | 'Folder' | 'Globe' | 'Sparkles'
+type SearchAutocompleteKind = 'tag' | 'folder' | 'site' | 'has' | 'is' | 'sort'
+type SearchAutocompleteIconName = 'Tag' | 'Folder' | 'Globe' | 'Sparkles'
 
 export interface ActiveSearchSyntaxToken {
   kind: SearchAutocompleteKind

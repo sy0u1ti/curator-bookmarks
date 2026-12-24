@@ -31,12 +31,9 @@ import type {
   AvailabilityHistoryResultViewModel,
   AvailabilityHistoryRunViewModel
 } from '../components/availability-history-types.js'
-import type {
-  DuplicateBookmarkViewModel,
-  DuplicateGroupViewModel
-} from '../components/duplicate-groups-types.js'
+import type { DuplicateGroupViewModel } from '../components/duplicate-groups-types.js'
 
-export interface OptionsConfirmDialogInput {
+interface OptionsConfirmDialogInput {
   title: string
   copy: string
   confirmLabel: string
@@ -47,7 +44,7 @@ export interface OptionsConfirmDialogInput {
 
 export type OptionsConfirmHandler = (options: OptionsConfirmDialogInput) => Promise<boolean>
 
-export type OptionsMutationLockRelease = () => void
+type OptionsMutationLockRelease = () => void
 
 export type OptionsMutationLockClaim = () => Promise<OptionsMutationLockRelease | null>
 
@@ -69,7 +66,7 @@ export interface HistoryRunScope {
 
 export type AvailabilityHistoryEntry = AvailabilityHistoryResultViewModel
 
-export interface DetectionHistoryRunSummary {
+interface DetectionHistoryRunSummary {
   totalAbnormal: number
   newCount: number
   persistentCount: number
@@ -187,8 +184,6 @@ export interface AiRejectedSuggestionEntry {
   reason: string
   rejectedAt: number
 }
-
-export type DuplicateBookmarkLike = DuplicateBookmarkItem | DuplicateBookmarkViewModel
 
 export function createEmptyIgnoreRules(): IgnoreRulesStateData {
   return {

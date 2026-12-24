@@ -38,7 +38,7 @@ export interface AiContextPackOptions {
   exportedAt?: Date
 }
 
-export interface AiContextPackMaterials {
+interface AiContextPackMaterials {
   tagIndex: BookmarkTagIndex
   snapshotIndex: ContentSnapshotIndex
   fullTextBySnapshotId: Map<string, string>
@@ -55,19 +55,6 @@ export interface AiContextPackLoadProgress {
   totalFullTexts: number
 }
 
-export interface LoadAiContextPackMaterialsOptions {
-  includeFullText?: boolean
-  signal?: AbortSignal
-  chunkSize?: number
-  onIndexesReady?: (info: {
-    tagIndex: BookmarkTagIndex
-    snapshotIndex: ContentSnapshotIndex
-    totalFullTexts: number
-    missingFullTexts: number
-  }) => void
-  onProgress?: (progress: AiContextPackLoadProgress) => void
-}
-
 export interface BuildAiContextPackInput {
   scopeLabel: string
   bookmarks: readonly AiContextPackBookmarkInput[]
@@ -80,7 +67,7 @@ export interface BuildAiContextPackAsyncOptions {
   timeSliceMs?: number
 }
 
-export interface AiContextPackStats {
+interface AiContextPackStats {
   itemCount: number
   withSummaryCount: number
   withHighlightsCount: number
@@ -662,62 +649,6 @@ function snapSliceStartToBoundary(text: string, startOffset: number): string {
     }
   }
   return slice.trimStart()
-}
-
-export async function loadAiContextPackMaterials(
-  bookmarks: readonly AiContextPackBookmarkInput[],
-  options: LoadAiContextPackMaterialsOptions = {}
-): Promise<AiContextPackMaterials> {
-  const { includeFullText = true, signal, chunkSize, onIndexesReady, onProgress } = options
-  throwIfAborted(signal)
-  onProgress?.({ phase: 'indexes', loadedFullTexts: 0, totalFullTexts: 0 })
-
-  const { tagIndex, snapshotIndex } = await loadAiContextPackIndexes(signal)
-  throwIfAborted(signal)
-
-  const idbSnapshotIds = collectIdbSnapshotIdsForBookmarks(bookmarks, snapshotIndex)
-  let missingFullTexts = 0
-  for (const id of idbSnapshotIds) {
-    if (!aiContextPackFullTextCache.has(id)) {
-      missingFullTexts += 1
-    }
-  }
-
-  onIndexesReady?.({
-    tagIndex,
-    snapshotIndex,
-    totalFullTexts: idbSnapshotIds.length,
-    missingFullTexts
-  })
-
-  if (!includeFullText || !idbSnapshotIds.length) {
-    const empty = new Map<string, string>()
-    preCleanedFullTextMaps.add(empty)
-    return {
-      tagIndex,
-      snapshotIndex,
-      fullTextBySnapshotId: empty
-    }
-  }
-
-  const fullTextBySnapshotId = await loadCachedAiContextPackFullTexts(idbSnapshotIds, {
-    signal,
-    chunkSize,
-    onProgress: (loadedFullTexts, totalFullTexts) => {
-      onProgress?.({
-        phase: 'fulltext',
-        loadedFullTexts,
-        totalFullTexts
-      })
-    }
-  })
-
-  throwIfAborted(signal)
-  return {
-    tagIndex,
-    snapshotIndex,
-    fullTextBySnapshotId
-  }
 }
 
 function deduplicateValidBookmarks(

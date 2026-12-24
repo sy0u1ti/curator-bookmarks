@@ -29,7 +29,7 @@ export function getAiProviderBaseUrlIssue(baseUrl: unknown): string {
 }
 
 /** 仅识别 Anthropic 官方 API；第三方 Claude 网关仍按其 OpenAI-compatible 协议调用。 */
-export function isDirectAnthropicProvider(baseUrl: unknown): boolean {
+function isDirectAnthropicProvider(baseUrl: unknown): boolean {
   try {
     return new URL(String(baseUrl ?? '').trim()).hostname.toLowerCase() === 'api.anthropic.com'
   } catch {
@@ -37,7 +37,7 @@ export function isDirectAnthropicProvider(baseUrl: unknown): boolean {
   }
 }
 
-export function getAnthropicMessagesEndpoint(baseUrl: unknown): string {
+function getAnthropicMessagesEndpoint(baseUrl: unknown): string {
   return buildAiEndpoint(baseUrl, 'messages', 'v1')
 }
 
@@ -119,7 +119,7 @@ function buildAiEndpoint(baseUrl: unknown, operation: string, defaultVersion = '
   }
 }
 
-export function isLocalAiProvider(baseUrl: unknown): boolean {
+function isLocalAiProvider(baseUrl: unknown): boolean {
   try { return isLocalDevelopmentHost(new URL(String(baseUrl ?? '').trim()).hostname) } catch { return false }
 }
 

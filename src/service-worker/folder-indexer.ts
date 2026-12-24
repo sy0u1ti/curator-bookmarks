@@ -7,6 +7,7 @@ import { readFolderHtml } from './folder-html.js'
 const ALARM = 'curator-folder-index-resume'
 const SLICE = 8
 
+/** @esbuild-test */
 export async function runFolderIndexSlice(readMissing: boolean, signal: AbortSignal) {
   const jobs = await pendingFolderJobs(SLICE)
   if (jobs.length) {

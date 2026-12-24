@@ -5,7 +5,7 @@ export interface HorizontalRailOverflowState {
   overflowRight: boolean
 }
 
-export const HORIZONTAL_RAIL_OVERFLOW_EPSILON_PX = 1
+const HORIZONTAL_RAIL_OVERFLOW_EPSILON_PX = 1
 
 export function computeHorizontalRailOverflow(
   scrollLeft: number,

@@ -4,7 +4,7 @@ import type { ActionFeedback } from '../../shared/action-feedback.js'
 import type { ModelsDevMatch } from '../../shared/models-dev.js'
 import type { ModelsDevSyncError } from '../../shared/models-dev-cache.js'
 
-export type AiProviderSettingsAction =
+type AiProviderSettingsAction =
   | 'attention'
   | 'change'
   | 'toggle-api-key'
@@ -16,7 +16,7 @@ export type AiProviderSettingsAction =
   | 'fetch-models'
   | 'custom-models-save'
 
-export type AiProviderSettingsField =
+type AiProviderSettingsField =
   | 'apiKey'
   | 'baseUrl'
   | 'batchSize'

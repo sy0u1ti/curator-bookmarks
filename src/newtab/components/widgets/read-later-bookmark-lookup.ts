@@ -16,7 +16,7 @@ export const EMPTY_BOOKMARK_LOOKUP: LiveBookmarkLookup = {
 
 const BOOKMARKS_BAR_PARENT_ID = '1'
 
-export function buildLiveBookmarkLookup(
+function buildLiveBookmarkLookup(
   tree: chrome.bookmarks.BookmarkTreeNode[]
 ): LiveBookmarkLookup {
   const ids = new Set<string>()

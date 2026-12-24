@@ -8,7 +8,7 @@ import {
 } from './search/date.js'
 
 export type { SearchDateRange } from './search/date.js'
-export type SearchChipKind = 'site' | 'url' | 'folder' | 'type' | 'tag' | 'has' | 'time' | 'exclude' | 'sort'
+type SearchChipKind = 'site' | 'url' | 'folder' | 'type' | 'tag' | 'has' | 'time' | 'exclude' | 'sort'
 export type SearchHasFilter =
   | 'notes'
   | 'tags'

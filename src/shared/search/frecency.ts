@@ -3,7 +3,7 @@ export const FRECENCY_HALF_LIFE_DAYS = 14
 const FRECENCY_HALF_LIFE_MS = FRECENCY_HALF_LIFE_DAYS * 24 * 60 * 60 * 1000
 const FRECENCY_SCORE_SCALE = 36
 const OMNIBOX_FRECENCY_DIVISOR = 12
-export const FRECENCY_BADGE_MIN_OPEN_COUNT = 3
+const FRECENCY_BADGE_MIN_OPEN_COUNT = 3
 
 export interface BookmarkActivityMetrics {
   openCount?: number | null
@@ -11,7 +11,7 @@ export interface BookmarkActivityMetrics {
   frecencyBoost?: number | null
 }
 
-export function clampFrecencyBoost(value: unknown): number {
+function clampFrecencyBoost(value: unknown): number {
   const numeric = Number(value)
   if (!Number.isFinite(numeric) || numeric <= 0) {
     return 0

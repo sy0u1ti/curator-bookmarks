@@ -13,8 +13,8 @@ import { BackgroundRuntimeError, ensureBackgroundReady } from './background-runt
 export const AVAILABILITY_NAVIGATION_CONCURRENCY_LIMIT = 6
 export const AVAILABILITY_NAVIGATION_TIMEOUT_MIN_MS = 1000
 export const AVAILABILITY_NAVIGATION_TIMEOUT_MAX_MS = 120000
-export const AVAILABILITY_NAVIGATION_CHECK_ID_MAX_LENGTH = 128
-export const AVAILABILITY_NAVIGATION_URL_MAX_LENGTH = 8192
+const AVAILABILITY_NAVIGATION_CHECK_ID_MAX_LENGTH = 128
+const AVAILABILITY_NAVIGATION_URL_MAX_LENGTH = 8192
 // Bump when evidence semantics change so a cached worker cannot silently run old rules.
 export const AVAILABILITY_ENGINE_VERSION = 2
 

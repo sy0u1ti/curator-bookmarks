@@ -158,7 +158,7 @@ function normalizeHealthyBookmarkEvidence(evidence: unknown): Map<string, string
   return normalizedEvidence
 }
 
-export function isSameHistoryEntryIdentity(
+function isSameHistoryEntryIdentity(
   left: HistoryEntryIdentityLike | null | undefined,
   right: HistoryEntryIdentityLike | null | undefined
 ): boolean {
@@ -356,7 +356,7 @@ function getLatestHistoryRunForScope(
   }) || null
 }
 
-export function getHistoryRunsForScope(
+function getHistoryRunsForScope(
   callbacks: Pick<HistorySectionCallbacks, 'getCurrentAvailabilityScopeMeta'>,
   scopeKey = callbacks.getCurrentAvailabilityScopeMeta().key
 ): DetectionHistoryRun[] {
@@ -462,19 +462,6 @@ export async function finalizeDetectionHistory(
   await saveDetectionHistory(nextHistoryRuns)
   managerState.historyRuns = nextHistoryRuns
   syncHistoryComparisonScope(callbacks)
-}
-
-export function syncHistoryEntryStatus(bookmarkId: unknown, status: string) {
-  managerState.currentHistoryEntries = managerState.currentHistoryEntries.map((entry) => {
-    if (String(entry.id) !== String(bookmarkId)) {
-      return entry
-    }
-
-    return {
-      ...entry,
-      status
-    }
-  })
 }
 
 export function upsertAvailabilityHistoryEntry(result: HistoryEntryIdentityLike | null | undefined) {

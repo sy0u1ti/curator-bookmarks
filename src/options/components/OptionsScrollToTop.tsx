@@ -23,7 +23,7 @@ const OPTIONS_SCROLL_TOP_DESKTOP_SCROLLBAR_GUTTER = 14
 const OPTIONS_UNDO_TOAST_MAX_WIDTH = 400
 const OPTIONS_UNDO_TOAST_CLEARANCE = 104
 
-export interface OptionsScrollTopPlacementInput {
+interface OptionsScrollTopPlacementInput {
   viewportWidth: number
   mainRight: number | null
   panelRight: number | null
@@ -38,6 +38,7 @@ export interface OptionsScrollTopPlacement {
   lift: number
 }
 
+/** @esbuild-test */
 export function computeOptionsScrollTopPlacement({
   viewportWidth,
   mainRight,

@@ -1,7 +1,7 @@
 import { STORAGE_KEYS } from '../shared/constants.js'
 import { getLocalStorage, setLocalStorage } from '../shared/storage.js'
 import { getChromeFaviconSourcePageUrl, isChromeFaviconSource, matchesChromeDefaultFavicon } from '../shared/favicon-cache.js'
-export { getChromeFaviconSourcePageUrl, getChromeFaviconSourceSize, isChromeFaviconSource, matchesChromeDefaultFavicon } from '../shared/favicon-cache.js'
+export { getChromeFaviconSourcePageUrl, getChromeFaviconSourceSize, isChromeFaviconSource } from '../shared/favicon-cache.js'
 
 // Chrome 的 _favicon 端点只读取浏览器本地图标库，用户从未访问过的站点会返回
 // 灰色默认地球。这里在检测到默认图标后主动访问站点自身的 favicon.ico /
@@ -19,7 +19,7 @@ export interface ActiveFaviconStorePayload {
 
 export const ACTIVE_FAVICON_POSITIVE_TTL_MS = 30 * 24 * 60 * 60 * 1000
 export const ACTIVE_FAVICON_MISS_TTL_MS = 24 * 60 * 60 * 1000
-export const ACTIVE_FAVICON_ENTRY_LIMIT = 600
+const ACTIVE_FAVICON_ENTRY_LIMIT = 600
 
 const PROBE_TIMEOUT_MS = 8000
 const FLUSH_DELAY_MS = 250
@@ -138,7 +138,7 @@ export function subscribeActiveFaviconResolution(listener: ActiveFaviconListener
   }
 }
 
-export async function resolveActiveFaviconSource(pageUrl: unknown): Promise<string | null> {
+async function resolveActiveFaviconSource(pageUrl: unknown): Promise<string | null> {
   const origin = getActiveFaviconOrigin(pageUrl)
   if (!origin) {
     return null

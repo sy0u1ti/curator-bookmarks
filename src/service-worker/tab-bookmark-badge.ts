@@ -3,7 +3,7 @@ import { cleanTrackingUrl } from '../shared/url-cleaner.js'
 export const BOOKMARK_BADGE_ENABLED_STORAGE_KEY = 'curatorBookmarkBadgeEnabled'
 export const BOOKMARK_BADGE_TEXT = '★'
 
-export interface BookmarkSearchEntry {
+interface BookmarkSearchEntry {
   url?: string
 }
 

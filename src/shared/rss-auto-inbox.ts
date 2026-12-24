@@ -20,7 +20,7 @@ import {
 import { extractUrlIdentity } from './text.js'
 import { cleanTrackingUrl } from './url-cleaner.js'
 
-export interface RssAutoInboxCollectedItem {
+interface RssAutoInboxCollectedItem {
   feedId: string
   feedTitle: string
   itemId: string

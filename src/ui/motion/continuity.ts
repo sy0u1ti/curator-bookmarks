@@ -330,16 +330,12 @@ export function animateGridReorderFlip(
   }
 }
 
-export function supportsDocumentViewTransition(): boolean {
-  return typeof document !== 'undefined' && typeof document.startViewTransition === 'function'
-}
-
-export interface ContainerMorphSnapshot {
+interface ContainerMorphSnapshot {
   rect: BoxRect
   radius: number
 }
 
-export interface ContainerMorphHandle {
+interface ContainerMorphHandle {
   getCurrentSnapshot: () => ContainerMorphSnapshot | null
   restoreSource: () => void
   cancel: () => void
@@ -397,7 +393,7 @@ function sampleCubicBezierDerivative(p1: number, p2: number, t: number): number 
  * Used to pre-sample mathematically locked keyframes for inverse-compensated
  * corner radii and clip paths so shell and content never drift apart.
  */
-export function evaluateCubicBezier(
+function evaluateCubicBezier(
   x1: number,
   y1: number,
   x2: number,
@@ -432,13 +428,13 @@ export function evaluateCubicBezier(
   return sampleCubicBezier(y1, y2, t)
 }
 
-export function parseBorderRadiusPx(value: string | null | undefined, fallback = 12): number {
+function parseBorderRadiusPx(value: string | null | undefined, fallback = 12): number {
   if (!value) return fallback
   const parsed = Number.parseFloat(value)
   return Number.isFinite(parsed) && parsed >= 0 ? parsed : fallback
 }
 
-export interface ContainerMorphOptions {
+interface ContainerMorphOptions {
   card: HTMLElement
   mountContainer: HTMLElement
   from: ContainerMorphSnapshot
@@ -580,6 +576,7 @@ function buildContainerMorphFrames(
   return { shellFrames, cardFrames, iconFrames }
 }
 
+/** @esbuild-test */
 export function animateContainerMorph({
   card,
   mountContainer,

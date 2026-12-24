@@ -13,7 +13,7 @@ import {
 } from './read-later-bookmark-lookup'
 import { openHttpLinkFromWidget, type NewTabRecordOpenHandler } from './types'
 
-export interface ReadLaterRowCapabilities {
+interface ReadLaterRowCapabilities {
   safeHttp: boolean
   canOpenSnapshot: boolean
   snapshotDisabledReason: string
@@ -23,6 +23,7 @@ export interface ReadLaterRowCapabilities {
   isPromoted: boolean
 }
 
+/** @esbuild-test */
 export function resolveReadLaterRowCapabilities(
   itemUrl: string,
   liveBookmarkId: string | null | undefined
@@ -55,7 +56,7 @@ const RAIL_ICON_BUTTON_CLASS =
 const RAIL_DELETE_BUTTON_CLASS =
   'inline-flex h-6 w-6 shrink-0 cursor-pointer items-center justify-center rounded-ds-xs text-ds-text-muted transition-colors duration-ds-fast hover:bg-ds-hover hover:text-ds-danger-text focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--ds-accent)] disabled:pointer-events-none disabled:opacity-35'
 
-export interface ReadLaterRowProps {
+interface ReadLaterRowProps {
   item: ReadLaterItem
   liveBookmarkId: string
   openInNewTab: boolean
@@ -69,6 +70,7 @@ export interface ReadLaterRowProps {
   onOpenError: (message: string) => void
 }
 
+/** @esbuild-test */
 export function ReadLaterRow({
   item,
   liveBookmarkId,

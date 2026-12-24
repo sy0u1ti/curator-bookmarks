@@ -45,12 +45,6 @@ function mostScrolledTarget(
   return target
 }
 
-export function readMaxScrollTop(
-  targets: ReadonlyArray<RefObject<HTMLElement | null> | undefined>
-): number {
-  return mostScrolledTarget(targets)?.scrollTop ?? 0
-}
-
 // Reuse the visibility frame. Only the meter needs to repaint when a
 // percentage changes, even in a long, virtualized list.
 export function updateScrollMeter(meter: HTMLElement | null, target: HTMLElement) {

@@ -44,9 +44,6 @@ export const OPTIONS_MODAL_SEARCH_INPUT_CLASS =
 export const OPTIONS_MODAL_RESULTS_CLASS =
   'ds-scrollbar max-h-[360px] overflow-auto rounded-b-ds-sm border border-t-0 border-ds-border-subtle bg-ds-app p-1 [scrollbar-gutter:stable]'
 
-export const FOLDER_PICKER_EMPTY_CLASS =
-  'grid min-h-[92px] place-items-center rounded-ds-sm px-5 py-5 text-center text-sm leading-[1.6] text-ds-text-muted'
-
 export const FOLDER_PICKER_TREE_ROW_CLASS =
   'relative grid min-h-10 grid-cols-[24px_minmax(0,1fr)] items-center gap-1'
 

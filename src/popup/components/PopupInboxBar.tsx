@@ -145,7 +145,7 @@ function retainPopupInboxSubscription(): () => void {
   }
 }
 
-export { isPopupInboxOpen, setPopupInboxOpen, usePopupInboxOpen }
+export { setPopupInboxOpen, usePopupInboxOpen }
 
 export function usePopupInboxPendingCount(): number {
   useEffect(() => retainPopupInboxSubscription(), [])

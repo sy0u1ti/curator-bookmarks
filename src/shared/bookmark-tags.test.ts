@@ -5,7 +5,7 @@ import { setCuratorDataDbFailureForTest } from './repositories/curator-data-db.j
 import {
   __resetBookmarkTagRepositoryForTest,
   BOOKMARK_TAG_NOTES_LIMIT,
-  MAX_BOOKMARK_TAGS,
+  BOOKMARK_TAG_TAGS_LIMIT,
   addManualTagsToBookmarks,
   addManualTagsToBookmarksDetailed,
   appendBookmarkNotes,
@@ -481,8 +481,8 @@ test('addManualTagsToBookmarksDetailed preserves AI tags, detects 12-tag truncat
     now: 1000
   })
 
-  const elevenTags = Array.from({ length: MAX_BOOKMARK_TAGS - 1 }, (_unused, index) => `tag-${index + 1}`)
-  const twelveTags = Array.from({ length: MAX_BOOKMARK_TAGS }, (_unused, index) => `full-${index + 1}`)
+  const elevenTags = Array.from({ length: BOOKMARK_TAG_TAGS_LIMIT - 1 }, (_unused, index) => `tag-${index + 1}`)
+  const twelveTags = Array.from({ length: BOOKMARK_TAG_TAGS_LIMIT }, (_unused, index) => `full-${index + 1}`)
   await saveManualBookmarkTags(nearFullBookmark, elevenTags, 1100)
   await saveManualBookmarkTags(fullBookmark, twelveTags, 1200)
 

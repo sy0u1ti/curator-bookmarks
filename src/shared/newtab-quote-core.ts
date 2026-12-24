@@ -1,14 +1,14 @@
 export const NEWTAB_QUOTE_STORAGE_KEY = 'curatorNewtabQuoteState'
-export const MAX_CUSTOM_NEWTAB_QUOTES = 40
-export const MAX_QUOTE_TEXT_LENGTH = 220
-export const MAX_QUOTE_AUTHOR_LENGTH = 48
+const MAX_CUSTOM_NEWTAB_QUOTES = 40
+const MAX_QUOTE_TEXT_LENGTH = 220
+const MAX_QUOTE_AUTHOR_LENGTH = 48
 const MAX_RAW_CUSTOM_SCAN = 128
 const CONTROL_CHAR_PATTERN = /[\u0000-\u001F\u007F-\u009F\u200B-\u200D\uFEFF]/g
 
-export type NewtabQuoteCategory = 'all' | 'focus' | 'craft' | 'calm' | 'custom'
-export type NewtabQuoteRotationMode = 'daily' | 'manual'
+type NewtabQuoteCategory = 'all' | 'focus' | 'craft' | 'calm' | 'custom'
+type NewtabQuoteRotationMode = 'daily' | 'manual'
 
-export interface NewtabQuoteEntry {
+interface NewtabQuoteEntry {
   id: string
   text: string
   author: string
@@ -17,7 +17,7 @@ export interface NewtabQuoteEntry {
   createdAt?: number
 }
 
-export interface CustomNewtabQuoteRecord {
+interface CustomNewtabQuoteRecord {
   id: string
   text: string
   author: string
@@ -35,15 +35,7 @@ export interface NewtabQuoteState {
   customQuotes: CustomNewtabQuoteRecord[]
 }
 
-export const NEWTAB_QUOTE_CATEGORIES: readonly { id: NewtabQuoteCategory; label: string }[] = [
-  { id: 'all', label: '全部' },
-  { id: 'focus', label: '专注' },
-  { id: 'craft', label: '匠心' },
-  { id: 'calm', label: '静思' },
-  { id: 'custom', label: '我的' }
-]
-
-export const CURATED_NEWTAB_QUOTES: readonly NewtabQuoteEntry[] = [
+const CURATED_NEWTAB_QUOTES: readonly NewtabQuoteEntry[] = [
   { id: 'focus-01', category: 'focus', text: '少做一点，但把每一件做到值得交付。', author: 'Dieter Rams' },
   { id: 'focus-02', category: 'focus', text: '把今天最重要的一件事做完，剩下的都是加分项。', author: '专注清单' },
   { id: 'focus-03', category: 'focus', text: 'Simplicity is about subtracting the obvious and adding the meaningful.', author: 'John Maeda' },
@@ -76,7 +68,7 @@ export const CURATED_NEWTAB_QUOTES: readonly NewtabQuoteEntry[] = [
   { id: 'calm-10', category: 'calm', text: '与其焦虑远方，不如把眼前这一行写好。', author: '日常备忘' }
 ]
 
-export function cleanNewtabQuoteText(raw: unknown, maxLength: number): string {
+function cleanNewtabQuoteText(raw: unknown, maxLength: number): string {
   return String(raw || '')
     .replace(CONTROL_CHAR_PATTERN, ' ')
     .replace(/\s+/g, ' ')
@@ -84,7 +76,7 @@ export function cleanNewtabQuoteText(raw: unknown, maxLength: number): string {
     .slice(0, maxLength)
 }
 
-export function normalizeQuoteDateKey(raw: unknown): string | null {
+function normalizeQuoteDateKey(raw: unknown): string | null {
   if (typeof raw !== 'string') {
     return null
   }
@@ -109,7 +101,7 @@ export function normalizeQuoteDateKey(raw: unknown): string | null {
   return `${match[1]}-${match[2]}-${match[3]}`
 }
 
-export function createDefaultNewtabQuoteState(now = 0): NewtabQuoteState {
+function createDefaultNewtabQuoteState(now = 0): NewtabQuoteState {
   return {
     version: 1,
     updatedAt: now,
@@ -122,7 +114,7 @@ export function createDefaultNewtabQuoteState(now = 0): NewtabQuoteState {
   }
 }
 
-export function isValidNewtabQuoteCategory(value: unknown): value is NewtabQuoteCategory {
+function isValidNewtabQuoteCategory(value: unknown): value is NewtabQuoteCategory {
   return value === 'all' || value === 'focus' || value === 'craft' || value === 'calm' || value === 'custom'
 }
 

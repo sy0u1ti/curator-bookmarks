@@ -25,7 +25,7 @@ export interface WorkspaceMutationOptions {
   now?: number
 }
 
-export const DEFAULT_NEW_TAB_WORKSPACES: NewTabWorkspace[] = [
+const DEFAULT_NEW_TAB_WORKSPACES: NewTabWorkspace[] = [
   {
     id: DEFAULT_NEW_TAB_WORKSPACE_ID,
     name: '固定入口',

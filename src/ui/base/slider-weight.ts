@@ -12,9 +12,9 @@ export interface SliderWeightState {
   detent: number | null
 }
 
-export const SLIDER_DRAG_RESISTANCE_PX = 2
-export const SLIDER_DETENT_CAPTURE_PX = 2
-export const SLIDER_DETENT_RELEASE_PX = 4
+const SLIDER_DRAG_RESISTANCE_PX = 2
+const SLIDER_DETENT_CAPTURE_PX = 2
+const SLIDER_DETENT_RELEASE_PX = 4
 
 export function createSliderWeight(value: number): SliderWeightState {
   return { position: value, value, detent: null }

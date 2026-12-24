@@ -754,7 +754,7 @@ export async function releaseProvisionalClaimWithoutDeleting(
   }
 }
 
-export function canReadBookmarkTree(deps: Pick<EmptyFolderCleanupDeps, 'getBookmarkTree'>): boolean {
+function canReadBookmarkTree(deps: Pick<EmptyFolderCleanupDeps, 'getBookmarkTree'>): boolean {
   return (
     typeof deps.getBookmarkTree === 'function' ||
     (typeof chrome !== 'undefined' && typeof chrome.bookmarks?.getTree === 'function')

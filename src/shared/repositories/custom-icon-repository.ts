@@ -5,6 +5,7 @@ const ICON_REFERENCE_PREFIX = 'curator-icon:v1:'
 const DB_NAME = 'curatorCustomIcons'
 const STORE_NAME = 'images'
 const ORPHAN_STORE = 'orphanedAt'
+/** @esbuild-test */
 export const CUSTOM_ICON_GRACE_MS = 24 * 60 * 60 * 1000
 const textEncoder = new TextEncoder()
 let database: Promise<IDBDatabase> | null = null

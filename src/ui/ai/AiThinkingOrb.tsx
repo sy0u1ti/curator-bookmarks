@@ -7,8 +7,6 @@ import { cx } from '../base/utils'
 // It already pauses offscreen, in hidden tabs and for reduced motion, and caps DPR at 2.
 const ThinkingOrb = lazy(() => import('thinking-orbs').then((module) => ({ default: module.ThinkingOrb })))
 
-export type AiThinkingOrbState = OrbState
-
 export interface AiThinkingOrbProps {
   className?: string
   label?: string

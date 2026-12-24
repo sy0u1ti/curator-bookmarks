@@ -1,4 +1,4 @@
-export const ACTIVE_RESULT_REVEAL_HIDDEN_RATIO = 0
+const ACTIVE_RESULT_REVEAL_HIDDEN_RATIO = 0
 export const ACTIVE_RESULT_REVEAL_MARGIN = 8
 
 export interface ActiveResultRectLike {

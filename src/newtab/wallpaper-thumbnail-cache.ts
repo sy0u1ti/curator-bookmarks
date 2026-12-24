@@ -3,7 +3,7 @@ export interface ThumbnailDimensions {
   height: number
 }
 
-export interface ResolvedGalleryThumbnail {
+interface ResolvedGalleryThumbnail {
   src: string
   isObjectUrl: boolean
 }
@@ -23,7 +23,7 @@ export interface WallpaperThumbnailCacheOptions {
   revokeObjectUrl?: (url: string) => void
 }
 
-export interface AcquireThumbnailOptions {
+interface AcquireThumbnailOptions {
   priority?: 'high' | 'normal'
 }
 
@@ -90,7 +90,7 @@ function createAbortError(): Error {
   return error
 }
 
-export function resolveDefaultThumbnailMaxDimension(): number {
+function resolveDefaultThumbnailMaxDimension(): number {
   const rawDpr =
     typeof globalThis !== 'undefined' &&
     typeof (globalThis as { devicePixelRatio?: number }).devicePixelRatio === 'number' &&
@@ -1073,9 +1073,9 @@ export function createWallpaperThumbnailCache(
 
 export const defaultWallpaperThumbnailCache = createWallpaperThumbnailCache()
 
-export type WallpaperThumbnailRevealState = 'pending' | 'rehydrating' | 'revealed' | 'cached'
+type WallpaperThumbnailRevealState = 'pending' | 'rehydrating' | 'revealed' | 'cached'
 
-export interface WallpaperThumbnailMountDecision {
+interface WallpaperThumbnailMountDecision {
   initialState: WallpaperThumbnailRevealState
   skipReveal: boolean
   directHit: boolean
@@ -1121,7 +1121,7 @@ function touchBoundedSet(set: Set<string>, key: string, maxEntries: number): voi
   }
 }
 
-export function resolveWallpaperThumbnailMountDecision(options: {
+function resolveWallpaperThumbnailMountDecision(options: {
   sourceKey: string
   displaySrc: string
   isObjectUrl: boolean

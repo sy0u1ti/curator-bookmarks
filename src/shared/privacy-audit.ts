@@ -1,7 +1,7 @@
 import { STORAGE_KEYS } from './constants.js'
 import { getLocalStorage, setLocalStorage } from './storage.js'
 
-export type PrivacyAuditFeature =
+type PrivacyAuditFeature =
   | 'ai-naming'
   | 'ai-provider-models'
   | 'ai-connectivity-test'
@@ -10,9 +10,9 @@ export type PrivacyAuditFeature =
   | 'jina-reader'
   | 'availability-check'
 
-export type PrivacyAuditStatus = 'success' | 'error' | 'cancelled' | 'skipped'
+type PrivacyAuditStatus = 'success' | 'error' | 'cancelled' | 'skipped'
 
-export interface PrivacyAuditLogEntry {
+interface PrivacyAuditLogEntry {
   id: string
   createdAt: number
   feature: PrivacyAuditFeature
@@ -44,7 +44,7 @@ export interface PrivacyAuditInput {
   now?: number
 }
 const PRIVACY_AUDIT_LOG_RETENTION_LIMIT = 20
-export const PRIVACY_AUDIT_LOG_RETENTION_MS = 7 * 24 * 60 * 60 * 1000
+const PRIVACY_AUDIT_LOG_RETENTION_MS = 7 * 24 * 60 * 60 * 1000
 
 const FEATURE_LABELS: Record<PrivacyAuditFeature, string> = {
   'ai-naming': '书签智能分析',

@@ -50,14 +50,14 @@ export function normalizeWallpaperMaskStyle(value: unknown): WallpaperMaskStyle 
     : DEFAULT_WALLPAPER_ADJUSTMENTS.style
 }
 
-export function normalizeWallpaperAdjustment(value: unknown, max: number, fallback: number): number {
+function normalizeWallpaperAdjustment(value: unknown, max: number, fallback: number): number {
   if ((typeof value !== 'number' && typeof value !== 'string') || String(value).trim() === '') return fallback
   const numericValue = Number(value)
   if (!Number.isFinite(numericValue)) return fallback
   return Math.round(Math.min(max, Math.max(0, numericValue)))
 }
 
-export function hasWallpaperAdjustmentFields(record: unknown): boolean {
+function hasWallpaperAdjustmentFields(record: unknown): boolean {
   const source = asRecord(record)
   return [...WALLPAPER_ADJUSTMENT_KEYS, ...LEGACY_MASK_KEYS].some(key => Object.hasOwn(source, key))
 }

@@ -12,11 +12,11 @@ export function isOptionsSurface(): boolean {
   return typeof document !== 'undefined' && document.documentElement?.dataset.curatorSurface === 'options'
 }
 
-export function isArchiveSurface(): boolean {
+function isArchiveSurface(): boolean {
   return typeof document !== 'undefined' && document.documentElement?.dataset.curatorSurface === 'archive'
 }
 
-export function isPersistentSurface(): boolean {
+function isPersistentSurface(): boolean {
   return isSidePanelSurface() || isOptionsSurface() || isArchiveSurface()
 }
 

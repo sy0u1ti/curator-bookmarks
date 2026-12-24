@@ -1,10 +1,6 @@
 const DEFAULT_TEXT_COMPRESSION_MIN_CHARS = 512
 const DEFAULT_JSON_COMPRESSION_MIN_BYTES = 1024
 
-export function isGzipStreamSupported(): boolean {
-  return typeof CompressionStream === 'function' && typeof DecompressionStream === 'function'
-}
-
 export async function compressUtf8Gzip(
   text: string,
   minChars = DEFAULT_TEXT_COMPRESSION_MIN_CHARS

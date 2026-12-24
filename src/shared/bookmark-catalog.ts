@@ -11,7 +11,7 @@ import type {
 
 const BOOKMARK_CATALOG_VERSION_PREFIX = 'bookmark-catalog-v2'
 
-export interface BookmarkCatalogSnapshotState {
+interface BookmarkCatalogSnapshotState {
   settings: ContentSnapshotSettings | null
   index: ContentSnapshotIndex | null
 }

@@ -27,7 +27,7 @@ import { useOptionsFocusTargetRef } from './options-focus-target-store.js'
 
 const CLEAR_FULL_TEXT_FOCUS_TARGET_ID = 'storage-clear-full-text-button'
 
-export interface StorageManagementConfirmationRequest {
+interface StorageManagementConfirmationRequest {
   title: string
   copy: string
   confirmLabel: string

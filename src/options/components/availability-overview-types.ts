@@ -15,7 +15,7 @@ export interface AvailabilityDecisionMetricsState {
   recovered: string
 }
 
-export interface AvailabilityFilterButtonViewModel {
+interface AvailabilityFilterButtonViewModel {
   active: boolean
   count: number
   filter: string
@@ -26,7 +26,7 @@ export interface AvailabilityFiltersState {
   filters: AvailabilityFilterButtonViewModel[]
 }
 
-export type AvailabilityPanelAction =
+type AvailabilityPanelAction =
   | 'clear-selection'
   | 'delete-failed'
   | 'delete-selected'

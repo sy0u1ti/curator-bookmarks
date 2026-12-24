@@ -19,7 +19,7 @@ interface InFlightEntry<V> {
   keyVersion: number
 }
 
-export interface MemoryCacheLoadOptions {
+interface MemoryCacheLoadOptions {
   forceRefresh?: boolean
   staleWhileRevalidate?: boolean
 }

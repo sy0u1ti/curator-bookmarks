@@ -61,10 +61,7 @@ import { finishDormantRecycle, RECYCLE_RESTORE_SCOPE_CHANGED, recycleReplacement
 import { setLocalStorage, withLocalStorageTransaction } from './storage.js'
 import { BOOKMARK_ROUTING_RULES_STORAGE_KEY } from './domain-rules.js'
 import { resolveCustomIcons } from './repositories/custom-icon-repository.js'
-import {
-  AUTO_CLEAN_ON_CREATE_STORAGE_KEY,
-  AUTO_CLEAN_URL_ON_CREATE_STORAGE_KEY
-} from './url-cleaner.js'
+import { AUTO_CLEAN_ON_CREATE_STORAGE_KEY } from './url-cleaner.js'
 
 const AUTO_BACKUP_DB_NAME = 'curatorBookmarkHeavyUserData'
 const AUTO_BACKUP_DB_VERSION = 2
@@ -1759,7 +1756,7 @@ test('backup storage key mappings stay in sync with source module constants', ()
     bookmarkPeekEnabled: BOOKMARK_PEEK_ENABLED_STORAGE_KEY,
     recentTargetFolderIds: STORAGE_KEYS.recentTargetFolderIds
   })
-  assert.equal(AUTO_CLEAN_URL_ON_CREATE_STORAGE_KEY, AUTO_CLEAN_ON_CREATE_STORAGE_KEY)
+  assert.equal(AUTO_CLEAN_ON_CREATE_STORAGE_KEY, 'curatorAutoCleanUrlOnCreate')
 })
 
 test('auto recovery point restore rolls back newer modified manual tags and notes', async () => {
