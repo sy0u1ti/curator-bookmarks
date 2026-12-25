@@ -6,7 +6,6 @@ import Crypto from '../Crypto'
 import {
   AuthenticationError,
   CancelledSyncError,
-  DecryptionError,
   FileUnreadableError,
   HttpError,
   InvalidUrlError,
@@ -89,6 +88,8 @@ export default class S3Adapter extends CachingAdapter {
       username: '',
       password: '',
       bookmark_file: 'bookmarks.xbel',
+      // the folder of the file to sync instead of all of it: a path like '/a/b'
+      bookmark_file_folder: '',
       bookmark_file_type: 'xbel',
       passphrase: '',
       allowNetwork: false,
@@ -294,6 +295,19 @@ export default class S3Adapter extends CachingAdapter {
     throw new HttpError(res.status, method)
   }
 
+  /**
+   * The strong form of an ETag from a GET, for use in If-Match. Proxies that
+   * compress the response (Cloudflare in front of R2, nginx' gzip) mark the
+   * ETag weak by prefixing W/ but keep its value, and If-Match compares
+   * strongly, so the weak tag would never match (#2451). Keeping the value is
+   * what these proxies do, not what RFC 9110 requires; should a server send a
+   * weak tag with a different value, the write fails with 412 just as it would
+   * with the weak tag.
+   */
+  static toStrongEtag(etag: string | undefined): string | null {
+    return etag ? etag.replace(/^W\//, '') : null
+  }
+
   static isConditionUnsupported(res: IS3Response): boolean {
     return res.status === 501 || (res.status === 400 && S3Adapter.getErrorCode(res) === 'NotImplemented')
   }
@@ -345,7 +359,7 @@ export default class S3Adapter extends CachingAdapter {
         throw new ResourceLockedError()
       }
       // The lock is stale: take it over, unless someone else beats us to it
-      await this.setLock({ ifMatch: res.headers['etag'] })
+      await this.setLock({ ifMatch: S3Adapter.toStrongEtag(res.headers['etag']) })
     } else if (res.status === 404) {
       await this.setLock({ ifNoneMatch: true })
     } else {
@@ -421,20 +435,11 @@ export default class S3Adapter extends CachingAdapter {
       throw new HttpError(res.status, 'GET')
     }
 
-    this.remoteEtag = res.headers['etag'] || null
+    this.remoteEtag = S3Adapter.toStrongEtag(res.headers['etag'])
     let xmlDocText = res.data
 
     if (this.server.passphrase) {
-      try {
-        const json = JSON.parse(xmlDocText)
-        xmlDocText = await Crypto.decryptAES(this.server.passphrase, json.ciphertext, json.salt)
-      } catch (e) {
-        if (xmlDocText && (xmlDocText.includes('<?xml version="1.0" encoding="UTF-8"?>') || xmlDocText.includes('<!DOCTYPE NETSCAPE-Bookmark-file-1>'))) {
-          // not encrypted, yet => noop
-        } else {
-          throw new DecryptionError()
-        }
-      }
+      xmlDocText = await this.decryptFile(xmlDocText, null, (text) => text.includes('<?xml version="1.0" encoding="UTF-8"?>') || text.includes('<!DOCTYPE NETSCAPE-Bookmark-file-1>'))
     }
     if (!xmlDocText || (!xmlDocText.includes('<?xml version="1.0" encoding="UTF-8"?>') && !xmlDocText.includes('<!DOCTYPE NETSCAPE-Bookmark-file-1>'))) {
       throw new FileUnreadableError()
@@ -457,13 +462,13 @@ export default class S3Adapter extends CachingAdapter {
         if (!xmlDocText.includes('<?xml version="1.0" encoding="UTF-8"?>')) {
           throw new FileUnreadableError()
         }
-        this.bookmarksCache = XbelSerializer.deserialize(xmlDocText)
+        this.loadFileTree(XbelSerializer.deserialize(xmlDocText))
         break
       case 'html':
         if (!xmlDocText.includes('<!DOCTYPE NETSCAPE-Bookmark-file-1>')) {
           throw new FileUnreadableError()
         }
-        this.bookmarksCache = Html.deserialize(xmlDocText)
+        this.loadFileTree(Html.deserialize(xmlDocText))
         break
       default:
         throw new Error('Invalid bookmark file type')
@@ -554,10 +559,11 @@ export default class S3Adapter extends CachingAdapter {
     try {
       this.bookmarksCache = this.bookmarksCache.clone(false)
       const newTreeHash = await this.bookmarksCache.hash(this.hashSettings)
-      if (newTreeHash !== this.initialTreeHash) {
+      if (newTreeHash !== this.initialTreeHash || this.mustWriteFile()) {
+        const fileTree = this.getFileTree()
         let content = this.server.bookmark_file_type === 'xbel'
-          ? createXBEL(this.bookmarksCache, this.highestId)
-          : createHTML(this.bookmarksCache, this.highestId)
+          ? createXBEL(fileTree, this.highestId)
+          : createHTML(fileTree, this.highestId)
         if (this.server.passphrase) {
           const salt = Crypto.bufferToHexstr(Crypto.getRandomBytes(64))
           const ciphertext = await Crypto.encryptAES(this.server.passphrase, content, salt)
@@ -576,6 +582,7 @@ export default class S3Adapter extends CachingAdapter {
           throw new RemoteFileChangedError()
         }
         this.remoteEtag = res.headers['etag'] || null
+        this.onFileWritten()
       } else {
         Logger.log('No changes to the server version necessary')
       }

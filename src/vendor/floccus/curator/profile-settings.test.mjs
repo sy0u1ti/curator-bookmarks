@@ -83,6 +83,125 @@ test('Dropbox binds the account locally and rejects a different ID before replac
     }
   }))
 
+test('changing the encryption passphrase, and only that, forgets that the file was encrypted', () =>
+  withEngine(async (engine, stored) => {
+    const key = 'curatorSync:accounts'
+    const saved = id => JSON.parse(stored[key])[id]
+    const mark = id => {
+      const accounts = JSON.parse(stored[key])
+      accounts[id].e2eeFile = 'marked'
+      stored[key] = JSON.stringify(accounts)
+    }
+    const base = { localRoot: '2', url: 'https://fixture.invalid/', bookmark_file: 'a.xbel', enabled: false, syncIntervalEnabled: false }
+    for (const [type, extra, field, unrelated] of [
+      ['webdav', { username: 'qa', password: 'login', passphrase: 'one' }, 'passphrase', { password: 'new-login' }],
+      ['s3', { bucket: 'qa', username: 'qa', password: 'login', passphrase: 'one' }, 'passphrase', { password: 'new-login' }],
+      ['google-drive', { refreshToken: 'token', password: 'one' }, 'password', { label: 'Renamed' }],
+      ['dropbox', { refreshToken: 'token', dropboxAccountId: 'dbid:qa', password: 'one' }, 'password', { label: 'Renamed' }],
+    ]) {
+      const id = await engine.createProfile({ ...base, ...extra, type })
+      for (const value of ['two', '']) {
+        mark(id)
+        await engine.updateProfile(id, unrelated)
+        assert.equal(saved(id).e2eeFile, 'marked', type)
+        await engine.updateProfile(id, { [field]: value })
+        assert.equal(saved(id).e2eeFile, null, `${type} ${field}=${value}`)
+      }
+      mark(id)
+      const view = (await engine.listProfiles()).find(profile => profile.id === id)
+      assert.equal('e2eeFile' in view.data, false)
+      if (type === 'dropbox') assert.equal(saved(id).dropboxAccountId, 'dbid:qa')
+    }
+  }))
+
+test('a folder inside the bookmarks file is validated, redacted and resets the profile only when it changes', () =>
+  withEngine(async (engine, stored) => {
+    const settings = { type: 'webdav', localRoot: '2', url: 'https://fixture.invalid/', bookmark_file: 'a.xbel', enabled: false, syncIntervalEnabled: false }
+    const invalid = { message: '文件内文件夹需要以“/”开头，且不能以“/”结尾。' }
+    for (const bookmark_file_folder of ['工作', '/工作/', '工作/', '//']) {
+      await assert.rejects(engine.createProfile({ ...settings, bookmark_file_folder }), invalid)
+      await assert.rejects(engine.importProfiles([{ ...settings, bookmark_file_folder }]), invalid)
+    }
+    const id = await engine.createProfile({ ...settings, bookmark_file_folder: ' /工作/文档 ' })
+    const cacheKey = `curatorSync:bookmarks[${id}].cache`
+    const folder = () => JSON.parse(stored['curatorSync:accounts'])[id].bookmark_file_folder
+    assert.equal(folder(), '/工作/文档')
+    const resets = async bookmark_file_folder => {
+      stored[cacheKey] = 'from the last sync'
+      await engine.updateProfile(id, { bookmark_file_folder })
+      return stored[cacheKey] !== 'from the last sync'
+    }
+    assert.equal(await resets('/工作/文档'), false)
+    await assert.rejects(resets('工作'), invalid)
+    assert.equal(stored[cacheKey], 'from the last sync')
+    assert.equal(await resets('/个人'), true)
+    assert.equal(await resets(''), true)
+    assert.equal(await resets('/'), false)
+    assert.equal(await resets('/工作/文档'), true)
+    const [exported] = await engine.exportProfiles([id])
+    assert.equal(exported.bookmark_file_folder, '/工作/文档')
+    stored['curatorSync:logs'] = [JSON.stringify({ bookmark_file_folder: '/别处', e2eeFile: '["webdav","https://fixture.invalid/","a.xbel"]' }), 'at /工作/文档']
+    assert.doesNotMatch((await engine.getLogs(true)).join(' '), /工作|别处|a\.xbel/)
+  }))
+
+test('a folder setting that is not text is refused everywhere before anything is stored or requested', async () => {
+  const originalFetch = globalThis.fetch
+  let requests = 0
+  globalThis.fetch = async () => { requests++; return new Response('', { status: 207 }) }
+  try {
+    await withEngine(async (engine, stored) => {
+      const settings = { localRoot: '2', bookmark_file: 'a.xbel', enabled: false, syncIntervalEnabled: false }
+      const services = [
+        { ...settings, type: 'webdav', url: 'https://fixture.invalid/' },
+        { ...settings, type: 's3', url: 'https://fixture.invalid/', bucket: 'qa', username: 'key', password: 'secret' },
+      ]
+      const invalid = { message: '文件内文件夹需要以“/”开头，且不能以“/”结尾。' }
+      const ids = []
+      for (const service of services) ids.push(await engine.createProfile({ ...service, bookmark_file_folder: '/Work' }))
+      const before = structuredClone(stored)
+      for (const bookmark_file_folder of [false, {}, ['/Work'], 123, null, 'bad/']) {
+        for (const [index, service] of services.entries()) {
+          const input = { ...service, bookmark_file_folder }
+          await assert.rejects(engine.createProfile(input), invalid)
+          await assert.rejects(engine.updateProfile(ids[index], { bookmark_file_folder }), invalid)
+          await assert.rejects(engine.importProfiles([service, input]), invalid)
+          await assert.rejects(engine.testConnection(input), invalid)
+          await assert.rejects(engine.testConnection({ bookmark_file_folder }, ids[index]), invalid)
+        }
+      }
+      assert.equal(requests, 0)
+      assert.deepEqual(stored, before)
+
+      await engine.updateProfile(ids[0], { bookmark_file_folder: undefined })
+      const saved = () => JSON.parse(stored['curatorSync:accounts'])
+      assert.equal(saved()[ids[0]].bookmark_file_folder, '/Work', 'an absent field leaves the setting alone')
+      const legacy = await engine.importProfiles([services[0], { ...services[0], bookmark_file_folder: '/Work' }])
+      assert.deepEqual(legacy.ids.map(id => saved()[id].bookmark_file_folder || ''), ['', '/Work'])
+      await engine.testConnection({ ...services[0], bookmark_file_folder: '/Work' })
+      assert.equal(requests, 1)
+    })
+  } finally {
+    globalThis.fetch = originalFetch
+  }
+})
+
+test('an export never contains the bookkeeping of this device', () =>
+  withEngine(async (engine, stored) => {
+    const key = 'curatorSync:accounts'
+    const id = await engine.createProfile({ type: 'webdav', localRoot: 'tabs', url: 'https://fixture.invalid/', bookmark_file: 'a.xbel', enabled: false, syncIntervalEnabled: false })
+    const accounts = JSON.parse(stored[key])
+    Object.assign(accounts[id], { e2eeFile: 'e2ee-test', rematchTabs: true })
+    stored[key] = JSON.stringify(accounts)
+    const view = (await engine.listProfiles()).find(profile => profile.id === id)
+    const [exported] = await engine.exportProfiles([id])
+    for (const data of [view.data, exported]) {
+      assert.equal('e2eeFile' in data, false)
+      assert.equal('rematchTabs' in data, false)
+      assert.equal(data.bookmark_file, 'a.xbel')
+    }
+    assert.equal(JSON.parse(stored[key])[id].e2eeFile, 'e2ee-test', 'the profile itself stays protected')
+  }))
+
 test('Linkwarden order defaults and explicit settings survive creation, updates, export and import', () =>
   withEngine(async (engine, stored) => {
     const settings = {

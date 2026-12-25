@@ -443,6 +443,18 @@ export class XbelParseError extends FloccusError {
   }
 }
 
+/**
+ * Curator: the file already uses the highest id there can be, so there is none
+ * left for a new item. Recreating the file, as E047 advises, numbers it afresh.
+ */
+export class FileIdsExhaustedError extends XbelParseError {
+  constructor() {
+    super()
+    this.message = 'E047: The bookmarks file uses the highest possible id, so no new item can be added to it. You can try removing the file on the server to let floccus recreate it. Make sure to take a backup first.'
+    Object.setPrototypeOf(this, FileIdsExhaustedError.prototype)
+  }
+}
+
 export class MappingFailureError extends FloccusError {
   public readonly code = 48
   public id: string
@@ -545,6 +557,14 @@ export class DropboxAmbiguousFileError extends FloccusError {
     super(`E058: Found multiple files with the name of your bookmarks file in your Dropbox: ${paths.join(', ')}`)
     this.paths = paths
     Object.setPrototypeOf(this, DropboxAmbiguousFileError.prototype)
+  }
+}
+
+export class UnexpectedPlaintextFileError extends FloccusError {
+  public readonly code = 62
+  constructor() {
+    super('E062: The bookmarks file on the server is not encrypted anymore, although this profile has synced it encrypted before. Somebody without your passphrase may have replaced it. If you removed the encryption on purpose, remove the passphrase from this profile too.')
+    Object.setPrototypeOf(this, UnexpectedPlaintextFileError.prototype)
   }
 }
 

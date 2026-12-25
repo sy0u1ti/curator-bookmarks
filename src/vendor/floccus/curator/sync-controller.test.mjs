@@ -106,6 +106,32 @@ test('a burst of changes coalesces to one action using the current mode', () => 
   assert.deepEqual(calls, [{ id: 'qa', action: 'sync' }])
 }))
 
+test('after a restart a tab profile is rematched, not reset, once the restored tabs have settled', () => scenario(async ({ controller, account, data, calls, timers, flush }) => {
+  globalThis.__curatorControllerTest.Account.getAllAccounts = async () => [account]
+  account.init = () => assert.fail('the cache must survive the restart')
+  Object.assign(data, { localRoot: 'tabs', syncOnStartupEnabled: true, enabled: false })
+  await controller.onStartup()
+  assert.equal(data.rematchTabs, true)
+  assert.deepEqual(calls, [], 'the session is still being restored')
+  for (let index = 0; index < 3; index++) await controller.onTabsChange()
+  assert.equal(timers.size, 1)
+  await flush()
+  assert.deepEqual(calls, [{ id: 'qa', action: 'sync' }], 'a startup sync must not depend on syncing after changes')
+  await controller.onTabsChange()
+  assert.equal(timers.size, 0, 'later tab changes follow the profile settings again')
+
+  calls.length = 0
+  await controller.onStartup()
+  await controller.cancelSync(account.id, true)
+  await flush()
+  assert.deepEqual(calls, [])
+
+  Object.assign(data, { localRoot: 'folder', rematchTabs: undefined })
+  await controller.onStartup()
+  assert.equal(data.rematchTabs, undefined)
+  assert.deepEqual(calls, [{ id: 'qa', action: 'sync' }], 'a bookmark profile starts right away')
+}))
+
 async function runningScenario(run) {
   const previous = globalThis.__curatorControllerTest
   const data = {

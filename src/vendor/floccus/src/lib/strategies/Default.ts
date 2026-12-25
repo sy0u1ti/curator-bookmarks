@@ -39,7 +39,9 @@ import { isTest } from '../isTest'
 import type { IContinuationDiffUpdate, IContinuationUpdate, TContinuationMember } from '../Continuation'
 
 // Tests have to be reproducible
-export const ACTION_CONCURRENCY = isTest ? 1 : 5
+export function actionConcurrency(): number {
+  return isTest() ? 1 : 5
+}
 
 /**
  * How often the sync may persist its progress, in milliseconds.
@@ -580,7 +582,7 @@ export default class SyncProcess {
   protected queueProgressUpdate(progress: number, actionsDone?: number): void {
     // Diagnostic: skip throttled progress callback under test so timer-driven
     // cache/mappings persistence doesn't race with in-flight sync mutations.
-    if (isTest) return
+    if (isTest()) return
     void this.throttledProgressCb(progress, actionsDone).catch((er) => {
       if (er instanceof CanceledError) {
         return
@@ -1188,8 +1190,6 @@ export default class SyncProcess {
     if (!this.serverTreeRoot) {
       Logger.log('Retrieving server tree')
       const serverTreeRoot = await this.server.getBookmarksTree()
-      Logger.log('Filtering out invalid server bookmarks')
-      this.filterOutInvalidBookmarks(serverTreeRoot)
 
       if (this.canceled) {
         throw new CancelledSyncError()
@@ -1202,6 +1202,31 @@ export default class SyncProcess {
         Logger.log('Loading sparse tree as necessary')
         // Load sparse tree
         await this.loadChildren(serverTreeRoot, mappingsSnapshot, true)
+      }
+
+      // Filter only now that the sparse tree is loaded: filtering earlier
+      // would miss everything loadChildren pulls in.
+      Logger.log('Filtering out invalid server bookmarks')
+      this.filterOutInvalidBookmarks(serverTreeRoot)
+      // The local tree and the cache are stripped of what the server doesn't
+      // accept (see above), so a bookmark of that kind that is on the server
+      // anyway (put there by an older server version or an import) would look
+      // like a server creation on every sync and be created locally again and
+      // again (#2465). Leave it out on this side as well.
+      Logger.log('Filtering out server bookmarks the server does not accept')
+      const ignoredServer: Bookmark<typeof ItemLocation.SERVER>[] = []
+      filterUnacceptedBookmarks(serverTreeRoot, (bm) => {
+        const accepted = this.server.acceptsBookmark(bm)
+        if (!accepted) {
+          ignoredServer.push(bm as Bookmark<typeof ItemLocation.SERVER>)
+        }
+        return accepted
+      })
+      if (ignoredServer.length) {
+        Logger.log(
+          `Ignoring ${ignoredServer.length} server bookmarks the server does not accept:`,
+          ignoredServer.map((bm) => ({ id: bm.id, title: bm.title, url: bm.url }))
+        )
       }
       this.serverTreeRoot = serverTreeRoot
     }
@@ -1401,7 +1426,11 @@ export default class SyncProcess {
   async getDiffs():Promise<{localScanResult:ScanResult<typeof ItemLocation.LOCAL, TItemLocation>, serverScanResult:ScanResult<typeof ItemLocation.SERVER, TItemLocation>}> {
     const mappingsSnapshot = this.mappings.getSnapshot()
 
-    const isUsingTabs = await this.localTree.isUsingBrowserTabs?.()
+    // Tab windows and groups are not matched by title here: a window's title is
+    // its position, which shifts as soon as another window closes, so a stale
+    // cache entry would take the place of a window that is still there. Their
+    // ids only change across a browser restart, and the cache and mappings are
+    // carried over to the new ones before the next sync (see TabRematch).
 
     // Since we have the cache available, Diff cache and both trees..
     const localScanner = new Scanner(
@@ -1423,10 +1452,6 @@ export default class SyncProcess {
           return true
         }
 
-        // We also allow canMergeWith for folders here, if we're dealing with tabs, because Window IDs are not stable
-        if (isUsingTabs && oldItem.type === 'folder' && oldItem.canMergeWith(newItem)) {
-          return true
-        }
         return false
       },
       this.hashSettings,
@@ -1453,11 +1478,6 @@ export default class SyncProcess {
 
         //  We also allow canMergeWith here for bookmarks, because e.g. for NextcloudFolders the id of moved bookmarks changes (because their id is "<bookmarkID>;<folderId>")
         if (oldItem.type === 'bookmark' && newItem.type === 'bookmark' && oldItem.canMergeWith(newItem)) {
-          return true
-        }
-
-        // We also allow canMergeWith here for folders, if we're dealing with tabs, because Window IDs are not stable
-        if (isUsingTabs && oldItem.type === 'folder' && newItem.type === 'folder' && oldItem.canMergeWith(newItem)) {
           return true
         }
 
@@ -1529,7 +1549,7 @@ export default class SyncProcess {
       }
 
       targetPlan.REMOVE.commit(action)
-    }, ACTION_CONCURRENCY)
+    }, actionConcurrency())
 
     const findChainCacheForCreations = {}
     await Parallel.each(sourceScanResult.CREATE.getActions(), async(action) => {
@@ -1586,7 +1606,7 @@ export default class SyncProcess {
       }
 
       targetPlan.CREATE.commit(action)
-    }, ACTION_CONCURRENCY)
+    }, actionConcurrency())
 
     await Parallel.each(sourceScanResult.MOVE.getActions(), async(action) => {
       if (targetLocation === this.masterLocation) {
@@ -1783,7 +1803,7 @@ export default class SyncProcess {
       }
 
       targetPlan.UPDATE.commit(action)
-    }, ACTION_CONCURRENCY)
+    }, actionConcurrency())
 
     const findChainCacheForReorders = {}
     await Parallel.each(sourceScanResult.REORDER.getActions(), async(action) => {
@@ -1802,7 +1822,7 @@ export default class SyncProcess {
       }
 
       targetPlan.REORDER.commit(action)
-    }, ACTION_CONCURRENCY)
+    }, actionConcurrency())
 
     return targetPlan
   }
@@ -1821,7 +1841,7 @@ export default class SyncProcess {
       await Parallel.each(
         createActions,
         (action) => this.executeCreate(resource, action, targetLocation, planStage2.CREATE, reorders, donePlan),
-        ACTION_CONCURRENCY
+        actionConcurrency()
       )
       createActions = planStage2.CREATE.getActions()
 
@@ -1835,7 +1855,7 @@ export default class SyncProcess {
     await Parallel.each(
       planStage2.UPDATE.getActions(),
       (action) => this.executeUpdate(resource, action, targetLocation, planStage2.UPDATE, donePlan),
-      ACTION_CONCURRENCY
+      actionConcurrency()
     )
   }
 
@@ -1857,7 +1877,7 @@ export default class SyncProcess {
         Logger.log('Starting new batch of concurrent MOVEs with size ' + batch.length)
         return Parallel.each(batch, (action) => {
           return this.executeUpdate(resource, action, targetLocation, planStage3.MOVE, donePlan)
-        }, ACTION_CONCURRENCY)
+        }, actionConcurrency())
       },
       1
     )
@@ -1869,7 +1889,7 @@ export default class SyncProcess {
     Logger.log(targetLocation + ': executing REMOVEs')
     await Parallel.each(planStage3.REMOVE.getActions(), (action) => {
       return this.executeRemove(resource, action, targetLocation, planStage3.REMOVE, donePlan)
-    }, ACTION_CONCURRENCY)
+    }, actionConcurrency())
   }
 
   /**
@@ -2556,7 +2576,7 @@ export default class SyncProcess {
       }
       reorderings.retract(action)
       await this.updateProgress()
-    }, isUsingTabs ? 1 : ACTION_CONCURRENCY)
+    }, isUsingTabs ? 1 : actionConcurrency())
     return applied
   }
 

@@ -18,7 +18,7 @@ const shim = name => path.join(directory, 'shims', name)
 
 export const SYNC_ENGINE_ENTRY = path.join(directory, 'engine.ts')
 
-const hostPlugin = {
+export const hostPlugin = {
   name: 'curator-sync-engine-host',
   setup(builder) {
     // The mobile app's plugins and its half of the code base
@@ -30,6 +30,8 @@ const hostPlugin = {
         `${args.path} belongs to the floccus mobile app`
       )}) } })`,
     }))
+    // Small libraries of which floccus uses a function or two
+    builder.onResolve({ filter: /^(?:js-base64|p-queue)$/ }, args => ({ path: shim(args.path + '.ts') }))
     // Node's util, floccus' package.json and floccus' own OAuth clients
     builder.onResolve({ filter: /^to-buffer$/ }, args =>
       /[\\/]sha\.js[\\/]hash\.js$/.test(args.importer) ? { path: shim('to-buffer.ts') } : undefined)
@@ -45,6 +47,13 @@ const sharedWorkerModules = {
   setup(builder) {
     builder.onResolve({ filter: /^(?:htmlparser2|.*\/curator\/git-runtime)$/ }, args => ({
       path: args.path, namespace: 'curator-worker',
+    }))
+    // The engine only accepts real services; the in-memory servers are for the Node tests
+    builder.onResolve({ filter: /\/adapters\/Fake(?:FileSnapshot|NcBookmarks)?$/ }, args => ({
+      path: args.path, namespace: 'curator-test-adapter',
+    }))
+    builder.onLoad({ filter: /.*/, namespace: 'curator-test-adapter' }, () => ({
+      contents: 'throw new Error("Test adapters are not part of the worker"); export default undefined',
     }))
     builder.onLoad({ filter: /.*/, namespace: 'curator-worker' }, args => ({
       contents: args.path === 'htmlparser2'

@@ -24,6 +24,17 @@ export const SYNC_PENDING_NOTIFICATION_PREFIX = 'curator-sync-pending-'
 export const SYNC_RUN_LOCK = 'curator:bookmark-sync-run'
 
 export const SYNC_TABS_ROOT = 'tabs'
+/** Shown by the editor, the import check and the engine alike */
+export const SYNC_FILE_FOLDER_INVALID_TEXT = '文件内文件夹需要以“/”开头，且不能以“/”结尾。'
+
+/** A folder inside the bookmarks file: absent, empty or `/` for the whole file, otherwise a path like `/a/b`. */
+export function isValidSyncFileFolder(value: unknown): boolean {
+  if (value === undefined) return true
+  if (typeof value !== 'string') return false
+  const path = value.trim()
+  return !path || path === '/' || (path.startsWith('/') && !path.endsWith('/'))
+}
+
 export const SYNC_STALE_MS = 2 * 24 * 60 * 60 * 1000
 
 export const SYNC_SECRET_FIELDS = ['password', 'passphrase', 'refreshToken'] as const
@@ -61,6 +72,7 @@ export interface SyncProfileData {
   includeCredentials?: boolean
   allowRedirects?: boolean
   bookmark_file?: string
+  bookmark_file_folder?: string
   bookmark_file_type?: 'xbel' | 'html'
   branch?: string
   region?: string

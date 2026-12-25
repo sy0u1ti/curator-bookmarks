@@ -1,6 +1,8 @@
 import { requestSync } from '../../shared/sync/sync-messages.js'
 import { isBackgroundRuntimeError } from '../../shared/background-runtime.js'
 import {
+  isValidSyncFileFolder,
+  SYNC_FILE_FOLDER_INVALID_TEXT,
   SYNC_TABS_ROOT,
   SYNC_STALE_MS,
   type SyncAdapterType,
@@ -13,12 +15,13 @@ import {
 } from '../../shared/sync/sync-contract.js'
 
 type SyncTextField =
-  | 'url' | 'username' | 'password' | 'serverRoot' | 'serverFolder' | 'bookmark_file' | 'branch' | 'region' | 'bucket'
+  | 'url' | 'username' | 'password' | 'serverRoot' | 'serverFolder' | 'bookmark_file' | 'bookmark_file_folder' | 'branch' | 'region' | 'bucket'
 
 export interface SyncFieldSpec {
   key: SyncTextField
   label: string
   placeholder?: string
+  description?: string
   secret?: boolean
 }
 
@@ -44,6 +47,12 @@ const url = (label: string, placeholder = 'https://'): SyncFieldSpec => ({ key: 
 const user = (label = '用户名'): SyncFieldSpec => ({ key: 'username', label })
 const secret = (label = '密码'): SyncFieldSpec => ({ key: 'password', label, secret: true })
 const file: SyncFieldSpec = { key: 'bookmark_file', label: '书签文件', placeholder: 'bookmarks.xbel' }
+const fileFolder: SyncFieldSpec = {
+  key: 'bookmark_file_folder',
+  label: '文件内文件夹',
+  placeholder: '留空同步整个文件，如 /工作/文档',
+  description: '仅同步书签文件中的这一个文件夹（例如 /工作/文档），不影响文件内的其他内容。不存在的文件夹会自动创建。留空则同步整个文件。'
+}
 const FILE_DEFAULTS: SyncProfileInput = { bookmark_file: 'bookmarks.xbel', bookmark_file_type: 'xbel' }
 
 export const SYNC_ADAPTERS: Record<SyncAdapterType, SyncAdapterSpec> = {
@@ -64,29 +73,29 @@ export const SYNC_ADAPTERS: Record<SyncAdapterType, SyncAdapterSpec> = {
   },
   webdav: {
     label: 'WebDAV',
-    fields: [url('WebDAV 地址'), user(), secret(), file],
+    fields: [url('WebDAV 地址'), user(), secret(), file, fileFolder],
     file: true, passphraseField: 'passphrase', clientCert: true, redirects: true, testable: true, defaults: FILE_DEFAULTS
   },
   s3: {
     label: 'S3 兼容存储',
     fields: [
       url('服务地址', 'https://s3.amazonaws.com/'), { key: 'region', label: '区域', placeholder: 'us-east-1' },
-      { key: 'bucket', label: '存储桶' }, user('Access Key'), secret('Secret Key'), file
+      { key: 'bucket', label: '存储桶' }, user('Access Key'), secret('Secret Key'), file, fileFolder
     ],
     file: true, passphraseField: 'passphrase', clientCert: false, redirects: false, testable: true,
     defaults: { ...FILE_DEFAULTS, url: 'https://s3.amazonaws.com/', region: 'us-east-1', pathStyle: true }
   },
   git: {
     label: 'Git',
-    fields: [url('仓库地址', 'https://example.org/repo.git'), user(), secret('密码或令牌'), { key: 'branch', label: '分支', placeholder: 'main' }, file],
+    fields: [url('仓库地址', 'https://example.org/repo.git'), user(), secret('密码或令牌'), { key: 'branch', label: '分支', placeholder: 'main' }, file, fileFolder],
     file: true, clientCert: true, redirects: true, testable: false, defaults: { ...FILE_DEFAULTS, branch: 'main' }
   },
   'google-drive': {
-    label: 'Google Drive', fields: [file], file: false, passphraseField: 'password', oauth: 'google-drive',
+    label: 'Google Drive', fields: [file, fileFolder], file: false, passphraseField: 'password', oauth: 'google-drive',
     clientCert: false, redirects: false, testable: false, defaults: { bookmark_file: 'bookmarks.xbel' }
   },
   dropbox: {
-    label: 'Dropbox', fields: [file], file: false, passphraseField: 'password', oauth: 'dropbox',
+    label: 'Dropbox', fields: [file, fileFolder], file: false, passphraseField: 'password', oauth: 'dropbox',
     clientCert: false, redirects: false, testable: false, defaults: { bookmark_file: 'bookmarks.xbel' }
   }
 }
@@ -198,7 +207,8 @@ const PRE_WRITE_SYNC_IMPORT_ERRORS: ReadonlySet<string> = new Set([
   '文件包含不支持的同步方式，未导入任何配置。', '请填写有效的服务器地址。',
   '服务器地址需要以 http:// 或 https:// 开头。', '书签文件路径不能为空，也不能以“/”开头或结尾。',
   '书签文件名不能包含“/”。', '请填写存储桶名称，且不能包含“/”。',
-  '请把服务地址中的占位符替换为你的账号。', '服务器文件夹需要以“/”开头，且不能以“/”结尾。'
+  '请把服务地址中的占位符替换为你的账号。', '服务器文件夹需要以“/”开头，且不能以“/”结尾。',
+  SYNC_FILE_FOLDER_INVALID_TEXT
 ])
 
 export const SYNC_IMPORT_UNCONFIRMED_TEXT = '未收到导入回执，请先刷新列表核对结果，再决定是否重新导入。'
@@ -253,6 +263,9 @@ export async function parseSyncImportFile(file: File): Promise<Record<string, un
       if (spec.oauth && filePath.includes('/')) {
         throw new Error('书签文件名不能包含“/”。')
       }
+    }
+    if (!isValidSyncFileFolder(item.bookmark_file_folder)) {
+      throw new Error(SYNC_FILE_FOLDER_INVALID_TEXT)
     }
     if (adapterType === 's3') {
       const bucket = typeof item.bucket === 'string' ? item.bucket.trim() : ''
@@ -369,6 +382,8 @@ export function formatSyncInterval(minutes: number): string {
 export interface SyncFolderOption {
   id: string
   path: string
+  /** The browser's own account sync covers this folder too */
+  syncedByBrowser?: true
 }
 
 /** Every bookmark folder as a path, in tree order */
@@ -377,7 +392,7 @@ export function listSyncFolders(tree: chrome.bookmarks.BookmarkTreeNode[]): Sync
   const visit = (node: chrome.bookmarks.BookmarkTreeNode, parents: string[]): void => {
     if (node.url) return
     const path = node.parentId === undefined ? parents : [...parents, node.title || '未命名文件夹']
-    folders.push({ id: node.id, path: path.join(' / ') || '全部书签' })
+    folders.push({ id: node.id, path: path.join(' / ') || '全部书签', ...(node.syncing === true ? { syncedByBrowser: true as const } : {}) })
     for (const child of node.children || []) visit(child, path)
   }
   for (const root of tree) visit(root, [])
