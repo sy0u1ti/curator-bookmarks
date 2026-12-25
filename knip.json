@@ -22,6 +22,7 @@
     "scripts/verify.mjs",
     "scripts/verify-real-run.mjs",
     "scripts/verify-concurrent-worktrees.mjs",
+    "scripts/check-file-lines.mjs",
     "scripts/check-worker-size.mjs",
     "scripts/bench-ai-folders.mjs",
     "scripts/sync-oauth-config.test.mjs",

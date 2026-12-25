@@ -293,6 +293,14 @@ function createVerifyStages({
       async run() {
         const sizeCode = await runNodeScript(path.join(rootDir, 'scripts', 'check-worker-size.mjs'))
         if (sizeCode !== 0) return sizeCode
+        const lineBudgetScript = path.join(rootDir, 'scripts', 'check-file-lines.mjs')
+        log(`[verify] run: node ${toPosixRelative(rootDir, lineBudgetScript)} --verify-base`)
+        const lineBudgetResult = await exec(process.execPath, [lineBudgetScript, '--verify-base'], {
+          cwd: rootDir,
+          env,
+          shell: false
+        })
+        if (lineBudgetResult.code !== 0) return lineBudgetResult.code
         const tscScript = resolveTscScriptPath(rootDir)
         const tsconfigPath = path.join(rootDir, 'tsconfig.json')
         log('[verify] run: tsc --noEmit --noUnusedLocals --noUnusedParameters')
