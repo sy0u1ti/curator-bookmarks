@@ -11,7 +11,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
@@ -47,7 +47,7 @@ jobs:
         if: runner.os != 'Linux'
         run: npx playwright install chromium
 
-      # CI-only Chromium fallback: GitHub Actions runners do not bundle Ego Lite (never set locally).
+      # CI-only Playwright Chromium fallback (ego-browser/references/install.md): GitHub Actions runners lack Ego Lite and cannot run interactive install or GUI onboarding; never set locally.
       - name: Run verify gate
         run: npm run verify
         env:
