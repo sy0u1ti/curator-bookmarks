@@ -1,7 +1,6 @@
-import { BOOKMARKS_BAR_ID } from '../shared/constants.js'
 import {
   createBookmark,
-  getBookmarkTree,
+  getFreshBookmarkTree,
   removeBookmark
 } from '../shared/bookmarks-api.js'
 import { withSuppressedAutoBookmarkMutations } from '../shared/auto-mutation-suppression.js'
@@ -26,6 +25,23 @@ import {
   type ExternalBookmarkImportFormat,
   type ExternalBookmarkImportItem
 } from '../shared/bookmark-external-import.js'
+import {
+  ExternalImportTreeLoadError,
+  T10B_IMPORT_PREVIEW_READ_FILE_FAILED,
+  T10B_IMPORT_PREVIEW_RECOVERY_POINT_UNCONFIRMED,
+  T10B_IMPORT_PREVIEW_TARGET_INVALID,
+  T10B_IMPORT_PREVIEW_TARGET_INVALID_DISCARD_UNCONFIRMED,
+  T10B_IMPORT_PREVIEW_WRITE_FAILED,
+  buildExternalImportTargetFolderOptions,
+  describeExternalImportLockFailure,
+  formatExternalImportFolderTitle,
+  formatExternalImportPartialWriteFailed,
+  formatExternalImportTargetDisplay,
+  withExternalBookmarkImportExclusiveLock,
+  type ExternalImportTargetFolderOption
+} from './external-import-preview-helpers.js'
+
+export * from './external-import-preview-helpers.js'
 
 export interface ExternalBookmarkImportPreview {
   fileName: string
@@ -34,6 +50,8 @@ export interface ExternalBookmarkImportPreview {
   totalCount: number
   newCount: number
   duplicateCount: number
+  existingDuplicateCount: number
+  fileDuplicateCount: number
   invalidCount: number
   withTagsCount: number
   withNotesCount: number
@@ -47,12 +65,19 @@ export async function previewExternalBookmarkFileImport(
   deps: Pick<ExternalBookmarkImportDeps, 'getBookmarkTree'> = {}
 ): Promise<ExternalBookmarkImportPreview> {
   const parsed = parseExternalBookmarksFile(rawText, fileName)
-  const readTree = deps.getBookmarkTree ?? getBookmarkTree
-  const existingMap = collectExistingBookmarksByUrlKey(await readTree())
+  const readTree = deps.getBookmarkTree ?? getFreshBookmarkTree
+  let liveTree: chrome.bookmarks.BookmarkTreeNode[]
+  try {
+    liveTree = await readTree()
+  } catch (error) {
+    throw new ExternalImportTreeLoadError(error)
+  }
+  const existingMap = collectExistingBookmarksByUrlKey(liveTree)
 
   const seenImportKeys = new Set<string>()
   let newCount = 0
-  let duplicateCount = 0
+  let existingDuplicateCount = 0
+  let fileDuplicateCount = 0
   let withTagsCount = 0
   let withNotesCount = 0
   const folderSet = new Set<string>()
@@ -65,8 +90,11 @@ export async function previewExternalBookmarkFileImport(
     }
     const key = buildDuplicateKey(item.url)
     if (!key) continue
-    if (existingMap.has(key) || seenImportKeys.has(key)) {
-      duplicateCount += 1
+    if (seenImportKeys.has(key)) {
+      fileDuplicateCount += 1
+    } else if (existingMap.has(key)) {
+      seenImportKeys.add(key)
+      existingDuplicateCount += 1
     } else {
       seenImportKeys.add(key)
       newCount += 1
@@ -79,7 +107,9 @@ export async function previewExternalBookmarkFileImport(
     formatLabel: EXTERNAL_IMPORT_FORMAT_LABELS[parsed.format] || parsed.format,
     totalCount: parsed.items.length,
     newCount,
-    duplicateCount,
+    duplicateCount: existingDuplicateCount + fileDuplicateCount,
+    existingDuplicateCount,
+    fileDuplicateCount,
     invalidCount: parsed.skippedCount,
     withTagsCount,
     withNotesCount,
@@ -96,7 +126,7 @@ interface ExistingImportBookmarkMatch {
 }
 
 export interface ExternalBookmarkImportDeps {
-  getBookmarkTree?: typeof getBookmarkTree
+  getBookmarkTree?: typeof getFreshBookmarkTree
   createBookmark?: typeof createBookmark
   removeBookmark?: typeof removeBookmark
   withSuppressedAutoBookmarkMutations?: typeof withSuppressedAutoBookmarkMutations
@@ -107,9 +137,27 @@ export interface ExternalBookmarkImportDeps {
   now?: () => number
 }
 
+export type ExternalImportErrorCode =
+  | 'file-empty'
+  | 'file-invalid-only'
+  | 'file-too-large'
+  | 'file-read-failed'
+  | 'target-invalid'
+  | 'busy-conflict'
+  | 'lock-unavailable'
+  | 'write-failed'
+  | 'partial-write-failed'
+  | 'recovery-commit-failed'
+  | 'recovery-discard-failed'
+
+type ExternalImportRecoveryPointState = 'none' | 'saved' | 'unconfirmed'
+
 export interface ExternalBookmarkImportRunInput {
   rawText: string
   fileName: string
+  targetParentId?: string
+  previewTimestampMs?: number
+  exclusiveLock?: boolean
   onProgress?: (status: string) => void
   onTagIndexUpdated?: (index: BookmarkTagIndex) => void
   onRefreshCatalog?: () => Promise<void>
@@ -118,7 +166,10 @@ export interface ExternalBookmarkImportRunInput {
 
 export interface ExternalBookmarkImportRunResult {
   status: string
+  userFacingStatus: string
   statusTone: 'neutral' | 'success' | 'error'
+  errorCode?: ExternalImportErrorCode
+  recoveryPointState: ExternalImportRecoveryPointState
   importedCount: number
   persistedMetadataCount: number
   backfilledMetadataCount: number
@@ -184,17 +235,24 @@ function formatFailedEmptyFoldersSuffix(labels: readonly string[]): string {
   return `（以下空目录未能自动清理：${labels.map((label) => `「${label}」`).join('、')}）`
 }
 
+class TargetFolderInvalidatedError extends Error {
+  constructor() {
+    super(T10B_IMPORT_PREVIEW_TARGET_INVALID)
+    this.name = 'TargetFolderInvalidatedError'
+  }
+}
+
 async function settleStagedBackup(
   handle: StagedAutoBackupHandle,
   action: 'commit' | 'discard'
-): Promise<string | null> {
+): Promise<{ ok: true; errorMessage: '' } | { ok: false; errorMessage: string }> {
   try {
     if (action === 'commit') {
       await handle.commit()
     } else {
       await handle.discard()
     }
-    return null
+    return { ok: true, errorMessage: '' }
   } catch (error) {
     console.warn(
       action === 'commit' ? '[Curator] 确认自动恢复点失败' : '[Curator] 回滚未使用自动备份点失败',
@@ -203,14 +261,53 @@ async function settleStagedBackup(
         reason: classifyBookmarkTagErrorReason(error, { allowGenericErrorNames: true, fallback: 'unknown-error' })
       }
     )
-    return error instanceof Error ? error.message : '请重试。'
+    const rawMessage = error instanceof Error ? error.message.trim() : ''
+    return { ok: false, errorMessage: rawMessage || '请重试。' }
   }
+}
+
+function resolveExplicitWritableTarget(
+  tree: readonly chrome.bookmarks.BookmarkTreeNode[],
+  rawTargetParentId: string | undefined
+): ExternalImportTargetFolderOption | null {
+  const explicitId = typeof rawTargetParentId === 'string' ? rawTargetParentId.trim() : ''
+  if (!explicitId) return null
+  const { options } = buildExternalImportTargetFolderOptions(tree)
+  return options.find((folder) => folder.id === explicitId) || null
 }
 
 export async function executeExternalBookmarkFileImport(
   input: ExternalBookmarkImportRunInput
 ): Promise<ExternalBookmarkImportRunResult> {
-  const getTree = input.deps?.getBookmarkTree ?? getBookmarkTree
+  if (input.exclusiveLock) {
+    const locked = await withExternalBookmarkImportExclusiveLock(() =>
+      runExternalBookmarkFileImportCore(input)
+    )
+    if (locked.acquired === false) {
+      const denied = describeExternalImportLockFailure(locked.reason)
+      return {
+        status: denied.status,
+        userFacingStatus: denied.status,
+        statusTone: 'error',
+        errorCode: denied.errorCode,
+        recoveryPointState: 'none',
+        importedCount: 0,
+        persistedMetadataCount: 0,
+        backfilledMetadataCount: 0,
+        duplicateSkippedCount: 0,
+        invalidSkippedCount: 0,
+        failedEmptyFolderLabels: []
+      }
+    }
+    return locked.value
+  }
+  return runExternalBookmarkFileImportCore(input)
+}
+
+async function runExternalBookmarkFileImportCore(
+  input: ExternalBookmarkImportRunInput
+): Promise<ExternalBookmarkImportRunResult> {
+  const getTree = input.deps?.getBookmarkTree ?? getFreshBookmarkTree
   const createNode = input.deps?.createBookmark ?? createBookmark
   const removeNode = input.deps?.removeBookmark ?? removeBookmark
   const runSuppressed = input.deps?.withSuppressedAutoBookmarkMutations ?? withSuppressedAutoBookmarkMutations
@@ -236,10 +333,18 @@ export async function executeExternalBookmarkFileImport(
 
   const buildResult = (
     status: string,
-    statusTone: 'neutral' | 'success' | 'error'
+    statusTone: 'neutral' | 'success' | 'error',
+    extra: {
+      userFacingStatus?: string
+      errorCode?: ExternalImportErrorCode
+      recoveryPointState?: ExternalImportRecoveryPointState
+    } = {}
   ): ExternalBookmarkImportRunResult => ({
     status,
+    userFacingStatus: extra.userFacingStatus ?? status,
     statusTone,
+    ...(extra.errorCode ? { errorCode: extra.errorCode } : {}),
+    recoveryPointState: extra.recoveryPointState ?? (backupCommitted ? 'saved' : 'none'),
     importedCount,
     persistedMetadataCount,
     backfilledMetadataCount,
@@ -276,15 +381,37 @@ export async function executeExternalBookmarkFileImport(
       return
     }
     backupCommitAttempted = true
-    const failure = await settleStagedBackup(stagedBackup, 'commit')
-    if (failure === null) {
+    const outcome = await settleStagedBackup(stagedBackup, 'commit')
+    if (outcome.ok) {
       backupCommitted = true
       stagedBackup = null
     }
   }
 
-  const resolveLiveBookmarkTargets = async () => {
+  const abortTargetInvalid = async (): Promise<ExternalBookmarkImportRunResult> => {
+    if (stagedBackup) {
+      const outcome = await settleStagedBackup(stagedBackup, 'discard')
+      stagedBackup = null
+      if (!outcome.ok) {
+        return buildResult(T10B_IMPORT_PREVIEW_TARGET_INVALID_DISCARD_UNCONFIRMED, 'error', {
+          userFacingStatus: T10B_IMPORT_PREVIEW_TARGET_INVALID_DISCARD_UNCONFIRMED,
+          errorCode: 'target-invalid',
+          recoveryPointState: 'unconfirmed'
+        })
+      }
+    }
+    return buildResult(T10B_IMPORT_PREVIEW_TARGET_INVALID, 'error', {
+      userFacingStatus: T10B_IMPORT_PREVIEW_TARGET_INVALID,
+      errorCode: 'target-invalid',
+      recoveryPointState: 'none'
+    })
+  }
+
+  const resolveLiveBookmarkTargets = async (validateExplicitTargetId?: string) => {
     const liveTree = await getTree()
+    if (validateExplicitTargetId !== undefined && !resolveExplicitWritableTarget(liveTree, validateExplicitTargetId)) {
+      throw new TargetFolderInvalidatedError()
+    }
     const liveMap = new Map<string, { url: string; title: string; path: string }>()
     for (const group of collectExistingBookmarksByUrlKey(liveTree).values()) {
       for (const entry of group) {
@@ -343,6 +470,7 @@ export async function executeExternalBookmarkFileImport(
   }
 
   let importFolderTitle = ''
+  let importTargetDisplay = ''
   let invalidSuffix = ''
   let totalToImport = 0
 
@@ -353,20 +481,48 @@ export async function executeExternalBookmarkFileImport(
       const status = parsed.skippedCount > 0
         ? `未找到可导入的 http/https 书签，已跳过 ${parsed.skippedCount} 条无效链接。`
         : '未在文件中找到可导入的书签，请确认文件为 HTML、CSV、Markdown、Pocket、Omnivore 或 Karakeep JSON 格式。'
-      return buildResult(status, 'error')
+      return buildResult(status, 'error', {
+        userFacingStatus: T10B_IMPORT_PREVIEW_READ_FILE_FAILED,
+        errorCode: parsed.skippedCount > 0 ? 'file-invalid-only' : 'file-empty',
+        recoveryPointState: 'none'
+      })
     }
 
     const now = nowFn()
-    const nowDate = new Date(now)
-    const dateLabel = `${nowDate.getFullYear()}-${String(nowDate.getMonth() + 1).padStart(2, '0')}-${String(nowDate.getDate()).padStart(2, '0')}`
-    importFolderTitle = `外部导入 ${dateLabel}`
+    const folderDateMs = typeof input.previewTimestampMs === 'number' && Number.isFinite(input.previewTimestampMs)
+      ? input.previewTimestampMs
+      : now
+    importFolderTitle = formatExternalImportFolderTitle(folderDateMs)
 
     const tree = await getTree()
-    const rootChildren = tree[0]?.children || []
-    const otherBookmarksRoot = rootChildren.find((node) => node.id === '2' && typeof node.url !== 'string')
-    const fallbackRoot = rootChildren.find((node) => typeof node.url !== 'string' && Boolean(node.id))
-    const targetParentId = otherBookmarksRoot?.id || fallbackRoot?.id || BOOKMARKS_BAR_ID
-    const targetParentTitle = otherBookmarksRoot?.title || fallbackRoot?.title || ''
+    const hasExplicitTarget = input.targetParentId !== undefined
+    let targetParentId = ''
+    let targetParentPath = ''
+    if (hasExplicitTarget) {
+      const matchedTarget = resolveExplicitWritableTarget(tree, input.targetParentId)
+      if (!matchedTarget) {
+        return buildResult(T10B_IMPORT_PREVIEW_TARGET_INVALID, 'error', {
+          userFacingStatus: T10B_IMPORT_PREVIEW_TARGET_INVALID,
+          errorCode: 'target-invalid',
+          recoveryPointState: 'none'
+        })
+      }
+      targetParentId = matchedTarget.id
+      targetParentPath = matchedTarget.path
+    } else {
+      const { options, defaultFolderId } = buildExternalImportTargetFolderOptions(tree)
+      const defaultFolder = options.find((folder) => folder.id === defaultFolderId) || null
+      if (!defaultFolder) {
+        return buildResult(T10B_IMPORT_PREVIEW_TARGET_INVALID, 'error', {
+          userFacingStatus: T10B_IMPORT_PREVIEW_TARGET_INVALID,
+          errorCode: 'target-invalid',
+          recoveryPointState: 'none'
+        })
+      }
+      targetParentId = defaultFolder.id
+      targetParentPath = defaultFolder.path
+    }
+    importTargetDisplay = formatExternalImportTargetDisplay(targetParentPath, folderDateMs)
 
     const existingBookmarksByUrlKey = collectExistingBookmarksByUrlKey(tree)
     const seenImportUrlKeys = new Set<string>()
@@ -435,8 +591,11 @@ export async function executeExternalBookmarkFileImport(
         if (stagedBackup) {
           await stagedBackup.markWriteStarted()
         }
+        // An earlier batch may have written nothing, so the target stays unproven until a write lands.
+        const shouldValidateTargetInTx = !totalToImport && hasExplicitTarget && committedBackfillIds.size === 0
         const backfillResult = await applyBackfill(chunk, nowFn(), {
-          resolveLiveBookmarks: resolveLiveBookmarkTargets
+          resolveLiveBookmarks: () =>
+            resolveLiveBookmarkTargets(shouldValidateTargetInTx ? input.targetParentId : undefined)
         })
         latestTagIndex = backfillResult.index
         for (const updatedId of backfillResult.updatedBookmarkIds) {
@@ -467,6 +626,14 @@ export async function executeExternalBookmarkFileImport(
       ...(plannedBackfillCount > 0 ? { targetBookmarkIds: backfillPreview.updatedBookmarkIds } : {})
     })
 
+    if (hasExplicitTarget) {
+      importStage = 'revalidate-target'
+      const liveTreeBeforeWrite = await getTree()
+      if (!resolveExplicitWritableTarget(liveTreeBeforeWrite, input.targetParentId)) {
+        return await abortTargetInvalid()
+      }
+    }
+
     if (!totalToImport) {
       backfilledMetadataCount = await flushMetadataBackfills()
     } else {
@@ -477,7 +644,7 @@ export async function executeExternalBookmarkFileImport(
       const folderDisplayPathById = new Map<string, string>()
       const folderRelativeLabelById = new Map<string, string>()
       const createdFolders: CreatedImportFolder[] = []
-      const basePath = targetParentTitle ? `${targetParentTitle} / ${importFolderTitle}` : importFolderTitle
+      const basePath = importTargetDisplay
       let pendingNewMetadataEntries: BookmarkMetadataBackfillEntry[] = []
       const PROGRESS_UPDATE_INTERVAL = 25
 
@@ -488,7 +655,7 @@ export async function executeExternalBookmarkFileImport(
         const batch = pendingNewMetadataEntries
         pendingNewMetadataEntries = []
         const result = await applyBackfill(batch, nowFn(), {
-          resolveLiveBookmarks: resolveLiveBookmarkTargets
+          resolveLiveBookmarks: () => resolveLiveBookmarkTargets()
         })
         latestTagIndex = result.index
         persistedMetadataCount += result.updatedBookmarkIds.length
@@ -502,6 +669,14 @@ export async function executeExternalBookmarkFileImport(
       let importLoopFailed = false
       await runSuppressed(async () => {
         try {
+          if (hasExplicitTarget) {
+            importStage = 'revalidate-target'
+            const liveTreeInSuppression = await getTree()
+            if (!resolveExplicitWritableTarget(liveTreeInSuppression, input.targetParentId)) {
+              throw new TargetFolderInvalidatedError()
+            }
+            importStage = 'import-bookmarks'
+          }
           const importRootNode = await createNode({
             parentId: targetParentId,
             title: importFolderTitle
@@ -598,18 +773,27 @@ export async function executeExternalBookmarkFileImport(
       backfilledMetadataCount = await flushMetadataBackfills()
     }
   } catch (error) {
-    let settlementFailureSuffix = ''
     const hasWrites = importedCount > 0 || backfilledMetadataCount > 0
+    if (error instanceof TargetFolderInvalidatedError && !hasWrites) {
+      return await abortTargetInvalid()
+    }
+    let settlementFailureSuffix = ''
+    let discardFailed = false
     if (stagedBackup) {
-      const settlementFailure = await settleStagedBackup(stagedBackup, hasWrites ? 'commit' : 'discard')
+      const outcome = await settleStagedBackup(stagedBackup, hasWrites ? 'commit' : 'discard')
       stagedBackup = null
-      if (settlementFailure) {
+      if (outcome.ok) {
+        if (hasWrites) {
+          backupCommitted = true
+        }
+      } else {
+        if (!hasWrites) discardFailed = true
         settlementFailureSuffix = hasWrites
-          ? `（另：自动恢复点确认未完成：${settlementFailure}）`
-          : `（另：自动恢复点撤回未完成：${settlementFailure}）`
+          ? `（另：自动恢复点确认未完成：${outcome.errorMessage}）`
+          : `（另：自动恢复点撤回未完成：${outcome.errorMessage}）`
       }
     }
-    const errorMessage = error instanceof Error ? error.message : '请重试。'
+    const errorMessage = error instanceof Error && error.message.trim() ? error.message : '请重试。'
     const reason = classifyBookmarkTagErrorReason(error, { allowGenericErrorNames: true, fallback: 'unknown-error' })
     console.warn('[Curator] 外部书签导入失败', {
       stage: importStage,
@@ -632,55 +816,85 @@ export async function executeExternalBookmarkFileImport(
       }
       return buildResult(
         `${committedParts.join('，')}${failedFoldersSuffix}，剩余失败：${errorMessage}${settlementFailureSuffix}；请重新选择同一文件重试，已写入项会自动跳过。`,
-        'error'
+        'error',
+        {
+          userFacingStatus: formatExternalImportPartialWriteFailed(
+            { importedCount, enrichedCount: backfilledMetadataCount },
+            backupCommitted
+          ),
+          errorCode: 'partial-write-failed',
+          recoveryPointState: backupCommitted ? 'saved' : 'unconfirmed'
+        }
       )
     }
     if (importStage === 'auto-backup') {
       return buildResult(
         `${errorMessage}；未写入任何书签或标签/笔记，请排查后重新选择同一文件重试。`,
-        'error'
+        'error',
+        {
+          userFacingStatus: T10B_IMPORT_PREVIEW_WRITE_FAILED,
+          errorCode: 'write-failed',
+          recoveryPointState: 'none'
+        }
       )
     }
     return buildResult(
       `未写入任何书签或标签/笔记${failedFoldersSuffix}，导入失败：${errorMessage}${settlementFailureSuffix}；请重新选择同一文件重试。`,
-      'error'
+      'error',
+      {
+        userFacingStatus: T10B_IMPORT_PREVIEW_WRITE_FAILED,
+        errorCode: 'write-failed',
+        recoveryPointState: discardFailed ? 'unconfirmed' : 'none'
+      }
     )
   }
 
   if (!totalToImport) {
     if (backfilledMetadataCount > 0) {
       await refreshCatalog()
-      const settlementFailure = stagedBackup
+      const outcome = stagedBackup
         ? await settleStagedBackup(stagedBackup, 'commit')
-        : null
+        : { ok: backupCommitted, errorMessage: backupCommitted ? '' : '请重试。' }
+      if (stagedBackup && outcome.ok) backupCommitted = true
       stagedBackup = null
       const baseSummary = `全部书签已存在（已跳过 ${duplicateSkippedCount} 条重复链接），已补全 ${backfilledMetadataCount} 条标签/笔记${invalidSuffix}`
-      if (settlementFailure) {
+      if (!outcome.ok) {
         return buildResult(
-          `${baseSummary}；数据已保存，无需重复导入文件，但自动恢复点确认未完成：${settlementFailure}。`,
-          'error'
+          `${baseSummary}；数据已保存，无需重复导入文件，但自动恢复点确认未完成：${outcome.errorMessage}。`,
+          'error',
+          {
+            userFacingStatus: `${baseSummary}；${T10B_IMPORT_PREVIEW_RECOVERY_POINT_UNCONFIRMED}。`,
+            errorCode: 'recovery-commit-failed',
+            recoveryPointState: 'unconfirmed'
+          }
         )
       }
-      return buildResult(`${baseSummary}。`, 'success')
+      return buildResult(`${baseSummary}。`, 'success', { recoveryPointState: 'saved' })
     }
-    const settlementFailure = stagedBackup
+    const outcome = stagedBackup
       ? await settleStagedBackup(stagedBackup, 'discard')
-      : null
+      : { ok: true as const, errorMessage: '' }
     stagedBackup = null
     const baseSummary = `全部书签已存在，已跳过 ${duplicateSkippedCount} 条重复链接${invalidSuffix}`
-    if (settlementFailure) {
+    if (!outcome.ok) {
       return buildResult(
-        `${baseSummary}；未写入任何书签或标签/笔记，但自动恢复点撤回未完成：${settlementFailure}。`,
-        'error'
+        `${baseSummary}；未写入任何书签或标签/笔记，但自动恢复点撤回未完成：${outcome.errorMessage}。`,
+        'error',
+        {
+          userFacingStatus: T10B_IMPORT_PREVIEW_WRITE_FAILED,
+          errorCode: 'recovery-discard-failed',
+          recoveryPointState: 'unconfirmed'
+        }
       )
     }
-    return buildResult(`${baseSummary}。`, 'neutral')
+    return buildResult(`${baseSummary}。`, 'neutral', { recoveryPointState: 'none' })
   }
 
   await refreshCatalog()
-  const settlementFailure = stagedBackup
+  const outcome = stagedBackup
     ? await settleStagedBackup(stagedBackup, 'commit')
-    : null
+    : { ok: backupCommitted, errorMessage: backupCommitted ? '' : '请重试。' }
+  if (stagedBackup && outcome.ok) backupCommitted = true
   stagedBackup = null
 
   const metadataSummary = persistedMetadataCount > 0 && backfilledMetadataCount > 0
@@ -698,12 +912,17 @@ export async function executeExternalBookmarkFileImport(
     skippedParts.push(`已跳过 ${invalidSkippedCount} 条无效链接`)
   }
   const skippedSummary = skippedParts.length > 0 ? `，${skippedParts.join('，')}` : ''
-  const baseSummary = `已导入 ${importedCount} 条书签${metadataSummary}到「${importFolderTitle}」${skippedSummary}`
-  if (settlementFailure) {
+  const baseSummary = `已导入 ${importedCount} 条书签${metadataSummary}到「${importTargetDisplay || importFolderTitle}」${skippedSummary}`
+  if (!outcome.ok) {
     return buildResult(
-      `${baseSummary}；数据已保存，无需重复导入文件，但自动恢复点确认未完成：${settlementFailure}。`,
-      'error'
+      `${baseSummary}；数据已保存，无需重复导入文件，但自动恢复点确认未完成：${outcome.errorMessage}。`,
+      'error',
+      {
+        userFacingStatus: `${baseSummary}；${T10B_IMPORT_PREVIEW_RECOVERY_POINT_UNCONFIRMED}。`,
+        errorCode: 'recovery-commit-failed',
+        recoveryPointState: 'unconfirmed'
+      }
     )
   }
-  return buildResult(`${baseSummary}。`, 'success')
+  return buildResult(`${baseSummary}。`, 'success', { recoveryPointState: 'saved' })
 }

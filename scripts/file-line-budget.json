@@ -13,7 +13,7 @@
     "src/options/components/FolderStructureCleanerPanel.tsx": 1212,
     "src/options/components/TagManagerPanel.tsx": 1071,
     "src/options/components/UrlCleanerSection.tsx": 1089,
-    "src/options/options-controller.ts": 10931,
+    "src/options/options-controller.ts": 10919,
     "src/options/options.css": 1299,
     "src/options/sections/classifier.ts": 1038,
     "src/options/sections/content-extraction.ts": 1173,
