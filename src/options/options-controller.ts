@@ -127,6 +127,22 @@ import {
 import { createAiAnalysisRunSessionCoordinator } from './sections/ai-analysis-run-session.js'
 import { buildDeferredAvailabilityResult, createAvailabilityEvidenceCache, inspectAvailabilityWithEvidence } from './sections/availability-pipeline.js'
 import { buildAvailabilityDeletionRequest, collectAvailabilityPermissionOrigins, getAvailabilityRetestLabel } from './sections/availability-actions.js'
+import {
+  T11A_PERM_DENIED_NOTICE,
+  buildAvailabilityActionLabel,
+  buildAvailabilityDecisionMetricsView,
+  buildAvailabilityFiltersView,
+  buildAvailabilityPermissionView,
+  buildAvailabilityProgressView,
+  computeAvailabilityPermissionSnapshot,
+  createEmptyAvailabilityPermissionSnapshot,
+  createPermissionHydrationGuard,
+  createUnavailableAvailabilityPermissionSnapshot,
+  formatSanitizedPermissionError,
+  isAvailabilityRunPreparing,
+  queryAvailabilityPermissionSnapshot,
+  type AvailabilityPermissionSnapshot
+} from './sections/availability-permission-view.js'
 import { extractAvailabilityHttpStatus } from '../shared/availability-evidence.js'
 import { getAvailabilityResultSummary } from './sections/availability-presentation.js'
 import {
@@ -223,6 +239,7 @@ import {
 import {
   collectRequestOrigins,
   containsPermissions,
+  getAllPermissions,
   getOriginPermissionPattern,
   isCheckableUrl,
   requestPermissions
@@ -526,6 +543,60 @@ function setAvailabilityNotice(message: string, tone: 'neutral' | 'error' = 'err
 }
 
 let optionsControllerStarted = false
+const availabilityPermissionGuard = createPermissionHydrationGuard()
+let availabilityGrantedPermissionOrigins: string[] = []
+let availabilityPermissionSnapshot: AvailabilityPermissionSnapshot =
+  createEmptyAvailabilityPermissionSnapshot()
+let availabilityPermissionListenersRegistered = false
+let availabilityPermissionHydrated = false
+let availabilityFullRunEnteredRunning = false
+
+function isAvailabilityFullRunPreparing(): boolean {
+  return isAvailabilityRunPreparing(
+    availabilityRunSessions.getActive(),
+    availabilityFullRunEnteredRunning
+  )
+}
+
+function syncAvailabilityPermissionRequestOrigins({ refreshBrowser = false } = {}): boolean {
+  const nextOrigins = collectAvailabilityPermissionOrigins(
+    availabilityState.bookmarks,
+    availabilityState.reviewResults
+  )
+  const changed = !hasSameOriginPermissions(nextOrigins, availabilityState.requestOrigins)
+  if (!changed && availabilityPermissionHydrated) {
+    return false
+  }
+  availabilityState.requestOrigins = nextOrigins
+  availabilityPermissionSnapshot = computeAvailabilityPermissionSnapshot({
+    requestOrigins: nextOrigins,
+    grantedOrigins: availabilityGrantedPermissionOrigins,
+    unavailable: availabilityPermissionSnapshot.unavailable
+  })
+  availabilityState.probePermissionGranted = availabilityPermissionSnapshot.allCovered
+  if (changed) {
+    availabilityPermissionHydrated = false
+  }
+  // An unverified scope stays owed until some render can check it, whoever noticed the change first.
+  const canQuery = changed || !availabilityState.permissionPending
+  if (refreshBrowser && canQuery && !availabilityState.catalogLoading && !hasActiveAvailabilityRunSession()) {
+    void hydrateProbePermission()
+  }
+  return changed
+}
+
+function handleBrowserPermissionsChanged(): void {
+  availabilityPermissionHydrated = false
+  void hydrateProbePermission()
+}
+
+function unregisterAvailabilityPermissionListeners(): void {
+  if (!availabilityPermissionListenersRegistered) return
+  availabilityPermissionListenersRegistered = false
+  chrome.permissions?.onAdded?.removeListener?.(handleBrowserPermissionsChanged)
+  chrome.permissions?.onRemoved?.removeListener?.(handleBrowserPermissionsChanged)
+}
+
 export function useOptionsController(): void {
   useEffect(() => {
     const startHandle = window.setTimeout(() => {
@@ -545,6 +616,12 @@ async function startOptionsController(): Promise<void> {
   optionsControllerStarted = true
   window.addEventListener('pagehide', cancelAvailabilityRunOnPageHide)
   window.addEventListener('pagehide', cancelAiAnalysisRunOnPageHide)
+  window.addEventListener('pagehide', unregisterAvailabilityPermissionListeners)
+  if (!availabilityPermissionListenersRegistered) {
+    chrome.permissions?.onAdded?.addListener?.(handleBrowserPermissionsChanged)
+    chrome.permissions?.onRemoved?.addListener?.(handleBrowserPermissionsChanged)
+    availabilityPermissionListenersRegistered = true
+  }
 
   const initialSectionKey = normalizeSectionKey(getCurrentSectionKey())
   if (initialSectionKey !== getCurrentSectionKey()) {
@@ -1488,7 +1565,7 @@ export async function replaceAvailabilityBookmarkWithWaybackSnapshot(input: {
 }
 
 export function handleAvailabilityPanelAction(detail: AvailabilityPanelActionDetail): void {
-  if (!detail) {
+  if (!detail || isAvailabilityFullRunPreparing()) {
     return
   }
 
@@ -1548,6 +1625,9 @@ export function handleAvailabilityPanelAction(detail: AvailabilityPanelActionDet
 }
 
 function setAvailabilityFilter(nextFilter: unknown): void {
+  if (isAvailabilityFullRunPreparing()) {
+    return
+  }
   const filter = String(nextFilter || 'all').trim()
   if (!AVAILABILITY_FILTERS.has(filter)) {
     return
@@ -1671,23 +1751,48 @@ function normalizeOptionsFolderPickerExpandedSet(current: Set<string>, folderIds
 }
 
 async function hydrateProbePermission() {
+  syncAvailabilityPermissionRequestOrigins()
+  const token = availabilityPermissionGuard.next()
+  const requestOrigins = availabilityState.requestOrigins.slice()
   availabilityState.permissionPending = true
   scheduleAvailabilityRender()
 
   try {
-    if (!availabilityState.requestOrigins.length) {
-      availabilityState.probePermissionGranted = false
-      return
-    }
-
-    availabilityState.probePermissionGranted = await containsPermissions({
-      origins: availabilityState.requestOrigins
+    const result = await queryAvailabilityPermissionSnapshot({
+      requestOrigins,
+      getAll: getAllPermissions,
+      contains: containsPermissions,
+      isStale: () => !availabilityPermissionGuard.isLatest(token)
     })
+    if (!availabilityPermissionGuard.isLatest(token)) return
+    availabilityGrantedPermissionOrigins = result.grantedOrigins
+    if (hasSameOriginPermissions(availabilityState.requestOrigins, requestOrigins)) {
+      availabilityPermissionSnapshot = result.snapshot
+      availabilityPermissionHydrated = true
+    } else {
+      availabilityPermissionHydrated = false
+      availabilityPermissionSnapshot = computeAvailabilityPermissionSnapshot({
+        requestOrigins: availabilityState.requestOrigins,
+        grantedOrigins: availabilityGrantedPermissionOrigins,
+        unavailable: result.snapshot.unavailable
+      })
+    }
+    availabilityState.probePermissionGranted = availabilityPermissionSnapshot.allCovered
   } catch (error) {
+    if (!availabilityPermissionGuard.isLatest(token)) return
+    console.warn('[Curator] 读取站点授权状态失败', {
+      reason: formatSanitizedPermissionError(error)
+    })
+    availabilityPermissionSnapshot = createUnavailableAvailabilityPermissionSnapshot(
+      availabilityState.requestOrigins
+    )
+    availabilityPermissionHydrated = hasSameOriginPermissions(availabilityState.requestOrigins, requestOrigins)
     availabilityState.probePermissionGranted = false
   } finally {
-    availabilityState.permissionPending = false
-    renderAvailabilitySection()
+    if (availabilityPermissionGuard.isLatest(token)) {
+      availabilityState.permissionPending = false
+      renderAvailabilitySection()
+    }
   }
 }
 
@@ -1700,7 +1805,6 @@ function applyAvailabilityScope({ preserveResults = false } = {}) {
   const eligibleBookmarks = scopedBookmarks.filter((bookmark) => isCheckableUrl(bookmark.url))
 
   availabilityState.bookmarks = eligibleBookmarks
-  availabilityState.requestOrigins = collectAvailabilityPermissionOrigins(eligibleBookmarks)
   availabilityState.totalBookmarks = scopedBookmarks.length
   availabilityState.eligibleBookmarks = eligibleBookmarks.length
   availabilityState.skippedCount = Math.max(scopedBookmarks.length - eligibleBookmarks.length, 0)
@@ -1716,6 +1820,8 @@ function applyAvailabilityScope({ preserveResults = false } = {}) {
     clearDuplicateSelection(duplicatesCallbacks)
     clearRecycleSelection(recycleCallbacks)
   }
+
+  syncAvailabilityPermissionRequestOrigins()
 
   if (!eligibleBookmarks.length) {
     setAvailabilityNotice('当前范围内没有适合外部检测的书签；敏感地址和不支持的链接已跳过。', 'neutral')
@@ -2089,6 +2195,18 @@ async function ensureProbePermissionForRun({ interactive = true, origins = avail
       })
       if (isCurrentScopeRequest) {
         availabilityState.probePermissionGranted = granted
+        if (granted) {
+          availabilityGrantedPermissionOrigins = normalizeOriginPermissionList([
+            ...availabilityGrantedPermissionOrigins,
+            ...requestOrigins
+          ])
+          availabilityPermissionSnapshot = computeAvailabilityPermissionSnapshot({
+            requestOrigins: availabilityState.requestOrigins,
+            grantedOrigins: availabilityGrantedPermissionOrigins,
+            fallbackAllCovered: true
+          })
+        }
+        void hydrateProbePermission()
       }
       return granted
     } catch (error) {
@@ -2136,6 +2254,9 @@ function beginAvailabilityRunSession(kind: 'full' | 'retest'): string {
     return ''
   }
 
+  if (kind === 'full') {
+    availabilityFullRunEnteredRunning = false
+  }
   availabilityState.paused = false
   availabilityState.stopRequested = false
   availabilityState.runSessionActive = true
@@ -2164,6 +2285,7 @@ async function finishAvailabilityRunSession(sessionId: string): Promise<void> {
   availabilityState.running = false
   availabilityState.retestingSelection = false
   availabilityState.runSessionActive = false
+  availabilityFullRunEnteredRunning = false
   availabilityState.paused = false
   availabilityState.stopRequested = false
   availabilityState.runQueue = []
@@ -2175,6 +2297,7 @@ async function finishAvailabilityRunSession(sessionId: string): Promise<void> {
   releaseAvailabilityPauseResolvers()
   availabilityRunSessions.release(sessionId)
   availabilityGlobalRunLocks.release(sessionId)
+  syncAvailabilityPermissionRequestOrigins({ refreshBrowser: true })
 
   if (availabilityCatalogRefreshPending) {
     availabilityCatalogRefreshPending = false
@@ -2299,7 +2422,7 @@ async function handleAvailabilityAction() {
     }
     if (!probeEnabled) {
       availabilityState.currentRunProbeEnabled = false
-      setAvailabilityNotice('未授予当前检测范围的目标网站访问权限，已取消本次检测。', 'error')
+      setAvailabilityNotice(T11A_PERM_DENIED_NOTICE, 'error')
       return
     }
     await assertAvailabilityEngineReady()
@@ -2390,6 +2513,7 @@ async function runAvailabilityDetection({
     return
   }
 
+  availabilityFullRunEnteredRunning = true
   const redirectCacheScope = getCurrentAvailabilityScopeMeta()
   const scheduler = createAvailabilityScheduler()
   const evidenceCache = createAvailabilityEvidenceCache()
@@ -3134,6 +3258,7 @@ function applyAvailabilityResult(result: AvailabilityResult) {
 
 function renderAvailabilitySection() {
   synchronizeRedirectResults()
+  syncAvailabilityPermissionRequestOrigins({ refreshBrowser: true })
   renderAvailabilityScopeControls()
   renderAvailabilitySettingsControl()
   publishAvailabilityControls(getAvailabilityControlsState())
@@ -3148,7 +3273,7 @@ function renderAvailabilitySection() {
   publishAvailabilityDecisionMetrics(getAvailabilityDecisionMetricsState())
   publishAvailabilityFilters(getAvailabilityFiltersState())
   publishAvailabilityResultsHeader(getAvailabilityResultsHeaderState())
-  publishAvailabilitySelectionActions(getAvailabilitySelectionActionsState())
+  publishAvailabilitySelectionActions(getAvailabilitySelectionActionsState(isAvailabilityFullRunPreparing()))
   syncAvailabilityDurationTimer()
 
   renderActiveOptionsSection()
@@ -3321,54 +3446,49 @@ function getAvailabilityPresentation() {
 }
 
 function getAvailabilityProgressState(progressCompleted: number, progressTotal: number): AvailabilityProgressState {
-  const activeSession = availabilityRunSessions.getActive()
-  const progressLabel = progressTotal
-    ? `${progressCompleted} / ${progressTotal}`
-    : '未开始'
-  const progressValue = progressTotal
-    ? Math.round((progressCompleted / progressTotal) * 100)
-    : 0
-
-  const availabilityProgressLabel = activeSession?.phase === 'finalizing'
-    ? `正在保存结果 ${progressLabel}`
-    : activeSession?.phase === 'stopping'
-    ? `正在停止 ${progressLabel}`
-    : availabilityState.retestingSelection
-      ? `重测中 ${progressLabel}`
-      : activeSession?.phase === 'authorizing'
-      ? '正在准备检测'
-    : availabilityState.running
-    ? availabilityState.stopRequested
-      ? `正在停止 ${progressLabel}`
-      : availabilityState.paused
-        ? `已暂停 ${progressLabel}`
-        : `检测中 ${progressLabel}`
-    : availabilityState.lastCompletedAt
-      ? availabilityState.lastRunOutcome === 'stopped'
-        ? `已停止 ${progressLabel}`
-        : `已完成 ${progressLabel}`
-      : progressLabel
-
-  return {
-    busy: isAvailabilityProgressBusy(),
+  return buildAvailabilityProgressView({
+    activeSession: availabilityRunSessions.getActive(),
+    runStarted: availabilityFullRunEnteredRunning,
+    catalogLoading: availabilityState.catalogLoading,
+    storageLoading: availabilityState.storageLoading,
+    requestingPermission: availabilityState.requestingPermission,
+    running: availabilityState.running,
+    paused: availabilityState.paused,
+    stopRequested: availabilityState.stopRequested,
+    retestingSelection: availabilityState.retestingSelection,
+    retestSelectionCompleted: availabilityState.retestSelectionCompleted,
+    retestSelectionTotal: availabilityState.retestSelectionTotal,
+    currentRunProbeEnabled: availabilityState.currentRunProbeEnabled,
     visible: getAvailabilityPresentation().progress,
-    durationLabel: getAvailabilityDurationLabel(),
-    progressLabel: availabilityProgressLabel,
-    progressValue: Math.max(0, Math.min(progressValue, 100)),
-    statusCopy: getAvailabilityStatusCopy(),
-    statusTone: availabilityState.lastError ? availabilityState.lastErrorTone : 'neutral'
-  }
+    progressCompleted,
+    progressTotal,
+    runStartedAt: availabilityState.runStartedAt,
+    lastCompletedAt: availabilityState.lastCompletedAt,
+    lastRunOutcome: availabilityState.lastRunOutcome,
+    availableCount: availabilityState.availableCount,
+    redirectedCount: availabilityState.redirectedCount,
+    reviewCount: availabilityState.reviewCount,
+    failedCount: availabilityState.failedCount,
+    skippedCount: availabilityState.skippedCount,
+    lastError: availabilityState.lastError,
+    lastErrorTone: availabilityState.lastErrorTone,
+    now: Date.now(),
+    formatDuration,
+    formatDateTime
+  })
 }
 
 function getAvailabilityDecisionMetricsState() {
   const decisionStats = getAvailabilityDecisionStats()
-
-  return {
-    ignored: String(availabilityState.ignoredCount),
-    newCount: String(decisionStats.newCount),
-    persistent: String(decisionStats.persistentCount),
-    recovered: String(decisionStats.recoveredCount)
-  }
+  return buildAvailabilityDecisionMetricsView({
+    preparing: isAvailabilityFullRunPreparing(),
+    metrics: {
+      ignored: String(availabilityState.ignoredCount),
+      newCount: String(decisionStats.newCount),
+      persistent: String(decisionStats.persistentCount),
+      recovered: String(decisionStats.recoveredCount)
+    }
+  })
 }
 
 function getAvailabilityFiltersState() {
@@ -3388,21 +3508,22 @@ function getAvailabilityFiltersState() {
     (filter) => ['all', 'failed', 'review', 'redirected'].includes(filter) || filter === activeFilter || counts[filter] > 0
   )
 
-  return {
+  return buildAvailabilityFiltersView({
+    preparing: isAvailabilityFullRunPreparing(),
     filters: filters.map((filter) => ({
       active: filter === activeFilter,
       count: counts[filter] ?? 0,
       filter,
       label: getAvailabilityFilterLabel(filter)
     }))
-  }
+  })
 }
 
 function getAvailabilityResultsHeaderState() {
   const panelCounts = getAvailabilityPanelCounts()
 
   return {
-    visible: getAvailabilityPresentation().results,
+    visible: !isAvailabilityFullRunPreparing() && getAvailabilityPresentation().results,
     reviewVisible: !isAvailabilityPanelHidden('review') && (panelCounts.review > 0 || panelCounts.failed === 0),
     failedVisible: !isAvailabilityPanelHidden('failed') && (panelCounts.failed > 0 || getAvailabilityFilter() === 'failed' || ['redirected', 'ignored'].includes(getAvailabilityFilter())),
     reviewSelectable: getAvailabilityPanelResults('review').some(result => result.status === 'review'),
@@ -3423,7 +3544,7 @@ function getAvailabilityResultsHeaderState() {
   }
 }
 
-function getAvailabilitySelectionActionsState() {
+function getAvailabilitySelectionActionsState(preparing = false) {
   const selectedResults = getSelectedAvailabilityResults()
   const interactionLocked = isInteractionLocked()
 
@@ -3431,7 +3552,7 @@ function getAvailabilitySelectionActionsState() {
     clearDisabled: selectedResults.length === 0,
     countLabel: `${selectedResults.length} 条已选择`,
     deleteDisabled: interactionLocked || selectedResults.length === 0,
-    hidden: selectedResults.length === 0,
+    hidden: preparing || selectedResults.length === 0,
     ignoreBookmarkDisabled: interactionLocked || selectedResults.length === 0,
     ignoreDomainDisabled: interactionLocked || selectedResults.length === 0,
     ignoreFolderDisabled: interactionLocked || selectedResults.length === 0,
@@ -3470,16 +3591,43 @@ function getAvailabilityControlsState(): AvailabilityControlsState {
     activeSession?.phase === 'stopping'
   )
 
+  const scopeMeta = getCurrentAvailabilityScopeMeta()
+  const permissionView = buildAvailabilityPermissionView({
+    requestOrigins: availabilityState.requestOrigins,
+    eligibleBookmarks: availabilityState.bookmarks.length,
+    catalogLoading: availabilityState.catalogLoading,
+    permissionPending: availabilityState.permissionPending,
+    requestingPermission: availabilityState.requestingPermission,
+    snapshot: availabilityPermissionSnapshot
+  })
+
   return {
     actionBusy: isAvailabilityPrimaryActionBusy(),
     actionDisabled,
-    actionLabel: getAvailabilityActionText(),
-    badgeText: getModeBadgeText(),
-    badgeTone: getModeBadgeTone(),
+    actionLabel: buildAvailabilityActionLabel({
+      scopeType: scopeMeta.type === 'all' ? 'all' : 'folder',
+      activeSession,
+      runStarted: availabilityFullRunEnteredRunning,
+      catalogLoading: availabilityState.catalogLoading,
+      requestingPermission: availabilityState.requestingPermission,
+      retestingSelection: availabilityState.retestingSelection,
+      running: availabilityState.running,
+      stopRequested: availabilityState.stopRequested,
+      paused: availabilityState.paused,
+      lastCompletedAt: availabilityState.lastCompletedAt
+    }),
+    badgeText: permissionView.badgeText,
+    badgeTone: permissionView.badgeTone,
     pauseDisabled,
     pauseHidden: !availabilityState.running || activeSession?.phase === 'finalizing',
     pauseLabel: availabilityState.paused ? '继续检测' : '暂停检测',
-    permissionCopy: getModeCopyText(),
+    permissionTitle: permissionView.purposeTitle,
+    permissionPurposeCopy: permissionView.purposeCopy,
+    permissionCopy: permissionView.statusCopy,
+    permissionStatusTone: permissionView.statusTone,
+    revokeGuideTrigger: permissionView.revokeGuideTrigger,
+    revokeGuideCopy: permissionView.revokeGuideCopy,
+    runPreparing: isAvailabilityFullRunPreparing(),
     settingsDisabled: isAvailabilitySettingsDisabled(),
     settingsDraft: availabilitySettingsDraft || createAvailabilitySettingsDraft(availabilityState.settings),
     settingsOpen: availabilityState.settingsOpen,
@@ -3723,23 +3871,6 @@ function getAllCurrentAbnormalResults() {
     ...availabilityState.failedResults,
     ...managerState.suppressedResults
   ]
-}
-
-function getAvailabilityDurationLabel() {
-  const startedAt = Number(availabilityState.runStartedAt) || 0
-  if ((availabilityState.running || availabilityState.retestingSelection) && startedAt) {
-    return `用时 ${formatDuration(Date.now() - startedAt)}`
-  }
-
-  if (availabilityState.lastCompletedAt && startedAt && availabilityState.lastCompletedAt >= startedAt) {
-    return `用时 ${formatDuration(availabilityState.lastCompletedAt - startedAt)}`
-  }
-
-  if (availabilityState.lastCompletedAt) {
-    return formatDateTime(availabilityState.lastCompletedAt)
-  }
-
-  return '未开始'
 }
 
 function publishAvailabilityProgressTick() {
@@ -4227,19 +4358,6 @@ function isAvailabilityPrimaryActionBusy() {
     availabilityState.catalogLoading ||
     availabilityState.requestingPermission ||
     availabilityState.retestingSelection ||
-    availabilityState.stopRequested ||
-    activeSession?.phase === 'authorizing' ||
-    activeSession?.phase === 'finalizing' ||
-    (availabilityState.running && !availabilityState.paused)
-  )
-}
-
-function isAvailabilityProgressBusy() {
-  const activeSession = availabilityRunSessions.getActive()
-  return (
-    availabilityState.retestingSelection ||
-    availabilityState.requestingPermission ||
-    availabilityState.catalogLoading ||
     availabilityState.stopRequested ||
     activeSession?.phase === 'authorizing' ||
     activeSession?.phase === 'finalizing' ||
@@ -10779,148 +10897,6 @@ function dedupeResultsById<T extends { id?: string | number }>(results: T[]): T[
   }
 
   return [...resultMap.values()]
-}
-
-
-function getModeBadgeTone() {
-  if (availabilityState.catalogLoading || availabilityState.permissionPending || availabilityState.requestingPermission) {
-    return 'warning'
-  }
-
-  return availabilityState.probePermissionGranted ? 'success' : 'muted'
-}
-
-function getModeBadgeText() {
-  if (availabilityState.catalogLoading) {
-    return '准备中'
-  }
-
-  if (availabilityState.requestingPermission) {
-    return '授权中'
-  }
-
-  if (availabilityState.permissionPending) {
-    return '读取中'
-  }
-
-  return availabilityState.probePermissionGranted ? '已授权' : '待授权'
-}
-
-function getModeCopyText() {
-  if (availabilityState.catalogLoading) {
-    return '正在读取书签并准备校验。'
-  }
-
-  if (!availabilityState.bookmarks.length) {
-    return '当前没有适合外部检测的书签。'
-  }
-
-  if (availabilityState.probePermissionGranted) {
-    return '当前范围已授权，会执行多层校验。'
-  }
-
-  return '开始检测时申请站点权限；授权后执行多层校验。'
-}
-
-function getAvailabilityActionText() {
-  const scopeMeta = getCurrentAvailabilityScopeMeta()
-  const scopeActionLabel = scopeMeta.type === 'all' ? '全部书签' : '当前范围'
-  const activeSession = availabilityRunSessions.getActive()
-
-  if (availabilityState.catalogLoading) {
-    return '正在准备检测…'
-  }
-
-  if (activeSession?.phase === 'stopping') {
-    return '停止中…'
-  }
-
-  if (activeSession?.phase === 'finalizing') {
-    return '正在保存检测结果…'
-  }
-
-  if (availabilityState.requestingPermission || activeSession?.phase === 'authorizing') {
-    return '正在请求站点授权…'
-  }
-
-  if (availabilityState.retestingSelection) {
-    return '正在重新测试…'
-  }
-
-  if (availabilityState.running) {
-    if (availabilityState.stopRequested) {
-      return '停止中…'
-    }
-
-    if (availabilityState.paused) {
-      return '检测已暂停'
-    }
-
-    return '正在检测…'
-  }
-
-  return availabilityState.lastCompletedAt ? `重新检测${scopeActionLabel}` : `开始检测${scopeActionLabel}`
-}
-
-function getAvailabilityStatusCopy() {
-  const activeSession = availabilityRunSessions.getActive()
-  if (availabilityState.lastError) {
-    return availabilityState.lastError
-  }
-
-  if (availabilityState.catalogLoading) {
-    return '正在读取书签。'
-  }
-
-  if (availabilityState.storageLoading) {
-    return '正在读取本地数据。'
-  }
-
-  if (activeSession?.phase === 'stopping') {
-    return availabilityState.running || availabilityState.retestingSelection
-      ? '正在停止，已完成结果会保留。'
-      : '正在取消本次检测。'
-  }
-
-  if (activeSession?.phase === 'finalizing') {
-    return '检测已完成，正在保存历史和重定向缓存。'
-  }
-
-  if (availabilityState.requestingPermission || activeSession?.phase === 'authorizing') {
-    return '正在核对并申请当前范围所需的站点权限。'
-  }
-
-  if (availabilityState.retestingSelection) {
-    return `重测中 ${availabilityState.retestSelectionCompleted} / ${availabilityState.retestSelectionTotal}。`
-  }
-
-  if (availabilityState.running) {
-    if (availabilityState.stopRequested) {
-      return '正在停止，已完成结果会保留。'
-    }
-
-    if (availabilityState.paused) {
-      return '已暂停，可继续。'
-    }
-
-    if (availabilityState.currentRunProbeEnabled) {
-      return '正在执行多层校验。'
-    }
-
-    return '未获站点授权，本轮不会访问目标网站。'
-  }
-
-  if (availabilityState.lastCompletedAt) {
-    const abnormalCount = availabilityState.reviewCount + availabilityState.failedCount
-    // The progress label already states the outcome and checked count.
-    if (availabilityState.lastRunOutcome === 'stopped') {
-      return `可访问 ${availabilityState.availableCount}，重定向 ${availabilityState.redirectedCount}，异常 ${abnormalCount}`
-    }
-
-    return `可访问 ${availabilityState.availableCount}，重定向 ${availabilityState.redirectedCount}，异常 ${abnormalCount}，保护跳过 ${availabilityState.skippedCount}`
-  }
-
-  return '仅检测适合外部访问的 http/https 书签；敏感地址会自动跳过。'
 }
 
 function scheduleAvailabilityRender() {

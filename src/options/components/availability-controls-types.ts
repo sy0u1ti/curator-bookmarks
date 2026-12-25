@@ -25,7 +25,13 @@ export interface AvailabilityControlsState {
   pauseDisabled: boolean
   pauseHidden: boolean
   pauseLabel: string
+  permissionTitle: string
+  permissionPurposeCopy: string
   permissionCopy: string
+  permissionStatusTone: 'neutral' | 'success'
+  revokeGuideTrigger: string
+  revokeGuideCopy: string
+  runPreparing: boolean
   settingsDisabled: boolean
   settingsDraft: AvailabilitySettingsDraft
   settingsOpen: boolean

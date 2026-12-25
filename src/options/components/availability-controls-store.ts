@@ -1,4 +1,10 @@
 import { createUiViewStoreSlice, useUiViewStoreSlice } from '../../shared/ui-view-store.js'
+import {
+  T11A_PERM_PURPOSE_TITLE,
+  T11A_PERM_REVOKE_GUIDE,
+  T11A_PERM_REVOKE_GUIDE_TRIGGER,
+  formatScopedSitesPurpose
+} from '../sections/availability-permission-view.js'
 import type { AvailabilityControlsState } from './availability-controls-types.js'
 
 const defaultState: AvailabilityControlsState = {
@@ -10,7 +16,13 @@ const defaultState: AvailabilityControlsState = {
   pauseDisabled: true,
   pauseHidden: true,
   pauseLabel: '暂停检测',
-  permissionCopy: '开始检测时申请当前范围的站点权限；授权后执行多层校验。',
+  permissionTitle: T11A_PERM_PURPOSE_TITLE,
+  permissionPurposeCopy: formatScopedSitesPurpose(0),
+  permissionCopy: '正在读取书签并准备校验。',
+  permissionStatusTone: 'neutral',
+  revokeGuideTrigger: T11A_PERM_REVOKE_GUIDE_TRIGGER,
+  revokeGuideCopy: T11A_PERM_REVOKE_GUIDE,
+  runPreparing: false,
   settingsDisabled: true,
   settingsDraft: {
     concurrency: '2',

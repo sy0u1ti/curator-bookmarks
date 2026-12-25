@@ -53,6 +53,8 @@ export function AvailabilityDecisionPanel({ children }: { children: ReactNode })
       : `预计剩余约 ${remainingSec} 秒`
   }, [state.busy, state.progressValue, state.durationLabel])
   if (!state.visible) return null
+  const normalizedProgress = normalizeSheenProgressPercent(state.progressValue)
+  const instantZeroReset = state.busy && normalizedProgress === 0
 
   return (
     <div
@@ -100,13 +102,13 @@ export function AvailabilityDecisionPanel({ children }: { children: ReactNode })
             aria-label="可用性检测进度"
             aria-valuemax={100}
             aria-valuemin={0}
-            aria-valuenow={normalizeSheenProgressPercent(state.progressValue)}
+            aria-valuenow={normalizedProgress}
             role="progressbar"
           >
             <span
               aria-hidden="true"
-              className={AVAILABILITY_PROGRESS_BAR_CLASS}
-              style={getSheenProgressBarStyle(state.progressValue)}
+              className={cx(AVAILABILITY_PROGRESS_BAR_CLASS, instantZeroReset && 'transition-none')}
+              style={getSheenProgressBarStyle(normalizedProgress)}
             />
           </div>
           <StatusMessage

@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { AVAILABILITY_NAVIGATION_CONCURRENCY_LIMIT } from '../../shared/messages.js'
 import { Button } from '../../ui/base/Button'
 import { StableLabel, StatusMessage } from '../../ui/base/StatusMessage'
@@ -7,7 +7,13 @@ import { Input } from '../../ui/base/Input'
 import { Popover } from '../../ui/base/Popover'
 import { Icon } from '../../ui/icons/Icon'
 import { cx } from '../../ui/base/utils'
+import { MotionDisclosure } from '../../ui/motion/MotionDisclosure'
 import { TextSwap } from '../../ui/motion/TextSwap'
+import {
+  T11A_PERM_STATUS_GRANTED_ALL,
+  T11A_PERM_STATUS_UNAVAILABLE,
+  formatPartialPermissionStatus
+} from '../sections/availability-permission-view.js'
 import { ButtonBusyLoadingLabel } from './LoadingLabel.js'
 import { handleAvailabilityControlsAction } from '../options-controller'
 import { useAvailabilityControls } from './availability-controls-store.js'
@@ -24,14 +30,30 @@ const AVAILABILITY_PERMISSION_CARD_CLASS =
 const AVAILABILITY_PERMISSION_META_CLASS =
   'flex min-w-0 items-center justify-between gap-3'
 const AVAILABILITY_PERMISSION_TITLE_CLASS = OPTION_RUN_CELL_TITLE_CLASS
+const AVAILABILITY_PERMISSION_PURPOSE_CLASS =
+  'mt-2 mb-0 min-w-0 [overflow-wrap:anywhere] text-[12.5px] leading-[1.58] text-ds-text-secondary'
 const AVAILABILITY_PERMISSION_COPY_CLASS =
-  'mt-2 mb-0 text-[13px] leading-[1.55] text-ds-text-secondary'
+  'mt-2 mb-0 text-[12.5px] font-medium leading-[1.55] text-ds-text-primary'
 const AVAILABILITY_PERMISSION_COPY_RESERVE = [
   '正在读取书签并准备校验。',
   '当前没有适合外部检测的书签。',
-  '当前范围已授权，会执行多层校验。',
-  '开始检测时申请站点权限；授权后执行多层校验。'
+  T11A_PERM_STATUS_GRANTED_ALL,
+  T11A_PERM_STATUS_UNAVAILABLE,
+  formatPartialPermissionStatus(99, 99, 99)
 ]
+const AVAILABILITY_REVOKE_ROW_CLASS = 'mt-2 min-w-0'
+const AVAILABILITY_REVOKE_TRIGGER_CLASS = [
+  'inline-flex items-center gap-1.5 rounded-ds-xs border-0 bg-transparent px-0 py-0.5',
+  'text-xs font-medium leading-[1.4] text-ds-text-muted cursor-pointer',
+  'transition-colors duration-ds-fast ease-ds-standard hover:text-ds-text-primary',
+  'focus-visible:outline focus-visible:outline-1 focus-visible:outline-offset-2 focus-visible:outline-ds-focus'
+].join(' ')
+const AVAILABILITY_REVOKE_CHEVRON_CLASS =
+  'shrink-0 transition-transform duration-ds-fast ease-ds-standard motion-reduce:transition-none'
+const AVAILABILITY_REVOKE_GUIDE_BODY_CLASS =
+  'mt-2 rounded-ds-sm border border-ds-border-subtle bg-ds-app/75 px-3 py-2.5'
+const AVAILABILITY_REVOKE_GUIDE_TEXT_CLASS =
+  'm-0 min-w-0 [overflow-wrap:anywhere] text-xs leading-[1.6] text-ds-text-secondary'
 const AVAILABILITY_SETTINGS_NOTE_RESERVE = ['超时或 HTTP 429 时会自动降速。']
 const AVAILABILITY_CONTROLS_ACTIONS_CLASS =
   OPTION_RUN_ACTIONS_CLASS
@@ -91,11 +113,18 @@ function BusyLabel({
 
 export function AvailabilityControls() {
   const state = useAvailabilityControls()
+  const [revokeGuideOpen, setRevokeGuideOpen] = useState(false)
   const active = !state.pauseHidden || !state.stopHidden
   const concurrencyInputRef = useRef<HTMLInputElement | null>(null)
   const badgeTone: StatusPillTone =
     state.badgeTone === 'danger' || state.badgeTone === 'success' || state.badgeTone === 'warning'
       ? state.badgeTone
+      : 'neutral'
+  const permissionStatusTone =
+    state.badgeTone === 'danger'
+      ? 'error'
+      : state.permissionStatusTone === 'success'
+      ? 'success'
       : 'neutral'
   const settingsStatusClassName = cx(
     SETTINGS_STATUS_BASE_CLASS,
@@ -125,14 +154,55 @@ export function AvailabilityControls() {
 
   return (
     <>
-      <div className={AVAILABILITY_PERMISSION_CARD_CLASS}>
+      <div className={AVAILABILITY_PERMISSION_CARD_CLASS} data-availability-permission-card="true">
         <div className={AVAILABILITY_PERMISSION_META_CLASS}>
-          <strong className={AVAILABILITY_PERMISSION_TITLE_CLASS}>检测方式</strong>
-          <StatusPill text={state.badgeText} tone={badgeTone} />
+          <strong className={AVAILABILITY_PERMISSION_TITLE_CLASS}>{state.permissionTitle}</strong>
+          <StatusPill
+            text={state.badgeText}
+            tone={badgeTone}
+            data-availability-permission-badge="true"
+          />
         </div>
-        <StatusMessage className={AVAILABILITY_PERMISSION_COPY_CLASS} reserve={AVAILABILITY_PERMISSION_COPY_RESERVE} tone={state.badgeTone === 'danger' ? 'error' : 'neutral'}>
+        <p className={AVAILABILITY_PERMISSION_PURPOSE_CLASS} data-availability-permission-purpose="true">
+          {state.permissionPurposeCopy}
+        </p>
+        <StatusMessage
+          className={AVAILABILITY_PERMISSION_COPY_CLASS}
+          data-availability-permission-status="true"
+          reserve={AVAILABILITY_PERMISSION_COPY_RESERVE}
+          tone={permissionStatusTone}
+        >
           {state.permissionCopy}
         </StatusMessage>
+        <div className={AVAILABILITY_REVOKE_ROW_CLASS}>
+          <button
+            type="button"
+            className={AVAILABILITY_REVOKE_TRIGGER_CLASS}
+            aria-expanded={revokeGuideOpen}
+            aria-controls="availability-permission-revoke-guide"
+            data-availability-revoke-trigger="true"
+            onClick={() => setRevokeGuideOpen((open) => !open)}
+          >
+            <Icon name="CircleHelp" size={13} aria-hidden="true" />
+            <span>{state.revokeGuideTrigger}</span>
+            <Icon
+              name="ArrowDown"
+              size={12}
+              aria-hidden="true"
+              className={cx(AVAILABILITY_REVOKE_CHEVRON_CLASS, revokeGuideOpen && 'rotate-180')}
+            />
+          </button>
+          <div id="availability-permission-revoke-guide">
+            <MotionDisclosure open={revokeGuideOpen}>
+              <div
+                data-availability-revoke-guide="true"
+                className={AVAILABILITY_REVOKE_GUIDE_BODY_CLASS}
+              >
+                <p className={AVAILABILITY_REVOKE_GUIDE_TEXT_CLASS}>{state.revokeGuideCopy}</p>
+              </div>
+            </MotionDisclosure>
+          </div>
+        </div>
       </div>
 
       <div className={AVAILABILITY_CONTROLS_ACTIONS_CLASS}>

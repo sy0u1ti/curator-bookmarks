@@ -61,6 +61,31 @@ export function getOriginPermissionPattern(url: unknown): string {
   }
 }
 
+export function getAllPermissions(): Promise<chrome.permissions.Permissions> {
+  return new Promise((resolve, reject) => {
+    if (typeof chrome.permissions?.getAll !== 'function') {
+      reject(new Error('permissions-getAll-unavailable'))
+      return
+    }
+    try {
+      chrome.permissions.getAll((result) => {
+        const error = chrome.runtime.lastError
+        if (error) {
+          reject(new Error(error.message))
+          return
+        }
+
+        resolve({
+          permissions: Array.isArray(result?.permissions) ? result.permissions : [],
+          origins: Array.isArray(result?.origins) ? result.origins : []
+        })
+      })
+    } catch (error) {
+      reject(error instanceof Error ? error : new Error('permissions-getAll-failed'))
+    }
+  })
+}
+
 export function containsPermissions(query: chrome.permissions.Permissions): Promise<boolean> {
   return new Promise((resolve, reject) => {
     chrome.permissions.contains(query, (granted) => {

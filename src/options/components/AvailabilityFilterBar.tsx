@@ -3,6 +3,7 @@ import { Button } from '../../ui/base/Button'
 import { RollingNumber } from '../../ui/motion/RollingNumber'
 import { useSlidingPillIndicator } from '../../ui/motion/useSlidingPillIndicator'
 import { handleAvailabilityPanelAction } from '../options-controller'
+import { useAvailabilityControls } from './availability-controls-store.js'
 import { useAvailabilityFilters } from './availability-overview-store.js'
 
 const AVAILABILITY_FILTER_BAR_CLASS =
@@ -12,6 +13,7 @@ const AVAILABILITY_FILTER_BUTTON_CLASS =
 
 export function AvailabilityFilterBar() {
   const state = useAvailabilityFilters()
+  const { runPreparing } = useAvailabilityControls()
   const barRef = useRef<HTMLDivElement | null>(null)
   const activeFilter = state.filters.find((item) => item.active)?.filter ?? null
   const layoutKey = state.filters.map((item) => `${item.filter}:${item.count}`).join('|')
@@ -21,7 +23,13 @@ export function AvailabilityFilterBar() {
   })
 
   return (
-    <div ref={barRef} className={AVAILABILITY_FILTER_BAR_CLASS} role="toolbar" aria-label="筛选可用性检测结果">
+    <div
+      ref={barRef}
+      className={AVAILABILITY_FILTER_BAR_CLASS}
+      role="toolbar"
+      aria-label="筛选可用性检测结果"
+      aria-disabled={runPreparing || undefined}
+    >
       {pill.visible ? (
         <span
           ref={pill.pillRef}
@@ -38,14 +46,18 @@ export function AvailabilityFilterBar() {
           type="button"
           variant="ghost"
           aria-pressed={item.active}
+          disabled={runPreparing}
           key={item.filter}
-          onClick={() => handleAvailabilityPanelAction({
-            action: 'filter-change',
-            filter: item.filter
-          })}
+          onClick={() => {
+            if (runPreparing) return
+            handleAvailabilityPanelAction({
+              action: 'filter-change',
+              filter: item.filter
+            })
+          }}
         >
           <span>{item.label}</span>
-          <RollingNumber text={item.count} className="opacity-70" />
+          <RollingNumber animate={!runPreparing} text={item.count} className="opacity-70" />
         </Button>
       ))}
     </div>
