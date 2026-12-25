@@ -204,16 +204,18 @@ function normalizeSortedSearch(searchParams: URLSearchParams): string {
   return new URLSearchParams(pairs).toString()
 }
 
-/** Only plain in-page anchors are ignored; path, query and key-value fragments select a different page. */
+/** Only plain in-page anchors are ignored; undecodable, query and key-value fragments are compared as written. */
 function normalizeRouteHash(rawHash: string): string {
   const hash = String(rawHash || '').split(':~:')[0]
-  let decoded = hash
+  if (!hash || hash === '#') return ''
+  let decoded: string
   try {
     decoded = decodeURIComponent(hash)
   } catch {
-    // A malformed escape is compared as written.
+    return hash
   }
-  return /^#!|[/?=&]/.test(decoded) ? hash.replace(/\/+$/, '') : ''
+  if (!/^#!|[/?=&]/.test(decoded)) return ''
+  return /[?=&]/.test(decoded) ? hash : hash.replace(/\/+$/, '')
 }
 
 export function isSameArchivePageUrl(expectedUrl: string, actualUrl: string): boolean {
@@ -446,8 +448,8 @@ export function sanitizeExtractionFailureReason(error: unknown): string {
 export function isDownloadCancelledError(error: unknown): boolean {
   if (!error || typeof error !== 'object') return false
   const record = error as { code?: unknown; reason?: unknown }
-  const provided = [record.code, record.reason].filter((value) => value !== undefined)
-  return provided.length > 0 && provided.every((value) => value === 'USER_CANCELED')
+  const keys = (['code', 'reason'] as const).filter((key) => key in record)
+  return keys.length > 0 && keys.every((key) => record[key] === 'USER_CANCELED')
 }
 
 /** @esbuild-test */

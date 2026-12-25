@@ -460,7 +460,11 @@ const ROUTE_PAIRS = [
   ['#!orders', '#!customers'],
   ['#orders%3Fid%3D1', '#orders%3Fid%3D2'],
   ['#?id=1', '#?id=2'],
-  ['#/orders/1', '#/orders/2']
+  ['#/orders/1', '#/orders/2'],
+  ['#orders?file=docs/', '#orders?file=docs'],
+  ['#view=a&key=/', '#view=a&key='],
+  ['#orders%3Fid%3D1%', '#orders%3Fid%3D2%'],
+  ['#%21x%3D1%FF', '#%21x%3D2%FF']
 ]
 const PLAIN_ANCHORS = [['#intro', '#section-1'], ['', '#section-1'], ['#历史_(2020)', '#fn:1'], ['#intro', '#:~:text=a=b&c']]
 const liveDoc = (finalUrl) => ({ finalUrl, title: 'T', description: 'D', mainText: 'BODY', markdownBody: 'BODY' })
@@ -501,6 +505,15 @@ test('T09b blocker #1: slashless route fragments never borrow another page throu
   }
 })
 
+test('T09b blocker #1: a trailing slash is ignored only on a pure path route', async () => {
+  const { isSameArchivePageUrl } = await loadAll()
+  const same = (left, right) => isSameArchivePageUrl('https://app.test/' + left, 'https://app.test/' + right)
+  assert.equal(same('#/orders/1/', '#/orders/1'), true)
+  assert.equal(same('#!/orders/', '#!/orders'), true)
+  assert.equal(same('#orders%3Ffile%3Ddocs/', '#orders%3Ffile%3Ddocs'), false)
+  assert.equal(same('#/orders?next=/a/', '#/orders?next=/a'), false)
+})
+
 test('T09b blocker #1: ordinary in-page anchors stay compatible on all three paths', async () => {
   const { isSameArchivePageUrl, extractSingleBundleItem } = await loadAll()
   for (const [left, right] of PLAIN_ANCHORS) {
@@ -534,11 +547,11 @@ test('T09b blocker #3: any provided field that is not the exact cancel code mean
     fileName: '合集.html', error, totalCount: 1, successCount: 1, failedCount: 0, hasGeneratedPayload: true
   }).kind
   const cancel = 'USER_CANCELED'
-  for (const error of [{ code: cancel }, { reason: cancel }, { code: cancel, reason: cancel }, { code: undefined, reason: cancel }, { code: cancel, reason: undefined }]) {
+  for (const error of [{ code: cancel }, { reason: cancel }, { code: cancel, reason: cancel }]) {
     assert.equal(isDownloadCancelledError(error), true, JSON.stringify(error))
     assert.equal(kindOf(error), 'download-cancelled')
   }
-  for (const conflict of [500, 20, 0, false, true, null, '', ' ', {}, [], [cancel], 'USER_SHUTDOWN', 'user_canceled']) {
+  for (const conflict of [undefined, 500, 20, 0, false, true, null, '', ' ', {}, [], [cancel], 'USER_SHUTDOWN', 'user_canceled']) {
     for (const error of [{ code: conflict, reason: cancel }, { code: cancel, reason: conflict }]) {
       assert.equal(isDownloadCancelledError(error), false, JSON.stringify(error))
       assert.equal(kindOf(error), 'download-failed')
