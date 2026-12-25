@@ -17,6 +17,7 @@ import {
   launchIsolatedExtensionContext,
   resolveIsolatedBrowserLaunch
 } from '../src/testing/isolated-browser.mjs'
+import { createClosePhaseSwInjector, createFakeWorker } from './verify-real-run-fakes.mjs'
 import {
   isAllowedRealRunUrl,
   parseNetLogOutboundRequests,
@@ -130,24 +131,6 @@ function createTrackingChromiumLauncher() {
         })
         return context
       }
-    }
-  }
-}
-
-function createFakeWorker({ url, onEvaluate } = {}) {
-  const listeners = new Map()
-  return {
-    url: () => url ?? 'chrome-extension://abcdefghijklmnopabcdefghijklmnop/service-worker-loader.js',
-    on(event, handler) {
-      if (!listeners.has(event)) listeners.set(event, new Set())
-      listeners.get(event).add(handler)
-    },
-    emit(event, payload) {
-      for (const handler of listeners.get(event) ?? []) handler(payload)
-    },
-    async evaluate(fn, arg) {
-      if (onEvaluate) return onEvaluate(fn, arg)
-      return []
     }
   }
 }
@@ -633,32 +616,10 @@ test('runVerifyRealRun captures startup-phase and shutdown-phase outbound leaks 
 
 test('runVerifyRealRun awaits close-phase new service worker installs before final judgment', async () => {
   const closeSwRunId = `cs-${randomUUID().slice(0, 6)}`
-  let rejectEvaluate = null
-  let fixtureCloseHooked = false
-  const closePhaseInjector = {
-    async launchPersistentContext(userDataDir, options) {
-      const context = await chromium.launchPersistentContext(userDataDir, options)
-      const swListeners = []
-      const origOn = context.on.bind(context)
-      context.on = (event, handler) => {
-        if (event === 'serviceworker') swListeners.push(handler)
-        return origOn(event, handler)
-      }
-      const origClose = context.close.bind(context)
-      context.close = async () => {
-        const lateWorker = createFakeWorker({
-          url: 'chrome-extension://abcdefghijklmnopabcdefghijklmnop/close-phase-late-sw.js',
-          onEvaluate: () =>
-            new Promise((_, reject) => {
-              rejectEvaluate = reject
-            })
-        })
-        for (const listener of swListeners) listener(lateWorker)
-        return origClose()
-      }
-      return context
-    }
-  }
+  const injector = createClosePhaseSwInjector(
+    (userDataDir, options) => chromium.launchPersistentContext(userDataDir, options),
+    'close-phase-late-sw-install-failed'
+  )
 
   await assert.rejects(
     () =>
@@ -666,16 +627,7 @@ test('runVerifyRealRun awaits close-phase new service worker installs before fin
         rootDir: REPO_ROOT,
         runId: closeSwRunId,
         headless: true,
-        chromiumLauncher: closePhaseInjector,
-        onFixtureRequest(req) {
-          if (!fixtureCloseHooked && req.socket?.server) {
-            fixtureCloseHooked = true
-            req.socket.server.once('close', () => {
-              setImmediate(() => rejectEvaluate?.(new Error('close-phase-late-sw-install-failed')))
-            })
-          }
-          return false
-        },
+        ...injector,
         log: () => {}
       }),
     /close-phase-late-sw-install-failed/
