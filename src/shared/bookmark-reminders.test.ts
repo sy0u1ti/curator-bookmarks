@@ -12,6 +12,7 @@ import {
   computeReminderPresetTimestamp,
   createDefaultBookmarkRemindersState,
   deleteBookmarkReminder,
+  findOwnedPendingReminder,
   formatReminderRelativeLabel,
   getBookmarkReminderPresets,
   getReminderPresetLabel,
@@ -279,6 +280,53 @@ test('upsertBookmarkReminder enforces MAX_BOOKMARK_REMINDERS cap and delete remo
 
   const removed = deleteBookmarkReminder(state, state.items[0].id, baseNow + 600)
   assert.equal(removed.items.length, MAX_BOOKMARK_REMINDERS - 1)
+})
+
+test('findOwnedPendingReminder and upsertBookmarkReminder isolate same-URL bookmarks by bookmarkId', () => {
+  const baseNow = Date.UTC(2026, 10, 24, 10, 0, 0)
+  const sharedUrl = 'https://example.com/shared-spec'
+  let state = createDefaultBookmarkRemindersState(baseNow)
+
+  const bRes = upsertBookmarkReminder(
+    state,
+    {
+      bookmarkId: 'bm-B',
+      url: sharedUrl,
+      title: 'Bookmark B',
+      note: 'Keep B note',
+      remindAt: baseNow + 3_600_000
+    },
+    baseNow
+  )
+  assert.equal(bRes.ok, true)
+  if (!bRes.ok) return
+  state = bRes.state
+
+  // Another bookmark A and an unbound caller must not match B's owned reminder.
+  assert.equal(findOwnedPendingReminder(state.items, { bookmarkId: 'bm-A', url: sharedUrl }), null)
+  assert.equal(findOwnedPendingReminder(state.items, { url: sharedUrl }), null)
+
+  // Saving A with empty note creates a separate reminder and preserves B's ID and note.
+  const aRes = upsertBookmarkReminder(
+    state,
+    {
+      bookmarkId: 'bm-A',
+      url: sharedUrl,
+      title: 'Bookmark A',
+      note: '',
+      remindAt: baseNow + 7_200_000
+    },
+    baseNow + 1_000
+  )
+  assert.equal(aRes.ok, true)
+  if (!aRes.ok) return
+  assert.equal(aRes.updatedExisting, false)
+  assert.equal(aRes.state.items.length, 2)
+  const keptB = aRes.state.items.find((item) => item.id === bRes.item.id)
+  assert.equal(keptB?.bookmarkId, 'bm-B')
+  assert.equal(keptB?.note, 'Keep B note')
+  assert.equal(aRes.item.bookmarkId, 'bm-A')
+  assert.notEqual(aRes.item.id, bRes.item.id)
 })
 
 test('collectDueUnnotifiedReminders and computeNextReminderAlarmAt schedule accurately', () => {

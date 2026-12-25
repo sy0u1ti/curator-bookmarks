@@ -347,6 +347,100 @@ export function computeReminderPresetTimestamp(
   return nextMonday.getTime()
 }
 
+function findOwnedPendingReminderIndex(
+  items: readonly BookmarkReminderItem[],
+  target: { bookmarkId?: string; url: string }
+): number {
+  const cleanedBookmarkId = cleanReminderText(target.bookmarkId, MAX_REMINDER_ID_LENGTH)
+  const targetUrlKey = buildReminderUrlMatchKey(target.url)
+  if (!cleanedBookmarkId && !targetUrlKey) {
+    return -1
+  }
+  if (cleanedBookmarkId) {
+    const exactIndex = items.findIndex(
+      (item) => item.status === 'pending' && item.bookmarkId === cleanedBookmarkId
+    )
+    if (exactIndex >= 0) {
+      return exactIndex
+    }
+    if (!targetUrlKey) {
+      return -1
+    }
+    return items.findIndex(
+      (item) =>
+        item.status === 'pending' &&
+        !item.bookmarkId &&
+        buildReminderUrlMatchKey(item.url) === targetUrlKey
+    )
+  }
+  return items.findIndex(
+    (item) =>
+      item.status === 'pending' &&
+      !item.bookmarkId &&
+      buildReminderUrlMatchKey(item.url) === targetUrlKey
+  )
+}
+
+export function findOwnedPendingReminder(
+  items: readonly BookmarkReminderItem[],
+  target: { bookmarkId?: string; url: string }
+): BookmarkReminderItem | null {
+  const index = findOwnedPendingReminderIndex(items, target)
+  return index >= 0 ? items[index] : null
+}
+
+/** Removes a reminder only while it is still the pending one the dialog opened, with the same owner. */
+export function cancelExactOwnedPendingReminder(
+  current: BookmarkRemindersState,
+  options: { reminderId: string; bookmarkId?: string; openedBookmarkId?: string; url: string },
+  now = Date.now()
+): {
+  nextState: BookmarkRemindersState
+  changed: boolean
+  removed: BookmarkReminderItem | null
+} {
+  const targetId = cleanReminderText(options.reminderId, MAX_REMINDER_ID_LENGTH)
+  if (!targetId) {
+    return { nextState: current, changed: false, removed: null }
+  }
+  const matched = current.items.find((item) => item.id === targetId)
+  if (!matched || matched.status !== 'pending') {
+    return { nextState: current, changed: false, removed: null }
+  }
+  const matchedBookmarkId = cleanReminderText(matched.bookmarkId, MAX_REMINDER_ID_LENGTH)
+  if (options.openedBookmarkId !== undefined) {
+    const expectedOpenedBookmarkId = cleanReminderText(
+      options.openedBookmarkId,
+      MAX_REMINDER_ID_LENGTH
+    )
+    if (matchedBookmarkId !== expectedOpenedBookmarkId) {
+      return { nextState: current, changed: false, removed: null }
+    }
+  }
+  const cleanedBookmarkId = cleanReminderText(options.bookmarkId, MAX_REMINDER_ID_LENGTH)
+  const targetUrlKey = buildReminderUrlMatchKey(options.url)
+  if (cleanedBookmarkId) {
+    if (matchedBookmarkId) {
+      if (matchedBookmarkId !== cleanedBookmarkId) {
+        return { nextState: current, changed: false, removed: null }
+      }
+    } else if (!targetUrlKey || buildReminderUrlMatchKey(matched.url) !== targetUrlKey) {
+      return { nextState: current, changed: false, removed: null }
+    }
+  } else if (
+    matchedBookmarkId ||
+    !targetUrlKey ||
+    buildReminderUrlMatchKey(matched.url) !== targetUrlKey
+  ) {
+    return { nextState: current, changed: false, removed: null }
+  }
+  const nextState = deleteBookmarkReminder(current, matched.id, now)
+  if (nextState === current) {
+    return { nextState: current, changed: false, removed: null }
+  }
+  return { nextState, changed: true, removed: matched }
+}
+
 export function upsertBookmarkReminder(
   state: BookmarkRemindersState,
   input: UpsertBookmarkReminderInput,
@@ -372,14 +466,11 @@ export function upsertBookmarkReminder(
     cleanReminderText(input.title, MAX_REMINDER_TITLE_LENGTH) || deriveTitleFromUrl(safeUrl)
   const cleanedNote = cleanReminderText(input.note, MAX_REMINDER_NOTE_LENGTH)
   const cleanedBookmarkId = cleanReminderText(input.bookmarkId, MAX_REMINDER_ID_LENGTH)
-  const targetUrlKey = buildReminderUrlMatchKey(safeUrl)
 
-  const existingIndex = state.items.findIndex(
-    (item) =>
-      item.status === 'pending' &&
-      ((cleanedBookmarkId && item.bookmarkId === cleanedBookmarkId) ||
-        buildReminderUrlMatchKey(item.url) === targetUrlKey)
-  )
+  const existingIndex = findOwnedPendingReminderIndex(state.items, {
+    bookmarkId: cleanedBookmarkId,
+    url: safeUrl
+  })
 
   if (existingIndex >= 0) {
     const existing = state.items[existingIndex]

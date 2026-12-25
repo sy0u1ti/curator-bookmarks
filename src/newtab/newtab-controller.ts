@@ -379,6 +379,7 @@ import { registerNewtabWindowActions } from './newtab-window-store.js'
 import {
   dispatchNewtabDeleteToastView,
   dispatchNewtabNoticeToastView,
+  getNewtabNoticeToastView,
   registerNewtabDeleteToastActions,
   type NewtabNoticeToastView
 } from './newtab-delete-toast-store.js'
@@ -1027,8 +1028,6 @@ let addBookmarkMenuSession = 0
 let folderMenuSession = 0
 let folderMenuReturnFocus: HTMLElement | null = null
 let undoToastAutoDismissTimer = 0
-let noticeToastAutoDismissTimer = 0
-let activeNoticeToast: NewtabNoticeToastView | null = null
 type SearchInstantModule = typeof import('./search-instant.js')
 let cachedSearchInstantModule: SearchInstantModule | null = null
 let searchInstantModulePromise: Promise<SearchInstantModule> | null = null
@@ -5762,13 +5761,6 @@ function clearUndoToastAutoDismiss(): void {
   }
 }
 
-function clearNoticeToastAutoDismiss(): void {
-  if (noticeToastAutoDismissTimer) {
-    window.clearTimeout(noticeToastAutoDismissTimer)
-    noticeToastAutoDismissTimer = 0
-  }
-}
-
 function publishNewTabUndoAction(action: NewTabUndoActionState): void {
   clearUndoToastAutoDismiss()
   requestNewtabDeferredHosts()
@@ -5795,7 +5787,6 @@ function publishNewTabNotice(
   tone: 'success' | 'error' = 'success',
   action?: { label: string; onAction: () => void }
 ): void {
-  clearNoticeToastAutoDismiss()
   requestNewtabDeferredHosts()
   const noticeView: NewtabNoticeToastView = {
     countdownMs: tone === 'error' && action ? undefined : 4500,
@@ -5804,18 +5795,7 @@ function publishNewTabNotice(
     tone,
     ...(action ? { actionLabel: action.label, onAction: action.onAction } : {})
   }
-  activeNoticeToast = noticeView
   dispatchNewtabNoticeToastView(noticeView)
-  if (!noticeView.countdownMs) {
-    return
-  }
-  noticeToastAutoDismissTimer = window.setTimeout(() => {
-    noticeToastAutoDismissTimer = 0
-    if (activeNoticeToast === noticeView) {
-      activeNoticeToast = null
-      dispatchNewtabNoticeToastView(null)
-    }
-  }, noticeView.countdownMs)
 }
 
 function dismissNewTabDeleteToast(): void {
@@ -5831,8 +5811,6 @@ function dismissNewTabDeleteToast(): void {
 }
 
 function dismissNewTabNoticeToast(): void {
-  clearNoticeToastAutoDismiss()
-  activeNoticeToast = null
   activeOptionsOpenFailure = null
   dispatchNewtabNoticeToastView(null)
 }
@@ -6091,7 +6069,7 @@ function openOptionsHash(hash: string): void {
       if (
         activeOptionsOpenFailure &&
         activeOptionsOpenFailure.hash === normalizedHash &&
-        activeNoticeToast === activeOptionsOpenFailure.notice
+        getNewtabNoticeToastView() === activeOptionsOpenFailure.notice
       ) {
         dismissNewTabNoticeToast()
       }
@@ -6114,8 +6092,9 @@ function openOptionsHash(hash: string): void {
           onAction: () => openOptionsHash(normalizedHash)
         }
       )
-      if (activeNoticeToast) {
-        activeOptionsOpenFailure = { hash: normalizedHash, notice: activeNoticeToast }
+      const currentNotice = getNewtabNoticeToastView()
+      if (currentNotice) {
+        activeOptionsOpenFailure = { hash: normalizedHash, notice: currentNotice }
       }
     }
   )

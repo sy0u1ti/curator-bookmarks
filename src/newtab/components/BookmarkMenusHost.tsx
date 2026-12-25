@@ -16,6 +16,8 @@ import { NewtabFloatingSurface, NewtabGlassSurface } from './NewtabGlassSurface'
 import { NewtabQuicklinkPopover } from './NewtabQuicklinkPopover'
 import { useNewtabZenMode } from '../newtab-zen-store'
 import { NewtabBookmarkPeekHost } from './NewtabBookmarkPeekHost'
+import { dispatchNewtabNoticeToastView } from '../newtab-delete-toast-store'
+import { openNewtabBookmarkInbox } from '../newtab-inbox-popover-store'
 import {
   dispatchNewtabBookmarkQrTarget,
   dispatchNewtabBookmarkQuicklinkTarget,
@@ -168,6 +170,23 @@ export function BookmarkMenusHost() {
             url={menus.reminderTarget?.url ?? ''}
               onScheduled={(item, updatedExisting) => {
                 menus.reminderTarget?.onScheduled?.(item.title, updatedExisting)
+              }}
+              onCancelled={(item) => {
+                dispatchNewtabNoticeToastView({
+                  title: `已取消「${item.title}」的回看提醒。`,
+                  detail: '',
+                  tone: 'success',
+                  countdownMs: 4500,
+                  actionLabel: '管理全部提醒',
+                  onAction: () => {
+                    dispatchNewtabBookmarkReminderTarget(null)
+                    openNewtabBookmarkInbox('reminders')
+                  }
+                })
+              }}
+              onManageAll={() => {
+                dispatchNewtabBookmarkReminderTarget(null)
+                openNewtabBookmarkInbox('reminders')
               }}
             />
           </Suspense>

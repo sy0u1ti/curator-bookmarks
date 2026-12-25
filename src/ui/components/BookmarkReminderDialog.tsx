@@ -3,9 +3,10 @@ import {
   BOOKMARK_REMINDER_PRESETS,
   MAX_REMINDER_ID_LENGTH,
   MAX_REMINDER_NOTE_LENGTH,
-  buildReminderUrlMatchKey,
+  cancelExactOwnedPendingReminder,
   cleanReminderText,
   computeReminderPresetTimestamp,
+  findOwnedPendingReminder,
   formatReminderRelativeLabel,
   getBookmarkReminderPresets,
   loadBookmarkRemindersState,
@@ -28,13 +29,25 @@ import {
   DialogTitle
 } from '../base/Dialog'
 import { Input } from '../base/Input'
-import { StableLabel } from '../base/StatusMessage'
+import { StableLabel, StatusMessage } from '../base/StatusMessage'
 import { useHasSurfaceMaterial } from '../base/SurfaceMaterial'
 import { cx } from '../base/utils'
 import { Icon } from '../icons/Icon'
 import { MotionDisclosure } from '../motion/MotionDisclosure'
+import { RollingNumber } from '../motion/RollingNumber'
 import { useCardDialogTransition } from '../motion/useCardDialogTransition'
 import { useSlidingPillIndicator } from '../motion/useSlidingPillIndicator'
+
+const DIALOG_CLOSE_BUTTON = '关闭'
+const DIALOG_CLOSE_ARIA = '关闭回看提醒对话框'
+const DIALOG_CANCEL_REMINDER_BUTTON = '取消提醒'
+const DIALOG_CANCEL_REMINDER_BUSY = '正在取消…'
+const CANCEL_REMINDER_SUCCESS_SHORT = '已取消该书签的回看提醒。'
+const CANCEL_REMINDER_FAILED = '取消回看提醒失败，请稍后重试。'
+const MANAGE_ALL_LINK = '管理全部提醒'
+const MANAGE_ALL_LINK_ARIA = '打开集中回看提醒管理列表'
+const MANAGE_ALL_OPEN_FAILED =
+  '无法打开提醒管理页面，请稍后重试，或手动打开新标签页查看全部提醒。'
 
 export interface BookmarkReminderDialogProps {
   open: boolean
@@ -47,6 +60,8 @@ export interface BookmarkReminderDialogProps {
   portalContainer?: HTMLElement | null
   onMountedChange?: (mounted: boolean) => void
   onScheduled?: (item: BookmarkReminderItem, updatedExisting: boolean) => void
+  onCancelled?: (item: BookmarkReminderItem) => void
+  onManageAll?: () => void
 }
 
 type DialogTimeChoice = ReminderPresetKey | 'custom'
@@ -95,7 +110,9 @@ export function BookmarkReminderDialog({
   compact = false,
   portalContainer,
   onMountedChange,
-  onScheduled
+  onScheduled,
+  onCancelled,
+  onManageAll
 }: BookmarkReminderDialogProps) {
   const panelRef = useRef<HTMLDivElement | null>(null)
   const titleRef = useRef<HTMLHeadingElement | null>(null)
@@ -118,10 +135,32 @@ export function BookmarkReminderDialog({
   )
   const [note, setNote] = useState('')
   const [editingExisting, setEditingExisting] = useState(false)
+  const [existingReminderId, setExistingReminderId] = useState<string | null>(null)
+  const [openedReminderBookmarkId, setOpenedReminderBookmarkId] = useState('')
+  const [pendingCount, setPendingCount] = useState(0)
   const hasSurfaceMaterial = useHasSurfaceMaterial()
   const [saving, setSaving] = useState(false)
+  const [cancelling, setCancelling] = useState(false)
+  const [openingManageAll, setOpeningManageAll] = useState(false)
   const [errorText, setErrorText] = useState('')
+  const [statusText, setStatusText] = useState('')
   const userEditedRef = useRef(false)
+  const dialogSessionRef = useRef(0)
+  const busy = saving || cancelling || openingManageAll
+
+  const syncFormToExistingReminder = useCallback((existing: BookmarkReminderItem) => {
+    const nowDate = new Date()
+    const matchedPreset = BOOKMARK_REMINDER_PRESETS.find(
+      (preset) => Math.abs(computeReminderPresetTimestamp(preset.key, nowDate) - existing.remindAt) <= 60_000
+    )
+    if (matchedPreset) {
+      setTimeChoice(matchedPreset.key)
+    } else {
+      setTimeChoice('custom')
+      setCustomDateTime(formatDateTimeLocalValue(existing.remindAt))
+    }
+    setNote(existing.note || '')
+  }, [])
 
   useEffect(() => {
     if (!open) {
@@ -142,9 +181,11 @@ export function BookmarkReminderDialog({
   }, [open])
 
   useEffect(() => {
+    dialogSessionRef.current += 1
     if (!open) {
       return
     }
+    const session = dialogSessionRef.current
     const openedNow = new Date()
     setNowMs(openedNow.getTime())
     userEditedRef.current = false
@@ -152,45 +193,44 @@ export function BookmarkReminderDialog({
     setCustomDateTime(formatDateTimeLocalValue(computeReminderPresetTimestamp('tomorrow-morning', openedNow)))
     setNote('')
     setEditingExisting(false)
+    setExistingReminderId(null)
+    setOpenedReminderBookmarkId('')
     setErrorText('')
+    setStatusText('')
     setSaving(false)
-    if (!safeUrl) {
-      return
-    }
+    setCancelling(false)
+    setOpeningManageAll(false)
 
-    let cancelled = false
-    const cleanedBookmarkId = cleanReminderText(displayBookmarkId, MAX_REMINDER_ID_LENGTH)
-    const targetUrlKey = buildReminderUrlMatchKey(safeUrl)
     void loadBookmarkRemindersState()
       .then((remindersState) => {
-        if (cancelled || userEditedRef.current) {
+        if (dialogSessionRef.current !== session) {
           return
         }
-        const existing = remindersState.items.find(
-          (item) =>
-            item.status === 'pending' &&
-            ((cleanedBookmarkId && item.bookmarkId === cleanedBookmarkId) ||
-              buildReminderUrlMatchKey(item.url) === targetUrlKey)
-        )
+        setPendingCount(remindersState.items.filter((item) => item.status === 'pending').length)
+        if (!safeUrl) {
+          return
+        }
+        const existing = findOwnedPendingReminder(remindersState.items, {
+          bookmarkId: displayBookmarkId,
+          url: safeUrl
+        })
         if (!existing) {
+          setEditingExisting(false)
+          setExistingReminderId(null)
+          setOpenedReminderBookmarkId('')
           return
         }
-        const nowDate = new Date()
-        const matchedPreset = BOOKMARK_REMINDER_PRESETS.find(
-          (preset) => Math.abs(computeReminderPresetTimestamp(preset.key, nowDate) - existing.remindAt) <= 60_000
-        )
-        if (matchedPreset) {
-          setTimeChoice(matchedPreset.key)
-        } else {
-          setTimeChoice('custom')
-          setCustomDateTime(formatDateTimeLocalValue(existing.remindAt))
-        }
-        setNote(existing.note || '')
         setEditingExisting(true)
+        setExistingReminderId(existing.id)
+        setOpenedReminderBookmarkId(cleanReminderText(existing.bookmarkId, MAX_REMINDER_ID_LENGTH))
+        if (userEditedRef.current) {
+          return
+        }
+        syncFormToExistingReminder(existing)
       })
       .catch((error) => {
         console.warn('[Curator] 读取已有书签提醒失败', error)
-        if (!cancelled && !userEditedRef.current) {
+        if (dialogSessionRef.current === session && !userEditedRef.current) {
           setErrorText(
             formatActionError('读取已有提醒失败', error, '读取已有提醒失败，保存时可能会覆盖已有计划。')
           )
@@ -198,14 +238,126 @@ export function BookmarkReminderDialog({
       })
 
     return () => {
-      cancelled = true
+      dialogSessionRef.current += 1
     }
-  }, [open, displayBookmarkId, safeUrl])
+  }, [open, displayBookmarkId, safeUrl, syncFormToExistingReminder])
+
+  const handleCancelReminder = useCallback(async () => {
+    if (busy || !existingReminderId) {
+      return
+    }
+    const session = dialogSessionRef.current
+    setCancelling(true)
+    setErrorText('')
+    setStatusText('')
+    const targetReminderId = existingReminderId
+    const targetOpenedBookmarkId = openedReminderBookmarkId
+    try {
+      const outcome = await mutateBookmarkRemindersState((current) => {
+        const cancellation = cancelExactOwnedPendingReminder(
+          current,
+          {
+            reminderId: targetReminderId,
+            bookmarkId: displayBookmarkId,
+            openedBookmarkId: targetOpenedBookmarkId,
+            url: safeUrl
+          },
+          Date.now()
+        )
+        return {
+          nextState: cancellation.nextState,
+          changed: cancellation.changed,
+          result: cancellation.removed
+        }
+      })
+      if (dialogSessionRef.current !== session) {
+        return
+      }
+      const nextPendingCount = outcome.state.items.filter((item) => item.status === 'pending').length
+      setPendingCount(nextPendingCount)
+      if (!outcome.result) {
+        const latestOwned = safeUrl
+          ? findOwnedPendingReminder(outcome.state.items, {
+              bookmarkId: displayBookmarkId,
+              url: safeUrl
+            })
+          : null
+        setExistingReminderId(latestOwned?.id ?? null)
+        setOpenedReminderBookmarkId(cleanReminderText(latestOwned?.bookmarkId, MAX_REMINDER_ID_LENGTH))
+        setEditingExisting(Boolean(latestOwned))
+        if (latestOwned && !userEditedRef.current) {
+          syncFormToExistingReminder(latestOwned)
+        }
+        setErrorText(CANCEL_REMINDER_FAILED)
+        setCancelling(false)
+        return
+      }
+      setExistingReminderId(null)
+      setOpenedReminderBookmarkId('')
+      setEditingExisting(false)
+      setStatusText(CANCEL_REMINDER_SUCCESS_SHORT)
+      setCancelling(false)
+      onCancelled?.(outcome.result)
+    } catch (error) {
+      console.warn('[Curator] 取消书签提醒失败', error)
+      if (dialogSessionRef.current !== session) {
+        return
+      }
+      setErrorText(CANCEL_REMINDER_FAILED)
+      setCancelling(false)
+    }
+  }, [
+    busy,
+    displayBookmarkId,
+    existingReminderId,
+    onCancelled,
+    openedReminderBookmarkId,
+    safeUrl,
+    syncFormToExistingReminder
+  ])
+
+  const handleManageAll = useCallback(async () => {
+    if (busy) {
+      return
+    }
+    setErrorText('')
+    setStatusText('')
+    if (onManageAll) {
+      onManageAll()
+      return
+    }
+    const targetUrl =
+      typeof chrome !== 'undefined' && typeof chrome.runtime?.getURL === 'function'
+        ? chrome.runtime.getURL('src/newtab/newtab.html#reminders')
+        : ''
+    if (!targetUrl || typeof chrome === 'undefined' || typeof chrome.tabs?.create !== 'function') {
+      console.error('[Curator] 打开集中回看提醒管理列表失败：chrome.tabs.create 不可用')
+      setErrorText(MANAGE_ALL_OPEN_FAILED)
+      return
+    }
+    const session = dialogSessionRef.current
+    setOpeningManageAll(true)
+    try {
+      await chrome.tabs.create({ url: targetUrl })
+      if (dialogSessionRef.current !== session) {
+        return
+      }
+      setOpeningManageAll(false)
+      onOpenChange(false)
+    } catch (error) {
+      console.error('[Curator] 打开集中回看提醒管理列表失败', error)
+      if (dialogSessionRef.current !== session) {
+        return
+      }
+      setErrorText(MANAGE_ALL_OPEN_FAILED)
+      setOpeningManageAll(false)
+    }
+  }, [busy, onManageAll, onOpenChange])
 
   const handleSubmit = useCallback(
     async (event: FormEvent<HTMLFormElement>) => {
       event.preventDefault()
-      if (saving) {
+      if (busy) {
         return
       }
       if (!safeUrl) {
@@ -227,8 +379,10 @@ export function BookmarkReminderDialog({
         return
       }
 
+      const session = dialogSessionRef.current
       setSaving(true)
       setErrorText('')
+      setStatusText('')
       try {
         const outcome = await mutateBookmarkRemindersState((current) => {
           const mutation = upsertBookmarkReminder(
@@ -248,22 +402,29 @@ export function BookmarkReminderDialog({
             result: mutation
           }
         })
+        if (dialogSessionRef.current !== session) {
+          return
+        }
         const mutationResult = outcome.result
         if ('error' in mutationResult) {
           setErrorText(mutationResult.error)
           setSaving(false)
           return
         }
+        setPendingCount(outcome.state.items.filter((item) => item.status === 'pending').length)
         setSaving(false)
         onScheduled?.(mutationResult.item, mutationResult.updatedExisting)
         onOpenChange(false)
       } catch (error) {
         console.warn('[Curator] 保存书签提醒失败', error)
+        if (dialogSessionRef.current !== session) {
+          return
+        }
         setErrorText(formatActionError('保存提醒失败', error, '保存提醒失败，请稍后重试。'))
         setSaving(false)
       }
     },
-    [customDateTime, displayBookmarkId, note, onOpenChange, onScheduled, resolvedTitle, safeUrl, saving, timeChoice]
+    [busy, customDateTime, displayBookmarkId, note, onOpenChange, onScheduled, resolvedTitle, safeUrl, timeChoice]
   )
 
   const resolvedPortalContainer =
@@ -301,7 +462,7 @@ export function BookmarkReminderDialog({
     <DialogOverlay
       open={open}
       onOpenChange={(nextOpen) => {
-        if (!saving) {
+        if (!busy) {
           onOpenChange(nextOpen)
         }
       }}
@@ -334,11 +495,11 @@ export function BookmarkReminderDialog({
             </DialogTitle>
           </div>
           <CloseButton
-            label="关闭定时回看弹窗"
+            label={DIALOG_CLOSE_ARIA}
             variant="ghost"
             size="icon-sm"
             iconSize={16}
-            disabled={saving}
+            disabled={busy}
             onClick={() => onOpenChange(false)}
           />
         </DialogHeader>
@@ -388,6 +549,7 @@ export function BookmarkReminderDialog({
                           onClick={() => {
                             userEditedRef.current = true
                             setErrorText('')
+                            setStatusText('')
                             setTimeChoice(preset.key)
                           }}
                           className={cx(
@@ -407,6 +569,7 @@ export function BookmarkReminderDialog({
                       onClick={() => {
                         userEditedRef.current = true
                         setErrorText('')
+                        setStatusText('')
                         setTimeChoice('custom')
                       }}
                       className={cx(
@@ -431,6 +594,7 @@ export function BookmarkReminderDialog({
                     onChange={(event) => {
                       userEditedRef.current = true
                       setErrorText('')
+                      setStatusText('')
                       setCustomDateTime(event.currentTarget.value)
                     }}
                     className="text-xs"
@@ -453,6 +617,7 @@ export function BookmarkReminderDialog({
                     placeholder="例如：周五前提交报名、仔细看第三节…"
                     onChange={(event) => {
                       userEditedRef.current = true
+                      setStatusText('')
                       setNote(event.currentTarget.value)
                     }}
                     className="text-xs"
@@ -460,35 +625,102 @@ export function BookmarkReminderDialog({
                 </div>
               </>
             )}
-          </DialogBody>
 
-          <DialogFooter className="flex shrink-0 flex-col gap-3">
-            <p
-              role={errorText ? 'alert' : 'status'}
-              aria-live="polite"
-              className={cx(
-                'm-0 min-h-[18px] text-xs leading-[18px] tabular-nums [overflow-wrap:anywhere] empty:hidden',
-                errorText ? 'text-ds-danger-text' : 'text-ds-text-muted'
-              )}
-            >
-              {errorText || (safeUrl ? `预计提醒：${previewTimeLabel}` : '')}
-            </p>
-            <div className="flex items-center justify-end gap-2">
+            <div className="flex items-center justify-start pt-0.5">
               <Button
                 type="button"
                 size="sm"
-                variant="secondary"
-                disabled={saving}
-                onClick={() => onOpenChange(false)}
+                variant="ghost"
+                data-reminder-manage-all="true"
+                aria-label={MANAGE_ALL_LINK_ARIA}
+                disabled={busy}
+                onClick={() => void handleManageAll()}
+                className="-ml-2 h-7 px-2 text-xs text-ds-text-secondary hover:text-ds-text-primary"
               >
-                取消
+                <Icon name="Bell" size={13} aria-hidden="true" />
+                <span className="inline-flex items-center tabular-nums">
+                  <span>{MANAGE_ALL_LINK}</span>
+                  <span
+                    data-reminder-manage-count="true"
+                    aria-hidden={pendingCount <= 0}
+                    className={cx(
+                      'inline-flex items-center transition-[opacity,visibility] [transition-behavior:allow-discrete] duration-ds-fast ease-ds-standard motion-reduce:transition-none',
+                      pendingCount > 0 ? 'opacity-100' : 'invisible opacity-0'
+                    )}
+                  >
+                    <span>（</span>
+                    <RollingNumber text={pendingCount} />
+                    <span>）</span>
+                  </span>
+                </span>
               </Button>
-              <Button type="submit" size="sm" variant="primary" disabled={!safeUrl || saving}>
-                <StableLabel
-                  text={saving ? '正在保存…' : editingExisting ? '更新提醒' : '设定提醒'}
-                  reserve={['正在保存…', editingExisting ? '更新提醒' : '设定提醒']}
-                />
-              </Button>
+            </div>
+          </DialogBody>
+
+          <DialogFooter className="flex shrink-0 flex-col gap-3">
+            <StatusMessage
+              data-reminder-dialog-status="true"
+              tone={errorText ? 'error' : statusText ? 'success' : 'neutral'}
+              reserve={[
+                CANCEL_REMINDER_SUCCESS_SHORT,
+                CANCEL_REMINDER_FAILED,
+                MANAGE_ALL_OPEN_FAILED,
+                '预计提醒：明天 09:00'
+              ]}
+              className={cx(
+                'm-0 text-xs leading-[18px] tabular-nums [overflow-wrap:anywhere]',
+                errorText
+                  ? 'text-ds-danger-text'
+                  : statusText
+                    ? 'text-ds-success-text'
+                    : 'text-ds-text-muted'
+              )}
+            >
+              {errorText || statusText || (safeUrl ? `预计提醒：${previewTimeLabel}` : '')}
+            </StatusMessage>
+            <div className="flex items-center justify-between gap-2">
+              <div
+                aria-hidden={!existingReminderId}
+                className={cx(
+                  'flex items-center transition-[opacity,visibility] [transition-behavior:allow-discrete] duration-ds-fast ease-ds-standard motion-reduce:transition-none',
+                  existingReminderId ? 'opacity-100' : 'invisible opacity-0 pointer-events-none'
+                )}
+              >
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="danger"
+                  data-reminder-cancel-action="true"
+                  aria-label={`取消「${resolvedTitle}」的回看提醒`}
+                  aria-hidden={!existingReminderId}
+                  tabIndex={existingReminderId ? undefined : -1}
+                  disabled={busy || !existingReminderId}
+                  onClick={() => void handleCancelReminder()}
+                >
+                  <StableLabel
+                    text={cancelling ? DIALOG_CANCEL_REMINDER_BUSY : DIALOG_CANCEL_REMINDER_BUTTON}
+                    reserve={[DIALOG_CANCEL_REMINDER_BUTTON, DIALOG_CANCEL_REMINDER_BUSY]}
+                  />
+                </Button>
+              </div>
+              <div className="flex items-center justify-end gap-2">
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="secondary"
+                  data-reminder-close-action="true"
+                  disabled={busy}
+                  onClick={() => onOpenChange(false)}
+                >
+                  {DIALOG_CLOSE_BUTTON}
+                </Button>
+                <Button type="submit" size="sm" variant="primary" disabled={!safeUrl || busy}>
+                  <StableLabel
+                    text={saving ? '正在保存…' : editingExisting ? '更新提醒' : '设定提醒'}
+                    reserve={['正在保存…', '更新提醒', '设定提醒']}
+                  />
+                </Button>
+              </div>
             </div>
           </DialogFooter>
         </form>

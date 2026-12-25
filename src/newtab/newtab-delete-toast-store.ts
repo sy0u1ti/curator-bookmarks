@@ -43,6 +43,15 @@ const noticeToastStore = createUiViewStoreSlice<NewtabNoticeToastView | null>(
   'notice-toast',
   null
 )
+let noticeToastToken = 0
+let noticeToastTimer: ReturnType<typeof setTimeout> | null = null
+
+function clearNoticeToastTimer(): void {
+  if (noticeToastTimer !== null) {
+    clearTimeout(noticeToastTimer)
+    noticeToastTimer = null
+  }
+}
 
 export function registerNewtabDeleteToastActions(actions: NewtabDeleteToastActions): () => void {
   deleteToastActions = actions
@@ -61,8 +70,24 @@ export function useNewtabDeleteToastView(): NewtabDeleteToastView | null {
   return useUiViewStoreSlice(deleteToastStore)
 }
 
-export function dispatchNewtabNoticeToastView(view: NewtabNoticeToastView | null): void {
+export function getNewtabNoticeToastView(): NewtabNoticeToastView | null {
+  return noticeToastStore.getState()
+}
+
+export function dispatchNewtabNoticeToastView(view: NewtabNoticeToastView | null): number {
+  clearNoticeToastTimer()
+  noticeToastToken += 1
+  const token = noticeToastToken
   noticeToastStore.setState(view)
+  if (view && typeof view.countdownMs === 'number' && view.countdownMs > 0) {
+    noticeToastTimer = setTimeout(() => {
+      noticeToastTimer = null
+      if (noticeToastToken === token && noticeToastStore.getState() === view) {
+        noticeToastStore.setState(null)
+      }
+    }, view.countdownMs)
+  }
+  return token
 }
 
 export function useNewtabNoticeToastView(): NewtabNoticeToastView | null {
@@ -86,6 +111,8 @@ export function dispatchNewtabDeleteToastDismiss(): void {
 }
 
 export function dismissNewtabNoticeToast(): void {
+  clearNoticeToastTimer()
+  noticeToastToken += 1
   if (deleteToastActions.onDismissNotice) {
     deleteToastActions.onDismissNotice()
     return

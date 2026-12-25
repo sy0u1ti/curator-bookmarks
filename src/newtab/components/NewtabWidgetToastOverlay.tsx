@@ -51,7 +51,7 @@ export function NewtabWidgetToastOverlay({
                 : 'border-ds-border-subtle/70 text-ds-text-secondary shadow-none'
         )}
       >
-        <span className="min-w-0 truncate">{trimmed}</span>
+        <span className="min-w-0 whitespace-normal [overflow-wrap:anywhere]">{trimmed}</span>
         {actionLabel && onAction ? (
           <button
             type="button"
