@@ -65,6 +65,8 @@ export default class SyncController {
   private host: SyncEngineHost
   private schedule: Record<string, ReturnType<typeof setTimeout>> = {}
   private pendingLocalIds = new Set<string>()
+  /** Tab profiles whose startup sync still waits; it doesn't depend on `enabled` */
+  private pendingStartups = new Set<string>()
   private handlingLocalChanges = false
   private handlingTabChanges = false
   private preparingRuns = new Map<string, SyncRun>()
@@ -88,11 +90,17 @@ export default class SyncController {
     await this.recoverInterruptedSyncs(accounts)
     await Promise.all(
       accounts.map(async acc => {
-        if (acc.getData().localRoot === 'tabs') {
-          await acc.init()
+        const isTabs = acc.getData().localRoot === 'tabs'
+        if (isTabs) {
+          // The restored tabs have new ids; the next sync carries the cache and
+          // mappings over to them (see Account#rematchRestoredTabs)
+          await acc.setData({ rematchTabs: true })
         }
         if (acc.getData().syncOnStartupEnabled) {
-          this.scheduleSyncOrCheck(acc)
+          // Tab profiles wait until the session restore has calmed down: every
+          // tab it opens fires an event that postpones this again
+          if (isTabs) this.pendingStartups.add(acc.id)
+          this.scheduleSyncOrCheck(acc, isTabs)
         }
       })
     )
@@ -224,8 +232,8 @@ export default class SyncController {
       const allAccounts = await BrowserAccount.getAllAccounts()
       allAccounts
         .filter(account => account.getData().localRoot === 'tabs')
-        // Filter out accounts that are not enabled
-        .filter(account => account.getData().enabled)
+        // Filter out accounts that are not enabled, unless their startup sync waits for the tabs
+        .filter(account => account.getData().enabled || this.pendingStartups.has(account.id))
         // Filter out accounts that are syncing, because the event may stem from the sync run
         .filter(account => !account.getData().syncing)
         // schedule a new sync (or check) for all accounts involved
@@ -283,8 +291,10 @@ export default class SyncController {
       if (this.schedule[key]) clearTimeout(this.schedule[key])
       this.schedule[key] = setTimeout(() => {
         delete this.schedule[key]
+        const startup = this.pendingStartups.delete(account.id)
         void Account.get(account.id).then(current => {
-          if (current.getData().enabled) return this.scheduleSyncOrCheck(current)
+          const data = current.getData()
+          if (data.enabled || (startup && data.syncOnStartupEnabled)) return this.scheduleSyncOrCheck(current)
         }).catch(error => console.warn(error))
       }, INACTIVITY_TIMEOUT)
       return Promise.resolve()
@@ -441,6 +451,7 @@ export default class SyncController {
       clearTimeout(this.schedule[checkKey])
       delete this.schedule[checkKey]
     }
+    this.pendingStartups.delete(accountId)
     const triggerKey = 'trigger:' + accountId
     if (this.schedule[triggerKey]) {
       clearTimeout(this.schedule[triggerKey])

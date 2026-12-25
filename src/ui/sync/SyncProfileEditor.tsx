@@ -12,8 +12,11 @@ import { HoldConfirmButton } from '../actions/HoldConfirmButton'
 import { RevealInput } from '../actions/RevealInput'
 import { Icon } from '../icons/Icon'
 import { writeClipboardText } from '../../shared/clipboard'
+import { MotionDisclosure } from '../motion/MotionDisclosure'
 import { findBookmarksBar } from '../../shared/bookmark-tree'
 import {
+  isValidSyncFileFolder,
+  SYNC_FILE_FOLDER_INVALID_TEXT,
   SYNC_INTERVAL_MINUTES,
   SYNC_TABS_ROOT,
   type SyncAdapterType,
@@ -53,6 +56,7 @@ const GRID_CLASS = 'grid grid-cols-2 items-start gap-x-3.5 gap-y-4 @max-[560px]/
 const SECTION_CLASS = 'grid gap-4 border-t border-ds-border-subtle pt-5'
 const TOGGLE_GROUP_CLASS = 'grid gap-1.5'
 const NOTE_CLASS = 'm-0 text-[13px] leading-[1.6] text-ds-text-secondary'
+const BROWSER_SYNC_WARNING = '浏览器自带的书签同步也在同步此文件夹。同时使用 Curator 同步可能会导致书签重复，或让已删除的书签重新出现。建议改选仅保存在本设备的文件夹，或在浏览器设置中关闭自带的书签同步。'
 const SAVED_SECRET_PLACEHOLDER = '已保存，留空不修改'
 
 const errorText = (reason: unknown, fallback: string) => reason instanceof Error ? reason.message : fallback
@@ -195,6 +199,7 @@ export function SyncProfileEditor({ profile, onClose, onSaved, embedded = false,
     return () => { current = false }
   }, [adapter.oauth, oauth])
 
+  const syncedByBrowser = !tabs && folders.some(folder => folder.id === draft.localRoot && folder.syncedByBrowser)
   const folderOptions = useMemo(() => [
     ...folders.map(folder => ({ value: folder.id, label: folder.path })),
     { value: SYNC_TABS_ROOT, label: '标签页（所有普通窗口）' }
@@ -244,6 +249,10 @@ export function SyncProfileEditor({ profile, onClose, onSaved, embedded = false,
   const save = () => {
     if (pendingRef.current) return
     const input = buildInput()
+    if (!isValidSyncFileFolder(String(input.bookmark_file_folder || '').trim())) {
+      setStatus({ text: SYNC_FILE_FOLDER_INVALID_TEXT, tone: 'error' })
+      return
+    }
     // Chrome shows its prompt only for a request made while the click is handled.
     const granted = requestSyncPermissions(input)
     run('save', async () => {
@@ -344,9 +353,13 @@ export function SyncProfileEditor({ profile, onClose, onSaved, embedded = false,
     }
     return (
       <Field key={field.key} label={field.label} wide={wide}>
-        {id => <Input id={id} className={INPUT_CLASS} value={String(draft[field.key] ?? '')} placeholder={field.placeholder}
-          spellCheck={false} autoComplete="off" inputMode={field.key === 'url' ? 'url' : undefined}
-          onValueChange={value => set({ [field.key]: value })} />}
+        {id => <>
+          <Input id={id} className={INPUT_CLASS} value={String(draft[field.key] ?? '')} placeholder={field.placeholder}
+            aria-describedby={field.description ? `${id}-description` : undefined}
+            spellCheck={false} autoComplete="off" inputMode={field.key === 'url' ? 'url' : undefined}
+            onValueChange={value => set({ [field.key]: value })} />
+          {field.description ? <p id={`${id}-description`} className="m-0 text-xs leading-[1.5] text-ds-text-secondary">{field.description}</p> : null}
+        </>}
       </Field>
     )
   }
@@ -374,6 +387,7 @@ export function SyncProfileEditor({ profile, onClose, onSaved, embedded = false,
       </DialogHeader>
 
       <DialogBody className={embedded ? `${BODY_CLASS} popup-sync-editor-body` : BODY_CLASS}>
+        <div>
         <div className={layoutGrid}>
           <Field label="服务">
             {id => <Select id={id} ariaLabel="同步服务" triggerClassName={SELECT_TRIGGER_CLASS} positionerClassName={SELECT_POSITIONER_CLASS} value={type} disabled={Boolean(profile) || pending !== null}
@@ -412,6 +426,10 @@ export function SyncProfileEditor({ profile, onClose, onSaved, embedded = false,
                 }
               }} />}
           </Field>
+        </div>
+        <MotionDisclosure open={syncedByBrowser}>
+          <p role="note" data-browser-sync-warning className={`${NOTE_CLASS} pt-3 text-ds-warning-text`}>{BROWSER_SYNC_WARNING}</p>
+        </MotionDisclosure>
         </div>
 
         {!tabs ? (

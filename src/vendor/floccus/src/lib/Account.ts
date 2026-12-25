@@ -13,6 +13,7 @@ import { isTest } from './isTest'
 import AsyncLock from 'async-lock'
 import CachingTreeWrapper from './CachingTreeWrapper'
 import { filterUnacceptedBookmarks } from './CacheTree'
+import { matchRestoredTabs, rekeyCache, rekeyMappings } from './TabRematch'
 import { DropboxAccountError, isOAuthAccount } from './AccountAuthorization'
 import {
   ClientsideAdditionFailsafeError,
@@ -79,7 +80,7 @@ const accountLock = new AsyncLock()
  * left over from an export taken mid-sync makes sync() bail out every time, and
  * an old `lastSync` immediately flags the profile as out of date.
  */
-const VOLATILE_ACCOUNT_DATA = ['syncing', 'scheduled', 'error', 'isTransientError', 'errorCount', 'lastSync', 'lastAttempt', 'pendingChanges', 'lastCheck', 'checkScheduled', 'ignoredBookmarks'] as const
+const VOLATILE_ACCOUNT_DATA = ['syncing', 'scheduled', 'error', 'isTransientError', 'errorCount', 'lastSync', 'lastAttempt', 'pendingChanges', 'lastCheck', 'checkScheduled', 'ignoredBookmarks', 'rematchTabs'] as const
 
 function stripVolatileData(data: IAccountData): IAccountData {
   const cleanData = {...data}
@@ -237,10 +238,33 @@ export default class Account {
 
   async setData(data:Partial<IAccountData>):Promise<void> {
     await dataLock.acquire(this.id, async() => {
-      const d = {...this.server.getData(), ...data}
+      const current = this.server.getData()
+      const d = {...current, ...data}
+      // A new passphrase may migrate the file to E2EE again; see
+      // CachingAdapter#decryptFile. Ask the adapter where it keeps the
+      // passphrase: `password` is the E2EE passphrase on Dropbox and Google
+      // Drive, but the login on WebDAV and S3, whose change must not disarm this
+      if ('passphraseOf' in this.server) {
+        const passphraseOf = (data:Partial<IAccountData>) => (this.server as any).passphraseOf(data) || ''
+        if (passphraseOf(d) !== passphraseOf(current)) {
+          d.e2eeFile = null
+        }
+      }
       await this.storage.setAccountData(d, null)
       this.server.setData(d)
     })
+  }
+
+  /**
+   * Remember that this profile has seen its bookmarks file encrypted, so that
+   * the adapter refuses it in plaintext from now on (CachingAdapter#decryptFile)
+   */
+  private async persistEncryptedFile():Promise<void> {
+    if (!('getConfirmedEncryptedFile' in this.server)) return
+    const file = (this.server as any).getConfirmedEncryptedFile()
+    if (file && file !== this.getData().e2eeFile) {
+      await this.setData({ e2eeFile: file })
+    }
   }
 
   async updateFromStorage():Promise<void> {
@@ -344,6 +368,7 @@ export default class Account {
             throw e
           }
         }
+        await this.persistEncryptedFile()
         if (status === false) {
           // The server lost what it had. A continuation from the old server
           // state may be younger than the file reset and must not be resumed
@@ -360,7 +385,7 @@ export default class Account {
       Logger.log('Fetched mappings')
 
       Logger.log('Fetching cache')
-      const cacheTree = await this.storage.getCache()
+      let cacheTree = await this.storage.getCache()
       // The bookmarks the server would refuse were never on it, so they must be
       // no part of the tree the scanner diffs against the local one -- which
       // prepareSync filters the same way. The cache used to be filtered as it
@@ -368,6 +393,10 @@ export default class Account {
       // where it happens.
       filterUnacceptedBookmarks(cacheTree, (bm) => this.server.acceptsBookmark(bm))
       Logger.log('Fetched cache')
+
+      if (this.getData().rematchTabs) {
+        ({ cacheTree, mappings } = await this.rematchRestoredTabs(cacheTree, mappings, true))
+      }
 
       Logger.log('Fetching pending continuation')
       let continuation = null
@@ -463,6 +492,7 @@ export default class Account {
         Logger.log('Calling onSyncComplete')
         await this.server.onSyncComplete(!this.syncProcess.hasCommittedServer())
       }
+      await this.persistEncryptedFile()
 
       // update cache
       Logger.log('Storing cache')
@@ -574,7 +604,7 @@ export default class Account {
         new XbelParseError().code,
         new ResourceLockedError().code,
         new RemoteFileChangedError().code,
-      ].includes(e.code) && (!isTest || e.code !== 26))
+      ].includes(e.code) && (!isTest() || e.code !== 26))
 
       if (keepsContinuation) {
         await this.persistFinalProgress()
@@ -675,8 +705,13 @@ export default class Account {
           }
         }
 
-        const cacheTree = await this.storage.getCache()
+        let cacheTree = await this.storage.getCache()
         filterUnacceptedBookmarks(cacheTree, (bm) => this.server.acceptsBookmark(bm))
+        let mappings = await this.storage.getMappings()
+        if (this.getData().rematchTabs) {
+          // In memory only: a check persists nothing (the sync does this again)
+          ({ cacheTree, mappings } = await this.rematchRestoredTabs(cacheTree, mappings, false))
+        }
 
         let serverReset = false
         if (this.server.onSyncStart) {
@@ -690,7 +725,6 @@ export default class Account {
           // the profile never synced: a sync starts from scratch either way
           pendingChanges = { local: 0, server: 0, initial: true }
         } else {
-          const mappings = await this.storage.getMappings()
           // Not storage.getCacheStore(): nothing of this may reach the stored cache
           const localTree = new CachingTreeWrapper(await this.getResource())
           const syncProcess = new strategyClass(mappings, localTree, this.server, async() => { /* persists nothing */ })
@@ -770,6 +804,44 @@ export default class Account {
    * could land after it and leave a finished sync's continuation behind, for
    * the next sync to resume and execute its actions a second time.
    */
+  /**
+   * The browser was restarted (see BrowserController#onStartup): carry the
+   * tab profile's cache and mappings over to the ids of the restored session
+   * (see TabRematch). Runs at the first sync after the start rather than at
+   * the start itself, when the browser is still busy restoring the session.
+   *
+   * @param persist whether to store the result; a check for changes mustn't
+   */
+  private async rematchRestoredTabs(
+    cacheTree: Folder<typeof ItemLocation.LOCAL>,
+    mappings: Mappings,
+    persist: boolean
+  ): Promise<{ cacheTree: Folder<typeof ItemLocation.LOCAL>, mappings: Mappings }> {
+    const resource = await this.getResource()
+    if (!(await resource.isUsingBrowserTabs?.())) {
+      if (persist) await this.setData({ rematchTabs: false })
+      return { cacheTree, mappings }
+    }
+    const restored = await resource.getBookmarksTree()
+    const match = matchRestoredTabs(cacheTree, restored)
+    const newCacheTree = rekeyCache(cacheTree, match)
+    const newMappings = new Mappings(this.storage, rekeyMappings(mappings.getSnapshot(), match))
+    Logger.log(
+      'Browser was restarted: found ' + (match.folders.size - 1) + ' windows and groups and ' +
+      match.bookmarks.size + ' tabs of ' + cacheTree.count() + ' cached items in the restored session'
+    )
+    if (persist) {
+      // A continuation names the ids of the old session
+      await this.clearContinuation()
+      const cacheStore = this.storage.getCacheStore()
+      await cacheStore.setTree(newCacheTree)
+      await cacheStore.save(newCacheTree, (bm) => this.server.acceptsBookmark(bm))
+      await newMappings.persist()
+      await this.setData({ rematchTabs: false })
+    }
+    return { cacheTree: newCacheTree, mappings: newMappings }
+  }
+
   private async clearContinuation(): Promise<void> {
     await continuationLock.acquire(this.id, async() => {
       await this.storage.setCurrentContinuation(null)

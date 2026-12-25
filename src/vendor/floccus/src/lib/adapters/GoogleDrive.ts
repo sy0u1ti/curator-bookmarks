@@ -5,7 +5,7 @@ import Crypto from '../Crypto'
 import Credentials from '../../../google-api.credentials.json'
 import {
   AuthenticationError,
-  DecryptionError, DownloadFileSizeMismatch, FileUnreadableError,
+  DownloadFileSizeMismatch, FileUnreadableError,
   FileSizeUnknown, UploadVerificationFileSizeMismatch,
   GoogleDriveAuthenticationError, HttpError, CancelledSyncError, MissingPermissionsError,
   NetworkError,
@@ -55,6 +55,11 @@ export default class GoogleDriveAdapter extends CachingAdapter {
   private accessToken: string
   private cancelCallback: () => void = null
   private alwaysUpload = false
+
+  // The E2EE passphrase is kept in `password` for this adapter
+  passphraseOf(data: any): string | undefined {
+    return data?.password
+  }
   private lockingInterval: any
   private locked = false
   private lockingPromise: Promise<CustomResponse>
@@ -129,7 +134,11 @@ export default class GoogleDriveAdapter extends CachingAdapter {
       }
       const json = await response.json()
       if (!json.access_token || !json.refresh_token) {
-        Logger.log('Failed to retrieve refresh token from Google API: ' + JSON.stringify(json))
+        // Not the response itself: it carries whichever token we did get
+        Logger.log('Failed to retrieve refresh token from Google API: response has ' +
+          (json.access_token ? 'an' : 'no') + ' access token and ' +
+          (json.refresh_token ? 'a' : 'no') + ' refresh token' +
+          (json.error ? ', error: ' + json.error : ''))
         throw new GoogleOAuthTokenError()
       }
 
@@ -191,6 +200,8 @@ export default class GoogleDriveAdapter extends CachingAdapter {
       password: '',
       refreshToken: null,
       bookmark_file: 'bookmarks.xbel',
+      // the folder of the file to sync instead of all of it: a path like '/a/b'
+      bookmark_file_folder: '',
       allowNetwork: false,
     }
   }
@@ -281,21 +292,7 @@ export default class GoogleDriveAdapter extends CachingAdapter {
       this.ensureDownloadedFileContentMatchesSize(expectedFileSize, xmlDocText)
 
       if (this.server.password) {
-        try {
-          try {
-            const json = JSON.parse(xmlDocText)
-            xmlDocText = await Crypto.decryptAES(this.server.password, json.ciphertext, json.salt)
-          } catch (e) {
-            xmlDocText = await Crypto.decryptAES(this.server.password, xmlDocText, this.server.bookmark_file)
-          }
-        } catch (e) {
-          if (xmlDocText && xmlDocText.includes('<?xml version="1.0" encoding="UTF-8"?>')) {
-            // not encrypted, yet => noop
-            this.alwaysUpload = true
-          } else {
-            throw new DecryptionError()
-          }
-        }
+        xmlDocText = await this.decryptFile(xmlDocText, this.server.bookmark_file, (text) => text.includes('<?xml version="1.0" encoding="UTF-8"?>'))
       }
       if (!xmlDocText || !xmlDocText.includes('<?xml version="1.0" encoding="UTF-8"?>')) {
         throw new FileUnreadableError()
@@ -314,7 +311,7 @@ export default class GoogleDriveAdapter extends CachingAdapter {
       }
 
       const parsed = XbelSerializer.deserializeFile(xmlDocText)
-      this.bookmarksCache = parsed.tree
+      this.loadFileTree(parsed.tree)
       if (parsed.persistIds) {
         // Store the ids derived for some of the items, see mustPersistDerivedIds
         this.alwaysUpload = true
@@ -352,7 +349,7 @@ export default class GoogleDriveAdapter extends CachingAdapter {
   }
 
   async getXBELContent() {
-    let xbel = createXBEL(this.bookmarksCache, this.highestId)
+    let xbel = createXBEL(this.getFileTree(), this.highestId)
 
     if (this.server.password) {
       const salt = Crypto.bufferToHexstr(Crypto.getRandomBytes(64))
@@ -375,6 +372,7 @@ export default class GoogleDriveAdapter extends CachingAdapter {
 
       if (!this.fileId) {
         await this.createFile(await this.getXBELContent())
+        this.onFileWritten()
         // createFile sets fileId; keep it so a later commit (the reorderings)
         // uploads into the same file instead of creating a second one
         this.initialTreeHash = newTreeHash
@@ -382,9 +380,10 @@ export default class GoogleDriveAdapter extends CachingAdapter {
         return newTreeHash
       }
 
-      if (newTreeHash !== this.initialTreeHash || this.alwaysUpload) {
+      if (newTreeHash !== this.initialTreeHash || this.alwaysUpload || this.mustWriteFile()) {
         await this.uploadFile(this.fileId, await this.getXBELContent())
         this.alwaysUpload = false // reset flag
+        this.onFileWritten()
       } else {
         Logger.log('No changes to the server version necessary')
       }
@@ -548,7 +547,9 @@ export default class GoogleDriveAdapter extends CachingAdapter {
     return {
       status: res.status,
       json: () => Promise.resolve(res.data),
-      text: () => Promise.resolve(res.data),
+      // CapacitorHttp parses the body of a response served as application/json,
+      // whatever responseType says (#2453)
+      text: () => Promise.resolve(res.data !== null && typeof res.data === 'object' ? JSON.stringify(res.data) : res.data),
     }
   }
 

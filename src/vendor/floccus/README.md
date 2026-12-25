@@ -4,8 +4,10 @@ Bookmark sync in Curator is the sync engine of [floccus](https://github.com/floc
 by Marcel Klehr and contributors, licensed under the Mozilla Public License 2.0 (`LICENSE.txt`).
 
 - Upstream: `https://github.com/floccusaddon/floccus`, branch `develop`
-- Base version: 5.14.0, commit `8a0b409713e0373ae0a1378606779949b422a217` (2026-12-04)
+- Base version: 5.15.0 (`cb86ee7baa`, 2026-12-18) plus `develop` up to `fbf2922bc0` (2026-12-24); the last source change is `dbc7952ab5`
 - Includes Linkwarden 2.17+ link/collection ordering, PR #2430 (caching-adapter tag sync), PR #2439 (file-backend sync reliability, Git conditional writes/conflict retry/lease, server-before-local commit, continuation preservation, lock-safe `account.reset()`), PR #2442 (Karakeep scope check & API scope hint), PR #2444 (LocalTabs reload avoidance), `ignorePinnedTabs` tab-sync option, `ignoredBookmarks` sync notice, Edge URL normalization, and Logger truncation.
+- Since 5.14.0 (`8a0b409713`): encrypted files can no longer be replaced by plaintext ones (E062), strong S3 ETags, pre-parsed JSON files, the Nextcloud Bookmarks folder, order, tag paging and duplicate fixes, tab ids carried over a browser restart (`TabRematch.ts`), the window placeholder and unnamed group fixes, `bookmark_file_folder`, and `BrowserTree.isSyncedByBrowser`.
+- Kept as Curator's own: the Dropbox `dropboxAccountId` binding and the htmlparser2 XBEL reader. The reader never expands declared entities and refuses a file that declares them, so upstream's parser limits (`a26e1129`) don't apply.
 - Local size trims: `serializers/Html.ts` uses a lightweight native Netscape HTML parser (same tag/attribute semantics without bundling `cheerio`), and `LocalTabs.ts` / `adapters/NextcloudBookmarks.ts` use native `Set` / `flatMap` instead of `lodash`.
 
 Page extraction and XBEL share one bundled copy of htmlparser2. The XBEL reader builds the folder tree from XML events and keeps floccus tags and derived IDs. The writer escapes the fixed XBEL fields directly. BrowserTree creates a seeded generator only for browsers with separators. Bookmark hashes use the UTF-8 xxHash32 implementation from js-xxhash with seed zero.
@@ -21,7 +23,7 @@ copy the applicable upstream files and record their revisions.
 
 Not copied: the Vue interface (`src/ui`), the mobile app (`src/lib/native`, `android`, `ios`),
 `Controller.ts`, `browser/BrowserController.js`, `interfaces/Controller.ts`, `on-wake-up.ts`,
-`getFavicon.js`, `SharedUrls.js`, the locale files, and floccus' OAuth client credentials.
+`getFavicon.js`, `SharedUrls.js`, `QuickSetup.ts`, the locale files, and floccus' OAuth client credentials.
 
 Written for Curator:
 
@@ -32,13 +34,13 @@ Written for Curator:
 | `curator/SyncController.ts` | `src/lib/browser/BrowserController.js`: upstream trigger rules, serial per-profile requests through completion, no listeners or floccus chrome of its own |
 | `curator/engine.ts` | the profile operations of `src/ui/store/actions.js` |
 | `curator/messages.ts` | the engine's messages from `_locales` |
-| `curator/shims/*` | Capacitor HTTP's web contract (used by Drive/Dropbox), native-only plugins, Node's `util`/`process`/`Buffer`, `package.json`, OAuth credentials |
+| `curator/shims/*` | Capacitor HTTP's web contract (used by Drive/Dropbox), native-only plugins, Node's `util`/`process`/`Buffer`, `package.json`, OAuth credentials, and the few functions used of `async-parallel`, `js-base64` and `p-queue` (`shims.test.mjs` compares them with the originals) |
 | `curator/oauth.ts` | Per-attempt OAuth with SHA-256 PKCE and validated redirects; client settings are saved only after success |
 | `curator/build.mjs` | the webpack build |
 
 ## How it is built
 
-Vite loads two static modules for the worker. The sync engine initializes on its first call. The Git adapter then initializes its own runtime only when selected. Both modules count toward the worker's static size. Their internal adapter imports are compiled by esbuild and require no dynamic script loading. The standalone build used by Node tests embeds both the parser and Git runtime.
+Vite loads two static modules for the worker. The sync engine initializes on its first call. The Git adapter then initializes its own runtime only when selected. Both modules count toward the worker's static size. The in-memory `Fake*` adapters are left out of the worker and remain available to the standalone build. Their internal adapter imports are compiled by esbuild and require no dynamic script loading. The standalone build used by Node tests embeds both the parser and Git runtime.
 
 `curator/git-runtime.ts` lists the Git operations the adapter uses. The Git build supplies the browser Buffer implementation and narrows the conversion helper used by sha.js to strings and byte arrays. Curator's pages reach the worker through runtime messages (`src/shared/sync`).
 

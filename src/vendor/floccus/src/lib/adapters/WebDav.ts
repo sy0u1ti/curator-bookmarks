@@ -6,7 +6,7 @@ import { Base64 } from 'js-base64'
 import Crypto from '../Crypto'
 import {
   AuthenticationError,
-  DecryptionError, FileUnreadableError,
+  FileUnreadableError,
   HttpError, CancelledSyncError,
   LockFileError, MissingPermissionsError,
   NetworkError, RedirectError, ResourceLockedError,
@@ -49,6 +49,8 @@ export default class WebDavAdapter extends CachingAdapter {
       username: 'bob',
       password: 's3cret',
       bookmark_file: 'bookmarks.xbel',
+      // the folder of the file to sync instead of all of it: a path like '/a/b'
+      bookmark_file_folder: '',
       bookmark_file_type: 'xbel',
       includeCredentials: false,
       allowRedirects: false,
@@ -237,20 +239,7 @@ export default class WebDavAdapter extends CachingAdapter {
       }
 
       if (this.server.passphrase) {
-        try {
-          try {
-            const json = JSON.parse(xmlDocText)
-            xmlDocText = await Crypto.decryptAES(this.server.passphrase, json.ciphertext, json.salt)
-          } catch (e) {
-            xmlDocText = await Crypto.decryptAES(this.server.passphrase, xmlDocText, this.server.bookmark_file)
-          }
-        } catch (e) {
-          if (xmlDocText && (xmlDocText.includes('<?xml version="1.0" encoding="UTF-8"?>') || xmlDocText.includes('<!DOCTYPE NETSCAPE-Bookmark-file-1>'))) {
-            // not encrypted, yet => noop
-          } else {
-            throw new DecryptionError()
-          }
-        }
+        xmlDocText = await this.decryptFile(xmlDocText, this.server.bookmark_file, (text) => text.includes('<?xml version="1.0" encoding="UTF-8"?>') || text.includes('<!DOCTYPE NETSCAPE-Bookmark-file-1>'))
       }
       if (!xmlDocText || (!xmlDocText.includes('<?xml version="1.0" encoding="UTF-8"?>') && !xmlDocText.includes('<!DOCTYPE NETSCAPE-Bookmark-file-1>'))) {
         throw new FileUnreadableError()
@@ -285,7 +274,7 @@ export default class WebDavAdapter extends CachingAdapter {
         default:
           throw new Error('Invalid bookmark file type')
       }
-      this.bookmarksCache = file.tree
+      this.loadFileTree(file.tree)
       this.alwaysUpload = file.persistIds
     }
 
@@ -373,16 +362,18 @@ export default class WebDavAdapter extends CachingAdapter {
     try {
       this.bookmarksCache = this.bookmarksCache.clone(false)
       const newTreeHash = await this.bookmarksCache.hash(this.hashSettings)
-      if (newTreeHash !== this.initialTreeHash || this.alwaysUpload) {
+      if (newTreeHash !== this.initialTreeHash || this.alwaysUpload || this.mustWriteFile()) {
         this.alwaysUpload = false
         const fullUrl = this.getBookmarkURL()
-        let xbel = this.server.bookmark_file_type === 'xbel' ? createXBEL(this.bookmarksCache, this.highestId) : createHTML(this.bookmarksCache, this.highestId)
+        const fileTree = this.getFileTree()
+        let xbel = this.server.bookmark_file_type === 'xbel' ? createXBEL(fileTree, this.highestId) : createHTML(fileTree, this.highestId)
         if (this.server.passphrase) {
           const salt = Crypto.bufferToHexstr(Crypto.getRandomBytes(64))
           const ciphertext = await Crypto.encryptAES(this.server.passphrase, xbel, salt)
           xbel = JSON.stringify({ciphertext, salt})
         }
         await this.uploadBookmarkFile(fullUrl, this.server.bookmark_file_type === 'xbel' ? 'application/xml' : 'text/html', xbel)
+        this.onFileWritten()
       } else {
         Logger.log('No changes to the server version necessary')
       }
@@ -889,6 +880,12 @@ export default class WebDavAdapter extends CachingAdapter {
 
     if (res.status >= 300 && res.status !== 404) {
       throw new HttpError(res.status, 'GET')
+    }
+
+    // CapacitorHttp parses the body of a response served as application/json,
+    // whatever responseType says -- and an encrypted bookmarks file is JSON (#2453)
+    if (res.data !== null && typeof res.data === 'object') {
+      res.data = JSON.stringify(res.data)
     }
 
     return res

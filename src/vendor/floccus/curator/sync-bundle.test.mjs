@@ -78,6 +78,18 @@ test('incomplete or malformed XBEL cannot become a valid empty sync tree', () =>
   }
 })
 
+test('XBEL never expands entities a file declares itself', () => {
+  const levels = Array.from({ length: 12 }, (_, index) => `<!ENTITY e${index + 1} "${`&e${index};`.repeat(10)}">`).join('')
+  const body = '<xbel><bookmark id="1" href="https://example.org/?q=&e12;"><title>&e12;&amp;</title></bookmark></xbel>'
+  for (const declaration of [`<!ENTITY e0 "x">${levels}`, '<!ENTITY e12 "x">', '<!ENTITY e12 SYSTEM "file:///etc/passwd">']) {
+    assert.throws(() => xbel.deserializeFile(`<?xml version="1.0"?><!DOCTYPE xbel [${declaration}]>${body}`), { code: 47 }, declaration.slice(0, 40))
+  }
+  // Without the declaration the reference is plain text; the predefined entities still work
+  const [bookmark] = xbel.deserializeFile(body).tree.children
+  assert.equal(bookmark.title, '&e12;&')
+  assert.equal(bookmark.url, 'https://example.org/?q=&e12;')
+})
+
 test('bookmark fingerprints match the previous engine across UTF-8 and block boundaries', async () => {
   for (const [value, expected] of [['abc', '32d153ff'], ['中文书签 📚', '1a932482'],
     ['https://example.com?a=1&b=2', '2cc47111'], ['0000000000000000', 'b1d27727']]) {
@@ -90,6 +102,8 @@ test('the worker shares its parser and confines Git and Buffer to the Git module
   const git = await buildGitRuntime({ metafile: true })
   const modules = result => Object.keys(result.metafile.inputs).join('\n')
   assert.doesNotMatch(modules(engine), /node_modules\/(?:buffer|isomorphic-git|htmlparser2|fast-xml-parser|ts-xxhash|random)\//)
+  assert.doesNotMatch(modules(engine), /src\/lib\/adapters\/Fake/, 'test adapters must stay out of the worker')
+  assert.match(Object.keys((await buildSyncEngine({ metafile: true })).metafile.inputs).join('\n'), /src\/lib\/adapters\/FakeFileSnapshot/)
   assert.match(modules(git), /node_modules\/isomorphic-git\/index/)
   assert.doesNotMatch(modules(git), /node_modules\/(?:to-buffer|get-intrinsic)\//)
   for (const { metafile } of [engine, git]) {

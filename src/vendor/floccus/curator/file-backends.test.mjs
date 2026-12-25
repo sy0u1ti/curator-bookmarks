@@ -1,0 +1,228 @@
+/*
+ * This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/.
+ */
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+import { createChromeStorage, loadEngineModules, withGlobals } from './test-support.mjs'
+
+const engine = await loadEngineModules(`
+  export { default as WebDav } from '../src/lib/adapters/WebDav'
+  export { default as S3 } from '../src/lib/adapters/S3'
+  export { default as Git } from '../src/lib/adapters/Git'
+  export { default as GoogleDrive } from '../src/lib/adapters/GoogleDrive'
+  export { default as Dropbox } from '../src/lib/adapters/Dropbox'
+  export { default as Crypto } from '../src/lib/Crypto'
+  export { Bookmark, Folder, ItemLocation } from '../src/lib/Tree'
+`)
+const { Bookmark, Crypto, ItemLocation } = engine
+
+const xbel = body => `<?xml version="1.0" encoding="UTF-8"?>\n<xbel version="1.0">\n<!--- highestId :20: for Floccus bookmark sync browser extension -->\n${body}\n</xbel>`
+const FILE = xbel(`<bookmark href="https://outside.test/" id="1"><title>Outside</title></bookmark>
+<folder id="2"><title>工作</title>
+  <bookmark href="https://sibling.test/" id="3"><title>Sibling</title></bookmark>
+  <folder id="4"><title>文档</title><bookmark href="https://inside.test/" id="5"><title>Inside</title></bookmark></folder>
+</folder>`)
+
+async function encrypt(text, passphrase = 'secret') {
+  const salt = Crypto.bufferToHexstr(Crypto.getRandomBytes(64))
+  return JSON.stringify({ ciphertext: await Crypto.encryptAES(passphrase, text, salt), salt })
+}
+async function decrypt(text, passphrase = 'secret') {
+  const { ciphertext, salt } = JSON.parse(text)
+  return Crypto.decryptAES(passphrase, ciphertext, salt)
+}
+
+/** One in-memory object store that speaks enough WebDAV and S3, optionally behind a compressing proxy */
+async function withFileServer(files, run, { weakEtags = false } = {}) {
+  const requests = []
+  let revision = 1
+  const etags = new Map(Object.keys(files).map(key => [key, `"${revision}"`]))
+  const fetch = async (address, init = {}) => {
+    const { pathname } = new URL(address)
+    const key = decodeURIComponent(pathname)
+    const method = init.method || 'GET'
+    const headers = new Headers(init.headers)
+    requests.push({ method, key, headers })
+    const reply = (status, body = null, extra = {}) => new Response(body, { status, headers: extra })
+    if (method === 'PUT') {
+      const expected = headers.get('if-match')
+      if (expected && expected !== etags.get(key)) return reply(412)
+      if (headers.get('if-none-match') === '*' && key in files) return reply(412)
+      files[key] = String(init.body)
+      etags.set(key, `"${++revision}"`)
+      return reply(201, null, { etag: etags.get(key) })
+    }
+    if (method === 'DELETE') {
+      delete files[key]
+      return reply(204)
+    }
+    if (method === 'MOVE') {
+      files[decodeURIComponent(new URL(headers.get('destination')).pathname)] = files[key]
+      delete files[key]
+      return reply(201)
+    }
+    if (!(key in files)) return reply(404)
+    if (method === 'PROPFIND') {
+      const size = new TextEncoder().encode(files[key]).length
+      return reply(207, `<d:multistatus xmlns:d="DAV:"><d:getcontentlength>${size}</d:getcontentlength></d:multistatus>`)
+    }
+    return reply(200, method === 'HEAD' ? null : files[key], {
+      etag: (weakEtags ? 'W/' : '') + etags.get(key),
+      'content-length': String(new TextEncoder().encode(files[key]).length),
+      'content-type': files[key].startsWith('{') ? 'application/json' : 'application/xml',
+    })
+  }
+  const chrome = { permissions: { contains: async () => true }, storage: createChromeStorage() }
+  return withGlobals({ fetch, chrome }, () => run({ files, requests }))
+}
+
+const DAV_PATH = '/dav/bookmarks.xbel'
+const S3_PATH = '/bucket/bookmarks.xbel'
+const webdav = settings => new engine.WebDav({
+  ...engine.WebDav.getDefaultValues(), url: 'https://dav.test/dav/', ...settings,
+})
+const s3 = settings => new engine.S3({
+  ...engine.S3.getDefaultValues(), url: 'https://s3.test/', bucket: 'bucket', region: 'us-east-1', pathStyle: true,
+  username: 'key', password: 'secret-key', ...settings,
+})
+const hashing = adapter => {
+  adapter.setHashSettings({ preserveOrder: false, hashFn: 'sha256', syncTags: false })
+  return adapter
+}
+async function edit(adapter, change = async () => {}) {
+  try {
+    await hashing(adapter).onSyncStart()
+    await change(adapter)
+  } catch (error) {
+    await adapter.onSyncFail()
+    throw error
+  }
+  await adapter.onSyncComplete()
+}
+const addBookmark = title => async adapter => {
+  const root = await adapter.getBookmarksTree()
+  await adapter.createBookmark(new Bookmark({ parentId: root.id, title, url: `https://${title}.test/`, location: ItemLocation.SERVER }))
+}
+
+for (const [name, create, path] of [['WebDAV', webdav, DAV_PATH], ['S3', s3, S3_PATH]]) {
+  test(`${name}: a plaintext file is migrated once, then refused as a downgrade (E062)`, () =>
+    withFileServer({ [path]: FILE }, async ({ files }) => {
+      const migrating = create({ passphrase: 'secret' })
+      await edit(migrating)
+      assert.match(await decrypt(files[path]), /https:\/\/inside\.test\//, 'the unchanged file must still be rewritten encrypted')
+      const e2eeFile = migrating.getConfirmedEncryptedFile()
+      assert.ok(e2eeFile)
+
+      const encrypted = files[path]
+      await edit(create({ passphrase: 'secret', e2eeFile }))
+      assert.equal(files[path], encrypted, 'an unchanged encrypted file must not be rewritten')
+
+      files[path] = FILE
+      await assert.rejects(edit(create({ passphrase: 'secret', e2eeFile })), { code: 62 })
+      assert.equal(files[path], FILE)
+      await edit(create({ passphrase: '', e2eeFile }))
+      files[path] = await encrypt(FILE, 'other')
+      await assert.rejects(edit(create({ passphrase: 'secret', e2eeFile })), { code: 30 })
+    }))
+
+  test(`${name}: syncing one folder of the file leaves the rest untouched and creates a missing path`, () =>
+    withFileServer({ [path]: FILE }, async ({ files }) => {
+      const adapter = create({ bookmark_file_folder: '/工作/文档' })
+      await edit(adapter, async current => {
+        const tree = await current.getBookmarksTree()
+        assert.deepEqual(tree.children.map(item => item.title), ['Inside'])
+        await addBookmark('added')(current)
+      })
+      const whole = create()
+      await hashing(whole).onSyncStart()
+      const tree = await whole.getBookmarksTree()
+      await whole.onSyncComplete()
+      const work = tree.children.find(item => item.title === '工作')
+      assert.deepEqual(tree.children.map(item => item.title), ['Outside', '工作'])
+      assert.deepEqual(work.children.map(item => item.title), ['Sibling', '文档'])
+      assert.deepEqual(work.children[1].children.map(item => item.title), ['Inside', 'added'])
+      assert.equal(work.children[1].id, 4, 'the folder must keep its id')
+
+      await edit(create({ bookmark_file_folder: '/工作/新建' }))
+      assert.match(files[path], /<title>新建<\/title>/)
+      const written = files[path]
+      await edit(create({ bookmark_file_folder: '/工作/新建' }))
+      assert.equal(files[path], written)
+      for (const folder of ['', '/']) {
+        const all = create({ bookmark_file_folder: folder })
+        await hashing(all).onSyncStart()
+        assert.equal((await all.getBookmarksTree()).children.length, 2)
+        await all.onSyncComplete()
+      }
+    }))
+}
+
+test('S3: weak ETags from a compressing proxy become strong for conditional writes', async () => {
+  const { toStrongEtag } = engine.S3
+  assert.deepEqual(['W/"a"', '"a"', undefined, ''].map(toStrongEtag), ['"a"', '"a"', null, null])
+  await withFileServer({ [S3_PATH]: FILE }, async ({ files, requests }) => {
+    await edit(s3(), addBookmark('added'))
+    const write = requests.find(request => request.method === 'PUT' && request.key === S3_PATH)
+    assert.equal(write.headers.get('if-match'), '"1"')
+    assert.match(files[S3_PATH], /https:\/\/added\.test\//)
+  }, { weakEtags: true })
+})
+
+test('WebDAV, Google Drive and Dropbox restore an encrypted file that was parsed as JSON', async () => {
+  const encrypted = await encrypt(FILE)
+  await withFileServer({ [DAV_PATH]: encrypted }, async () => {
+    const response = await webdav().downloadFileNative('https://dav.test' + DAV_PATH)
+    assert.equal(typeof response.data, 'string')
+    assert.equal(await decrypt(response.data), FILE)
+    await edit(webdav({ passphrase: 'secret' }), async adapter => {
+      assert.equal((await adapter.getBookmarksTree()).children.length, 2)
+    })
+    for (const Adapter of [engine.GoogleDrive, engine.Dropbox]) {
+      const adapter = new Adapter({ ...Adapter.getDefaultValues() })
+      const native = await adapter.requestNative('GET', 'https://dav.test' + DAV_PATH, null, null)
+      assert.equal(await decrypt(await native.text()), FILE)
+    }
+  })
+})
+
+test('each file backend knows where its passphrase lives and offers the folder setting', () => {
+  const data = { password: 'login-or-passphrase', passphrase: 'separate' }
+  for (const [Adapter, expected] of [
+    [engine.WebDav, 'separate'], [engine.S3, 'separate'],
+    [engine.GoogleDrive, 'login-or-passphrase'], [engine.Dropbox, 'login-or-passphrase'],
+  ]) {
+    assert.equal(new Adapter({ ...Adapter.getDefaultValues() }).passphraseOf(data), expected)
+  }
+  for (const Adapter of [engine.WebDav, engine.S3, engine.Git, engine.GoogleDrive, engine.Dropbox]) {
+    assert.equal(Adapter.getDefaultValues().bookmark_file_folder, '')
+  }
+})
+
+test('OAuth failures are logged without the tokens the provider did return', async () => {
+  for (const [Adapter, body] of [
+    [engine.Dropbox, { access_token: 'live-access-token', error: 'no_refresh' }],
+    [engine.GoogleDrive, { refresh_token: 'live-refresh-token' }],
+  ]) {
+    globalThis.__engineLogs = []
+    const chrome = {
+      permissions: { request: async () => true, contains: async () => true },
+      storage: createChromeStorage(),
+      identity: {
+        getRedirectURL: () => 'https://extension.test/',
+        launchWebAuthFlow: async ({ url }) => {
+          const target = new URL(url)
+          const reply = new URLSearchParams({ code: 'one-time-code', state: target.searchParams.get('state') || '' })
+          return `https://extension.test/?${reply}#${reply}`
+        },
+      },
+    }
+    await withGlobals({ chrome, fetch: async () => Response.json(body) }, async () => {
+      await assert.rejects(Adapter.authorize(), error => [32, 52].includes(error.code))
+    })
+    const logged = JSON.stringify(globalThis.__engineLogs)
+    assert.match(logged, /response has/)
+    assert.doesNotMatch(logged, /live-(?:access|refresh)-token/)
+  }
+})

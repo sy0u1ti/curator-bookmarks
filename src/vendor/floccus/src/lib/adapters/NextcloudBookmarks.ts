@@ -3,7 +3,7 @@ import { CapacitorHttp as Http } from '@capacitor/core'
 import Adapter from '../interfaces/Adapter'
 import HtmlSerializer from '../serializers/Html'
 import Logger from '../Logger'
-import { Bookmark, Folder, ItemLocation, TItem, TItemLocation } from '../Tree'
+import { Bookmark, Folder, ItemLocation, normalizeTags, TItem, TItemLocation } from '../Tree'
 import { Base64 } from 'js-base64'
 import AsyncLock from 'async-lock'
 import * as Parallel from 'async-parallel'
@@ -15,6 +15,7 @@ import {
   OrderFolderResource, THashFunction
 } from '../interfaces/Resource'
 import Ordering from '../interfaces/Ordering'
+import { applyOrdering } from '../Ordering'
 import {
   AuthenticationError, CreateBookmarkError,
   HttpError, CancelledSyncError,
@@ -280,9 +281,18 @@ export default class NextcloudBookmarksAdapter implements Adapter, BulkImportRes
       let data = []
       let json
       do {
+        // Sorted by id, not by the server's default, lastmodified: the server
+        // bumps that on every update -- the web UI's, other apps', its own
+        // crawler's, none of which respect our lock -- and a bookmark moving to
+        // the front while we page shifts the rest by one, so one is skipped.
+        // A skipped bookmark has no tags here, which getTagsByBookmarkId
+        // passes on as "all tags removed on the server". Ids never change, and
+        // a bookmark created meanwhile lands in front (the server sorts by id
+        // descending), which only shows us one twice; just a bookmark deleted
+        // meanwhile can still make us skip one
         json = await this.sendRequest(
           'GET',
-          `index.php/apps/bookmarks/public/rest/v2/bookmark?page=${i}&limit=${PAGE_SIZE}`
+          `index.php/apps/bookmarks/public/rest/v2/bookmark?page=${i}&limit=${PAGE_SIZE}&sortby=id`
         )
         if (!Array.isArray(json.data)) {
           throw new UnexpectedServerResponseError()
@@ -684,9 +694,37 @@ export default class NextcloudBookmarksAdapter implements Adapter, BulkImportRes
 
   async orderFolder(id:string|number, order:Ordering<typeof ItemLocation.SERVER>):Promise<void> {
     Logger.log('(nextcloud-folders)ORDERFOLDER', { id, order })
+    type TOrderItem = { type: string, id: string, child?: TItem<typeof ItemLocation.SERVER> }
+    const toKey = (item: { type: string, id: string }) => item.type + ':' + item.id
+    let fullOrder: TOrderItem[] = order.map((item) => ({
+      type: item.type,
+      id: String(item.id).split(';')[0],
+    }))
+    // The server only takes a complete list of the folder's children: one
+    // that leaves a child out is refused (400), and the order the sync
+    // recorded as done is undone by the next one. The order comes from the
+    // other side, though, which lacks what the strategy filters out of the
+    // server tree (e.g. sftp: and file: links, see acceptsBookmark), so the
+    // children it doesn't name stay where they are now
+    const folder = this.tree && this.tree.findFolder(id)
+    if (folder && folder.loaded) {
+      const children: TOrderItem[] = folder.children.map((child) => ({
+        type: child.type,
+        id: String(child.id).split(';')[0],
+        child,
+      }))
+      const known = new Set(children.map(toKey))
+      // What the order names and our tree doesn't know is still sent along:
+      // dropping it would only make the list incomplete again
+      const unknown = new Map<string, TOrderItem>()
+      fullOrder
+        .filter((item) => !known.has(toKey(item)))
+        .forEach((item) => unknown.set(toKey(item), item))
+      fullOrder = applyOrdering([...children, ...unknown.values()], fullOrder)
+    }
     const body = {
-      data: order.map((item) => ({
-        id: String(item.id).split(';')[0],
+      data: fullOrder.map((item) => ({
+        id: item.id,
         type: item.type,
       })),
     }
@@ -696,6 +734,12 @@ export default class NextcloudBookmarksAdapter implements Adapter, BulkImportRes
       'application/json',
       body
     )
+    if (folder && folder.loaded) {
+      // Later reorders of this folder in the same sync start from here
+      folder.children = fullOrder
+        .filter((item) => item.child)
+        .map((item) => item.child)
+    }
   }
 
   async removeFolder(folder:Folder<typeof ItemLocation.SERVER>):Promise<void> {
@@ -804,6 +848,10 @@ export default class NextcloudBookmarksAdapter implements Adapter, BulkImportRes
         bm.id = existingBookmark.id + ';' + bm.parentId // We already use the new parentId here, to avoid moving it away from the old location
         const updatedBookmark = bm.copy()
         updatedBookmark.title = existingBookmark.title
+        // The bookmark's tags belong to it in every folder it sits in, and the
+        // endpoint replaces the whole list: add the new item's tags to them
+        // rather than drop what the other folders' items carry
+        updatedBookmark.tags = normalizeTags([...(existingBookmark.tags || []), ...(bm.tags || [])])
         await this.updateBookmark(updatedBookmark)
       } else {
         const body = {
@@ -878,7 +926,13 @@ export default class NextcloudBookmarksAdapter implements Adapter, BulkImportRes
             (parentId) =>
               parentId && String(parentId) !== String(oldParentId) &&
               // make sure this is not an outdated oldParentId (can happen due to canMergeWith in Scanner)
-              (!this.tree.findFolder(parentId) || this.tree.findFolder(parentId).findItemFilter('bookmark', i => i.canMergeWith(newBm)) || !this.tree.findFolder(parentId).loaded)
+              // Look the bookmark up by its upstream id, not by url: the url may
+              // be what this update changes, and a folder left out of this list
+              // loses the bookmark for good (the server deletes it from there
+              // without putting it in the trash)
+              (!this.tree.findFolder(parentId) ||
+                this.tree.findFolder(parentId).findItemFilter('bookmark', i => String(i.id).split(';')[0] === String(upstreamId)) ||
+                !this.tree.findFolder(parentId).loaded)
           )
           .concat([newBm.parentId]),
         // When we don't sync tags we still have to send the ones the server

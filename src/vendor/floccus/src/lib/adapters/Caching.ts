@@ -5,6 +5,8 @@ import Adapter from '../interfaces/Adapter'
 
 import Ordering from '../interfaces/Ordering'
 import {
+  DecryptionError,
+  UnexpectedPlaintextFileError,
   UnknownBookmarkUpdateError,
   UnknownCreateTargetError, UnknownFolderOrderError, UnknownFolderUpdateError,
   UnknownMoveOriginError,
@@ -13,6 +15,7 @@ import {
 import { BulkImportResource, ICapabilities, IHashSettings } from '../interfaces/Resource'
 import { isTest } from '../isTest'
 import { applyOrdering, sameOrdering } from '../Ordering'
+import Crypto from '../Crypto'
 
 export default class CachingAdapter implements Adapter, BulkImportResource<TItemLocation> {
   protected highestId: number
@@ -26,9 +29,224 @@ export default class CachingAdapter implements Adapter, BulkImportResource<TItem
     this.resetCache()
   }
 
+  /**
+   * The whole bookmarks file, when this profile only syncs one folder of it
+   * (`bookmark_file_folder`, a path like `/Device tabs/Laptop`); null
+   * otherwise. `bookmarksCache` is then that folder only, so the sync never
+   * sees -- and can't change -- the rest of the file, and `getFileTree()` puts
+   * the folder back into the file for writing.
+   */
+  protected fileTree: Folder<TItemLocation> | null = null
+
+  /**
+   * The ids of the folders along `bookmark_file_folder`, from the top of the
+   * file down to the profile's folder
+   */
+  protected fileFolderPathIds: (string|number)[] = []
+
+  /**
+   * The profile's folder, or one above it, wasn't in the file yet: the file
+   * has to be written even if the folder stays empty, or its id would be
+   * allocated anew by every sync.
+   */
+  protected fileFolderCreated = false
+
   resetCache() {
     this.highestId = 0
-    this.bookmarksCache = new Folder({ id: 0, title: 'root', location: this.location })
+    // The file adapters reset the cache when there is no file to read
+    this.forgetFileEncryption()
+    this.loadFileTree(new Folder({ id: 0, title: 'root', location: this.location }))
+  }
+
+  /**
+   * The folder of the file this profile syncs, as in Nextcloud's server
+   * folder: `/a/b`, or '' (or '/') for the whole file
+   */
+  protected getFileFolderPath(): string {
+    return (this.server && this.server.bookmark_file_folder) || ''
+  }
+
+  private getFileFolderSegments(): string[] {
+    return this.getFileFolderPath().split('/').filter((segment) => segment.length > 0)
+  }
+
+  /**
+   * Take the tree just read from the file (and `highestId` read from it, which
+   * has to be set already) as the server tree.
+   */
+  protected loadFileTree(tree: Folder<TItemLocation>): void {
+    const segments = this.getFileFolderSegments()
+    this.fileFolderCreated = false
+    this.fileFolderPathIds = []
+    if (!segments.length) {
+      this.fileTree = null
+      this.bookmarksCache = tree
+      return
+    }
+    let folder = tree
+    for (const title of segments) {
+      let child = folder.children.find(
+        (item) => item instanceof Folder && item.title === title
+      ) as Folder<TItemLocation> | undefined
+      if (!child) {
+        child = new Folder({ id: ++this.highestId, parentId: folder.id, title, location: this.location })
+        folder.children.push(child)
+        this.fileFolderCreated = true
+      }
+      this.fileFolderPathIds.push(child.id)
+      folder = child
+    }
+    if (this.fileFolderCreated) {
+      tree.createIndex()
+    }
+    this.fileTree = tree
+    // Detached from the file's tree: the root of what is synced has no parent
+    this.bookmarksCache = new Folder({
+      id: folder.id,
+      title: folder.title,
+      children: folder.children,
+      location: this.location,
+    })
+    this.bookmarksCache.createIndex()
+  }
+
+  /**
+   * The tree to write to the file: the whole file with the profile's folder as
+   * it is now, in the place it had. Only the folders along the path are
+   * copied; everything beside them is the file's as it was read.
+   */
+  protected getFileTree(): Folder<TItemLocation> {
+    if (!this.fileTree) {
+      return this.bookmarksCache
+    }
+    const pathIds = this.fileFolderPathIds
+    const rebuild = (original: Folder<TItemLocation>, depth: number): Folder<TItemLocation> => {
+      if (depth === pathIds.length) {
+        return new Folder({
+          id: original.id,
+          parentId: original.parentId,
+          title: original.title,
+          children: this.bookmarksCache.children,
+          location: this.location,
+        })
+      }
+      return new Folder({
+        id: original.id,
+        parentId: original.parentId,
+        title: original.title,
+        location: this.location,
+        children: original.children.map((child) =>
+          child instanceof Folder && String(child.id) === String(pathIds[depth])
+            ? rebuild(child, depth + 1)
+            : child
+        ),
+      })
+    }
+    return rebuild(this.fileTree, 0)
+  }
+
+  /**
+   * Whether the file has to be written although the synced tree's hash didn't
+   * change
+   */
+  protected mustWriteFile(): boolean {
+    return this.fileFolderCreated || this.plaintextFileRead
+  }
+
+  /**
+   * The file was written
+   */
+  protected onFileWritten(): void {
+    this.fileFolderCreated = false
+    this.plaintextFileRead = false
+    if (this.getPassphrase()) {
+      this.encryptedFileConfirmed = true
+    }
+  }
+
+  // The two describe the file as this run found it. The adapter outlives a
+  // sync (Account.get caches the account), so every read starts them afresh
+  // (decryptFile, or resetCache when there is no file): a confirmation left
+  // over from an earlier run, under an earlier passphrase, would otherwise
+  // claim a file that is still in plaintext as encrypted.
+  /** The file was read in plaintext although a passphrase is set: the next write encrypts it */
+  private plaintextFileRead = false
+  /** The file was read or written encrypted with the current passphrase */
+  private encryptedFileConfirmed = false
+
+  private forgetFileEncryption(): void {
+    this.plaintextFileRead = false
+    this.encryptedFileConfirmed = false
+  }
+
+  /**
+   * The E2EE passphrase in the given account data, if the profile has one.
+   * Dropbox and Google Drive keep it in `password`, which the other file
+   * adapters use for the login.
+   */
+  passphraseOf(data: any): string | undefined {
+    return data?.passphrase
+  }
+
+  protected getPassphrase(): string | undefined {
+    return this.passphraseOf(this.server)
+  }
+
+  /**
+   * What identifies the bookmarks file for `e2eeFile` (see decryptFile)
+   */
+  protected getFileIdentity(): string {
+    return JSON.stringify([this.server.type, this.server.url || null, this.server.bookmark_file || null])
+  }
+
+  /**
+   * The file identity to remember in the account's `e2eeFile`, once this run
+   * has read or written the file encrypted; null otherwise
+   */
+  getConfirmedEncryptedFile(): string | null {
+    return this.encryptedFileConfirmed && this.getPassphrase() ? this.getFileIdentity() : null
+  }
+
+  /**
+   * Decrypt a downloaded bookmarks file with the profile's passphrase.
+   *
+   * A file that isn't encrypted yet is accepted in plaintext -- that is how a
+   * profile migrates an existing file to E2EE, and the next write encrypts it
+   * (mustWriteFile) -- but only as long as this profile has never seen the
+   * file encrypted (`e2eeFile`). Afterwards a plaintext file means somebody
+   * without the passphrase (the storage server, a MITM) replaced it, and
+   * accepting it would import their bookmarks.
+   *
+   * @param legacySalt the salt of the old format (the bare ciphertext,
+   *   salted with the file name); null where that format never existed
+   * @param isPlaintextFile whether the text is a readable unencrypted file
+   */
+  protected async decryptFile(text: string, legacySalt: string | null, isPlaintextFile: (text: string) => boolean): Promise<string> {
+    this.forgetFileEncryption()
+    const passphrase = this.getPassphrase()
+    let plaintext: string
+    try {
+      try {
+        const json = JSON.parse(text)
+        plaintext = await Crypto.decryptAES(passphrase, json.ciphertext, json.salt)
+      } catch (e) {
+        if (legacySalt === null) throw e
+        plaintext = await Crypto.decryptAES(passphrase, text, legacySalt)
+      }
+    } catch (e) {
+      if (!text || !isPlaintextFile(text)) {
+        throw new DecryptionError()
+      }
+      if (this.server.e2eeFile && this.server.e2eeFile === this.getFileIdentity()) {
+        Logger.log('The bookmarks file is not encrypted, although this profile has seen it encrypted before. Refusing to read it.')
+        throw new UnexpectedPlaintextFileError()
+      }
+      Logger.log('The bookmarks file is not encrypted yet. It will be encrypted when it is written.')
+      this.plaintextFileRead = true
+      return text
+    }
+    this.encryptedFileConfirmed = true
+    return plaintext
   }
 
   /**
@@ -124,7 +342,7 @@ export default class CachingAdapter implements Adapter, BulkImportResource<TItem
         'edge:',
       ]
 
-      if (!isTest) {
+      if (!isTest()) {
         schemes = schemes.concat([
           'chrome-extension:',
           'moz-extension:',

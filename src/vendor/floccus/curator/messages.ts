@@ -67,6 +67,7 @@ export const MESSAGES: Record<string, string> = {
   Error058: 'E058：书签文件不在 Dropbox 顶层，并且有多个同名文件：{0}。请把要用的那个移到顶层，或重命名其他文件。',
   Error060: 'E060：同步期间另一台设备更新了服务器上的书签文件，稍后会再次同步以合并这些更改。',
   Error061: 'E061：S3 存储桶“{0}”不存在，请检查桶名、服务地址和区域。',
+  Error062: 'E062：服务器上的书签文件已不再加密，但此同步项此前曾加密同步，可能被他人替换。如果是你有意取消了加密，请一并移除此同步项的加密口令。',
   LabelTabs: '标签页',
   LabelFolderNotFound: '文件夹不存在',
   DescriptionPendingChanges: '待同步：下载 {0} 项，上传 {1} 项',

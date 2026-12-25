@@ -24,7 +24,9 @@ import { authorizeOAuth } from './oauth'
 import { bundledOAuth, oauthClientReady } from './oauth-config'
 import { dropboxCredentials, googleCredentials } from './shims/oauth-credentials'
 import {
+  isValidSyncFileFolder,
   SYNC_ADAPTER_TYPES,
+  SYNC_FILE_FOLDER_INVALID_TEXT,
   SYNC_SECRET_FIELDS,
   type SyncAdapterType,
   type SyncEngine,
@@ -48,7 +50,7 @@ const OAUTH_CLIENTS_ENTRY = 'oauthClients'
 const BLANK_CREDENTIALS = { username: '', password: '' }
 
 const STRING_FIELDS = [
-  'label', 'url', 'username', 'serverRoot', 'serverFolder', 'bookmark_file', 'branch', 'region', 'bucket',
+  'label', 'url', 'username', 'serverRoot', 'serverFolder', 'bookmark_file', 'bookmark_file_folder', 'branch', 'region', 'bucket',
 ] as const
 const BOOLEAN_FIELDS = [
   'enabled', 'syncOnStartupEnabled', 'syncIntervalEnabled', 'notifyOnly', 'notificationsEnabled', 'nestedSync',
@@ -58,7 +60,7 @@ const STRATEGIES = ['default', 'slave', 'overwrite']
 const FILE_TYPES = ['xbel', 'html']
 
 const LOGGED_URL = /\b[a-z][a-z0-9+.-]*:\/\/[^\s"'<>\\)\]]+/gi
-const LOGGED_TEXT_FIELD = /"(title|url|label|username|rootPath|serverRoot|serverFolder|bookmark_file)":\s*"(?:[^"\\]|\\.)*"/g
+const LOGGED_TEXT_FIELD = /"(title|url|label|username|rootPath|serverRoot|serverFolder|bookmark_file|bookmark_file_folder|e2eeFile)":\s*"(?:[^"\\]|\\.)*"/g
 const LOGGED_TAGS = /"tags":\s*\[[^\]]*\]/g
 const LOGGED_PROFILE = /((?:for account|Checking account) ).*?(?= for pending changes|: (?:null|\{)|$)/
 const LOGGED_QUOTED = /“[^”]*”/g
@@ -93,7 +95,7 @@ async function knownProfileTexts(): Promise<string[]> {
   const texts = new Set<string>()
   for (const account of await Account.getAllAccounts()) {
     const data = account.getData()
-    for (const value of [data.label, data.username, data.bucket, data.bookmark_file, data.serverRoot, data.serverFolder]) {
+    for (const value of [data.label, data.username, data.bucket, data.bookmark_file, data.bookmark_file_folder, data.serverRoot, data.serverFolder]) {
       if (typeof value === 'string') texts.add(value)
     }
     try {
@@ -192,6 +194,9 @@ function validateSettings(data: IAccountData): void {
       throw new Error('书签文件名不能包含“/”。')
     }
   }
+  if (!isValidSyncFileFolder(String(data.bookmark_file_folder || ''))) {
+    throw new Error(SYNC_FILE_FOLDER_INVALID_TEXT)
+  }
   if (data.type === 's3' && (!data.bucket || String(data.bucket).includes('/'))) {
     throw new Error('请填写存储桶名称，且不能包含“/”。')
   }
@@ -204,6 +209,10 @@ function validateSettings(data: IAccountData): void {
   }
 }
 
+/** '' and '/' both mean the whole file; profiles from before the option have none */
+const fileFolderKey = (data: IAccountData): string =>
+  String(data.bookmark_file_folder || '').split('/').filter(Boolean).join('/')
+
 async function describe(account: Account): Promise<SyncProfileView> {
   const data = { ...account.getData() }
   const secrets = { password: false, passphrase: false, refreshToken: false }
@@ -211,6 +220,9 @@ async function describe(account: Account): Promise<SyncProfileView> {
     secrets[field] = Boolean(data[field])
     delete data[field]
   }
+  // The engine's own bookkeeping, of no use to a page
+  delete data.e2eeFile
+  delete data.rematchTabs
   const isTabs = data.localRoot === 'tabs'
   const localFolderExists = isTabs || (await BrowserTree.folderExists(data.localRoot))
   let folderPath: string[] = []
@@ -372,7 +384,8 @@ const engine: SyncEngine = {
       oldData.localRoot !== data.localRoot ||
       (data.rootPath && data.rootPath !== rootPath) ||
       oldData.bookmark_file !== data.bookmark_file ||
-      oldData.bookmark_file_type !== data.bookmark_file_type
+      oldData.bookmark_file_type !== data.bookmark_file_type ||
+      fileFolderKey(oldData) !== fileFolderKey(data)
     ) {
       await account.init()
     } else if (!data.rootPath) {
