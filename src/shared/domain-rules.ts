@@ -5,6 +5,7 @@ import {
   withLocalStorageTransaction
 } from './storage.js'
 import { extractDomain, foldSearchDiacritics } from './text.js'
+import { parseDomainRulePattern } from './domain-rule-pattern.js'
 
 export const BOOKMARK_ROUTING_RULES_STORAGE_KEY = 'curatorBookmarkRoutingRules'
 export const BOOKMARK_TAG_GOVERNANCE_EPOCH_STORAGE_KEY = 'curatorTagGovernanceEpoch'
@@ -112,20 +113,11 @@ export function normalizeFolderPathForComparison(pathValue: string): string {
 }
 
 function normalizeDomainValue(domainOrUrl: string): string {
-  const trimmedValue = domainOrUrl.trim()
-  if (!trimmedValue) {
-    return ''
+  const parsed = parseDomainRulePattern(domainOrUrl)
+  if (parsed.valid) {
+    return parsed.normalized
   }
-
-  const candidateWithScheme = /^https?:\/\//i.test(trimmedValue)
-    ? trimmedValue
-    : `https://${trimmedValue}`
-  const parsedDomain = extractDomain(candidateWithScheme)
-  if (parsedDomain) {
-    return parsedDomain
-  }
-
-  return trimmedValue.replace(/^www\./i, '').toLowerCase()
+  return domainOrUrl.trim().replace(/^(?:www\.)+/i, '').replace(/\.+$/, '').toLowerCase()
 }
 
 function extractBookmarkDomain(bookmark: { url?: string; domain?: string }): string {
@@ -134,7 +126,7 @@ function extractBookmarkDomain(bookmark: { url?: string; domain?: string }): str
     return normalizeDomainValue(explicitDomain)
   }
 
-  return extractDomain(bookmark.url ?? '')
+  return extractDomain(bookmark.url ?? '').replace(/^(?:www\.)+/i, '').replace(/\.+$/, '')
 }
 
 function generateRoutingRuleId(): string {
@@ -260,16 +252,7 @@ export function createBookmarkRoutingRule(
 }
 
 function normalizeDomainRulePattern(rawPattern: string): string {
-  return rawPattern
-    .trim()
-    .toLowerCase()
-    .replace(/^(?:https?:\/\/|\/\/)/, '')
-    .replace(/[/?#].*$/, '')
-    .replace(/:\d+$/, '')
-    .replace(/^(?:\*\.)+/, '')
-    .replace(/^\.+/, '')
-    .replace(/^www\./, '')
-    .replace(/\.+$/, '')
+  return parseDomainRulePattern(rawPattern).normalized
 }
 
 // Linear backtrack-free glob matcher supporting '*' (Russ Cox two-pointer algorithm).
