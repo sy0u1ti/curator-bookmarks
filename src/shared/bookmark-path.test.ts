@@ -132,15 +132,36 @@ for (const shape of [
 }
 
 // --- 5. 复杂度：全量遍历的扫描与读取次数必须随规模线性增长 ---
-function countFullSidebarPass({ breadth, depth }) {
-  const counts = { scans: 0, visits: 0, pathReads: 0 }
-  function* counted(entries) {
+/** 统计所有 Map（含被测模块内部的索引）的遍历次数、产出项数与按键查找次数，结束后恢复原方法。 */
+function withCountedMaps(counts, run) {
+  const names = ['values', 'entries', 'keys', 'forEach', 'get', 'has', Symbol.iterator] as const
+  const originals = names.map((name) => [name, Object.getOwnPropertyDescriptor(Map.prototype, name)] as const)
+  const { values, entries, keys, get, has } = Map.prototype
+  function* counted(items) {
     counts.scans += 1
-    for (const entry of entries) {
+    for (const item of items) {
       counts.visits += 1
-      yield entry
+      yield item
     }
   }
+  try {
+    Object.assign(Map.prototype, {
+      values() { return counted(values.call(this)) },
+      entries() { return counted(entries.call(this)) },
+      keys() { return counted(keys.call(this)) },
+      [Symbol.iterator]() { return counted(entries.call(this)) },
+      forEach(visit, self) { for (const [key, value] of counted(entries.call(this))) visit.call(self, value, key, this) },
+      get(key) { counts.lookups += 1; return get.call(this, key) },
+      has(key) { counts.lookups += 1; return has.call(this, key) }
+    })
+    run()
+  } finally {
+    for (const [name, descriptor] of originals) Object.defineProperty(Map.prototype, name, descriptor)
+  }
+}
+
+function countFullSidebarPass({ breadth, depth }) {
+  const counts = { scans: 0, visits: 0, lookups: 0, pathReads: 0 }
   const folders = [...buildTree({ breadth, depth }).values()].map(({ id, title, path }) => ({
     id,
     title,
@@ -150,17 +171,9 @@ function countFullSidebarPass({ breadth, depth }) {
     }
   }))
   const folderMap = new Map(folders.map((folder) => [folder.id, folder]))
-  const { values, entries, keys } = folderMap
-  const visitAll = (visit) => { for (const [id, folder] of folderMap.entries()) visit(folder, id, folderMap) }
-  Object.assign(folderMap, {
-    values: () => counted(values.call(folderMap)),
-    entries: () => counted(entries.call(folderMap)),
-    keys: () => counted(keys.call(folderMap)),
-    [Symbol.iterator]: () => counted(entries.call(folderMap)),
-    forEach: visitAll
+  withCountedMaps(counts, () => {
+    for (const folder of folders) formatFolderPath(folder, folderMap)
   })
-
-  for (const folder of folders) formatFolderPath(folder, folderMap)
   return { size: folders.length, ...counts }
 }
 
@@ -171,16 +184,17 @@ function countFullSidebarPass({ breadth, depth }) {
     const label = `${work.size} folders: ${JSON.stringify(work)}`
     assert.ok(work.scans >= 1 && work.visits >= work.size, `the counters must observe the index build (${label})`)
     // 建索引扫一次，每个根文件夹按路径回查最多再扫一次。
-    assert.ok(work.scans <= 1 + breadth, `the map may only be scanned a constant number of times (${label})`)
+    assert.ok(work.scans <= 1 + breadth, `maps may only be scanned a constant number of times (${label})`)
     assert.ok(work.visits <= work.size * (1 + breadth), `visited candidates must stay O(N) (${label})`)
     assert.ok(work.pathReads <= work.size * (depth + 1 + breadth), `path reads must stay O(N * depth) (${label})`)
+    assert.ok(work.lookups <= work.size * (depth + 1), `index lookups must stay O(N * depth) (${label})`)
     return work
   })
   assert.equal(small.size, 254)
   assert.equal(large.size, 510)
   assert.equal(large.scans, small.scans, 'doubling the folder count must not add map scans')
-  for (const key of ['visits', 'pathReads']) {
-    const growth = large[key] / small[key]
+  for (const key of ['visits', 'lookups', 'pathReads']) {
+    const growth = large[key] / Math.max(small[key], 1)
     assert.ok(growth < 3, `doubling the folder count must not scale ${key} quadratically (growth ${growth.toFixed(2)}x)`)
   }
 }
