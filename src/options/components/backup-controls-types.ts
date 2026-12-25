@@ -3,6 +3,7 @@ import type {
   BackupRestorePreview
 } from '../../shared/backup.js'
 import type { ActionFeedback } from '../../shared/action-feedback.js'
+import type { ExternalImportErrorCode } from '../external-bookmark-import.js'
 
 type BackupAction =
   | 'export-backup'
@@ -17,11 +18,20 @@ type BackupAction =
   | 'restore'
   | 'close-preview'
 
+export interface BackupActionSettlement {
+  status: string
+  statusTone: 'neutral' | 'error' | 'success'
+  errorCode?: ExternalImportErrorCode
+}
+
 export interface BackupActionDetail {
   action: BackupAction
   file?: File
+  targetParentId?: string
+  previewTimestampMs?: number
   backupId?: string
   mode?: BackupRestoreMode
+  onSettled?: (result: BackupActionSettlement) => void
 }
 
 export interface BackupControlsState {

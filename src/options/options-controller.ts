@@ -249,7 +249,7 @@ import { writeClipboardText as copyTextToClipboard } from '../shared/clipboard.j
 import { downloadBlobFile, downloadJsonFile } from '../shared/download.js'
 import { buildBookmarkHtmlExport } from '../shared/bookmark-html.js'
 import { buildBookmarkMarkdownExport } from '../shared/bookmark-markdown.js'
-import { executeExternalBookmarkFileImport } from './external-bookmark-import.js'
+import { T10B_IMPORT_PREVIEW_BUSY_CONFLICT, describeExternalImportLockFailure, executeExternalBookmarkFileImport, mapExternalImportReadError, withExternalBookmarkImportExclusiveLock, type ExternalImportErrorCode } from './external-bookmark-import.js'
 import {
   normalizeIgnoreRules,
   saveIgnoreRules,
@@ -5012,7 +5012,7 @@ export function handleBackupAction(detail: BackupActionDetail): void {
     renderBackupControls()
     return
   }
-  if (backupRestoreState.reading || backupRestoreState.restoring || backupRestoreState.exporting || tagDataOperationPending) return
+  if (backupRestoreState.reading || backupRestoreState.restoring || backupRestoreState.exporting || tagDataOperationPending) { detail?.onSettled?.({ status: T10B_IMPORT_PREVIEW_BUSY_CONFLICT, statusTone: 'error', errorCode: 'busy-conflict' }); return }
   if (detail && ['export-tags', 'import-tags', 'clear-tags'].includes(detail.action)) {
     if (tagDataOperationPending || isInteractionLocked() || backupRestoreState.restoring) return
     tagDataOperationPending = true
@@ -5046,7 +5046,7 @@ export function handleBackupAction(detail: BackupActionDetail): void {
     return
   }
   if (detail?.action === 'import-external') {
-    void handleExternalBookmarkImport(detail.file)
+    void handleExternalBookmarkImport(detail.file, detail.targetParentId, detail.previewTimestampMs, detail.onSettled)
     return
   }
   if (detail?.action === 'restore' && detail.mode) {
@@ -5324,51 +5324,39 @@ async function handleBookmarkHtmlExport() {
   }
 }
 
-async function handleExternalBookmarkImport(file?: File) {
-  if (!file || backupRestoreState.reading || backupRestoreState.restoring || backupRestoreState.exporting) {
-    return
-  }
-
+async function handleExternalBookmarkImport(file?: File, targetParentId?: string, previewTimestampMs?: number, onSettled?: BackupActionDetail['onSettled']) {
+  if (!file || backupRestoreState.reading || backupRestoreState.restoring || backupRestoreState.exporting) { onSettled?.({ status: T10B_IMPORT_PREVIEW_BUSY_CONFLICT, statusTone: 'error', errorCode: 'busy-conflict' }); return }
+  let settledErrorCode: ExternalImportErrorCode | undefined
   backupRestoreState.reading = true
   backupRestoreState.status = '正在解析外部书签文件…'
   backupRestoreState.statusTone = 'neutral'
   renderBackupRestoreSection()
-
   try {
-    const rawText = await readTextFile(file, '外部书签文件读取失败。')
-    const startTagIndexRevision = tagIndexStateRevision
-    let appliedTagIndexFromCallback = false
-    const result = await executeExternalBookmarkFileImport({
-      rawText,
-      fileName: file.name,
-      onProgress(status) {
-        backupRestoreState.status = status
-        backupRestoreState.statusTone = 'neutral'
-        renderBackupRestoreSection()
-      },
-      onTagIndexUpdated(index) {
-        commitAiNamingTagIndex(index)
-        appliedTagIndexFromCallback = true
-      },
-      onRefreshCatalog: () => hydrateAvailabilityCatalog({ preserveResults: true })
+    const locked = await withExternalBookmarkImportExclusiveLock(async () => {
+      const rawText = await readTextFile(file, '外部书签文件读取失败。')
+      const startTagIndexRevision = tagIndexStateRevision
+      let appliedTagIndexFromCallback = false
+      const result = await executeExternalBookmarkFileImport({
+        rawText, fileName: file.name, targetParentId, previewTimestampMs,
+        onProgress(status) { backupRestoreState.status = status; backupRestoreState.statusTone = 'neutral'; renderBackupRestoreSection() },
+        onTagIndexUpdated(index) { commitAiNamingTagIndex(index); appliedTagIndexFromCallback = true },
+        onRefreshCatalog: () => hydrateAvailabilityCatalog({ preserveResults: true })
+      })
+      if (result.latestTagIndex && !appliedTagIndexFromCallback && tagIndexStateRevision === startTagIndexRevision) commitAiNamingTagIndex(result.latestTagIndex)
+      return result
     })
-    if (result.latestTagIndex && !appliedTagIndexFromCallback && tagIndexStateRevision === startTagIndexRevision) {
-      commitAiNamingTagIndex(result.latestTagIndex)
-    }
-    backupRestoreState.status = result.status
-    backupRestoreState.statusTone = result.statusTone
+    if (locked.acquired === false) { const denied = describeExternalImportLockFailure(locked.reason); backupRestoreState.status = denied.status; backupRestoreState.statusTone = 'error'; settledErrorCode = denied.errorCode }
+    else { backupRestoreState.status = locked.value.userFacingStatus; backupRestoreState.statusTone = locked.value.statusTone; settledErrorCode = locked.value.errorCode }
   } catch (error) {
-    const errorMessage = error instanceof Error ? error.message : '请重试。'
-    console.warn('[Curator] 外部书签文件读取失败', {
-      stage: 'read-file',
-      reason: classifyBookmarkTagErrorReason(error, { allowGenericErrorNames: true, fallback: 'unknown-error' })
-    })
-    backupRestoreState.status = `未写入任何书签或标签/笔记，导入失败：${errorMessage}；请重新选择同一文件重试。`
+    console.warn('[Curator] 外部书签文件读取失败', { stage: 'read-file', reason: classifyBookmarkTagErrorReason(error, { allowGenericErrorNames: true, fallback: 'unknown-error' }) })
+    backupRestoreState.status = mapExternalImportReadError(error, file)
     backupRestoreState.statusTone = 'error'
+    settledErrorCode = typeof file.size === 'number' && file.size > MAX_TEXT_IMPORT_FILE_BYTES ? 'file-too-large' : 'file-read-failed'
   } finally {
     backupRestoreState.reading = false
     renderActiveOptionsSection()
     renderBackupRestoreSection()
+    onSettled?.({ status: backupRestoreState.status || '', statusTone: backupRestoreState.statusTone || 'neutral', ...(settledErrorCode ? { errorCode: settledErrorCode } : {}) })
   }
 }
 
