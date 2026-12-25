@@ -13,8 +13,37 @@ export function formatExpectedClock(epochMs) {
   return `${String(target.getHours()).padStart(2, '0')}:${String(target.getMinutes()).padStart(2, '0')}`
 }
 
+/** Evaluates in the extension's service worker, waiting a bounded time for it to start. */
+export async function evaluateInServiceWorker(context, pageFunction) {
+  const worker = context.serviceWorkers()[0] ?? (await context.waitForEvent('serviceworker', { timeout: 15_000 }))
+  return worker.evaluate(pageFunction)
+}
+
+/** The probe runs once the shared launcher owns the browser, so its failure still closes and audits that browser. */
+async function launchWithStartupProbe(options, beforeRoutes) {
+  let probeError = null
+  try {
+    return await launchIsolatedExtensionContext({
+      ...options,
+      onContextCreated: async (context) => {
+        try {
+          await beforeRoutes?.(context)
+        } catch (error) {
+          probeError = error
+          throw error
+        }
+        await options.onContextCreated(context)
+      }
+    })
+  } catch (error) {
+    // The launcher folds a cleanup failure into a new error that only keeps the first one as its cause.
+    if (probeError === null || error === probeError) throw error
+    throw new AggregateError([probeError, error], formatError(error))
+  }
+}
+
 /** Runs in the shared audited session and adds the local fixture origin and proxy port reminders tests need. */
-export async function withReminderSession(fn, { fixtureHtml, launchOverrides = {} } = {}) {
+export async function withReminderSession(fn, { fixtureHtml, beforeRoutes = null, launchOverrides = {} } = {}) {
   let proxy = null
   let probe = null
   await withIsolatedT19Session(
@@ -23,7 +52,7 @@ export async function withReminderSession(fn, { fixtureHtml, launchOverrides = {
       startProxy: async (options) => (proxy = await startLocalOutboundBlockingProxy(options)),
       startProbe: async (options) => (probe = await startLocalFixtureServer({ ...options, fixtureHtml })),
       launchContext: (options) =>
-        launchIsolatedExtensionContext({ ...options, viewport: { width: 1280, height: 860 }, ...launchOverrides })
+        launchWithStartupProbe({ ...options, viewport: { width: 1280, height: 860 }, ...launchOverrides }, beforeRoutes)
     }
   )
 }

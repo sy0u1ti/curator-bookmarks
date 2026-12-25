@@ -12,16 +12,16 @@ import {
   createIsolatedRunId,
   launchIsolatedExtensionContext
 } from '../../testing/isolated-browser.mjs'
-import { assertOnlyPlannedLeak, captureError, withReminderSession } from './reminder-dialog-browser-harness.mjs'
+import { assertOnlyPlannedLeak, captureError, evaluateInServiceWorker, withReminderSession } from './reminder-dialog-browser-harness.mjs'
 
 // Simulated CI flags only ever reach the in-memory launcher below; no browser process starts in this file.
 const SIMULATED_CI_ENV = { GITHUB_ACTIONS: 'true', [CHROMIUM_FALLBACK_ENV_KEY]: '1' }
 const LOCAL_URL = 'http://127.0.0.1:4321/local-check'
 const repoRoot = process.cwd()
 
-function createMemoryLauncher({ close = async () => {} } = {}) {
+function createMemoryLauncher({ close = async () => {}, serviceWorkers, waitForEvent } = {}) {
   const launches = []
-  const state = { launches, routeHandler: null, runDir: '' }
+  const state = { launches, routeHandler: null, runDir: '', closeCount: 0 }
   const worker = {
     url: () => 'chrome-extension://abcdefghijklmnopabcdefghijklmnop/sw.js',
     on() {},
@@ -35,25 +35,30 @@ function createMemoryLauncher({ close = async () => {} } = {}) {
         setDefaultTimeout() {},
         browser: () => null,
         pages: () => [],
-        serviceWorkers: () => [worker],
+        serviceWorkers: serviceWorkers ?? (() => [worker]),
+        waitForEvent,
         on() {},
         async route(_pattern, handler) { state.routeHandler = handler },
         async newPage() { return { goto: (url) => fetch(url), async close() {} } },
-        close: () => close(state)
+        close: () => {
+          state.closeCount += 1
+          return close(state)
+        }
       }
     }
   }
   return state
 }
 
-async function withMemorySession(memory, fn, log = () => {}) {
+async function withMemorySession(memory, fn, log = () => {}, { beforeRoutes, onBeforeCleanup = null } = {}) {
   const distDir = await createExclusiveIsolatedDir(repoRoot, createIsolatedRunId('rd-dist'))
   try {
     await writeFile(path.join(distDir, 'manifest.json'), '{}')
     await withReminderSession(fn, {
+      beforeRoutes,
       launchOverrides: {
         distDir, env: SIMULATED_CI_ENV, platform: 'linux', fileExists: () => false,
-        chromiumLauncher: memory.launcher, enableNetLog: false, onBeforeCleanup: null, log
+        chromiumLauncher: memory.launcher, enableNetLog: false, onBeforeCleanup, log
       }
     })
   } finally {
@@ -124,6 +129,62 @@ test('T08a harness: primary and cleanup failures stay separate, and the run dire
   assert.equal(formatError(error.errors[1]), 'browser cleanup: context close: simulated-close-failure')
   assert.notEqual(memory.runDir, '')
   assert.equal(existsSync(memory.runDir), false)
+})
+
+test('T08a harness: a startup probe that fails still closes the browser once, audits it and removes its directory', async () => {
+  const waitFailure = new Error('simulated-worker-wait-failure')
+  const evaluateFailure = new Error('simulated-worker-evaluate-failure')
+  const failingStarts = [
+    {
+      primary: waitFailure,
+      serviceWorkers: () => [],
+      waitForEvent: async (event, options) => {
+        assert.deepEqual([event, options], ['serviceworker', { timeout: 15_000 }])
+        throw waitFailure
+      }
+    },
+    {
+      primary: evaluateFailure,
+      serviceWorkers: () => [{ evaluate: async () => { throw evaluateFailure } }]
+    }
+  ]
+  for (const { primary, ...start } of failingStarts) {
+    for (const closeFails of [false, true]) {
+      const memory = createMemoryLauncher({
+        ...start,
+        close: async () => { if (closeFails) throw new Error('simulated-close-failure') }
+      })
+      let audits = 0
+      let ran = false
+      const error = await captureError(() => withMemorySession(memory, async () => { ran = true }, undefined, {
+        beforeRoutes: (context) => evaluateInServiceWorker(context, () => true),
+        onBeforeCleanup: async () => { audits += 1 }
+      }))
+      assert.deepEqual([memory.closeCount, audits, ran, memory.routeHandler], [1, 1, false, null])
+      assert.equal(existsSync(memory.runDir), false)
+      if (closeFails) {
+        assert.ok(error instanceof AggregateError)
+        assert.equal(error.errors.length, 2)
+        assert.equal(error.errors[0], primary)
+        assert.match(formatError(error.errors[1]), /context close: simulated-close-failure/)
+      } else {
+        assert.equal(error, primary)
+      }
+    }
+  }
+})
+
+test('T08a harness: the startup probe runs before any route is attached', async () => {
+  const memory = createMemoryLauncher()
+  let routeDuringProbe = 'not run'
+  await withMemorySession(memory, async () => {}, undefined, {
+    beforeRoutes: async (context) => {
+      await evaluateInServiceWorker(context, () => true)
+      routeDuringProbe = memory.routeHandler
+    }
+  })
+  assert.equal(routeDuringProbe, null)
+  assert.equal(typeof memory.routeHandler, 'function')
 })
 
 test('T08a harness: only a closed target excuses a route that fails during shutdown', async () => {

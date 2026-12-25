@@ -3,7 +3,6 @@ import { existsSync } from 'node:fs'
 import { cp, readFile, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import test from 'node:test'
-import { chromium } from 'playwright'
 import {
   cleanupIsolatedRunDir,
   createExclusiveIsolatedDir,
@@ -14,6 +13,7 @@ import {
   REMINDERS_KEY,
   assertOnlyPlannedLeak,
   captureError,
+  evaluateInServiceWorker,
   formatExpectedClock,
   makePendingReminder,
   openBookmarkReminderDialogFromNewtab,
@@ -50,26 +50,23 @@ test('T08a harness: a leak while the service worker starts is caught before any 
   const workDir = await createExclusiveIsolatedDir(process.cwd(), createIsolatedRunId('rd-start'))
   try {
     const distDir = path.join(workDir, 'dist')
-    await cp('dist', distDir, { recursive: true })
+    await cp(process.env.CURATOR_DIST_DIR || 'dist', distDir, { recursive: true })
     const loaderPath = path.join(distDir, 'service-worker-loader.js')
     await writeFile(
       loaderPath,
-      `globalThis.__bootProbe = fetch('https://startup-leak-t08a.invalid/boot').then(() => 'answered', () => 'blocked');\n${await readFile(loaderPath, 'utf8')}`
+      `globalThis.__bootProbe = fetch('https://startup-leak-t08a.invalid/boot', { signal: AbortSignal.timeout(15000) }).then(() => 'answered', (error) => error.name);\n${await readFile(loaderPath, 'utf8')}`
     )
     let bootProbe = ''
     let completed = false
-    const chromiumLauncher = {
-      async launchPersistentContext(profileDir, options) {
-        const context = await chromium.launchPersistentContext(profileDir, options)
-        const worker = context.serviceWorkers()[0] ?? (await context.waitForEvent('serviceworker'))
-        bootProbe = await worker.evaluate(() => globalThis.__bootProbe)
-        return context
-      }
-    }
     const error = await captureError(() =>
-      withReminderSession(async () => { completed = true }, { launchOverrides: { distDir, chromiumLauncher } })
+      withReminderSession(async () => { completed = true }, {
+        launchOverrides: { distDir },
+        beforeRoutes: async (context) => {
+          bootProbe = await evaluateInServiceWorker(context, () => globalThis.__bootProbe)
+        }
+      })
     )
-    assert.deepEqual([bootProbe, completed], ['blocked', true])
+    assert.deepEqual([bootProbe, completed], ['TypeError', true])
     assertOnlyPlannedLeak(error, { outbound: ['CONNECT startup-leak-t08a.invalid:443', 'https://startup-leak-t08a.invalid/boot'] })
   } finally {
     await cleanupIsolatedRunDir(workDir)
