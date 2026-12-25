@@ -390,6 +390,13 @@ function validateVerifyWorkflowYaml(yamlText) {
   } else if (hasOwnField(steps[checkoutIdx], 'if')) {
     errors.push('checkout step must run unconditionally without if field')
   }
+  for (const step of steps) {
+    if (!isPlainObject(step) || typeof step.uses !== 'string' || !step.uses.startsWith('actions/checkout@')) continue
+    const fetchDepth = step.with?.['fetch-depth']
+    if (fetchDepth !== 0 && fetchDepth !== '0') {
+      errors.push(`actions/checkout must fetch full history with fetch-depth: 0, got: ${String(fetchDepth)}`)
+    }
+  }
 
   if (setupNodeIdx === -1) {
     errors.push('verify job must include an actions/setup-node step')
@@ -559,6 +566,8 @@ test('validator accepts equivalent compliant YAML formatting variants', () => {
     '        os: [ubuntu-latest, macos-latest, windows-latest]',
     '    steps:',
     '      - uses: actions/checkout@v4',
+    '        with:',
+    "          fetch-depth: '0'",
     '      - uses: actions/setup-node@v4',
     '        with:',
     "          node-version: '24'",
@@ -666,6 +675,11 @@ test('validator rejects boolean if: false, custom shell overrides, wrong Node/in
   const cases = [
     ['verify job if: false', (wf) => { wf.jobs.verify.if = false }, /verify job.*if/],
     ['checkout step if: false', (wf) => { findStepEntry(wf, isCheckout, 'checkout').step.if = false }, /checkout step.*if/],
+    ['checkout without with', (wf) => { delete findStepEntry(wf, isCheckout, 'checkout').step.with }, /fetch-depth: 0, got: undefined/],
+    ['checkout missing fetch-depth', (wf) => { findStepEntry(wf, isCheckout, 'checkout').step.with = { clean: true } }, /fetch-depth: 0, got: undefined/],
+    ['checkout fetch-depth: 1', (wf) => { findStepEntry(wf, isCheckout, 'checkout').step.with = { 'fetch-depth': 1 } }, /fetch-depth: 0, got: 1/],
+    ['checkout empty fetch-depth', (wf) => { findStepEntry(wf, isCheckout, 'checkout').step.with = { 'fetch-depth': null } }, /fetch-depth: 0, got: null/],
+    ['second shallow checkout', (wf) => { wf.jobs.verify.steps.splice(1, 0, { uses: 'actions/checkout@v4' }) }, /fetch-depth: 0, got: undefined/],
     ['setup-node step if: false', (wf) => { findStepEntry(wf, isSetupNode, 'setup-node').step.if = false }, /setup-node step.*if/],
     ['npm ci step if: false', (wf) => { findStepEntry(wf, isNpmCi, 'npm ci').step.if = false }, /npm ci step.*if/],
     ['verify step if: false', (wf) => { findStepEntry(wf, isVerify, 'verify').step.if = false }, /npm run verify step.*if/],
