@@ -94,6 +94,8 @@ function createMockBookmarkEnv() {
   let nextBookmarkId = 100
   let createHook = null
   let moveHook = null
+  let shouldFailWrite = null
+  let removeError = ''
 
   function getChildren(folderId) {
     const childFolders = [...folders.values()]
@@ -117,6 +119,12 @@ function createMockBookmarkEnv() {
           callback(result)
         },
         set(payload, callback) {
+          if (shouldFailWrite?.(payload)) {
+            chromeMock.runtime.lastError = { message: 'RAW_STORAGE_WRITE_ERROR' }
+            callback()
+            chromeMock.runtime.lastError = undefined
+            return
+          }
           for (const [key, value] of Object.entries(payload)) {
             storage[key] = structuredClone(value)
           }
@@ -188,8 +196,10 @@ function createMockBookmarkEnv() {
         )
       },
       remove(id, callback) {
-        bookmarks.delete(String(id))
+        if (removeError) chromeMock.runtime.lastError = { message: removeError }
+        else bookmarks.delete(String(id))
         callback()
+        chromeMock.runtime.lastError = undefined
       }
     }
   }
@@ -204,6 +214,12 @@ function createMockBookmarkEnv() {
     },
     setMoveHook(fn) {
       moveHook = fn
+    },
+    setWriteFailure(fn) {
+      shouldFailWrite = fn
+    },
+    setRemoveError(message) {
+      removeError = message
     }
   }
 }
@@ -630,4 +646,89 @@ test('T14a recycle restore boundaries: single (original & fallback) and all 5 ba
     env.storage[STORAGE_KEYS.recycleBin].map((e) => e.recycleId).sort(),
     ['r-int-2', 'r-int-3']
   )
+})
+
+test('T14a moved bookmark with failed bookkeeping still stops the analysis and reports a partial failure', async () => {
+  const [{ STORAGE_KEYS }, inboxMod, reviewMod, guardMod] = await loadTsModules([
+    'src/shared/constants.ts',
+    'src/shared/inbox.ts',
+    'src/service-worker/inbox-review.ts',
+    'src/service-worker/inbox-analysis-guard.ts'
+  ])
+  for (const failedWrite of [1, 2]) {
+    const id = `bm-partial-${failedWrite}`
+    env.setWriteFailure(null)
+    env.bookmarks.set(id, { id, parentId: 'inbox-folder', title: 'Doc', url: 'https://partial.example/doc', index: 0 })
+    env.storage[STORAGE_KEYS.inboxState] = {
+      version: 1,
+      folderId: 'inbox-folder',
+      items: [{
+        captureId: 'cap-partial', bookmarkId: id, url: 'https://partial.example/doc', title: 'Doc',
+        inboxFolderId: 'inbox-folder', originalParentId: 'inbox-folder', status: 'analyzing',
+        analysisStage: 'requesting-ai', analysisVersion: 1, createdAt: 1, updatedAt: 1
+      }]
+    }
+    const controller = new AbortController()
+    guardMod.registerActiveInboxAnalysis(id, controller)
+    let writes = 0
+    env.setWriteFailure((payload) => STORAGE_KEYS.inboxState in payload && ++writes === failedWrite)
+    const result = await reviewMod.reviewInboxItem({
+      type: 'inbox:review', bookmarkId: id, captureId: 'cap-partial', action: 'move',
+      folderId: 'target-a', folderPath: 'Bookmarks bar / 前端资料'
+    }, {
+      ensureFolder: async () => { throw new Error('unused') },
+      retry: async () => { throw new Error('unused') }
+    })
+    env.setWriteFailure(null)
+    assert.equal(env.bookmarks.get(id).parentId, 'target-a')
+    assert.equal(controller.signal.aborted, true, `write ${failedWrite}: a moved bookmark must stop its analysis`)
+    assert.deepEqual(result, { message: '书签已移动，但处理记录保存失败；请刷新列表核对。', recordFailed: true })
+    assert.equal((await inboxMod.findInboxItemByBookmarkId(id)).status, failedWrite === 1 ? 'analyzing' : 'moved')
+  }
+})
+
+test('T14a failed restore rollback outranks batch progress, forbids retrying and clears the previous success', async () => {
+  const [{ STORAGE_KEYS }, { availabilityState, managerState }, recycleMod, binStoreMod, { createUiViewStoreSlice }] = await loadTsModules([
+    'src/shared/constants.ts',
+    'src/options/shared-options/state.ts',
+    'src/options/sections/recycle.ts',
+    'src/options/components/recycle-bin-store.ts',
+    'src/shared/ui-view-store.ts'
+  ])
+  const toast = createUiViewStoreSlice('options', 'undo-toast', null)
+  const callbacks = {
+    claimAvailabilityMutationLock: async () => () => {},
+    async hydrateAvailabilityCatalog() {},
+    renderAvailabilitySection() {}
+  }
+  const restore = async (ids) => {
+    const entries = ids.map((id, index) => ({
+      recycleId: id, bookmarkId: `old-${id}`, title: id, url: `https://${id}.example/`, parentId: 'target-a',
+      path: 'Bookmarks bar / 前端资料', index: 0, source: 'test', deletedAt: 100 - index
+    }))
+    env.storage[STORAGE_KEYS.recycleBin] = structuredClone(entries)
+    managerState.recycleBin = structuredClone(entries)
+    managerState.selectedRecycleIds = new Set(ids)
+    await recycleMod.restoreSelectedRecycleEntries(callbacks)
+  }
+  for (const [ids, failing] of [[['rb-1', 'rb-2', 'rb-3'], 'rb-2'], [['rb-4'], 'rb-4'], [['rb-5', 'rb-6'], 'rb-5']]) {
+    await restore(['rb-ok'])
+    assert.equal(binStoreMod.getRecycleBinState().restoreFeedback?.tone, 'success')
+    env.setWriteFailure((payload) => {
+      const rows = payload[STORAGE_KEYS.recycleBin]
+      return Boolean(rows) && !rows.some((row) => row.recycleId === failing)
+    })
+    env.setRemoveError('RAW_REMOVE_ERROR')
+    await restore(ids)
+    env.setWriteFailure(null)
+    env.setRemoveError('')
+    for (const text of [availabilityState.lastError, toast.getState()?.title]) {
+      assert.match(text, /自动回滚也失败/)
+      assert.match(text, /请先检查目标文件夹，不要立即重试/)
+      assert.doesNotMatch(text, /可稍后重试|RAW_/)
+    }
+    assert.equal(toast.getState().tone, 'error')
+    assert.equal(toast.getState().actionLabel, undefined)
+    assert.equal(binStoreMod.getRecycleBinState().restoreFeedback, null)
+  }
 })

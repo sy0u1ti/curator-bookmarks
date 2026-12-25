@@ -19,7 +19,8 @@ export function withInboxAnalysisAtomicLock<T>(bookmarkId: string, task: () => P
   return operation
 }
 
-function currentAnalysisOf(item: InboxItem) {
+/** Update guard: only the round that `item` belongs to may write, and only while it is analyzing. */
+export function currentAnalysisOf(item: InboxItem) {
   return { captureId: item.captureId, expectedAnalysisVersion: item.analysisVersion ?? 0, requireAnalyzing: true }
 }
 

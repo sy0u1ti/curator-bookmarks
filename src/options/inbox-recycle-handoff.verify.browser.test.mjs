@@ -547,6 +547,22 @@ test('T14a E2E in isolated headless Ego: recycle restore handoff, batch boundari
         return s.items.length
       })
 
+      const assertRestoredTo = async (expected) => {
+        const actual = await dataPage.evaluate(async (urls) => Object.fromEntries(await Promise.all(
+          urls.map(async (url) => [url, (await chrome.bookmarks.search({ url })).map((node) => node.parentId)])
+        )), Object.keys(expected))
+        assert.deepEqual(actual, Object.fromEntries(Object.entries(expected).map(([url, parentId]) => [url, [parentId]])))
+      }
+      const openFromToast = async (notice, label) => {
+        const toast = page.locator('[data-toast-id]').filter({ hasText: notice })
+        await toast.getByRole('button', { name: label, exact: true }).click()
+        await page.locator('#bookmarks').waitFor({ state: 'visible' })
+        const hash = new URL(page.url()).hash
+        await page.goto(`${optionsBase}#recycle`, { waitUntil: 'domcontentloaded' })
+        await recycleSection.waitFor({ state: 'visible' })
+        return hash
+      }
+
       // 2) Single restore -> original folder + direct view link opens #bookmarks
       await recycleSection.getByRole('button', { name: '恢复书签：单条恢复原目录书签', exact: true }).click()
       const feedbackBanner = recycleSection.locator('[data-recycle-restore-feedback="true"]')
@@ -556,6 +572,7 @@ test('T14a E2E in isolated headless Ego: recycle restore handoff, batch boundari
         (expected) => document.querySelector('[data-recycle-restore-feedback="true"]')?.textContent?.includes(expected),
         expectedSingleOrig
       )
+      await assertRestoredTo({ 'https://rec-single-orig.invalid/1': seeded.frontendFolderId })
       const viewLink = feedbackBanner.getByRole('link', { name: COPY.viewLink, exact: true })
       await viewLink.waitFor({ state: 'visible' })
       await viewLink.click()
@@ -573,6 +590,9 @@ test('T14a E2E in isolated headless Ego: recycle restore handoff, batch boundari
         (expected) => document.querySelector('[data-recycle-restore-feedback="true"]')?.textContent?.includes(expected),
         expectedSingleFb
       )
+      await assertRestoredTo({ 'https://rec-single-fb.invalid/2': '1' })
+      const restoredId = await dataPage.evaluate(async () => (await chrome.bookmarks.search({ url: 'https://rec-single-fb.invalid/2' }))[0].id)
+      assert.equal(await openFromToast(expectedSingleFb, COPY.viewLink), `#bookmarks:bookmark=${restoredId}`)
 
       const dock = page.getByRole('region', { name: '已选回收站条目操作', exact: true })
 
@@ -584,6 +604,10 @@ test('T14a E2E in isolated headless Ego: recycle restore handoff, batch boundari
         (expected) => document.querySelector('[data-recycle-restore-feedback="true"]')?.textContent?.includes(expected),
         COPY.batchSuccess(2)
       )
+      await assertRestoredTo({
+        'https://rec-batch-ok.invalid/a': seeded.frontendFolderId,
+        'https://rec-batch-ok.invalid/b': seeded.backendFolderId
+      })
       await feedbackBanner.getByRole('link', { name: COPY.viewFolderLink, exact: true }).waitFor({ state: 'visible' })
 
       // 5) Batch restore case 2: partial fallback
@@ -594,6 +618,10 @@ test('T14a E2E in isolated headless Ego: recycle restore handoff, batch boundari
         (expected) => document.querySelector('[data-recycle-restore-feedback="true"]')?.textContent?.includes(expected),
         COPY.batchWithFallback(2, 1, '书签栏')
       )
+      await assertRestoredTo({
+        'https://rec-batch-mix.invalid/a': seeded.frontendFolderId,
+        'https://rec-batch-mix.invalid/b': '1'
+      })
 
       // 6) Batch restore case 3: all fallback
       await recycleSection.getByRole('checkbox', { name: '选择回收站书签：批量全兜底A', exact: true }).check()
@@ -603,6 +631,7 @@ test('T14a E2E in isolated headless Ego: recycle restore handoff, batch boundari
         (expected) => document.querySelector('[data-recycle-restore-feedback="true"]')?.textContent?.includes(expected),
         COPY.batchAllFallback(2, '书签栏')
       )
+      await assertRestoredTo({ 'https://rec-batch-allfb.invalid/a': '1', 'https://rec-batch-allfb.invalid/b': '1' })
 
       // 7) Batch restore case 4: partial skip when original bookmark still exists (no duplicate)
       await recycleSection.getByRole('checkbox', { name: '选择回收站书签：批量可恢复书签', exact: true }).check()
@@ -612,6 +641,11 @@ test('T14a E2E in isolated headless Ego: recycle restore handoff, batch boundari
         (expected) => document.querySelector('[data-recycle-restore-feedback="true"]')?.textContent?.includes(expected),
         COPY.batchPartialSkip(1, 1)
       )
+      await assertRestoredTo({
+        'https://rec-batch-skip.invalid/new': seeded.backendFolderId,
+        'https://live-existing.invalid/doc': seeded.frontendFolderId
+      })
+      assert.equal(await openFromToast(COPY.batchPartialSkip(1, 1), COPY.viewFolderLink), `#bookmarks:folder=${seeded.backendFolderId}`)
 
       // Verify none of the restored bookmarks re-entered Inbox and no duplicate was created for existingLive
       const postRecycleCheck = await dataPage.evaluate(async (existingUrl) => {
@@ -708,6 +742,53 @@ test('T14a E2E in isolated headless Ego: recycle restore handoff, batch boundari
         return s.items.find((it) => it.captureId === 'cap-stage-reading')?.bookmarkId
       }))
       assert.equal(rejectedAccept?.ok, false)
+
+      // 11) Failures behind a manual move: raw browser errors stay out of the page, lost bookkeeping is no success
+      let testedWorker = null
+      for (const worker of context.serviceWorkers()) {
+        const matches = await worker.evaluate(async (id) => {
+          const state = (await chrome.storage.local.get('curatorBookmarkInboxState')).curatorBookmarkInboxState
+          return state?.items.some((entry) => entry.bookmarkId === id) ?? false
+        }, seeded.analyzingBookmarkId)
+        if (matches) testedWorker = worker
+      }
+      assert.ok(testedWorker, 'the worker of the tested profile must be running')
+      const moveAnalyzingRow = async (title) => {
+        const row = inboxSection.locator('article').filter({ hasText: title })
+        await row.getByRole('combobox', { name: COPY.analyzingSelectAria(title), exact: true }).click()
+        await page.getByRole('option', { name: /后端资料/ }).first().click()
+        await row.getByRole('button', { name: COPY.analyzingBtn, exact: true }).click()
+        await page.getByRole('button', { name: COPY.analyzingConfirmBtn, exact: true }).click()
+        return row
+      }
+
+      await testedWorker.evaluate(() => {
+        const move = chrome.bookmarks.move
+        chrome.bookmarks.move = () => {
+          chrome.bookmarks.move = move
+          throw new Error('RAW_MOVE_FAILED_ERROR')
+        }
+      })
+      const failedRow = await moveAnalyzingRow('读取正文阶段书签')
+      await failedRow.getByRole('alert').getByText('操作失败，请重试。', { exact: true }).waitFor({ state: 'visible' })
+      assert.doesNotMatch(await page.locator('body').innerHTML(), /RAW_MOVE_FAILED_ERROR/)
+
+      await testedWorker.evaluate(() => {
+        const set = chrome.storage.local.set
+        chrome.storage.local.set = function (payload, ...rest) {
+          if (!payload.curatorBookmarkInboxState?.lastUndoMove) return set.call(chrome.storage.local, payload, ...rest)
+          chrome.storage.local.set = set
+          throw new Error('RAW_STORAGE_WRITE_ERROR')
+        }
+        return chrome.storage.local.get('curatorBookmarkInboxState').then(({ curatorBookmarkInboxState: { lastUndoMove: _move, ...state } }) =>
+          set.call(chrome.storage.local, { curatorBookmarkInboxState: state }))
+      })
+      await moveAnalyzingRow('请求 AI 阶段书签')
+      const partialToast = page.locator('[data-toast-id]').filter({ hasText: '书签已移动，但处理记录保存失败；请刷新列表核对。' })
+      await partialToast.waitFor({ state: 'visible' })
+      assert.equal(await partialToast.getAttribute('data-type'), 'error')
+      assert.equal(await page.getByText(COPY.analyzingMovedToast('后端资料'), { exact: true }).count(), 0)
+      await assertRestoredTo({ 'https://stage-ai.invalid/article': seeded.backendFolderId })
 
       await page.close()
     }

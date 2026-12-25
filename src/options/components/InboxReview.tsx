@@ -65,6 +65,10 @@ type InboxRunMessage = InboxReviewMessage | InboxUndoLastMoveMessage | InboxUndo
 type InboxReviewRunner = (message: InboxRunMessage) => Promise<string>
 type FolderOption = { value: string; label: ReactNode }
 
+function readableFailure(error: unknown, fallback: string): string {
+  return error instanceof Error && /\p{Script=Han}/u.test(error.message) ? error.message : fallback
+}
+
 export function InboxReview() {
   const { data, error } = useInboxReviewData()
   const [busy, setBusy] = useState(false)
@@ -79,7 +83,7 @@ export function InboxReview() {
 
   const run = useCallback<InboxReviewRunner>(async function run(message) {
     const undoFailure = (error: unknown) => {
-      const detail = error instanceof Error ? error.message : '撤销失败，请重试。'
+      const detail = readableFailure(error, '撤销失败，请重试。')
       const retry = message.type === 'inbox:undo-move' && !(error instanceof InboxUndoUnavailableError)
       showOptionsUndoToast({ title: '撤销失败', detail, tone: 'error', onUndo: retry ? async () => { await run(message) } : undefined })
     }
@@ -98,7 +102,8 @@ export function InboxReview() {
       else if (message.type === 'inbox:undo-move') await sendInboxUndoMove(message.moveId)
       else await sendInboxUndoLastMove()
     } catch (error) {
-      failure = error instanceof Error ? error.message : '操作失败，请重试。'
+      console.warn('[Curator] 待整理操作失败', error)
+      failure = readableFailure(error, '操作失败，请重试。')
       if (message.type !== 'inbox:review') undoFailure(error)
     } finally {
       if (request === generation.current) {
@@ -121,7 +126,7 @@ export function InboxReview() {
           onUndo: async () => { await run({ type: 'inbox:undo-move', moveId: receipt.moveId }) }
         })
       } else {
-        showOptionsUndoToast({ title: result.message })
+        showOptionsUndoToast({ title: result.message, tone: result.recordFailed ? 'error' : 'success' })
       }
     }
     return failure

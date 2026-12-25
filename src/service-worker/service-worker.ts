@@ -1,6 +1,6 @@
 import { installFolderIndexer } from './folder-indexer.js'
 import { scheduleAlarmSafely, scheduleBackgroundAlarmSafely } from './alarm-scheduling.js'
-import { beginInboxAnalysis, commitGuardedInboxAnalysis, recordGuardedInboxAnalysisFailure, registerActiveInboxAnalysis, updateGuardedInboxAnalysisStage } from './inbox-analysis-guard.js'
+import { beginInboxAnalysis, commitGuardedInboxAnalysis, currentAnalysisOf, recordGuardedInboxAnalysisFailure, registerActiveInboxAnalysis, updateGuardedInboxAnalysisStage } from './inbox-analysis-guard.js'
 import { formatInboxAnalysisFailure } from '../shared/inbox-error-copy.js'
 import {
   buildClassificationRequest,
@@ -3019,7 +3019,7 @@ async function leaveInboxForReview(item: InboxItem | null, reason = '已按设�
   await updateInboxItem(item.bookmarkId, {
     status: 'needs-review',
     lastError: reason
-  }, item.captureId)
+  }, currentAnalysisOf(item))
 }
 
 async function stopOutdatedAnalysis(
@@ -3035,7 +3035,7 @@ async function stopOutdatedAnalysis(
       recommendationReason: '',
       confidence: 0,
       lastError: detail
-    }, inboxItem.captureId)
+    }, currentAnalysisOf(inboxItem))
     if (!updated) return
   }
   await persistAutoAnalyzeStatus({
@@ -3240,7 +3240,7 @@ async function completeAnalysisWithoutRecommendation(
       recommendationReason: '',
       confidence: aiResult.confidence,
       lastError: inboxSettings?.tagOnlyNoAutoMove ? '已按设置只生成标签和摘要。' : 'AI 未找到合适的目标文件夹。'
-    }, inboxItem.captureId).catch((error) => {
+    }, currentAnalysisOf(inboxItem)).catch((error) => {
       console.warn('[Curator] Inbox 状态更新失败', error)
     })
     await maybeNotifyInboxClassified({
@@ -3437,7 +3437,7 @@ async function applyAutoRecommendation(
                 ? ''
                 : blockReason ? blockReason + '，保留在待整理。' : '置信度较低，保留在待整理。'
         )
-    }, inboxItem.captureId).catch((error) => {
+    }, currentAnalysisOf(inboxItem)).catch((error) => {
       console.warn('[Curator] Inbox 状态更新失败', error)
     })
 
@@ -3545,7 +3545,7 @@ async function completeAutoAnalysisWithMutationConflict(
       recommendedFolderPath: recommendation?.path || recommendation?.title || '',
       confidence: recommendation?.confidence ?? aiResult.confidence,
       lastError: mutationConflict
-    }, inboxItem.captureId).catch((error) => {
+    }, currentAnalysisOf(inboxItem)).catch((error) => {
       console.warn('[Curator] Inbox 变更冲突状态写入失败', error)
     })
     await maybeNotifyInboxClassified({
@@ -4395,7 +4395,7 @@ async function requestAutoClassification({
     return { aiResult: normalizeClassification(result.data), supportedFolderId }
   } catch (error) {
     if (!controller.signal.aborted) throw error
-    await leaveInboxForReview(inboxItem, '设置已变更，本次自动分析已停止。')
+    if (await readQueuedBookmark(entry, inboxItem)) await leaveInboxForReview(inboxItem, '设置已变更，本次自动分析已停止。')
     return null
   } finally {
     unregisterInboxAnalysis()

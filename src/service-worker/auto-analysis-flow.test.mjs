@@ -295,6 +295,96 @@ test('moving or editing the bookmark outside Curator during analysis never leave
   }
 })
 
+const inboxBundle = await build({
+  entryPoints: [fileURLToPath(new URL('../shared/inbox.ts', import.meta.url))],
+  bundle: true, write: false, format: 'cjs', platform: 'node'
+})
+
+function useRealInbox({ environment, entry }) {
+  let stored = {}
+  const context = {
+    module: {}, console, crypto, structuredClone,
+    chrome: {
+      runtime: {},
+      storage: { local: {
+        get: (_keys, done) => done(structuredClone(stored)),
+        set: (patch, done) => { stored = { ...stored, ...structuredClone(patch) }; done() }
+      } }
+    }
+  }
+  runInNewContext(inboxBundle.outputFiles[0].text, context)
+  const inbox = context.module.exports
+  Object.assign(environment, {
+    findInboxItemByBookmarkId: inbox.findInboxItemByBookmarkId,
+    updateInboxItem: inbox.updateInboxItem,
+    isInboxItemPending: inbox.isInboxItemPending,
+    loadInboxSettings: async () => ({}),
+    shouldAnalyzeInbox: () => true
+  })
+  return {
+    ...inbox,
+    capture: () => inbox.upsertInboxItem({
+      ...entry, captureId: 'capture', inboxFolderId: 'bar', originalParentId: 'bar',
+      status: 'analyzing', analysisStage: 'queued', analysisVersion: 1, updatedAt: 1
+    })
+  }
+}
+
+test('a manual move, its undo and a retried round survive every late exit of the original round', async () => {
+  for (const outcome of ['moved', 'undone', 'retried']) {
+    for (const exit of ['aborted', 'renamed', 'disabled']) {
+      const state = fixture()
+      const { api, environment, bookmark, entry, run } = state
+      const inbox = useRealInbox(state)
+      await inbox.capture()
+      let expected
+      const settleManually = async () => {
+        await inbox.updateInboxItem(entry.bookmarkId, { status: 'moved', analysisVersion: 2, lastError: '' })
+        if (outcome === 'moved') bookmark.parentId = 'dev'
+        else await inbox.updateInboxItem(entry.bookmarkId, { status: 'undone', lastError: '' })
+        if (outcome === 'retried') {
+          await inbox.updateInboxItem(entry.bookmarkId, { status: 'analyzing', analysisStage: 'queued', analysisVersion: 3, lastError: '' })
+        }
+        expected = await inbox.findInboxItemByBookmarkId(entry.bookmarkId)
+      }
+      if (exit === 'aborted') {
+        environment.requestStructuredAiOutput = async ({ signal }) => {
+          await settleManually()
+          api.abortActiveInboxAnalysis(entry.bookmarkId)
+          signal.throwIfAborted()
+        }
+      } else if (exit === 'renamed') {
+        environment.assertAiFolderUploadAllowed = async () => {
+          await settleManually()
+          bookmark.title = 'Personal edit'
+        }
+      } else {
+        environment.loadCurrentAutoAnalyzeRequestSettings = async () => { await settleManually(); return null }
+      }
+      await run()
+      assert.deepEqual(await inbox.findInboxItemByBookmarkId(entry.bookmarkId), expected, `${outcome}/${exit}`)
+    }
+  }
+})
+
+test('an abort explains a manual move and a settings change differently', async () => {
+  for (const event of ['moved', 'settings']) {
+    const state = fixture()
+    const { environment, bookmark, entry, run } = state
+    const inbox = useRealInbox(state)
+    await inbox.capture()
+    environment.requestStructuredAiOutput = async ({ signal }) => {
+      if (event === 'moved') bookmark.parentId = 'dev'
+      for (const controller of environment.activeAutoAiRequests) controller.abort()
+      signal.throwIfAborted()
+    }
+    await run()
+    const item = await inbox.findInboxItemByBookmarkId(entry.bookmarkId)
+    assert.equal(item.status, 'needs-review')
+    assert.equal(item.lastError, event === 'moved' ? '书签已改名或移动，已保留你的修改。' : '设置已变更，本次自动分析已停止。')
+  }
+})
+
 test('personal evidence protects Inbox even at a low configured threshold', async () => {
   const { environment, entry, calls, run } = fixture()
   const item = { ...entry, captureId: 'active', status: 'analyzing' }

@@ -475,7 +475,13 @@ async function restoreRecycleEntriesByIds(
 
     if (restoreError) {
       const errorCode = getRecycleErrorCode(restoreError)
-      if (targetEntries.length > 1 && errorCode !== RECYCLE_RESTORE_ROLLBACK_FAILED_CODE) {
+      if (errorCode === RECYCLE_RESTORE_ROLLBACK_FAILED_CODE) {
+        console.warn('[Curator] 回收站恢复回滚失败', restoreError)
+        const notice = '自动回滚也失败，可能已经创建了书签且回收站记录仍保留；请先检查目标文件夹，不要立即重试。'
+        availabilityState.lastError = notice
+        lastRestoreFeedback = null
+        showOptionsUndoToast({ title: notice, tone: 'error' })
+      } else if (targetEntries.length > 1) {
         console.warn('[Curator] 回收站批量恢复中断', restoreError)
         const remainingCount = Math.max(0, targetEntries.length - committedRestoredCount - skippedSourceExistsCount)
         const notice = formatRecycleBatchRestoreInterrupted(committedRestoredCount, remainingCount)
@@ -491,25 +497,17 @@ async function restoreRecycleEntriesByIds(
             onAction: targetHash ? () => navigateToOptionsSectionHash(targetHash) : undefined
           })
         }
-      } else if (committedRestoredCount === 0) {
+      } else {
         const detail = restoreError instanceof Error ? `：${restoreError.message}` : ''
         if (errorCode === RECYCLE_RESTORE_SOURCE_EXISTS_CODE) {
           availabilityState.lastError = restoreError instanceof Error
             ? restoreError.message
             : '原书签仍然存在，已取消重复恢复。'
-        } else if (errorCode === RECYCLE_RESTORE_ROLLBACK_FAILED_CODE) {
-          availabilityState.lastError =
-            `恢复未提交${detail} 自动回滚也失败，可能已经创建了书签且回收站记录仍保留；` +
-            '请先检查目标文件夹，不要立即重试。'
         } else {
           availabilityState.lastError =
             `恢复未提交${detail} 已撤销本次恢复，未创建重复书签。`
         }
         if (!fromUndo) lastRestoreFeedback = null
-      } else {
-        console.warn('[Curator] 回收站恢复中断', restoreError)
-        const remainingCount = Math.max(0, targetEntries.length - committedRestoredCount - skippedSourceExistsCount)
-        availabilityState.lastError = formatRecycleBatchRestoreInterrupted(committedRestoredCount, remainingCount)
       }
     } else if (fromUndo) {
       availabilityState.lastError = ''
@@ -544,7 +542,7 @@ async function restoreRecycleEntriesByIds(
         onAction: targetHash ? () => navigateToOptionsSectionHash(targetHash) : undefined
       })
     }
-    if (restoreError && fromUndo) dismissOptionsUndoToast()
+    if (restoreError && fromUndo && getRecycleErrorCode(restoreError) !== RECYCLE_RESTORE_ROLLBACK_FAILED_CODE) dismissOptionsUndoToast()
     if (reconciliationWarnings.length) {
       availabilityState.lastError += ` 但本地状态同步未完全成功：${reconciliationWarnings.join('；')}。`
     }

@@ -57,14 +57,14 @@ export async function reviewInboxItem(message: InboxReviewMessage, dependencies:
     if (moved?.id !== item.bookmarkId || moved.parentId !== targetId) {
       throw new Error('移动回执无效，请刷新列表核对。')
     }
-    const movedFlag = wasAnalyzing ? { movedDuringAnalysis: true } : {}
     try {
       await settle('moved', '')
       const moveId = await recordInboxUndoMove({ bookmarkId: item.bookmarkId, fromFolderId: bookmark.parentId!, toFolderId: targetId, movedAt: Date.now() })
-      return { message: '已移动，可撤销这次移动。', ...movedFlag, undo: { moveId, toFolderId: targetId } }
+      return { message: '已移动，可撤销这次移动。', ...(wasAnalyzing && { movedDuringAnalysis: true }), undo: { moveId, toFolderId: targetId } }
     } catch (error) {
       console.warn('[Curator] 待整理移动后的记录保存失败', error)
-      return { message: '书签已移动，但处理记录保存失败；请刷新列表核对。', ...movedFlag }
+      abortActiveInboxAnalysis(item.bookmarkId)
+      return { message: '书签已移动，但处理记录保存失败；请刷新列表核对。', recordFailed: true }
     }
   })
 }

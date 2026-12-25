@@ -84,6 +84,8 @@ export interface InboxUndoMoveMessage {
 export interface InboxReviewResult {
   message: string
   movedDuringAnalysis?: boolean
+  /** The bookmark moved, but its Inbox status or undo receipt could not be saved. */
+  recordFailed?: boolean
   undo?: { moveId: string; toFolderId: string }
 }
 
