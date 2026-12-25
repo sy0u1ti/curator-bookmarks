@@ -57,6 +57,7 @@ import {
   formatTagRuleSyncSummary as formatRoutingRuleSyncSummary,
   formatTagSourceBreakdown as formatSourceBreakdown,
   reduceTagManagerLoadState,
+  shouldReloadTagManagerForStorageChanges,
   T19_LOAD_ERROR_DESC,
   TAG_MANAGER_STATUS_RESERVE,
   type TagManagerStatusTone as StatusTone
@@ -265,8 +266,7 @@ function TagManagerPanel({ active = true, onOpenTagFilter }: TagManagerPanelProp
     const unsubscribeBookmarks = subscribeToBookmarkLibraryChanges(scheduleOrReload)
     const storageOnChanged = (globalThis as { chrome?: typeof chrome }).chrome?.storage?.onChanged
     const handleStorageChange = (changes: Record<string, chrome.storage.StorageChange>, areaName: string) => {
-      if (!mountedRef.current || mutatingRef.current || areaName !== 'local') return
-      if (!(STORAGE_KEYS.bookmarkTagIndex in changes) && !(BOOKMARK_ROUTING_RULES_STORAGE_KEY in changes)) return
+      if (!mountedRef.current || mutatingRef.current || !shouldReloadTagManagerForStorageChanges(changes, areaName, STORAGE_KEYS.bookmarkTagIndex, BOOKMARK_ROUTING_RULES_STORAGE_KEY)) return
       if (!activeRef.current) { needsRefreshRef.current = true; return }
       if (storageDebounceTimerRef.current !== null) window.clearTimeout(storageDebounceTimerRef.current)
       storageDebounceTimerRef.current = window.setTimeout(() => {

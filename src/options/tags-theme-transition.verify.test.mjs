@@ -2,12 +2,16 @@ import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import path from 'node:path'
 import { test } from 'node:test'
+import vm from 'node:vm'
 import {
   clickThemeOptionSynchronously,
+  createRoutingPage,
   formatError,
+  installSuspenseSwapHold,
   resetLibraryState,
   withIsolatedT19Session,
-  withManagedPage
+  withManagedPage,
+  withRouteGate
 } from './t19-browser-harness.mjs'
 
 test('T19: tag manager loading state machine distinguishes deferred, loading, error, empty, and populated states with verbatim copy', async () => {
@@ -644,4 +648,324 @@ test('T19 harness: clickThemeOptionSynchronously rejects microtask-deferred them
     if (prevWindow === undefined) delete globalThis.window
     else globalThis.window = prevWindow
   }
+})
+
+test('T19: tag manager storage-change predicate ignores verified no-op migration/rewrite while reloading on metadata drift, corruption, or real changes', async () => {
+  const mod = await import('./components/tag-manager-loading-state.ts')
+  assert.equal(typeof mod.shouldReloadTagManagerForStorageChanges, 'function')
+
+  const TAG_KEY = 'curatorBookmarkTagIndex'
+  const RULES_KEY = 'curatorBookmarkRoutingRules'
+  const check = (changes, areaName = 'local') =>
+    mod.shouldReloadTagManagerForStorageChanges(changes, areaName, TAG_KEY, RULES_KEY)
+
+  const makeRecord = (id, overrides = {}) => ({
+    bookmarkId: id,
+    url: `https://example.test/${id}`,
+    tags: ['frontend'],
+    updatedAt: 1000,
+    ...overrides
+  })
+  const makeFullCopy = (count, overrides = {}) => {
+    const records = {}
+    for (let i = 1; i <= count; i += 1) {
+      records[`bm-${i}`] = makeRecord(`bm-${i}`)
+    }
+    return { version: 1, updatedAt: 1000, records, ...overrides }
+  }
+  const fullLocalCopy = makeFullCopy(1)
+  const makeMarker = (overrides = {}) => ({
+    version: 1,
+    updatedAt: 1000,
+    records: {},
+    migratedTo: 'indexedDB',
+    repository: 'bookmarkTags',
+    recordCount: 1,
+    compactedAt: 1001,
+    revision: 'rev-1',
+    commitSeq: 1,
+    ...overrides
+  })
+
+  // Non-local areas and unrelated keys must never trigger a reload.
+  for (const area of ['sync', 'session', 'managed', '']) {
+    assert.equal(check({ [TAG_KEY]: { newValue: fullLocalCopy } }, area), false, `area=${area} tag change must be ignored`)
+    assert.equal(check({ [RULES_KEY]: { oldValue: [], newValue: [{ id: 'r1' }] } }, area), false, `area=${area} rules change must be ignored`)
+  }
+  assert.equal(check({}), false)
+  assert.equal(check({ curatorThemeMode: { oldValue: 'light', newValue: 'dark' } }), false)
+
+  // Valid full-local-copy -> indexedDB migration with matching recordCount and effective updatedAt must be ignored.
+  for (const recordCount of [0, 1, 2, 10]) {
+    assert.equal(
+      check({
+        [TAG_KEY]: {
+          oldValue: makeFullCopy(recordCount),
+          newValue: makeMarker({ recordCount, updatedAt: 1000, changedBookmarkIds: [] })
+        }
+      }),
+      false,
+      `matching migration with recordCount=${recordCount} must not reload`
+    )
+  }
+  assert.equal(
+    check({
+      [TAG_KEY]: {
+        oldValue: {
+          version: 1,
+          updatedAt: 0,
+          records: {
+            'bm-1': makeRecord('bm-1', { updatedAt: 1500, generatedAt: 1200 }),
+            'bm-2': makeRecord('bm-2', { updatedAt: undefined, generatedAt: 2400 })
+          }
+        },
+        newValue: makeMarker({ recordCount: 2, updatedAt: 2400, changedBookmarkIds: [] })
+      }
+    }),
+    false,
+    'migration deriving updatedAt from entry updatedAt/generatedAt fallback must not reload'
+  )
+  assert.equal(
+    check({
+      [TAG_KEY]: {
+        oldValue: makeMarker({ recordCount: 2, updatedAt: 1000, revision: ' rev-1 ', commitSeq: 3 }),
+        newValue: makeMarker({ recordCount: 2, updatedAt: 1000, revision: 'rev-1', commitSeq: 3, compactedAt: 2000, changedBookmarkIds: [] })
+      }
+    }),
+    false,
+    'identical marker-to-marker metadata rewrite must not reload'
+  )
+  assert.equal(
+    check({
+      [TAG_KEY]: {
+        oldValue: makeMarker({ recordCount: 0, updatedAt: 0, revision: undefined, commitSeq: undefined }),
+        newValue: makeMarker({ recordCount: 0, updatedAt: 0, revision: null, commitSeq: null, changedBookmarkIds: [] })
+      }
+    }),
+    false,
+    'identical marker-to-marker rewrite with absent/null optional revision and commitSeq must not reload'
+  )
+
+  // Real tag mutations, metadata drift, corrupt/incomplete markers, missing oldValue, and routing changes must always reload.
+  const mustReloadCases = [
+    ['incremental upsert/delete', { [TAG_KEY]: { oldValue: makeMarker(), newValue: makeMarker({ changedBookmarkIds: ['bm-1'] }) } }],
+    ['incremental multi-id delta', { [TAG_KEY]: { oldValue: makeMarker(), newValue: makeMarker({ changedBookmarkIds: ['bm-1', 'bm-2'], recordCount: 2 }) } }],
+    ['incremental delete to zero', { [TAG_KEY]: { oldValue: makeMarker(), newValue: makeMarker({ changedBookmarkIds: ['bm-1'], recordCount: 0 }) } }],
+    ['full save/restore omitting changedBookmarkIds', { [TAG_KEY]: { oldValue: makeMarker(), newValue: makeMarker({ commitSeq: 2, revision: 'rev-2' }) } }],
+    ['full empty save omitting changedBookmarkIds', { [TAG_KEY]: { oldValue: makeMarker(), newValue: makeMarker({ recordCount: 0, commitSeq: 2 }) } }],
+    ['clear all tags via removeLocalStorage', { [TAG_KEY]: { oldValue: makeMarker(), newValue: undefined } }],
+    ['local full copy write (IDB fallback)', { [TAG_KEY]: { oldValue: undefined, newValue: fullLocalCopy } }],
+    ['local empty full copy write', { [TAG_KEY]: { oldValue: fullLocalCopy, newValue: { version: 1, updatedAt: 2000, records: {} } } }],
+    ['local copy with unexpected empty changedBookmarkIds', { [TAG_KEY]: { oldValue: fullLocalCopy, newValue: { ...fullLocalCopy, changedBookmarkIds: [] } } }],
+    ['missing recordCount on marker', { [TAG_KEY]: { oldValue: fullLocalCopy, newValue: makeMarker({ recordCount: undefined, changedBookmarkIds: [] }) } }],
+    ['negative recordCount on marker', { [TAG_KEY]: { oldValue: fullLocalCopy, newValue: makeMarker({ recordCount: -1, changedBookmarkIds: [] }) } }],
+    ['fractional recordCount on marker', { [TAG_KEY]: { oldValue: fullLocalCopy, newValue: makeMarker({ recordCount: 1.5, changedBookmarkIds: [] }) } }],
+    ['string recordCount on marker', { [TAG_KEY]: { oldValue: fullLocalCopy, newValue: makeMarker({ recordCount: '1', changedBookmarkIds: [] }) } }],
+    ['recordCount increased during migration', { [TAG_KEY]: { oldValue: makeFullCopy(2), newValue: makeMarker({ recordCount: 3, changedBookmarkIds: [] }) } }],
+    ['recordCount decreased during migration', { [TAG_KEY]: { oldValue: makeFullCopy(2), newValue: makeMarker({ recordCount: 1, changedBookmarkIds: [] }) } }],
+    ['updatedAt changed during migration', { [TAG_KEY]: { oldValue: fullLocalCopy, newValue: makeMarker({ updatedAt: 2000, changedBookmarkIds: [] }) } }],
+    ['negative updatedAt on marker', { [TAG_KEY]: { oldValue: fullLocalCopy, newValue: makeMarker({ updatedAt: -1, changedBookmarkIds: [] }) } }],
+    ['NaN updatedAt on marker', { [TAG_KEY]: { oldValue: fullLocalCopy, newValue: makeMarker({ updatedAt: Number.NaN, changedBookmarkIds: [] }) } }],
+    ['commitSeq=0 on marker', { [TAG_KEY]: { oldValue: fullLocalCopy, newValue: makeMarker({ commitSeq: 0, changedBookmarkIds: [] }) } }],
+    ['commitSeq=-1 on marker', { [TAG_KEY]: { oldValue: fullLocalCopy, newValue: makeMarker({ commitSeq: -1, changedBookmarkIds: [] }) } }],
+    ['commitSeq=1.5 on marker', { [TAG_KEY]: { oldValue: fullLocalCopy, newValue: makeMarker({ commitSeq: 1.5, changedBookmarkIds: [] }) } }],
+    ['string commitSeq on marker', { [TAG_KEY]: { oldValue: fullLocalCopy, newValue: makeMarker({ commitSeq: '1', changedBookmarkIds: [] }) } }],
+    ['empty revision on marker', { [TAG_KEY]: { oldValue: fullLocalCopy, newValue: makeMarker({ revision: '', changedBookmarkIds: [] }) } }],
+    ['whitespace revision on marker', { [TAG_KEY]: { oldValue: fullLocalCopy, newValue: makeMarker({ revision: '   ', changedBookmarkIds: [] }) } }],
+    ['numeric revision on marker', { [TAG_KEY]: { oldValue: fullLocalCopy, newValue: makeMarker({ revision: 123, changedBookmarkIds: [] }) } }],
+    ['missing records on marker', { [TAG_KEY]: { oldValue: fullLocalCopy, newValue: makeMarker({ records: undefined, changedBookmarkIds: [] }) } }],
+    ['null records on marker', { [TAG_KEY]: { oldValue: fullLocalCopy, newValue: makeMarker({ records: null, changedBookmarkIds: [] }) } }],
+    ['corrupt marker with non-empty records', { [TAG_KEY]: { oldValue: fullLocalCopy, newValue: makeMarker({ records: { 'bm-1': makeRecord('bm-1') }, changedBookmarkIds: [] }) } }],
+    ['corrupt marker with array records', { [TAG_KEY]: { oldValue: fullLocalCopy, newValue: makeMarker({ records: [], changedBookmarkIds: [] }) } }],
+    ['corrupt marker with non-array changedBookmarkIds', { [TAG_KEY]: { oldValue: fullLocalCopy, newValue: makeMarker({ changedBookmarkIds: null }) } }],
+    ['corrupt marker with unknown migratedTo', { [TAG_KEY]: { oldValue: fullLocalCopy, newValue: makeMarker({ migratedTo: 'other', changedBookmarkIds: [] }) } }],
+    ['corrupt null newValue', { [TAG_KEY]: { oldValue: makeMarker(), newValue: null } }],
+    ['missing oldValue on migration marker', { [TAG_KEY]: { oldValue: undefined, newValue: makeMarker({ changedBookmarkIds: [] }) } }],
+    ['null oldValue on migration marker', { [TAG_KEY]: { oldValue: null, newValue: makeMarker({ changedBookmarkIds: [] }) } }],
+    ['corrupt oldValue with mismatched recordCount', { [TAG_KEY]: { oldValue: makeFullCopy(1, { recordCount: 2 }), newValue: makeMarker({ recordCount: 1, changedBookmarkIds: [] }) } }],
+    ['corrupt oldValue with non-object entry', { [TAG_KEY]: { oldValue: { version: 1, updatedAt: 1000, records: { 'bm-1': 'bad' } }, newValue: makeMarker({ recordCount: 1, changedBookmarkIds: [] }) } }],
+    ['marker->marker recordCount changed', { [TAG_KEY]: { oldValue: makeMarker({ recordCount: 1 }), newValue: makeMarker({ recordCount: 2, changedBookmarkIds: [] }) } }],
+    ['marker->marker updatedAt changed', { [TAG_KEY]: { oldValue: makeMarker({ updatedAt: 1000 }), newValue: makeMarker({ updatedAt: 2000, changedBookmarkIds: [] }) } }],
+    ['marker->marker revision changed', { [TAG_KEY]: { oldValue: makeMarker({ revision: 'rev-1' }), newValue: makeMarker({ revision: 'rev-2', changedBookmarkIds: [] }) } }],
+    ['marker->marker commitSeq changed (stale-marker repair)', { [TAG_KEY]: { oldValue: makeMarker({ commitSeq: 1 }), newValue: makeMarker({ commitSeq: 2, changedBookmarkIds: [] }) } }],
+    ['routing rules changed alone', { [RULES_KEY]: { oldValue: [], newValue: [{ id: 'rule-1', addTags: ['auto'] }] } }],
+    ['routing rules changed alongside zero-change migration marker', {
+      [TAG_KEY]: { oldValue: fullLocalCopy, newValue: makeMarker({ changedBookmarkIds: [] }) },
+      [RULES_KEY]: { oldValue: [], newValue: [{ id: 'rule-1', addTags: ['auto'] }] }
+    }]
+  ]
+  for (const [label, changes] of mustReloadCases) {
+    assert.equal(check(changes), true, `expected reload for: ${label}`)
+  }
+})
+
+test('T19: TagManagerPanel and tag-repository wire zero-change migration markers safely', async () => {
+  const [panelSource, repoSource] = await Promise.all([
+    readFile(path.resolve(process.cwd(), 'src/options/components/TagManagerPanel.tsx'), 'utf8'),
+    readFile(path.resolve(process.cwd(), 'src/shared/repositories/tag-repository.ts'), 'utf8')
+  ])
+  assert.match(
+    panelSource,
+    /shouldReloadTagManagerForStorageChanges\(\s*changes,\s*areaName,\s*STORAGE_KEYS\.bookmarkTagIndex,\s*BOOKMARK_ROUTING_RULES_STORAGE_KEY\s*\)/,
+    'TagManagerPanel handleStorageChange must filter storage changes through shouldReloadTagManagerForStorageChanges'
+  )
+
+  const repairBlock = repoSource.match(/async function repairStaleBookmarkTagMarker[\s\S]*?\n\}/)?.[0] || ''
+  assert.match(
+    repairBlock,
+    /compactBookmarkTagIndexLocalStorageWithMeta\(\s*idbMeta,\s*activeTransaction\s*\)/,
+    'repairStaleBookmarkTagMarker must omit changedBookmarkIds so advancing stale markers reloads other tabs'
+  )
+
+  const migrateBlock = repoSource.match(/async function migrateBookmarkTagIndexToIndexedDb[\s\S]*?\n\}/)?.[0] || ''
+  assert.match(
+    migrateBlock,
+    /compactBookmarkTagIndexLocalStorageWithMeta\(\s*committedMeta,\s*transaction,\s*\[\]\s*\)/,
+    'migrateBookmarkTagIndexToIndexedDb must pass [] as changedBookmarkIds'
+  )
+
+  const saveBlock = repoSource.match(/export async function saveBookmarkTagIndexToRepository[\s\S]*?\n\}/)?.[0] || ''
+  assert.match(
+    saveBlock,
+    /compactBookmarkTagIndexLocalStorageWithMeta\(\s*committedMeta,\s*transaction\s*\)/,
+    'saveBookmarkTagIndexToRepository must omit changedBookmarkIds so full saves always reload'
+  )
+
+  const restoreBlock = repoSource.match(/export async function restoreBookmarkTagIndexInRepositoryStrict[\s\S]*?\n\}/)?.[0] || ''
+  assert.match(
+    restoreBlock,
+    /compactBookmarkTagIndexLocalStorageWithMeta\(\s*committedMeta,\s*transaction\s*\)/,
+    'restoreBookmarkTagIndexInRepositoryStrict must omit changedBookmarkIds so restores always reload'
+  )
+})
+
+test('T04 route gate: settles in-flight handlers before unrouting its own handler, even when the scenario fails before release', async () => {
+  for (const scenarioError of [undefined, new Error('waitForFunction: Timeout 15000ms exceeded')]) {
+    const page = createRoutingPage()
+    const foreignHandler = async () => {}
+    await page.route('**/chunk*.js', foreignHandler)
+    let settled
+    const run = withRouteGate(page, '**/chunk*.js', async (gate) => {
+      assert.equal(gate.interceptedCount(), 0)
+      settled = page.request(() => new Promise((resolve) => setImmediate(resolve)))
+      assert.equal(gate.interceptedCount(), 1)
+      if (scenarioError) throw scenarioError
+      return 'done'
+    })
+    if (scenarioError) await assert.rejects(run, (error) => error === scenarioError)
+    else assert.equal(await run, 'done')
+    await settled
+    assert.deepEqual(page.handlerErrors.map(formatError), [])
+    assert.deepEqual(page.log, ['continued', 'unroute'])
+    assert.deepEqual(page.routes.map((entry) => entry.handler), [foreignHandler])
+  }
+})
+
+test('T04 route gate: reports genuine route, unroute, and primary errors together without dropping falsy ones', async () => {
+  const messagesOf = (error) => (error instanceof AggregateError ? error.errors : [error]).map(formatError)
+  for (const primary of [null, undefined, new Error('PRIMARY')]) {
+    const page = createRoutingPage()
+    page.unroute = async () => { throw new Error('UNROUTE_FAIL') }
+    let caught = 'none'
+    await withRouteGate(page, 'p', async () => {
+      page.request(async () => { throw new Error('ROUTE_FAIL') })
+      throw primary
+    }).catch((error) => { caught = error })
+    assert.deepEqual(messagesOf(caught), [formatError(primary), 'ROUTE_FAIL', 'UNROUTE_FAIL'])
+  }
+  const page = createRoutingPage()
+  await assert.rejects(
+    withRouteGate(page, 'p', async () => { page.request(async () => { throw new Error('ROUTE_ONLY') }) }),
+    /ROUTE_ONLY/
+  )
+
+  const closedPage = createRoutingPage()
+  await withRouteGate(closedPage, 'p', async () => {
+    closedPage.request()
+    closedPage.close()
+  })
+  assert.deepEqual(closedPage.log, [])
+
+  const closingPage = createRoutingPage()
+  await withRouteGate(closingPage, 'p', async () => {
+    closingPage.request(async () => {
+      closingPage.close()
+      throw new Error('Target page, context or browser has been closed')
+    })
+  })
+  assert.deepEqual(closingPage.handlerErrors, [])
+})
+
+test('T04 swap hold: a visible ghost outlives any driver delay until the real section commits, then finishes normally', () => {
+  let now = 0
+  let nextTimerId = 1
+  const timers = new Map()
+  let notify = () => {}
+  const animation = (duration, delay, onfinish) => {
+    const state = { left: delay + duration, running: true }
+    return {
+      state,
+      onfinish,
+      effect: { getTiming: () => ({ duration, delay }) },
+      pause() { state.running = false },
+      play() { state.running = true }
+    }
+  }
+  const animations = { ghost: [], pane: [] }
+  const section = (title, display) => ({ tag: 'section', display, getAttribute: () => title })
+  const main = {
+    children: [section('general-title', 'block')],
+    getAnimations: () => animations.pane,
+    querySelector: (selector) => (selector.includes('output') ? main.children.find((c) => c.tag === 'output') ?? null : null),
+    querySelectorAll: () => main.children.filter((c) => c.tag === 'section')
+  }
+  let ghost = null
+  const page = {
+    document: {
+      querySelector: (selector) => (selector === '#options-main' ? main : selector === '.options-section-ghost' ? ghost : null)
+    },
+    getComputedStyle: (element) => ({ opacity: element === ghost ? '1' : '0', display: element.display }),
+    MutationObserver: class { constructor(callback) { notify = callback } observe() {} disconnect() {} },
+    setTimeout: (callback, delay) => { timers.set(nextTimerId, { callback, at: now + delay }); return nextTimerId++ },
+    clearTimeout: (id) => { timers.delete(id) }
+  }
+  page.window = page
+  const advance = (ms) => {
+    now += ms
+    for (const item of [...animations.ghost, ...animations.pane]) {
+      if (!item.state.running) continue
+      item.state.left -= ms
+      if (item.state.left <= 0) item.onfinish()
+    }
+    for (const [id, timer] of [...timers]) if (timer.at <= now) { timers.delete(id); timer.callback() }
+  }
+
+  vm.runInNewContext(`(${installSuspenseSwapHold.toString()})('url-cleaner-title')`, page)
+  let cleanupRuns = 0
+  let unrelatedRuns = 0
+  ghost = { getAnimations: () => animations.ghost }
+  main.children = [section('general-title', 'none'), { tag: 'output', display: 'flex' }]
+  page.setTimeout(() => { unrelatedRuns += 1 }, 400)
+  animations.ghost = [animation(80, 0, () => { ghost = null; animations.ghost = [] })]
+  animations.pane = [animation(110, 80, () => { animations.pane = [] })]
+  page.setTimeout(() => { cleanupRuns += 1; ghost = null }, 270)
+  notify()
+
+  advance(5_000)
+  assert.ok(ghost, 'the ghost must stay mounted however late the driver releases the chunk')
+  assert.equal(cleanupRuns, 0)
+  assert.equal(unrelatedRuns, 1, 'timers that do not belong to the swap must keep running')
+  notify()
+  assert.equal(page.__t19SwapHold.held, true)
+  assert.equal(page.__t19SwapHold.heldTimers, 1)
+  assert.equal(page.__t19SwapHold.released, false, 'the hidden outgoing section must not count as the arriving one')
+
+  main.children = [section('url-cleaner-title', 'block')]
+  notify()
+  assert.equal(page.__t19SwapHold.released, true)
+  assert.ok(ghost, 'the section swap itself must happen under the visible ghost')
+  advance(80)
+  assert.equal(ghost, null, 'the ghost must then fade out with its own timing')
+  advance(190)
+  assert.equal(cleanupRuns, 1, 'the product safety timer must be handed back')
 })

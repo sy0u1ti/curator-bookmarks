@@ -19,15 +19,36 @@ import {
 } from './components/tag-manager-loading-state.ts'
 import {
   clickThemeOptionSynchronously,
+  installSuspenseSwapHold,
   resetLibraryState,
   withIsolatedT19Session,
-  withManagedPage
+  withManagedPage,
+  withRouteGate
 } from './t19-browser-harness.mjs'
 
 const DESKTOP_NAV = 'aside[aria-label="设置导航"]'
 
 function optionsUrl(session, hash) {
   return `${session.extensionBaseUrl}/src/options/options.html${hash}`
+}
+
+async function waitForRefreshButtonIdle(page) {
+  await page.waitForFunction(() => {
+    const buttons = [...document.querySelectorAll('#options-main button')]
+    return buttons.some((button) => {
+      const label = (
+        button.querySelector('.curator-stable-label-active .curator-stable-label-text')?.textContent ||
+        button.textContent ||
+        ''
+      ).trim()
+      return label === '刷新' && !button.disabled
+    })
+  })
+}
+
+async function clickIdleRefreshButton(page) {
+  const label = page.locator('.curator-stable-label-active .curator-stable-label-text', { hasText: /^\s*刷新\s*$/ })
+  await page.locator('#options-main button:enabled').filter({ has: label }).click()
 }
 
 test('T19 browser: tag manager avoids flash-0 through full release lifecycle, populates accurately, and preserves counts across silent refresh and refresh failure', async () => {
@@ -65,8 +86,22 @@ test('T19 browser: tag manager avoids flash-0 through full release lifecycle, po
         let pauseRoutingReads = true
         let failNextRoutingRead = false
         let pendingGates = []
+        let routingReadCount = 0
         let pausedCount = 0
         let failedCount = 0
+        const migrationEvents = []
+
+        chrome.storage.onChanged.addListener((changes, areaName) => {
+          if (areaName !== 'local') return
+          const tagChange = changes.curatorBookmarkTagIndex
+          if (tagChange?.newValue?.migratedTo === 'indexedDB') {
+            migrationEvents.push({
+              changedBookmarkIds: Array.isArray(tagChange.newValue.changedBookmarkIds)
+                ? [...tagChange.newValue.changedBookmarkIds]
+                : null
+            })
+          }
+        })
 
         window.__t19PauseNextRoutingRead = () => {
           pauseRoutingReads = true
@@ -74,8 +109,10 @@ test('T19 browser: tag manager avoids flash-0 through full release lifecycle, po
         window.__t19FailNextRoutingRead = () => {
           failNextRoutingRead = true
         }
+        window.__t19GetRoutingReadCount = () => routingReadCount
         window.__t19GetPausedCount = () => pausedCount
         window.__t19GetFailedCount = () => failedCount
+        window.__t19GetMigrationEvents = () => migrationEvents.map((event) => ({ ...event }))
         window.__t19ReleaseTagsLoad = () => {
           window.__t19SamplePhase = 'post-release'
           pauseRoutingReads = false
@@ -93,6 +130,7 @@ test('T19 browser: tag manager avoids flash-0 through full release lifecycle, po
                 ? Object.keys(keys)
                 : []
           const touchesRules = keyList.includes('curatorBookmarkRoutingRules')
+          if (touchesRules) routingReadCount += 1
           if (touchesRules && failNextRoutingRead) {
             failNextRoutingRead = false
             failedCount += 1
@@ -280,11 +318,24 @@ test('T19 browser: tag manager avoids flash-0 through full release lifecycle, po
       assert.ok(fullLifecycle.text.includes('architecture'))
       assert.ok(fullLifecycle.text.includes('automation'))
 
+      await waitForRefreshButtonIdle(page)
+      await page.waitForFunction(() => window.__t19GetMigrationEvents().length >= 1)
+
+      const afterInitialMigration = await page.evaluate(() => ({
+        migrationEvents: window.__t19GetMigrationEvents(),
+        routingReadCount: window.__t19GetRoutingReadCount(),
+        pausedCount: window.__t19GetPausedCount()
+      }))
+      assert.equal(afterInitialMigration.migrationEvents.length, 1, 'initial load must migrate legacy local tag index once')
+      assert.deepEqual(afterInitialMigration.migrationEvents[0].changedBookmarkIds, [])
+      assert.equal(afterInitialMigration.routingReadCount, 1, 'initial-load migration must not trigger a second loadInventory')
+      assert.equal(afterInitialMigration.pausedCount, 1, 'initial-load migration must not swallow an extra pause gate')
+
       const beforeRefreshCount = await page.evaluate(() => {
         window.__t19PauseNextRoutingRead()
         return window.__t19GetPausedCount()
       })
-      await page.locator('#options-main button', { hasText: '刷新' }).click()
+      await clickIdleRefreshButton(page)
       await page.waitForFunction((prev) => window.__t19GetPausedCount() > prev, beforeRefreshCount)
 
       const duringSilentRefresh = await page.evaluate(() => {
@@ -296,23 +347,31 @@ test('T19 browser: tag manager avoids flash-0 through full release lifecycle, po
           ])
         )
         const badgeText = (main.querySelector('[data-tag-list-badge="true"]')?.textContent || '').trim()
-        return { metrics, badgeText }
+        return {
+          metrics,
+          badgeText,
+          routingReadCount: window.__t19GetRoutingReadCount(),
+          pausedCount: window.__t19GetPausedCount()
+        }
       })
       assert.equal(duringSilentRefresh.metrics.total, '3', 'silent refresh must keep real total count')
       assert.equal(duringSilentRefresh.metrics.tagged, '2', 'silent refresh must keep real tagged count')
       assert.equal(duringSilentRefresh.badgeText, '3 个标签', 'silent refresh must not revert badge to placeholder')
+      assert.equal(duringSilentRefresh.routingReadCount, 2)
+      assert.equal(duringSilentRefresh.pausedCount, 2)
 
       await page.evaluate(() => window.__t19ReleaseTagsLoad())
-      await page.locator('#options-main button', { hasText: '刷新' }).waitFor({ state: 'visible' })
+      await waitForRefreshButtonIdle(page)
 
       // Verify post-loaded refresh failure preserves populated list, real counts, and hides raw English errors.
       const beforeFailedCount = await page.evaluate(() => {
         window.__t19FailNextRoutingRead()
         return window.__t19GetFailedCount()
       })
-      await page.locator('#options-main button', { hasText: '刷新' }).click()
+      await clickIdleRefreshButton(page)
       await page.waitForFunction((prev) => window.__t19GetFailedCount() > prev, beforeFailedCount)
       await page.locator('#options-main [role="alert"] .curator-status-message-live').waitFor({ state: 'visible' })
+      await waitForRefreshButtonIdle(page)
 
       const afterRefreshFailure = await page.evaluate(() => {
         const main = document.querySelector('#options-main')
@@ -330,7 +389,10 @@ test('T19 browser: tag manager avoids flash-0 through full release lifecycle, po
           liveAlertText,
           text: main.textContent || '',
           hasErrorCard: Boolean(main.querySelector('[data-tag-manager-state="error"]')),
-          hasEmptyCard: Boolean(main.querySelector('[data-tag-manager-state="empty"]'))
+          hasEmptyCard: Boolean(main.querySelector('[data-tag-manager-state="empty"]')),
+          routingReadCount: window.__t19GetRoutingReadCount(),
+          pausedCount: window.__t19GetPausedCount(),
+          failedCount: window.__t19GetFailedCount()
         }
       })
 
@@ -347,6 +409,9 @@ test('T19 browser: tag manager avoids flash-0 through full release lifecycle, po
       assert.equal(afterRefreshFailure.liveAlertText, T19_LOAD_ERROR_DESC)
       assert.ok(!afterRefreshFailure.liveAlertText.includes('RAW_BACKGROUND_REFRESH_ENGLISH_ERROR_999'), 'live alert must never leak raw English message')
       assert.ok(!afterRefreshFailure.text.includes('RAW_BACKGROUND_REFRESH_ENGLISH_ERROR_999'), 'refresh error must never leak raw English message')
+      assert.equal(afterRefreshFailure.routingReadCount, 3)
+      assert.equal(afterRefreshFailure.pausedCount, 2)
+      assert.equal(afterRefreshFailure.failedCount, 1)
     })
   })
 })
@@ -606,30 +671,7 @@ test('T19 browser: options section switch samples visible ghost frames, keeps ze
       await page.goto(optionsUrl(session, '#general'), { waitUntil: 'domcontentloaded' })
       await page.locator('#options-main[data-section-key="general"]').waitFor({ state: 'visible' })
 
-      let releaseChunkGate = null
-      let chunkIntercepted = false
-      const chunkGate = new Promise((resolve) => {
-        releaseChunkGate = resolve
-      })
-      let routeReleased = false
-      const releaseChunkOnce = () => {
-        if (routeReleased) return
-        routeReleased = true
-        releaseChunkGate()
-      }
-      await page.route('**/assets/UrlCleanerSection*.js', async (route) => {
-        chunkIntercepted = true
-        await chunkGate
-        if (page.isClosed()) return
-        await route.continue()
-      })
-
-      let hasSuspensePrimaryError = false
-      let suspensePrimaryError
-      let hasUnrouteError = false
-      let unrouteError
-      try {
-        await page.evaluate(() => {
+      await page.evaluate(() => {
         const origAnimate = Element.prototype.animate
         window.__t19AnimLog = []
         window.__t19OverlapViolations = []
@@ -696,7 +738,7 @@ test('T19 browser: options section switch samples visible ghost frames, keeps ze
               if (main.querySelector(':scope > output')) {
                 window.__t19SuspenseOutputWhileGhostVisible = true
               }
-              if (window.__t19SuspenseOutputWhileGhostVisible && main.querySelector(':scope > section:not([hidden])')) {
+              if (window.__t19SuspenseOutputWhileGhostVisible && window.__t19HasArrivingSection()) {
                 window.__t19SuspenseSectionWhileGhostVisible = true
               }
               if (mainOpacity > 0.02) {
@@ -730,41 +772,32 @@ test('T19 browser: options section switch samples visible ghost frames, keeps ze
       })
 
       // Single switch into a lazy-loaded section with real Suspense fallback -> section swap during visible ghost.
-      await page.locator(`${DESKTOP_NAV} a[href="#url-cleaner"]`).click()
-      await page.waitForFunction(() =>
-        document.querySelector('#options-main')?.dataset.sectionKey === 'url-cleaner' &&
-        Boolean(document.querySelector('#options-main > output')) &&
-        Boolean(document.querySelector('.options-section-ghost'))
-      )
-      releaseChunkOnce()
+      await page.evaluate(installSuspenseSwapHold, 'url-cleaner-title')
+      const chunkIntercepted = await withRouteGate(page, '**/assets/UrlCleanerSection*.js', async (chunkGate) => {
+        await page.locator(`${DESKTOP_NAV} a[href="#url-cleaner"]`).click()
+        await page.waitForFunction(() => window.__t19SwapHold.held)
+        const duringHold = await page.evaluate(() => ({
+          sectionKey: document.querySelector('#options-main')?.dataset.sectionKey,
+          hasFallback: Boolean(document.querySelector('#options-main > output')),
+          hasGhost: Boolean(document.querySelector('.options-section-ghost')),
+          hasArrivingSection: window.__t19HasArrivingSection()
+        }))
+        assert.deepEqual(duringHold, {
+          sectionKey: 'url-cleaner',
+          hasFallback: true,
+          hasGhost: true,
+          hasArrivingSection: false
+        })
+        chunkGate.release()
 
-      await page.waitForFunction(() =>
-        document.querySelector('#options-main')?.dataset.sectionKey === 'url-cleaner' &&
-        Boolean(document.querySelector('#options-main > section:not([hidden])')) &&
-        document.querySelectorAll('.options-section-ghost').length === 0 &&
-        !document.documentElement.hasAttribute('data-section-swap')
-      )
-      } catch (error) {
-        hasSuspensePrimaryError = true
-        suspensePrimaryError = error
-      } finally {
-        releaseChunkOnce()
-        if (!page.isClosed()) {
-          try {
-            await page.unroute('**/assets/UrlCleanerSection*.js')
-          } catch (error) {
-            hasUnrouteError = true
-            unrouteError = error
-          }
-        }
-      }
-      if (hasSuspensePrimaryError && hasUnrouteError) {
-        const p = suspensePrimaryError instanceof Error ? suspensePrimaryError : new Error(String(suspensePrimaryError))
-        const u = unrouteError instanceof Error ? unrouteError : new Error(String(unrouteError))
-        throw new AggregateError([p, u], `${p.message}\n${u.message}`)
-      }
-      if (hasSuspensePrimaryError) throw suspensePrimaryError
-      if (hasUnrouteError) throw unrouteError
+        await page.waitForFunction(() =>
+          document.querySelector('#options-main')?.dataset.sectionKey === 'url-cleaner' &&
+          window.__t19HasArrivingSection() &&
+          document.querySelectorAll('.options-section-ghost').length === 0 &&
+          !document.documentElement.hasAttribute('data-section-swap')
+        )
+        return chunkGate.interceptedCount() > 0
+      })
 
       const singleSwitch = await page.evaluate(() => ({
         animLog: [...window.__t19AnimLog],
@@ -773,6 +806,7 @@ test('T19 browser: options section switch samples visible ghost frames, keeps ze
         visibleGhostFrames: window.__t19VisibleGhostFrames,
         suspenseOutputWhileGhostVisible: window.__t19SuspenseOutputWhileGhostVisible,
         suspenseSectionWhileGhostVisible: window.__t19SuspenseSectionWhileGhostVisible,
+        swapHold: window.__t19SwapHold,
         maxGhostCount: window.__t19MaxGhostCount,
         ghostCountAfter: document.querySelectorAll('.options-section-ghost').length,
         hasSwapAttr: document.documentElement.hasAttribute('data-section-swap'),
@@ -783,6 +817,7 @@ test('T19 browser: options section switch samples visible ghost frames, keeps ze
       assert.ok(singleSwitch.visibleGhostFrames >= 1, `must sample >= 1 visible ghost frame, got ${singleSwitch.visibleGhostFrames}`)
       assert.equal(singleSwitch.suspenseOutputWhileGhostVisible, true, 'Suspense fallback must render during visible ghost window')
       assert.equal(singleSwitch.suspenseSectionWhileGhostVisible, true, 'Suspense section swap must complete during visible ghost window with zero overlap')
+      assert.deepEqual(singleSwitch.swapHold, { held: true, released: true, heldTimers: 1 })
       assert.equal(singleSwitch.ghostCountAfter, 0)
       assert.equal(singleSwitch.hasSwapAttr, false)
       assert.equal(singleSwitch.paneOpacity, 1)

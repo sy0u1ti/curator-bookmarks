@@ -171,3 +171,114 @@ export function deriveTagManagerPresentation(
     statusTone: input.statusMessage ? input.statusTone : 'neutral'
   }
 }
+
+interface TagManagerStorageChange {
+  oldValue?: unknown
+  newValue?: unknown
+}
+
+interface ParsedMigratedTagMarker {
+  recordCount: number
+  updatedAt: number
+  revision: string | null
+  commitSeq: number | null
+}
+
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  return Boolean(value) && typeof value === 'object' && !Array.isArray(value)
+}
+
+function isValidNonNegativeFiniteNumber(value: unknown): value is number {
+  return typeof value === 'number' && Number.isFinite(value) && value >= 0
+}
+
+function parseMigratedTagMarker(value: unknown): ParsedMigratedTagMarker | null {
+  if (!isPlainRecord(value) || value.migratedTo !== 'indexedDB') return null
+  if (!isPlainRecord(value.records) || Object.keys(value.records).length > 0) return null
+  if (typeof value.recordCount !== 'number' || !Number.isSafeInteger(value.recordCount) || value.recordCount < 0) {
+    return null
+  }
+  if (!isValidNonNegativeFiniteNumber(value.updatedAt)) return null
+  let revision: string | null = null
+  if (value.revision !== undefined && value.revision !== null) {
+    if (typeof value.revision !== 'string') return null
+    const trimmed = value.revision.trim()
+    if (!trimmed) return null
+    revision = trimmed
+  }
+  let commitSeq: number | null = null
+  if (value.commitSeq !== undefined && value.commitSeq !== null) {
+    if (typeof value.commitSeq !== 'number' || !Number.isSafeInteger(value.commitSeq) || value.commitSeq < 1) {
+      return null
+    }
+    commitSeq = value.commitSeq
+  }
+  return { recordCount: value.recordCount, updatedAt: value.updatedAt, revision, commitSeq }
+}
+
+function parseFullLocalTagCopyMeta(value: unknown): { recordCount: number; effectiveUpdatedAt: number } | null {
+  if (!isPlainRecord(value)) return null
+  if (value.migratedTo !== undefined && value.migratedTo !== null) return null
+  if (!isPlainRecord(value.records)) return null
+  if (value.updatedAt !== undefined && value.updatedAt !== null && !isValidNonNegativeFiniteNumber(value.updatedAt)) {
+    return null
+  }
+  const entries = Object.values(value.records)
+  if (
+    value.recordCount !== undefined &&
+    value.recordCount !== null &&
+    (typeof value.recordCount !== 'number' || !Number.isSafeInteger(value.recordCount) || value.recordCount !== entries.length)
+  ) {
+    return null
+  }
+  const containerUpdatedAt = typeof value.updatedAt === 'number' ? value.updatedAt : 0
+  let fallbackRowUpdatedAt = 0
+  for (const entry of entries) {
+    if (!isPlainRecord(entry)) return null
+    if (containerUpdatedAt === 0) {
+      const rowUpdatedAt =
+        typeof entry.updatedAt === 'number' && Number.isFinite(entry.updatedAt) && entry.updatedAt > 0
+          ? entry.updatedAt
+          : typeof entry.generatedAt === 'number' && Number.isFinite(entry.generatedAt) && entry.generatedAt > 0
+            ? entry.generatedAt
+            : 0
+      if (rowUpdatedAt > fallbackRowUpdatedAt) fallbackRowUpdatedAt = rowUpdatedAt
+    }
+  }
+  const effectiveUpdatedAt = containerUpdatedAt > 0 ? containerUpdatedAt : fallbackRowUpdatedAt
+  return { recordCount: entries.length, effectiveUpdatedAt }
+}
+
+function isNoOpBookmarkTagStorageChange(change: TagManagerStorageChange | undefined): boolean {
+  if (!change || !isPlainRecord(change.newValue)) return false
+  const nextRaw = change.newValue
+  if (!Array.isArray(nextRaw.changedBookmarkIds) || nextRaw.changedBookmarkIds.length > 0) return false
+  const nextMarker = parseMigratedTagMarker(nextRaw)
+  if (!nextMarker) return false
+
+  const prevFullCopy = parseFullLocalTagCopyMeta(change.oldValue)
+  if (prevFullCopy) {
+    return nextMarker.recordCount === prevFullCopy.recordCount && nextMarker.updatedAt === prevFullCopy.effectiveUpdatedAt
+  }
+
+  const prevMarker = parseMigratedTagMarker(change.oldValue)
+  if (!prevMarker) return false
+  return (
+    nextMarker.recordCount === prevMarker.recordCount &&
+    nextMarker.updatedAt === prevMarker.updatedAt &&
+    nextMarker.revision === prevMarker.revision &&
+    nextMarker.commitSeq === prevMarker.commitSeq
+  )
+}
+
+export function shouldReloadTagManagerForStorageChanges(
+  changes: Record<string, TagManagerStorageChange | undefined>,
+  areaName: string,
+  bookmarkTagIndexKey: string,
+  routingRulesKey: string
+): boolean {
+  if (areaName !== 'local') return false
+  if (Object.prototype.hasOwnProperty.call(changes, routingRulesKey)) return true
+  if (!Object.prototype.hasOwnProperty.call(changes, bookmarkTagIndexKey)) return false
+  return !isNoOpBookmarkTagStorageChange(changes[bookmarkTagIndexKey])
+}
