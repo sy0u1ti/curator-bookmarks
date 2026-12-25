@@ -2,9 +2,9 @@ import { scrollAreaRef, useScrollAreaRef } from '../../ui/base/scroll-area'
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react'
 import { getSnapshotFaviconSrc } from '../../shared/content-snapshot-reader'
 import { closeTransientPopup } from '../../shared/extension-surfaces'
+import { buildOpenTabsArchivePreview } from '../../shared/open-tabs-archive-undo'
 import {
   activateOpenWindowTab,
-  archiveSelectedOpenTabs,
   buildCanonicalBookmarkLookup,
   buildCanonicalOpenTabKey,
   closeOpenWindowTab,
@@ -31,11 +31,24 @@ import { popupActivities } from '../popup-activity-store'
 import { refreshPopupBookmarks } from '../popup-controller'
 import { usePopupLiveBookmarksSnapshot } from '../popup-live-bookmarks-store'
 import {
+  buildPendingArchiveRequest,
+  confirmOpenTabsArchiveAction,
+  undoOpenTabsArchiveAction,
+  viewOpenTabsArchiveResultAction,
+  type PendingOpenTabsArchive
+} from '../popup-open-tabs-archive-actions'
+import {
+  dismissPopupOpenTabsArchiveState,
   getPopupOpenTabsCache,
   setPopupOpenTabsCache,
-  setPopupOpenTabsOpen
+  setPopupOpenTabsOpen,
+  usePopupOpenTabsArchiveStoreState
 } from '../popup-open-tabs-state'
 import { PopupFolderPicker } from './PopupFolderPicker'
+import {
+  PopupOpenTabsArchiveFeedback,
+  PopupOpenTabsArchivePreview
+} from './PopupOpenTabsArchivePreview'
 import type { PopupFolderPickerState, PopupFolderTreeOptionViewModel } from './PopupViewModels'
 
 const ROW_ACTION_BTN_CLASS = [
@@ -115,10 +128,16 @@ export function PopupOpenTabsPanel({ className }: { className?: string }) {
   const [folderQuery, setFolderQuery] = useState('')
   const [collapsedIds, setCollapsedIds] = useState<Set<string>>(() => new Set())
   const [busyTabId, setBusyTabId] = useState<number | null>(null)
-  const [archiving, setArchiving] = useState(false)
+  const [pendingArchive, setPendingArchive] = useState<PendingOpenTabsArchive | null>(null)
+  const { current: archiveFeedback, busyOperation } = usePopupOpenTabsArchiveStoreState()
+  const archiving = busyOperation === 'archive'
+  const undoing = busyOperation === 'undo'
+  const operationBusy = busyOperation !== null
   const filterInputRef = useRef<HTMLInputElement | null>(null)
   const composingRef = useRef(false)
   const refreshRunRef = useRef(0)
+  // Only the latest target choice may open a preview; anything that supersedes it bumps this.
+  const previewRequestRef = useRef(0)
 
   const loadTabs = useCallback(async (knownGranted?: boolean, { preserveError = false } = {}) => {
     const runId = ++refreshRunRef.current
@@ -223,6 +242,25 @@ export function PopupOpenTabsPanel({ className }: { className?: string }) {
     [tabs, selectedIds]
   )
 
+  useEffect(() => {
+    if (pendingArchive && selectedTabs.length === 0) {
+      setPendingArchive(null)
+    }
+  }, [pendingArchive, selectedTabs.length])
+
+  const archivePreview = useMemo(() => {
+    if (!pendingArchive || selectedTabs.length === 0) return null
+    return buildOpenTabsArchivePreview({
+      tabs: selectedTabs,
+      parentId: pendingArchive.parentId,
+      targetFolderTitle: pendingArchive.targetFolderTitle,
+      folderTitle: pendingArchive.folderTitle,
+      createSubfolder: pendingArchive.createSubfolder,
+      tabGroups: pendingArchive.tabGroups,
+      tabGroupWarning: pendingArchive.tabGroupWarning
+    })
+  }, [pendingArchive, selectedTabs])
+
   const folderMap = useMemo(() => {
     const map = new Map<string, (typeof selectableFolders)[number]>()
     for (const folder of selectableFolders) map.set(folder.id, folder)
@@ -250,7 +288,7 @@ export function PopupOpenTabsPanel({ className }: { className?: string }) {
       treeOptions.push({
         badges: [],
         depth: keyword ? 0 : folder.depth,
-        disabled: archiving,
+        disabled: operationBusy,
         expanded,
         hasChildren,
         id: folder.id,
@@ -268,9 +306,17 @@ export function PopupOpenTabsPanel({ className }: { className?: string }) {
       query: folderQuery,
       treeOptions
     }
-  }, [selectableFolders, folderQuery, collapsedIds, archiving])
+  }, [selectableFolders, folderQuery, collapsedIds, operationBusy])
+
+  useEffect(() => () => { previewRequestRef.current += 1 }, [])
+
+  const cancelArchivePreview = useCallback(() => {
+    previewRequestRef.current += 1
+    setPendingArchive(null)
+  }, [])
 
   const closePanel = useCallback((restoreFocus = true) => {
+    previewRequestRef.current += 1
     setPickerOpen(false)
     setPopupOpenTabsOpen(false)
     if (restoreFocus) {
@@ -370,48 +416,72 @@ export function PopupOpenTabsPanel({ className }: { className?: string }) {
     }
   }, [])
 
-  const handleArchive = useCallback(
-    async (options: { parentId?: string; folderTitle?: string; createSubfolder: boolean }) => {
-      if (!selectedTabs.length || archiving) return
-      setArchiving(true)
+  const handleOpenArchivePreview = useCallback(
+    async (options: { parentId?: string; folderTitle?: string; folderPath?: string; createSubfolder: boolean }) => {
+      if (!selectedTabs.length || operationBusy) return
       setPickerOpen(false)
       setError('')
-      try {
-        const result = await archiveSelectedOpenTabs({
-          tabs: selectedTabs,
-          parentId: options.parentId,
-          folderTitle: options.folderTitle,
-          createSubfolder: options.createSubfolder,
-          closeArchivedTabs: closeAfterArchive
-        })
-        refreshPopupBookmarks()
-        setSelectedIds(new Set())
-        if (result.closeError) {
-          setError(`已归档 ${result.savedCount} 个标签到「${result.folderTitle}」，但关闭标签失败：${result.closeError}`)
-        } else {
-          const closedHint = result.closedCount > 0 ? `并关闭 ${result.closedCount} 个原页` : ''
-          popupActivities.publish({
-            id: `open-tabs-archive-${Date.now()}`,
-            type: 'success',
-            message: `已归档 ${result.savedCount} 个标签到「${result.folderTitle}」${closedHint}`
-          })
-        }
-        await loadTabs(true, { preserveError: Boolean(result.closeError) })
-      } catch (reason) {
-        console.warn('[PopupOpenTabsPanel] archiveSelectedOpenTabs failed', reason)
-        setError(reason instanceof Error ? reason.message : '归档所选标签页失败。')
-      } finally {
-        setArchiving(false)
-      }
+      const requestId = ++previewRequestRef.current
+      const nextPending = await buildPendingArchiveRequest(options)
+      if (nextPending && requestId === previewRequestRef.current) setPendingArchive(nextPending)
     },
-    [archiving, closeAfterArchive, loadTabs, selectedTabs]
+    [operationBusy, selectedTabs.length]
   )
+
+  const handleConfirmArchive = useCallback(async () => {
+    if (!pendingArchive || !archivePreview || !selectedTabs.length || operationBusy) return
+    previewRequestRef.current += 1
+    setError('')
+    const outcome = await confirmOpenTabsArchiveAction({
+      pendingArchive,
+      archivePreview,
+      selectedTabs,
+      closeAfterArchive
+    })
+    if (outcome.outcome === 'archived' || outcome.outcome === 'retained') {
+      setPendingArchive(null)
+      setSelectedIds(new Set())
+      await loadTabs(true, { preserveError: false })
+      return
+    }
+    if (outcome.outcome === 'target-missing') {
+      setPendingArchive(null)
+      setError(outcome.error)
+      return
+    }
+    if (outcome.outcome === 'target-changed') {
+      setPendingArchive(outcome.updatedPending)
+      return
+    }
+    if (outcome.outcome === 'error') {
+      setError(outcome.error)
+    }
+  }, [archivePreview, closeAfterArchive, loadTabs, operationBusy, pendingArchive, selectedTabs])
+
+  const handleViewArchiveResult = useCallback(async () => {
+    const targetFolderId = archiveFeedback?.result.folderId
+    if (!targetFolderId || operationBusy) return
+    await viewOpenTabsArchiveResultAction(targetFolderId, () => closePanel(false))
+  }, [archiveFeedback, closePanel, operationBusy])
+
+  const handleUndoArchive = useCallback(async () => {
+    if (!archiveFeedback || archiveFeedback.undoResult || operationBusy) return
+    setError('')
+    const executed = await undoOpenTabsArchiveAction(archiveFeedback)
+    if (executed) {
+      await loadTabs(true, { preserveError: false })
+    }
+  }, [archiveFeedback, loadTabs, operationBusy])
 
   const handleFilterKeyDown = (event: ReactKeyboardEvent<HTMLInputElement>) => {
     if (composingRef.current || event.nativeEvent.isComposing) return
     if (event.key === 'Escape') {
       event.preventDefault()
       event.stopPropagation()
+      if (pendingArchive && !operationBusy) {
+        cancelArchivePreview()
+        return
+      }
       if (query) {
         setQuery('')
         setActiveIndex(0)
@@ -448,6 +518,10 @@ export function PopupOpenTabsPanel({ className }: { className?: string }) {
         if (event.key === 'Escape' && !pickerOpen) {
           event.preventDefault()
           event.stopPropagation()
+          if (pendingArchive && !operationBusy) {
+            cancelArchivePreview()
+            return
+          }
           closePanel(true)
         }
       }}
@@ -504,6 +578,15 @@ export function PopupOpenTabsPanel({ className }: { className?: string }) {
         </div>
       ) : null}
 
+      <PopupOpenTabsArchiveFeedback
+        state={archivePreview ? null : archiveFeedback}
+        undoing={undoing}
+        busy={operationBusy}
+        onViewResult={() => void handleViewArchiveResult()}
+        onUndo={() => void handleUndoArchive()}
+        onDismiss={() => dismissPopupOpenTabsArchiveState()}
+      />
+
       {permissionGranted === false ? (
         <div className="flex flex-1 flex-col items-center justify-center gap-3 p-6 text-center">
           <span className="inline-flex h-10 w-10 items-center justify-center rounded-full bg-ds-surface-2 text-ds-text-secondary">
@@ -523,6 +606,16 @@ export function PopupOpenTabsPanel({ className }: { className?: string }) {
         </div>
       ) : loading ? (
         <div className="min-h-0 flex-1" aria-busy="true" />
+      ) : archivePreview ? (
+        <PopupOpenTabsArchivePreview
+          preview={archivePreview}
+          targetChangedHint={pendingArchive?.targetChangedHint}
+          closeAfterArchive={closeAfterArchive}
+          busy={operationBusy}
+          onToggleCloseAfterArchive={setCloseAfterArchive}
+          onCancel={cancelArchivePreview}
+          onConfirm={() => void handleConfirmArchive()}
+        />
       ) : tabEntries.length === 0 ? (
         <div className="flex flex-1 items-center justify-center p-4">
           <EmptyState
@@ -677,14 +770,14 @@ export function PopupOpenTabsPanel({ className }: { className?: string }) {
         </div>
       )}
 
-      {permissionGranted ? (
+      {permissionGranted && !archivePreview ? (
         <footer className="flex min-w-0 flex-wrap items-center justify-between gap-2 border-t border-ds-border-subtle bg-ds-surface-2 px-3 py-2 @max-[420px]/popup:gap-1.5 @max-[420px]/popup:px-2">
           <div className="flex min-w-0 items-center gap-2">
             <Button
               id="popup-open-tabs-select-all"
               size="sm"
               variant="secondary"
-              disabled={!filteredTabs.length || archiving}
+              disabled={!filteredTabs.length || operationBusy}
               onClick={() => {
                 if (allVisibleSelected) {
                   setSelectedIds(new Set())
@@ -705,7 +798,7 @@ export function PopupOpenTabsPanel({ className }: { className?: string }) {
               type="button"
               id="popup-open-tabs-close-toggle"
               aria-pressed={closeAfterArchive}
-              disabled={archiving}
+              disabled={operationBusy}
               onClick={() => setCloseAfterArchive((prev) => !prev)}
               className={cx(
                 'inline-flex h-7 cursor-pointer items-center gap-1 rounded-ds-sm border-0 px-2 text-xs font-medium outline-none transition-colors duration-ds-fast focus-visible:outline focus-visible:outline-2 focus-visible:outline-ds-focus',
@@ -723,7 +816,9 @@ export function PopupOpenTabsPanel({ className }: { className?: string }) {
               open={pickerOpen}
               onOpenChange={(nextOpen) => {
                 setPickerOpen(nextOpen)
-                if (nextOpen) setFolderQuery('')
+                if (!nextOpen) return
+                previewRequestRef.current += 1
+                setFolderQuery('')
               }}
               align="end"
               side="top"
@@ -737,7 +832,7 @@ export function PopupOpenTabsPanel({ className }: { className?: string }) {
                   id="popup-open-tabs-archive-trigger"
                   size="sm"
                   variant="primary"
-                  disabled={!selectedTabs.length || archiving}
+                  disabled={!selectedTabs.length || operationBusy}
                 >
                   <Icon name="Folder" size={13} aria-hidden="true" />
                   <StableLabel text={archiving ? '归档中…' : '存入文件夹…'} reserve={['归档中…', '存入文件夹…']} />
@@ -749,8 +844,8 @@ export function PopupOpenTabsPanel({ className }: { className?: string }) {
                 size="sm"
                 variant="secondary"
                 className="w-full justify-start gap-1.5 text-xs"
-                disabled={archiving}
-                onClick={() => void handleArchive({ createSubfolder: true })}
+                disabled={operationBusy}
+                onClick={() => void handleOpenArchivePreview({ createSubfolder: true })}
               >
                 <Icon name="FolderPlus" size={13} aria-hidden="true" />
                 <span>新建时间戳快照文件夹</span>
@@ -777,9 +872,10 @@ export function PopupOpenTabsPanel({ className }: { className?: string }) {
                   onFolderSelect={(folderId) => {
                     const folder = folderMap.get(folderId)
                     if (folder) {
-                      void handleArchive({
+                      void handleOpenArchivePreview({
                         parentId: folder.id,
                         folderTitle: folder.title,
+                        folderPath: folder.path,
                         createSubfolder: false
                       })
                     }
