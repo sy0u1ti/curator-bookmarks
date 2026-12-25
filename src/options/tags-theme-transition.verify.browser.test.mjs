@@ -679,7 +679,14 @@ test('T19 browser: options section switch samples visible ghost frames, keeps ze
         chunkIntercepted = true
         await chunkGate
         if (page.isClosed()) return
-        await route.continue()
+        try {
+          await route.continue()
+        } catch (error) {
+          if (page.isClosed() && /Target page, context or browser has been closed|Target closed|Browser has been closed|Connection closed|Session closed/i.test(error instanceof Error ? error.message : String(error))) {
+            return
+          }
+          throw error
+        }
       })
 
       let hasSuspensePrimaryError = false
