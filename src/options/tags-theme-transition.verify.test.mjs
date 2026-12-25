@@ -2,12 +2,16 @@ import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import path from 'node:path'
 import { test } from 'node:test'
+import vm from 'node:vm'
 import {
   clickThemeOptionSynchronously,
+  createRoutingPage,
   formatError,
+  installSuspenseSwapHold,
   resetLibraryState,
   withIsolatedT19Session,
-  withManagedPage
+  withManagedPage,
+  withRouteGate
 } from './t19-browser-harness.mjs'
 
 test('T19: tag manager loading state machine distinguishes deferred, loading, error, empty, and populated states with verbatim copy', async () => {
@@ -833,4 +837,135 @@ test('T19: TagManagerPanel and tag-repository wire zero-change migration markers
     /compactBookmarkTagIndexLocalStorageWithMeta\(\s*committedMeta,\s*transaction\s*\)/,
     'restoreBookmarkTagIndexInRepositoryStrict must omit changedBookmarkIds so restores always reload'
   )
+})
+
+test('T04 route gate: settles in-flight handlers before unrouting its own handler, even when the scenario fails before release', async () => {
+  for (const scenarioError of [undefined, new Error('waitForFunction: Timeout 15000ms exceeded')]) {
+    const page = createRoutingPage()
+    const foreignHandler = async () => {}
+    await page.route('**/chunk*.js', foreignHandler)
+    let settled
+    const run = withRouteGate(page, '**/chunk*.js', async (gate) => {
+      assert.equal(gate.interceptedCount(), 0)
+      settled = page.request(() => new Promise((resolve) => setImmediate(resolve)))
+      assert.equal(gate.interceptedCount(), 1)
+      if (scenarioError) throw scenarioError
+      return 'done'
+    })
+    if (scenarioError) await assert.rejects(run, (error) => error === scenarioError)
+    else assert.equal(await run, 'done')
+    await settled
+    assert.deepEqual(page.handlerErrors.map(formatError), [])
+    assert.deepEqual(page.log, ['continued', 'unroute'])
+    assert.deepEqual(page.routes.map((entry) => entry.handler), [foreignHandler])
+  }
+})
+
+test('T04 route gate: reports genuine route, unroute, and primary errors together without dropping falsy ones', async () => {
+  const messagesOf = (error) => (error instanceof AggregateError ? error.errors : [error]).map(formatError)
+  for (const primary of [null, undefined, new Error('PRIMARY')]) {
+    const page = createRoutingPage()
+    page.unroute = async () => { throw new Error('UNROUTE_FAIL') }
+    let caught = 'none'
+    await withRouteGate(page, 'p', async () => {
+      page.request(async () => { throw new Error('ROUTE_FAIL') })
+      throw primary
+    }).catch((error) => { caught = error })
+    assert.deepEqual(messagesOf(caught), [formatError(primary), 'ROUTE_FAIL', 'UNROUTE_FAIL'])
+  }
+  const page = createRoutingPage()
+  await assert.rejects(
+    withRouteGate(page, 'p', async () => { page.request(async () => { throw new Error('ROUTE_ONLY') }) }),
+    /ROUTE_ONLY/
+  )
+
+  const closedPage = createRoutingPage()
+  await withRouteGate(closedPage, 'p', async () => {
+    closedPage.request()
+    closedPage.close()
+  })
+  assert.deepEqual(closedPage.log, [])
+
+  const closingPage = createRoutingPage()
+  await withRouteGate(closingPage, 'p', async () => {
+    closingPage.request(async () => {
+      closingPage.close()
+      throw new Error('Target page, context or browser has been closed')
+    })
+  })
+  assert.deepEqual(closingPage.handlerErrors, [])
+})
+
+test('T04 swap hold: a visible ghost outlives any driver delay until the real section commits, then finishes normally', () => {
+  let now = 0
+  let nextTimerId = 1
+  const timers = new Map()
+  let notify = () => {}
+  const animation = (duration, delay, onfinish) => {
+    const state = { left: delay + duration, running: true }
+    return {
+      state,
+      onfinish,
+      effect: { getTiming: () => ({ duration, delay }) },
+      pause() { state.running = false },
+      play() { state.running = true }
+    }
+  }
+  const animations = { ghost: [], pane: [] }
+  const section = (title, display) => ({ tag: 'section', display, getAttribute: () => title })
+  const main = {
+    children: [section('general-title', 'block')],
+    getAnimations: () => animations.pane,
+    querySelector: (selector) => (selector.includes('output') ? main.children.find((c) => c.tag === 'output') ?? null : null),
+    querySelectorAll: () => main.children.filter((c) => c.tag === 'section')
+  }
+  let ghost = null
+  const page = {
+    document: {
+      querySelector: (selector) => (selector === '#options-main' ? main : selector === '.options-section-ghost' ? ghost : null)
+    },
+    getComputedStyle: (element) => ({ opacity: element === ghost ? '1' : '0', display: element.display }),
+    MutationObserver: class { constructor(callback) { notify = callback } observe() {} disconnect() {} },
+    setTimeout: (callback, delay) => { timers.set(nextTimerId, { callback, at: now + delay }); return nextTimerId++ },
+    clearTimeout: (id) => { timers.delete(id) }
+  }
+  page.window = page
+  const advance = (ms) => {
+    now += ms
+    for (const item of [...animations.ghost, ...animations.pane]) {
+      if (!item.state.running) continue
+      item.state.left -= ms
+      if (item.state.left <= 0) item.onfinish()
+    }
+    for (const [id, timer] of [...timers]) if (timer.at <= now) { timers.delete(id); timer.callback() }
+  }
+
+  vm.runInNewContext(`(${installSuspenseSwapHold.toString()})('url-cleaner-title')`, page)
+  let cleanupRuns = 0
+  let unrelatedRuns = 0
+  ghost = { getAnimations: () => animations.ghost }
+  main.children = [section('general-title', 'none'), { tag: 'output', display: 'flex' }]
+  page.setTimeout(() => { unrelatedRuns += 1 }, 400)
+  animations.ghost = [animation(80, 0, () => { ghost = null; animations.ghost = [] })]
+  animations.pane = [animation(110, 80, () => { animations.pane = [] })]
+  page.setTimeout(() => { cleanupRuns += 1; ghost = null }, 270)
+  notify()
+
+  advance(5_000)
+  assert.ok(ghost, 'the ghost must stay mounted however late the driver releases the chunk')
+  assert.equal(cleanupRuns, 0)
+  assert.equal(unrelatedRuns, 1, 'timers that do not belong to the swap must keep running')
+  notify()
+  assert.equal(page.__t19SwapHold.held, true)
+  assert.equal(page.__t19SwapHold.heldTimers, 1)
+  assert.equal(page.__t19SwapHold.released, false, 'the hidden outgoing section must not count as the arriving one')
+
+  main.children = [section('url-cleaner-title', 'block')]
+  notify()
+  assert.equal(page.__t19SwapHold.released, true)
+  assert.ok(ghost, 'the section swap itself must happen under the visible ghost')
+  advance(80)
+  assert.equal(ghost, null, 'the ghost must then fade out with its own timing')
+  advance(190)
+  assert.equal(cleanupRuns, 1, 'the product safety timer must be handed back')
 })

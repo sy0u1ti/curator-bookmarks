@@ -68,6 +68,119 @@ export async function withManagedPage(context, fn) {
   return result
 }
 
+/** Holds matching requests until release(); always drains its handlers before unrouting them. */
+export async function withRouteGate(page, pattern, fn) {
+  const inFlight = new Set()
+  const cleanupErrors = []
+  let intercepted = 0
+  let release = null
+  const released = new Promise((resolve) => {
+    release = resolve
+  })
+  const recordUnlessClosed = (error) => {
+    if (!page.isClosed() || !isExpectedTargetClosedError(error)) cleanupErrors.push(error)
+  }
+  const continueWhenReleased = async (route) => {
+    await released
+    if (page.isClosed()) return
+    try {
+      await route.continue()
+    } catch (error) {
+      recordUnlessClosed(error)
+    }
+  }
+  const handler = (route) => {
+    intercepted += 1
+    const task = continueWhenReleased(route).finally(() => inFlight.delete(task))
+    inFlight.add(task)
+    return task
+  }
+
+  await page.route(pattern, handler)
+  let result
+  let hasPrimaryError = false
+  let primaryError
+  try {
+    result = await fn({ release, interceptedCount: () => intercepted })
+  } catch (error) {
+    hasPrimaryError = true
+    primaryError = error
+  }
+  release()
+  // Unrouting hands pending requests to the next handler, so none may still be pending here.
+  while (inFlight.size > 0) await Promise.all(inFlight)
+  if (!page.isClosed()) {
+    try {
+      await page.unroute(pattern, handler)
+    } catch (error) {
+      recordUnlessClosed(error)
+    }
+  }
+
+  if (cleanupErrors.length === 0) {
+    if (hasPrimaryError) throw primaryError
+    return result
+  }
+  const errors = (hasPrimaryError ? [primaryError, ...cleanupErrors] : cleanupErrors).map((error) =>
+    error instanceof Error ? error : new Error(String(error))
+  )
+  throw errors.length === 1 ? errors[0] : new AggregateError(errors, errors.map(formatError).join('\n'))
+}
+
+/**
+ * Runs in the page. The ghost fades within ~80ms while React holds the resolved Suspense commit back for
+ * ~300ms, so the running swap is paused from the first fallback frame until the arriving section commits.
+ */
+export function installSuspenseSwapHold(arrivingTitleId) {
+  const hold = { held: false, released: false, heldTimers: 0 }
+  window.__t19SwapHold = hold
+  window.__t19HasArrivingSection = () =>
+    [...document.querySelector('#options-main').querySelectorAll(':scope > section:not([hidden])')].some(
+      (section) =>
+        section.getAttribute('aria-labelledby') === arrivingTitleId && getComputedStyle(section).display !== 'none'
+    )
+
+  const main = document.querySelector('#options-main')
+  const originalSetTimeout = window.setTimeout
+  const scheduled = []
+  window.setTimeout = (callback, delay, ...args) => {
+    const id = originalSetTimeout.call(window, callback, delay, ...args)
+    // The swap starts its animations first, then its own timer; earlier timers belong to the sections.
+    if (document.querySelector('.options-section-ghost')?.getAnimations().length) {
+      scheduled.push({ id, callback, delay, args })
+    }
+    return id
+  }
+  let animations = []
+  let timers = []
+
+  const observer = new MutationObserver(() => {
+    const ghost = document.querySelector('.options-section-ghost')
+    if (!hold.held && ghost && main.querySelector(':scope > output')) {
+      animations = [...ghost.getAnimations(), ...main.getAnimations()]
+      const swapMs = Math.max(
+        ...animations.map((animation) => {
+          const { delay, duration } = animation.effect.getTiming()
+          return delay + duration
+        })
+      )
+      // The product's safety timer outlasts the animations and would remove the paused ghost.
+      timers = scheduled.filter((timer) => timer.delay > swapMs).slice(0, 1)
+      window.setTimeout = originalSetTimeout
+      for (const animation of animations) animation.pause()
+      for (const timer of timers) window.clearTimeout(timer.id)
+      hold.held = true
+      hold.heldTimers = timers.length
+    } else if (hold.held && !hold.released && window.__t19HasArrivingSection()) {
+      hold.released = true
+      observer.disconnect()
+      for (const animation of animations) animation.play()
+      for (const timer of timers) window.setTimeout(timer.callback, timer.delay, ...timer.args)
+    }
+  })
+  observer.observe(main, { childList: true })
+}
+
 export async function resetLibraryState(page, spec) {
   const outcome = await page.evaluate(async (config) => {
     const fmt = (err) => (err instanceof Error ? err.message : String(err))
@@ -422,5 +535,43 @@ export async function withIsolatedT19Session(fn, deps = {}) {
   }
   if (errorObjects.length === 1) {
     throw errorObjects[0]
+  }
+}
+
+/** Unit-test double for Playwright: unroute hands pending routes to the next handler, so a late continue() rejects. */
+export function createRoutingPage() {
+  const routes = []
+  const pending = new Set()
+  const handlerErrors = []
+  const log = []
+  let closed = false
+  return {
+    log,
+    handlerErrors,
+    routes,
+    close: () => { closed = true },
+    isClosed: () => closed,
+    async route(pattern, handler) { routes.push({ pattern, handler }) },
+    async unroute(pattern, handler) {
+      log.push('unroute')
+      for (let i = routes.length - 1; i >= 0; i -= 1) {
+        if (routes[i].pattern === pattern && (!handler || routes[i].handler === handler)) routes.splice(i, 1)
+      }
+      pending.clear()
+    },
+    request(continueRoute = async () => {}) {
+      const route = {
+        async continue() {
+          if (closed) throw new Error('Target page, context or browser has been closed')
+          if (!pending.has(route)) throw new Error('Route is already handled!')
+          await continueRoute()
+          pending.delete(route)
+          log.push('continued')
+        }
+      }
+      pending.add(route)
+      const settled = Promise.resolve(routes.at(-1).handler(route)).catch((error) => { handlerErrors.push(error) })
+      return settled
+    }
   }
 }
