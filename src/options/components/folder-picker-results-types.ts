@@ -3,15 +3,16 @@ import type { FolderRecord } from '../../shared/types.js'
 export interface FolderPickerTreeOptionViewModel {
   badges: Array<{ label: string; muted?: boolean }>
   disabled: boolean
+  disabledReason?: string
   expanded: boolean
-  folder: Pick<FolderRecord, 'id' | 'title' | 'path'>
+  folder: Pick<FolderRecord, 'id' | 'title' | 'path'> & Partial<Pick<FolderRecord, 'bookmarkCount' | 'folderCount'>>
   hasChildren: boolean
   id: string
   path: string
   rowCurrent: boolean
   selected: boolean
   title: string
-  toggleLabel: string
+  toggleLabel?: string
   depth: number
 }
 

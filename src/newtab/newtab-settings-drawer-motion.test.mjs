@@ -2024,8 +2024,8 @@ async function verifyOptionsBorderIntegrity(page, extensionId) {
   await page.keyboard.press('Escape')
 
   const scopeTriggerCases = [
-    { hash: 'availability', label: '选择检测范围' },
-    { hash: 'history', label: '选择历史范围' },
+    { hash: 'availability', label: '选择目标文件夹' },
+    { hash: 'history', label: '选择目标文件夹' },
     { hash: 'ai', label: '选择书签智能分析范围' }
   ]
   for (const scopeCase of scopeTriggerCases) {
@@ -2119,13 +2119,13 @@ async function verifyOptionsScopePickers(page, extensionId) {
       copy: '选择当前检测范围。',
       hash: 'availability',
       screenshot: 'options-availability-folder-scope',
-      trigger: '选择检测范围'
+      trigger: '选择目标文件夹'
     },
     {
       copy: '选择当前历史范围。',
       hash: 'history',
       screenshot: 'options-history-folder-scope',
-      trigger: '选择历史范围'
+      trigger: '选择目标文件夹'
     }
   ]
 

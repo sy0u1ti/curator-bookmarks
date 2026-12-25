@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type RefObject } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react'
 import { createPortal } from 'react-dom'
 import { AiProviderCard } from '../../ui/ai/AiProviderCard'
 import { Button } from '../../ui/base/Button'
@@ -17,6 +17,7 @@ import { publishOptionsToastChannel, useHasOptionsToastHost } from './options-un
 import { AiModelSelector } from './AiModelSelector.js'
 import { AiModelDetails } from './AiModelDetails.js'
 import { ReasoningEffortSelector } from './ReasoningEffortSelector.js'
+import { getOperableTabbableElements, isOperableTabbableElement } from './folder-picker-a11y.js'
 import { handleAiProviderSettingsAction } from '../options-controller'
 import {
   AI_PROVIDER_ACTION_BUTTONS_CLASS,
@@ -108,6 +109,91 @@ export function AiProviderSettings({
 
   const title = useMemo(() => <h2 className={AI_PROVIDER_TITLE_CLASS}>自定义 AI 服务</h2>, [])
   const manageModelsRef = useRef<HTMLButtonElement | null>(null)
+  const saveButtonRef = useRef<HTMLButtonElement | null>(null)
+  const testButtonRef = useRef<HTMLButtonElement | null>(null)
+  const saveButtonFocusedRef = useRef(false)
+  const pendingFocusFallbackRef = useRef(false)
+  const syncingFocusRef = useRef(false)
+  const prevShowSaveRef = useRef(state.showSaveSettingsButton)
+
+  useEffect(() => {
+    const clearIfOutside = (target: EventTarget | null) => {
+      if (syncingFocusRef.current) {
+        return
+      }
+      if (!(target instanceof Node) || !saveButtonRef.current?.contains(target)) {
+        saveButtonFocusedRef.current = false
+        pendingFocusFallbackRef.current = false
+      }
+    }
+    const handleFocusIn = (event: Event) => clearIfOutside(event.target)
+    const handlePointerDown = (event: Event) => clearIfOutside(event.target)
+    document.addEventListener('focusin', handleFocusIn, true)
+    document.addEventListener('pointerdown', handlePointerDown, true)
+    return () => {
+      document.removeEventListener('focusin', handleFocusIn, true)
+      document.removeEventListener('pointerdown', handlePointerDown, true)
+    }
+  }, [])
+
+  useLayoutEffect(() => {
+    const wasVisible = prevShowSaveRef.current
+    prevShowSaveRef.current = state.showSaveSettingsButton
+    const saveEl = saveButtonRef.current
+    const saveCurrentlyFocused = Boolean(
+      saveEl && document.activeElement instanceof Node && saveEl.contains(document.activeElement)
+    )
+    const hidingFocusedSave =
+      !state.showSaveSettingsButton &&
+      (saveCurrentlyFocused || (wasVisible && saveButtonFocusedRef.current))
+
+    const focusSafely = (target: HTMLElement): boolean => {
+      syncingFocusRef.current = true
+      try {
+        target.focus({ preventScroll: true })
+        return document.activeElement === target
+      } finally {
+        syncingFocusRef.current = false
+      }
+    }
+
+    const focusTestButton = (): boolean => {
+      const testEl = testButtonRef.current
+      return Boolean(testEl && isOperableTabbableElement(testEl) && focusSafely(testEl))
+    }
+
+    if (hidingFocusedSave) {
+      saveButtonFocusedRef.current = false
+      if (focusTestButton()) {
+        pendingFocusFallbackRef.current = false
+        return
+      }
+      const cardEl = saveEl?.closest<HTMLElement>('#ai-provider-settings')
+      const fallback = cardEl
+        ? getOperableTabbableElements(cardEl).find((el) => el !== saveEl)
+        : undefined
+      if (fallback) {
+        focusSafely(fallback)
+      }
+      pendingFocusFallbackRef.current = true
+      return
+    }
+
+    if (pendingFocusFallbackRef.current && !state.showSaveSettingsButton) {
+      if (focusTestButton()) {
+        pendingFocusFallbackRef.current = false
+      } else if (!state.fieldsDisabled) {
+        const cardEl = saveEl?.closest<HTMLElement>('#ai-provider-settings')
+        const fallback = cardEl
+          ? getOperableTabbableElements(cardEl).find((el) => el !== saveEl)
+          : undefined
+        if (fallback) {
+          focusSafely(fallback)
+        }
+        pendingFocusFallbackRef.current = false
+      }
+    }
+  })
 
   return (
     <>
@@ -245,6 +331,7 @@ export function AiProviderSettings({
           </StatusMessage>
           <div className={AI_PROVIDER_ACTION_BUTTONS_CLASS}>
             <Button
+              ref={saveButtonRef}
               className={cx(
                 'transition-[opacity,visibility,background-color,color,border-color,transform] [transition-behavior:allow-discrete] duration-ds-fast ease-ds-standard motion-reduce:transition-none',
                 state.showSaveSettingsButton ? 'opacity-100' : 'invisible opacity-0 pointer-events-none'
@@ -252,14 +339,29 @@ export function AiProviderSettings({
               variant="primary"
               type="button"
               aria-label="保存自定义 AI 服务设置"
-              aria-hidden={!state.showSaveSettingsButton || undefined}
+              inert={!state.showSaveSettingsButton || undefined}
               tabIndex={state.showSaveSettingsButton ? undefined : -1}
               disabled={state.saveDisabled || !state.showSaveSettingsButton}
+              focusableWhenDisabled={state.showSaveSettingsButton && state.saveDisabled}
+              onFocus={() => {
+                saveButtonFocusedRef.current = true
+                pendingFocusFallbackRef.current = false
+              }}
+              onBlur={(event) => {
+                if (syncingFocusRef.current) {
+                  return
+                }
+                if (event.relatedTarget instanceof Node && !saveButtonRef.current?.contains(event.relatedTarget)) {
+                  saveButtonFocusedRef.current = false
+                  pendingFocusFallbackRef.current = false
+                }
+              }}
               onClick={() => handleAiProviderSettingsAction({ action: 'save' })}
             >
               保存设置
             </Button>
             <StatusButton
+              ref={testButtonRef}
               variant={state.testButtonSecondary ? 'secondary' : 'primary'}
               feedback={state.testFeedback}
               labels={AI_PROVIDER_TEST_LABELS}

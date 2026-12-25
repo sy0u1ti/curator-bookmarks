@@ -472,7 +472,6 @@ function OptionsSidebar({
                   id={`${idPrefix}${group.collapsible.panelId}`}
                   className={navSublistClass}
                   inert={!availabilityOpen}
-                  aria-hidden={!availabilityOpen || undefined}
                 >
                   <span className={navSubIndicatorClass} hidden aria-hidden="true" />
                   {group.collapsible.links.map((link, index) => (
