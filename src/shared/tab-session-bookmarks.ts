@@ -155,6 +155,8 @@ const TIMESTAMPED_TAB_SESSION_PATTERN =
   /^(?:标签页快照|窗口快照)\s+\d{4}[-/.]\d{1,2}[-/.]\d{1,2}(?:[ T_]\d{1,2}:\d{2}(?::\d{2})?)?/
 
 export interface SaveWindowTabsDeps {
+  /** Reports the folder created for this session, never the shared root. */
+  onSessionFolderCreated?: (folderId: string) => void
   createBookmark: (details: {
     parentId?: string
     title: string
@@ -975,17 +977,14 @@ export async function saveWindowTabsToFolder(
           provisionalRootClaim = acquired.provisionalClaim
           createdFolder = acquired.sessionFolder
         } else {
-          const folderCreateDetails: { parentId?: string; title: string } = {
-            title: resolvedFolderTitle
-          }
-          if (explicitParentId) {
-            folderCreateDetails.parentId = explicitParentId
-          }
+          const folderCreateDetails: { parentId?: string; title: string } = { title: resolvedFolderTitle }
+          if (explicitParentId) folderCreateDetails.parentId = explicitParentId
           createdFolder = await deps.createBookmark(folderCreateDetails)
         }
 
         const sessionFolderTitle = createdFolder.title?.trim() || resolvedFolderTitle
         createdSessionFolder = { id: createdFolder.id, title: sessionFolderTitle }
+        deps.onSessionFolderCreated?.(createdFolder.id)
         const hasGroupedTabs = saveableTabs.some((tab) => typeof tab.groupId === 'number')
 
         if (!hasGroupedTabs) {
