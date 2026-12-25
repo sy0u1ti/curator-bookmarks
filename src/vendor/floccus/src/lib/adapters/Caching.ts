@@ -6,6 +6,7 @@ import Adapter from '../interfaces/Adapter'
 import Ordering from '../interfaces/Ordering'
 import {
   DecryptionError,
+  FileIdsExhaustedError,
   UnexpectedPlaintextFileError,
   UnknownBookmarkUpdateError,
   UnknownCreateTargetError, UnknownFolderOrderError, UnknownFolderUpdateError,
@@ -77,14 +78,44 @@ export default class CachingAdapter implements Adapter, BulkImportResource<TItem
    * collide with items that exist already, in or outside the synced folder.
    */
   private raiseHighestId(tree: Folder<TItemLocation>): void {
-    const items: TItem<TItemLocation>[] = [tree]
-    for (let item = items.pop(); item; item = items.pop()) {
-      const id = Number(item.id)
-      if (Number.isSafeInteger(id) && !(id <= this.highestId)) this.highestId = id
+    // Capped, not reset: past the safe integers no further id is unique
+    const cap = (id: number) => Math.min(id, Number.MAX_SAFE_INTEGER)
+    this.highestId = this.highestId > 0 ? cap(this.highestId) : 0
+    for (const { id } of CachingAdapter.itemsIn(tree)) {
+      // XBEL ids are numbers, HTML ids text; other text can't equal one of ours
+      if (typeof id === 'string' && !/^\d+$/.test(id)) continue
+      if (Number(id) > this.highestId) this.highestId = cap(Number(id))
+    }
+  }
+
+  /** The folder and everything below it */
+  private static itemsIn(root: Folder<TItemLocation>): TItem<TItemLocation>[] {
+    const items: TItem<TItemLocation>[] = [root]
+    // Grows while it is walked
+    for (const item of items) {
       if (item instanceof Folder) {
         for (const child of item.children) items.push(child)
       }
     }
+    return items
+  }
+
+  /**
+   * Take the next `count` ids and return the first one. All or nothing, and
+   * synchronous: actions run concurrently, so ids can't be given back later.
+   */
+  protected allocateIds(count: number): number {
+    if (!Number.isSafeInteger(this.highestId) || this.highestId < 0 ||
+      count > Number.MAX_SAFE_INTEGER - this.highestId) {
+      throw new FileIdsExhaustedError()
+    }
+    const first = this.highestId + 1
+    this.highestId += count
+    return first
+  }
+
+  protected allocateId(): number {
+    return this.allocateIds(1)
   }
 
   /**
@@ -94,26 +125,34 @@ export default class CachingAdapter implements Adapter, BulkImportResource<TItem
   protected loadFileTree(tree: Folder<TItemLocation>): void {
     this.raiseHighestId(tree)
     const segments = this.getFileFolderSegments()
-    this.fileFolderCreated = false
-    this.fileFolderPath = []
     if (!segments.length) {
+      this.fileFolderCreated = false
+      this.fileFolderPath = []
       this.fileTree = null
       this.bookmarksCache = tree
       return
     }
     let folder = tree
+    const path: Folder<TItemLocation>[] = []
     for (const title of segments) {
-      let child = folder.children.find(
+      const child = folder.children.find(
         (item) => item instanceof Folder && item.title === title
       ) as Folder<TItemLocation> | undefined
-      if (!child) {
-        child = new Folder({ id: ++this.highestId, parentId: folder.id, title, location: this.location })
-        folder.children.push(child)
-        this.fileFolderCreated = true
-      }
-      this.fileFolderPath.push(child)
+      if (!child) break
+      path.push(child)
       folder = child
     }
+    // Nothing is changed before there are ids for the whole missing part
+    const missing = segments.slice(path.length)
+    let id = missing.length ? this.allocateIds(missing.length) : 0
+    for (const title of missing) {
+      const child = new Folder({ id: id++, parentId: folder.id, title, location: this.location })
+      folder.children.push(child)
+      path.push(child)
+      folder = child
+    }
+    this.fileFolderPath = path
+    this.fileFolderCreated = missing.length > 0
     if (this.fileFolderCreated) {
       tree.createIndex()
     }
@@ -380,11 +419,11 @@ export default class CachingAdapter implements Adapter, BulkImportResource<TItem
   async createBookmark(bm:Bookmark<TItemLocation>):Promise<string|number> {
     Logger.log('CREATE', bm)
     bm = bm.restampTree(true, this.location)
-    bm.id = ++this.highestId
     const foundFolder = this.bookmarksCache.findFolder(bm.parentId)
     if (!foundFolder) {
       throw new UnknownCreateTargetError()
     }
+    bm.id = this.allocateId()
     foundFolder.children.push(bm)
     this.bookmarksCache.updateIndex(bm)
     this.invalidateHashes(foundFolder.id)
@@ -462,11 +501,11 @@ export default class CachingAdapter implements Adapter, BulkImportResource<TItem
 
   async createFolder(folder:Folder<TItemLocation>): Promise<string|number> {
     Logger.log('CREATEFOLDER', { folder })
-    const newFolder = new Tree.Folder({ id: ++this.highestId, parentId: folder.parentId, title: folder.title, location: this.location })
-    const foundParentFolder = this.bookmarksCache.findFolder(newFolder.parentId)
+    const foundParentFolder = this.bookmarksCache.findFolder(folder.parentId)
     if (!foundParentFolder) {
       throw new UnknownCreateTargetError()
     }
+    const newFolder = new Tree.Folder({ id: this.allocateId(), parentId: folder.parentId, title: folder.title, location: this.location })
     foundParentFolder.children.push(newFolder)
     this.bookmarksCache.updateIndex(newFolder)
     this.invalidateHashes(foundParentFolder.id)
@@ -563,8 +602,10 @@ export default class CachingAdapter implements Adapter, BulkImportResource<TItem
     // clone and adjust ids
     const imported = folder.restampTree(true, this.location)
     imported.id = id
+    // All at once, before the first await: another import may run meanwhile
+    let nextId = this.allocateIds(CachingAdapter.itemsIn(imported).length - 1)
     await imported.traverse(async(item, parentFolder) => {
-      item.id = ++this.highestId
+      item.id = nextId++
       item.parentId = parentFolder.id
     })
     // insert into tree

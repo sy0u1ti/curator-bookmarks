@@ -198,6 +198,106 @@ for (const [name, create, path] of [['WebDAV', webdav, DAV_PATH], ['S3', s3, S3_
     }))
 }
 
+const MAX_ID = Number.MAX_SAFE_INTEGER
+const fileWithOriginal = (id, highest) => outsideFile(highest === undefined ? '' : highestId(highest)).replace(' id="2"', ` id="${id}"`)
+const addBookmarkTo = parentId => adapter => adapter.createBookmark(
+  new Bookmark({ parentId, title: 'x', url: 'https://x.test/', location: ItemLocation.SERVER })
+)
+const childTitles = adapter => {
+  const titles = []
+  collect(adapter.bookmarksCache, item => titles.push(item.title))
+  return titles.slice(1)
+}
+const newFolder = (parentId, titles) => new engine.Folder({
+  id: 'new', parentId, title: 'Imported', location: ItemLocation.SERVER,
+  children: titles.map((title, id) => new Bookmark({ id, parentId: 'new', title, url: `https://${title}.test/`, location: ItemLocation.SERVER })),
+})
+
+for (const [name, create, path] of [['WebDAV', webdav, DAV_PATH], ['S3', s3, S3_PATH]]) {
+  const refuses = async (file, settings, change, files) => {
+    files[path] = file
+    const adapter = create(settings)
+    await assert.rejects(edit(adapter, change), { code: 47, message: /highest possible id/ })
+    assert.equal(files[path], file, 'the file must stay byte for byte as it was')
+    assert.deepEqual(Object.keys(files), [path], 'the lock must be released')
+    return adapter
+  }
+
+  test(`${name}: nothing is written once the file has used up the ids`, () => withFileServer({ [path]: FILE }, async ({ files }) => {
+    for (const [id, highest] of [
+      [MAX_ID], [MAX_ID, 0], [MAX_ID, 7], [2, MAX_ID], [2, '9007199254740992'], [2, '9'.repeat(400)],
+      ['9007199254740993'], ['99999999999999999999', 7],
+    ]) {
+      const file = fileWithOriginal(id, highest)
+      const whole = await refuses(file, {}, addBookmark('added'), files)
+      assert.deepEqual(childTitles(whole), ['Other', 'Original'])
+      await refuses(file, { bookmark_file_folder: '/Personal' }, addBookmark('added'), files)
+      const inside = await refuses(file, { bookmark_file_folder: '/Other' }, async adapter => {
+        await adapter.createFolder(newFolder(adapter.bookmarksCache.id, []))
+      }, files)
+      assert.deepEqual(childTitles(inside), ['Original'])
+
+      const renamed = create()
+      await edit(renamed, async adapter => {
+        const [other] = (await adapter.getBookmarksTree()).children
+        await adapter.updateFolder(new engine.Folder({ id: other.id, parentId: other.parentId, title: 'Renamed', location: ItemLocation.SERVER }))
+      })
+      assert.match(files[path], /<title>Renamed<\/title>/, 'changes that need no new id still work')
+    }
+  }))
+
+  test(`${name}: the last id is handed out exactly once`, () => withFileServer({ [path]: FILE }, async ({ files }) => {
+    const file = fileWithOriginal(MAX_ID - 1)
+    files[path] = file
+    await edit(create(), addBookmark('last'))
+    assert.match(files[path], new RegExp(`href="https://last\\.test/" id="${MAX_ID}"`))
+    assert.match(files[path], new RegExp(`highestId :${MAX_ID}:`))
+    await refuses(files[path], {}, addBookmark('more'), files)
+
+    const twice = await refuses(file, {}, async adapter => {
+      await addBookmark('first')(adapter)
+      await addBookmark('second')(adapter)
+    }, files)
+    assert.deepEqual(childTitles(twice), ['Other', 'Original', 'first'])
+
+    const nested = create({ bookmark_file_folder: '/A/B' })
+    const tree = nested.bookmarksCache
+    files[path] = file
+    await assert.rejects(edit(nested), { code: 47 })
+    assert.equal(files[path], file)
+    assert.equal(nested.bookmarksCache, tree, 'a path that cannot be created completely must not be started')
+    assert.equal(nested.fileTree, null)
+
+    const imported = await refuses(file, {}, adapter =>
+      adapter.bulkImportFolder(adapter.bookmarksCache.id, newFolder(0, ['one', 'two'])), files)
+    assert.deepEqual(childTitles(imported), ['Other', 'Original'])
+    files[path] = file
+    await edit(create({ bookmark_file_folder: '/Other' }), adapter =>
+      adapter.bulkImportFolder(adapter.bookmarksCache.id, newFolder(1, ['one'])))
+    assert.match(files[path], new RegExp(`href="https://one\\.test/" id="${MAX_ID}"`))
+  }))
+}
+
+test('ids stay unique when creations and imports overlap or fail', () =>
+  withFileServer({ [DAV_PATH]: FILE }, () => edit(webdav(), async adapter => {
+    const { id: root } = adapter.bookmarksCache
+    const [first, second] = await Promise.all([1, 2].map(() => adapter.createFolder(newFolder(root, []))))
+    await assert.rejects(adapter.createFolder(newFolder('missing', [])), { code: 1 })
+    await assert.rejects(addBookmarkTo('missing')(adapter), { code: 1 })
+    await Promise.all([
+      adapter.bulkImportFolder(first, newFolder(root, ['a', 'b', 'c'])),
+      adapter.createFolder(newFolder(root, [])),
+      adapter.bulkImportFolder(second, newFolder(root, ['d', 'e', 'f'])),
+      addBookmark('g')(adapter),
+    ])
+    const ids = []
+    collect(adapter.bookmarksCache, item => ids.push(Number(item.id)))
+    assert.equal(new Set(ids).size, ids.length, `duplicate ids: ${ids}`)
+    const allocated = ids.filter(id => id > 20).sort((a, b) => a - b)
+    assert.deepEqual(allocated, allocated.map((_, index) => 21 + index), 'a refused creation must not use up an id')
+    assert.equal(allocated.length, 10)
+  })))
+
 test('S3: weak ETags from a compressing proxy become strong for conditional writes', async () => {
   const { toStrongEtag } = engine.S3
   assert.deepEqual(['W/"a"', '"a"', undefined, ''].map(toStrongEtag), ['"a"', '"a"', null, null])
