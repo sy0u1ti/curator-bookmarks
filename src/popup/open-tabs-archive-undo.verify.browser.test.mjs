@@ -153,7 +153,7 @@ test('T18a audit self-test: missing probe / wasPageServed throw and exact expect
   assert.deepEqual(servedThrowDeps.closed, ['proxy', 'fixture'])
 })
 
-test('T18a browser E2E: strict zero-write preview/cancel/Esc, full-path & live target check, active-search view-result jump, conflict undo, and narrow viewport', async () => {
+for (const barTitle of ['书签栏', 'Bookmarks bar']) test(`T18a browser E2E (root folder "${barTitle}"): strict zero-write preview/cancel/Esc, full-path & live target check, active-search view-result jump, conflict undo, and narrow viewport`, async () => {
   await runT18aIsolatedAudit({
     runScenario: async ({ session, attachPageListeners }) => {
       const extensionId = session.extensionId
@@ -167,7 +167,8 @@ test('T18a browser E2E: strict zero-write preview/cancel/Esc, full-path & live t
           { id: 604, windowId: 9, title: '架构设计重复页', url: 'https://arch.example.test/design', active: false, pinned: false, groupId: -1 },
           { id: 605, windowId: 9, title: 'Extensions', url: 'chrome://extensions', active: false, pinned: false, groupId: -1 }
         ],
-        groups: [{ id: 77, title: '性能专项' }]
+        groups: [{ id: 77, title: '性能专项' }],
+        barTitle
       })
 
       await popup.setViewportSize({ width: 800, height: 640 })
@@ -192,8 +193,9 @@ test('T18a browser E2E: strict zero-write preview/cancel/Esc, full-path & live t
           url: 'https://product.example.test/ref'
         })
         await chrome.storage.local.set({ curatorBookmarkOnboardingState: { completed: true } })
-        return { deptAId: deptA.id, techAId: techA.id, techBId: techB.id, preExistingBmId: preExistingBm.id }
+        return { barTitle: bar.title, deptAId: deptA.id, techAId: techA.id, techBId: techB.id, preExistingBmId: preExistingBm.id }
       })
+      assert.equal(seeded.barTitle, barTitle)
       await popup.reload({ waitUntil: 'domcontentloaded' })
       await popup.locator('#popup-open-tabs-toggle').waitFor({ state: 'visible', timeout: 10_000 })
       await popup.locator('#popup-open-tabs-toggle').click()
@@ -367,11 +369,11 @@ test('T18a browser E2E: strict zero-write preview/cancel/Esc, full-path & live t
       }
       assert.equal(
         await popup.locator('[data-archive-preview-target="true"]').textContent(),
-        '目标位置：书签栏 > 研究部 > 技术研究'
+        `目标位置：${barTitle} > 研究部 > 技术研究`
       )
       assert.equal(
         await popup.locator('[data-archive-preview-structure="true"]').textContent(),
-        '将直接把 1 条书签存入「书签栏 > 研究部 > 技术研究」，不额外新建子文件夹。'
+        `将直接把 1 条书签存入「${barTitle} > 研究部 > 技术研究」，不额外新建子文件夹。`
       )
 
       // Rename target folder while preview is open -> 1st confirm MUST NOT write, must refresh path & show T18A_PREVIEW_TARGET_CHANGED_HINT
@@ -388,11 +390,11 @@ test('T18a browser E2E: strict zero-write preview/cancel/Esc, full-path & live t
       )
       assert.equal(
         await popup.locator('[data-archive-preview-target="true"]').textContent(),
-        '目标位置：书签栏 > 研究部 > 核心技术研究'
+        `目标位置：${barTitle} > 研究部 > 核心技术研究`
       )
       assert.equal(
         await popup.locator('[data-archive-preview-target-changed="true"]').textContent(),
-        '目标文件夹名称或路径已更新为「书签栏 > 研究部 > 核心技术研究」，已刷新预览，请确认无误后再次点击「确认归档」。'
+        `目标文件夹名称或路径已更新为「${barTitle} > 研究部 > 核心技术研究」，已刷新预览，请确认无误后再次点击「确认归档」。`
       )
 
       // 2nd confirm writes cleanly with updated full path
@@ -403,7 +405,7 @@ test('T18a browser E2E: strict zero-write preview/cancel/Esc, full-path & live t
       })
       assert.equal(
         await popup.locator('[data-archive-feedback-message="true"]').textContent(),
-        '已归档 1 个标签页到「书签栏 > 研究部 > 核心技术研究」'
+        `已归档 1 个标签页到「${barTitle} > 研究部 > 核心技术研究」`
       )
       const existingBeforeUndo = await popup.evaluate(
         async (id) => (await chrome.bookmarks.getChildren(id)).map((c) => c.title),
@@ -473,7 +475,7 @@ test('T18a browser E2E: strict zero-write preview/cancel/Esc, full-path & live t
       await popup.locator('#popup-open-tabs-archive-preview').waitFor({ state: 'visible', timeout: 5_000 })
       assert.equal(
         await popup.locator('[data-archive-preview-target="true"]').textContent(),
-        '目标位置：书签栏 > 产品部 > 技术研究'
+        `目标位置：${barTitle} > 产品部 > 技术研究`
       )
       const createCountBeforeDeleteConfirm = await popup.evaluate(() => window.__t18a.calls.bookmarksCreate)
       await popup.evaluate(async (id) => {

@@ -333,9 +333,9 @@ export function createMockHarnessDeps({
   }
 }
 
-export async function installT18aPopupMocks(page, { tabs, groups = [] }) {
+export async function installT18aPopupMocks(page, { tabs, groups = [], barTitle = '' }) {
   await page.addInitScript(
-    ({ initialTabs, initialGroups }) => {
+    ({ initialTabs, initialGroups, barTitle }) => {
       const liveTabs = initialTabs.map((t) => ({ ...t }))
       const liveGroups = initialGroups.map((g) => ({ ...g }))
       const calls = {
@@ -424,7 +424,13 @@ export async function installT18aPopupMocks(page, { tabs, groups = [] }) {
         const origRemoveTree = chrome.bookmarks.removeTree.bind(chrome.bookmarks)
         const origUpdate = chrome.bookmarks.update.bind(chrome.bookmarks)
         const origMove = chrome.bookmarks.move.bind(chrome.bookmarks)
-        const origGetTree = chrome.bookmarks.getTree.bind(chrome.bookmarks)
+        const nativeGetTree = chrome.bookmarks.getTree.bind(chrome.bookmarks)
+        // The browser names its root folders in its own language; barTitle pins that name on any machine.
+        const withBarTitle = (tree) => {
+          if (barTitle) tree[0].children[0].title = barTitle
+          return tree
+        }
+        const origGetTree = (cb) => cb ? nativeGetTree((tree) => cb(withBarTitle(tree))) : nativeGetTree().then(withBarTitle)
 
         chrome.bookmarks.getTree = (cb) => {
           if (faults.failGetTreeOnce) {
@@ -511,6 +517,6 @@ export async function installT18aPopupMocks(page, { tabs, groups = [] }) {
         }
       }
     },
-    { initialTabs: tabs, initialGroups: groups }
+    { initialTabs: tabs, initialGroups: groups, barTitle }
   )
 }
