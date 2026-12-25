@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import {
+  holdMenuExit,
   isDisclosureSettled,
   measureFormLayout,
   runDomainRulesAuditLifecycle,
@@ -8,6 +9,7 @@ import {
 } from './domain-rules-semantics-harness.mjs'
 
 const RULES_STORAGE_KEY = 'curatorBookmarkRoutingRules'
+const MENU_EXIT_LIMIT_MS = 30_000
 
 async function seedRulesAndBookmarks(page, { rules, bookmarks }) {
   return page.evaluate(
@@ -87,19 +89,7 @@ async function holdOpeningDisclosure(page, open) {
 async function reopenAsMenuExitEnds(page, trigger, option) {
   await trigger.click()
   await option.waitFor({ state: 'visible' })
-  await page.evaluate(() => {
-    const popup = document.querySelector('.base-select-popup')
-    window.__menuExit = new Promise((resolve) => {
-      const hold = () => {
-        if (!popup.isConnected) return void resolve([])
-        const exits = popup.hasAttribute('data-ending-style') ? popup.getAnimations() : []
-        if (!exits.length) return void requestAnimationFrame(hold)
-        exits.forEach((item) => item.pause())
-        resolve(exits)
-      }
-      hold()
-    })
-  })
+  await page.locator('.base-select-popup').evaluate(holdMenuExit, MENU_EXIT_LIMIT_MS)
   await option.click()
   const held = await trigger.evaluate(async (button) => {
     const exits = await window.__menuExit

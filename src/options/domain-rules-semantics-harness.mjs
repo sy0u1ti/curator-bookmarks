@@ -287,3 +287,31 @@ export function measureFormLayout(form, selectors) {
     }]
   })), Object.entries(selectors))
 }
+
+/** Runs in the page: pauses the menu's exit once it starts as `window.__menuExit`, which rejects after `limitMs`. */
+export function holdMenuExit(popup, limitMs) {
+  window.__menuExit = new Promise((resolve, reject) => {
+    let frame = 0
+    const limit = setTimeout(() => {
+      cancelAnimationFrame(frame)
+      reject(new Error(`The menu did not start an animated exit within ${limitMs}ms`))
+    }, limitMs)
+    const settle = (exits) => {
+      clearTimeout(limit)
+      resolve(exits)
+    }
+    const hold = () => {
+      if (!popup.isConnected) return settle([])
+      const exits = popup.hasAttribute('data-ending-style') ? popup.getAnimations() : []
+      if (!exits.length) {
+        frame = requestAnimationFrame(hold)
+        return
+      }
+      exits.forEach((item) => item.pause())
+      settle(exits)
+    }
+    hold()
+  })
+  // The awaiting evaluate reports the rejection; this only avoids a duplicate unhandled one.
+  window.__menuExit.catch(() => {})
+}
