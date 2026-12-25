@@ -874,6 +874,53 @@ test('T18a R4: any malformed folder child stops the undo before another folder i
   }
 })
 
+test('T18a R3: undo validates bookmark urls on Chrome 116, which has no URL.canParse', async () => {
+  const mod = await loadModules()
+  const record = { folderId: 's', folderTitle: 'Snap', createdBookmarks: [], createdFolderIds: ['s', 'g1', 'g2'] }
+  const cases = [
+    ...['https://example.org/', 'chrome://extensions/', 'file:///C:/a.html', 'about:blank', 'javascript:void(0)', 'data:text/plain,a', 'ftp://a.test/']
+      .map((url) => ({ url, status: 'conflict-protected', reads: ['g2', 'g1', 's'], removed: ['g1'], retained: ['s', 'g2'] })),
+    { url: 'not a url', status: 'failed', reads: ['g2'], removed: [], retained: ['s', 'g1', 'g2'] }
+  ]
+  const prevChrome = globalThis.chrome
+  const canParse = Object.getOwnPropertyDescriptor(URL, 'canParse')
+  try {
+    Object.defineProperty(URL, 'canParse', { ...canParse, value: undefined })
+    for (const expected of cases) {
+      for (const mode of ['chrome', 'injected']) {
+        const reads = []
+        const removed = []
+        const childrenOf = (id) => {
+          reads.push(id)
+          if (id === 'g2') return [{ id: 'b', parentId: 'g2', title: 'B', url: expected.url }]
+          return id === 's' ? [{ id: 'g2', parentId: 's', title: 'G2' }] : []
+        }
+        globalThis.chrome = {
+          runtime: {},
+          bookmarks: {
+            getChildren: (id, cb) => cb(childrenOf(id)),
+            remove: (id, cb) => { removed.push(id); cb() }
+          }
+        }
+        const deps = mode === 'injected'
+          ? { getChildren: async (id) => childrenOf(id), removeBookmark: async (id) => { removed.push(id) } }
+          : undefined
+        const result = await mod.undoOpenTabsArchive(record, deps)
+        const label = `${mode} ${expected.url}`
+        assert.equal(result.status, expected.status, label)
+        if (expected.status === 'failed') assert.equal(result.message, mod.T18A_COPY.T18A_UNDO_FAIL, label)
+        assert.deepEqual(reads, expected.reads, label)
+        assert.deepEqual(removed, expected.removed, label)
+        assert.deepEqual(result.retainedFolderIds, expected.retained, label)
+      }
+    }
+  } finally {
+    Object.defineProperty(URL, 'canParse', canParse)
+    globalThis.chrome = prevChrome
+  }
+  assert.deepEqual(Object.getOwnPropertyDescriptor(URL, 'canParse'), canParse)
+})
+
 test('T18a R4: a folder-only receipt reports later user content as protected, not as edited archive bookmarks', async () => {
   const mod = await loadModules()
   const kept = [{ id: 'mine', parentId: 'f1', title: '用户新增', url: 'https://mine.test/' }]

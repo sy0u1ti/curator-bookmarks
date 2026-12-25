@@ -454,6 +454,16 @@ function isValidBookmarkItemNode(
   )
 }
 
+// URL.canParse needs Chrome 120, while the manifest supports Chrome 116.
+function isParsableUrl(value: string): boolean {
+  try {
+    new URL(value)
+    return true
+  } catch {
+    return false
+  }
+}
+
 function isValidFolderChildNode(node: unknown, folderId: string): boolean {
   if (!node || typeof node !== 'object') return false
   const { id, parentId, title, url, children } = node as Record<string, unknown>
@@ -464,7 +474,7 @@ function isValidFolderChildNode(node: unknown, folderId: string): boolean {
     (parentId === undefined || parentId === folderId) &&
     (url === undefined
       ? children === undefined || Array.isArray(children)
-      : typeof url === 'string' && URL.canParse(url) && children === undefined)
+      : typeof url === 'string' && isParsableUrl(url) && children === undefined)
   )
 }
 
