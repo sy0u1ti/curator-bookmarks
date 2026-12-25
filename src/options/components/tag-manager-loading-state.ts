@@ -171,3 +171,38 @@ export function deriveTagManagerPresentation(
     statusTone: input.statusMessage ? input.statusTone : 'neutral'
   }
 }
+
+interface TagManagerStorageChange {
+  oldValue?: unknown
+  newValue?: unknown
+}
+
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  return Boolean(value) && typeof value === 'object' && !Array.isArray(value)
+}
+
+function isNoOpBookmarkTagStorageChange(change: TagManagerStorageChange | undefined): boolean {
+  if (!change || !isPlainRecord(change.newValue)) return false
+  const next = change.newValue
+  if (next.migratedTo !== 'indexedDB') return false
+  if (
+    next.records !== undefined &&
+    next.records !== null &&
+    (!isPlainRecord(next.records) || Object.keys(next.records).length > 0)
+  ) {
+    return false
+  }
+  return Array.isArray(next.changedBookmarkIds) && next.changedBookmarkIds.length === 0
+}
+
+export function shouldReloadTagManagerForStorageChanges(
+  changes: Record<string, TagManagerStorageChange | undefined>,
+  areaName: string,
+  bookmarkTagIndexKey: string,
+  routingRulesKey: string
+): boolean {
+  if (areaName !== 'local') return false
+  if (Object.prototype.hasOwnProperty.call(changes, routingRulesKey)) return true
+  if (!Object.prototype.hasOwnProperty.call(changes, bookmarkTagIndexKey)) return false
+  return !isNoOpBookmarkTagStorageChange(changes[bookmarkTagIndexKey])
+}

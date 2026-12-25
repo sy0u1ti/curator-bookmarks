@@ -620,7 +620,7 @@ async function repairStaleBookmarkTagMarker(
         : latestLocal.commitSeq < idbMeta.commitSeq)
       : false
     if (stillStale) {
-      await compactBookmarkTagIndexLocalStorageWithMeta(idbMeta, activeTransaction)
+      await compactBookmarkTagIndexLocalStorageWithMeta(idbMeta, activeTransaction, [])
     }
   }
   try {

@@ -645,3 +645,127 @@ test('T19 harness: clickThemeOptionSynchronously rejects microtask-deferred them
     else globalThis.window = prevWindow
   }
 })
+
+test('T19: tag manager storage-change predicate ignores read-only migration and marker repair while reloading on every real tag or routing change', async () => {
+  const mod = await import('./components/tag-manager-loading-state.ts')
+  assert.equal(typeof mod.shouldReloadTagManagerForStorageChanges, 'function')
+
+  const TAG_KEY = 'curatorBookmarkTagIndex'
+  const RULES_KEY = 'curatorBookmarkRoutingRules'
+  const check = (changes, areaName = 'local') =>
+    mod.shouldReloadTagManagerForStorageChanges(changes, areaName, TAG_KEY, RULES_KEY)
+
+  const sampleRecord = { bookmarkId: 'bm-1', url: 'https://example.test/1', tags: ['frontend'], updatedAt: 1000 }
+  const fullLocalCopy = { version: 1, updatedAt: 1000, records: { 'bm-1': sampleRecord } }
+  const makeMarker = (overrides = {}) => ({
+    version: 1,
+    updatedAt: 1000,
+    records: {},
+    migratedTo: 'indexedDB',
+    repository: 'bookmarkTags',
+    recordCount: 1,
+    compactedAt: 1001,
+    revision: 'rev-1',
+    commitSeq: 1,
+    ...overrides
+  })
+
+  // Non-local areas and unrelated keys must never trigger a reload.
+  for (const area of ['sync', 'session', 'managed', '']) {
+    assert.equal(check({ [TAG_KEY]: { newValue: fullLocalCopy } }, area), false, `area=${area} tag change must be ignored`)
+    assert.equal(check({ [RULES_KEY]: { oldValue: [], newValue: [{ id: 'r1' }] } }, area), false, `area=${area} rules change must be ignored`)
+  }
+  assert.equal(check({}), false)
+  assert.equal(check({ curatorThemeMode: { oldValue: 'light', newValue: 'dark' } }), false)
+
+  // Read-only migration/compaction and stale-marker repair markers with zero changed IDs must be ignored across record counts.
+  for (const recordCount of [0, 1, 2, 50]) {
+    assert.equal(
+      check({ [TAG_KEY]: { oldValue: fullLocalCopy, newValue: makeMarker({ recordCount, changedBookmarkIds: [] }) } }),
+      false,
+      `migration marker with recordCount=${recordCount} must not reload`
+    )
+    assert.equal(
+      check({
+        [TAG_KEY]: {
+          oldValue: makeMarker({ recordCount, commitSeq: 1, revision: 'rev-1' }),
+          newValue: makeMarker({ recordCount, commitSeq: 2, revision: 'rev-2', updatedAt: 2000, changedBookmarkIds: [] })
+        }
+      }),
+      false,
+      `stale-marker repair with recordCount=${recordCount} must not reload`
+    )
+  }
+  for (const emptyRecords of [undefined, null, {}]) {
+    assert.equal(
+      check({ [TAG_KEY]: { oldValue: fullLocalCopy, newValue: makeMarker({ records: emptyRecords, changedBookmarkIds: [] }) } }),
+      false
+    )
+  }
+
+  // Real tag mutations, full saves/restores, clears, local fallback writes, corrupt markers, and routing changes must always reload.
+  const mustReloadCases = [
+    ['incremental upsert/delete', { [TAG_KEY]: { oldValue: makeMarker(), newValue: makeMarker({ changedBookmarkIds: ['bm-1'] }) } }],
+    ['incremental multi-id delta', { [TAG_KEY]: { oldValue: makeMarker(), newValue: makeMarker({ changedBookmarkIds: ['bm-1', 'bm-2'], recordCount: 2 }) } }],
+    ['incremental delete to zero', { [TAG_KEY]: { oldValue: makeMarker(), newValue: makeMarker({ changedBookmarkIds: ['bm-1'], recordCount: 0 }) } }],
+    ['full save/restore omitting changedBookmarkIds', { [TAG_KEY]: { oldValue: makeMarker(), newValue: makeMarker({ commitSeq: 2, revision: 'rev-2' }) } }],
+    ['full empty save omitting changedBookmarkIds', { [TAG_KEY]: { oldValue: makeMarker(), newValue: makeMarker({ recordCount: 0, commitSeq: 2 }) } }],
+    ['clear all tags via removeLocalStorage', { [TAG_KEY]: { oldValue: makeMarker(), newValue: undefined } }],
+    ['local full copy write (IDB fallback)', { [TAG_KEY]: { oldValue: undefined, newValue: fullLocalCopy } }],
+    ['local empty full copy write', { [TAG_KEY]: { oldValue: fullLocalCopy, newValue: { version: 1, updatedAt: 2000, records: {} } } }],
+    ['local copy with unexpected empty changedBookmarkIds', { [TAG_KEY]: { oldValue: fullLocalCopy, newValue: { ...fullLocalCopy, changedBookmarkIds: [] } } }],
+    ['corrupt marker with non-empty records', { [TAG_KEY]: { oldValue: fullLocalCopy, newValue: makeMarker({ records: { 'bm-1': sampleRecord }, changedBookmarkIds: [] }) } }],
+    ['corrupt marker with array records', { [TAG_KEY]: { oldValue: fullLocalCopy, newValue: makeMarker({ records: [], changedBookmarkIds: [] }) } }],
+    ['corrupt marker with non-array changedBookmarkIds', { [TAG_KEY]: { oldValue: fullLocalCopy, newValue: makeMarker({ changedBookmarkIds: null }) } }],
+    ['corrupt marker with unknown migratedTo', { [TAG_KEY]: { oldValue: fullLocalCopy, newValue: makeMarker({ migratedTo: 'other', changedBookmarkIds: [] }) } }],
+    ['corrupt null newValue', { [TAG_KEY]: { oldValue: makeMarker(), newValue: null } }],
+    ['routing rules changed alone', { [RULES_KEY]: { oldValue: [], newValue: [{ id: 'rule-1', addTags: ['auto'] }] } }],
+    ['routing rules changed alongside zero-change migration marker', {
+      [TAG_KEY]: { oldValue: fullLocalCopy, newValue: makeMarker({ changedBookmarkIds: [] }) },
+      [RULES_KEY]: { oldValue: [], newValue: [{ id: 'rule-1', addTags: ['auto'] }] }
+    }]
+  ]
+  for (const [label, changes] of mustReloadCases) {
+    assert.equal(check(changes), true, `expected reload for: ${label}`)
+  }
+})
+
+test('T19: TagManagerPanel and tag-repository wire zero-change maintenance markers consistently', async () => {
+  const [panelSource, repoSource] = await Promise.all([
+    readFile(path.resolve(process.cwd(), 'src/options/components/TagManagerPanel.tsx'), 'utf8'),
+    readFile(path.resolve(process.cwd(), 'src/shared/repositories/tag-repository.ts'), 'utf8')
+  ])
+  assert.match(
+    panelSource,
+    /shouldReloadTagManagerForStorageChanges\(\s*changes,\s*areaName,\s*STORAGE_KEYS\.bookmarkTagIndex,\s*BOOKMARK_ROUTING_RULES_STORAGE_KEY\s*\)/,
+    'TagManagerPanel handleStorageChange must filter storage changes through shouldReloadTagManagerForStorageChanges'
+  )
+
+  const repairBlock = repoSource.match(/async function repairStaleBookmarkTagMarker[\s\S]*?\n\}/)?.[0] || ''
+  assert.match(
+    repairBlock,
+    /compactBookmarkTagIndexLocalStorageWithMeta\(\s*idbMeta,\s*activeTransaction,\s*\[\]\s*\)/,
+    'repairStaleBookmarkTagMarker must pass [] as changedBookmarkIds so pure metadata maintenance does not trigger reloads'
+  )
+
+  const migrateBlock = repoSource.match(/async function migrateBookmarkTagIndexToIndexedDb[\s\S]*?\n\}/)?.[0] || ''
+  assert.match(
+    migrateBlock,
+    /compactBookmarkTagIndexLocalStorageWithMeta\(\s*committedMeta,\s*transaction,\s*\[\]\s*\)/,
+    'migrateBookmarkTagIndexToIndexedDb must pass [] as changedBookmarkIds'
+  )
+
+  const saveBlock = repoSource.match(/export async function saveBookmarkTagIndexToRepository[\s\S]*?\n\}/)?.[0] || ''
+  assert.match(
+    saveBlock,
+    /compactBookmarkTagIndexLocalStorageWithMeta\(\s*committedMeta,\s*transaction\s*\)/,
+    'saveBookmarkTagIndexToRepository must omit changedBookmarkIds so full saves always reload'
+  )
+
+  const restoreBlock = repoSource.match(/export async function restoreBookmarkTagIndexInRepositoryStrict[\s\S]*?\n\}/)?.[0] || ''
+  assert.match(
+    restoreBlock,
+    /compactBookmarkTagIndexLocalStorageWithMeta\(\s*committedMeta,\s*transaction\s*\)/,
+    'restoreBookmarkTagIndexInRepositoryStrict must omit changedBookmarkIds so restores always reload'
+  )
+})

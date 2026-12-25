@@ -30,6 +30,20 @@ function optionsUrl(session, hash) {
   return `${session.extensionBaseUrl}/src/options/options.html${hash}`
 }
 
+async function waitForRefreshButtonIdle(page) {
+  await page.waitForFunction(() => {
+    const buttons = [...document.querySelectorAll('#options-main button')]
+    return buttons.some((button) => {
+      const label = (
+        button.querySelector('.curator-stable-label-active .curator-stable-label-text')?.textContent ||
+        button.textContent ||
+        ''
+      ).trim()
+      return label === '刷新' && !button.disabled
+    })
+  })
+}
+
 test('T19 browser: tag manager avoids flash-0 through full release lifecycle, populates accurately, and preserves counts across silent refresh and refresh failure', async () => {
   await withIsolatedT19Session(async (session) => {
     await withManagedPage(session.context, async (page) => {
@@ -65,8 +79,22 @@ test('T19 browser: tag manager avoids flash-0 through full release lifecycle, po
         let pauseRoutingReads = true
         let failNextRoutingRead = false
         let pendingGates = []
+        let routingReadCount = 0
         let pausedCount = 0
         let failedCount = 0
+        const migrationEvents = []
+
+        chrome.storage.onChanged.addListener((changes, areaName) => {
+          if (areaName !== 'local') return
+          const tagChange = changes.curatorBookmarkTagIndex
+          if (tagChange?.newValue?.migratedTo === 'indexedDB') {
+            migrationEvents.push({
+              changedBookmarkIds: Array.isArray(tagChange.newValue.changedBookmarkIds)
+                ? [...tagChange.newValue.changedBookmarkIds]
+                : null
+            })
+          }
+        })
 
         window.__t19PauseNextRoutingRead = () => {
           pauseRoutingReads = true
@@ -74,8 +102,10 @@ test('T19 browser: tag manager avoids flash-0 through full release lifecycle, po
         window.__t19FailNextRoutingRead = () => {
           failNextRoutingRead = true
         }
+        window.__t19GetRoutingReadCount = () => routingReadCount
         window.__t19GetPausedCount = () => pausedCount
         window.__t19GetFailedCount = () => failedCount
+        window.__t19GetMigrationEvents = () => migrationEvents.map((event) => ({ ...event }))
         window.__t19ReleaseTagsLoad = () => {
           window.__t19SamplePhase = 'post-release'
           pauseRoutingReads = false
@@ -93,6 +123,7 @@ test('T19 browser: tag manager avoids flash-0 through full release lifecycle, po
                 ? Object.keys(keys)
                 : []
           const touchesRules = keyList.includes('curatorBookmarkRoutingRules')
+          if (touchesRules) routingReadCount += 1
           if (touchesRules && failNextRoutingRead) {
             failNextRoutingRead = false
             failedCount += 1
@@ -280,6 +311,19 @@ test('T19 browser: tag manager avoids flash-0 through full release lifecycle, po
       assert.ok(fullLifecycle.text.includes('architecture'))
       assert.ok(fullLifecycle.text.includes('automation'))
 
+      await waitForRefreshButtonIdle(page)
+      await page.waitForFunction(() => window.__t19GetMigrationEvents().length >= 1)
+
+      const afterInitialMigration = await page.evaluate(() => ({
+        migrationEvents: window.__t19GetMigrationEvents(),
+        routingReadCount: window.__t19GetRoutingReadCount(),
+        pausedCount: window.__t19GetPausedCount()
+      }))
+      assert.equal(afterInitialMigration.migrationEvents.length, 1, 'initial load must migrate legacy local tag index once')
+      assert.deepEqual(afterInitialMigration.migrationEvents[0].changedBookmarkIds, [])
+      assert.equal(afterInitialMigration.routingReadCount, 1, 'initial-load migration must not trigger a second loadInventory')
+      assert.equal(afterInitialMigration.pausedCount, 1, 'initial-load migration must not swallow an extra pause gate')
+
       const beforeRefreshCount = await page.evaluate(() => {
         window.__t19PauseNextRoutingRead()
         return window.__t19GetPausedCount()
@@ -296,14 +340,21 @@ test('T19 browser: tag manager avoids flash-0 through full release lifecycle, po
           ])
         )
         const badgeText = (main.querySelector('[data-tag-list-badge="true"]')?.textContent || '').trim()
-        return { metrics, badgeText }
+        return {
+          metrics,
+          badgeText,
+          routingReadCount: window.__t19GetRoutingReadCount(),
+          pausedCount: window.__t19GetPausedCount()
+        }
       })
       assert.equal(duringSilentRefresh.metrics.total, '3', 'silent refresh must keep real total count')
       assert.equal(duringSilentRefresh.metrics.tagged, '2', 'silent refresh must keep real tagged count')
       assert.equal(duringSilentRefresh.badgeText, '3 个标签', 'silent refresh must not revert badge to placeholder')
+      assert.equal(duringSilentRefresh.routingReadCount, 2)
+      assert.equal(duringSilentRefresh.pausedCount, 2)
 
       await page.evaluate(() => window.__t19ReleaseTagsLoad())
-      await page.locator('#options-main button', { hasText: '刷新' }).waitFor({ state: 'visible' })
+      await waitForRefreshButtonIdle(page)
 
       // Verify post-loaded refresh failure preserves populated list, real counts, and hides raw English errors.
       const beforeFailedCount = await page.evaluate(() => {
@@ -313,6 +364,7 @@ test('T19 browser: tag manager avoids flash-0 through full release lifecycle, po
       await page.locator('#options-main button', { hasText: '刷新' }).click()
       await page.waitForFunction((prev) => window.__t19GetFailedCount() > prev, beforeFailedCount)
       await page.locator('#options-main [role="alert"] .curator-status-message-live').waitFor({ state: 'visible' })
+      await waitForRefreshButtonIdle(page)
 
       const afterRefreshFailure = await page.evaluate(() => {
         const main = document.querySelector('#options-main')
@@ -330,7 +382,10 @@ test('T19 browser: tag manager avoids flash-0 through full release lifecycle, po
           liveAlertText,
           text: main.textContent || '',
           hasErrorCard: Boolean(main.querySelector('[data-tag-manager-state="error"]')),
-          hasEmptyCard: Boolean(main.querySelector('[data-tag-manager-state="empty"]'))
+          hasEmptyCard: Boolean(main.querySelector('[data-tag-manager-state="empty"]')),
+          routingReadCount: window.__t19GetRoutingReadCount(),
+          pausedCount: window.__t19GetPausedCount(),
+          failedCount: window.__t19GetFailedCount()
         }
       })
 
@@ -347,6 +402,9 @@ test('T19 browser: tag manager avoids flash-0 through full release lifecycle, po
       assert.equal(afterRefreshFailure.liveAlertText, T19_LOAD_ERROR_DESC)
       assert.ok(!afterRefreshFailure.liveAlertText.includes('RAW_BACKGROUND_REFRESH_ENGLISH_ERROR_999'), 'live alert must never leak raw English message')
       assert.ok(!afterRefreshFailure.text.includes('RAW_BACKGROUND_REFRESH_ENGLISH_ERROR_999'), 'refresh error must never leak raw English message')
+      assert.equal(afterRefreshFailure.routingReadCount, 3)
+      assert.equal(afterRefreshFailure.pausedCount, 2)
+      assert.equal(afterRefreshFailure.failedCount, 1)
     })
   })
 })
