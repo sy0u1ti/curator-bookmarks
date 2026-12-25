@@ -773,6 +773,25 @@ test('T14a E2E in isolated headless Ego: recycle restore handoff, batch boundari
       await failedRow.getByRole('alert').getByText('操作失败，请重试。', { exact: true }).waitFor({ state: 'visible' })
       assert.doesNotMatch(await page.locator('body').innerHTML(), /RAW_MOVE_FAILED_ERROR/)
 
+      const failNextLookup = () => testedWorker.evaluate(() => {
+        const { get, getTree } = chrome.bookmarks
+        chrome.bookmarks.get = () => { chrome.bookmarks.get = get; throw new Error('RAW_GET_FAILURE') }
+        chrome.bookmarks.getTree = () => { chrome.bookmarks.getTree = getTree; throw new Error('RAW_TREE_FAILURE') }
+      })
+      await failNextLookup()
+      await moveAnalyzingRow('读取正文阶段书签')
+      await page.waitForFunction(() => document.querySelector('#inbox [role="alert"] .curator-status-message-content')?.textContent === '操作失败，请重试。')
+      assert.doesNotMatch(await page.locator('body').innerHTML(), /RAW_/)
+
+      await moveAnalyzingRow('读取正文阶段书签')
+      const movedToast = page.locator('[data-toast-id]').filter({ hasText: COPY.analyzingMovedToast('后端资料') })
+      await failNextLookup()
+      await movedToast.getByRole('button', { name: '撤销', exact: true }).click()
+      const undoFailedToast = page.locator('[data-toast-id]').filter({ hasText: '撤销失败，请重试。' })
+      await undoFailedToast.waitFor({ state: 'visible' })
+      assert.doesNotMatch(await page.locator('body').innerHTML(), /RAW_/)
+      await undoFailedToast.getByRole('button', { name: '关闭通知', exact: true }).click()
+
       await testedWorker.evaluate(() => {
         const set = chrome.storage.local.set
         chrome.storage.local.set = function (payload, ...rest) {

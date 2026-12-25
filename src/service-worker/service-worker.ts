@@ -1,6 +1,6 @@
 import { installFolderIndexer } from './folder-indexer.js'
 import { scheduleAlarmSafely, scheduleBackgroundAlarmSafely } from './alarm-scheduling.js'
-import { beginInboxAnalysis, commitGuardedInboxAnalysis, currentAnalysisOf, recordGuardedInboxAnalysisFailure, registerActiveInboxAnalysis, updateGuardedInboxAnalysisStage } from './inbox-analysis-guard.js'
+import { beginInboxAnalysis, commitGuardedInboxAnalysis, currentAnalysisOf, isCurrentInboxAnalysis, recordGuardedInboxAnalysisFailure, registerActiveInboxAnalysis, updateGuardedInboxAnalysisStage } from './inbox-analysis-guard.js'
 import { formatInboxAnalysisFailure } from '../shared/inbox-error-copy.js'
 import {
   buildClassificationRequest,
@@ -193,7 +193,7 @@ import { shouldReuseBookmarkForSave } from './save-guards.js'
 import { collectRemovedBookmarkIds, createBookmarkRemovalQueue } from './bookmark-removal-queue.js'
 import { undoInboxAutoMove } from './inbox-undo.js'
 import { reviewInboxItem } from './inbox-review.js'
-import { isInboxItemPending, settleRemovedInboxItems } from '../shared/inbox.js'
+import { settleRemovedInboxItems } from '../shared/inbox.js'
 import { shouldAnalyzeInbox } from '../shared/inbox-workflow.js'
 import { registerModelsDevSync } from './models-dev-service.js'
 import { registerBookmarkSync } from './bookmark-sync-service.js'
@@ -2957,11 +2957,15 @@ async function processAutoAnalyzeQueueEntry(entry: AutoAnalyzeQueueEntry): Promi
 
   try {
     inboxItem = await beginInboxAnalysis(entry.bookmarkId)
+    if (inboxItem && inboxItem.status !== 'analyzing') {
+      await removeAutoAnalyzeQueueEntry(entry)
+      return
+    }
     await persistAutoAnalyzeStatus({
       status: 'processing', bookmarkId: entry.bookmarkId, url: entry.url,
       title: entry.title || '新增书签', createdAt: entry.createdAt, detail: '正在读取网页内容，整理标签和命名。'
     }).catch((error) => { console.warn('[Curator] 自动分析处理中状态写入失败', error) })
-    await runAutoAnalysisForBookmark(entry)
+    await runAutoAnalysisForBookmark(entry, inboxItem)
     await removeAutoAnalyzeQueueEntry(entry)
   } catch (error) {
     const message = formatInboxAnalysisFailure(error)
@@ -3009,11 +3013,6 @@ async function getAutoAnalyzeFolders() {
   return folders
 }
 
-async function isCurrentInboxCapture(item: InboxItem): Promise<boolean> {
-  const current = await findInboxItemByBookmarkId(item.bookmarkId)
-  return current?.captureId === item.captureId && isInboxItemPending(current)
-}
-
 async function leaveInboxForReview(item: InboxItem | null, reason = '已按设置保留在待整理，未调用 AI。'): Promise<void> {
   if (item?.status !== 'analyzing') return
   await updateInboxItem(item.bookmarkId, {
@@ -3049,6 +3048,7 @@ async function stopOutdatedAnalysis(
 }
 
 async function readQueuedBookmark(entry: AutoAnalyzeQueueEntry, inboxItem: InboxItem | null) {
+  if (inboxItem && !await isCurrentInboxAnalysis(inboxItem)) return null
   const bookmark = await getBookmarkById(entry.bookmarkId)
   if (!bookmark?.url) {
     await stopOutdatedAnalysis(entry, inboxItem, '原书签已删除或不可用，自动分析已停止。')
@@ -3066,16 +3066,16 @@ async function readQueuedBookmark(entry: AutoAnalyzeQueueEntry, inboxItem: Inbox
   return bookmark
 }
 
-async function runAutoAnalysisForBookmark(entry: AutoAnalyzeQueueEntry): Promise<void> {
+async function runAutoAnalysisForBookmark(entry: AutoAnalyzeQueueEntry, startedInboxItem?: InboxItem | null): Promise<void> {
   const bookmarkId = entry.bookmarkId
   const [inboxItem, settings, snapshotSettings] = await Promise.all([
-    findInboxItemByBookmarkId(bookmarkId),
+    startedInboxItem === undefined ? findInboxItemByBookmarkId(bookmarkId) : startedInboxItem,
     loadAutoAnalyzeSettings(),
     loadContentSnapshotSettings()
   ])
   const shouldSnapshot = Boolean(snapshotSettings?.enabled && snapshotSettings.autoCaptureOnBookmarkCreate)
   const inboxPolicy = inboxItem ? await loadInboxSettings() : null
-  if (inboxItem && !isInboxItemPending(inboxItem)) return
+  if (inboxItem && !await isCurrentInboxAnalysis(inboxItem)) return
   const shouldUploadToAi = (inboxPolicy ? shouldAnalyzeInbox(inboxPolicy) : settings.autoAnalyzeBookmarks) &&
     hasUsableAiSettings(settings) &&
     !snapshotSettings?.localOnlyNoAiUpload
@@ -3102,7 +3102,7 @@ async function runAutoAnalysisForBookmark(entry: AutoAnalyzeQueueEntry): Promise
   const bookmarkUrlDecision = assessSensitiveExternalUrl(bookmark.url)
   if (bookmarkUrlDecision.sensitive) {
     const error = formatInboxAnalysisFailure({ code: 'sensitive_url' })
-    if (inboxItem) await recordGuardedInboxAnalysisFailure(inboxItem, error)
+    if (inboxItem && !await recordGuardedInboxAnalysisFailure(inboxItem, error)) return
     await persistAutoAnalyzeStatus({
       status: 'failed', bookmarkId, url: entry.url, title: entry.title || '新增书签',
       error, createdAt: entry.createdAt, detail: '自动分析已按敏感 URL 保护跳过。'
@@ -3186,10 +3186,9 @@ async function commitAutoAnalysisBody(
   analysis: AutoAnalysis,
   recommendation: AutoFolderRecommendation | null
 ): Promise<void> {
-  const { entry, bookmark, bookmarkRecord, inboxItem, requestSettingsGeneration } = analysis
+  const { entry, bookmark, bookmarkRecord, requestSettingsGeneration } = analysis
   const { bookmarkId } = entry
   throwIfAutoAiSettingsChanged(requestSettingsGeneration)
-  if (inboxItem && !await isCurrentInboxCapture(inboxItem)) return
   const latestBookmark = await getBookmarkById(bookmarkId)
   throwIfAutoAiSettingsChanged(requestSettingsGeneration)
   if (!latestBookmark?.url) {
@@ -4381,7 +4380,6 @@ async function requestAutoClassification({
       context: buildPageContextForAi(pageContext, { mainTextLimit: 4200 })
     }, candidates)
     await assertAiFolderUploadAllowed(candidates.length > 0)
-    if (inboxItem && !await isCurrentInboxCapture(inboxItem)) return null
     if (!await readQueuedBookmark(entry, inboxItem)) return null
     if (inboxItem && !await updateGuardedInboxAnalysisStage(inboxItem, 'requesting-ai')) return null
     controller.signal.throwIfAborted()

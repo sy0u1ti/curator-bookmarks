@@ -24,6 +24,14 @@ export function currentAnalysisOf(item: InboxItem) {
   return { captureId: item.captureId, expectedAnalysisVersion: item.analysisVersion ?? 0, requireAnalyzing: true }
 }
 
+/** Read-only check that `item` is still the round being analyzed; a newer round never counts. */
+export async function isCurrentInboxAnalysis(item: InboxItem): Promise<boolean> {
+  const current = await findInboxItemByBookmarkId(item.bookmarkId)
+  return current?.captureId === item.captureId &&
+    current.status === 'analyzing' &&
+    (current.analysisVersion ?? 0) === (item.analysisVersion ?? 0)
+}
+
 export function registerActiveInboxAnalysis(bookmarkId: string, controller: AbortController): () => void {
   activeControllers.set(bookmarkId, controller)
   return () => {
@@ -40,12 +48,12 @@ export function beginInboxAnalysis(bookmarkId: string): Promise<InboxItem | null
   return withInboxAnalysisAtomicLock(bookmarkId, async () => {
     const item = await findInboxItemByBookmarkId(bookmarkId)
     if (!item || !isInboxItemPending(item) || item.status === 'analyzing') return item
-    return updateInboxItem(bookmarkId, {
+    return await updateInboxItem(bookmarkId, {
       status: 'analyzing',
       analysisStage: 'queued',
       analysisVersion: (item.analysisVersion ?? 0) + 1,
       lastError: ''
-    }, item.captureId)
+    }, item.captureId) ?? item
   })
 }
 
@@ -56,12 +64,7 @@ export async function commitGuardedInboxAnalysis(item: InboxItem | null, commit:
     return true
   }
   return withInboxAnalysisAtomicLock(item.bookmarkId, async () => {
-    const current = await findInboxItemByBookmarkId(item.bookmarkId)
-    if (
-      current?.captureId !== item.captureId ||
-      current.status !== 'analyzing' ||
-      (current.analysisVersion ?? 0) !== (item.analysisVersion ?? 0)
-    ) return false
+    if (!await isCurrentInboxAnalysis(item)) return false
     await commit()
     return true
   })

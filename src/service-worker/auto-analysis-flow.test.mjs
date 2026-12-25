@@ -27,7 +27,7 @@ const bundle = await build({
       "import { classifyInboxAnalysisFailure, formatInboxAnalysisFailure } from '../shared/inbox-error-copy.js'",
       guard,
       "import { extractDomain } from '../shared/text.js'",
-      section('let autoAnalyzeFolders:', 'function scheduleAutoAnalyzeQueueProcessing'),
+      section('async function processAutoAnalyzeQueueEntry(', 'function scheduleAutoAnalyzeQueueProcessing'),
       section('function buildAutoBookmarkRecord(', 'async function buildAutoPageContext('),
       section('async function requestAutoClassification(', 'function normalizeBookmarkAddHistoryEntries('),
       section('function cleanText(', 'function getErrorMessage('),
@@ -35,7 +35,7 @@ const bundle = await build({
       section('async function ensureBookmarkFolderPath(', 'function getBookmarkTree('),
       section('function isSameAutoAnalyzeJob(', 'interface PendingQueueUpdate'),
       section('function normalizeAutoAnalyzeQueue(', 'function pruneAutoAnalyzeQueue('),
-      'export { findSupportedFolder, runAutoAnalysisForBookmark, invalidateAutoAnalyzeFolders, chooseAutoFolderRecommendation, planAutoOrganization, removeAutoAnalyzeQueueEntry, markAutoAnalyzeQueueEntryFailed, normalizeAutoAnalyzeQueue }'
+      'export { findSupportedFolder, processAutoAnalyzeQueueEntry, runAutoAnalysisForBookmark, invalidateAutoAnalyzeFolders, chooseAutoFolderRecommendation, planAutoOrganization, removeAutoAnalyzeQueueEntry, markAutoAnalyzeQueueEntryFailed, normalizeAutoAnalyzeQueue }'
     ].join('\n'),
     loader: 'ts',
     resolveDir: fileURLToPath(new URL('.', import.meta.url))
@@ -365,6 +365,87 @@ test('a manual move, its undo and a retried round survive every late exit of the
       assert.deepEqual(await inbox.findInboxItemByBookmarkId(entry.bookmarkId), expected, `${outcome}/${exit}`)
     }
   }
+})
+
+test('a queued job never adopts the round that replaced its own while it was starting', async () => {
+  for (const outcome of ['moved', 'undone', 'retried']) {
+    for (const phase of ['status', 'settings']) {
+      for (const exit of ['disabled', 'snapshot', 'failed', 'sensitive', 'classified']) {
+        const label = [outcome, phase, exit].join('/')
+        const state = fixture()
+        const { api, environment, bookmark, entry, calls } = state
+        const inbox = useRealInbox(state)
+        await inbox.capture()
+        const replacement = { ...entry, createdAt: 2 }
+        let queue = [entry]
+        let expected = null
+        const replaceRound = async () => {
+          if (expected) return
+          await inbox.updateInboxItem(entry.bookmarkId, { status: 'moved', analysisVersion: 2, lastError: '' })
+          if (outcome === 'moved') bookmark.parentId = 'dev'
+          else await inbox.updateInboxItem(entry.bookmarkId, { status: 'undone', lastError: '' })
+          if (outcome === 'retried') {
+            await inbox.updateInboxItem(entry.bookmarkId, { status: 'analyzing', analysisStage: 'queued', analysisVersion: 3, lastError: '' })
+            queue = [replacement]
+          }
+          expected = await inbox.findInboxItemByBookmarkId(entry.bookmarkId)
+        }
+        Object.assign(environment, {
+          AUTO_ANALYZE_QUEUE_WATCHDOG_MS: 1,
+          AUTO_ANALYZE_QUEUE_MAX_ATTEMPTS: 3,
+          AUTO_ANALYZE_QUEUE_RETRY_MS: 1,
+          autoClassifyInFlight: new Set(),
+          scheduleAutoAnalyzeQueueAlarm: () => {},
+          scheduleNextAutoAnalyzeQueueWake: () => {},
+          isRetryableAutoAnalyzeError: () => true,
+          getErrorMessage: String,
+          console: { ...console, warn: () => {} },
+          updateAutoAnalyzeQueue: async (update) => queue = update(queue),
+          loadContentSnapshotSettings: async () => ({ enabled: exit === 'snapshot', autoCaptureOnBookmarkCreate: true }),
+          persistAutoAnalyzeStatus: async (status) => {
+            calls.status.push(status)
+            if (phase === 'status') await replaceRound()
+          }
+        })
+        const settings = { autoAnalyzeBookmarks: true }
+        environment.loadAutoAnalyzeSettings = async () => {
+          if (phase === 'settings') await replaceRound()
+          return settings
+        }
+        if (exit === 'disabled' || exit === 'snapshot') environment.loadCurrentAutoAnalyzeRequestSettings = async () => null
+        if (exit === 'failed') environment.containsHostPermission = async () => false
+        if (exit === 'sensitive') environment.assessSensitiveExternalUrl = () => ({ sensitive: true })
+        await api.processAutoAnalyzeQueueEntry(entry)
+
+        const current = await inbox.findInboxItemByBookmarkId(entry.bookmarkId)
+        assert.deepEqual(current, expected, label)
+        if (outcome === 'retried') {
+          assert.deepEqual([current.status, current.analysisStage, current.analysisVersion, current.lastError || ''], ['analyzing', 'queued', 3, ''], label)
+        }
+        assert.deepEqual(queue, outcome === 'retried' ? [replacement] : [], label)
+        assert.deepEqual(calls.status.map((status) => status.status), ['processing'], label)
+        assert.deepEqual([calls.ai, calls.snapshots, calls.tags.length, calls.moves.length], [0, 0, 0, 0], label)
+      }
+    }
+  }
+})
+
+test('a queued job whose capture is already settled is dropped without announcing work', async () => {
+  const state = fixture()
+  const { api, environment, entry, calls } = state
+  const inbox = useRealInbox(state)
+  await inbox.capture()
+  await inbox.updateInboxItem(entry.bookmarkId, { status: 'kept', analysisVersion: 2, lastError: '' })
+  let queue = [entry]
+  Object.assign(environment, {
+    AUTO_ANALYZE_QUEUE_WATCHDOG_MS: 1,
+    autoClassifyInFlight: new Set(),
+    scheduleAutoAnalyzeQueueAlarm: () => {},
+    updateAutoAnalyzeQueue: async (update) => queue = update(queue)
+  })
+  await api.processAutoAnalyzeQueueEntry(entry)
+  assert.deepEqual(queue, [])
+  assert.deepEqual([calls.status.length, calls.ai, environment.autoClassifyInFlight.size], [0, 0, 0])
 })
 
 test('an abort explains a manual move and a settings change differently', async () => {

@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { readFile } from 'node:fs/promises'
 import path from 'node:path'
 import { beforeEach, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
@@ -730,5 +731,105 @@ test('T14a failed restore rollback outranks batch progress, forbids retrying and
     assert.equal(toast.getState().tone, 'error')
     assert.equal(toast.getState().actionLabel, undefined)
     assert.equal(binStoreMod.getRecycleBinState().restoreFeedback, null)
+  }
+})
+
+test('T14a review and undo failures only show known Chinese copy, never a mixed raw browser error', async () => {
+  const [{ STORAGE_KEYS }, reviewMod, clientMod, undoMod, { InboxUndoUnavailableError }, { readableInboxFailure }] = await loadTsModules([
+    'src/shared/constants.ts',
+    'src/service-worker/inbox-review.ts',
+    'src/shared/inbox-client.ts',
+    'src/service-worker/inbox-undo.ts',
+    'src/shared/inbox.ts',
+    'src/options/components/inbox-failure-copy.ts'
+  ])
+  const visible = async (operation, fallback) => {
+    try {
+      await operation
+    } catch (error) {
+      return { raw: error.message, text: readableInboxFailure(error, fallback) }
+    }
+    throw new Error('operation must fail')
+  }
+  const envelope = (task) => task().then(
+    (result) => ({ ok: true, result }),
+    (error) => ({ ok: false, error: error.message, undoUnavailable: error instanceof InboxUndoUnavailableError })
+  )
+
+  env.bookmarks.set('bm-raw', { id: 'bm-raw', parentId: 'inbox-folder', title: 'Doc', url: 'https://raw.example/', index: 0 })
+  env.storage[STORAGE_KEYS.inboxState] = {
+    version: 1,
+    folderId: 'inbox-folder',
+    items: [{
+      captureId: 'cap-raw', bookmarkId: 'bm-raw', url: 'https://raw.example/', title: 'Doc', inboxFolderId: 'inbox-folder',
+      originalParentId: 'inbox-folder', status: 'analyzing', analysisVersion: 1, createdAt: 1, updatedAt: 1
+    }]
+  }
+  const review = (folderPath) => visible(clientMod.sendInboxReview(
+    { bookmarkId: 'bm-raw', captureId: 'cap-raw', action: 'move', folderId: 'target-a', folderPath },
+    (message) => envelope(() => reviewMod.reviewInboxItem(message, {}))
+  ), '操作失败，请重试。')
+  assert.equal((await review('Bookmarks bar / 已改名')).text, '目标文件夹已变化，请重新选择目录。')
+  const failWith = (message) => (...args) => {
+    env.chromeMock.runtime.lastError = { message }
+    args.at(-1)(undefined)
+    env.chromeMock.runtime.lastError = undefined
+  }
+  env.chromeMock.bookmarks.get = failWith('RAW_GET_FAILURE')
+  env.chromeMock.bookmarks.getTree = failWith('RAW_TREE_FAILURE')
+  assert.deepEqual(await review('Bookmarks bar / 前端资料'), {
+    raw: '无法确认书签是否存在：RAW_GET_FAILURE；RAW_TREE_FAILURE',
+    text: '操作失败，请重试。'
+  })
+
+  const move = { moveId: 'm1', bookmarkId: 'b1', fromFolderId: 'inbox', toFolderId: 'dev', movedAt: 1, expiresAt: 100 }
+  const undo = (overrides, now = 2) => visible(clientMod.sendInboxUndoMove('m1', () => envelope(() => undoMod.undoInboxAutoMove({
+    loadState: async () => ({ version: 1, folderId: 'inbox', items: [], lastUndoMove: move }),
+    clearUndo: async () => true,
+    restoreUndo: async () => true,
+    getBookmark: async () => ({ id: 'b1', parentId: 'dev', title: 'Doc', url: 'https://b.example/' }),
+    moveBookmark: async () => ({ id: 'b1', parentId: 'inbox', title: 'Doc', url: 'https://b.example/' }),
+    afterMove: async () => {},
+    ...overrides
+  }, { moveId: 'm1' }, now))), '撤销失败，请重试。')
+  const fail = (message) => async () => { throw new Error(message) }
+  assert.equal((await undo({}, 200)).text, '这次移动已失效，撤销时间已过。')
+  let reads = 0
+  for (const overrides of [
+    { getBookmark: fail('无法确认书签是否存在：RAW_GET_FAILURE；RAW_TREE_FAILURE') },
+    { moveBookmark: fail('RAW_MOVE') },
+    { moveBookmark: fail('RAW_MOVE'), restoreUndo: async () => false },
+    { moveBookmark: fail('RAW_MOVE'), restoreUndo: fail('RAW_RESTORE') },
+    {
+      moveBookmark: fail('RAW_MOVE'),
+      getBookmark: async () => {
+        if (++reads > 2) throw new Error('RAW_CHECK')
+        return { id: 'b1', parentId: 'dev', title: 'Doc', url: 'https://b.example/' }
+      }
+    },
+    { afterMove: fail('RAW_AFTER_MOVE') }
+  ]) {
+    const { raw, text } = await undo(overrides)
+    assert.match(raw, /RAW_/)
+    assert.equal(text, '撤销失败，请重试。')
+  }
+})
+
+test('T14a fixed business errors of review and undo stay readable', async () => {
+  const { readableInboxFailure } = await loadTsModule('src/options/components/inbox-failure-copy.ts')
+  const known = [
+    '其他页面正在修改书签，请稍后重试。',
+    '另一项待整理操作正在进行，请稍后重试。',
+    '另一个 Curator 页面正在修改书签，请稍后重试撤销。',
+    '自动分析队列已满（最多 50 个），本书签未入队；请等待当前任务完成后重试。'
+  ]
+  for (const file of ['src/service-worker/inbox-review.ts', 'src/service-worker/inbox-undo.ts', 'src/shared/inbox-client.ts']) {
+    const source = await readFile(path.join(worktreeRoot, file), 'utf8')
+    known.push(...[...source.matchAll(/new (?:InboxUndoUnavailable)?Error\('([^']+)'\)/g)].map((match) => match[1]))
+  }
+  assert.ok(known.length > 20)
+  for (const message of known) assert.equal(readableInboxFailure(new Error(message), 'fallback'), message)
+  for (const message of ['', 'Unknown', `${known[0]} RAW`, `RAW：${known[0]}`, '自动分析队列已满（最多 RAW 个），本书签未入队；请等待当前任务完成后重试。']) {
+    assert.equal(readableInboxFailure(new Error(message), 'fallback'), 'fallback')
   }
 })

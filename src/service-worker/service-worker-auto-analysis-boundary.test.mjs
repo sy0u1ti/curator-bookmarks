@@ -84,9 +84,9 @@ assert.match(
   /maxAttempts: failureDisposition\.willRetry[\s\S]*AUTO_ANALYZE_QUEUE_MAX_ATTEMPTS[\s\S]*failureDisposition\.attempts/,
   'terminal failures must not advertise a retry that was not scheduled'
 )
+const watchdogArmed = queueProcessor.indexOf('scheduleAutoAnalyzeQueueAlarm(AUTO_ANALYZE_QUEUE_WATCHDOG_MS)')
 assert.ok(
-  queueProcessor.indexOf('scheduleAutoAnalyzeQueueAlarm(AUTO_ANALYZE_QUEUE_WATCHDOG_MS)') <
-    queueProcessor.indexOf('runAutoAnalysisForBookmark(entry)'),
+  watchdogArmed >= 0 && watchdogArmed < queueProcessor.indexOf('runAutoAnalysisForBookmark(entry, inboxItem)'),
   'a persistent watchdog alarm must be armed before long page and AI requests begin'
 )
 const queueLoop = readFunction(

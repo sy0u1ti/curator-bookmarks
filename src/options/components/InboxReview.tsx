@@ -36,6 +36,7 @@ import {
   formatRecycleTargetPath,
   T14A_HANDOFF_COPY
 } from './inbox-recycle-handoff-copy.js'
+import { readableInboxFailure } from './inbox-failure-copy.js'
 import { getInboxReviewData, refreshInboxReview, useInboxReviewData } from './inbox-review-store.js'
 import {
   OPTIONS_MODAL_ACTIONS_CLASS,
@@ -65,10 +66,6 @@ type InboxRunMessage = InboxReviewMessage | InboxUndoLastMoveMessage | InboxUndo
 type InboxReviewRunner = (message: InboxRunMessage) => Promise<string>
 type FolderOption = { value: string; label: ReactNode }
 
-function readableFailure(error: unknown, fallback: string): string {
-  return error instanceof Error && /\p{Script=Han}/u.test(error.message) ? error.message : fallback
-}
-
 export function InboxReview() {
   const { data, error } = useInboxReviewData()
   const [busy, setBusy] = useState(false)
@@ -83,7 +80,7 @@ export function InboxReview() {
 
   const run = useCallback<InboxReviewRunner>(async function run(message) {
     const undoFailure = (error: unknown) => {
-      const detail = readableFailure(error, '撤销失败，请重试。')
+      const detail = readableInboxFailure(error, '撤销失败，请重试。')
       const retry = message.type === 'inbox:undo-move' && !(error instanceof InboxUndoUnavailableError)
       showOptionsUndoToast({ title: '撤销失败', detail, tone: 'error', onUndo: retry ? async () => { await run(message) } : undefined })
     }
@@ -103,7 +100,7 @@ export function InboxReview() {
       else await sendInboxUndoLastMove()
     } catch (error) {
       console.warn('[Curator] 待整理操作失败', error)
-      failure = readableFailure(error, '操作失败，请重试。')
+      failure = readableInboxFailure(error, '操作失败，请重试。')
       if (message.type !== 'inbox:review') undoFailure(error)
     } finally {
       if (request === generation.current) {
