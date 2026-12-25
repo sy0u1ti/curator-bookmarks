@@ -25,6 +25,7 @@ import {
   type InboxState
 } from '../../shared/inbox.js'
 import { extractDomain } from '../../shared/text.js'
+import { parseDomainRulePattern } from '../../shared/domain-rule-pattern.js'
 import type { BookmarkRecord, ExtractedBookmarkData, FolderRecord } from '../../shared/types.js'
 
 const STALE_BOOKMARK_DAYS_THRESHOLD = 180
@@ -141,7 +142,7 @@ export const ROUTING_RULE_PRESETS: readonly RoutingRulePreset[] = [
 ]
 
 export async function loadPowerToolboxBookmarksOnlySnapshot(): Promise<PowerToolboxBookmarksOnlySnapshot> {
-  const tree = await getBookmarkTree()
+  const tree = await getFreshBookmarkTree()
   const extracted = extractBookmarkData(tree[0])
   return {
     extracted,
@@ -715,24 +716,14 @@ export function describeRoutingRuleCondition(
   return `${ROUTING_RULE_FIELD_LABELS[rule.field]}${ROUTING_RULE_OPERATOR_LABELS[rule.operator]}`
 }
 
-const URL_SCHEME_PATTERN = /^[a-z][a-z\d+.-]*:\/\//i
-
-/** Domain rules compare hosts, so a pasted address keeps only its host. */
+/** Domain rules compare hosts, so a pasted address keeps only its valid host. */
 export function normalizeRoutingRulePatternInput(field: RoutingRuleField, rawValue: string): string {
   const value = String(rawValue ?? '').trim()
   if (field !== 'domain' || !value) {
     return value
   }
-  const hasScheme = URL_SCHEME_PATTERN.test(value)
-  const host = hasScheme || /[/:?#]/.test(value)
-    ? extractDomain(hasScheme ? value : `https://${value}`) || value
-    : value
-  return host
-    .toLowerCase()
-    .replace(/^(?:\*\.)+/, '')
-    .replace(/^\.+/, '')
-    .replace(/^www\./, '')
-    .replace(/\.+$/, '')
+  const parsed = parseDomainRulePattern(value)
+  return parsed.valid ? parsed.normalized : value
 }
 
 function normalizeRoutingPatternKey(field: RoutingRuleField, pattern: string): string {
