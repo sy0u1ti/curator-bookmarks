@@ -376,6 +376,90 @@ test('R1 full domain boundary semantics (ports, trailing dots, lookalikes) and U
   assert.equal(matchesBookmarkRoutingRule(titleWildcard, makeBookmark('t4', 'https://a.test', 'Vue 进阶指南')), false)
 })
 
+test('R1 shadowing summaries keep every field exact for none/full/partial and re-attribute a former winner after reorder', async () => {
+  const { computeRuleShadowingSummaries } = await importTsModuleInMemory('src/options/components/domain-rules-semantics.ts')
+
+  const bookmarks = [
+    makeBookmark('b1', 'https://github.com/org/repo', 'GitHub 首页'),
+    makeBookmark('b2', 'https://docs.github.com/en/actions', 'GitHub 文档'),
+    makeBookmark('b3', 'https://docs.github.com/en/tutorial', 'GitHub 文档教程'),
+    makeBookmark('b4', 'https://react.dev/docs/tutorial', 'React 教程'),
+    makeBookmark('b5', 'https://developer.mozilla.org/docs/web', 'MDN 指南')
+  ]
+  const disabledTop = makeRule({ id: 'r-disabled', enabled: false, name: '已停用兜底', field: 'url', operator: 'contains', pattern: 'https://' })
+  const githubAll = makeRule({ id: 'r-github', name: 'GitHub 全局', field: 'domain', operator: 'contains', pattern: 'github.com' })
+  const githubDocs = makeRule({ id: 'r-docs-full', name: 'GitHub 文档', field: 'domain', operator: 'equals', pattern: 'docs.github.com' })
+  const tutorial = makeRule({ id: 'r-tutorial-partial', name: '教程聚合', field: 'title', operator: 'contains', pattern: '教程' })
+
+  const summaries = computeRuleShadowingSummaries([disabledTop, githubAll, githubDocs, tutorial], bookmarks)
+  assert.equal(summaries.has('r-disabled'), false)
+  assert.deepEqual([...summaries.keys()], ['r-github', 'r-docs-full', 'r-tutorial-partial'])
+  assert.deepEqual(summaries.get('r-github'), {
+    ruleId: 'r-github',
+    totalMatchCount: 3,
+    effectiveCount: 3,
+    shadowedCount: 0,
+    status: 'none',
+    primaryShadowingRuleId: null,
+    primaryShadowingRuleName: '',
+    shadowedBy: []
+  })
+  assert.deepEqual(summaries.get('r-docs-full'), {
+    ruleId: 'r-docs-full',
+    totalMatchCount: 2,
+    effectiveCount: 0,
+    shadowedCount: 2,
+    status: 'full',
+    primaryShadowingRuleId: 'r-github',
+    primaryShadowingRuleName: 'GitHub 全局',
+    shadowedBy: [{ ruleId: 'r-github', ruleName: 'GitHub 全局', count: 2 }]
+  })
+  assert.deepEqual(summaries.get('r-tutorial-partial'), {
+    ruleId: 'r-tutorial-partial',
+    totalMatchCount: 2,
+    effectiveCount: 1,
+    shadowedCount: 1,
+    status: 'partial',
+    primaryShadowingRuleId: 'r-github',
+    primaryShadowingRuleName: 'GitHub 全局',
+    shadowedBy: [{ ruleId: 'r-github', ruleName: 'GitHub 全局', count: 1 }]
+  })
+
+  // The narrow rule moves above the broad former winner, which must drop to partial with exact attribution.
+  const afterReorder = computeRuleShadowingSummaries([disabledTop, githubDocs, githubAll, tutorial], bookmarks)
+  assert.equal(afterReorder.has('r-disabled'), false)
+  assert.deepEqual(afterReorder.get('r-docs-full'), {
+    ruleId: 'r-docs-full',
+    totalMatchCount: 2,
+    effectiveCount: 2,
+    shadowedCount: 0,
+    status: 'none',
+    primaryShadowingRuleId: null,
+    primaryShadowingRuleName: '',
+    shadowedBy: []
+  })
+  assert.deepEqual(afterReorder.get('r-github'), {
+    ruleId: 'r-github',
+    totalMatchCount: 3,
+    effectiveCount: 1,
+    shadowedCount: 2,
+    status: 'partial',
+    primaryShadowingRuleId: 'r-docs-full',
+    primaryShadowingRuleName: 'GitHub 文档',
+    shadowedBy: [{ ruleId: 'r-docs-full', ruleName: 'GitHub 文档', count: 2 }]
+  })
+  assert.deepEqual(afterReorder.get('r-tutorial-partial'), {
+    ruleId: 'r-tutorial-partial',
+    totalMatchCount: 2,
+    effectiveCount: 1,
+    shadowedCount: 1,
+    status: 'partial',
+    primaryShadowingRuleId: 'r-docs-full',
+    primaryShadowingRuleName: 'GitHub 文档',
+    shadowedBy: [{ ruleId: 'r-docs-full', ruleName: 'GitHub 文档', count: 1 }]
+  })
+})
+
 test('R1 reorder unshadowing, R2 Blocker #5 multi-winner attribution, and R3 Blocker #4 literal template formatting', async () => {
   const semantics = await importTsModuleInMemory('src/options/components/domain-rules-semantics.ts')
 
@@ -494,6 +578,7 @@ test('R1 live preview edit/new position, truncation, sample attribution & R3 Blo
   })
   assert.equal(editFirst.effectiveCount, 2)
   assert.equal(editFirst.shadowedCount, 0)
+  assert.equal(editFirst.totalMatchCount, 2)
   assert.equal(semantics.resolveLivePreviewSummary(editFirst).text, '预计生效 2 条书签（共扫描 10 条）。')
 
   // R1: editing r-second includes only r-first, truncates at 8 of 10, and attributes sample winners.
@@ -526,6 +611,8 @@ test('R1 live preview edit/new position, truncation, sample attribution & R3 Blo
     editingRuleId: null,
     bookmarks
   })
+  assert.equal(newAllShadowed.effectiveCount, 0)
+  assert.equal(newAllShadowed.shadowedCount, 2)
   assert.equal(
     semantics.resolveLivePreviewSummary(newAllShadowed).text,
     '匹配到 2 条书签，但均会被前序规则遮蔽；保存后需上移本规则才会生效。'
@@ -537,6 +624,7 @@ test('R1 live preview edit/new position, truncation, sample attribution & R3 Blo
     editingRuleId: null,
     bookmarks
   })
+  assert.equal(enabledNone.totalMatchCount, 0)
   assert.equal(
     semantics.resolveLivePreviewSummary(enabledNone).text,
     '当前书签库中暂无匹配此条件的书签，保存后仍会对新收藏书签生效。'

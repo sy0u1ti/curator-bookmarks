@@ -17,12 +17,14 @@ async function seedRulesAndBookmarks(page, { rules, bookmarks }) {
         }
       }
       const bar = roots.find((node) => node.id === '1') || roots[0]
+      // Auto-routing only moves new bookmarks out of root folders, so a subfolder keeps sample order stable.
+      const library = await chrome.bookmarks.create({ parentId: bar.id, title: '样本库' })
       const created = []
       for (const item of bookmarksToSeed) {
-        const node = await chrome.bookmarks.create({ parentId: bar.id, title: item.title, url: item.url })
+        const node = await chrome.bookmarks.create({ parentId: library.id, title: item.title, url: item.url })
         created.push({ id: node.id, title: item.title, url: item.url })
       }
-      return { parentId: bar.id, created }
+      return { parentId: library.id, created }
     },
     { storageKey: RULES_STORAGE_KEY, rulesToSeed: rules, bookmarksToSeed: bookmarks }
   )
@@ -58,6 +60,24 @@ async function waitForTooltipText(page, expectedText) {
     },
     expectedText
   )
+}
+
+async function readPreviewSamples(form) {
+  return form.locator('[data-rule-live-preview-list="true"] > li').evaluateAll((items) =>
+    items.map((item) => ({
+      title: item.querySelector('span')?.innerText.trim() ?? '',
+      badges: [...item.querySelectorAll('[data-shadowed-item-badge="true"]')].map((el) => el.innerText.trim()),
+      reasons: [...item.querySelectorAll('[data-shadowed-item-reason="true"]')].map((el) => el.innerText.trim())
+    }))
+  )
+}
+
+function shadowedSamples(titles, ruleName) {
+  return titles.map((title) => ({
+    title,
+    badges: ['被前序规则遮蔽'],
+    reasons: [`将被优先级更高的规则「${ruleName}」优先命中，本条规则不会对此书签生效。`]
+  }))
 }
 
 test('T12b E2E: full R1+R2+R3 semantics, strict validation, idempotence, literal templates, disabled-none, smooth collapse, IME/Tab a11y, error recovery & generation isolation', async () => {
@@ -290,6 +310,9 @@ test('T12b E2E: full R1+R2+R3 semantics, strict validation, idempotence, literal
 
       const baseHintRect = await semanticHint.boundingBox()
       const baseKeyRect = await keyboardHint.boundingBox()
+      const folderControl = newForm.locator('#rules-new-folder')
+      const baseFolderRect = await folderControl.boundingBox()
+      assert.ok(baseHintRect && baseKeyRect && baseFolderRect, 'Semantic hint, keyboard hint and folder control must be laid out')
       const selectOp = async (label) => {
         const trigger = newForm.locator('button[aria-label="匹配方式"]')
         if ((await trigger.innerText()).trim() === label) return
@@ -313,6 +336,11 @@ test('T12b E2E: full R1+R2+R3 semantics, strict validation, idempotence, literal
         const nextKeyRect = await keyboardHint.boundingBox()
         assert.ok(Math.abs(nextHintRect.height - baseHintRect.height) <= 1, `Semantic hint jumped on ${mode.field}/${mode.op}`)
         assert.ok(Math.abs(nextKeyRect.y - baseKeyRect.y) <= 1, `Row below semantic hint shifted on ${mode.field}/${mode.op}`)
+        const nextFolderRect = await folderControl.boundingBox()
+        assert.ok(
+          Math.abs(nextFolderRect.y - baseFolderRect.y) <= 1,
+          `Folder control shifted from ${baseFolderRect.y} to ${nextFolderRect.y} on ${mode.field}/${mode.op}`
+        )
       }
 
       // R1: normal Esc closes New Rule editor cleanly.
@@ -380,6 +408,24 @@ test('T12b E2E: full R1+R2+R3 semantics, strict validation, idempotence, literal
         0,
         'All 3 invalid domain submissions must write 0 times to chrome.storage.local'
       )
+
+      // Credentials with a valid port must be refused on their own, not because of a bad port.
+      const writesBeforeCredentials = await page.evaluate(() => window.__t12bRuleStorageWrites)
+      await patternInput.fill('https://demo:dummy@docs.github.com:443/ex')
+      await waitForSelectorText(page, 'form[aria-label="新建规则"] #rules-new-error', '')
+      await patternInput.focus()
+      await page.keyboard.press('Enter')
+      await waitForSelectorText(
+        page,
+        'form[aria-label="新建规则"] #rules-new-error',
+        '请输入有效的域名或完整网址（例如 github.com），不能包含账号密码或无效端口。'
+      )
+      assert.equal(await newForm.isVisible(), true)
+      assert.equal(
+        await page.evaluate(() => window.__t12bRuleStorageWrites) - writesBeforeCredentials,
+        0,
+        'Credentials with a valid port must write 0 times to chrome.storage.local'
+      )
       const storedAfterInvalid = await page.evaluate(
         async (storageKey) => JSON.stringify(await chrome.storage.local.get(storageKey)),
         RULES_STORAGE_KEY
@@ -408,6 +454,11 @@ test('T12b E2E: full R1+R2+R3 semantics, strict validation, idempotence, literal
       assert.equal((await truncatedEl.innerText()).trim(), '仅展示前 8 条示例，共匹配 10 条。')
       assert.ok((await truncatedEl.locator('.t-rolling-number').count()) >= 2, 'Truncated notice must use RollingNumber')
       assert.equal(await newForm.locator('[data-live-preview-item]').count(), 8)
+      assert.deepEqual(
+        await readPreviewSamples(newForm),
+        shadowedSamples([...Array.from({ length: 7 }, (_, idx) => `GitHub Docs ${idx + 1}`), 'GitHub 教程指南'], 'A$&'),
+        'Every one of the 8 samples must carry its own badge and reason'
+      )
       assert.equal((await newForm.locator('[data-shadowed-item-badge="true"]').first().innerText()).trim(), '被前序规则遮蔽')
       assert.equal(
         (await newForm.locator('[data-shadowed-item-reason="true"]').first().innerText()).trim(),
@@ -470,6 +521,7 @@ test('T12b E2E: full R1+R2+R3 semantics, strict validation, idempotence, literal
         '预计生效 1 条书签（共扫描 16 条）。'
       )
       await newForm.locator('#rules-new-tags').fill('编码域名')
+      const writesBeforeLegitSave = await page.evaluate(() => window.__t12bRuleStorageWrites)
       await newForm.locator('button[type="submit"]').click()
       await newForm.waitFor({ state: 'hidden' })
       const afterCodexSave = await page.evaluate(async (storageKey) => {
@@ -478,6 +530,11 @@ test('T12b E2E: full R1+R2+R3 semantics, strict validation, idempotence, literal
         const domIds = [...document.querySelectorAll('#rules-rules-panel [data-rule-row-id]')].map((el) => el.getAttribute('data-rule-row-id'))
         return { lastRule: rules.at(-1) || null, lastDomId: domIds.at(-1) || '' }
       }, RULES_STORAGE_KEY)
+      assert.equal(
+        await page.evaluate(() => window.__t12bRuleStorageWrites) - writesBeforeLegitSave,
+        1,
+        'A legitimate save must be counted by the storage write spy'
+      )
       assert.equal(afterCodexSave.lastRule?.pattern, 'codex.dev')
       assert.equal(afterCodexSave.lastRule?.name, 'codex.dev')
       assert.equal(afterCodexSave.lastDomId, afterCodexSave.lastRule?.id, 'New rule must be appended at end')
@@ -682,4 +739,135 @@ test('T12b E2E: full R1+R2+R3 semantics, strict validation, idempotence, literal
   assert.deepEqual(result.blockedOutbound, [], `Blocked outbound requests: ${JSON.stringify(result.blockedOutbound)}`)
   assert.deepEqual(result.netLogViolations, [], `NetLog outbound violations: ${JSON.stringify(result.netLogViolations)}`)
   assert.deepEqual(result.runtimeErrors, [], `Runtime / SW / probe errors: ${JSON.stringify(result.runtimeErrors)}`)
+})
+
+test('T12b E2E: Enter in the tag input creates a single-winner fully shadowed rule, which converges after toggling and reordering', async () => {
+  const result = await runDomainRulesAuditLifecycle({
+    runScenario: async ({ session, fixture, attachPageListeners }) => {
+      const probePage = await session.context.newPage()
+      attachPageListeners(probePage)
+      await probePage.goto(fixture.url, { waitUntil: 'domcontentloaded' })
+      await probePage.close()
+
+      const page = await session.context.newPage()
+      attachPageListeners(page)
+      await page.setViewportSize({ width: 1280, height: 900 })
+      await page.goto(`chrome-extension://${session.extensionId}/src/options/options.html#rules`, { waitUntil: 'domcontentloaded' })
+
+      const seedRule = (id, enabled, name, field, pattern, tag, createdAt) => ({
+        id, enabled, name, field, operator: 'contains', pattern, targetFolderPath: '', addTags: [tag], createdAt
+      })
+      const docsBookmarks = [
+        { title: 'GitHub Actions 文档', url: 'https://docs.github.com/en/actions' },
+        { title: 'GitHub 教程指南', url: 'https://docs.github.com/en/tutorial' },
+        ...Array.from({ length: 6 }, (_, idx) => ({
+          title: `Docs Guide ${idx + 1}`,
+          url: `https://docs.github.com/en/guide-${idx + 1}`
+        }))
+      ]
+      await seedRulesAndBookmarks(page, {
+        rules: [
+          seedRule('r-disabled', false, '停用兜底', 'url', 'https://', '停用', 100),
+          seedRule('r-github-all', true, 'GitHub 全局', 'domain', 'github.com', '开源', 200),
+          seedRule('r-tutorial', true, '教程合集', 'title', '教程', '教程', 300)
+        ],
+        bookmarks: [
+          { title: 'GitHub Codex', url: 'https://github.com/openai/codex' },
+          { title: 'React 官网', url: 'https://www.github.com/facebook/react' },
+          ...docsBookmarks,
+          { title: 'MyGitHub 社区', url: 'https://mygithub.com/fake' },
+          { title: 'DocSite 入门', url: 'https://docsite.com/start' },
+          { title: 'FakeGitHub 新闻', url: 'https://fakegithub.com/news' },
+          { title: 'React 进阶教程', url: 'https://example.com/en/blog/2026-guide?lang=zh' },
+          { title: '示例文档', url: 'https://example.com/docs/intro' }
+        ]
+      })
+      await page.reload({ waitUntil: 'domcontentloaded' })
+      const badgeOf = (id, status) => `[data-rule-row-id="${id}"] [data-rule-shadow-badge="${status}"]`
+      await waitForSelectorText(page, badgeOf('r-tutorial', 'partial'), '部分被遮蔽（1）')
+      assert.equal(await page.locator('[data-rule-row-id="r-disabled"] [data-rule-shadow-badge]').count(), 0)
+      assert.equal(await page.locator('[data-rule-row-id="r-github-all"] [data-rule-shadow-badge]').count(), 0)
+
+      await page.locator('#rules-new-rule').click()
+      const form = page.locator('form[aria-label="新建规则"]')
+      await form.locator('button[aria-label="匹配方式"]').click()
+      await page.locator('[role="option"]', { hasText: '等于' }).click()
+      await form.locator('#rules-new-pattern').fill('HTTPS://docs.github.com:443/en')
+      await waitForSelectorText(
+        page,
+        'form[aria-label="新建规则"] [data-rule-live-preview-summary="true"]',
+        '匹配到 8 条书签，但均会被前序规则遮蔽；保存后需上移本规则才会生效。'
+      )
+      assert.deepEqual(
+        await readPreviewSamples(form),
+        shadowedSamples(docsBookmarks.map((item) => item.title), 'GitHub 全局')
+      )
+
+      await form.locator('#rules-new-tags').fill('文档')
+      await form.locator('#rules-new-tags').press('Enter')
+      await form.waitFor({ state: 'hidden' })
+
+      const created = await page.evaluate(async (storageKey) => {
+        const rules = (await chrome.storage.local.get(storageKey))[storageKey] || []
+        const rowIds = [...document.querySelectorAll('#rules-rules-panel [data-rule-row-id]')].map((el) => el.getAttribute('data-rule-row-id'))
+        return { rules, rowIds }
+      }, RULES_STORAGE_KEY)
+      const newRule = created.rules.at(-1)
+      assert.equal(created.rules.length, 4)
+      assert.deepEqual(created.rowIds, ['r-disabled', 'r-github-all', 'r-tutorial', newRule.id])
+      assert.equal(newRule.field, 'domain')
+      assert.equal(newRule.operator, 'equals')
+      assert.equal(newRule.pattern, 'docs.github.com')
+      assert.equal(newRule.enabled, true)
+      assert.deepEqual(newRule.addTags, ['文档'])
+
+      const fullHint = `[data-rule-row-id="${newRule.id}"] [data-rule-shadow-full-hint="true"]`
+      const singleWinnerHint = '符合本规则的 8 条书签均会被更靠前的规则「GitHub 全局」优先命中，可将本规则上移以提高优先级。'
+      await waitForSelectorText(page, badgeOf(newRule.id, 'full'), '已全部被遮蔽')
+      await waitForSelectorText(page, fullHint, singleWinnerHint)
+
+      // Disabling the broad rule clears one row and leaves the new one partially shadowed by the tutorial rule.
+      const githubSwitch = page.locator('[data-rule-row-id="r-github-all"] [role="switch"]')
+      await githubSwitch.click()
+      await page.locator('[data-rule-row-id="r-tutorial"] [data-rule-shadow-badge]').waitFor({ state: 'detached' })
+      await waitForSelectorText(page, badgeOf(newRule.id, 'partial'), '部分被遮蔽（1）')
+      await page.locator(fullHint).waitFor({ state: 'detached' })
+      await githubSwitch.click()
+      await waitForSelectorText(page, badgeOf(newRule.id, 'full'), '已全部被遮蔽')
+      await waitForSelectorText(page, fullHint, singleWinnerHint)
+      await waitForSelectorText(page, badgeOf('r-tutorial', 'partial'), '部分被遮蔽（1）')
+
+      // Moving the new rule above the former winner turns that winner into partial.
+      for (const position of [3, 2]) {
+        await page.locator(`[data-rule-move="${newRule.id}:up"]`).click()
+        await page.waitForFunction(
+          (expected) => {
+            const live = document.querySelector('[data-rules-reorder-live="true"]')
+            return live?.getAttribute('aria-live') === 'polite' && live.textContent?.trim() === expected
+          },
+          `已将规则「docs.github.com」移至第 ${position} 位。`
+        )
+        assert.equal(
+          await page.evaluate((id) => Boolean(document.querySelector(`[data-rule-row-id="${id}"]`)?.contains(document.activeElement)), newRule.id),
+          true,
+          `Focus must stay in the moved row at position ${position}`
+        )
+      }
+      await page.locator(`[data-rule-row-id="${newRule.id}"] [data-rule-shadow-badge]`).waitFor({ state: 'detached' })
+      await waitForSelectorText(page, badgeOf('r-github-all', 'partial'), '部分被遮蔽（8）')
+
+      for (const [id, summary] of [
+        [newRule.id, '预计生效 8 条书签（共扫描 15 条）。'],
+        ['r-github-all', '预计生效 2 条，另有 8 条会被前序规则遮蔽（共匹配 10 条）。']
+      ]) {
+        await page.locator(`[data-rule-edit="${id}"]`).click()
+        await waitForSelectorText(page, `[data-rule-row-id="${id}"] [data-rule-live-preview-summary="true"]`, summary)
+        await page.locator(`#rules-edit-${id}-pattern`).press('Escape')
+        await page.locator(`#rules-edit-${id}-pattern`).waitFor({ state: 'hidden' })
+      }
+      await page.close()
+    }
+  })
+
+  assert.deepEqual(result, { blockedOutbound: [], netLogViolations: [], runtimeErrors: [] })
 })
