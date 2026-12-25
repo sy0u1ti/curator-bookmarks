@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { createServer } from 'node:http'
 import { test } from 'node:test'
 import { withIsolatedT19Session, withManagedPage } from './t19-browser-harness.mjs'
 
@@ -88,6 +89,53 @@ test('T10g browser: the folder inside the bookmarks file is validated before any
       await editor.getByRole('button', { name: '保存', exact: true }).click()
       await editor.waitFor({ state: 'hidden' })
       assert.equal((await readProfiles(page))[0].bookmark_file_folder, '/')
+    })
+  })
+})
+
+async function withCountingWebDavServer(run) {
+  const requests = []
+  const server = createServer((request, response) => {
+    requests.push(request.method)
+    response.writeHead(request.method === 'OPTIONS' ? 204 : 207, {
+      'Access-Control-Allow-Origin': '*',
+      'Access-Control-Allow-Methods': 'PROPFIND',
+      'Access-Control-Allow-Headers': 'authorization, depth',
+      'Access-Control-Allow-Private-Network': 'true'
+    })
+    response.end()
+  })
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
+  try {
+    await run({ url: `http://127.0.0.1:${server.address().port}/dav/`, requests })
+  } finally {
+    server.closeAllConnections()
+    await new Promise((resolve) => server.close(resolve))
+  }
+}
+
+test('T10g browser: testing a connection refuses an invalid folder before asking for access or reaching the server', async () => {
+  await withCountingWebDavServer(async ({ url, requests }) => {
+    await withIsolatedT19Session(async (session) => {
+      await withManagedPage(session.context, async (page) => {
+        await openSyncSection(page, session)
+        await page.locator('#settings-sync button[aria-label="添加同步"]').click()
+        const dialog = page.getByRole('dialog', { name: '添加同步' })
+        const folderInput = dialog.getByLabel('文件内文件夹', { exact: true })
+        const testButton = dialog.getByRole('button', { name: '测试连接' })
+        await dialog.getByLabel('WebDAV 地址').fill(url)
+        await folderInput.fill('bad/')
+        await testButton.click()
+        await dialog.getByRole('alert').filter({ hasText: INVALID_FOLDER }).waitFor({ state: 'visible' })
+        assert.equal(await page.evaluate(() => window.__permissionRequests), 0)
+        assert.deepEqual(requests, [])
+
+        await folderInput.fill('/good')
+        await testButton.click()
+        await dialog.getByRole('status').filter({ hasText: '连接成功。' }).waitFor({ state: 'visible' })
+        assert.equal(await page.evaluate(() => window.__permissionRequests), 1)
+        assert.ok(requests.includes('PROPFIND'), `the valid path must reach the server, got ${requests}`)
+      })
     })
   })
 })

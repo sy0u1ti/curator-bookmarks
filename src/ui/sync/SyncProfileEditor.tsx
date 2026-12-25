@@ -246,13 +246,17 @@ export function SyncProfileEditor({ profile, onClose, onSaved, embedded = false,
     })
   }
 
+  /** Checked before the permission prompt: an unusable path must not ask for access. */
+  const refuseInvalidFileFolder = (input: SyncProfileInput): boolean => {
+    if (isValidSyncFileFolder(input.bookmark_file_folder)) return false
+    setStatus({ text: SYNC_FILE_FOLDER_INVALID_TEXT, tone: 'error' })
+    return true
+  }
+
   const save = () => {
     if (pendingRef.current) return
     const input = buildInput()
-    if (!isValidSyncFileFolder(String(input.bookmark_file_folder || '').trim())) {
-      setStatus({ text: SYNC_FILE_FOLDER_INVALID_TEXT, tone: 'error' })
-      return
-    }
+    if (refuseInvalidFileFolder(input)) return
     // Chrome shows its prompt only for a request made while the click is handled.
     const granted = requestSyncPermissions(input)
     run('save', async () => {
@@ -268,6 +272,7 @@ export function SyncProfileEditor({ profile, onClose, onSaved, embedded = false,
   const test = () => {
     if (pendingRef.current) return
     const input = buildInput()
+    if (refuseInvalidFileFolder(input)) return
     const granted = requestSyncPermissions({ ...input, localRoot: '', clickCountEnabled: false })
     run('test', async () => {
       if (!(await granted)) throw new Error('未授予访问权限，无法测试。')

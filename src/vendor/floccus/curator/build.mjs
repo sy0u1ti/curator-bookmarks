@@ -31,7 +31,7 @@ export const hostPlugin = {
       )}) } })`,
     }))
     // Small libraries of which floccus uses a function or two
-    builder.onResolve({ filter: /^(?:async-parallel|js-base64|p-queue)$/ }, args => ({ path: shim(args.path + '.ts') }))
+    builder.onResolve({ filter: /^(?:js-base64|p-queue)$/ }, args => ({ path: shim(args.path + '.ts') }))
     // Node's util, floccus' package.json and floccus' own OAuth clients
     builder.onResolve({ filter: /^to-buffer$/ }, args =>
       /[\\/]sha\.js[\\/]hash\.js$/.test(args.importer) ? { path: shim('to-buffer.ts') } : undefined)

@@ -34,7 +34,7 @@ test('the base64 shim matches js-base64, including invalid and URL-safe input', 
   }
 })
 
-test('the parallel shim matches async-parallel in order, concurrency and failures', async () => {
+test('the bundled parallel library matches async-parallel in order, concurrency and failures', async () => {
   const run = async (library, method, concurrency, failing) => {
     let active = 0, maximum = 0
     const started = []
@@ -59,6 +59,33 @@ test('the parallel shim matches async-parallel in order, concurrency and failure
       }
     }
     assert.deepEqual(await shims.parallel[method]([], () => assert.fail()), await originalParallel[method]([], () => assert.fail()))
+  }
+})
+
+test('the bundled parallel library matches async-parallel when an item fails at once', async () => {
+  const run = async (library, method, items, concurrency, action) => {
+    const calls = []
+    const outcome = await library[method](items, (...args) => {
+      calls.push(structuredClone(args))
+      return action(args[0])
+    }, concurrency).then(value => ({ value }), error => ({ list: error.list, message: error.message }))
+    return { ...outcome, calls }
+  }
+  const failing = (values, thrown) => value => { if (values.includes(value)) throw thrown; return value }
+  const range = [0, 1, 2, 3, 4, 5, 6]
+  for (const method of ['each', 'map']) {
+    for (const concurrency of [undefined, 1, 2, 5]) {
+      for (const [values, thrown] of [[[], null], [[0], false], [[0], 0], [[0, 1], undefined], [[3], 'text'], [range, null]]) {
+        const sync = failing(values, thrown)
+        for (const action of [sync, async value => sync(value)]) {
+          assert.deepEqual(
+            await run(shims.parallel, method, range, concurrency, action),
+            await run(originalParallel, method, range, concurrency, action),
+            `${method} ${concurrency} ${values}`
+          )
+        }
+      }
+    }
   }
 })
 

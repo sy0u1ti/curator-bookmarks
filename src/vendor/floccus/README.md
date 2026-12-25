@@ -8,6 +8,7 @@ by Marcel Klehr and contributors, licensed under the Mozilla Public License 2.0 
 - Includes Linkwarden 2.17+ link/collection ordering, PR #2430 (caching-adapter tag sync), PR #2439 (file-backend sync reliability, Git conditional writes/conflict retry/lease, server-before-local commit, continuation preservation, lock-safe `account.reset()`), PR #2442 (Karakeep scope check & API scope hint), PR #2444 (LocalTabs reload avoidance), `ignorePinnedTabs` tab-sync option, `ignoredBookmarks` sync notice, Edge URL normalization, and Logger truncation.
 - Since 5.14.0 (`8a0b409713`): encrypted files can no longer be replaced by plaintext ones (E062), strong S3 ETags, pre-parsed JSON files, the Nextcloud Bookmarks folder, order, tag paging and duplicate fixes, tab ids carried over a browser restart (`TabRematch.ts`), the window placeholder and unnamed group fixes, `bookmark_file_folder`, and `BrowserTree.isSyncedByBrowser`.
 - Kept as Curator's own: the Dropbox `dropboxAccountId` binding and the htmlparser2 XBEL reader. The reader never expands declared entities and refuses a file that declares them, so upstream's parser limits (`a26e1129`) don't apply.
+- Fixed here, not upstream: `adapters/Caching.ts` never allocates an id the file already uses (its `highestId` comment may be missing or outdated) and puts the synced folder back by identity, and `e2eeFile` stays out of exports.
 - Local size trims: `serializers/Html.ts` uses a lightweight native Netscape HTML parser (same tag/attribute semantics without bundling `cheerio`), and `LocalTabs.ts` / `adapters/NextcloudBookmarks.ts` use native `Set` / `flatMap` instead of `lodash`.
 
 Page extraction and XBEL share one bundled copy of htmlparser2. The XBEL reader builds the folder tree from XML events and keeps floccus tags and derived IDs. The writer escapes the fixed XBEL fields directly. BrowserTree creates a seeded generator only for browsers with separators. Bookmark hashes use the UTF-8 xxHash32 implementation from js-xxhash with seed zero.
@@ -34,7 +35,7 @@ Written for Curator:
 | `curator/SyncController.ts` | `src/lib/browser/BrowserController.js`: upstream trigger rules, serial per-profile requests through completion, no listeners or floccus chrome of its own |
 | `curator/engine.ts` | the profile operations of `src/ui/store/actions.js` |
 | `curator/messages.ts` | the engine's messages from `_locales` |
-| `curator/shims/*` | Capacitor HTTP's web contract (used by Drive/Dropbox), native-only plugins, Node's `util`/`process`/`Buffer`, `package.json`, OAuth credentials, and the few functions used of `async-parallel`, `js-base64` and `p-queue` (`shims.test.mjs` compares them with the originals) |
+| `curator/shims/*` | Capacitor HTTP's web contract (used by Drive/Dropbox), native-only plugins, Node's `util`/`process`/`Buffer`, `package.json`, OAuth credentials, and the few functions used of `js-base64` and `p-queue` (`shims.test.mjs` compares them with the originals) |
 | `curator/oauth.ts` | Per-attempt OAuth with SHA-256 PKCE and validated redirects; client settings are saved only after success |
 | `curator/build.mjs` | the webpack build |
 

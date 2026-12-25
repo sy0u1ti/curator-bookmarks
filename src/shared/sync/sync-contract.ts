@@ -27,8 +27,11 @@ export const SYNC_TABS_ROOT = 'tabs'
 /** Shown by the editor, the import check and the engine alike */
 export const SYNC_FILE_FOLDER_INVALID_TEXT = '文件内文件夹需要以“/”开头，且不能以“/”结尾。'
 
-/** A folder inside the bookmarks file: empty or `/` for the whole file, otherwise a path like `/a/b`. */
-export function isValidSyncFileFolder(path: string): boolean {
+/** A folder inside the bookmarks file: absent, empty or `/` for the whole file, otherwise a path like `/a/b`. */
+export function isValidSyncFileFolder(value: unknown): boolean {
+  if (value === undefined) return true
+  if (typeof value !== 'string') return false
+  const path = value.trim()
   return !path || path === '/' || (path.startsWith('/') && !path.endsWith('/'))
 }
 

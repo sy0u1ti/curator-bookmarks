@@ -264,7 +264,7 @@ export async function parseSyncImportFile(file: File): Promise<Record<string, un
         throw new Error('书签文件名不能包含“/”。')
       }
     }
-    if (typeof item.bookmark_file_folder === 'string' && !isValidSyncFileFolder(item.bookmark_file_folder.trim())) {
+    if (!isValidSyncFileFolder(item.bookmark_file_folder)) {
       throw new Error(SYNC_FILE_FOLDER_INVALID_TEXT)
     }
     if (adapterType === 's3') {

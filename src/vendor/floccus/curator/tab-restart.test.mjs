@@ -225,3 +225,23 @@ test('an unnamed group stays one unnamed group, and new windows leak no placehol
       assert.deepEqual(browser.urls(), [url('a1'), url('b1'), url('g1'), url('g2'), url('w1'), url('w2')])
     }
   }))
+
+test('a sync that fails halfway is completed by the next one without duplicates', () =>
+  withTwoBrowsers(async ({ A, B, accounts, sync, use }) => {
+    A.openWindow([url('a1'), url('a2'), url('a3'), url('a4'), url('a5'), url('a6'), url('a7')])
+    B.openWindow([url('b1')])
+    await sync('A')
+    use('B')
+    const create = globalThis.chrome.tabs.create
+    let attempts = 0
+    globalThis.chrome.tabs.create = async details => {
+      if (++attempts === 2) throw new Error('TRANSIENT_CREATE_FAIL')
+      return create(details)
+    }
+    await accounts.B.sync()
+    assert.ok(accounts.B.getData().error, 'the failure must be reported')
+    await sync('B', 'A', 'B')
+    const expected = ['a1', 'a2', 'a3', 'a4', 'a5', 'a6', 'a7', 'b1'].map(url)
+    assert.deepEqual(A.urls(), expected)
+    assert.deepEqual(B.urls(), expected)
+  }))

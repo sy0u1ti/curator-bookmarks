@@ -128,6 +128,10 @@ function isAdapterType(type: unknown): type is SyncAdapterType {
  */
 function pickSettings(input: SyncProfileInput, previous?: IAccountData): IAccountData {
   const source = (input || {}) as Record<string, unknown>
+  // Dropping an unusable folder would silently sync the whole file instead
+  if (!isValidSyncFileFolder(source.bookmark_file_folder)) {
+    throw new Error(SYNC_FILE_FOLDER_INVALID_TEXT)
+  }
   const data: IAccountData = {}
   for (const field of STRING_FIELDS) {
     if (typeof source[field] === 'string') {
@@ -193,9 +197,6 @@ function validateSettings(data: IAccountData): void {
     if (isOAuthAccount(data) && file.includes('/')) {
       throw new Error('书签文件名不能包含“/”。')
     }
-  }
-  if (!isValidSyncFileFolder(String(data.bookmark_file_folder || ''))) {
-    throw new Error(SYNC_FILE_FOLDER_INVALID_TEXT)
   }
   if (data.type === 's3' && (!data.bucket || String(data.bucket).includes('/'))) {
     throw new Error('请填写存储桶名称，且不能包含“/”。')

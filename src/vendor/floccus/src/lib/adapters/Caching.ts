@@ -1,5 +1,5 @@
 import * as Tree from '../Tree'
-import { Bookmark, Folder, ItemLocation, TItemLocation } from '../Tree'
+import { Bookmark, Folder, ItemLocation, TItem, TItemLocation } from '../Tree'
 import Logger from '../Logger'
 import Adapter from '../interfaces/Adapter'
 
@@ -39,10 +39,11 @@ export default class CachingAdapter implements Adapter, BulkImportResource<TItem
   protected fileTree: Folder<TItemLocation> | null = null
 
   /**
-   * The ids of the folders along `bookmark_file_folder`, from the top of the
-   * file down to the profile's folder
+   * The folders of `fileTree` along `bookmark_file_folder`, from the top of the
+   * file down to the profile's folder. The folders themselves, not their ids: a
+   * file may repeat an id, and only this one branch may be replaced
    */
-  protected fileFolderPathIds: (string|number)[] = []
+  protected fileFolderPath: Folder<TItemLocation>[] = []
 
   /**
    * The profile's folder, or one above it, wasn't in the file yet: the file
@@ -71,13 +72,30 @@ export default class CachingAdapter implements Adapter, BulkImportResource<TItem
   }
 
   /**
+   * The `highestId` stored in the file may be missing or behind its items
+   * (written by another program, or merged by hand). Ids allocated from it would
+   * collide with items that exist already, in or outside the synced folder.
+   */
+  private raiseHighestId(tree: Folder<TItemLocation>): void {
+    const items: TItem<TItemLocation>[] = [tree]
+    for (let item = items.pop(); item; item = items.pop()) {
+      const id = Number(item.id)
+      if (Number.isSafeInteger(id) && !(id <= this.highestId)) this.highestId = id
+      if (item instanceof Folder) {
+        for (const child of item.children) items.push(child)
+      }
+    }
+  }
+
+  /**
    * Take the tree just read from the file (and `highestId` read from it, which
    * has to be set already) as the server tree.
    */
   protected loadFileTree(tree: Folder<TItemLocation>): void {
+    this.raiseHighestId(tree)
     const segments = this.getFileFolderSegments()
     this.fileFolderCreated = false
-    this.fileFolderPathIds = []
+    this.fileFolderPath = []
     if (!segments.length) {
       this.fileTree = null
       this.bookmarksCache = tree
@@ -93,7 +111,7 @@ export default class CachingAdapter implements Adapter, BulkImportResource<TItem
         folder.children.push(child)
         this.fileFolderCreated = true
       }
-      this.fileFolderPathIds.push(child.id)
+      this.fileFolderPath.push(child)
       folder = child
     }
     if (this.fileFolderCreated) {
@@ -119,9 +137,9 @@ export default class CachingAdapter implements Adapter, BulkImportResource<TItem
     if (!this.fileTree) {
       return this.bookmarksCache
     }
-    const pathIds = this.fileFolderPathIds
+    const path = this.fileFolderPath
     const rebuild = (original: Folder<TItemLocation>, depth: number): Folder<TItemLocation> => {
-      if (depth === pathIds.length) {
+      if (depth === path.length) {
         return new Folder({
           id: original.id,
           parentId: original.parentId,
@@ -136,8 +154,8 @@ export default class CachingAdapter implements Adapter, BulkImportResource<TItem
         title: original.title,
         location: this.location,
         children: original.children.map((child) =>
-          child instanceof Folder && String(child.id) === String(pathIds[depth])
-            ? rebuild(child, depth + 1)
+          child === path[depth]
+            ? rebuild(path[depth], depth + 1)
             : child
         ),
       })

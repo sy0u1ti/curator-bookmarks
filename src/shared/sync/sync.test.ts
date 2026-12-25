@@ -329,11 +329,11 @@ test('a folder inside the bookmarks file is offered by every file backend and ch
     '文件内文件夹', '留空同步整个文件，如 /工作/文档',
     '仅同步书签文件中的这一个文件夹（例如 /工作/文档），不影响文件内的其他内容。不存在的文件夹会自动创建。留空则同步整个文件。'
   ])
-  const importing = (bookmark_file_folder: string) => parseSyncImportFile(new File([JSON.stringify({
+  const importing = (bookmark_file_folder: unknown) => parseSyncImportFile(new File([JSON.stringify({
     type: 'webdav', url: 'https://dav.example/', bookmark_file: 'a.xbel', bookmark_file_folder
   })], 'profiles.json'))
-  for (const path of ['', '/', '/工作', ' /工作/文档 ']) assert.equal((await importing(path)).length, 1)
-  for (const path of ['工作', '/工作/', '//']) {
+  for (const path of [undefined, '', '/', '/工作', ' /工作/文档 ']) assert.equal((await importing(path)).length, 1)
+  for (const path of ['工作', '/工作/', '//', false, {}, ['/Work'], 123, null]) {
     await assert.rejects(importing(path), error => {
       assert.equal((error as Error).message, '文件内文件夹需要以“/”开头，且不能以“/”结尾。')
       assert.equal(isPreWriteSyncImportError(error), true)

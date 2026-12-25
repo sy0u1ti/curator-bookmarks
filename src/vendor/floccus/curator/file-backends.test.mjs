@@ -159,6 +159,45 @@ for (const [name, create, path] of [['WebDAV', webdav, DAV_PATH], ['S3', s3, S3_
     }))
 }
 
+const outsideFile = highest => `<?xml version="1.0" encoding="UTF-8"?>\n<xbel version="1.0">\n${highest}
+<folder id="1"><title>Other</title><bookmark href="https://original.test/" id="2"><title>Original</title></bookmark></folder>\n</xbel>`
+const highestId = value => `<!--- highestId :${value}: for Floccus bookmark sync browser extension -->`
+const collect = (item, visit) => { visit(item); for (const child of item.children || []) collect(child, visit) }
+
+for (const [name, create, path] of [['WebDAV', webdav, DAV_PATH], ['S3', s3, S3_PATH]]) {
+  for (const [kind, comment] of [['a missing', ''], ['a zero', highestId(0)], ['an outdated', highestId(1)]]) {
+    test(`${name}: ${kind} highestId never makes a new folder collide with one outside the synced folder`, () =>
+      withFileServer({ [path]: outsideFile(comment) }, async ({ files }) => {
+        await edit(create({ bookmark_file_folder: '/Personal' }), addBookmark('added'))
+        const whole = create()
+        await hashing(whole).onSyncStart()
+        const tree = await whole.getBookmarksTree()
+        await whole.onSyncComplete()
+        assert.deepEqual(tree.children.map(item => [item.title, item.children.map(child => child.title)]), [
+          ['Other', ['Original']], ['Personal', ['added']],
+        ])
+        const ids = []
+        collect(tree, item => ids.push(String(item.id)))
+        assert.equal(new Set(ids).size, ids.length, `duplicate ids: ${ids}`)
+        assert.ok(Number(files[path].match(/highestId :(\d+):/)[1]) >= 4)
+
+        files[path] = outsideFile(comment)
+        await edit(create(), addBookmark('whole'))
+        const written = [...files[path].matchAll(/ id="(-?\d+)"/g)].map(match => match[1])
+        assert.equal(new Set(written).size, written.length, 'syncing the whole file must not reuse an id either')
+      }))
+  }
+
+  test(`${name}: a file that already repeats an id only changes in the synced folder`, () =>
+    withFileServer({ [path]: xbel(`<folder id="1"><title>Other</title><bookmark href="https://original.test/" id="2"><title>Original</title></bookmark></folder>
+<folder id="1"><title>Personal</title><folder id="3"><title>Inner</title></folder></folder>`) }, async ({ files }) => {
+      await edit(create({ bookmark_file_folder: '/Personal' }), addBookmark('added'))
+      assert.equal(files[path].split('https://original.test/').length, 2)
+      assert.equal(files[path].split('https://added.test/').length, 2)
+      assert.match(files[path], /<title>Other<\/title>\s*<bookmark href="https:\/\/original/)
+    }))
+}
+
 test('S3: weak ETags from a compressing proxy become strong for conditional writes', async () => {
   const { toStrongEtag } = engine.S3
   assert.deepEqual(['W/"a"', '"a"', undefined, ''].map(toStrongEtag), ['"a"', '"a"', null, null])
