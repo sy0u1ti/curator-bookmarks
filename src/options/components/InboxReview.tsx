@@ -1,12 +1,23 @@
 import { OPTION_SURFACE_CLASS } from './option-layout-classes.js'
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { Button } from '../../ui/base/Button.js'
+import {
+  DialogBackdrop,
+  DialogBody,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogOverlay,
+  DialogPanel,
+  DialogTitle
+} from '../../ui/base/Dialog.js'
 import { EmptyState } from '../../ui/base/EmptyState.js'
 import { ErrorState } from '../../ui/base/ErrorState.js'
 import { Tooltip } from '../../ui/base/Tooltip.js'
 import { Select } from '../../ui/base/Select.js'
 import { Input } from '../../ui/base/Input.js'
 import { InboxUndoUnavailableError, type InboxItem } from '../../shared/inbox.js'
+import { formatInboxAnalysisFailure } from '../../shared/inbox-error-copy.js'
 import { sendInboxReview, sendInboxUndoLastMove, sendInboxUndoMove } from '../../shared/inbox-client.js'
 import type { InboxReviewMessage, InboxReviewResult, InboxUndoLastMoveMessage, InboxUndoMoveMessage } from '../../shared/messages.js'
 import type { FolderRecord } from '../../shared/types.js'
@@ -16,7 +27,25 @@ import { Icon } from '../../ui/icons/Icon.js'
 import { StableLabel, StatusMessage } from '../../ui/base/StatusMessage.js'
 import { RollingNumber } from '../../ui/motion/RollingNumber'
 import { useListExit, type MountedListEntry } from '../../ui/motion/useListExit.js'
+import {
+  formatInboxAnalyzingMoveConfirmDesc,
+  formatInboxAnalyzingMoveConfirmTitle,
+  formatInboxAnalyzingMovedToast,
+  formatInboxAnalyzingSelectAria,
+  formatInboxAnalyzingStage,
+  formatRecycleTargetPath,
+  T14A_HANDOFF_COPY
+} from './inbox-recycle-handoff-copy.js'
 import { getInboxReviewData, refreshInboxReview, useInboxReviewData } from './inbox-review-store.js'
+import {
+  OPTIONS_MODAL_ACTIONS_CLASS,
+  OPTIONS_MODAL_BACKDROP_CLASS,
+  OPTIONS_MODAL_BUTTON_CLASS,
+  OPTIONS_MODAL_COPY_CLASS,
+  OPTIONS_MODAL_PANEL_CLASS,
+  OPTIONS_MODAL_PRIMARY_BUTTON_CLASS,
+  OPTIONS_MODAL_TITLE_CLASS
+} from './options-modal-classes.js'
 import { OptionEmptyState } from './OptionEmptyState.js'
 import { showOptionsUndoToast } from './options-undo-toast-store.js'
 
@@ -24,6 +53,12 @@ const PAGE_SIZE = 20
 const NEW_FOLDER_VALUE = '__inbox-recommended-new__'
 const PATH_SEPARATOR = ' / '
 const EMPTY_PENDING: InboxItem[] = []
+const ANALYZING_STAGE_RESERVE = [
+  T14A_HANDOFF_COPY.T14A_INBOX_STATUS_QUEUED,
+  T14A_HANDOFF_COPY.T14A_INBOX_STATUS_READING_PAGE,
+  T14A_HANDOFF_COPY.T14A_INBOX_STATUS_REQUESTING_AI,
+  T14A_HANDOFF_COPY.T14A_INBOX_STATUS_ANALYZING_FALLBACK
+]
 
 type InboxRunMessage = InboxReviewMessage | InboxUndoLastMoveMessage | InboxUndoMoveMessage
 /** Resolves to an error message, or an empty string on success. */
@@ -73,10 +108,18 @@ export function InboxReview() {
     }
     if (result && request === generation.current && message.type === 'inbox:review' && (message.action === 'accept' || message.action === 'move')) {
       const receipt = result.undo
-      if (receipt) {
-        const folder = getInboxReviewData()?.folders.find(candidate => candidate.id === receipt.toFolderId)
-        showOptionsUndoToast({ title: folder ? `已移到「${folder.title || '未命名文件夹'}」` : '已移动',
-          onUndo: async () => { await run({ type: 'inbox:undo-move', moveId: receipt.moveId }) } })
+      const folder = getInboxReviewData()?.folders.find(candidate => candidate.id === (receipt?.toFolderId || message.folderId))
+      const targetLabel = folder?.title || (message.folderPath ? formatRecycleTargetPath(message.folderPath) : '') || '未命名文件夹'
+      if (result.movedDuringAnalysis) {
+        showOptionsUndoToast({
+          title: formatInboxAnalyzingMovedToast(targetLabel),
+          ...(receipt ? { onUndo: async () => { await run({ type: 'inbox:undo-move', moveId: receipt.moveId }) } } : {})
+        })
+      } else if (receipt) {
+        showOptionsUndoToast({
+          title: folder ? `已移到「${folder.title || '未命名文件夹'}」` : '已移动',
+          onUndo: async () => { await run({ type: 'inbox:undo-move', moveId: receipt.moveId }) }
+        })
       } else {
         showOptionsUndoToast({ title: result.message })
       }
@@ -222,12 +265,16 @@ function renderRecommendedLabel(label: ReactNode) {
 const InboxReviewRow = memo(function InboxReviewRow({ item, stale, folderMap, folderOptions, busy, run }: { item: InboxItem; stale: boolean; folderMap: Map<string, FolderRecord>; folderOptions: FolderOption[]; busy: boolean; run: InboxReviewRunner }) {
   const [chosenFolderId, setChosenFolderId] = useState<string | null>(null)
   const [error, setError] = useState('')
+  const [confirmOpen, setConfirmOpen] = useState(false)
   const analyzing = !stale && item.status === 'analyzing'
-  const disabled = busy || analyzing || stale
-  const recommendedPath = !stale && item.recommendedFolderPath ? item.recommendedFolderPath : ''
+  const folderDisabled = busy || stale
+  const retryDisabled = busy || analyzing || stale
+  const recommendedPath = !stale && !analyzing && item.recommendedFolderPath ? item.recommendedFolderPath : ''
   const recommendedFolder = item.recommendedFolderId ? folderMap.get(item.recommendedFolderId) : undefined
   const recommendedTarget = recommendedPath ? (recommendedFolder ? recommendedFolder.id : item.recommendedFolderId ? null : NEW_FOLDER_VALUE) : null
   const target = chosenFolderId ?? recommendedTarget
+  const selectedFolder = target && target !== NEW_FOLDER_VALUE ? folderMap.get(target) : undefined
+  const selectedTargetLabel = selectedFolder?.title ?? ''
   const options = useMemo(() => {
     if (recommendedTarget === NEW_FOLDER_VALUE) {
       return [{ value: NEW_FOLDER_VALUE, label: renderRecommendedLabel(`${formatBookmarkPath(recommendedPath, PATH_SEPARATOR)}（新建）`) }, ...folderOptions]
@@ -237,10 +284,15 @@ const InboxReviewRow = memo(function InboxReviewRow({ item, stale, folderMap, fo
     }
     return folderOptions
   }, [folderOptions, recommendedPath, recommendedTarget])
+
+  useEffect(() => {
+    if (!analyzing && confirmOpen) setConfirmOpen(false)
+  }, [analyzing, confirmOpen])
+
   const act = async (action: InboxReviewMessage['action']) => {
     setError('')
     const folder = target && target !== NEW_FOLDER_VALUE ? folderMap.get(target) : undefined
-    const accept = action === 'move' && (target === NEW_FOLDER_VALUE || (Boolean(target) && target === recommendedTarget))
+    const accept = !analyzing && action === 'move' && (target === NEW_FOLDER_VALUE || (Boolean(target) && target === recommendedTarget))
     const failure = await run({
       type: 'inbox:review', bookmarkId: item.bookmarkId, captureId: item.captureId,
       action: accept ? 'accept' : action,
@@ -248,7 +300,23 @@ const InboxReviewRow = memo(function InboxReviewRow({ item, stale, folderMap, fo
     })
     setError(failure)
   }
-  const note = error || (stale ? '地址已变化，旧建议不再适用。处理后请重新保存。' : analyzing ? '正在分析…' : item.lastError || '')
+
+  const handleMoveClick = () => {
+    if (analyzing) {
+      setConfirmOpen(true)
+      return
+    }
+    void act('move')
+  }
+
+  const confirmAnalyzingMove = () => {
+    setConfirmOpen(false)
+    void act('move')
+  }
+
+  const failedCopy = item.status === 'failed' ? formatInboxAnalysisFailure(item.lastError) : ''
+  const stageCopy = analyzing ? formatInboxAnalyzingStage(item.analysisStage) : ''
+  const note = error || (stale ? '地址已变化，旧建议不再适用。处理后请重新保存。' : analyzing ? stageCopy : failedCopy || item.lastError || '')
   const noteTone = error || item.status === 'failed' ? 'error' : stale ? 'warning' : 'neutral'
   const confidence = Math.round((item.confidence || 0) * 100)
   const urlLabel = displayUrl(item.url)
@@ -259,11 +327,36 @@ const InboxReviewRow = memo(function InboxReviewRow({ item, stale, folderMap, fo
       {confidence > 0 ? <span className="ml-2 whitespace-nowrap tabular-nums text-ds-text-muted">置信度 {confidence}%</span> : null}
     </>
   ) : null
+  const moveLabel = analyzing
+    ? T14A_HANDOFF_COPY.T14A_INBOX_ANALYZING_MANUAL_MOVE_BTN
+    : target === NEW_FOLDER_VALUE
+      ? '新建并移动'
+      : '移动'
+  const selectAriaLabel = analyzing
+    ? formatInboxAnalyzingSelectAria(item.title)
+    : `为 ${item.title} 选择目录`
+  const confirmTitleId = `inbox-analyzing-move-title-${item.captureId}`
+  const confirmDescId = `inbox-analyzing-move-desc-${item.captureId}`
 
-  return <article className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-8 gap-y-3 py-4 max-[1180px]:grid-cols-1">
+  return <article className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-8 gap-y-3 py-4 max-[1180px]:grid-cols-1" data-inbox-status={item.status} data-inbox-bookmark-id={item.bookmarkId}>
     <div className="min-w-0">
       <a className="block truncate rounded-ds-xs text-[15px] font-semibold text-ds-text-primary no-underline outline-none hover:underline focus-visible:underline focus-visible:shadow-ds-focus" href={item.url} target="_blank" rel="noreferrer" title={item.title}>{item.title}</a>
-      {hasRecommendation ? (
+      {analyzing ? (
+        <>
+          <p className="m-0 mt-1 truncate text-xs text-ds-text-muted" title={item.url}>{urlLabel}</p>
+          <StatusMessage
+            className="m-0 mt-2 text-xs leading-relaxed text-ds-text-secondary"
+            reserve={ANALYZING_STAGE_RESERVE}
+            tone={error ? 'error' : 'neutral'}
+            title={note}
+          >
+            {note}
+          </StatusMessage>
+          <p className="m-0 mt-1 text-xs leading-relaxed text-ds-text-muted" data-inbox-analyzing-hint="true">
+            {T14A_HANDOFF_COPY.T14A_INBOX_ANALYZING_MANUAL_HINT}
+          </p>
+        </>
+      ) : hasRecommendation ? (
         <>
           <p className="m-0 mt-1 truncate text-xs text-ds-text-muted" title={item.url}>{urlLabel}</p>
           <StatusMessage
@@ -287,16 +380,52 @@ const InboxReviewRow = memo(function InboxReviewRow({ item, stale, folderMap, fo
       )}
     </div>
     <div className="flex flex-nowrap items-center gap-2 max-[1180px]:flex-wrap">
-      <Select className="w-[260px] max-[520px]:w-full" triggerClassName="w-full" valueClassName="truncate text-left" ariaLabel={`为 ${item.title} 选择目录`} searchable="auto" searchPlaceholder="搜索目录…" value={target} onValueChange={setChosenFolderId} disabled={disabled} placeholder="选择目录" options={options} />
-      <Button size="sm" variant="primary" disabled={disabled || !target} onClick={() => void act('move')}>
-        <StableLabel text={target === NEW_FOLDER_VALUE ? '新建并移动' : '移动'} reserve={['移动', '新建并移动']} />
+      <Select className="w-[260px] max-[520px]:w-full" triggerClassName="w-full" valueClassName="truncate text-left" ariaLabel={selectAriaLabel} searchable="auto" searchPlaceholder="搜索目录…" value={target} onValueChange={setChosenFolderId} disabled={folderDisabled} placeholder="选择目录" options={options} />
+      <Button size="sm" variant="primary" disabled={folderDisabled || !target} onClick={handleMoveClick}>
+        <StableLabel text={moveLabel} reserve={['移动', '新建并移动', T14A_HANDOFF_COPY.T14A_INBOX_ANALYZING_MANUAL_MOVE_BTN]} />
       </Button>
-      <Button size="sm" variant="ghost" disabled={busy} onClick={() => void act('keep')}>{stale || analyzing ? '结清待办' : '保留原位'}</Button>
+      <Button size="sm" variant="ghost" disabled={busy} onClick={() => void act('keep')}>
+        <StableLabel text={stale || analyzing ? '结清待办' : '保留原位'} reserve={['结清待办', '保留原位']} />
+      </Button>
       <Tooltip content="重新分析">
-        <Button size="icon-sm" variant="ghost" disabled={disabled} aria-label="重新分析" onClick={() => void act('retry')}>
+        <Button size="icon-sm" variant="ghost" disabled={retryDisabled} aria-label="重新分析" onClick={() => void act('retry')}>
           <Icon name="RefreshCw" size={14} className={analyzing ? 'animate-spin motion-reduce:animate-none' : undefined} aria-hidden="true" />
         </Button>
       </Tooltip>
     </div>
+    <DialogOverlay
+      className="fixed inset-0 z-30 grid place-items-center p-5 pointer-events-none"
+      open={confirmOpen}
+      onOpenChange={setConfirmOpen}
+      keepMounted={false}
+      modal
+    >
+      <DialogBackdrop className={OPTIONS_MODAL_BACKDROP_CLASS} />
+      <DialogPanel
+        layout="centered"
+        className={OPTIONS_MODAL_PANEL_CLASS}
+        aria-labelledby={confirmTitleId}
+        aria-describedby={confirmDescId}
+      >
+        <DialogHeader>
+          <DialogTitle id={confirmTitleId} className={OPTIONS_MODAL_TITLE_CLASS}>
+            {formatInboxAnalyzingMoveConfirmTitle(selectedTargetLabel)}
+          </DialogTitle>
+        </DialogHeader>
+        <DialogBody>
+          <DialogDescription id={confirmDescId} className={OPTIONS_MODAL_COPY_CLASS}>
+            {formatInboxAnalyzingMoveConfirmDesc(selectedTargetLabel)}
+          </DialogDescription>
+        </DialogBody>
+        <DialogFooter className={OPTIONS_MODAL_ACTIONS_CLASS}>
+          <Button size="sm" variant="secondary" className={OPTIONS_MODAL_BUTTON_CLASS} onClick={() => setConfirmOpen(false)}>
+            取消
+          </Button>
+          <Button size="sm" variant="primary" className={OPTIONS_MODAL_PRIMARY_BUTTON_CLASS} disabled={busy} onClick={confirmAnalyzingMove}>
+            {T14A_HANDOFF_COPY.T14A_INBOX_ANALYZING_MOVE_CONFIRM_BTN}
+          </Button>
+        </DialogFooter>
+      </DialogPanel>
+    </DialogOverlay>
   </article>
 })

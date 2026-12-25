@@ -6,6 +6,8 @@ import { runInNewContext } from 'node:vm'
 import { build } from 'esbuild'
 
 const worker = await readFile(new URL('./service-worker.ts', import.meta.url), 'utf8')
+const guard = (await readFile(new URL('./inbox-analysis-guard.ts', import.meta.url), 'utf8'))
+  .replace(/^import [\s\S]*? from '.*'\n/gm, '')
 function section(start, end) {
   const from = worker.indexOf(start)
   const to = worker.indexOf(end, from + 1)
@@ -22,6 +24,8 @@ const bundle = await build({
       "import { splitAiFolderPath } from '../shared/ai-text.js'",
       "import { AiRuntimeError } from '../shared/ai-runtime.js'",
       "import { ROOT_ID } from '../shared/constants.js'",
+      "import { classifyInboxAnalysisFailure, formatInboxAnalysisFailure } from '../shared/inbox-error-copy.js'",
+      guard,
       "import { extractDomain } from '../shared/text.js'",
       section('let autoAnalyzeFolders:', 'function scheduleAutoAnalyzeQueueProcessing'),
       section('function buildAutoBookmarkRecord(', 'async function buildAutoPageContext('),
@@ -264,6 +268,30 @@ test('a high model score cannot override missing or ambiguous personal evidence'
     assert.deepEqual(calls.titles, [], scenario)
     assert.equal(calls.tags.length, 1, scenario)
     assert.match(calls.status.at(-1).detail, /保留|未自动/, scenario)
+  }
+})
+
+test('moving or editing the bookmark outside Curator during analysis never leaves the capture stuck analyzing', async () => {
+  for (const event of ['parent', 'title', 'url']) {
+    const { entry, environment, bookmark, target, ai, calls, run } = fixture()
+    const item = { ...entry, captureId: 'active', status: 'analyzing', analysisVersion: 1, inboxFolderId: 'bar' }
+    environment.findInboxItemByBookmarkId = async () => ({ ...item })
+    environment.loadInboxSettings = async () => ({ autoMoveToRecommendedFolder: true, minAutoMoveConfidence: 0.1 })
+    environment.shouldAnalyzeInbox = () => true
+    environment.isInboxItemPending = current => !['kept', 'moved'].includes(current.status)
+    environment.updateInboxItem = async (_id, patch) => Object.assign(item, patch)
+    environment.maybeNotifyInboxClassified = async () => {}
+    environment.DEFAULT_INBOX_FOLDER_TITLE = 'Inbox'
+    environment.requestStructuredAiOutput = async () => {
+      if (event === 'parent') bookmark.parentId = target.id
+      if (event === 'title') bookmark.title = 'Personal edit'
+      if (event === 'url') bookmark.url += '#new-page'
+      return { data: ai }
+    }
+    await run()
+    assert.equal(item.status, 'needs-review', event)
+    assert.deepEqual(calls.moves, [], event)
+    assert.deepEqual(calls.titles, [], event)
   }
 })
 

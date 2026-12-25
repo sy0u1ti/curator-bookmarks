@@ -31,6 +31,18 @@ export type InboxItemStatus =
   | 'undone'
   | 'kept'
 
+export type InboxAnalysisStage =
+  | 'queued'
+  | 'reading-page'
+  | 'requesting-ai'
+  | 'analyzing'
+
+export interface InboxItemUpdateGuard {
+  captureId?: string
+  expectedAnalysisVersion?: number
+  requireAnalyzing?: boolean
+}
+
 export interface InboxItem {
   captureId: string
   bookmarkId: string
@@ -43,6 +55,8 @@ export interface InboxItem {
   recommendationReason?: string
   confidence?: number
   status: InboxItemStatus
+  analysisStage?: InboxAnalysisStage
+  analysisVersion?: number
   createdAt: number
   updatedAt: number
   lastError?: string
@@ -230,18 +244,29 @@ export async function upsertInboxItem(item: InboxItem): Promise<InboxState> {
 export async function updateInboxItem(
   bookmarkId: string,
   patch: Partial<Omit<InboxItem, 'bookmarkId' | 'captureId' | 'createdAt'>>,
-  pendingCaptureId?: string
+  guardOrCaptureId?: string | InboxItemUpdateGuard
 ): Promise<InboxItem | null> {
+  const guard: InboxItemUpdateGuard | undefined = typeof guardOrCaptureId === 'string'
+    ? { captureId: guardOrCaptureId }
+    : guardOrCaptureId
   let updatedItem: InboxItem | null = null
   await updateInboxState(state => {
     const index = state.items.findIndex(item => item.bookmarkId === bookmarkId)
     const current = state.items[index]
     if (!current) return null
-    if (pendingCaptureId !== undefined && (pendingCaptureId !== current.captureId || !isInboxItemPending(current))) return null
+    if (guard?.captureId !== undefined && (guard.captureId !== current.captureId || !isInboxItemPending(current))) return null
+    if (guard?.expectedAnalysisVersion !== undefined && (current.analysisVersion ?? 0) !== guard.expectedAnalysisVersion) return null
+    if (guard?.requireAnalyzing && current.status !== 'analyzing') return null
     if (['kept', 'moved'].includes(current.status) && patch.status && !['kept', 'moved', 'undone'].includes(patch.status)) return null
+    if (!isInboxItemPending(current) && patch.analysisStage) return null
+    const nextStatus = patch.status ?? current.status
+    const nextStage = nextStatus === 'analyzing'
+      ? (Object.prototype.hasOwnProperty.call(patch, 'analysisStage') ? patch.analysisStage : current.analysisStage)
+      : undefined
     updatedItem = normalizeInboxItem({
       ...current,
       ...patch,
+      analysisStage: nextStage,
       bookmarkId,
       captureId: current.captureId,
       createdAt: current.createdAt,
@@ -331,6 +356,9 @@ function normalizeInboxItem(rawItem: unknown): InboxItem | null {
     return null
   }
 
+  const analysisStage = normalizeInboxAnalysisStage(source.analysisStage)
+  const analysisVersion = normalizeInboxAnalysisVersion(source.analysisVersion)
+
   return {
     captureId: String(source.captureId || `inbox-${createdAt}-${bookmarkId}`).trim(),
     bookmarkId,
@@ -343,10 +371,26 @@ function normalizeInboxItem(rawItem: unknown): InboxItem | null {
     recommendationReason: cleanInboxText(source.recommendationReason) || undefined,
     confidence: clampInboxConfidence(source.confidence, 0),
     status: normalizeInboxItemStatus(source.status),
+    ...(analysisStage ? { analysisStage } : {}),
+    ...(analysisVersion !== undefined ? { analysisVersion } : {}),
     createdAt,
     updatedAt: Number(source.updatedAt) || createdAt,
     lastError: normalizeInboxNote(source.lastError)
   }
+}
+
+function normalizeInboxAnalysisStage(stage: unknown): InboxAnalysisStage | undefined {
+  const value = String(stage || '').trim()
+  if (value === 'queued' || value === 'reading-page' || value === 'requesting-ai' || value === 'analyzing') {
+    return value
+  }
+  return undefined
+}
+
+function normalizeInboxAnalysisVersion(version: unknown): number | undefined {
+  const numeric = Number(version)
+  if (!Number.isInteger(numeric) || numeric <= 0) return undefined
+  return numeric
 }
 
 // Earlier versions stored state narration that the review list now expresses through its layout.

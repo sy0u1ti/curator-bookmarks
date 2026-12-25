@@ -26,10 +26,22 @@ import {
   type OptionsMutationLockClaim
 } from '../shared-options/state.js'
 import { isInteractionLocked, syncSelectionSet } from '../shared-options/utils.js'
+import { buildBookmarkManagerHash } from '../../shared/extension-surfaces.js'
 import { publishRecycleBin } from '../components/recycle-bin-store.js'
-import type { RecycleBinState } from '../components/recycle-bin-types.js'
+import type { RecycleBinState, RecycleRestoreFeedback } from '../components/recycle-bin-types.js'
 import { publishRecycleControls } from '../components/recycle-controls-store.js'
 import { dismissOptionsUndoToast, showOptionsUndoToast } from '../components/options-undo-toast-store.js'
+import { navigateToOptionsSectionHash } from '../options-section-store.js'
+import {
+  formatRecycleBatchRestoreAllFallback,
+  formatRecycleBatchRestoreInterrupted,
+  formatRecycleBatchRestorePartialSkip,
+  formatRecycleBatchRestoreSuccess,
+  formatRecycleBatchRestoreWithFallback,
+  formatRecycleRestoreSingleNotice,
+  formatRecycleTargetPath,
+  T14A_HANDOFF_COPY
+} from '../components/inbox-recycle-handoff-copy.js'
 import type { BookmarkTagRecord } from '../../shared/bookmark-tags.js'
 
 export interface RecycleSectionCallbacks {
@@ -89,6 +101,14 @@ let recycleStatus: RecycleBinState['status'] = 'loading'
 let readVersion = 0
 let activeRead: Promise<void> | null = null
 let activeSync: Promise<void> | null = null
+let lastRestoreFeedback: RecycleRestoreFeedback | null = null
+let restoreFeedbackSeq = 0
+
+export function dismissRecycleRestoreFeedback(): void {
+  if (!lastRestoreFeedback) return
+  lastRestoreFeedback = null
+  renderRecycleSection()
+}
 
 export function renderRecycleSection() {
   syncSelectionSet(
@@ -115,6 +135,7 @@ export function renderRecycleSection() {
       title: String(entry.title || '未命名书签'),
       url: String(entry.url || '')
     })),
+    restoreFeedback: lastRestoreFeedback,
     selectedIds: new Set(managerState.selectedRecycleIds),
     status: recycleStatus,
     disabled: isInteractionLocked()
@@ -334,14 +355,26 @@ async function restoreRecycleEntriesByIds(
   callbacks.renderAvailabilitySection()
 
   let committedRestoredCount = 0
+  let fallbackRestoredCount = 0
+  let skippedSourceExistsCount = 0
+  let fallbackTargetLabel = '书签栏'
   let restoreError: unknown = null
   const reconciliationWarnings: string[] = []
   const committedRecycleIds = new Set<string>()
   const restoredEntries: RestoredRecycleEntryInfo[] = []
+  const restoredParentIds = new Set<string>()
+  let singleRestoredInfo: {
+    title: string
+    targetLabel: string
+    usedFallback: boolean
+    newBookmarkId: string
+  } | null = null
 
   try {
     const currentTree = await getBookmarkTree()
     const currentFolders = extractBookmarkFolders(currentTree[0]).folderMap
+    const fallbackRootFolder = currentFolders.get(BOOKMARKS_BAR_ID)
+    fallbackTargetLabel = formatRecycleTargetPath(fallbackRootFolder?.path || fallbackRootFolder?.title || '书签栏')
     const folderChildCountById = new Map<string, number>()
     const stack = [...currentTree]
     while (stack.length) {
@@ -353,25 +386,53 @@ async function restoreRecycleEntriesByIds(
     }
 
     await runRecycleEntriesSequentially(targetEntries, async (entry) => {
-      const fallbackParentId = resolveRecoveryFolder(String(entry.parentId || ''), String(entry.path || ''), currentFolders) || BOOKMARKS_BAR_ID
-      const childCount = folderChildCountById.get(fallbackParentId) ?? 0
+      const resolvedOriginalParentId = resolveRecoveryFolder(String(entry.parentId || ''), String(entry.path || ''), currentFolders)
+      const usedFallback = !resolvedOriginalParentId
+      const targetParentId = resolvedOriginalParentId || BOOKMARKS_BAR_ID
+      const childCount = folderChildCountById.get(targetParentId) ?? 0
 
-      const createdBookmark = await restoreBookmarkFromRecycleEntry(
-        String(entry.recycleId),
-        () => createBookmark({
-          parentId: fallbackParentId,
-          index: typeof entry.index === 'number' && Number.isFinite(entry.index) ? Math.max(0, Math.min(entry.index, childCount)) : undefined,
-          title: entry.title,
-          url: entry.url
-        })
-      )
-      folderChildCountById.set(fallbackParentId, childCount + 1)
+      let createdBookmark: chrome.bookmarks.BookmarkTreeNode
+      try {
+        createdBookmark = await restoreBookmarkFromRecycleEntry(
+          String(entry.recycleId),
+          () => createBookmark({
+            parentId: targetParentId,
+            index: typeof entry.index === 'number' && Number.isFinite(entry.index) ? Math.max(0, Math.min(entry.index, childCount)) : undefined,
+            title: entry.title,
+            url: entry.url
+          })
+        )
+      } catch (entryError) {
+        const entryErrorCode = getRecycleErrorCode(entryError)
+        if (targetEntries.length > 1 && entryErrorCode === RECYCLE_RESTORE_SOURCE_EXISTS_CODE) {
+          committedRecycleIds.add(String(entry.recycleId))
+          skippedSourceExistsCount += 1
+          return
+        }
+        throw entryError
+      }
+
+      folderChildCountById.set(targetParentId, childCount + 1)
       committedRecycleIds.add(String(entry.recycleId))
+      restoredParentIds.add(targetParentId)
+      const targetFolder = currentFolders.get(targetParentId)
+      const targetLabel = formatRecycleTargetPath(
+        targetFolder?.path || targetFolder?.title || (usedFallback ? fallbackTargetLabel : entry.path || fallbackTargetLabel)
+      )
+      if (usedFallback) {
+        fallbackRestoredCount += 1
+        fallbackTargetLabel = targetLabel
+      }
+      const newBookmarkId = String(createdBookmark?.id || '')
+      const restoredTitle = String(createdBookmark?.title || entry.title || '')
+      if (targetEntries.length === 1) {
+        singleRestoredInfo = { title: restoredTitle, targetLabel, usedFallback, newBookmarkId }
+      }
       restoredEntries.push({
         recycleId: String(entry.recycleId),
         oldBookmarkId: String(entry.bookmarkId || ''),
-        newBookmarkId: String(createdBookmark?.id || ''),
-        title: String(createdBookmark?.title || entry.title || ''),
+        newBookmarkId,
+        title: restoredTitle,
         url: String(createdBookmark?.url || entry.url || '')
       })
       committedRestoredCount += 1
@@ -408,15 +469,30 @@ async function restoreRecycleEntriesByIds(
       )
     }
 
+    const batchViewHash = restoredParentIds.size === 1
+      ? buildBookmarkManagerHash({ folderId: [...restoredParentIds][0] })
+      : buildBookmarkManagerHash()
+
     if (restoreError) {
-      if (committedRestoredCount === 0) {
+      const errorCode = getRecycleErrorCode(restoreError)
+      if (targetEntries.length > 1 && errorCode !== RECYCLE_RESTORE_ROLLBACK_FAILED_CODE) {
+        console.warn('[Curator] 回收站批量恢复中断', restoreError)
+        const remainingCount = Math.max(0, targetEntries.length - committedRestoredCount - skippedSourceExistsCount)
+        const notice = formatRecycleBatchRestoreInterrupted(committedRestoredCount, remainingCount)
+        const linkLabel = committedRestoredCount > 0 ? T14A_HANDOFF_COPY.T14A_RECYCLE_RESTORE_VIEW_FOLDER_LINK : undefined
+        const targetHash = committedRestoredCount > 0 ? batchViewHash : undefined
+        availabilityState.lastError = notice
+        if (!fromUndo) {
+          lastRestoreFeedback = { id: `recycle-feedback-${++restoreFeedbackSeq}`, message: notice, tone: 'warning', linkLabel, targetHash }
+          showOptionsUndoToast({
+            title: notice,
+            tone: 'error',
+            actionLabel: linkLabel,
+            onAction: targetHash ? () => navigateToOptionsSectionHash(targetHash) : undefined
+          })
+        }
+      } else if (committedRestoredCount === 0) {
         const detail = restoreError instanceof Error ? `：${restoreError.message}` : ''
-        const errorCode =
-          typeof restoreError === 'object' &&
-          restoreError !== null &&
-          'code' in restoreError
-            ? String(restoreError.code || '')
-            : ''
         if (errorCode === RECYCLE_RESTORE_SOURCE_EXISTS_CODE) {
           availabilityState.lastError = restoreError instanceof Error
             ? restoreError.message
@@ -429,17 +505,44 @@ async function restoreRecycleEntriesByIds(
           availabilityState.lastError =
             `恢复未提交${detail} 已撤销本次恢复，未创建重复书签。`
         }
+        if (!fromUndo) lastRestoreFeedback = null
       } else {
-        availabilityState.lastError =
-          restoreError instanceof Error
-            ? `恢复过程中断，已提交 ${committedRestoredCount} 条：${restoreError.message}`
-            : `恢复过程中断，已提交 ${committedRestoredCount} 条。`
+        console.warn('[Curator] 回收站恢复中断', restoreError)
+        const remainingCount = Math.max(0, targetEntries.length - committedRestoredCount - skippedSourceExistsCount)
+        availabilityState.lastError = formatRecycleBatchRestoreInterrupted(committedRestoredCount, remainingCount)
       }
     } else if (fromUndo) {
       availabilityState.lastError = ''
       showOptionsUndoToast({ title: `已恢复 ${committedRestoredCount} 条书签` })
+    } else if (targetEntries.length === 1 && singleRestoredInfo) {
+      const info: { title: string; targetLabel: string; usedFallback: boolean; newBookmarkId: string } = singleRestoredInfo
+      const notice = formatRecycleRestoreSingleNotice(info.title, info.targetLabel, info.usedFallback)
+      const linkLabel = T14A_HANDOFF_COPY.T14A_RECYCLE_RESTORE_VIEW_LINK
+      const targetHash = info.newBookmarkId ? buildBookmarkManagerHash({ bookmarkId: info.newBookmarkId }) : buildBookmarkManagerHash()
+      availabilityState.lastError = notice
+      lastRestoreFeedback = { id: `recycle-feedback-${++restoreFeedbackSeq}`, message: notice, tone: 'success', linkLabel, targetHash }
+      showOptionsUndoToast({
+        title: notice,
+        actionLabel: linkLabel,
+        onAction: () => navigateToOptionsSectionHash(targetHash)
+      })
     } else {
-      availabilityState.lastError = `已从回收站恢复 ${committedRestoredCount} 条书签。`
+      const notice = skippedSourceExistsCount > 0
+        ? formatRecycleBatchRestorePartialSkip(committedRestoredCount, skippedSourceExistsCount)
+        : fallbackRestoredCount === 0
+          ? formatRecycleBatchRestoreSuccess(committedRestoredCount)
+          : fallbackRestoredCount === committedRestoredCount
+            ? formatRecycleBatchRestoreAllFallback(committedRestoredCount, fallbackTargetLabel)
+            : formatRecycleBatchRestoreWithFallback(committedRestoredCount, fallbackRestoredCount, fallbackTargetLabel)
+      const linkLabel = committedRestoredCount > 0 ? T14A_HANDOFF_COPY.T14A_RECYCLE_RESTORE_VIEW_FOLDER_LINK : undefined
+      const targetHash = committedRestoredCount > 0 ? batchViewHash : undefined
+      availabilityState.lastError = notice
+      lastRestoreFeedback = { id: `recycle-feedback-${++restoreFeedbackSeq}`, message: notice, tone: 'success', linkLabel, targetHash }
+      showOptionsUndoToast({
+        title: notice,
+        actionLabel: linkLabel,
+        onAction: targetHash ? () => navigateToOptionsSectionHash(targetHash) : undefined
+      })
     }
     if (restoreError && fromUndo) dismissOptionsUndoToast()
     if (reconciliationWarnings.length) {
@@ -447,8 +550,15 @@ async function restoreRecycleEntriesByIds(
     }
     availabilityState.deleting = false
     releaseMutationLock()
+    renderRecycleSection()
     callbacks.renderAvailabilitySection()
   }
+}
+
+function getRecycleErrorCode(error: unknown): string {
+  return typeof error === 'object' && error !== null && 'code' in error
+    ? String((error as { code?: unknown }).code || '')
+    : ''
 }
 
 function runRecycleEntriesSequentially<T>(items: T[], task: (item: T, index: number) => Promise<void>): Promise<void> {

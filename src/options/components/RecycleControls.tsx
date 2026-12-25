@@ -2,6 +2,7 @@ import { Button } from '../../ui/base/Button'
 import { RollingNumber } from '../../ui/motion/RollingNumber'
 import { SelectionDock } from './SelectionDock'
 import { handleRecycleAction } from '../options-controller'
+import { T14A_HANDOFF_COPY } from './inbox-recycle-handoff-copy.js'
 import { useRecycleControlsState } from './recycle-controls-store.js'
 
 const RECYCLE_HEADER_CLASS = 'mt-6 flex flex-wrap items-center justify-between gap-3 max-[760px]:mt-4'
@@ -68,8 +69,8 @@ export function RecycleControls() {
         <div className={RECYCLE_HEADER_CLASS}>
           <div className={RECYCLE_HEADER_COPY_CLASS}>
             <strong className={RECYCLE_HEADER_TITLE_CLASS}>回收站条目</strong>
-            <p className={RECYCLE_HEADER_SUBTITLE_CLASS}>
-              恢复时优先放回原文件夹。
+            <p className={RECYCLE_HEADER_SUBTITLE_CLASS} data-recycle-inbox-boundary-note="true">
+              {T14A_HANDOFF_COPY.T14A_RECYCLE_RESTORE_INBOX_BOUNDARY_NOTE}
             </p>
           </div>
           <div className={RECYCLE_HEADER_ACTIONS_CLASS}>

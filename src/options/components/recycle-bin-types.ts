@@ -28,9 +28,18 @@ export interface RecycleActionDetail {
   recycleId?: string
 }
 
+export interface RecycleRestoreFeedback {
+  id: string
+  linkLabel?: string
+  message: string
+  targetHash?: string
+  tone: 'success' | 'warning'
+}
+
 export interface RecycleBinState {
   disabled: boolean
   entries: RecycleEntryViewModel[]
+  restoreFeedback?: RecycleRestoreFeedback | null
   selectedIds: Set<unknown>
   status: 'loading' | 'ready' | 'pending-sync' | 'read-error'
 }

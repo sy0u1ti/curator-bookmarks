@@ -15,6 +15,7 @@ export interface OptionsChannelToastItem {
 }
 
 export interface OptionsUndoToastView {
+  actionLabel?: string
   busy: boolean
   detail: string
   id: string
@@ -28,6 +29,7 @@ const RESTORED_CONFIRM_MS = 1400
 
 let sequence = 0
 let undoHandler: (() => Promise<void> | void) | null = null
+let actionHandler: (() => Promise<void> | void) | null = null
 let restoredDismissTimer = 0
 const undoToastStore = createUiViewStoreSlice<OptionsUndoToastView | null>('options', 'undo-toast', null)
 const channelToastsStore = createUiViewStoreSlice<Record<string, OptionsChannelToastItem[]>>('options', 'toast-channels', {})
@@ -41,26 +43,51 @@ function clearRestoredTimer(): void {
 }
 
 export function showOptionsUndoToast({
+  actionLabel,
   detail = '',
+  onAction,
   onUndo,
   title,
   tone = 'success'
 }: {
+  actionLabel?: string
   detail?: string
+  onAction?: () => Promise<void> | void
   onUndo?: () => Promise<void> | void
   title: string
   tone?: 'success' | 'error'
 }): void {
   clearRestoredTimer()
   undoHandler = onUndo || null
+  actionHandler = onAction || null
   sequence += 1
-  undoToastStore.setState({ busy: false, detail, id: `options-undo-${sequence}`, title, tone, undoable: Boolean(onUndo) })
+  undoToastStore.setState({
+    ...(actionLabel && onAction ? { actionLabel } : {}),
+    busy: false,
+    detail,
+    id: `options-undo-${sequence}`,
+    title,
+    tone,
+    undoable: Boolean(onUndo)
+  })
 }
 
 export function dismissOptionsUndoToast(): void {
   clearRestoredTimer()
   undoHandler = null
+  actionHandler = null
   undoToastStore.setState(null)
+}
+
+export async function dispatchOptionsToastAction(expectedId: string): Promise<void> {
+  const handler = actionHandler
+  const view = undoToastStore.getState()
+  if (!handler || !view || view.busy || view.id !== expectedId) return
+  clearRestoredTimer()
+  actionHandler = null
+  undoHandler = null
+  undoToastStore.setState(null)
+  await handler()
 }
 
 export async function dispatchOptionsUndo(expectedId: string): Promise<void> {

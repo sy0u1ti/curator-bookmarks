@@ -7,6 +7,7 @@ import { StableLabel } from '../../ui/base/StatusMessage'
 import { ToastList, type ToastItem } from '../../ui/base/Toast'
 import { Icon } from '../../ui/icons/Icon'
 import {
+  dispatchOptionsToastAction,
   dispatchOptionsUndo,
   registerOptionsToastHost,
   useOptionsChannelToasts,
@@ -27,6 +28,11 @@ export function OptionsUndoToast() {
       combined.push({
         actions: (
           <div className="flex shrink-0 items-center gap-1">
+            {view.actionLabel ? (
+              <Button size="sm" type="button" variant="ghost" disabled={view.busy} onClick={() => void dispatchOptionsToastAction(view.id)}>
+                {view.actionLabel}
+              </Button>
+            ) : null}
             {view.undoable ? (
               <Button size="sm" type="button" variant="ghost" disabled={view.busy} onClick={() => void dispatchOptionsUndo(view.id)}>
                 <StableLabel text={view.busy ? '恢复中…' : '撤销'} reserve={['恢复中…', '撤销']} />

@@ -83,6 +83,7 @@ export interface InboxUndoMoveMessage {
 
 export interface InboxReviewResult {
   message: string
+  movedDuringAnalysis?: boolean
   undo?: { moveId: string; toFolderId: string }
 }
 

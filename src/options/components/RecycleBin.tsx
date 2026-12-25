@@ -5,10 +5,15 @@ import { Input } from '../../ui/base/Input'
 import { Button } from '../../ui/base/Button'
 import { StatusMessage } from '../../ui/base/StatusMessage'
 import { CheckboxControl } from '../../ui/base/Checkbox'
+import { Icon } from '../../ui/icons/Icon'
+import { MotionDisclosure } from '../../ui/motion/MotionDisclosure'
 import { RollingNumber } from '../../ui/motion/RollingNumber'
 import { useListExit, type MountedListEntry } from '../../ui/motion/useListExit'
 import { handleRecycleAction } from '../options-controller'
+import { navigateToOptionsSectionHash } from '../options-section-store.js'
+import { dismissRecycleRestoreFeedback } from '../sections/recycle.js'
 import { formatDateTime } from '../shared-options/utils.js'
+import { T14A_HANDOFF_COPY } from './inbox-recycle-handoff-copy.js'
 import {
   OPTION_LIST_ROW_CLASS,
   OPTION_LIST_SECTION_CLASS,
@@ -16,7 +21,7 @@ import {
 } from './option-layout-classes.js'
 import { OptionEmptyState } from './OptionEmptyState.js'
 import { useRecycleBinState } from './recycle-bin-store.js'
-import type { RecycleEntryViewModel } from './recycle-bin-types.js'
+import type { RecycleEntryViewModel, RecycleRestoreFeedback } from './recycle-bin-types.js'
 
 const RECYCLE_RESULTS_SECTION_CLASS = `${OPTION_LIST_SECTION_CLASS} mt-3`
 const RECYCLE_FILTER_BAR_CLASS =
@@ -64,53 +69,101 @@ export function RecycleBin() {
   const hiddenSelectedCount = state.selectedIds.size - visibleSelectedCount
 
   return (
-    hasRows ? (
-      <div className={RECYCLE_RESULTS_SECTION_CLASS}>
-        <div className={RECYCLE_FILTER_BAR_CLASS}>
-          <Input
-            className="min-w-[220px] flex-1"
-            aria-label="搜索回收站记录"
-            placeholder="搜索标题、网址或原文件夹"
-            value={query}
-            onChange={event => { setQuery(event.target.value); setPage(0) }}
-            onKeyDown={event => {
-              if (event.key === 'Escape' && !event.nativeEvent.isComposing && query) {
-                event.preventDefault()
-                event.stopPropagation()
-                setQuery('')
-                setPage(0)
-              }
-            }}
+    <>
+      <MotionDisclosure open={Boolean(state.restoreFeedback)} className="mt-3">
+        {state.restoreFeedback ? <RecycleRestoreFeedbackBanner feedback={state.restoreFeedback} /> : null}
+      </MotionDisclosure>
+      {hasRows ? (
+        <div className={RECYCLE_RESULTS_SECTION_CLASS}>
+          <div className={RECYCLE_FILTER_BAR_CLASS}>
+            <Input
+              className="min-w-[220px] flex-1"
+              aria-label="搜索回收站记录"
+              placeholder="搜索标题、网址或原文件夹"
+              value={query}
+              onChange={event => { setQuery(event.target.value); setPage(0) }}
+              onKeyDown={event => {
+                if (event.key === 'Escape' && !event.nativeEvent.isComposing && query) {
+                  event.preventDefault()
+                  event.stopPropagation()
+                  setQuery('')
+                  setPage(0)
+                }
+              }}
+            />
+            <StatusMessage className="m-0 shrink-0 text-xs leading-5 tabular-nums text-ds-text-muted" tone={pending || readFailed ? 'warning' : 'neutral'} reserve={RECYCLE_STATUS_RESERVE}>
+              {pending || readFailed ? <>{readFailed ? '读取失败，仍显示上次的记录。' : '删除已确认，回收记录尚未同步。'}<Button size="sm" variant="ghost" onClick={retry}>{retryLabel}</Button></> : state.selectedIds.size > 0
+                ? `当前页已选 ${visibleSelectedCount} 条，其他页或筛选外已选 ${hiddenSelectedCount} 条。`
+                : `共 ${filtered.length} 条`}
+            </StatusMessage>
+          </div>
+          <RecycleEntryList
+            disabled={state.disabled}
+            rows={rows}
+            selectedIds={state.selectedIds}
           />
-          <StatusMessage className="m-0 shrink-0 text-xs leading-5 tabular-nums text-ds-text-muted" tone={pending || readFailed ? 'warning' : 'neutral'} reserve={RECYCLE_STATUS_RESERVE}>
-            {pending || readFailed ? <>{readFailed ? '读取失败，仍显示上次的记录。' : '删除已确认，回收记录尚未同步。'}<Button size="sm" variant="ghost" onClick={retry}>{retryLabel}</Button></> : state.selectedIds.size > 0
-              ? `当前页已选 ${visibleSelectedCount} 条，其他页或筛选外已选 ${hiddenSelectedCount} 条。`
-              : `共 ${filtered.length} 条`}
-          </StatusMessage>
+          {state.entries.length && !filtered.length ? <p className="m-0 px-5 py-5 text-[13px] text-ds-text-secondary max-[760px]:px-4">没有匹配的回收记录。</p> : null}
+          {pageCount > 1 ? <div className="flex items-center justify-between gap-3 border-t border-ds-border-subtle px-5 py-3 max-[760px]:px-4">
+            <Button size="sm" variant="secondary" disabled={currentPage === 0} onClick={() => setPage(currentPage - 1)}>上一页</Button>
+            <span className="text-xs tabular-nums text-ds-text-secondary">
+              第 <RollingNumber text={currentPage + 1} /> / <RollingNumber text={pageCount} /> 页，共 <RollingNumber text={filtered.length} /> 条
+            </span>
+            <Button size="sm" variant="secondary" disabled={currentPage + 1 >= pageCount} onClick={() => setPage(currentPage + 1)}>下一页</Button>
+          </div> : null}
         </div>
-        <RecycleEntryList
-          disabled={state.disabled}
-          rows={rows}
-          selectedIds={state.selectedIds}
+      ) : (
+        <div className="mt-6 max-[760px]:mt-4">
+          <OptionEmptyState
+            title={readFailed ? '无法读取回收站' : state.status === 'loading' ? '正在读取回收站…' : '回收站为空'}
+            description={readFailed ? '未能核对当前回收记录，请重试。' : T14A_HANDOFF_COPY.T14A_RECYCLE_RESTORE_INBOX_BOUNDARY_NOTE}
+            actions={readFailed ? [{ label: retryLabel, onClick: retry }] : undefined}
+          />
+        </div>
+      )}
+    </>
+  )
+}
+
+function RecycleRestoreFeedbackBanner({ feedback }: { feedback: RecycleRestoreFeedback }) {
+  const isWarning = feedback.tone === 'warning'
+  return (
+    <div
+      role="status"
+      aria-live="polite"
+      data-recycle-restore-feedback="true"
+      className={`flex flex-wrap items-center justify-between gap-3 rounded-ds-sm border px-4 py-3 text-[13px] leading-relaxed ${
+        isWarning
+          ? 'border-ds-warning/35 bg-ds-warning-soft/50 text-ds-text-primary'
+          : 'border-ds-success/30 bg-ds-success-soft/50 text-ds-text-primary'
+      }`}
+    >
+      <div className="flex min-w-0 flex-1 items-center gap-2">
+        <Icon
+          name={isWarning ? 'AlertTriangle' : 'CheckCircle2'}
+          size={15}
+          aria-hidden="true"
+          className={`shrink-0 ${isWarning ? 'text-ds-warning-text' : 'text-ds-success-text'}`}
         />
-        {state.entries.length && !filtered.length ? <p className="m-0 px-5 py-5 text-[13px] text-ds-text-secondary max-[760px]:px-4">没有匹配的回收记录。</p> : null}
-        {pageCount > 1 ? <div className="flex items-center justify-between gap-3 border-t border-ds-border-subtle px-5 py-3 max-[760px]:px-4">
-          <Button size="sm" variant="secondary" disabled={currentPage === 0} onClick={() => setPage(currentPage - 1)}>上一页</Button>
-          <span className="text-xs tabular-nums text-ds-text-secondary">
-            第 <RollingNumber text={currentPage + 1} /> / <RollingNumber text={pageCount} /> 页，共 <RollingNumber text={filtered.length} /> 条
-          </span>
-          <Button size="sm" variant="secondary" disabled={currentPage + 1 >= pageCount} onClick={() => setPage(currentPage + 1)}>下一页</Button>
-        </div> : null}
+        <p className="m-0 min-w-0 [overflow-wrap:anywhere]">{feedback.message}</p>
       </div>
-    ) : (
-      <div className="mt-6 max-[760px]:mt-4">
-        <OptionEmptyState
-          title={readFailed ? '无法读取回收站' : state.status === 'loading' ? '正在读取回收站…' : '回收站为空'}
-          description={readFailed ? '未能核对当前回收记录，请重试。' : '各清理功能删除的书签会先进入这里，恢复时尽量放回原文件夹。'}
-          actions={readFailed ? [{ label: retryLabel, onClick: retry }] : undefined}
-        />
+      <div className="flex shrink-0 items-center gap-2">
+        {feedback.linkLabel && feedback.targetHash ? (
+          <a
+            href={feedback.targetHash}
+            onClick={(event) => {
+              event.preventDefault()
+              navigateToOptionsSectionHash(feedback.targetHash!)
+            }}
+            className="inline-flex items-center gap-1 rounded-ds-xs px-2 py-1 text-xs font-semibold text-ds-accent no-underline transition-colors hover:underline focus-visible:underline focus-visible:shadow-ds-focus motion-reduce:transition-none"
+          >
+            {feedback.linkLabel}
+          </a>
+        ) : null}
+        <Button size="icon-sm" type="button" variant="ghost" aria-label="关闭提示" onClick={() => dismissRecycleRestoreFeedback()}>
+          <Icon name="X" size={14} aria-hidden="true" />
+        </Button>
       </div>
-    )
+    </div>
   )
 }
 

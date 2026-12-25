@@ -1,5 +1,7 @@
 import { installFolderIndexer } from './folder-indexer.js'
 import { scheduleAlarmSafely, scheduleBackgroundAlarmSafely } from './alarm-scheduling.js'
+import { beginInboxAnalysis, commitGuardedInboxAnalysis, recordGuardedInboxAnalysisFailure, registerActiveInboxAnalysis, updateGuardedInboxAnalysisStage } from './inbox-analysis-guard.js'
+import { formatInboxAnalysisFailure } from '../shared/inbox-error-copy.js'
 import {
   buildClassificationRequest,
   normalizeClassification,
@@ -881,7 +883,7 @@ chrome.runtime.onMessage.addListener((message: RuntimeMessage, sender, sendRespo
           if (!shouldAnalyzeInbox(inboxSettings)) throw new Error('待整理当前设为“只保存”；请先在通用设置中选择整理方式。')
           const result = await enqueueAutoAnalyzeBookmark({ ...item, parentId: item.inboxFolderId })
           if (result.accepted === false) throw new Error(result.error)
-          await updateInboxItem(item.bookmarkId, { status: 'analyzing', lastError: '' })
+          await updateInboxItem(item.bookmarkId, { status: 'analyzing', analysisStage: 'queued', analysisVersion: (item.analysisVersion ?? 0) + 1, lastError: '' })
           scheduleAutoAnalyzeQueueProcessing(AUTO_CLASSIFY_DELAY_MS)
           scheduleAutoAnalyzeQueueAlarm(AUTO_CLASSIFY_DELAY_MS)
         }
@@ -1536,7 +1538,7 @@ async function captureUrlToInboxTarget(
     scheduleAutoAnalyzeQueueProcessing(AUTO_CLASSIFY_DELAY_MS)
     scheduleAutoAnalyzeQueueAlarm(AUTO_CLASSIFY_DELAY_MS)
     const analyzeEffects: Array<Promise<unknown>> = [
-      updateInboxItem(bookmarkId, { status: 'analyzing' }).catch(() => {}),
+      updateInboxItem(bookmarkId, { status: 'analyzing', analysisStage: 'queued', analysisVersion: 1, lastError: '' }).catch(() => {}),
       persistAutoAnalyzeStatus({
         status: 'queued',
         bookmarkId,
@@ -2951,65 +2953,39 @@ async function processAutoAnalyzeQueue(): Promise<void> {
 async function processAutoAnalyzeQueueEntry(entry: AutoAnalyzeQueueEntry): Promise<void> {
   scheduleAutoAnalyzeQueueAlarm(AUTO_ANALYZE_QUEUE_WATCHDOG_MS)
   autoClassifyInFlight.add(entry.bookmarkId)
+  let inboxItem: InboxItem | null = null
 
   try {
+    inboxItem = await beginInboxAnalysis(entry.bookmarkId)
     await persistAutoAnalyzeStatus({
-      status: 'processing',
-      bookmarkId: entry.bookmarkId,
-      url: entry.url,
-      title: entry.title || '新增书签',
-      createdAt: entry.createdAt,
-      detail: '正在读取网页内容，整理标签和命名。'
-    }).catch((error) => {
-      console.warn('[Curator] 自动分析处理中状态写入失败', error)
-    })
+      status: 'processing', bookmarkId: entry.bookmarkId, url: entry.url,
+      title: entry.title || '新增书签', createdAt: entry.createdAt, detail: '正在读取网页内容，整理标签和命名。'
+    }).catch((error) => { console.warn('[Curator] 自动分析处理中状态写入失败', error) })
     await runAutoAnalysisForBookmark(entry)
     await removeAutoAnalyzeQueueEntry(entry)
   } catch (error) {
-    const message = getErrorMessage(error)
+    const message = formatInboxAnalysisFailure(error)
     const retryable = isRetryableAutoAnalyzeError(error)
-    console.warn('[Curator] 自动分析书签失败', {
-      bookmarkId: entry.bookmarkId,
-      url: entry.url,
-      error: message,
-      retryable
+    console.warn('[Curator] 自动分析书签失败', { bookmarkId: entry.bookmarkId, url: entry.url, error: getErrorMessage(error), retryable })
+    const stillCurrent = !inboxItem || await recordGuardedInboxAnalysisFailure(inboxItem, message).catch((inboxError) => {
+      console.warn('[Curator] Inbox 失败状态写入失败', inboxError)
+      return inboxItem
     })
-    const failureDisposition = await markAutoAnalyzeQueueEntryFailed(
-      entry,
-      message,
-      { retryable }
-    )
+    if (!stillCurrent) {
+      await removeAutoAnalyzeQueueEntry(entry)
+      return
+    }
+    const failureDisposition = await markAutoAnalyzeQueueEntryFailed(entry, message, { retryable })
     if (!failureDisposition) return
-    await Promise.all([
-      updateInboxItem(entry.bookmarkId, {
-        status: 'failed',
-        recommendedFolderId: '',
-        recommendedFolderPath: '',
-        recommendationReason: '',
-        lastError: message
-      }).catch((inboxError) => {
-        console.warn('[Curator] Inbox 失败状态写入失败', inboxError)
-      }),
-      persistAutoAnalyzeStatus({
-        status: 'failed',
-        bookmarkId: entry.bookmarkId,
-        url: entry.url,
-        title: entry.title || '新增书签',
-        error: message,
-        attempts: failureDisposition.attempts,
-        maxAttempts: failureDisposition.willRetry
-          ? AUTO_ANALYZE_QUEUE_MAX_ATTEMPTS
-          : failureDisposition.attempts,
-        createdAt: entry.createdAt,
-        detail: failureDisposition.willRetry
-          ? '自动分析失败，已安排稍后重试。'
-          : retryable
-            ? '自动分析重试仍然失败，请稍后手动重试。'
-            : '自动分析遇到不可重试的错误，已停止；请根据上方错误检查 AI 设置。'
-      }).catch((statusError) => {
-        console.warn('[Curator] 自动分析失败状态写入失败', statusError)
-      })
-    ])
+    await persistAutoAnalyzeStatus({
+      status: 'failed', bookmarkId: entry.bookmarkId, url: entry.url, title: entry.title || '新增书签', error: message,
+      attempts: failureDisposition.attempts,
+      maxAttempts: failureDisposition.willRetry ? AUTO_ANALYZE_QUEUE_MAX_ATTEMPTS : failureDisposition.attempts,
+      createdAt: entry.createdAt,
+      detail: failureDisposition.willRetry
+        ? '自动分析失败，已安排稍后重试。'
+        : retryable ? '自动分析重试仍然失败，请稍后手动重试。' : '自动分析遇到不可重试的错误，已停止；请根据上方错误检查 AI 设置。'
+    }).catch((statusError) => { console.warn('[Curator] 自动分析失败状态写入失败', statusError) })
   } finally {
     autoClassifyInFlight.delete(entry.bookmarkId)
   }
@@ -3125,19 +3101,15 @@ async function runAutoAnalysisForBookmark(entry: AutoAnalyzeQueueEntry): Promise
   if (!bookmark) return
   const bookmarkUrlDecision = assessSensitiveExternalUrl(bookmark.url)
   if (bookmarkUrlDecision.sensitive) {
-    const error = bookmarkUrlDecision.warning || '该地址不适合发送给 AI。'
-    if (inboxItem) await updateInboxItem(bookmarkId, { status: 'needs-review', lastError: error }, inboxItem.captureId)
+    const error = formatInboxAnalysisFailure({ code: 'sensitive_url' })
+    if (inboxItem) await recordGuardedInboxAnalysisFailure(inboxItem, error)
     await persistAutoAnalyzeStatus({
-      status: 'failed',
-      bookmarkId,
-      url: entry.url,
-      title: entry.title || '新增书签',
-      error,
-      createdAt: entry.createdAt,
-      detail: '自动分析已按敏感 URL 保护跳过。'
+      status: 'failed', bookmarkId, url: entry.url, title: entry.title || '新增书签',
+      error, createdAt: entry.createdAt, detail: '自动分析已按敏感 URL 保护跳过。'
     })
     return
   }
+  if (inboxItem && !await updateGuardedInboxAnalysisStage(inboxItem, 'reading-page')) return
   const bookmarkRecord = buildAutoBookmarkRecord(bookmark)
   const pageContext = await buildAutoPageContext(bookmarkRecord, {
     ...settings,
@@ -3204,6 +3176,13 @@ interface AutoAnalysis {
 }
 
 async function commitAutoAnalysis(
+  analysis: AutoAnalysis,
+  recommendation: AutoFolderRecommendation | null
+): Promise<void> {
+  await commitGuardedInboxAnalysis(analysis.inboxItem, () => commitAutoAnalysisBody(analysis, recommendation))
+}
+
+async function commitAutoAnalysisBody(
   analysis: AutoAnalysis,
   recommendation: AutoFolderRecommendation | null
 ): Promise<void> {
@@ -4386,6 +4365,7 @@ async function requestAutoClassification({
 }): Promise<{ aiResult: BookmarkClassification; supportedFolderId: string } | null> {
   const controller = new AbortController()
   activeAutoAiRequests.add(controller)
+  const unregisterInboxAnalysis = registerActiveInboxAnalysis(entry.bookmarkId, controller)
   try {
     const { candidates, supportedFolderId } = await lookupAiFolders(folders, {
       id: bookmark.id,
@@ -4403,6 +4383,7 @@ async function requestAutoClassification({
     await assertAiFolderUploadAllowed(candidates.length > 0)
     if (inboxItem && !await isCurrentInboxCapture(inboxItem)) return null
     if (!await readQueuedBookmark(entry, inboxItem)) return null
+    if (inboxItem && !await updateGuardedInboxAnalysisStage(inboxItem, 'requesting-ai')) return null
     controller.signal.throwIfAborted()
     const result = await requestStructuredAiOutput<ClassificationPayload>({
       ...request,
@@ -4417,6 +4398,7 @@ async function requestAutoClassification({
     await leaveInboxForReview(inboxItem, '设置已变更，本次自动分析已停止。')
     return null
   } finally {
+    unregisterInboxAnalysis()
     activeAutoAiRequests.delete(controller)
   }
 }
