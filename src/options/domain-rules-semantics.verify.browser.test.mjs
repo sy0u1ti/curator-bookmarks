@@ -1,6 +1,11 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { runDomainRulesAuditLifecycle } from './domain-rules-semantics-harness.mjs'
+import {
+  isDisclosureSettled,
+  measureFormLayout,
+  runDomainRulesAuditLifecycle,
+  waitForDisclosureSettled
+} from './domain-rules-semantics-harness.mjs'
 
 const RULES_STORAGE_KEY = 'curatorBookmarkRoutingRules'
 
@@ -60,6 +65,22 @@ async function waitForTooltipText(page, expectedText) {
     },
     expectedText
   )
+}
+
+/** Holds the opening disclosure early in its transition, the moment a slow machine may click in. */
+async function holdOpeningDisclosure(page, open) {
+  await page.evaluate(() => document.documentElement.style.setProperty('--acc-expand', '60000ms'))
+  await open()
+  await page.waitForFunction(() => {
+    const opening = document.getAnimations().find((item) => item.transitionProperty === 'grid-template-rows' &&
+      item.effect.target.querySelector('form[aria-label="新建规则"]'))
+    if (!opening) return false
+    opening.pause()
+    opening.currentTime = 1500
+    window.__heldDisclosure = opening
+    return true
+  })
+  await page.evaluate(() => document.documentElement.style.removeProperty('--acc-expand'))
 }
 
 async function readPreviewSamples(form) {
@@ -292,9 +313,8 @@ test('T12b E2E: full R1+R2+R3 semantics, strict validation, idempotence, literal
       await page.locator('[data-rule-row-id="r-win-b"] [role="switch"]').click()
 
       // 4. R1 empty preview + 6-way semantic stability + normal Esc cancel + IME Enter/Esc guard.
-      await page.locator('#rules-new-rule').click()
       const newForm = page.locator('form[aria-label="新建规则"]')
-      await newForm.waitFor({ state: 'visible' })
+      await holdOpeningDisclosure(page, () => page.locator('#rules-new-rule').click())
       const patternInput = newForm.locator('#rules-new-pattern')
       const semanticHint = newForm.locator('[data-rule-semantic-hint="true"]')
       const keyboardHint = newForm.locator('[data-rule-keyboard-hint="true"]')
@@ -308,11 +328,31 @@ test('T12b E2E: full R1+R2+R3 semantics, strict validation, idempotence, literal
         '按 Enter 保存规则，按 Esc 取消编辑；修改条件时会自动更新下方预览。'
       )
 
-      const baseHintRect = await semanticHint.boundingBox()
-      const baseKeyRect = await keyboardHint.boundingBox()
       const folderControl = newForm.locator('#rules-new-folder')
-      const baseFolderRect = await folderControl.boundingBox()
-      assert.ok(baseHintRect && baseKeyRect && baseFolderRect, 'Semantic hint, keyboard hint and folder control must be laid out')
+      assert.ok(
+        (await semanticHint.boundingBox()) && (await keyboardHint.boundingBox()) && (await folderControl.boundingBox()),
+        'Semantic hint, keyboard hint and folder control must be laid out'
+      )
+      const measure = () => measureFormLayout(newForm, {
+        hint: '[data-rule-semantic-hint="true"]',
+        key: '[data-rule-keyboard-hint="true"]',
+        folder: '#rules-new-folder'
+      })
+      const clickField = (label) => newForm.locator('button', { hasText: label }).first().click()
+
+      // Clicking into a half-open disclosure scrolls it: the viewport moves, the layout does not.
+      assert.equal(await isDisclosureSettled(newForm), false, 'A held disclosure must not count as settled')
+      const heldBase = await measure()
+      await clickField('域名')
+      const heldNext = await measure()
+      assert.ok(
+        Math.abs(heldNext.key.viewportY - heldBase.key.viewportY) > 1,
+        `The click must reproduce the scroll inside the half-open disclosure (${heldBase.key.viewportY} -> ${heldNext.key.viewportY})`
+      )
+      assert.ok(Math.abs(heldNext.key.y - heldBase.key.y) <= 1, `Layout moved in the half-open disclosure from ${heldBase.key.y} to ${heldNext.key.y}`)
+      await page.evaluate(() => window.__heldDisclosure.finish())
+      await waitForDisclosureSettled(newForm)
+
       const selectOp = async (label) => {
         const trigger = newForm.locator('button[aria-label="匹配方式"]')
         if ((await trigger.innerText()).trim() === label) return
@@ -327,21 +367,28 @@ test('T12b E2E: full R1+R2+R3 semantics, strict validation, idempotence, literal
         { field: '网址', op: '包含', placeholder: '例如 /docs/ 或 */blog/*', desc: '匹配完整网址中的路径或参数片段（不区分大小写，支持 * 通配符），例如 /docs/ 或 */blog/*。' },
         { field: '标题', op: '包含', placeholder: '例如 教程', desc: '匹配书签标题中的关键词（不区分大小写，支持 * 通配符），例如 教程 或 周报。' }
       ]
-      for (const mode of fieldModes) {
-        await newForm.locator('button', { hasText: mode.field }).first().click()
-        await selectOp(mode.op)
-        assert.equal(await patternInput.getAttribute('placeholder'), mode.placeholder)
-        assert.equal((await semanticHint.innerText()).trim(), mode.desc)
-        const nextHintRect = await semanticHint.boundingBox()
-        const nextKeyRect = await keyboardHint.boundingBox()
-        assert.ok(Math.abs(nextHintRect.height - baseHintRect.height) <= 1, `Semantic hint jumped on ${mode.field}/${mode.op}`)
-        assert.ok(Math.abs(nextKeyRect.y - baseKeyRect.y) <= 1, `Row below semantic hint shifted on ${mode.field}/${mode.op}`)
-        const nextFolderRect = await folderControl.boundingBox()
-        assert.ok(
-          Math.abs(nextFolderRect.y - baseFolderRect.y) <= 1,
-          `Folder control shifted from ${baseFolderRect.y} to ${nextFolderRect.y} on ${mode.field}/${mode.op}`
-        )
+      // At 1280px every hint fits one line; at 390px they wrap differently and only the reserve keeps the rows still.
+      for (const width of [1280, 390]) {
+        await page.setViewportSize({ width, height: 900 })
+        await waitForDisclosureSettled(newForm)
+        const base = await measure()
+        for (const mode of fieldModes) {
+          await clickField(mode.field)
+          await selectOp(mode.op)
+          assert.equal(await patternInput.getAttribute('placeholder'), mode.placeholder)
+          assert.equal((await semanticHint.innerText()).trim(), mode.desc)
+          const next = await measure()
+          const at = `on ${mode.field}/${mode.op} at ${width}px`
+          assert.ok(Math.abs(next.hint.height - base.hint.height) <= 1, `Semantic hint jumped from ${base.hint.height} to ${next.hint.height} ${at}`)
+          assert.ok(next.hint.clipped <= 1, `Semantic hint hides ${next.hint.clipped}px ${at}`)
+          for (const [row, label] of [['key', 'Row below semantic hint'], ['folder', 'Folder control']]) {
+            for (const axis of ['y', 'inForm']) {
+              assert.ok(Math.abs(next[row][axis] - base[row][axis]) <= 1, `${label} shifted (${axis}) from ${base[row][axis]} to ${next[row][axis]} ${at}`)
+            }
+          }
+        }
       }
+      await page.setViewportSize({ width: 1280, height: 900 })
 
       // R1: normal Esc closes New Rule editor cleanly.
       await patternInput.focus()
