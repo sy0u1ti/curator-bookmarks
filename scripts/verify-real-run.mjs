@@ -22,6 +22,8 @@ const ALLOWED_LOCAL_PROTOCOLS = new Set(['http:', 'https:', 'ws:', 'wss:'])
 const ALLOWED_LOCAL_HOSTS = new Set(['127.0.0.1', 'localhost'])
 const LOCAL_ONLY_HOST_RESOLVER_RULES = 'MAP * ~NOTFOUND, EXCLUDE 127.0.0.1, EXCLUDE localhost'
 const EXPECTED_ABORT_SOCKET_CODES = new Set(['ECONNRESET', 'EPIPE', 'ERR_SOCKET_CLOSED'])
+const PAGE_ALREADY_CLOSED_RE =
+  /Target page, context or browser has been closed|Target closed|Session closed|Connection closed/i
 const EGO_LITE_ACTIVITY_REPORTER_HEADER_RE = /^X-Goog-Update-Updater:\s*activity_reporter-/i
 export const REAL_RUN_PREFIX = 'vr'
 const FIXTURE_FAVICON_SVG =
@@ -328,6 +330,23 @@ async function findBookmarksByUrl(page, url) {
 }
 
 /**
+ * Closes open pages one by one and waits for each, so pagehide output arrives before the browser disconnects.
+ */
+async function closeOpenPages(context, onError) {
+  const attempted = new Set()
+  const nextOpenPage = () => context.pages().find((page) => !attempted.has(page) && !page.isClosed())
+  for (let page = nextOpenPage(); page; page = nextOpenPage()) {
+    attempted.add(page)
+    try {
+      await page.close()
+    } catch (error) {
+      if (page.isClosed() && PAGE_ALREADY_CLOSED_RE.test(formatError(error))) continue
+      onError(`page cleanup (${page.url()}): ${formatError(error)}`)
+    }
+  }
+}
+
+/**
  * Executes the real 4-step extension flow in an isolated browser against dist/ and a local fixture.
  */
 export async function runVerifyRealRun({
@@ -580,6 +599,7 @@ export async function runVerifyRealRun({
   } finally {
     closing = true
     if (session) {
+      await closeOpenPages(session.context, (detail) => cleanupErrors.push(detail))
       try {
         await session.close()
       } catch (error) {
