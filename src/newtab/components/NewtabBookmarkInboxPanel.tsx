@@ -253,7 +253,8 @@ export function NewtabBookmarkInboxPanel() {
         nextState: BookmarkRemindersState
         result: TResult
         changed?: boolean
-      }
+      },
+      options?: { errorMessage?: string }
     ): Promise<{ state: BookmarkRemindersState; result: TResult } | null> => {
       if (!remindersHydrated || Boolean(remindersError)) {
         showPanelToast('error', remindersError || '正在读取定时回看，请稍候再试')
@@ -270,7 +271,8 @@ export function NewtabBookmarkInboxPanel() {
         if (mountedRef.current) {
           showPanelToast(
             'error',
-            formatActionError('保存提醒失败', error, '保存提醒失败，请稍后重试')
+            options?.errorMessage ||
+              formatActionError('保存提醒失败', error, '保存提醒失败，请稍后重试')
           )
         }
         return null
@@ -337,16 +339,21 @@ export function NewtabBookmarkInboxPanel() {
         mode === '1h'
           ? nowDate.getTime() + SNOOZE_ONE_HOUR_MS
           : computeReminderPresetTimestamp('tomorrow-morning', nowDate)
-      const outcome = await runRemindersMutation((current) => {
-        const nextState = snoozeBookmarkReminder(current, item.id, nextRemindAt, nowDate.getTime())
-        return { nextState, changed: nextState !== current, result: nextState !== current }
-      })
+      const outcome = await runRemindersMutation(
+        (current) => {
+          const nextState = snoozeBookmarkReminder(current, item.id, nextRemindAt, nowDate.getTime())
+          return { nextState, changed: nextState !== current, result: nextState !== current }
+        },
+        { errorMessage: '推迟提醒失败，请稍后重试。' }
+      )
       if (outcome?.result) {
         setNowMs(Date.now())
-        showPanelToast(
-          'info',
-          mode === '1h' ? '已推迟 1 小时' : `已推迟至${getReminderPresetLabel('tomorrow-morning', nowDate)}`
-        )
+        if (mode === '1h') {
+          const nextTimeLabel = formatReminderRelativeLabel(nextRemindAt, nowDate)
+          showPanelToast('info', `已推迟 1 小时，将于 ${nextTimeLabel} 再次提醒。`)
+        } else {
+          showPanelToast('info', `已推迟至${getReminderPresetLabel('tomorrow-morning', nowDate)}`)
+        }
       }
     },
     [runRemindersMutation, showPanelToast]
@@ -390,12 +397,15 @@ export function NewtabBookmarkInboxPanel() {
   const handleDeleteReminder = useCallback(
     async (item: BookmarkReminderItem) => {
       const snapshot: BookmarkReminderItem = { ...item }
-      const outcome = await runRemindersMutation((current) => {
-        const nextState = deleteBookmarkReminder(current, item.id, Date.now())
-        return { nextState, changed: nextState !== current, result: nextState !== current }
-      })
+      const outcome = await runRemindersMutation(
+        (current) => {
+          const nextState = deleteBookmarkReminder(current, item.id, Date.now())
+          return { nextState, changed: nextState !== current, result: nextState !== current }
+        },
+        { errorMessage: '取消回看提醒失败，请稍后重试。' }
+      )
       if (outcome?.result) {
-        showPanelToast('info', `已移除「${item.title}」`, {
+        showPanelToast('info', `已取消「${item.title}」的回看提醒。`, {
           actionLabel: '撤销',
           durationMs: 5500,
           onAction: () => {

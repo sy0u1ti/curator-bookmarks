@@ -17,6 +17,7 @@ import { cx } from '../../ui/base/utils'
 import { Icon } from '../../ui/icons/Icon'
 import { RollingNumber } from '../../ui/motion/RollingNumber'
 import {
+  openNewtabBookmarkInbox,
   setNewtabBookmarkInboxOpen,
   useNewtabBookmarkInboxView,
   type NewtabBookmarkInboxTab
@@ -138,6 +139,25 @@ export function NewtabBookmarkInboxButton({
       storageOnChanged?.removeListener(handleStorageChanged)
     }
   }, [])
+
+  useEffect(() => {
+    if (hidden) {
+      return
+    }
+    const syncRemindersHash = () => {
+      if (window.location.hash !== '#reminders') {
+        return
+      }
+      onBeforeOpen?.()
+      openNewtabBookmarkInbox('reminders')
+      window.history.replaceState(null, '', `${window.location.pathname}${window.location.search}`)
+    }
+    syncRemindersHash()
+    window.addEventListener('hashchange', syncRemindersHash)
+    return () => {
+      window.removeEventListener('hashchange', syncRemindersHash)
+    }
+  }, [hidden, onBeforeOpen])
 
   useEffect(() => {
     if (hidden && view.open) {

@@ -148,9 +148,9 @@ export function ReminderRow({
               title="推迟 1 小时"
               aria-label={'将「' + item.title + '」推迟 1 小时'}
               onClick={() => onSnooze(item, '1h')}
-              className="inline-flex h-6 cursor-pointer items-center rounded-ds-xs px-1.5 text-xs font-medium tabular-nums text-ds-text-muted transition-colors hover:bg-ds-hover hover:text-ds-text-primary focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--ds-accent)]"
+              className="inline-flex h-6 cursor-pointer items-center whitespace-nowrap rounded-ds-xs px-1.5 text-xs font-medium tabular-nums text-ds-text-muted transition-colors hover:bg-ds-hover hover:text-ds-text-primary focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--ds-accent)]"
             >
-              +1h
+              推迟 1 小时
             </button>
             <button
               type="button"
