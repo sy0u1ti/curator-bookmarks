@@ -225,7 +225,7 @@ export function Select({
         if (!nextOpen) setSearchQuery('')
       }}
       onOpenChangeComplete={(nextOpen) => {
-        if (!nextOpen) setPortalState('closed')
+        if (!nextOpen) setPortalState((state) => state === 'closing' ? 'closed' : state)
       }}
       onValueChange={(nextValue) => handleValueChange(nextValue)}
     >

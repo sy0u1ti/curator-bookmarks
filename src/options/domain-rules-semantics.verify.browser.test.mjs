@@ -83,6 +83,36 @@ async function holdOpeningDisclosure(page, open) {
   await page.evaluate(() => document.documentElement.style.removeProperty('--acc-expand'))
 }
 
+/** Ends the menu's exit transition right after a reopen is requested in the same frame, before React can commit it. */
+async function reopenAsMenuExitEnds(page, trigger, option) {
+  await trigger.click()
+  await option.waitFor({ state: 'visible' })
+  await page.evaluate(() => {
+    const popup = document.querySelector('.base-select-popup')
+    window.__menuExit = new Promise((resolve) => {
+      const hold = () => {
+        if (!popup.isConnected) return void resolve([])
+        const exits = popup.hasAttribute('data-ending-style') ? popup.getAnimations() : []
+        if (!exits.length) return void requestAnimationFrame(hold)
+        exits.forEach((item) => item.pause())
+        resolve(exits)
+      }
+      hold()
+    })
+  })
+  await option.click()
+  const held = await trigger.evaluate(async (button) => {
+    const exits = await window.__menuExit
+    for (const type of ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click']) {
+      const EventType = type.startsWith('pointer') ? PointerEvent : MouseEvent
+      button.dispatchEvent(new EventType(type, { bubbles: true, cancelable: true, button: 0, detail: 1, pointerType: 'mouse' }))
+    }
+    await new Promise((resolve) => requestAnimationFrame(() => { exits.forEach((item) => item.finish()); resolve() }))
+    return exits.length
+  })
+  assert.ok(held > 0, 'The menu exit must be animated for this check to mean anything')
+}
+
 async function readPreviewSamples(form) {
   return form.locator('[data-rule-live-preview-list="true"] > li').evaluateAll((items) =>
     items.map((item) => ({
@@ -367,6 +397,16 @@ test('T12b E2E: full R1+R2+R3 semantics, strict validation, idempotence, literal
         { field: '网址', op: '包含', placeholder: '例如 /docs/ 或 */blog/*', desc: '匹配完整网址中的路径或参数片段（不区分大小写，支持 * 通配符），例如 /docs/ 或 */blog/*。' },
         { field: '标题', op: '包含', placeholder: '例如 教程', desc: '匹配书签标题中的关键词（不区分大小写，支持 * 通配符），例如 教程 或 周报。' }
       ]
+      // A menu reopened while its exit ends must show its options, not stay expanded and empty.
+      const operatorTrigger = newForm.locator('button[aria-label="匹配方式"]')
+      const equalsOption = page.locator('[role="option"]', { hasText: '等于' })
+      const currentOption = page.locator('[role="option"]', { hasText: '包含' })
+      await reopenAsMenuExitEnds(page, operatorTrigger, currentOption)
+      await page.waitForFunction((button) => button.getAttribute('aria-expanded') === 'true', await operatorTrigger.elementHandle())
+      await equalsOption.waitFor({ state: 'visible' })
+      await page.keyboard.press('Escape')
+      await page.locator('[role="listbox"]').waitFor({ state: 'detached' })
+
       // At 1280px every hint fits one line; at 390px they wrap differently and only the reserve keeps the rows still.
       for (const width of [1280, 390]) {
         await page.setViewportSize({ width, height: 900 })
