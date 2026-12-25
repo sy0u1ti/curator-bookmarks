@@ -646,7 +646,7 @@ test('T19 harness: clickThemeOptionSynchronously rejects microtask-deferred them
   }
 })
 
-test('T19: tag manager storage-change predicate ignores read-only migration and marker repair while reloading on every real tag or routing change', async () => {
+test('T19: tag manager storage-change predicate ignores verified no-op migration/rewrite while reloading on metadata drift, corruption, or real changes', async () => {
   const mod = await import('./components/tag-manager-loading-state.ts')
   assert.equal(typeof mod.shouldReloadTagManagerForStorageChanges, 'function')
 
@@ -655,8 +655,21 @@ test('T19: tag manager storage-change predicate ignores read-only migration and 
   const check = (changes, areaName = 'local') =>
     mod.shouldReloadTagManagerForStorageChanges(changes, areaName, TAG_KEY, RULES_KEY)
 
-  const sampleRecord = { bookmarkId: 'bm-1', url: 'https://example.test/1', tags: ['frontend'], updatedAt: 1000 }
-  const fullLocalCopy = { version: 1, updatedAt: 1000, records: { 'bm-1': sampleRecord } }
+  const makeRecord = (id, overrides = {}) => ({
+    bookmarkId: id,
+    url: `https://example.test/${id}`,
+    tags: ['frontend'],
+    updatedAt: 1000,
+    ...overrides
+  })
+  const makeFullCopy = (count, overrides = {}) => {
+    const records = {}
+    for (let i = 1; i <= count; i += 1) {
+      records[`bm-${i}`] = makeRecord(`bm-${i}`)
+    }
+    return { version: 1, updatedAt: 1000, records, ...overrides }
+  }
+  const fullLocalCopy = makeFullCopy(1)
   const makeMarker = (overrides = {}) => ({
     version: 1,
     updatedAt: 1000,
@@ -678,32 +691,58 @@ test('T19: tag manager storage-change predicate ignores read-only migration and 
   assert.equal(check({}), false)
   assert.equal(check({ curatorThemeMode: { oldValue: 'light', newValue: 'dark' } }), false)
 
-  // Read-only migration/compaction and stale-marker repair markers with zero changed IDs must be ignored across record counts.
-  for (const recordCount of [0, 1, 2, 50]) {
-    assert.equal(
-      check({ [TAG_KEY]: { oldValue: fullLocalCopy, newValue: makeMarker({ recordCount, changedBookmarkIds: [] }) } }),
-      false,
-      `migration marker with recordCount=${recordCount} must not reload`
-    )
+  // Valid full-local-copy -> indexedDB migration with matching recordCount and effective updatedAt must be ignored.
+  for (const recordCount of [0, 1, 2, 10]) {
     assert.equal(
       check({
         [TAG_KEY]: {
-          oldValue: makeMarker({ recordCount, commitSeq: 1, revision: 'rev-1' }),
-          newValue: makeMarker({ recordCount, commitSeq: 2, revision: 'rev-2', updatedAt: 2000, changedBookmarkIds: [] })
+          oldValue: makeFullCopy(recordCount),
+          newValue: makeMarker({ recordCount, updatedAt: 1000, changedBookmarkIds: [] })
         }
       }),
       false,
-      `stale-marker repair with recordCount=${recordCount} must not reload`
+      `matching migration with recordCount=${recordCount} must not reload`
     )
   }
-  for (const emptyRecords of [undefined, null, {}]) {
-    assert.equal(
-      check({ [TAG_KEY]: { oldValue: fullLocalCopy, newValue: makeMarker({ records: emptyRecords, changedBookmarkIds: [] }) } }),
-      false
-    )
-  }
+  assert.equal(
+    check({
+      [TAG_KEY]: {
+        oldValue: {
+          version: 1,
+          updatedAt: 0,
+          records: {
+            'bm-1': makeRecord('bm-1', { updatedAt: 1500, generatedAt: 1200 }),
+            'bm-2': makeRecord('bm-2', { updatedAt: undefined, generatedAt: 2400 })
+          }
+        },
+        newValue: makeMarker({ recordCount: 2, updatedAt: 2400, changedBookmarkIds: [] })
+      }
+    }),
+    false,
+    'migration deriving updatedAt from entry updatedAt/generatedAt fallback must not reload'
+  )
+  assert.equal(
+    check({
+      [TAG_KEY]: {
+        oldValue: makeMarker({ recordCount: 2, updatedAt: 1000, revision: ' rev-1 ', commitSeq: 3 }),
+        newValue: makeMarker({ recordCount: 2, updatedAt: 1000, revision: 'rev-1', commitSeq: 3, compactedAt: 2000, changedBookmarkIds: [] })
+      }
+    }),
+    false,
+    'identical marker-to-marker metadata rewrite must not reload'
+  )
+  assert.equal(
+    check({
+      [TAG_KEY]: {
+        oldValue: makeMarker({ recordCount: 0, updatedAt: 0, revision: undefined, commitSeq: undefined }),
+        newValue: makeMarker({ recordCount: 0, updatedAt: 0, revision: null, commitSeq: null, changedBookmarkIds: [] })
+      }
+    }),
+    false,
+    'identical marker-to-marker rewrite with absent/null optional revision and commitSeq must not reload'
+  )
 
-  // Real tag mutations, full saves/restores, clears, local fallback writes, corrupt markers, and routing changes must always reload.
+  // Real tag mutations, metadata drift, corrupt/incomplete markers, missing oldValue, and routing changes must always reload.
   const mustReloadCases = [
     ['incremental upsert/delete', { [TAG_KEY]: { oldValue: makeMarker(), newValue: makeMarker({ changedBookmarkIds: ['bm-1'] }) } }],
     ['incremental multi-id delta', { [TAG_KEY]: { oldValue: makeMarker(), newValue: makeMarker({ changedBookmarkIds: ['bm-1', 'bm-2'], recordCount: 2 }) } }],
@@ -714,11 +753,37 @@ test('T19: tag manager storage-change predicate ignores read-only migration and 
     ['local full copy write (IDB fallback)', { [TAG_KEY]: { oldValue: undefined, newValue: fullLocalCopy } }],
     ['local empty full copy write', { [TAG_KEY]: { oldValue: fullLocalCopy, newValue: { version: 1, updatedAt: 2000, records: {} } } }],
     ['local copy with unexpected empty changedBookmarkIds', { [TAG_KEY]: { oldValue: fullLocalCopy, newValue: { ...fullLocalCopy, changedBookmarkIds: [] } } }],
-    ['corrupt marker with non-empty records', { [TAG_KEY]: { oldValue: fullLocalCopy, newValue: makeMarker({ records: { 'bm-1': sampleRecord }, changedBookmarkIds: [] }) } }],
+    ['missing recordCount on marker', { [TAG_KEY]: { oldValue: fullLocalCopy, newValue: makeMarker({ recordCount: undefined, changedBookmarkIds: [] }) } }],
+    ['negative recordCount on marker', { [TAG_KEY]: { oldValue: fullLocalCopy, newValue: makeMarker({ recordCount: -1, changedBookmarkIds: [] }) } }],
+    ['fractional recordCount on marker', { [TAG_KEY]: { oldValue: fullLocalCopy, newValue: makeMarker({ recordCount: 1.5, changedBookmarkIds: [] }) } }],
+    ['string recordCount on marker', { [TAG_KEY]: { oldValue: fullLocalCopy, newValue: makeMarker({ recordCount: '1', changedBookmarkIds: [] }) } }],
+    ['recordCount increased during migration', { [TAG_KEY]: { oldValue: makeFullCopy(2), newValue: makeMarker({ recordCount: 3, changedBookmarkIds: [] }) } }],
+    ['recordCount decreased during migration', { [TAG_KEY]: { oldValue: makeFullCopy(2), newValue: makeMarker({ recordCount: 1, changedBookmarkIds: [] }) } }],
+    ['updatedAt changed during migration', { [TAG_KEY]: { oldValue: fullLocalCopy, newValue: makeMarker({ updatedAt: 2000, changedBookmarkIds: [] }) } }],
+    ['negative updatedAt on marker', { [TAG_KEY]: { oldValue: fullLocalCopy, newValue: makeMarker({ updatedAt: -1, changedBookmarkIds: [] }) } }],
+    ['NaN updatedAt on marker', { [TAG_KEY]: { oldValue: fullLocalCopy, newValue: makeMarker({ updatedAt: Number.NaN, changedBookmarkIds: [] }) } }],
+    ['commitSeq=0 on marker', { [TAG_KEY]: { oldValue: fullLocalCopy, newValue: makeMarker({ commitSeq: 0, changedBookmarkIds: [] }) } }],
+    ['commitSeq=-1 on marker', { [TAG_KEY]: { oldValue: fullLocalCopy, newValue: makeMarker({ commitSeq: -1, changedBookmarkIds: [] }) } }],
+    ['commitSeq=1.5 on marker', { [TAG_KEY]: { oldValue: fullLocalCopy, newValue: makeMarker({ commitSeq: 1.5, changedBookmarkIds: [] }) } }],
+    ['string commitSeq on marker', { [TAG_KEY]: { oldValue: fullLocalCopy, newValue: makeMarker({ commitSeq: '1', changedBookmarkIds: [] }) } }],
+    ['empty revision on marker', { [TAG_KEY]: { oldValue: fullLocalCopy, newValue: makeMarker({ revision: '', changedBookmarkIds: [] }) } }],
+    ['whitespace revision on marker', { [TAG_KEY]: { oldValue: fullLocalCopy, newValue: makeMarker({ revision: '   ', changedBookmarkIds: [] }) } }],
+    ['numeric revision on marker', { [TAG_KEY]: { oldValue: fullLocalCopy, newValue: makeMarker({ revision: 123, changedBookmarkIds: [] }) } }],
+    ['missing records on marker', { [TAG_KEY]: { oldValue: fullLocalCopy, newValue: makeMarker({ records: undefined, changedBookmarkIds: [] }) } }],
+    ['null records on marker', { [TAG_KEY]: { oldValue: fullLocalCopy, newValue: makeMarker({ records: null, changedBookmarkIds: [] }) } }],
+    ['corrupt marker with non-empty records', { [TAG_KEY]: { oldValue: fullLocalCopy, newValue: makeMarker({ records: { 'bm-1': makeRecord('bm-1') }, changedBookmarkIds: [] }) } }],
     ['corrupt marker with array records', { [TAG_KEY]: { oldValue: fullLocalCopy, newValue: makeMarker({ records: [], changedBookmarkIds: [] }) } }],
     ['corrupt marker with non-array changedBookmarkIds', { [TAG_KEY]: { oldValue: fullLocalCopy, newValue: makeMarker({ changedBookmarkIds: null }) } }],
     ['corrupt marker with unknown migratedTo', { [TAG_KEY]: { oldValue: fullLocalCopy, newValue: makeMarker({ migratedTo: 'other', changedBookmarkIds: [] }) } }],
     ['corrupt null newValue', { [TAG_KEY]: { oldValue: makeMarker(), newValue: null } }],
+    ['missing oldValue on migration marker', { [TAG_KEY]: { oldValue: undefined, newValue: makeMarker({ changedBookmarkIds: [] }) } }],
+    ['null oldValue on migration marker', { [TAG_KEY]: { oldValue: null, newValue: makeMarker({ changedBookmarkIds: [] }) } }],
+    ['corrupt oldValue with mismatched recordCount', { [TAG_KEY]: { oldValue: makeFullCopy(1, { recordCount: 2 }), newValue: makeMarker({ recordCount: 1, changedBookmarkIds: [] }) } }],
+    ['corrupt oldValue with non-object entry', { [TAG_KEY]: { oldValue: { version: 1, updatedAt: 1000, records: { 'bm-1': 'bad' } }, newValue: makeMarker({ recordCount: 1, changedBookmarkIds: [] }) } }],
+    ['marker->marker recordCount changed', { [TAG_KEY]: { oldValue: makeMarker({ recordCount: 1 }), newValue: makeMarker({ recordCount: 2, changedBookmarkIds: [] }) } }],
+    ['marker->marker updatedAt changed', { [TAG_KEY]: { oldValue: makeMarker({ updatedAt: 1000 }), newValue: makeMarker({ updatedAt: 2000, changedBookmarkIds: [] }) } }],
+    ['marker->marker revision changed', { [TAG_KEY]: { oldValue: makeMarker({ revision: 'rev-1' }), newValue: makeMarker({ revision: 'rev-2', changedBookmarkIds: [] }) } }],
+    ['marker->marker commitSeq changed (stale-marker repair)', { [TAG_KEY]: { oldValue: makeMarker({ commitSeq: 1 }), newValue: makeMarker({ commitSeq: 2, changedBookmarkIds: [] }) } }],
     ['routing rules changed alone', { [RULES_KEY]: { oldValue: [], newValue: [{ id: 'rule-1', addTags: ['auto'] }] } }],
     ['routing rules changed alongside zero-change migration marker', {
       [TAG_KEY]: { oldValue: fullLocalCopy, newValue: makeMarker({ changedBookmarkIds: [] }) },
@@ -730,7 +795,7 @@ test('T19: tag manager storage-change predicate ignores read-only migration and 
   }
 })
 
-test('T19: TagManagerPanel and tag-repository wire zero-change maintenance markers consistently', async () => {
+test('T19: TagManagerPanel and tag-repository wire zero-change migration markers safely', async () => {
   const [panelSource, repoSource] = await Promise.all([
     readFile(path.resolve(process.cwd(), 'src/options/components/TagManagerPanel.tsx'), 'utf8'),
     readFile(path.resolve(process.cwd(), 'src/shared/repositories/tag-repository.ts'), 'utf8')
@@ -744,8 +809,8 @@ test('T19: TagManagerPanel and tag-repository wire zero-change maintenance marke
   const repairBlock = repoSource.match(/async function repairStaleBookmarkTagMarker[\s\S]*?\n\}/)?.[0] || ''
   assert.match(
     repairBlock,
-    /compactBookmarkTagIndexLocalStorageWithMeta\(\s*idbMeta,\s*activeTransaction,\s*\[\]\s*\)/,
-    'repairStaleBookmarkTagMarker must pass [] as changedBookmarkIds so pure metadata maintenance does not trigger reloads'
+    /compactBookmarkTagIndexLocalStorageWithMeta\(\s*idbMeta,\s*activeTransaction\s*\)/,
+    'repairStaleBookmarkTagMarker must omit changedBookmarkIds so advancing stale markers reloads other tabs'
   )
 
   const migrateBlock = repoSource.match(/async function migrateBookmarkTagIndexToIndexedDb[\s\S]*?\n\}/)?.[0] || ''
