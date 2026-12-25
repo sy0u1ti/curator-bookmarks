@@ -464,8 +464,17 @@ function isValidFolderChildNode(node: unknown, folderId: string): boolean {
     (parentId === undefined || parentId === folderId) &&
     (url === undefined
       ? children === undefined || Array.isArray(children)
-      : typeof url === 'string' && url.trim() !== '' && children === undefined)
+      : typeof url === 'string' && URL.canParse(url) && children === undefined)
   )
+}
+
+function areValidFolderChildren(children: unknown, folderId: string): boolean {
+  if (!Array.isArray(children)) return false
+  // Array methods such as every() skip the holes of a sparse receipt, so walk it by index.
+  for (let i = 0; i < children.length; i += 1) {
+    if (!Object.prototype.hasOwnProperty.call(children, i) || !isValidFolderChildNode(children[i], folderId)) return false
+  }
+  return true
 }
 
 async function readStrictBookmarkById(
@@ -723,7 +732,7 @@ export async function undoOpenTabsArchive(
       if (children === null) {
         continue
       }
-      if (!Array.isArray(children) || !children.every((child) => isValidFolderChildNode(child, folderId))) {
+      if (!areValidFolderChildren(children, folderId)) {
         console.warn('[open-tabs-archive-undo] malformed folder children receipt during undo', folderId)
         for (let rem = 0; rem <= index; rem += 1) retainedFolderIdSet.add(createdFolderIds[rem])
         return {

@@ -896,6 +896,15 @@ test('T18a R4 browser E2E: latest target wins over late reads, unreadable target
       await popup.keyboard.press('Escape')
       await popup.locator('#popup-open-tabs-folder-popover').waitFor({ state: 'hidden', timeout: 5_000 })
 
+      const filter = popup.locator('#popup-open-tabs-filter')
+      await filter.fill('目标验证')
+      await chooseHeldResearch()
+      await popup.locator('#popup-open-tabs-folder-popover').waitFor({ state: 'hidden', timeout: 5_000 })
+      await filter.press('Escape')
+      await popup.waitForFunction(() => document.getElementById('popup-open-tabs-filter')?.value === '', undefined, { timeout: 5_000 })
+      await releaseHeldRead()
+      assert.equal(await preview.count(), 0, 'clearing the filter with Escape must discard the pending choice')
+
       await chooseHeldResearch()
       await popup.locator('#popup-open-tabs-close').click()
       await releaseHeldRead()

@@ -814,20 +814,27 @@ test('T18a R4: any malformed folder child stops the undo before another folder i
     { id: 'x', parentId: 5, title: 'X' },
     { id: 'x', parentId: 'g2', title: 'X', url: '' },
     { id: 'x', parentId: 'g2', title: 'X', url: 9 },
+    { id: 'x', parentId: 'g2', title: 'X', url: 'not a url' },
     { id: 'x', parentId: 'g2', title: 'X', children: {} },
     null,
     'x'
   ]
+  const fine = { id: 'ok', parentId: 'g2', title: 'Fine' }
+  const receipts = [
+    ...malformed.flatMap((child) => [[child], [fine, child]]),
+    new Array(1),
+    Object.assign(new Array(3), { 0: fine, 2: fine })
+  ]
   const record = { folderId: 's', folderTitle: 'Snap', createdBookmarks: [], createdFolderIds: ['s', 'g1', 'g2'] }
   const prevChrome = globalThis.chrome
   try {
-    for (const child of malformed) {
+    for (const receipt of receipts) {
       for (const mode of ['chrome', 'injected']) {
         const reads = []
         const removed = []
         const childrenOf = (id) => {
           reads.push(id)
-          return id === 'g2' ? [{ id: 'ok', parentId: 'g2', title: 'Fine' }, child] : id === 's' ? [{ id: 'g2', parentId: 's', title: 'G2' }] : []
+          return id === 'g2' ? receipt : id === 's' ? [{ id: 'g2', parentId: 's', title: 'G2' }] : []
         }
         globalThis.chrome = {
           runtime: {},
@@ -840,7 +847,7 @@ test('T18a R4: any malformed folder child stops the undo before another folder i
           ? { getChildren: async (id) => childrenOf(id), removeBookmark: async (id) => { removed.push(id) } }
           : undefined
         const result = await mod.undoOpenTabsArchive(record, deps)
-        const label = `${mode} ${JSON.stringify(child)}`
+        const label = `${mode} ${JSON.stringify(receipt)}`
         assert.equal(result.status, 'failed', label)
         assert.equal(result.message, mod.T18A_COPY.T18A_UNDO_FAIL, label)
         assert.deepEqual(reads, ['g2'], label)
@@ -857,6 +864,14 @@ test('T18a R4: any malformed folder child stops the undo before another folder i
   })
   assert.equal(valid.status, 'conflict-protected')
   assert.deepEqual(valid.retainedFolderIds, ['g2'])
+  for (const url of ['chrome://extensions/', 'file:///C:/a.html', 'about:blank', 'javascript:void(0)', 'data:text/plain,a', 'ftp://a.test/']) {
+    const kept = await mod.undoOpenTabsArchive(record, {
+      getChildren: async (id) => id === 'g2' ? [{ id: 'b', parentId: 'g2', title: 'B', url }] : [],
+      removeBookmark: async () => {}
+    })
+    assert.equal(kept.status, 'conflict-protected', url)
+    assert.deepEqual(kept.retainedFolderIds, ['g2'], url)
+  }
 })
 
 test('T18a R4: a folder-only receipt reports later user content as protected, not as edited archive bookmarks', async () => {

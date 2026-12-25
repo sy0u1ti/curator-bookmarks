@@ -483,6 +483,7 @@ export function PopupOpenTabsPanel({ className }: { className?: string }) {
         return
       }
       if (query) {
+        previewRequestRef.current += 1
         setQuery('')
         setActiveIndex(0)
       } else {

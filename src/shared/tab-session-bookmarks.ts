@@ -977,12 +977,8 @@ export async function saveWindowTabsToFolder(
           provisionalRootClaim = acquired.provisionalClaim
           createdFolder = acquired.sessionFolder
         } else {
-          const folderCreateDetails: { parentId?: string; title: string } = {
-            title: resolvedFolderTitle
-          }
-          if (explicitParentId) {
-            folderCreateDetails.parentId = explicitParentId
-          }
+          const folderCreateDetails: { parentId?: string; title: string } = { title: resolvedFolderTitle }
+          if (explicitParentId) folderCreateDetails.parentId = explicitParentId
           createdFolder = await deps.createBookmark(folderCreateDetails)
         }
 
