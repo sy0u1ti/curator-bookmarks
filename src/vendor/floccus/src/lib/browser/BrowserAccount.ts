@@ -22,7 +22,7 @@ export default class BrowserAccount extends Account {
 
   static async get(id:string):Promise<Account> {
     const storage = new BrowserAccountStorage(id)
-    const data = await storage.getAccountData(null)
+    const data = await storage.getAccountData()
     const tree = data.localRoot !== 'tabs' ? new BrowserTree(storage, data.localRoot) : null
     // eslint-disable-next-line @typescript-eslint/ban-ts-comment
     // @ts-ignore
@@ -34,7 +34,7 @@ export default class BrowserAccount extends Account {
     const adapter = await AdapterFactory.factory(data)
     const storage = new BrowserAccountStorage(id)
 
-    await storage.setAccountData(data, null)
+    await storage.setAccountData(data)
     const tree = data.localRoot !== 'tabs' ? new BrowserTree(storage, data.localRoot) : null
     // eslint-disable-next-line @typescript-eslint/ban-ts-comment
     // @ts-ignore
@@ -91,7 +91,7 @@ export default class BrowserAccount extends Account {
   }
 
   async updateFromStorage():Promise<void> {
-    const data = await this.storage.getAccountData(null)
+    const data = await this.storage.getAccountData()
     this.server.setData(data)
     if (this.getData().localRoot !== 'tabs') {
       this.localTree = new BrowserTree(this.storage, data.localRoot)

@@ -238,20 +238,24 @@ export default class Account {
 
   async setData(data:Partial<IAccountData>):Promise<void> {
     await dataLock.acquire(this.id, async() => {
-      const current = this.server.getData()
-      const d = {...current, ...data}
-      // A new passphrase may migrate the file to E2EE again; see
-      // CachingAdapter#decryptFile. Ask the adapter where it keeps the
-      // passphrase: `password` is the E2EE passphrase on Dropbox and Google
-      // Drive, but the login on WebDAV and S3, whose change must not disarm this
-      if ('passphraseOf' in this.server) {
-        const passphraseOf = (data:Partial<IAccountData>) => (this.server as any).passphraseOf(data) || ''
-        if (passphraseOf(d) !== passphraseOf(current)) {
-          d.e2eeFile = null
+      this.server.setData(await this.storage.updateAccountData((stored) => {
+        // What is stored may be newer than what we last read, e.g. after a new
+        // login. Only the adapter's own findings can be ahead of it, which are
+        // missing there (see DropboxAdapter#getAccessToken).
+        const current = {...this.server.getData(), ...stored}
+        const d = {...current, ...data}
+        // A new passphrase may migrate the file to E2EE again; see
+        // CachingAdapter#decryptFile. Ask the adapter where it keeps the
+        // passphrase: `password` is the E2EE passphrase on Dropbox and Google
+        // Drive, but the login on WebDAV and S3, whose change must not disarm this
+        if ('passphraseOf' in this.server) {
+          const passphraseOf = (data:Partial<IAccountData>) => (this.server as any).passphraseOf(data) || ''
+          if (passphraseOf(d) !== passphraseOf(current)) {
+            d.e2eeFile = null
+          }
         }
-      }
-      await this.storage.setAccountData(d, null)
-      this.server.setData(d)
+        return d
+      }))
     })
   }
 

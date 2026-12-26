@@ -33,6 +33,7 @@ import {
   type SyncEngineHost,
 } from '../../../shared/sync/sync-contract'
 
+export const PROFILE_BUSY_TEXT = '这项同步正在运行，请先取消或等待完成。'
 const INACTIVITY_TIMEOUT = 7 * 1000 // 7 seconds
 const KEEP_ALIVE_INTERVAL = 20 * 1000
 // Looking a changed bookmark up costs a read of each profile's mappings. Past
@@ -472,11 +473,11 @@ export default class SyncController {
 
   /** Settings and cache changes must never replace an in-flight sync's state. */
   async maintainProfile<T>(accountId: string, operation: (account: Account) => Promise<T>): Promise<T> {
-    if (this.isProfileBusy(accountId)) throw new Error('这项同步正在运行，请先取消或等待完成。')
+    if (this.isProfileBusy(accountId)) throw new Error(PROFILE_BUSY_TEXT)
     this.maintainingProfiles.add(accountId)
     try {
       const account = await Account.get(accountId)
-      if (account.syncing || account.getData().syncing) throw new Error('这项同步正在运行，请先取消或等待完成。')
+      if (account.syncing || account.getData().syncing) throw new Error(PROFILE_BUSY_TEXT)
       return await operation(account)
     } finally {
       this.maintainingProfiles.delete(accountId)
@@ -532,7 +533,7 @@ export default class SyncController {
   private async runSyncAccount(accountId: string, run: SyncRun, strategy?: TAccountStrategy | null, forceSync = false): Promise<void> {
     const account = await Account.get(accountId)
     if (account.getData().syncing || account.syncing) {
-      throw new Error('这项同步正在运行，请先取消或等待完成。')
+      throw new Error(PROFILE_BUSY_TEXT)
     }
     await account.setData({ scheduled: strategy || account.getData().strategy || true })
     const ran = await this.withSyncLock(async () => {

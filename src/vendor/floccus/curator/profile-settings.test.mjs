@@ -1,18 +1,49 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
+import { build } from 'esbuild'
 import { buildSyncEngine } from './build.mjs'
 
-async function withEngine(run) {
+const syncStateBundle = await build({
+  stdin: {
+    contents: [
+      "export { getSyncToolbarState } from './src/shared/sync/sync-toolbar-state.ts'",
+      "export { summarizeSyncStatus } from './src/shared/sync/sync-status.ts'",
+      "export { isSyncDue } from './src/vendor/floccus/src/lib/SyncSchedule.ts'",
+    ].join('\n'),
+    resolveDir: process.cwd(),
+  },
+  bundle: true, write: false, format: 'esm', platform: 'node',
+})
+const { getSyncToolbarState, summarizeSyncStatus, isSyncDue } = await import(
+  `data:text/javascript;base64,${Buffer.from(syncStateBundle.outputFiles[0].text).toString('base64')}`
+)
+
+async function withEngine(run, options = {}) {
   const originalChrome = globalThis.chrome
+  const originalFetch = globalThis.fetch
   const originalTimeout = globalThis.setTimeout
   const timers = []
+  const timerDelays = []
   const stored = {}
+  const redirect = 'https://abcdefghijklmnopabcdefghijklmnop.chromiumapp.org/'
+  const oauthState = {
+    launches: 0,
+    refreshToken: 'renewed-refresh',
+    googleUser: 'Renewed Google',
+    dropboxUser: 'Renewed Dropbox',
+    dropboxAccountId: 'dbid:personal',
+    onLaunch: null,
+    onStorageGet: null,
+    onStorageSet: null,
+  }
   const nodes = [
     { id: '0', title: '' },
     { id: '1', parentId: '0', title: 'Bookmarks Bar' },
     { id: '2', parentId: '1', title: 'QA' },
+    { id: '3', parentId: '1', title: 'QA-2' },
   ]
   globalThis.setTimeout = (...arguments_) => {
+    timerDelays.push(arguments_[1])
     const timer = originalTimeout(...arguments_)
     timers.push(timer)
     return timer
@@ -21,7 +52,7 @@ async function withEngine(run) {
     runtime: { id: 'qa-extension' },
     bookmarks: {
       async getTree() {
-        return [{ ...nodes[0], children: [{ ...nodes[1], children: [{ ...nodes[2], children: [] }] }] }]
+        return [{ ...nodes[0], children: [{ ...nodes[1], children: [{ ...nodes[2], children: [] }, { ...nodes[3], children: [] }] }] }]
       },
       async get(id) {
         const node = nodes.find(node => node.id === id)
@@ -30,25 +61,48 @@ async function withEngine(run) {
       },
     },
     notifications: { clear: async () => true },
+    identity: {
+      getRedirectURL: () => redirect,
+      async launchWebAuthFlow({ url }) {
+        oauthState.launches++
+        if (oauthState.onLaunch) await oauthState.onLaunch({ url, stored })
+        const auth = new URL(url)
+        return `${redirect}?code=code&state=${auth.searchParams.get('state')}`
+      },
+    },
     storage: { local: {
       async get(keys) {
+        if (oauthState.onStorageGet) await oauthState.onStorageGet(keys)
         if (typeof keys === 'string') return { [keys]: stored[keys] }
         if (Array.isArray(keys)) return Object.fromEntries(keys.map(key => [key, stored[key]]))
         return Object.fromEntries(Object.entries(keys).map(([key, fallback]) => [key, stored[key] ?? fallback]))
       },
-      async set(values) { Object.assign(stored, structuredClone(values)) },
+      async set(values) {
+        if (oauthState.onStorageSet) await oauthState.onStorageSet(values)
+        Object.assign(stored, structuredClone(values))
+      },
       async remove(keys) { for (const key of Array.isArray(keys) ? keys : [keys]) delete stored[key] },
     } },
   }
+  if (options.oauth) globalThis.fetch = async (url) => {
+    if (String(url).endsWith('/token')) {
+      return Response.json({ access_token: 'fixture-access', refresh_token: oauthState.refreshToken })
+    }
+    if (String(url).includes('googleapis.com')) {
+      return Response.json({ user: { displayName: oauthState.googleUser } })
+    }
+    return Response.json({ account_id: oauthState.dropboxAccountId, name: { display_name: oauthState.dropboxUser } })
+  }
   try {
-    const { code } = await buildSyncEngine()
+    const { code } = await buildSyncEngine(options.oauth ? { oauth: options.oauth } : undefined)
     const { default: load } = await import(`data:text/javascript;base64,${Buffer.from(code).toString('base64')}`)
     const engine = load()
     await engine.start({ onLocalBookmarkCreate() {}, beforeLocalOverwrite: async () => {}, notificationIcon: 'fixture.png' })
-    await run(engine, stored)
+    await run(engine, stored, { timers, timerDelays, oauthState })
   } finally {
     for (const timer of timers) clearTimeout(timer)
     globalThis.setTimeout = originalTimeout
+    globalThis.fetch = originalFetch
     globalThis.chrome = originalChrome
   }
 }
@@ -272,3 +326,507 @@ test('Linkwarden order defaults and explicit settings survive creation, updates,
     assert.equal((await saved(tabsId)).data.ignoredBookmarks, 0)
     assert.equal(stored[`curatorSync:bookmarks[${tabsId}].continuation`], null)
   }))
+
+test('updateProfile clears stale error on credential or connection changes and preserves it on label-only edits', () =>
+  withEngine(async (engine, stored) => {
+    const now = 2_000_000
+    const seedError = (id) => {
+      const accounts = JSON.parse(stored['curatorSync:accounts'])
+      accounts[id].error = 'E031：登录凭据已失效，请更新设置。'
+      accounts[id].errorCount = 2
+      accounts[id].isTransientError = false
+      accounts[id].lastSync = now - 20 * 60 * 1000
+      stored['curatorSync:accounts'] = JSON.stringify(accounts)
+    }
+    const read = id => JSON.parse(stored['curatorSync:accounts'])[id]
+
+    const webdavId = await engine.createProfile({
+      type: 'webdav',
+      url: 'https://dav.example.invalid/remote/',
+      localRoot: '2',
+      username: 'alice',
+      password: 'old-password',
+      bookmark_file: 'bookmarks.xbel',
+      bookmark_file_type: 'xbel',
+      enabled: true,
+      syncIntervalEnabled: true,
+      syncInterval: 15,
+      syncOnStartupEnabled: false,
+    })
+    seedError(webdavId)
+
+    await engine.updateProfile(webdavId, { label: 'Renamed WebDAV' })
+    assert.equal(read(webdavId).error, 'E031：登录凭据已失效，请更新设置。')
+    assert.equal(read(webdavId).errorCount, 2)
+    assert.equal(read(webdavId).isTransientError, false)
+
+    await engine.updateProfile(webdavId, {
+      type: 'webdav',
+      label: 'Renamed WebDAV Again',
+      url: 'https://dav.example.invalid/remote/',
+      localRoot: '2',
+      username: 'alice',
+      bookmark_file: 'bookmarks.xbel',
+      bookmark_file_type: 'xbel',
+      includeCredentials: false,
+      allowRedirects: false,
+      enabled: true,
+      syncIntervalEnabled: true,
+      syncInterval: 15,
+      syncOnStartupEnabled: false,
+    })
+    assert.equal(read(webdavId).error, 'E031：登录凭据已失效，请更新设置。')
+    assert.equal(read(webdavId).errorCount, 2)
+    assert.equal(read(webdavId).isTransientError, false)
+    assert.equal(getSyncToolbarState(stored['curatorSync:accounts'], now).text, '!')
+    assert.equal(summarizeSyncStatus(stored['curatorSync:accounts'], now).tone, 'error')
+    assert.equal(isSyncDue(read(webdavId), now), false)
+
+    for (const patch of [
+      { password: 'new-password' },
+      { passphrase: 'new-passphrase' },
+      { url: 'https://dav2.example.invalid/remote/' },
+      { username: 'bob' },
+      { localRoot: '3' },
+      { bookmark_file: 'next.xbel' },
+      { bookmark_file_type: 'html' },
+      { includeCredentials: true },
+      { allowRedirects: true },
+    ]) {
+      seedError(webdavId)
+      await engine.updateProfile(webdavId, patch)
+      const current = read(webdavId)
+      assert.equal(current.error, null, `expected error cleared for ${Object.keys(patch).join(',')}`)
+      assert.equal(current.errorCount, 0)
+      assert.equal(current.isTransientError, false)
+      assert.equal(getSyncToolbarState(stored['curatorSync:accounts'], now).text, '')
+      assert.notEqual(summarizeSyncStatus(stored['curatorSync:accounts'], now).state, 'attention')
+      assert.equal(isSyncDue(current, now), true)
+    }
+
+    const s3Id = await engine.createProfile({
+      type: 's3',
+      url: 'https://s3.example.invalid/',
+      region: 'us-east-1',
+      bucket: 'marks',
+      pathStyle: true,
+      username: 'ak',
+      password: 'sk',
+      localRoot: '2',
+      bookmark_file: 'bookmarks.xbel',
+      enabled: false,
+      syncIntervalEnabled: false,
+      syncOnStartupEnabled: false,
+    })
+    for (const patch of [{ bucket: 'marks-2' }, { region: 'ap-east-1' }, { pathStyle: false }]) {
+      seedError(s3Id)
+      await engine.updateProfile(s3Id, patch)
+      assert.equal(read(s3Id).error, null)
+      assert.equal(read(s3Id).errorCount, 0)
+      assert.equal(read(s3Id).isTransientError, false)
+    }
+
+    const gitId = await engine.createProfile({
+      type: 'git',
+      url: 'https://git.example.invalid/repo.git',
+      branch: 'main',
+      username: 'git-user',
+      password: 'pat',
+      localRoot: '2',
+      bookmark_file: 'bookmarks.xbel',
+      enabled: false,
+      syncIntervalEnabled: false,
+      syncOnStartupEnabled: false,
+    })
+    seedError(gitId)
+    await engine.updateProfile(gitId, { branch: 'dev' })
+    assert.equal(read(gitId).error, null)
+    assert.equal(read(gitId).errorCount, 0)
+
+    const ncId = await engine.createProfile({
+      type: 'nextcloud-bookmarks',
+      url: 'https://nc.example.invalid/',
+      serverRoot: '/',
+      username: 'nc',
+      password: 'pw',
+      localRoot: '2',
+      enabled: false,
+      syncIntervalEnabled: false,
+      syncOnStartupEnabled: false,
+    })
+    seedError(ncId)
+    await engine.updateProfile(ncId, { serverRoot: '/work' })
+    assert.equal(read(ncId).error, null)
+
+    const lwId = await engine.createProfile({
+      type: 'linkwarden',
+      url: 'https://lw.example.invalid/',
+      serverFolder: 'Curator',
+      password: 'token',
+      localRoot: '2',
+      enabled: false,
+      syncIntervalEnabled: false,
+      syncOnStartupEnabled: false,
+    })
+    seedError(lwId)
+    await engine.updateProfile(lwId, { serverFolder: 'Curator-2' })
+    assert.equal(read(lwId).error, null)
+
+    const driveId = await engine.createProfile({
+      type: 'google-drive',
+      localRoot: '2',
+      username: 'Old Drive',
+      refreshToken: 'token-1',
+      password: 'enc-1',
+      bookmark_file: 'bookmarks.xbel',
+      enabled: true,
+      syncIntervalEnabled: true,
+      syncInterval: 15,
+      syncOnStartupEnabled: false,
+    })
+    seedError(driveId)
+    await engine.updateProfile(driveId, { label: 'Same Token Rename', refreshToken: 'token-1' })
+    assert.equal(read(driveId).error, 'E031：登录凭据已失效，请更新设置。')
+    assert.equal(read(driveId).errorCount, 2)
+    assert.equal(read(driveId).isTransientError, false)
+    assert.equal(getSyncToolbarState(stored['curatorSync:accounts'], now).text, '!')
+    assert.equal(isSyncDue(read(driveId), now), false)
+
+    await engine.updateProfile(driveId, { label: 'Same Passphrase Rename', password: 'enc-1' })
+    assert.equal(read(driveId).error, 'E031：登录凭据已失效，请更新设置。')
+    assert.equal(read(driveId).errorCount, 2)
+
+    await engine.updateProfile(driveId, { password: '' })
+    assert.equal(read(driveId).error, null)
+    assert.equal(read(driveId).errorCount, 0)
+
+    seedError(driveId)
+    await engine.updateProfile(driveId, { label: 'Empty Passphrase Still Empty', password: '' })
+    assert.equal(read(driveId).error, 'E031：登录凭据已失效，请更新设置。')
+    assert.equal(read(driveId).errorCount, 2)
+
+    await engine.updateProfile(driveId, { refreshToken: 'token-2' })
+    assert.equal(read(driveId).error, null)
+    assert.equal(read(driveId).errorCount, 0)
+    assert.equal(read(driveId).isTransientError, false)
+
+    seedError(driveId)
+    await engine.updateProfile(driveId, { refreshToken: null })
+    assert.equal(read(driveId).error, null)
+    assert.equal(read(driveId).errorCount, 0)
+
+    seedError(webdavId)
+    await engine.updateProfile(webdavId, { label: 'Same Password Rename', password: 'new-password', passphrase: 'new-passphrase' })
+    assert.equal(read(webdavId).error, 'E031：登录凭据已失效，请更新设置。')
+    assert.equal(read(webdavId).errorCount, 2)
+
+    await engine.updateProfile(webdavId, { passphrase: '' })
+    assert.equal(read(webdavId).error, null)
+    assert.equal(read(webdavId).errorCount, 0)
+
+    seedError(webdavId)
+    await engine.updateProfile(webdavId, { password: '' })
+    assert.equal(read(webdavId).error, null)
+    assert.equal(read(webdavId).errorCount, 0)
+  }))
+
+test('authorize with started controller persists re-auth via maintainProfile, kicks schedule, and guards syncing or deleted profiles', () =>
+  withEngine(
+    async (engine, stored, { timers, oauthState }) => {
+      const read = id => JSON.parse(stored['curatorSync:accounts'])[id]
+      const driveId = await engine.createProfile({
+        type: 'google-drive',
+        localRoot: '2',
+        username: 'Old Drive',
+        refreshToken: 'old-drive-token',
+        bookmark_file: 'bookmarks.xbel',
+        enabled: true,
+        syncIntervalEnabled: true,
+        syncInterval: 15,
+        syncOnStartupEnabled: false,
+      })
+      const siblingId = await engine.createProfile({
+        type: 'google-drive',
+        localRoot: '3',
+        username: 'Sibling Drive',
+        refreshToken: 'sibling-token',
+        bookmark_file: 'sibling.xbel',
+        enabled: false,
+        syncIntervalEnabled: false,
+        syncOnStartupEnabled: false,
+      })
+      const accounts = JSON.parse(stored['curatorSync:accounts'])
+      accounts[driveId].error = 'E031：Google Drive 登录已失效，请重新连接 Google 账号。'
+      accounts[driveId].errorCount = 2
+      accounts[driveId].isTransientError = false
+      stored['curatorSync:accounts'] = JSON.stringify(accounts)
+
+      const timersBefore = timers.length
+      oauthState.refreshToken = 'reauth-drive-token'
+      oauthState.googleUser = 'Fresh Drive User'
+      await engine.authorize('google-drive', { clientId: 'custom-google', clientSecret: 'custom-secret' }, driveId)
+      assert.ok(timers.length > timersBefore, 're-auth should trigger controller.kick()')
+      assert.equal(read(siblingId).refreshToken, null)
+      assert.equal(read(driveId).refreshToken, 'reauth-drive-token')
+      assert.equal(read(driveId).username, 'Fresh Drive User')
+      assert.equal(read(driveId).error, null)
+      assert.equal(read(driveId).errorCount, 0)
+      assert.equal(read(driveId).isTransientError, false)
+
+      const syncingMap = JSON.parse(stored['curatorSync:accounts'])
+      syncingMap[driveId].syncing = 0.5
+      stored['curatorSync:accounts'] = JSON.stringify(syncingMap)
+      const launchesBeforeBusy = oauthState.launches
+      await assert.rejects(
+        () => engine.authorize('google-drive', undefined, driveId),
+        /这项同步正在运行，请先取消或等待完成。/
+      )
+      assert.equal(oauthState.launches, launchesBeforeBusy)
+
+      const idleMap = JSON.parse(stored['curatorSync:accounts'])
+      idleMap[driveId].syncing = false
+      stored['curatorSync:accounts'] = JSON.stringify(idleMap)
+      oauthState.onLaunch = async () => {
+        await engine.deleteProfile(driveId)
+      }
+      await assert.rejects(() => engine.authorize('google-drive', undefined, driveId))
+      assert.equal(Object.hasOwn(JSON.parse(stored['curatorSync:accounts']), driveId), false)
+
+      // Interleaving: pause deleteProfile inside accounts lock read, let authorize finish OAuth, then release delete.
+      const racedId = await engine.createProfile({
+        type: 'google-drive',
+        localRoot: '2',
+        username: 'Race Drive',
+        refreshToken: 'race-old-token',
+        bookmark_file: 'race.xbel',
+        enabled: false,
+        syncIntervalEnabled: false,
+        syncOnStartupEnabled: false,
+      })
+      const accountsBeforeRace = JSON.parse(stored['curatorSync:accounts'])
+      accountsBeforeRace[racedId].error = 'E031：race stale error'
+      accountsBeforeRace[racedId].errorCount = 1
+      accountsBeforeRace[siblingId].refreshToken = 'sibling-live-token'
+      stored['curatorSync:accounts'] = JSON.stringify(accountsBeforeRace)
+
+      const accountWrites = []
+      oauthState.onStorageSet = async (values) => {
+        if ('curatorSync:accounts' in values) {
+          accountWrites.push(Object.hasOwn(JSON.parse(values['curatorSync:accounts']), racedId))
+        }
+      }
+      let releaseLaunch
+      const launchReached = new Promise((resolve) => {
+        oauthState.onLaunch = async () => {
+          resolve()
+          await new Promise((done) => { releaseLaunch = done })
+        }
+      })
+      const authPromise = engine.authorize('google-drive', { clientId: 'race-client', clientSecret: 'race-secret' }, racedId)
+      await launchReached
+
+      // Pause the 4th accounts read (inside deleteAccountData's changeEntry lock after Account.get & cancelSync).
+      let pauseDeleteRead = true
+      let deleteReads = 0
+      let releaseDeleteRead
+      const deletePausedInLock = new Promise((resolve) => {
+        oauthState.onStorageGet = async (keys) => {
+          if (pauseDeleteRead && keys === 'curatorSync:accounts') {
+            deleteReads++
+            if (deleteReads === 4) {
+              pauseDeleteRead = false
+              resolve()
+              await new Promise((done) => { releaseDeleteRead = done })
+            }
+          }
+        }
+      })
+      const deletePromise = engine.deleteProfile(racedId)
+      await deletePausedInLock
+
+      releaseLaunch()
+      // Let authorize progress up to the commit/accounts lock while deleteProfile holds storageLock('accounts').
+      for (let tick = 0; tick < 20; tick++) await Promise.resolve()
+      releaseDeleteRead()
+
+      await deletePromise
+      await assert.rejects(() => authPromise, /这项同步已不存在。/)
+      assert.equal(Object.hasOwn(JSON.parse(stored['curatorSync:accounts']), racedId), false)
+      assert.equal(accountWrites.at(-1), false, 'deleted profile must never be resurrected by late authorize write')
+      assert.equal(read(siblingId).refreshToken, 'sibling-live-token')
+      assert.notEqual(stored['curatorSync:oauthClients']?.['google-drive']?.clientId, 'race-client')
+    },
+    {
+      oauth: {
+        extensionId: 'qa-extension',
+        clients: {
+          'google-drive': { clientId: 'publisher-google', clientSecret: 'publisher-secret' },
+          dropbox: { clientId: 'publisher-dropbox' },
+        },
+      },
+    }
+  ))
+
+test('changedClient serializes with sibling updateProfile, guards busy siblings, writes atomically, and avoids post-write reads', () =>
+  withEngine(
+    async (engine, stored, { timerDelays, oauthState }) => {
+      const read = id => JSON.parse(stored['curatorSync:accounts'])[id]
+      const targetId = await engine.createProfile({
+        type: 'google-drive',
+        localRoot: '2',
+        label: 'Target Drive',
+        username: 'Old Target',
+        refreshToken: 'target-old-token',
+        bookmark_file: 'target.xbel',
+        enabled: true,
+        syncIntervalEnabled: true,
+        syncInterval: 15,
+        syncOnStartupEnabled: false,
+      })
+      const siblingId = await engine.createProfile({
+        type: 'google-drive',
+        localRoot: '2',
+        label: 'Original Sibling',
+        username: 'Sibling User',
+        refreshToken: 'sibling-old-token',
+        bookmark_file: 'sibling.xbel',
+        enabled: false,
+        syncIntervalEnabled: false,
+        syncOnStartupEnabled: false,
+      })
+      const setAccounts = (mutator) => {
+        const map = JSON.parse(stored['curatorSync:accounts'])
+        mutator(map)
+        stored['curatorSync:accounts'] = JSON.stringify(map)
+      }
+      setAccounts((map) => {
+        map[targetId].error = 'E031：stale target error'
+        map[targetId].errorCount = 2
+        map[targetId].isTransientError = false
+      })
+      // Warm Account.cache for both target and sibling.
+      await engine.listProfiles()
+
+      // Blocker #1A: Pause accounts write during changedClient while sibling concurrently renames via updateProfile.
+      let releaseAuthWrite
+      let authWritePaused = false
+      const authWriteHit = new Promise((resolve) => {
+        oauthState.onStorageSet = async (values) => {
+          if (!authWritePaused && 'curatorSync:accounts' in values) {
+            authWritePaused = true
+            resolve(Object.keys(values))
+            await new Promise((done) => { releaseAuthWrite = done })
+          }
+        }
+      })
+      oauthState.refreshToken = 'custom-a-token'
+      oauthState.googleUser = 'Custom A User'
+      const authPromise = engine.authorize('google-drive', { clientId: 'custom-a', clientSecret: 'secret-a' }, targetId)
+      const atomicWriteKeys = await authWriteHit
+      assert.equal(atomicWriteKeys.includes('curatorSync:accounts'), true)
+      assert.equal(atomicWriteKeys.includes('curatorSync:oauthClients'), true, 'accounts and oauthClients must commit in one storage.local.set call')
+
+      const siblingUpdatePromise = engine.updateProfile(siblingId, { label: 'Sibling Renamed During Auth' })
+      for (let tick = 0; tick < 12; tick++) await Promise.resolve()
+      releaseAuthWrite()
+
+      await Promise.all([authPromise, siblingUpdatePromise])
+      assert.equal(read(siblingId).label, 'Sibling Renamed During Auth', 'sibling rename must be preserved')
+      assert.equal(read(siblingId).refreshToken, null, 'sibling old refreshToken must stay cleared after concurrent updateProfile')
+      assert.equal(read(targetId).refreshToken, 'custom-a-token')
+      assert.equal(read(targetId).error, null)
+      assert.equal(stored['curatorSync:oauthClients']?.['google-drive']?.clientId, 'custom-a')
+
+      // Blocker #1B: Busy/syncing sibling rejects changedClient both pre-OAuth and mid-OAuth with zero writes.
+      oauthState.onStorageSet = null
+      setAccounts((map) => {
+        map[siblingId].refreshToken = 'sibling-busy-token'
+        map[siblingId].syncing = 0.4
+      })
+      const launchesBeforeBusy = oauthState.launches
+      await assert.rejects(
+        () => engine.authorize('google-drive', { clientId: 'custom-busy-pre', clientSecret: 'secret-busy' }, targetId),
+        /这项同步正在运行，请先取消或等待完成。/
+      )
+      assert.equal(oauthState.launches, launchesBeforeBusy)
+      assert.equal(read(siblingId).refreshToken, 'sibling-busy-token')
+      assert.equal(stored['curatorSync:oauthClients']?.['google-drive']?.clientId, 'custom-a')
+
+      setAccounts((map) => { map[siblingId].syncing = false })
+      oauthState.onLaunch = async () => {
+        setAccounts((map) => { map[siblingId].syncing = 0.5 })
+      }
+      await assert.rejects(
+        () => engine.authorize('google-drive', { clientId: 'custom-busy-mid', clientSecret: 'secret-busy' }, targetId),
+        /这项同步正在运行，请先取消或等待完成。/
+      )
+      oauthState.onLaunch = null
+      assert.equal(read(siblingId).refreshToken, 'sibling-busy-token')
+      assert.equal(stored['curatorSync:oauthClients']?.['google-drive']?.clientId, 'custom-a')
+      setAccounts((map) => { map[siblingId].syncing = false })
+
+      // Blocker #2: Client write failure while sibling concurrently renames must keep rename and preserve original client/tokens.
+      let releaseFailWrite
+      let failWriteHit = false
+      const failWritePaused = new Promise((resolve) => {
+        oauthState.onStorageSet = async (values) => {
+          if (!failWriteHit && 'curatorSync:oauthClients' in values) {
+            failWriteHit = true
+            resolve()
+            await new Promise((done) => { releaseFailWrite = done })
+            throw new Error('oauthClients atomic write failed')
+          }
+        }
+      })
+      oauthState.refreshToken = 'failed-client-token'
+      const failingAuth = engine.authorize('google-drive', { clientId: 'custom-fail', clientSecret: 'secret-fail' }, targetId)
+      await failWritePaused
+      const concurrentRename = engine.updateProfile(siblingId, { label: 'Kept After Client Fail' })
+      for (let tick = 0; tick < 12; tick++) await Promise.resolve()
+      releaseFailWrite()
+
+      await assert.rejects(() => failingAuth, /oauthClients atomic write failed/)
+      await concurrentRename
+      assert.equal(read(siblingId).label, 'Kept After Client Fail', 'concurrent sibling rename must not be overwritten by rollback')
+      assert.equal(read(siblingId).refreshToken, 'sibling-busy-token')
+      assert.equal(read(targetId).refreshToken, 'custom-a-token')
+      assert.equal(stored['curatorSync:oauthClients']?.['google-drive']?.clientId, 'custom-a')
+
+      // Blocker #3: Injecting a storage read failure immediately after commit write must not fail authorize or skip kick().
+      let commitWriteDone = false
+      let postWriteReadCount = 0
+      oauthState.onStorageSet = async (values) => {
+        if ('curatorSync:accounts' in values && 'curatorSync:oauthClients' in values) {
+          commitWriteDone = true
+        }
+      }
+      oauthState.onStorageGet = async (keys) => {
+        if (commitWriteDone && keys === 'curatorSync:accounts') {
+          postWriteReadCount++
+          throw new Error('post-write accounts read rejected')
+        }
+      }
+      const kicksBefore = timerDelays.filter(delay => delay === 3000).length
+      oauthState.refreshToken = 'post-write-no-read-token'
+      oauthState.googleUser = 'No Post Read User'
+      const postReadResult = await engine.authorize('google-drive', { clientId: 'custom-c', clientSecret: 'secret-c' }, targetId)
+      assert.equal(postReadResult.refreshToken, 'post-write-no-read-token')
+      assert.equal(postWriteReadCount, 0, 'authorize must sync cache from committed data without extra post-write storage reads')
+      assert.ok(timerDelays.filter(delay => delay === 3000).length > kicksBefore, 'controller.kick() must be invoked after commit')
+      assert.equal(read(targetId).refreshToken, 'post-write-no-read-token')
+      assert.equal(read(targetId).username, 'No Post Read User')
+      assert.equal(read(siblingId).refreshToken, null)
+      assert.equal(stored['curatorSync:oauthClients']?.['google-drive']?.clientId, 'custom-c')
+      oauthState.onStorageGet = null
+      oauthState.onStorageSet = null
+    },
+    {
+      oauth: {
+        extensionId: 'qa-extension',
+        clients: {
+          'google-drive': { clientId: 'publisher-google', clientSecret: 'publisher-secret' },
+          dropbox: { clientId: 'publisher-dropbox' },
+        },
+      },
+    }
+  ))

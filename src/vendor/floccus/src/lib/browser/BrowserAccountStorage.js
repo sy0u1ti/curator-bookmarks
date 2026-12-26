@@ -1,6 +1,4 @@
 import browser from '../browser-api'
-import Cryptography from '../Crypto'
-import DefunctCryptography from '../DefunctCrypto'
 import Mappings from '../Mappings'
 import { Folder, ItemLocation } from '../Tree'
 import AsyncLock from 'async-lock'
@@ -23,12 +21,13 @@ export default class BrowserAccountStorage {
     })
   }
 
-  static async changeEntry(entryName, fn, defaultVal) {
+  /** `extraEntries` are stored in the same write, so either all of it is saved or nothing */
+  static async changeEntry(entryName, fn, defaultVal, extraEntries) {
     await storageLock.acquire(entryName, async() => {
       let entry = await BrowserAccountStorage.getEntry(entryName, defaultVal)
       entry = fn(entry)
 
-      await browser.storage.local.set({ [entryName]: JSON.stringify(entry) })
+      await browser.storage.local.set({ ...extraEntries, [entryName]: JSON.stringify(entry) })
     })
   }
 
@@ -91,65 +90,34 @@ export default class BrowserAccountStorage {
     return Object.keys(accounts)
   }
 
-  async getAccountData(key) {
-    let accounts = await BrowserAccountStorage.getEntry(`accounts`, {})
-    let data = accounts[this.accountId]
-    if (key) {
-      if (data.iv) {
-        data.password = await DefunctCryptography.decryptAES(
-          key,
-          data.iv,
-          data.password
-        )
-        delete data.iv
-      } else {
-        data.password = await Cryptography.decryptAES(
-          key,
-          data.password,
-          data.username
-        )
-        if (data.passphrase) {
-          data.passphrase = await Cryptography.decryptAES(
-            key,
-            data.passphrase,
-            data.username
-          )
-        }
-      }
-    }
-    return data
+  async getAccountData() {
+    const accounts = await BrowserAccountStorage.getEntry(`accounts`, {})
+    return accounts[this.accountId]
   }
 
-  async setAccountData(data, key) {
-    let encData = data
-    if (key) {
-      if (data.iv) {
-        delete data.iv
-      }
-      encData = {
-        ...data,
-        password: await Cryptography.encryptAES(
-          key,
-          data.password,
-          data.username
-        ),
-        ...(data.passphrase && {
-          passphrase: await Cryptography.encryptAES(
-            key,
-            data.passphrase,
-            data.username
-          ),
-        }),
-      }
-    }
+  async setAccountData(data) {
     return BrowserAccountStorage.changeEntry(
       `accounts`,
       (accounts) => {
-        accounts[this.accountId] = encData
+        accounts[this.accountId] = data
         return accounts
       },
       {}
     )
+  }
+
+  /**
+   * Change a profile starting from what is stored now, not from what the caller
+   * last read. A profile that was deleted in the meantime is not brought back.
+   */
+  async updateAccountData(change) {
+    let data
+    await BrowserAccountStorage.changeEntry(`accounts`, (accounts) => {
+      data = change(accounts[this.accountId])
+      if (accounts[this.accountId]) accounts[this.accountId] = data
+      return accounts
+    }, {})
+    return data
   }
 
   async deleteAccountData() {
