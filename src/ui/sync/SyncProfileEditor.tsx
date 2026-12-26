@@ -61,6 +61,46 @@ const SAVED_SECRET_PLACEHOLDER = '已保存，留空不修改'
 
 const errorText = (reason: unknown, fallback: string) => reason instanceof Error ? reason.message : fallback
 
+/**
+ * The settings for sync:create and sync:update. A login is stored when it succeeds, so saving an existing OAuth
+ * profile leaves it out: this window may hold an older one than another window has stored since.
+ * @esbuild-test
+ */
+export function buildSyncProfileInput({ draft, type, isExistingProfile, password, passphrase, removePassphrase, refreshToken }: {
+  draft: SyncProfileInput
+  type: SyncAdapterType
+  isExistingProfile: boolean
+  password: string
+  passphrase: string
+  removePassphrase: boolean
+  refreshToken: string | null
+}): SyncProfileInput {
+  const adapter = SYNC_ADAPTERS[type]
+  const input: SyncProfileInput = { ...draft, type }
+  for (const key of ['syncing', 'scheduled', 'error', 'lastSync', 'pendingChanges', 'ignoredBookmarks', 'rootPath'] as const) delete input[key]
+  const field = adapter.passphraseField
+  if (field === 'password') {
+    // The OAuth services keep their passphrase where others keep the password
+    if (passphrase) input.password = passphrase
+    else if (removePassphrase) input.password = ''
+  } else {
+    if (password) input.password = password
+    if (field === 'passphrase') {
+      if (passphrase) input.passphrase = passphrase
+      else if (removePassphrase) input.passphrase = ''
+    }
+  }
+  if (isExistingProfile && adapter.oauth) {
+    delete input.refreshToken
+    delete input.username
+    delete input.dropboxAccountId
+    delete input.oauthClientId
+  } else if (refreshToken) {
+    input.refreshToken = refreshToken
+  }
+  return input
+}
+
 function Field({ label, action, children, wide = false }: {
   label: string
   action?: ReactNode
@@ -118,7 +158,7 @@ export function SyncProfileEditor({ profile, onClose, onSaved, embedded = false,
   const [draft, setDraft] = useState<SyncProfileInput>(() => {
     if (initialTransfer) {
       const { password: _password, passphrase: _passphrase, refreshToken: _token, ...data } = initialTransfer.input
-      return data
+      return profile && SYNC_ADAPTERS[initialType].oauth ? { ...data, username: profile.data.username } : data
     }
     return profile
     ? { ...profile.data }
@@ -138,6 +178,7 @@ export function SyncProfileEditor({ profile, onClose, onSaved, embedded = false,
   const [folderName, setFolderName] = useState('')
   const [creatingFolder, setCreatingFolder] = useState(false)
   const [refreshToken, setRefreshToken] = useState<string | null>(null)
+  const [reauthorized, setReauthorized] = useState(false)
   const [folders, setFolders] = useState<SyncFolderOption[]>([])
   const [oauth, setOauth] = useState<SyncOAuthSettings | null>(null)
   const [client, setClient] = useState(initialTransfer?.client || { clientId: '', clientSecret: '' })
@@ -165,7 +206,7 @@ export function SyncProfileEditor({ profile, onClose, onSaved, embedded = false,
   const adapter = SYNC_ADAPTERS[type]
   const tabs = draft.localRoot === SYNC_TABS_ROOT
   const hasPassphrase = adapter.passphraseField ? Boolean(profile?.secrets[adapter.passphraseField]) && !removePassphrase : false
-  const authorized = Boolean(refreshToken) || Boolean(profile?.secrets.refreshToken && !profile.needsAuthorization)
+  const authorized = Boolean(refreshToken) || reauthorized || Boolean(profile?.secrets.refreshToken && !profile.needsAuthorization)
   const loginLabel = type === 'google-drive' ? '使用 Google 登录' : '使用 Dropbox 登录'
   const set = (changes: SyncProfileInput) => setDraft(current => ({ ...current, ...changes }))
 
@@ -206,24 +247,9 @@ export function SyncProfileEditor({ profile, onClose, onSaved, embedded = false,
   ], [folders])
 
   /** The settings as they will be stored: only secrets the user entered or removed are sent. */
-  const buildInput = (): SyncProfileInput => {
-    const input: SyncProfileInput = { ...draft, type }
-    for (const key of ['syncing', 'scheduled', 'error', 'lastSync', 'pendingChanges', 'ignoredBookmarks', 'rootPath'] as const) delete input[key]
-    const field = adapter.passphraseField
-    if (field === 'password') {
-      // The OAuth services keep their passphrase where others keep the password
-      if (passphrase) input.password = passphrase
-      else if (removePassphrase) input.password = ''
-    } else {
-      if (password) input.password = password
-      if (field === 'passphrase') {
-        if (passphrase) input.passphrase = passphrase
-        else if (removePassphrase) input.passphrase = ''
-      }
-    }
-    if (refreshToken) input.refreshToken = refreshToken
-    return input
-  }
+  const buildInput = (): SyncProfileInput => buildSyncProfileInput({
+    draft, type, isExistingProfile: Boolean(profile), password, passphrase, removePassphrase, refreshToken
+  })
 
   const run = (kind: NonNullable<typeof pending>, task: () => Promise<string | void>, failure: string) => {
     if (pendingRef.current) return
@@ -299,12 +325,23 @@ export function SyncProfileEditor({ profile, onClose, onSaved, embedded = false,
       const result = await requestSync({
         type: 'sync:authorize',
         adapter: adapter.oauth!,
-        ...(type === 'dropbox' && profile ? { id: profile.id } : {}),
+        ...(profile ? { id: profile.id } : {}),
         ...(customOAuth ? { client: { clientId: client.clientId, ...(client.clientSecret ? { clientSecret: client.clientSecret } : {}) } } : {})
       })
       if (!alive.current) return
+      const username = result.username?.trim()
+      if (profile) {
+        setReauthorized(true)
+        set({ username: result.username })
+        return username
+          ? `已重新登录 ${username}，连接状态已更新，旧报错已清除。`
+          : '已重新登录，连接状态已更新，旧报错已清除。'
+      }
       setRefreshToken(result.refreshToken)
-      set({ username: result.username, dropboxAccountId: result.dropboxAccountId })
+      set({ username: result.username, dropboxAccountId: result.dropboxAccountId, oauthClientId: result.clientId })
+      return username
+        ? `已登录 ${username}，可点击“添加”保存配置。`
+        : '登录成功，可点击“添加”保存配置。'
     }, '账号连接失败。')
   }
 

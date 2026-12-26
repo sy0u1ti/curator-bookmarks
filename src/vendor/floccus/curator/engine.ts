@@ -10,6 +10,7 @@
  *
  * The profile operations follow floccus' src/ui/store/actions.js.
  */
+import AsyncLock from 'async-lock'
 import browser, { setLocalBookmarkCreateObserver } from '../src/lib/browser-api'
 import Account from '../src/lib/Account'
 import AdapterFactory from '../src/lib/AdapterFactory'
@@ -19,7 +20,7 @@ import BrowserTree from '../src/lib/browser/BrowserTree'
 import BrowserAccountStorage from '../src/lib/browser/BrowserAccountStorage'
 import { isOAuthAccount, needsAuthorization, requireDropboxAccountId } from '../src/lib/AccountAuthorization'
 import type { IAccountData } from '../src/lib/interfaces/AccountStorage'
-import SyncController from './SyncController'
+import SyncController, { PROFILE_BUSY_TEXT } from './SyncController'
 import { authorizeOAuth } from './oauth'
 import { bundledOAuth, oauthClientReady } from './oauth-config'
 import { dropboxCredentials, googleCredentials } from './shims/oauth-credentials'
@@ -58,6 +59,12 @@ const BOOLEAN_FIELDS = [
 ] as const
 const STRATEGIES = ['default', 'slave', 'overwrite']
 const FILE_TYPES = ['xbel', 'html']
+const NO_ERROR = { error: null, errorCount: 0, isTransientError: false }
+// An error found with other values of these says nothing about the new ones
+const CONNECTION_FIELDS = [
+  'refreshToken', 'password', 'passphrase', 'url', 'username', 'localRoot', 'bookmark_file', 'bookmark_file_type', 'bookmark_file_folder',
+  'serverRoot', 'serverFolder', 'bucket', 'region', 'branch', 'includeCredentials', 'allowRedirects', 'pathStyle',
+]
 
 const LOGGED_URL = /\b[a-z][a-z0-9+.-]*:\/\/[^\s"'<>\\)\]]+/gi
 const LOGGED_TEXT_FIELD = /"(title|url|label|username|rootPath|serverRoot|serverFolder|bookmark_file|bookmark_file_folder|e2eeFile)":\s*"(?:[^"\\]|\\.)*"/g
@@ -110,6 +117,9 @@ async function knownProfileTexts(): Promise<string[]> {
 
 let controller: SyncController | null = null
 let authorizing = false
+/** Settings, a reset, a deletion and a new login wait for each other instead of failing */
+const profileLock = new AsyncLock()
+const withProfiles = <T>(task: () => Promise<T>): Promise<T> => profileLock.acquire('profiles', task)
 
 function getController(): SyncController {
   if (!controller) {
@@ -265,10 +275,42 @@ async function loadOAuthClients(): Promise<Record<string, SyncOAuthClient>> {
   return { ...bundledOAuth.clients, ...await loadCustomOAuthClients() }
 }
 
+/** A token only works with the client that issued it. Call this where the client can't change before the token is stored. */
+async function requireCurrentClient(type: string, input: SyncProfileInput): Promise<void> {
+  if ((input.oauthClientId || '') !== ((await loadOAuthClients())[type]?.clientId || '')) {
+    throw new Error('授权响应校验失败，请重新连接。')
+  }
+}
+
 function applyOAuthClients(clients: Record<string, SyncOAuthClient>): void {
   googleCredentials.web.client_id = clients['google-drive']?.clientId || ''
   googleCredentials.web.client_secret = clients['google-drive']?.clientSecret || ''
   dropboxCredentials.web.client_id = clients.dropbox?.clientId || ''
+}
+
+/**
+ * The profiles a new login changes: the one it is for and, after a change of the
+ * client, all others of the service, whose tokens belong to the old client.
+ * Throws if one of them can't be changed now.
+ */
+function profilesToAuthorize(
+  accounts: Record<string, IAccountData>, type: string, id: string | undefined, changedClient: boolean, held: string[] = []
+): string[] {
+  if (id !== undefined) {
+    if (!accounts[id]) throw new Error('这项同步已不存在。')
+    if (accounts[id].type !== type) throw new Error('目标同步配置的同步方式与本次登录方式不一致，未更新授权，请重新打开对应配置再登录。')
+  }
+  const ids = Object.keys(accounts).filter(key => key === id || (changedClient && accounts[key].type === type))
+  if (ids.some(key => accounts[key].syncing || Account.cache[key]?.syncing || (!held.includes(key) && controller?.isProfileBusy(key)))) {
+    throw new Error(PROFILE_BUSY_TEXT)
+  }
+  return ids
+}
+
+/** Keeps syncs and checks of all these profiles from starting until the task is done */
+function maintainProfiles(ids: string[], task: () => Promise<void>): Promise<void> {
+  if (!controller || !ids.length) return task()
+  return controller.maintainProfile(ids[0], () => maintainProfiles(ids.slice(1), task))
 }
 
 async function testConnection(input: SyncProfileInput, id?: string): Promise<void> {
@@ -363,20 +405,27 @@ const engine: SyncEngine = {
     // Saving any setting then looked like a moved folder and threw away what
     // the profile knew about the server. Record it from the start.
     data.rootPath = await BrowserTree.getPathFromLocalId(data.localRoot)
-    const account = await Account.create(data)
+    const account = await withProfiles(async () => {
+      if (isOAuthAccount(data) && data.refreshToken) await requireCurrentClient(data.type, input)
+      return Account.create(data)
+    })
     getController().kick()
     return account.id
   },
 
   async updateProfile(id: string, input: SyncProfileInput): Promise<void> {
-    return getController().maintainProfile(id, async account => {
+    return withProfiles(() => getController().maintainProfile(id, async account => {
     const oldData = account.getData()
     const changes = pickSettings(input, oldData)
     validateSettings({ ...oldData, ...changes })
     if ('localRoot' in changes && changes.localRoot !== 'tabs' && !(await BrowserTree.folderExists(changes.localRoot))) {
       throw new Error('请选择要同步的本地文件夹。')
     }
-    await account.setData(changes)
+    if (isOAuthAccount(oldData) && changes.refreshToken && changes.refreshToken !== oldData.refreshToken) {
+      await requireCurrentClient(oldData.type, input)
+    }
+    const reconnected = CONNECTION_FIELDS.some(field => field in changes && (changes[field] || '') !== (oldData[field] || ''))
+    await account.setData({ ...changes, ...(reconnected && NO_ERROR) })
     const data = account.getData()
     const rootPath = await BrowserTree.getPathFromLocalId(data.localRoot)
     // Another folder or another file is another set of bookmarks: what the
@@ -393,7 +442,7 @@ const engine: SyncEngine = {
       await account.setData({ rootPath })
     }
     getController().kick()
-    })
+    }))
   },
 
   async deleteProfile(id: string): Promise<void> {
@@ -408,19 +457,21 @@ const engine: SyncEngine = {
       throw new Error('同步尚未停止，配置仍保留。请稍后重试删除。')
     }
     await getController().clearPendingNotification(id)
-    await account.delete()
-    // floccus clears a profile's continuation by storing null, which leaves
-    // one entry behind for every profile that ever existed
-    await browser.storage.local.remove(`bookmarks[${id}].continuation`)
-    delete Account.cache[id]
+    await withProfiles(async () => {
+      await account.delete()
+      // floccus clears a profile's continuation by storing null, which leaves
+      // one entry behind for every profile that ever existed
+      await browser.storage.local.remove(`bookmarks[${id}].continuation`)
+      delete Account.cache[id]
+    })
   },
 
   async resetProfile(id: string): Promise<void> {
-    await getController().maintainProfile(id, async (account: Account) => {
+    await withProfiles(() => getController().maintainProfile(id, async (account: Account) => {
       await account.reset()
       await account.setData({ pendingChanges: null, error: null, scheduled: false, checkScheduled: false, ignoredBookmarks: 0 })
       await getController().clearPendingNotification(id)
-    })
+    }))
   },
 
   async exportProfiles(ids: string[]): Promise<unknown[]> {
@@ -490,43 +541,57 @@ const engine: SyncEngine = {
 
   async authorize(type: SyncOAuthAdapterType, client?: SyncOAuthClient, id?: string): Promise<SyncOAuthResult> {
     if (authorizing) throw new Error('已有账号正在授权，请先完成或关闭授权窗口。')
-    if (type !== 'google-drive' && type !== 'dropbox') {
-      throw new Error('这种同步方式不需要授权。')
-    }
-    const custom = await loadCustomOAuthClients()
-    const clients = { ...bundledOAuth.clients, ...custom }
-    const clientId = String(client?.clientId ?? clients[type]?.clientId ?? '').trim()
-    const provider = type === 'google-drive' ? 'Google' : 'Dropbox'
-    if (!clientId) throw new Error(client
-      ? '请填写自定义 OAuth 客户端 ID。'
-      : `此安装包尚未配置 ${provider} 登录，请由扩展发行方配置后更新。`)
-    if (!client && !custom[type] && bundledOAuth.extensionId && bundledOAuth.extensionId !== chrome.runtime.id) {
-      throw new Error('此安装包的登录配置与扩展身份不一致，请安装发行方提供的版本。')
-    }
-    const clientSecret = typeof client?.clientSecret === 'string'
-      ? client.clientSecret.trim()
-      : clients[type]?.clientId === clientId ? clients[type]?.clientSecret || '' : ''
-    if (type === 'google-drive' && !clientSecret) {
-      throw new Error(client ? '请填写这个 Google 客户端的密钥。' : '此安装包的 Google 登录配置不完整，请由扩展发行方更新。')
-    }
     authorizing = true
     try {
+      if (type !== 'google-drive' && type !== 'dropbox') {
+        throw new Error('这种同步方式不需要授权。')
+      }
+      const custom = await loadCustomOAuthClients()
+      const clients = { ...bundledOAuth.clients, ...custom }
+      const clientId = String(client?.clientId ?? clients[type]?.clientId ?? '').trim()
+      const provider = type === 'google-drive' ? 'Google' : 'Dropbox'
+      if (!clientId) throw new Error(client
+        ? '请填写自定义 OAuth 客户端 ID。'
+        : `此安装包尚未配置 ${provider} 登录，请由扩展发行方配置后更新。`)
+      if (!client && !custom[type] && bundledOAuth.extensionId && bundledOAuth.extensionId !== chrome.runtime.id) {
+        throw new Error('此安装包的登录配置与扩展身份不一致，请安装发行方提供的版本。')
+      }
+      const clientSecret = typeof client?.clientSecret === 'string'
+        ? client.clientSecret.trim()
+        : clients[type]?.clientId === clientId ? clients[type]?.clientSecret || '' : ''
+      if (type === 'google-drive' && !clientSecret) {
+        throw new Error(client ? '请填写这个 Google 客户端的密钥。' : '此安装包的 Google 登录配置不完整，请由扩展发行方更新。')
+      }
       const nextClient = type === 'google-drive' ? { clientId, clientSecret } : { clientId }
+      const changedClient = Boolean(clients[type]?.clientId && clients[type].clientId !== clientId)
+      const storedClients = client && { [OAUTH_CLIENTS_ENTRY]: { ...custom, [type]: nextClient } }
+      const affected = async () =>
+        profilesToAuthorize(await BrowserAccountStorage.getEntry('accounts', {}), type, id, changedClient)
+      // Don't ask the user to log in when the result couldn't be saved
+      await affected()
       const result = await authorizeOAuth(type, nextClient)
-      if (type === 'dropbox' && id) {
-        const profile = (await Account.get(id)).getData()
-        requireDropboxAccountId(result.dropboxAccountId, profile.dropboxAccountId)
-      }
-      const changedClient = clients[type]?.clientId && clients[type].clientId !== clientId
-      clients[type] = nextClient
-      if (client) await browser.storage.local.set({ [OAUTH_CLIENTS_ENTRY]: { ...custom, [type]: nextClient } })
-      applyOAuthClients(clients)
-      if (changedClient) {
-        for (const account of await Account.getAllAccounts()) {
-          if (account.getData().type === type) await account.setData({ refreshToken: null })
-        }
-      }
-      return result
+      await withProfiles(async () => {
+        const ids = await affected()
+        await maintainProfiles(ids, async () => {
+          if (ids.length) {
+            await BrowserAccountStorage.changeEntry('accounts', (accounts: Record<string, IAccountData>) => {
+              for (const key of profilesToAuthorize(accounts, type, id, changedClient, ids)) {
+                const { refreshToken, username, dropboxAccountId } = result
+                if (key === id && type === 'dropbox') requireDropboxAccountId(dropboxAccountId, accounts[key].dropboxAccountId)
+                Object.assign(accounts[key], key === id
+                  ? { refreshToken, username, ...(dropboxAccountId && { dropboxAccountId }), ...NO_ERROR }
+                  : { refreshToken: null })
+              }
+              return accounts
+            }, {}, storedClients)
+          } else if (storedClients) {
+            await browser.storage.local.set(storedClients)
+          }
+          applyOAuthClients({ ...clients, [type]: nextClient })
+        })
+        if (ids.length) controller?.kick()
+      })
+      return { ...result, clientId }
     } finally {
       authorizing = false
     }

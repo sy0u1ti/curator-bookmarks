@@ -88,7 +88,10 @@ export interface SyncProfileData {
 }
 
 export type SyncProfileSecrets = Partial<Record<SyncSecretField, string | null>>
-export type SyncProfileInput = Partial<SyncProfileData> & SyncProfileSecrets
+export type SyncProfileInput = Partial<SyncProfileData> & SyncProfileSecrets & {
+  /** The client that issued `refreshToken`; only checked, never stored with the profile */
+  oauthClientId?: string
+}
 
 export interface SyncProfileView {
   id: string
@@ -107,6 +110,8 @@ export interface SyncOAuthResult {
   refreshToken: string
   username: string
   dropboxAccountId?: string
+  /** The client the token belongs to, which has to come back with the token */
+  clientId: string
 }
 
 export interface SyncOAuthClient {

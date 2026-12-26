@@ -23,12 +23,13 @@ export default class BrowserAccountStorage {
     })
   }
 
-  static async changeEntry(entryName, fn, defaultVal) {
+  /** `extraEntries` are stored in the same write, so either all of it is saved or nothing */
+  static async changeEntry(entryName, fn, defaultVal, extraEntries) {
     await storageLock.acquire(entryName, async() => {
       let entry = await BrowserAccountStorage.getEntry(entryName, defaultVal)
       entry = fn(entry)
 
-      await browser.storage.local.set({ [entryName]: JSON.stringify(entry) })
+      await browser.storage.local.set({ ...extraEntries, [entryName]: JSON.stringify(entry) })
     })
   }
 
@@ -150,6 +151,20 @@ export default class BrowserAccountStorage {
       },
       {}
     )
+  }
+
+  /**
+   * Change a profile starting from what is stored now, not from what the caller
+   * last read. A profile that was deleted in the meantime is not brought back.
+   */
+  async updateAccountData(change) {
+    let data
+    await BrowserAccountStorage.changeEntry(`accounts`, (accounts) => {
+      data = change(accounts[this.accountId])
+      if (accounts[this.accountId]) accounts[this.accountId] = data
+      return accounts
+    }, {})
+    return data
   }
 
   async deleteAccountData() {
