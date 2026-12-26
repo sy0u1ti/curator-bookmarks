@@ -28,6 +28,24 @@ import {
 
 const DESKTOP_NAV = 'aside[aria-label="设置导航"]'
 
+/** The live panel only: the fading copy of a section the user is leaving loses every id. */
+const tagManagerState = (page, state) => page.locator(`#insights-tags-panel [data-tag-manager-state="${state}"]`)
+
+/** Keeps a duplicate of the next fading copy that shows the empty state, so both exist however fast the fade is. */
+function keepNextEmptyStateGhost(page) {
+  return page.evaluate(() => {
+    const observer = new MutationObserver(() => {
+      const ghost = document.querySelector('.options-section-ghost:has([data-tag-manager-state="empty"])')
+      if (!ghost) return
+      observer.disconnect()
+      const kept = ghost.cloneNode(true)
+      kept.dataset.keptGhost = ''
+      ghost.after(kept)
+    })
+    observer.observe(document.body, { childList: true, subtree: true })
+  })
+}
+
 function optionsUrl(session, hash) {
   return `${session.extensionBaseUrl}/src/options/options.html${hash}`
 }
@@ -196,7 +214,7 @@ test('T19 browser: tag manager avoids flash-0 through full release lifecycle, po
       await page.locator(`${DESKTOP_NAV} a[href="#tags"]`).click()
       await page.locator('#options-main[data-section-key="tags"]').waitFor({ state: 'visible' })
       await page.waitForFunction(() => window.__t19GetPausedCount() >= 1)
-      await page.locator('[data-tag-manager-state="loading"]').waitFor({ state: 'visible' })
+      await tagManagerState(page, 'loading').waitFor({ state: 'visible' })
 
       await page.evaluate(() => new Promise((resolve) => {
         let frames = 0
@@ -424,7 +442,7 @@ test('T19 browser: tag manager distinguishes confirmed empty state from initial 
       await resetLibraryState(page, { bookmarks: [], routingRules: [] })
 
       await page.goto(optionsUrl(session, '#tags'), { waitUntil: 'domcontentloaded' })
-      await page.locator('[data-tag-manager-state="empty"]').waitFor({ state: 'visible' })
+      await tagManagerState(page, 'empty').waitFor({ state: 'visible' })
 
       const emptyStateSnapshot = await page.evaluate(() => {
         const main = document.querySelector('#options-main')
@@ -435,13 +453,29 @@ test('T19 browser: tag manager distinguishes confirmed empty state from initial 
       assert.ok(emptyStateSnapshot.text.includes(T19_EMPTY_TITLE))
       assert.ok(emptyStateSnapshot.text.includes(T19_EMPTY_DESC))
 
-      await page.locator('[data-tag-manager-state="empty"] button', { hasText: T19_EMPTY_ACTION_BOOKMARKS }).click()
+      await keepNextEmptyStateGhost(page)
+      await tagManagerState(page, 'empty').locator('button', { hasText: T19_EMPTY_ACTION_BOOKMARKS }).click()
       await page.waitForFunction(() => window.location.hash.startsWith('#bookmarks'))
 
+      const keptGhost = page.locator('[data-kept-ghost] [data-tag-manager-state="empty"]')
+      await keptGhost.waitFor({ state: 'attached' })
       await page.locator(`${DESKTOP_NAV} a[href="#tags"]`).click()
-      await page.locator('[data-tag-manager-state="empty"]').waitFor({ state: 'visible' })
-      await page.locator('[data-tag-manager-state="empty"] button', { hasText: T19_EMPTY_ACTION_AI }).click()
+      await tagManagerState(page, 'empty').waitFor({ state: 'visible' })
+      assert.equal(await keptGhost.count(), 1, 'the leaving copy and the live panel must exist together')
+
+      // A second empty state inside the live panel is a real defect and must stay a strict failure.
+      await page.evaluate(() => {
+        const live = document.querySelector('#insights-tags-panel [data-tag-manager-state="empty"]')
+        live.after(Object.assign(live.cloneNode(true), { id: 't19-duplicate' }))
+      })
+      await assert.rejects(tagManagerState(page, 'empty').waitFor({ state: 'visible' }), /strict mode violation/)
+      await page.evaluate(() => document.getElementById('t19-duplicate').remove())
+      await tagManagerState(page, 'empty').locator('button', { hasText: T19_EMPTY_ACTION_AI }).click()
       await page.waitForFunction(() => window.location.hash === '#ai')
+      await page.locator('#options-main[data-section-key="ai"]').waitFor({ state: 'visible' })
+      assert.equal(await keptGhost.count(), 1)
+      assert.equal(await tagManagerState(page, 'empty').count(), 0, 'a leaving copy alone must never count as the panel')
+      await page.evaluate(() => document.querySelector('[data-kept-ghost]').remove())
 
       // Seed real tagged bookmark and warm IDB migration BEFORE initial failure so recovery has zero storage writes.
       await page.goto(optionsUrl(session, '#general'), { waitUntil: 'domcontentloaded' })
@@ -493,7 +527,7 @@ test('T19 browser: tag manager distinguishes confirmed empty state from initial 
       })
 
       await page.locator(`${DESKTOP_NAV} a[href="#tags"]`).click()
-      await page.locator('[data-tag-manager-state="error"]').waitFor({ state: 'visible' })
+      await tagManagerState(page, 'error').waitFor({ state: 'visible' })
 
       const errorSnapshot = await page.evaluate(() => {
         const main = document.querySelector('#options-main')
@@ -519,7 +553,7 @@ test('T19 browser: tag manager distinguishes confirmed empty state from initial 
       }
 
       await page.evaluate(() => window.__t19RestoreStorageGet())
-      await page.locator('[data-tag-manager-state="error"] button', { hasText: T19_LOAD_ERROR_RETRY }).click()
+      await tagManagerState(page, 'error').locator('button', { hasText: T19_LOAD_ERROR_RETRY }).click()
       await page.waitForFunction(() => {
         const badge = document.querySelector('#options-main [data-tag-list-badge="true"]')
         return badge && badge.textContent && badge.textContent.includes('1 个标签')

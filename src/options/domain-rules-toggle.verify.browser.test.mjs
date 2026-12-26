@@ -2,8 +2,10 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import {
   armBoundary,
+  armExecutionSwap,
   assertAligned,
   DEFAULT_RULE,
+  finishExecutionSwap,
   measureScopeToggleAlignment,
   openRules,
   previewInbox,
@@ -436,35 +438,13 @@ test('T12a: mid-execution swaps do zero out-of-scope writes', async () => {
     const { page, inboxId, regularId, previewBtn, executeBtn } = await openRules({ context, extensionId })
     await previewInbox(page, previewBtn)
 
-    // C1. Mid-execution equal-count swap A->B right after initial getBookmarkTree -> 0 folders, 0 moves, 0 tags.
-    await page.evaluate((swapToId) => {
-      const origGetTree = chrome.bookmarks.getTree.bind(chrome.bookmarks)
-      window.__t12aOrigGetTree = origGetTree
-      let swappedOnce = false
-      chrome.bookmarks.getTree = (cb) => {
-        if (!swappedOnce) {
-          swappedOnce = true
-          const task = new Promise((resolve) => {
-            origGetTree((tree) => {
-              const now = Date.now()
-              chrome.storage.local.set({
-                curatorBookmarkInboxState: {
-                  items: [{ bookmarkId: swapToId, captureId: 'cap-swap-exec', url: 'https://github.com/curator-t12a/regular-repo', title: 'Regular GitHub Repo', status: 'needs-review', createdAt: now, updatedAt: now }]
-                }
-              }).then(() => {
-                if (typeof cb === 'function') cb(tree)
-                resolve(tree)
-              })
-            })
-          })
-          return typeof cb === 'function' ? undefined : task
-        }
-        return origGetTree(cb)
-      }
-    }, regularId)
+    // C1. Mid-execution equal-count swap A->B inside the run's first tree read -> 0 folders, 0 moves, 0 tags.
+    const now = Date.now()
+    await armExecutionSwap(page, 'tree', [{ bookmarkId: regularId, captureId: 'cap-swap-exec', url: 'https://github.com/curator-t12a/regular-repo', title: 'Regular GitHub Repo', status: 'needs-review', createdAt: now, updatedAt: now }])
+    assert.equal(await executeBtn.isEnabled(), true)
     await executeBtn.click()
     await page.waitForFunction(() => (document.querySelector('section[aria-labelledby="rules-run-title"]')?.textContent || '').includes('批量归类已完成：已跳过 1 条已变更或已删除的书签'))
-    await page.evaluate(() => { chrome.bookmarks.getTree = window.__t12aOrigGetTree })
+    await finishExecutionSwap(page)
 
     const afterC1 = await page.evaluate(async (bmId) => {
       const tree = await chrome.bookmarks.getTree()
@@ -480,7 +460,7 @@ test('T12a: mid-execution swaps do zero out-of-scope writes', async () => {
     assert.equal(afterC1.stillInBar, true, 'mid-execution A->B swap must not move stale bookmark A')
     assert.deepEqual(await readStoredManualTags(page, inboxId), [], 'mid-execution A->B swap must write 0 tags to stale bookmark A')
 
-    // C1b. Mid-execution inbox clear right after initial getBookmarkTree -> 0 folders, 0 moves, 0 tags.
+    // C1b. Mid-execution inbox clear inside the run's first tree read -> 0 folders, 0 moves, 0 tags.
     await page.evaluate(async (bmId) => {
       const now = Date.now()
       await window.__t12aSet({
@@ -491,29 +471,11 @@ test('T12a: mid-execution swaps do zero out-of-scope writes', async () => {
     }, inboxId)
     await previewBtn.click()
     await page.waitForFunction(() => (document.querySelector('section[aria-labelledby="rules-run-title"]')?.textContent || '').includes('预览完成：命中 1 条书签'))
-    await page.evaluate(() => {
-      const origGetTree = chrome.bookmarks.getTree.bind(chrome.bookmarks)
-      window.__t12aOrigGetTree = origGetTree
-      let clearedOnce = false
-      chrome.bookmarks.getTree = (cb) => {
-        if (!clearedOnce) {
-          clearedOnce = true
-          const task = new Promise((resolve) => {
-            origGetTree((tree) => {
-              chrome.storage.local.set({ curatorBookmarkInboxState: { items: [] } }).then(() => {
-                if (typeof cb === 'function') cb(tree)
-                resolve(tree)
-              })
-            })
-          })
-          return typeof cb === 'function' ? undefined : task
-        }
-        return origGetTree(cb)
-      }
-    })
+    await armExecutionSwap(page, 'tree', [])
+    assert.equal(await executeBtn.isEnabled(), true)
     await executeBtn.click()
     await page.waitForFunction(() => (document.querySelector('section[aria-labelledby="rules-run-title"]')?.textContent || '').includes('批量归类已完成：已跳过 1 条已变更或已删除的书签'))
-    await page.evaluate(() => { chrome.bookmarks.getTree = window.__t12aOrigGetTree })
+    await finishExecutionSwap(page)
     const afterC1b = await page.evaluate(async (bmId) => {
       const tree = await chrome.bookmarks.getTree()
       const bar = tree[0]?.children?.find((n) => n.id === '1')
@@ -550,32 +512,11 @@ test('T12a: mid-execution swaps do zero out-of-scope writes', async () => {
     await previewBtn.click()
     await page.waitForFunction(() => (document.querySelector('section[aria-labelledby="rules-run-title"]')?.textContent || '').includes('预览完成：命中 1 条书签'))
 
-    await page.evaluate((swapToId) => {
-      const origGet = chrome.storage.local.get.bind(chrome.storage.local)
-      window.__t12aOrigGet = origGet
-      let swappedOnTagRead = false
-      chrome.storage.local.get = (keys, cb) => {
-        const list = Array.isArray(keys) ? keys : typeof keys === 'string' ? [keys] : Object.keys(keys || {})
-        if (!swappedOnTagRead && list.includes('curatorBookmarkTagIndex')) {
-          swappedOnTagRead = true
-          const now = Date.now()
-          return chrome.storage.local.set({
-            curatorBookmarkInboxState: {
-              items: [{ bookmarkId: swapToId, captureId: 'cap-tagswap', url: 'https://github.com/curator-t12a/regular-repo', title: 'Regular GitHub Repo', status: 'needs-review', createdAt: now, updatedAt: now }]
-            }
-          }).then(() => new Promise((resolve) => {
-            origGet(keys, (items) => {
-              if (typeof cb === 'function') cb(items)
-              resolve(items)
-            })
-          }))
-        }
-        return origGet(keys, cb)
-      }
-    }, regularId)
+    await armExecutionSwap(page, 'tag index', [{ bookmarkId: regularId, captureId: 'cap-tagswap', url: 'https://github.com/curator-t12a/regular-repo', title: 'Regular GitHub Repo', status: 'needs-review', createdAt: now, updatedAt: now }])
+    assert.equal(await executeBtn.isEnabled(), true)
     await executeBtn.click()
     await page.waitForFunction(() => (document.querySelector('section[aria-labelledby="rules-run-title"]')?.textContent || '').includes('批量归类已完成：已跳过 1 条已变更或已删除的书签'))
-    await page.evaluate(() => { chrome.storage.local.get = window.__t12aOrigGet })
+    await finishExecutionSwap(page)
 
     assert.deepEqual(await readStoredManualTags(page, inboxId), [], 'pure-tag mid-execution swap must write 0 tags to stale bookmark A')
 

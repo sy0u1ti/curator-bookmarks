@@ -603,6 +603,50 @@ export async function reachBoundary(page) {
   assert.ok(queue.pending >= 1, 'the app must be queued behind the held lock')
 }
 
+/**
+ * Replaces the pending list inside the first `tree` / `tag index` read that follows a real click on 执行归类.
+ * Background reads before that click, such as the sidebar's refresh after a list change, must never trigger it.
+ */
+export async function armExecutionSwap(page, at, items) {
+  const beforeClick = await page.evaluate(async ({ at, items }) => {
+    const [target, method] = at === 'tree' ? [chrome.bookmarks, 'getTree'] : [chrome.storage.local, 'get']
+    const original = target[method]
+    const read = original.bind(target)
+    const readList = async () => JSON.stringify((await chrome.storage.local.get('curatorBookmarkInboxState')).curatorBookmarkInboxState)
+    const swap = { clicked: false, fired: [] }
+    const onClick = (event) => {
+      if (event.isTrusted && event.target.closest('button')?.textContent.includes('执行归类')) swap.clicked = true
+    }
+    document.addEventListener('click', onClick, true)
+    target[method] = (...args) => {
+      const isMatch = at === 'tree' || [args[0]].flat().includes('curatorBookmarkTagIndex')
+      if (!isMatch || !swap.clicked || swap.fired.length > 0) return read(...args)
+      swap.fired.push(document.querySelector('section[aria-labelledby="rules-run-title"]').textContent.includes('正在执行…'))
+      const done = typeof args.at(-1) === 'function' ? args.pop() : null
+      const write = () => chrome.storage.local.set({ curatorBookmarkInboxState: { items } })
+      const result = at === 'tree'
+        ? read(...args).then((tree) => write().then(() => tree))
+        : write().then(() => read(...args))
+      return done ? result.then((value) => { done(value); return value }) : result
+    }
+    window.__t12aFinishSwap = () => {
+      target[method] = original
+      document.removeEventListener('click', onClick, true)
+      return swap
+    }
+    const before = await readList()
+    await target[method](...(at === 'tree' ? [] : [['curatorBookmarkTagIndex']]))
+    return { before, after: await readList(), fired: swap.fired.length }
+  }, { at, items })
+  assert.equal(beforeClick.fired, 0, 'a background read must not trigger the swap')
+  assert.equal(beforeClick.after, beforeClick.before, 'a background read must leave the pending list alone')
+}
+
+/** Restores the reader and proves the swap happened exactly once, while the clicked run was executing. */
+export async function finishExecutionSwap(page) {
+  assert.deepEqual(await page.evaluate(() => window.__t12aFinishSwap()), { clicked: true, fired: [true] })
+}
+
 /** Leaves `bookmarkId` in scope only through its folder, with an empty list, and reloads. */
 export async function putInInboxFolder(page, bookmarkId, folderId) {
   await page.evaluate(async ({ id, parentId }) => {
