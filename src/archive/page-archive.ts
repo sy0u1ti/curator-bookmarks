@@ -1,7 +1,6 @@
 import { BOOKMARKS_BAR_ID } from '../shared/constants.js'
 import { createBookmark, getBookmarkById, getBookmarkTree } from '../shared/bookmarks-api.js'
 import { extractBookmarkData, findBookmarksBar } from '../shared/bookmark-tree.js'
-import { normalizeBookmarkTagUrl } from '../shared/bookmark-tags.js'
 import {
   decideDirectPageFetch,
   getDirectPageFetchOriginPattern
@@ -18,6 +17,8 @@ import {
 import { isSafeSnapshotExternalUrl } from '../shared/content-snapshot-reader.js'
 import {
   loadContentSnapshotIndex,
+  saveContentSnapshotFromContext,
+  type ContentSnapshotSaveInput,
   type ContentSnapshotIndex,
   type ContentSnapshotRecord
 } from '../shared/content-snapshots.js'
@@ -25,11 +26,26 @@ import { withSuppressedAutoBookmarkMutations } from '../shared/auto-mutation-sup
 import { loadInboxSettings, type InboxSettings } from '../shared/inbox.js'
 import { isSearchContentForBookmark } from '../shared/search/content-identity.js'
 import { cleanTrackingUrl, loadAutoCleanOnCreateEnabled } from '../shared/url-cleaner.js'
+import { buildOriginPatternForLiveTab } from '../shared/live-tab-capture.js'
+import { isSameArchivePageUrl } from './archive-bundle-helpers.js'
+import type { SinglePageArchiveFormat } from './archive-formats.js'
+import { isAuthorizedArchivePage } from './archive-single-source.js'
 
 export interface ArchiveOriginPermissionDecision {
   originPattern: string
   granted: boolean
 }
+
+export interface SinglePageArchivePermission {
+  denied: 'mhtml' | 'site' | null
+  originPermission: ArchiveOriginPermissionDecision | null
+}
+
+/** Carries approved copy that is safe to show as is. */
+export class ArchiveSourceTabError extends Error {}
+
+/** The source tab no longer shows the page this operation was started for. */
+export class ArchiveSourceChangedError extends Error {}
 
 export interface ArchiveSavePermissionResult {
   pageCaptureGranted: boolean
@@ -91,8 +107,8 @@ export function getPageArchiveFilename(title: string, now = new Date()): string 
 export function getArchiveSourceTab(tabId: number): Promise<chrome.tabs.Tab> {
   return new Promise((resolve, reject) => chrome.tabs.get(tabId, tab => {
     const error = chrome.runtime.lastError
-    if (error || !tab) reject(new Error('来源标签页已关闭，请回到要保存的网页重新发起存档。'))
-    else if (tab.url && !/^https?:\/\//i.test(tab.url)) reject(new Error('仅支持普通 HTTP/HTTPS 网页。'))
+    if (error || !tab) reject(new ArchiveSourceTabError('来源标签页已关闭，请回到要保存的网页重新发起存档。'))
+    else if (tab.url && !/^https?:\/\//i.test(tab.url)) reject(new ArchiveSourceTabError('仅支持普通 HTTP/HTTPS 网页。'))
     else resolve(tab)
   }))
 }
@@ -115,22 +131,15 @@ export function resolveArchiveSnapshotOriginPattern(rawUrl: string | undefined):
 }
 
 function containsChromePermissions(query: chrome.permissions.Permissions): Promise<boolean> {
-  if (typeof chrome === 'undefined' || typeof chrome.permissions?.contains !== 'function') {
-    return Promise.resolve(false)
-  }
-  return new Promise((resolve) => {
-    chrome.permissions.contains(query, (has) => {
-      resolve(Boolean(!chrome.runtime?.lastError && has))
-    })
-  })
+  return new Promise((resolve, reject) => chrome.permissions.contains(query, (has) => {
+    const error = chrome.runtime.lastError
+    if (error) reject(new Error(error.message))
+    else resolve(Boolean(has))
+  }))
 }
 
 export function requestArchiveSnapshotOriginPermission(originPattern: string): Promise<boolean> {
-  const pattern = String(originPattern || '').trim()
-  if (!pattern || typeof chrome === 'undefined' || typeof chrome.permissions?.request !== 'function') {
-    return Promise.resolve(true)
-  }
-  return new Promise((resolve, reject) => chrome.permissions.request({ origins: [pattern] }, granted => {
+  return new Promise((resolve, reject) => chrome.permissions.request({ origins: [originPattern] }, granted => {
     const error = chrome.runtime.lastError
     if (error) reject(new Error(error.message))
     else resolve(Boolean(granted))
@@ -162,14 +171,32 @@ export function requestArchiveSavePermissions(
         })
         return
       }
-      void containsChromePermissions({ permissions: ['pageCapture'] }).then((hasPageCapture) => {
+      containsChromePermissions({ permissions: ['pageCapture'] }).then((hasPageCapture) => {
         resolve({
           pageCaptureGranted: hasPageCapture,
           snapshotOriginPermission: { originPattern, granted: false }
         })
-      })
+      }).catch(reject)
     }
   ))
+}
+
+/** Call directly from the click: the permission prompt starts before this returns. */
+export async function requestSinglePageArchivePermission(
+  format: SinglePageArchiveFormat,
+  sourceUrl: string,
+  syncToLibrary: boolean
+): Promise<SinglePageArchivePermission> {
+  if (format === 'mhtml') {
+    const snapshotOriginPattern = syncToLibrary ? resolveArchiveSnapshotOriginPattern(sourceUrl) : ''
+    const result = await requestArchiveSavePermissions({ snapshotOriginPattern })
+    const originPermission = result.snapshotOriginPermission
+    const denied = !result.pageCaptureGranted ? 'mhtml' : originPermission && !originPermission.granted ? 'site' : null
+    return { denied, originPermission }
+  }
+  const originPattern = buildOriginPatternForLiveTab(sourceUrl)
+  const granted = await requestArchiveSnapshotOriginPermission(originPattern)
+  return { denied: granted ? null : 'site', originPermission: { originPattern, granted } }
 }
 
 export function capturePageArchive(tabId: number): Promise<Blob> {
@@ -187,16 +214,11 @@ export function isArchiveBookmarkApiAvailable(): boolean {
   return typeof chrome !== 'undefined' && typeof chrome.bookmarks?.getTree === 'function'
 }
 
-function buildCanonicalUrlKeys(rawUrl: string): Set<string> {
-  const keys = new Set<string>()
-  const directKey = normalizeBookmarkTagUrl(rawUrl)
-  if (directKey) keys.add(directKey)
-  const cleaned = cleanTrackingUrl(rawUrl)
-  if (cleaned.changed && cleaned.cleanedUrl) {
-    const cleanedKey = normalizeBookmarkTagUrl(cleaned.cleanedUrl)
-    if (cleanedKey) keys.add(cleanedKey)
-  }
-  return keys
+/** Servers never see the fragment, so a routed page cannot be fetched again by its address. */
+function hasPageRoute(rawUrl: string): boolean {
+  const withoutHash = new URL(rawUrl)
+  withoutHash.hash = ''
+  return !isSameArchivePageUrl(rawUrl, withoutHash.href)
 }
 
 function hasUsableSnapshot(record: ContentSnapshotRecord | null | undefined): record is ContentSnapshotRecord {
@@ -281,15 +303,8 @@ export async function inspectArchiveSourceLibraryState(
     return emptyLibraryState(true)
   }
 
-  const targetKeys = buildCanonicalUrlKeys(normalizedUrl)
   const extracted = extractBookmarkData(rootNode)
-  const matchingBookmarks = extracted.bookmarks.filter((bookmark) => {
-    const bookmarkKeys = buildCanonicalUrlKeys(bookmark.url)
-    for (const key of bookmarkKeys) {
-      if (targetKeys.has(key)) return true
-    }
-    return false
-  })
+  const matchingBookmarks = extracted.bookmarks.filter((bookmark) => isSameArchivePageUrl(bookmark.url, normalizedUrl))
   if (!matchingBookmarks.length) {
     return emptyLibraryState(true)
   }
@@ -332,10 +347,7 @@ async function ensureArchiveSourceBookmark(
   if (candidateId) {
     const existingNode = await readBookmark(candidateId)
     if (existingNode?.id && existingNode.url) {
-      const existingKeys = buildCanonicalUrlKeys(existingNode.url)
-      const targetKeys = buildCanonicalUrlKeys(normalizedUrl)
-      const matches = [...existingKeys].some((key) => targetKeys.has(key))
-      if (matches) {
+      if (isSameArchivePageUrl(existingNode.url, normalizedUrl)) {
         const tree = await readTree()
         const extracted = tree[0] ? extractBookmarkData(tree[0]) : null
         const bookmarkRecord = extracted?.bookmarkMap.get(String(existingNode.id))
@@ -451,6 +463,9 @@ export async function syncArchiveSourceToLibrary(
   let ensured: { bookmarkId: string; title: string; url: string; folderPath: string; created: boolean }
   try {
     ensured = await ensureArchiveSourceBookmark(source, deps)
+    if (!isSameArchivePageUrl(ensured.url, source.url)) {
+      throw new ArchiveSourceChangedError(`Bookmark ${ensured.bookmarkId} belongs to another page`)
+    }
   } catch (error) {
     console.warn('[Curator] 离线存档同步加入书签失败', error)
     return {
@@ -462,6 +477,22 @@ export async function syncArchiveSourceToLibrary(
       snapshotRecord: null,
       error: error instanceof Error ? error.message : '同步加入书签失败，请重试。'
     }
+  }
+
+  // Reads the bookmark again right before the write, because it may have been edited or removed while the text was read.
+  const saveVerifiedSnapshot = async (input: ContentSnapshotSaveInput) => {
+    if (!isAuthorizedArchivePage(source.url, input.context.finalUrl || '')) {
+      throw new ArchiveSourceChangedError('Snapshot text belongs to another page')
+    }
+    const readBookmark = deps.getBookmark ?? getBookmarkById
+    const bookmark = await readBookmark(ensured.bookmarkId).catch((error: unknown) => {
+      console.warn('[Curator] 写入离线存档快照前无法核对书签', error)
+      return null
+    })
+    if (!bookmark?.url || !isSameArchivePageUrl(bookmark.url, source.url)) {
+      throw new ArchiveSourceChangedError(`Bookmark ${ensured.bookmarkId} no longer belongs to the source page`)
+    }
+    return saveContentSnapshotFromContext({ ...input, bookmark: { ...input.bookmark, url: bookmark.url } })
   }
 
   try {
@@ -490,6 +521,7 @@ export async function syncArchiveSourceToLibrary(
           title: ensured.title,
           url: ensured.url,
           requireOriginPermission: Boolean(originDecision && !originDecision.granted),
+          saveSnapshot: saveVerifiedSnapshot,
           ...(permissionsApi ? { permissionsApi } : null)
         })
         return {
@@ -502,6 +534,7 @@ export async function syncArchiveSourceToLibrary(
           error: ''
         }
       } catch (liveError) {
+        if (liveError instanceof ArchiveSourceChangedError || hasPageRoute(source.url)) throw liveError
         console.warn('[Curator] 离线存档直抓当前页正文失败，回退公开抓取', liveError)
       }
     }
@@ -510,7 +543,9 @@ export async function syncArchiveSourceToLibrary(
     const captured = await capture({
       bookmarkId: ensured.bookmarkId,
       title: ensured.title,
-      url: ensured.url,
+      // A corresponding bookmark may name another origin or path, so only the page the user allowed is requested.
+      url: isAuthorizedArchivePage(source.url, ensured.url) ? ensured.url : source.url,
+      saveSnapshot: saveVerifiedSnapshot,
       ...(permissionsApi ? { permissionsApi } : null)
     })
     return {
