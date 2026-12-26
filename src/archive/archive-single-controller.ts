@@ -9,7 +9,7 @@ import {
 } from './archive-formats.js'
 import { ARCHIVE_FORMAT_LABELS, T09A_COPY, describePermissionDenial, type ArchiveDownloadState } from './archive-single-copy.js'
 import { startArchiveDownload } from './archive-single-download.js'
-import { inspectMhtmlSource } from './archive-single-source.js'
+import { inspectMhtmlSource, isAuthorizedArchivePage } from './archive-single-source.js'
 import {
   ArchiveSourceChangedError,
   ArchiveSourceTabError,
@@ -143,7 +143,7 @@ export function createArchiveSingleController(
     try {
       const tab = await deps.getSourceTab(tabId)
       if (request !== loadRequest) return
-      if (!isSameArchivePageUrl(state.source?.url || '', tab.url || '')) {
+      if (!isAuthorizedArchivePage(state.source?.url || '', tab.url || '')) {
         resetFeedback({ library: emptyLibrary(), libraryLoading: false, libraryError: '', bookmarkId: '' })
       }
       update({ source: tab, error: messageAfterwards })
@@ -160,7 +160,7 @@ export function createArchiveSingleController(
 
   async function requireSamePage(url: string): Promise<chrome.tabs.Tab> {
     const tab = await deps.getSourceTab(tabId as number)
-    if (!isSameArchivePageUrl(url, tab.url || '')) throw new ArchiveSourceChangedError('Source tab shows another page')
+    if (!isAuthorizedArchivePage(url, tab.url || '')) throw new ArchiveSourceChangedError('Source tab shows another page')
     return tab
   }
 
@@ -212,7 +212,7 @@ export function createArchiveSingleController(
         title: tab.title || '',
         includeStandaloneHtml: state.format === 'html'
       })
-      if (!isSameArchivePageUrl(url, page.finalUrl)) throw new ArchiveSourceChangedError('Page text belongs to another page')
+      if (!isAuthorizedArchivePage(url, page.finalUrl)) throw new ArchiveSourceChangedError('Page text belongs to another page')
       file = await buildDocumentFile(tab, url, page)
     }
     await requireSamePage(url)

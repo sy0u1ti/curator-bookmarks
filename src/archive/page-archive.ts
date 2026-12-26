@@ -18,6 +18,7 @@ import { isSafeSnapshotExternalUrl } from '../shared/content-snapshot-reader.js'
 import {
   loadContentSnapshotIndex,
   saveContentSnapshotFromContext,
+  type ContentSnapshotSaveInput,
   type ContentSnapshotIndex,
   type ContentSnapshotRecord
 } from '../shared/content-snapshots.js'
@@ -28,6 +29,7 @@ import { cleanTrackingUrl, loadAutoCleanOnCreateEnabled } from '../shared/url-cl
 import { buildOriginPatternForLiveTab } from '../shared/live-tab-capture.js'
 import { isSameArchivePageUrl } from './archive-bundle-helpers.js'
 import type { SinglePageArchiveFormat } from './archive-formats.js'
+import { isAuthorizedArchivePage } from './archive-single-source.js'
 
 export interface ArchiveOriginPermissionDecision {
   originPattern: string
@@ -477,6 +479,22 @@ export async function syncArchiveSourceToLibrary(
     }
   }
 
+  // Reads the bookmark again right before the write, because it may have been edited or removed while the text was read.
+  const saveVerifiedSnapshot = (isSourceText: typeof isSameArchivePageUrl) => async (input: ContentSnapshotSaveInput) => {
+    if (!isSourceText(source.url, input.context.finalUrl || '')) {
+      throw new ArchiveSourceChangedError('Snapshot text belongs to another page')
+    }
+    const readBookmark = deps.getBookmark ?? getBookmarkById
+    const bookmark = await readBookmark(ensured.bookmarkId).catch((error: unknown) => {
+      console.warn('[Curator] 写入离线存档快照前无法核对书签', error)
+      return null
+    })
+    if (!bookmark?.url || !isSameArchivePageUrl(bookmark.url, source.url)) {
+      throw new ArchiveSourceChangedError(`Bookmark ${ensured.bookmarkId} no longer belongs to the source page`)
+    }
+    return saveContentSnapshotFromContext({ ...input, bookmark: { ...input.bookmark, url: bookmark.url } })
+  }
+
   try {
     const originDecision = source.originPermission
     const permissionsApi: SnapshotCapturePermissionsApi | undefined = originDecision
@@ -503,12 +521,7 @@ export async function syncArchiveSourceToLibrary(
           title: ensured.title,
           url: ensured.url,
           requireOriginPermission: Boolean(originDecision && !originDecision.granted),
-          saveSnapshot: (input) => {
-            if (!isSameArchivePageUrl(source.url, input.context.finalUrl || '')) {
-              throw new ArchiveSourceChangedError('Source tab moved before its snapshot was written')
-            }
-            return saveContentSnapshotFromContext(input)
-          },
+          saveSnapshot: saveVerifiedSnapshot(isAuthorizedArchivePage),
           ...(permissionsApi ? { permissionsApi } : null)
         })
         return {
@@ -531,6 +544,7 @@ export async function syncArchiveSourceToLibrary(
       bookmarkId: ensured.bookmarkId,
       title: ensured.title,
       url: ensured.url,
+      saveSnapshot: saveVerifiedSnapshot(isSameArchivePageUrl),
       ...(permissionsApi ? { permissionsApi } : null)
     })
     return {

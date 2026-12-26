@@ -3,63 +3,41 @@ import { readFile } from 'node:fs/promises'
 import path from 'node:path'
 import test from 'node:test'
 import { fileURLToPath, pathToFileURL } from 'node:url'
-import { readLibrary, runArchiveAudit, runPregrantedArchiveAudit } from './archive-single-page-browser-harness.mjs'
+import {
+  FIXTURE_HOST,
+  readLibrary,
+  runArchiveAudit,
+  runPregrantedArchiveAudit
+} from './archive-single-page-browser-harness.mjs'
+import {
+  COPY,
+  ORIGIN,
+  checkDeniedAndBrokenPermissions,
+  checkMetadataOwnership,
+  checkMhtmlGuardsAndLock,
+  checkNativeDownloadStates,
+  checkPermissionRequests,
+  checkSourceMoves,
+  checkSyncFailures,
+  fill,
+  format,
+  libraryStatus,
+  openArchive,
+  permissionNote,
+  probe,
+  save,
+  saveFile,
+  status,
+  syncOption
+} from './archive-single-page-scenarios.mjs'
 
 const ROOT_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..')
 const DIST_DIR = path.resolve(process.env.CURATOR_DIST_DIR || path.join(ROOT_DIR, 'dist'))
-const COPY = JSON.parse(await readFile(path.join(ROOT_DIR, 'src/archive/archive-single-copy.fixture.json'), 'utf8'))
-const ORIGIN = 'http://127.0.0.1'
 
-const fill = (template, values) => Object.entries(values).reduce((text, [key, value]) => text.replace(`{${key}}`, value), template)
-const pattern = (template) => new RegExp(template.replace(/[.*+?^$()|[\]\\]/g, '\\$&').replace(/\{\w+\}/g, '.+'))
-
-async function openArchive({ session, sourceUrl, downloadsApi = false, holdSource = false }) {
-  const page = await session.context.newPage()
-  await page.addInitScript(({ downloadsApi, holdSource }) => {
-    const probe = { requests: [], deny: false, created: [], revoked: [] }
-    window.__archive = probe
-    const request = chrome.permissions.request.bind(chrome.permissions)
-    chrome.permissions.request = (query, callback) => {
-      probe.requests.push(structuredClone(query))
-      if (probe.deny) callback(false)
-      else request(query, callback)
-    }
-    const create = URL.createObjectURL.bind(URL)
-    const revoke = URL.revokeObjectURL.bind(URL)
-    URL.createObjectURL = (blob) => { const url = create(blob); probe.created.push(url); return url }
-    URL.revokeObjectURL = (url) => { probe.revoked.push(url); revoke(url) }
-    if (!downloadsApi) Object.defineProperty(chrome, 'downloads', { value: undefined })
-    if (holdSource) chrome.tabs.get = () => {}
-  }, { downloadsApi, holdSource })
-  await page.goto(`${session.extensionBaseUrl}/src/archive/archive.html`)
-  const tabId = await page.evaluate(async (url) => (await chrome.tabs.query({})).find((tab) => tab.url === url)?.id, sourceUrl)
-  assert.ok(Number.isInteger(tabId), `source tab not found for ${sourceUrl}`)
-  await page.goto(`${session.extensionBaseUrl}/src/archive/archive.html?tabId=${tabId}`)
-  if (!holdSource) await page.getByText(sourceUrl, { exact: true }).waitFor()
-  return page
-}
-
-const save = (page) => page.getByRole('button', { name: /^(保存离线文件|重新保存网页)$/ })
-const format = (page, name) => page.getByRole('group', { name: '选择单页存档格式' }).getByRole('button', { name })
-const status = (page, template) => page.locator('.archive-status').filter({ hasText: pattern(template) }).waitFor()
-const syncOption = (page) => page.getByText('保存时同步加入书签并生成本地可检索快照', { exact: true })
-const permissionNote = (page, name, text) => page
-  .locator(`[data-permission-description="${name}"] .curator-status-message-content`)
-  .filter({ hasText: text }).waitFor()
-const probe = (page) => page.evaluate(() => window.__archive)
-
-async function saveFile(page, directory) {
-  const pending = page.waitForEvent('download')
-  await save(page).click()
-  const download = await pending
-  const file = path.join(directory, download.suggestedFilename())
-  await download.saveAs(file)
-  return file
-}
-
-async function checkOfflineFile({ session, allowedFileUrls }, file) {
+async function checkOfflineFile({ session, fixture, allowedFileUrls }, file, { scriptsRemoved }) {
   const url = pathToFileURL(file).href
   allowedFileUrls.add(url)
+  const servedBefore = fixture.hits.length
   await session.context.setOffline(true)
   try {
     const page = await session.context.newPage()
@@ -74,7 +52,9 @@ async function checkOfflineFile({ session, allowedFileUrls }, file) {
       return [node.id, node.complete, node.naturalWidth, node.naturalHeight, box.width, box.height]
     }))
     assert.deepEqual(images, [['svg', true, 120, 40, 120, 40], ['png', true, 8, 8, 16, 16]])
+    if (scriptsRemoved) assert.equal(await page.evaluate(() => window.__fixtureScriptRan), undefined)
     await page.close()
+    assert.equal(fixture.hits.length, servedBefore, 'the offline file must not reach the server')
   } finally {
     await session.context.setOffline(false)
   }
@@ -92,14 +72,14 @@ test('T09a: permissions, denial, three real files, offline rendering, library wr
     const source = await session.context.newPage()
     await source.goto(articleUrl)
 
-    const waiting = await openArchive({ session, sourceUrl: articleUrl, holdSource: true })
+    const waiting = await openArchive(audit, articleUrl, { holdSource: true })
     await format(waiting, /独立单页 HTML/).click()
     await permissionNote(waiting, 'html', COPY.T09A_PERM_DESC_HTML_GENERIC)
     await format(waiting, /干净 Markdown/).click()
     await permissionNote(waiting, 'markdown', COPY.T09A_PERM_DESC_MARKDOWN_GENERIC)
     await waiting.close()
 
-    const page = await openArchive({ session, sourceUrl: articleUrl })
+    const page = await openArchive(audit, articleUrl)
     const [worker] = session.context.serviceWorkers()
     await worker.evaluate((url) => fetch(url).then((response) => response.text()), fixture.probeUrl)
     assert.ok(observed.page.has(articleUrl), 'the page channel must see real traffic')
@@ -148,7 +128,7 @@ test('T09a: permissions, denial, three real files, offline rendering, library wr
     await permissionNote(page, 'markdown', fill(COPY.T09A_PERM_DESC_MARKDOWN, { origin: ORIGIN }))
     assert.equal(downloads, 0)
     assert.deepEqual((await probe(page)).created, [])
-    assert.deepEqual((await probe(page)).requests, [{ permissions: ['pageCapture'] }, { origins: [`${ORIGIN}/*`] }])
+    assert.deepEqual((await probe(page)).requests, [{ permissions: ['pageCapture'], origins: [`${fixture.origin}/*`] }, { origins: [`${ORIGIN}/*`] }])
     assert.deepEqual(await readLibrary(page), before)
 
     // The same action with permission writes a real .md file, one bookmark and one stored snapshot.
@@ -158,7 +138,7 @@ test('T09a: permissions, denial, three real files, offline rendering, library wr
     const markdown = await readFile(markdownFile, 'utf8')
     assert.ok(markdown.includes(articleUrl) && markdown.includes('静态正文，用于核对离线文件。') && markdown.includes('脚本加载后才出现的动态正文。'))
     await status(page, COPY.T09A_DOWNLOAD_STARTED)
-    await page.locator('.archive-library-status').filter({ hasText: '已有本地快照' }).waitFor()
+    await libraryStatus(page, '已有本地快照')
     const saved = await readLibrary(page)
     const bookmark = saved.bookmarks.find((item) => item.url === articleUrl)
     assert.equal(saved.bookmarks.length, before.bookmarks.length + 1)
@@ -168,7 +148,7 @@ test('T09a: permissions, denial, three real files, offline rendering, library wr
     assert.equal(stored[0].hasFullText, true)
 
     await page.getByRole('button', { name: '重新读取来源', exact: true }).click()
-    await page.locator('.archive-library-status').filter({ hasText: '已有本地快照' }).waitFor()
+    await libraryStatus(page, '已有本地快照')
     assert.ok(await page.getByRole('button', { name: '在书签管理中查看', exact: true }).isEnabled())
 
     await syncOption(page).click()
@@ -179,43 +159,32 @@ test('T09a: permissions, denial, three real files, offline rendering, library wr
     await format(page, /MHTML 完整包/).click()
     const mhtmlFile = await saveFile(page, directory)
     assert.match(mhtmlFile, /\.mhtml$/)
+    const html = await readFile(htmlFile, 'utf8')
+    assert.ok(html.length > 200)
+    assert.doesNotMatch(html, /<script\b/i)
+    assert.match(html, /data-curator-inlined-css="true"/)
+    assert.equal(html.match(/src="data:image\//g)?.length, 2)
     const mhtml = await readFile(mhtmlFile, 'utf8')
+    assert.match(mhtml, /Content-Type: multipart\/related/i)
     assert.match(mhtml, /Content-Location: .*\/fixture\.css/)
     assert.match(mhtml, /Content-Location: .*\/diagram\.svg/)
     assert.match(mhtml, /Content-Location: .*\/badge\.png/)
-    await checkOfflineFile(audit, htmlFile)
-    await checkOfflineFile(audit, mhtmlFile)
+    await checkOfflineFile(audit, htmlFile, { scriptsRemoved: true })
+    await checkOfflineFile(audit, mhtmlFile, { scriptsRemoved: false })
     const urls = await probe(page)
     assert.equal(urls.created.length, 3)
     assert.deepEqual(urls.revoked, urls.created, 'every blob URL is released once')
     assert.deepEqual(await readLibrary(page), saved, 'saving without sync leaves the library untouched')
     await page.close()
 
-    // Real chrome.downloads reports the real end state, and a throwing search property cannot freeze the page.
-    const tracked = await openArchive({ session, sourceUrl: articleUrl, downloadsApi: true })
-    await format(tracked, /独立单页 HTML/).click()
-    await save(tracked).click()
-    await status(tracked, COPY.T09A_DOWNLOAD_COMPLETED)
-    assert.deepEqual((await probe(tracked)).revoked, (await probe(tracked)).created)
-    await tracked.evaluate(() => {
-      const native = chrome.downloads
-      const guarded = { onChanged: { addListener() {}, removeListener() {} }, download: (...args) => native.download(...args) }
-      Object.defineProperty(guarded, 'search', { get() { throw new Error('Permission revoked') } })
-      Object.defineProperty(chrome, 'downloads', { value: guarded, configurable: true })
-    })
-    await save(tracked).click()
-    await status(tracked, COPY.T09A_DOWNLOAD_TRACKING_ERROR)
-    assert.ok(await save(tracked).isEnabled())
-    await tracked.close()
-
     // Route B neither saves under route A nor changes the snapshot already stored for A.
     const routeA = `${fixture.origin}/app#/a`
     const routeB = `${fixture.origin}/app#/b`
     await source.goto(routeA)
-    const routed = await openArchive({ session, sourceUrl: routeA })
+    const routed = await openArchive(audit, routeA)
     await syncOption(routed).click()
     await saveFile(routed, directory)
-    await routed.locator('.archive-library-status').filter({ hasText: '已有本地快照' }).waitFor()
+    await libraryStatus(routed, '已有本地快照')
     const afterA = await readLibrary(routed)
     const bookmarkA = afterA.bookmarks.find((item) => item.url === routeA)
     const snapshotA = afterA.snapshots.find((item) => item.bookmarkId === bookmarkA.id)
@@ -227,11 +196,11 @@ test('T09a: permissions, denial, three real files, offline rendering, library wr
     await save(routed).click()
     await status(routed, COPY.T09A_SOURCE_CHANGED_ABORT)
     await routed.getByText(routeB, { exact: true }).waitFor()
-    await routed.locator('.archive-library-status').filter({ hasText: '未收藏' }).waitFor()
+    await libraryStatus(routed, '未收藏')
     assert.equal(routedDownloads, 0)
     assert.deepEqual(await readLibrary(routed), afterA)
     await saveFile(routed, directory)
-    await routed.locator('.archive-library-status').filter({ hasText: '已有本地快照' }).waitFor()
+    await libraryStatus(routed, '已有本地快照')
     const afterB = await readLibrary(routed)
     const bookmarkB = afterB.bookmarks.find((item) => item.url === routeB)
     assert.notEqual(bookmarkB.id, bookmarkA.id)
@@ -239,6 +208,48 @@ test('T09a: permissions, denial, three real files, offline rendering, library wr
     assert.deepEqual(afterB.snapshots.find((item) => item.bookmarkId === bookmarkA.id), snapshotA)
     await routed.close()
   } })
+})
+
+test('T09a: every permission answer, native download state, capture guard and page move in the real browser', { timeout: 240_000 }, async (t) => {
+  await runPregrantedArchiveAudit({ rootDir: ROOT_DIR, distDir: DIST_DIR, run: async (audit) => {
+    for (const check of [
+      checkPermissionRequests, checkDeniedAndBrokenPermissions, checkNativeDownloadStates, checkSyncFailures,
+      checkMhtmlGuardsAndLock, checkSourceMoves, checkMetadataOwnership
+    ]) {
+      await check(audit)
+      t.diagnostic(`${check.name} passed`)
+    }
+  } })
+})
+
+test('T09a audit: real page, redirect, WebSocket, worker and other local requests are each caught on every channel', { timeout: 60_000 }, async (t) => {
+  const locals = ['http://127.0.0.1:9999/secret', 'https://localhost:4343/test']
+  const requestAll = (urls) => Promise.all(urls.map((url) => fetch(url).then(() => 'open', () => 'blocked')))
+  let blocked
+  await assert.rejects(runPregrantedArchiveAudit({ rootDir: ROOT_DIR, distDir: DIST_DIR, run: async ({ session, fixture }) => {
+    const page = await session.context.newPage()
+    await page.goto(`${fixture.origin}/app`)
+    const fromPage = await page.evaluate(requestAll, ['https://page-leak.example.invalid/ping', '/redirect-external', ...locals])
+    const socket = await page.evaluate(() => new Promise((resolve) => {
+      const connection = new WebSocket('wss://ws-leak.example.invalid/socket')
+      connection.onerror = () => resolve('blocked')
+      connection.onopen = () => resolve('open')
+    }))
+    const fromWorker = await session.context.serviceWorkers()[0].evaluate(requestAll, ['https://sw-leak.example.invalid/ping', ...locals])
+    blocked = [...fromPage, socket, ...fromWorker]
+  } }), (error) => {
+    const hosts = Object.fromEntries(error.errors.filter((item) => item.channel).map((item) => [item.channel, [...new Set(item.urls.map((entry) => {
+      const target = entry.replace(/^(CONNECT|UPGRADE) /, '')
+      return new URL(target.includes('://') ? target : `https://${target}`).host.replace(/:443$/, '')
+    }))].sort()]))
+    t.diagnostic(JSON.stringify(hosts))
+    const local = ['127.0.0.1:9999', 'localhost:4343']
+    const fromPage = ['page-leak.example.invalid', 'redirect-leak.example.invalid', 'ws-leak.example.invalid']
+    const all = [...local, ...fromPage, 'sw-leak.example.invalid'].sort()
+    assert.deepEqual(hosts, { page: [...local, ...fromPage].sort(), worker: [...local, 'sw-leak.example.invalid'].sort(), proxy: all, netlog: all })
+    return true
+  })
+  assert.deepEqual([...new Set(blocked)], ['blocked'])
 })
 
 function fakeAudit({ emit = () => {}, netlog = [], runError, launchError, closeError } = {}) {
@@ -255,7 +266,7 @@ function fakeAudit({ emit = () => {}, netlog = [], runError, launchError, closeE
       rootDir: ROOT_DIR,
       distDir: DIST_DIR,
       startProxy: async ({ onBlocked }) => { block = onBlocked; return { url: 'http://127.0.0.1:1', close: async () => { order.push('proxy') } } },
-      startFixture: async () => ({ origin: ORIGIN, probeUrl: `${ORIGIN}/worker-probe`, close: async () => { order.push('fixture') } }),
+      startFixture: async () => ({ origin: `http://${FIXTURE_HOST}:1`, probeUrl: `http://${FIXTURE_HOST}:1/worker-probe`, close: async () => { order.push('fixture') } }),
       createSwMonitor: () => ({ attachWorker() {}, attachBrowserCdp: async () => {}, collect: async () => {}, waitForPendingInstalls: async () => {} }),
       readNetLog: async () => { order.push('netlog'); return netlog },
       launch: async ({ onContextCreated, onBeforeCleanup }) => {

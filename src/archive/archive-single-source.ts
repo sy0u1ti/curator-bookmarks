@@ -1,5 +1,20 @@
 import { isSameArchivePageUrl } from './archive-bundle-helpers.js'
 
+function getFragment(url: URL): string {
+  return url.hash.split(':~:')[0].slice(1)
+}
+
+/** Unlike the bookmark match, this never forgives another origin, path or explicit fragment: the user allowed exactly this page. */
+export function isAuthorizedArchivePage(authorizedUrl: string, actualUrl: string): boolean {
+  if (!isSameArchivePageUrl(authorizedUrl, actualUrl)) return false
+  const authorized = new URL(authorizedUrl)
+  const actual = new URL(actualUrl)
+  if (authorized.origin !== actual.origin || authorized.pathname !== actual.pathname) return false
+  const expectedFragment = getFragment(authorized)
+  const actualFragment = getFragment(actual)
+  return !expectedFragment || !actualFragment || expectedFragment === actualFragment
+}
+
 const MHTML_HEADER_BYTES = 256 * 1024
 
 /** Returns null unless every line is one well-formed, unique header or an indented continuation. */
@@ -29,10 +44,10 @@ function matchCapturedAddress(sourceUrl: string, headerValue: string | undefined
   } catch {
     return 'invalid'
   }
-  if (captured.hash) return isSameArchivePageUrl(sourceUrl, captured.href) ? 'same' : 'changed'
+  if (captured.hash) return isAuthorizedArchivePage(sourceUrl, captured.href) ? 'same' : 'changed'
   const withoutHash = new URL(sourceUrl)
   withoutHash.hash = ''
-  return isSameArchivePageUrl(withoutHash.href, captured.href) ? 'same' : 'changed'
+  return isAuthorizedArchivePage(withoutHash.href, captured.href) ? 'same' : 'changed'
 }
 
 /** Checks the file and root document addresses that Chrome wrote into the capture; an omitted fragment is not a conflict. */

@@ -19,9 +19,14 @@ export function startArchiveDownload(
     const finish = (status: 'completed' | 'cancelled' | 'failed', code?: string) => {
       if (finished) return
       finished = true
-      if (objectUrl) URL.revokeObjectURL(objectUrl)
+      for (const release of [() => { if (objectUrl) URL.revokeObjectURL(objectUrl) }, () => changedEvent?.removeListener(handleChanged)]) {
+        try {
+          release()
+        } catch (error) {
+          console.warn('[Curator] 清理离线存档下载失败', error)
+        }
+      }
       emit(status, status === 'failed' ? describeDownloadReason(code) : '')
-      changedEvent?.removeListener(handleChanged)
     }
     const applyState = (state: string | undefined, code: string | undefined) => {
       if (state === 'complete') finish('completed')

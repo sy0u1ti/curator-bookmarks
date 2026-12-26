@@ -304,6 +304,18 @@ test('download: reports started, completed, cancelled and mapped failures, then 
   }
 })
 
+test('download copy: every state uses its approved sentence with the file, size and mapped reason', () => {
+  const describe = (status, reason = '') => copyModule.describeDownload({ status, fileName: 'a.md', size: 2048, reason })
+  const size = describe('started').match(/（(.+?)）/)[1]
+  const expected = (key, reason = '') => T09A_COPY[key].replace('{fileName}', 'a.md').replace('{size}', size).replace('{reason}', reason)
+  assert.match(size, /^2(\.0+)? KB$/)
+  assert.equal(describe('started'), expected('T09A_DOWNLOAD_STARTED'))
+  assert.equal(describe('completed'), expected('T09A_DOWNLOAD_COMPLETED'))
+  assert.equal(describe('cancelled'), expected('T09A_DOWNLOAD_CANCELLED'))
+  assert.equal(describe('tracking-error'), expected('T09A_DOWNLOAD_TRACKING_ERROR'))
+  assert.equal(describe('failed', T09A_COPY.T09A_DOWNLOAD_REASON_FILE_NO_SPACE), '下载失败：a.md 未能保存（磁盘空间不足），请检查磁盘空间或下载目录权限后重试。')
+})
+
 test('download: a finish that arrives before the id, or only through search, is still reported', async () => {
   let world = installDownloads()
   let states = []
@@ -476,7 +488,7 @@ test('controller: a new page clears the old library state and late or failed ans
 })
 
 test('controller: Markdown carries tags and folder of the exact route only', async () => {
-  const record = (bookmarkId, url, tag) => ({ bookmarkId, url, tags: [tag], manualTags: [tag], summary: `摘要${tag}`, notes: '' })
+  const record = (bookmarkId, url, tag) => ({ bookmarkId, url, tags: [tag], manualTags: [tag], summary: `摘要${tag}`, notes: `笔记${tag}` })
   const { controller, world } = await openController(ROUTE_B, {
     inspectLibrary: async () => library(ROUTE_B),
     loadTagIndex: async () => ({ records: { 'bm-a': record('bm-a', ROUTE_A, 'only-a'), 'bm-1': record('bm-1', ROUTE_B, 'only-b') } })
@@ -485,6 +497,7 @@ test('controller: Markdown carries tags and folder of the exact route only', asy
   await controller.save()
   const text = await world.calls.downloads[0].blob.text()
   assert.match(text, /only-b/)
+  assert.match(text, /笔记only-b/)
   assert.match(text, /研究/)
   assert.doesNotMatch(text, /only-a/)
 })
