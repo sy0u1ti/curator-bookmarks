@@ -627,8 +627,7 @@ export async function armExecutionSwap(page, at, items) {
       const result = at === 'tree'
         ? read(...args).then((tree) => write().then(() => tree))
         : write().then(() => read(...args))
-      if (!done) return result
-      void result.then(done)
+      return done ? result.then((value) => { done(value); return value }) : result
     }
     window.__t12aFinishSwap = () => {
       target[method] = original
