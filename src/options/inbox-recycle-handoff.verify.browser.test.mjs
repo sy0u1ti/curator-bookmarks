@@ -11,6 +11,7 @@ import {
   startLocalFixtureServer,
   startLocalOutboundBlockingProxy
 } from '../../scripts/verify-real-run.mjs'
+import { withTimeout } from '../../scripts/verify-real-run-cdp.mjs'
 
 const COPY = Object.freeze({
   boundaryNote: '从回收站恢复的书签会直接回到正式书签目录，不会重新加入「待整理」工作项。',
@@ -233,6 +234,176 @@ async function runAuditLifecycle({
   })
   if (combined) throw combined
 }
+
+/** Runs in the page: passively notes when notices and the row alert appear, as categories and times only. */
+function observeMoveNotice({ expected, bookmarkId }) {
+  const startedAt = performance.now()
+  const elapsed = () => Math.round(performance.now() - startedAt)
+  const result = { watchedMs: 0, notices: [], alerts: [], incomplete: false }
+  const known = new Map()
+  const add = (list, limit, entry) => {
+    if (list.length < limit) list.push(entry)
+    else result.incomplete = true
+  }
+  const scan = () => {
+    try {
+      for (const node of document.querySelectorAll('[data-toast-id]')) {
+        if (node.parentElement.closest('[data-toast-id]')) continue
+        if (!known.has(node)) {
+          const kind = node.textContent.includes(expected) ? 'expected' : node.textContent.includes('处理记录保存失败') ? 'save-failed' : 'other'
+          known.set(node, { kind, shownMs: elapsed(), visible: 'unknown', removedMs: null })
+          add(result.notices, 6, known.get(node))
+        }
+        const label = [...node.querySelectorAll('*')].findLast((element) => element.textContent.trim() === expected)
+        const box = label?.getBoundingClientRect()
+        if (box?.width > 0 && box.height > 0 && getComputedStyle(label).visibility === 'visible') known.get(node).visible = true
+      }
+      for (const [node, notice] of known) if (!node.isConnected) notice.removedMs ??= elapsed()
+      const alert = document.querySelector(`article[data-inbox-bookmark-id="${bookmarkId}"] [role="alert"]`)?.textContent
+      const kind = !alert ? '' : alert.includes('其他页面正在修改书签') ? 'busy' : alert.includes('操作失败') ? 'failed' : 'other'
+      if (kind && result.alerts.at(-1)?.kind !== kind) add(result.alerts, 4, { kind, shownMs: elapsed() })
+    } catch {
+      result.incomplete = true
+    }
+  }
+  const observer = new MutationObserver(scan)
+  observer.observe(document.body, { childList: true, subtree: true, characterData: true })
+  scan()
+  return {
+    finish() {
+      observer.disconnect()
+      scan()
+      return { ...result, watchedMs: elapsed() }
+    }
+  }
+}
+
+/** Runs in the data page: where the move really ended up, without any bookmark or storage content. */
+async function readMoveState({ analyzingBookmarkId, frontendFolderId, inboxFolderId }) {
+  const [bookmark] = await chrome.bookmarks.get(analyzingBookmarkId)
+  const { curatorBookmarkInboxState: { items, lastUndoMove } } = await chrome.storage.local.get('curatorBookmarkInboxState')
+  const item = items.find((entry) => entry.bookmarkId === analyzingBookmarkId)
+  return {
+    folder: bookmark.parentId === frontendFolderId ? 'target' : bookmark.parentId === inboxFolderId ? 'inbox' : 'other',
+    status: item?.status ?? 'missing',
+    analysisVersion: item?.analysisVersion ?? null,
+    undoMatches: lastUndoMove?.bookmarkId === analyzingBookmarkId && lastUndoMove.toFolderId === frontendFolderId
+  }
+}
+
+function describeMoveNotice(watched, state) {
+  const expected = watched?.notices.filter((notice) => notice.kind === 'expected') ?? []
+  const verdict = expected.some((notice) => notice.removedMs !== null) ? 'appeared-then-removed'
+    : expected.length ? 'still-attached'
+      : watched?.alerts.length || watched?.notices.some((notice) => notice.kind === 'save-failed') ? 'refusal-or-save-failure'
+        : watched && !watched.incomplete ? 'never-observed' : 'unknown'
+  return JSON.stringify({ verdict, receipt: 'not-observed', watched: watched ?? 'unavailable', state: state ?? 'unavailable' })
+}
+
+/** Only adds evidence to the very error of a failed wait; the record never decides whether the wait passed. */
+async function watchMoveNotice({ page, dataPage, expected, seeded, limitMs = 5_000 }) {
+  const bounded = (work) => withTimeout(work(), limitMs, 'move notice diagnosis')
+  const watch = await bounded(() => page.evaluateHandle(observeMoveNotice, { expected, bookmarkId: seeded.analyzingBookmarkId }))
+    .catch(() => null)
+  const finish = () => bounded(async () => watch.evaluate((observed) => observed.finish()))
+  return {
+    async explain(error) {
+      const results = await Promise.allSettled([finish(), bounded(async () => dataPage.evaluate(readMoveState, seeded))])
+      try {
+        error.moveNoticeDiagnosis = describeMoveNotice(...results.map((result) => result.value))
+      } catch {
+        console.warn('The move notice diagnosis could not be attached to the original error')
+      }
+      throw error
+    },
+    async stop() {
+      try {
+        await finish()
+        await bounded(() => watch.dispose())
+      } catch {
+        console.warn('The move notice watcher was not installed or could not be stopped')
+      }
+    }
+  }
+}
+
+test('move notice diagnosis explains the original error without replacing it or guessing', async (t) => {
+  const seeded = { analyzingBookmarkId: 'b', frontendFolderId: 'f', inboxFolderId: 'i' }
+  const expected = COPY.analyzingMovedToast('前端资料')
+  const moved = { folder: 'target', status: 'moved', analysisVersion: 2, undoMatches: true }
+  let toasts = []
+  let alert = null
+  let mutate = null
+  let disconnects = 0
+  const toast = (textContent, width = 300) => ({
+    textContent, isConnected: true, parentElement: { closest: () => null },
+    querySelectorAll: () => [{ textContent, getBoundingClientRect: () => ({ width, height: 20 }) }]
+  })
+  const show = (...next) => {
+    for (const node of toasts) node.isConnected = next.includes(node)
+    toasts = next
+    mutate()
+  }
+  const fakes = {
+    document: { body: {}, querySelectorAll: () => toasts, querySelector: () => alert },
+    getComputedStyle: () => ({ visibility: 'visible' }),
+    MutationObserver: class {
+      constructor(callback) { mutate = callback }
+      observe() {}
+      disconnect() { disconnects += 1 }
+    }
+  }
+  for (const [name, value] of Object.entries(fakes)) {
+    const previous = Object.getOwnPropertyDescriptor(globalThis, name)
+    Object.defineProperty(globalThis, name, { configurable: true, value })
+    t.after(() => (previous ? Object.defineProperty(globalThis, name, previous) : delete globalThis[name]))
+  }
+  const livePage = { evaluateHandle: async (install, input) => {
+    const watch = install(input)
+    return { evaluate: async (read) => read(watch), dispose: async () => {} }
+  } }
+  const explain = async (act, { page = livePage, dataPage = { evaluate: async () => moved }, limitMs, error = new Error('original timeout') } = {}) => {
+    toasts = []
+    alert = null
+    const { message } = error
+    const watch = await watchMoveNotice({ page, dataPage, expected, seeded, limitMs })
+    act()
+    await assert.rejects(watch.explain(error), (caught) => caught === error)
+    assert.equal(error.message, message)
+    await watch.stop()
+    return error.moveNoticeDiagnosis && JSON.parse(error.moveNoticeDiagnosis)
+  }
+
+  const gone = await explain(() => { show(toast(expected)); show() })
+  assert.equal(gone.verdict, 'appeared-then-removed')
+  assert.deepEqual([gone.watched.notices[0].visible, gone.state, gone.receipt], [true, moved, 'not-observed'])
+  assert.equal((await explain(() => { show(toast(expected, 0)); show() })).watched.notices[0].visible, 'unknown')
+  assert.equal((await explain(() => show(toast(expected)))).verdict, 'still-attached')
+  const other = await explain(() => show(toast('SECRET bookmark https://secret.invalid/')))
+  assert.equal(other.verdict, 'never-observed')
+  assert.doesNotMatch(JSON.stringify(other), /SECRET|secret/)
+  assert.equal((await explain(() => show(toast('书签已移动，但处理记录保存失败；请刷新列表核对。')))).verdict, 'refusal-or-save-failure')
+  const refused = await explain(() => { alert = { textContent: '其他页面正在修改书签，请稍后重试。' }; mutate() })
+  assert.deepEqual([refused.verdict, refused.watched.alerts[0].kind], ['refusal-or-save-failure', 'busy'])
+
+  const crowded = await explain(() => { for (let index = 0; index < 50; index += 1) show(toast(`other ${index}`)) })
+  assert.deepEqual([crowded.verdict, crowded.watched.notices.length], ['unknown', 6])
+  assert.ok(JSON.stringify(crowded).length < 1_000)
+
+  const stops = disconnects
+  await (await watchMoveNotice({ page: livePage, dataPage: {}, expected, seeded })).stop()
+  assert.equal(disconnects, stops + 1, 'a passing wait must stop the observer too')
+
+  t.mock.method(console, 'warn', () => {})
+  const alive = setInterval(() => {}, 1_000)
+  t.after(() => clearInterval(alive))
+  const closed = async () => { throw new Error('RAW_PAGE_CLOSED') }
+  for (const broken of [closed, () => new Promise(() => {})]) {
+    const lost = await explain(() => {}, { page: { evaluateHandle: broken }, dataPage: { evaluate: broken }, limitMs: 20 })
+    assert.deepEqual(lost, { verdict: 'unknown', receipt: 'not-observed', watched: 'unavailable', state: 'unavailable' })
+  }
+  await explain(() => {}, { error: Object.freeze(new Error('frozen original')) })
+})
 
 test('audit harness preserves both falsy primary error and cleanup error in AggregateError', async () => {
   await assert.rejects(
@@ -712,11 +883,17 @@ test('T14a E2E in isolated headless Ego: recycle restore handoff, batch boundari
       const confirmDialog = page.getByRole('dialog', { name: COPY.analyzingConfirmTitle('前端资料'), exact: true })
       await confirmDialog.waitFor({ state: 'visible' })
       await confirmDialog.getByText(COPY.analyzingConfirmDesc('前端资料'), { exact: true }).waitFor({ state: 'visible' })
-      await confirmDialog.getByRole('button', { name: COPY.analyzingConfirmBtn, exact: true }).click()
-      await confirmDialog.waitFor({ state: 'hidden' })
+      const moveNotice = await watchMoveNotice({ page, dataPage, expected: COPY.analyzingMovedToast('前端资料'), seeded })
+      try {
+        await confirmDialog.getByRole('button', { name: COPY.analyzingConfirmBtn, exact: true }).click()
+        await confirmDialog.waitFor({ state: 'hidden' })
 
-      // Toast with exact T14A_INBOX_ANALYZING_MOVED_TOAST copy
-      await page.getByText(COPY.analyzingMovedToast('前端资料'), { exact: true }).waitFor({ state: 'visible' })
+        // Toast with exact T14A_INBOX_ANALYZING_MOVED_TOAST copy
+        await page.getByText(COPY.analyzingMovedToast('前端资料'), { exact: true }).waitFor({ state: 'visible' })
+          .catch(moveNotice.explain)
+      } finally {
+        await moveNotice.stop()
+      }
 
       // Confirm bookmark moved in Chrome bookmarks and inbox item settled as moved with bumped analysisVersion
       const movedState = await dataPage.evaluate(async (bookmarkId) => {
