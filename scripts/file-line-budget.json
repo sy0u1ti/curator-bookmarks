@@ -9,7 +9,7 @@
     "src/newtab/search-instant.ts": 2198,
     "src/newtab/wallpaper-gallery.ts": 1881,
     "src/newtab/wallpaper-thumbnail-cache.ts": 1272,
-    "src/options/components/DomainRulesSection.tsx": 1977,
+    "src/options/components/DomainRulesSection.tsx": 1970,
     "src/options/components/FolderStructureCleanerPanel.tsx": 1212,
     "src/options/components/TagManagerPanel.tsx": 1071,
     "src/options/components/UrlCleanerSection.tsx": 1089,

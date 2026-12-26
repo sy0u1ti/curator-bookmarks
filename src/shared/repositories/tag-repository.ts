@@ -223,7 +223,7 @@ export async function restoreBookmarkTagIndexInRepositoryStrict(
 }
 
 export async function updateBookmarkTagIndexInRepository(
-  updater: (index: BookmarkTagIndex) => BookmarkTagIndex,
+  updater: (index: BookmarkTagIndex) => BookmarkTagIndex | Promise<BookmarkTagIndex>,
   transaction?: LocalStorageTransaction
 ): Promise<BookmarkTagIndex> {
   // Read-modify-write must not interleave with another writer: without a
@@ -236,7 +236,7 @@ export async function updateBookmarkTagIndexInRepository(
   }
   const { normalizeIndex } = requireBookmarkTagRepositoryNormalizers()
   const { index: current, idbSynced } = await loadBookmarkTagIndexStateFromRepository(transaction)
-  const nextIndex = normalizeIndex(updater(current))
+  const nextIndex = normalizeIndex(await updater(current))
   const delta = diffBookmarkTagIndexes(current, nextIndex)
   if (!delta.upserts.length && !delta.deletedIds.length) {
     return current
