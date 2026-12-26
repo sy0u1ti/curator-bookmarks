@@ -234,7 +234,7 @@ export function RoutingRuleRow({
                 data-rule-move={rule.id + ':up'}
                 disabled={locked || !canMoveUp}
                 aria-label={'上移规则：' + summary}
-                aria-hidden={!canMoveUp || undefined}
+                inert={!canMoveUp || undefined}
                 tabIndex={canMoveUp ? undefined : -1}
                 title="上移"
                 className={cx(
@@ -252,7 +252,7 @@ export function RoutingRuleRow({
                 data-rule-move={rule.id + ':down'}
                 disabled={locked || !canMoveDown}
                 aria-label={'下移规则：' + summary}
-                aria-hidden={!canMoveDown || undefined}
+                inert={!canMoveDown || undefined}
                 tabIndex={canMoveDown ? undefined : -1}
                 title="下移"
                 className={cx(

@@ -305,11 +305,11 @@ test('E2E isolated Ego Lite browser: permission fallback stability, redirect syn
           { timeout: 10000 }
         )
       const selectScope = async (label) => {
-        await page.locator('button[aria-label="选择检测范围"]').click()
+        await page.locator('button[data-scope-picker-trigger="availability"]').click()
         await page.locator('#scope-folder-results').getByText(label, { exact: false }).first().click()
         // The closing picker hands focus back to its opener; later focus checks must start after that.
         await page.waitForFunction(
-          () => document.activeElement?.getAttribute('aria-label') === '选择检测范围',
+          () => document.activeElement?.getAttribute('data-scope-picker-trigger') === 'availability',
           null,
           { timeout: 10000 }
         )
