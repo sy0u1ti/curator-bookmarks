@@ -15,6 +15,8 @@ const DEFAULT_VIEWPORT = Object.freeze({ width: 1280, height: 800 })
 const DEFAULT_SERVICE_WORKER_TIMEOUT_MS = 20_000
 const DEFAULT_PROXY_BYPASS_LIST = '<-loopback>;127.0.0.1;localhost'
 const EGO_LITE_PROXY_BYPASS_LIST = '<-loopback>;127.0.0.1;localhost;update.citrolabs.ai'
+/** Ego uploads its own usage statistics once a session is about a minute old. */
+const EGO_TELEMETRY_OFF_ARG = '--disable-posthog'
 const DISABLED_BROWSER_FEATURES = [
   'SearchEnginePreconnector',
   'PreconnectToSearch',
@@ -386,7 +388,11 @@ export async function launchIsolatedExtensionContext({
     if (netLogPath) {
       launchArgs.push(`--log-net-log=${netLogPath}`)
     }
-    launchArgs.push(...extraArgs)
+    if (browser.engine === 'ego-lite') {
+      launchArgs.push(EGO_TELEMETRY_OFF_ARG, ...extraArgs.filter((arg) => arg !== EGO_TELEMETRY_OFF_ARG))
+    } else {
+      launchArgs.push(...extraArgs)
+    }
 
     context = await chromiumLauncher.launchPersistentContext(profileDir, {
       ...browser.launchOptions,
