@@ -156,6 +156,7 @@ for (const type of ['google-drive', 'dropbox']) {
   for (const [name, operate] of Object.entries(operations)) {
     for (const on of ['target', 'sibling']) {
       test(`${type}: ${name} on the ${on} in any order never brings back what a new login replaced`, async () => {
+        const succeeded = new Set()
         await withEngine(async ({ engine, stored, control, read, seed, settle }) => {
           for (let order = 0; order < ORDERS_PER_CASE; order++) {
             const pick = randomFrom(order)
@@ -174,6 +175,7 @@ for (const type of ['google-drive', 'dropbox']) {
 
             const after = read()
             if (loginResult.status === 'fulfilled') {
+              succeeded.add(client ? 'another client' : 'same client')
               if (after.target) assertReauthorized(after.target, type, label)
               if (client && after.sibling) assert.equal(after.sibling.refreshToken, null, `${label}: a token of the old client returned`)
               if (client) assert.equal(stored[CLIENTS][type].clientId, client.clientId, label)
@@ -190,6 +192,7 @@ for (const type of ['google-drive', 'dropbox']) {
             if (name !== 'sync all') assert.deepEqual(after.other, before.other, label)
           }
         })
+        assert.deepEqual([...succeeded].sort(), ['another client', 'same client'], 'the orders must include logins that succeed')
       })
     }
   }
@@ -212,10 +215,10 @@ for (const type of ['google-drive', 'dropbox']) {
   })
 }
 
-test('a schedule change waiting behind the commit of a new login keeps the login and still takes effect', async () => {
+for (const type of ['google-drive', 'dropbox']) test(`${type}: a schedule change waiting behind the commit of a new login keeps the login and still takes effect`, async () => {
   for (const name of ['cancel', 'sync all', 'refused delete']) {
     await withEngine(async ({ engine, stored, control, read, seed }) => {
-      seed({ target: { ...profile('google-drive', 'target'), scheduled: name !== 'sync all' }, sibling: profile('google-drive', 'sibling') })
+      seed({ target: { ...profile(type, 'target'), scheduled: name !== 'sync all' }, sibling: profile(type, 'sibling') })
       await engine.listProfiles()
       const { set } = chrome.storage.local
       let release
@@ -229,7 +232,7 @@ test('a schedule change waiting behind the commit of a new login keeps the login
           return set(values)
         }
       })
-      const login = engine.authorize('google-drive', { clientId: 'custom', clientSecret: 'custom-secret' }, 'target')
+      const login = engine.authorize(type, { clientId: 'custom', ...(type === 'google-drive' ? { clientSecret: 'custom-secret' } : {}) }, 'target')
       await committing
       const work = Promise.allSettled([login, operations[name](engine, 'target', control)])
       // The other operation has read the old profile and queued its write by the time the commit goes through.
@@ -237,10 +240,10 @@ test('a schedule change waiting behind the commit of a new login keeps the login
       release()
       const [loginResult] = await work
       assert.equal(loginResult.status, 'fulfilled', name)
-      assertReauthorized(read().target, 'google-drive', name)
+      assertReauthorized(read().target, type, name)
       assert.equal(read().sibling.refreshToken, null, name)
       assert.equal(Boolean(read().target.scheduled), name === 'sync all', name)
-      assert.equal(stored[CLIENTS]['google-drive'].clientId, 'custom', name)
+      assert.equal(stored[CLIENTS][type].clientId, 'custom', name)
     })
   }
 })
@@ -289,6 +292,67 @@ for (const type of ['google-drive', 'dropbox']) {
     })
     assert.deepEqual([...outcomes].sort(), ['fulfilled', 'rejected'], 'the orders must cover both a creation before and after the change')
   })
+
+  for (const [action, on] of [
+    ...['cancel', 'refused delete'].flatMap(action => ['created', 'target', 'sibling'].map(on => [action, on])), ['sync all', 'every'],
+  ]) {
+    test(`${type}: creating a profile during ${action} on the ${on} profile and a change of the client never keeps an old login`, async () => {
+      const outcomes = new Set()
+      await withEngine(async ({ engine, stored, control, read, seed, settle }) => {
+        for (let order = 0; order < ORDERS_PER_CASE; order++) {
+          const pick = randomFrom(order)
+          const label = `order ${order}`
+          const id = order % 3 ? undefined : 'target'
+          delete stored[CLIENTS]
+          seed({ target: profile(type, 'target'), sibling: profile(type, 'sibling') })
+          Object.assign(control, { holding: false, launch: null, refuseDelete: null, token: { refresh_token: 'first-client-token' } })
+          await engine.listProfiles()
+          const login = await engine.authorize(type)
+          // The consent page closes, and the other operation starts, at seeded moments around the creation.
+          let leaveConsent
+          const consent = new Promise(resolve => { leaveConsent = resolve })
+          const opened = new Promise(resolve => { control.launch = () => { control.holding = true; resolve(); return consent } })
+          control.token = { refresh_token: 'new-token' }
+          const replaced = engine.authorize(type, { clientId: 'custom', ...secret }, id)
+          await opened
+          const start = () => {
+            const afterTurns = async (turns, run) => { for (; turns; turns--) await new Promise(resolve => nextTurn(resolve)); return run() }
+            void afterTurns(pick(12), leaveConsent)
+            const operate = profileId => afterTurns(pick(12), () => operations[action](engine, profileId, control))
+            const creation = engine.createProfile(form(login))
+            const operation = on === 'created' ? creation.then(operate, () => 'not created') : operate(on)
+            return Promise.allSettled([creation, operation])
+          }
+          const [change, { value: [creation, operation] }] = await settle(replaced, start, pick, 0)
+          control.holding = false
+
+          const after = read()
+          const tokens = created(after).map(data => data.refreshToken)
+          outcomes.add(`${change.status}, ${creation.status}`)
+          if (change.status === 'fulfilled') {
+            assert.equal(stored[CLIENTS][type].clientId, 'custom', label)
+            if (creation.status === 'rejected') assert.deepEqual([creation.reason.message, tokens], [MISMATCH.message, []], label)
+            else assert.deepEqual(tokens, [null], `${label}: the created profile kept a login of the old client`)
+            assert.equal(after.sibling.refreshToken, null, `${label}: the sibling kept a login of the old client`)
+            if (id) assertReauthorized(after.target, type, label)
+            else assert.deepEqual([after.target.refreshToken, after.target.error], [null, STALE_ERROR], `${label}: the target kept a login of the old client`)
+          } else {
+            assert.match(change.reason.message, BUSY, label)
+            assert.equal(stored[CLIENTS], undefined, label)
+            assert.deepEqual(
+              [creation.status, tokens, after.target.refreshToken, after.sibling.refreshToken],
+              ['fulfilled', ['first-client-token'], 'old-token-target', 'old-token-sibling'], label
+            )
+          }
+          if (operation.status === 'rejected') assert.match(operation.reason.message, action === 'refused delete' ? /^delete refused$/ : BUSY, label)
+          else assert.ok(action !== 'refused delete' || operation.value === 'not created', label)
+        }
+      })
+      for (const outcome of ['fulfilled, fulfilled', 'fulfilled, rejected']) {
+        assert.ok(outcomes.has(outcome), `the orders must create the profile both before and after the change: ${[...outcomes].join('; ')}`)
+      }
+    })
+  }
 
   test(`${type}: a token is stored only with the client that issued it`, async () => {
     await withEngine(async ({ engine, stored, control, read, seed }) => {
