@@ -60,7 +60,7 @@ const mhtml = (top, root = top) => new Blob([[
   '--b', 'Content-Type: text/html', `Content-Location: ${root}`, '', 'x', '--b--', ''
 ].join('\r\n')])
 
-// Each address counts as the same bookmark for bundles, yet is not the page the user just allowed.
+// None of these is the page the user just allowed, even where the looser bundle match would call them equal.
 const MOVED = [
   ['protocol upgrade', 'http://site.test/post', 'https://site.test/post'],
   ['trailing slash added', 'https://site.test/post', 'https://site.test/post/'],
@@ -68,6 +68,7 @@ const MOVED = [
   ['other explicit fragment', 'https://site.test/post#first', 'https://site.test/post#second'],
   ['route appears', 'https://site.test/app', 'https://site.test/app#/b'],
   ['other port', 'https://site.test/post', 'https://site.test:8443/post'],
+  ['plain other path', 'https://site.test/a', 'https://site.test/b'],
   ['redirector target', 'https://www.google.com/url?q=https%3A%2F%2Fsite.test%2Fpost', 'https://site.test/post']
 ]
 const UNCHANGED = [
@@ -112,8 +113,8 @@ for (const [label, from, to] of MOVED) {
         await controller.save()
         const state = controller.getState()
         const where = `${format} ${moment}`
-        assert.equal(state.error, T09A_COPY.T09A_SOURCE_CHANGED_ABORT, where)
         assert.deepEqual([world.clicks, Boolean(world.synced), state.result, state.saving], [0, false, null, false], where)
+        assert.equal(state.error, T09A_COPY.T09A_SOURCE_CHANGED_ABORT, where)
         assert.equal(state.source.url, moment === 'capturedOnly' ? from : to, where)
       }
     }
@@ -142,7 +143,7 @@ function installLibrary({ bookmarkUrl, liveUrl, fetchUrl, change }) {
   const stored = {}
   const node = { id: 'bm-a', parentId: '1', title: 'A', url: bookmarkUrl, syncing: false }
   const children = [node]
-  const world = { stored, children, node, fetches: 0, requested: [] }
+  const world = { stored, children, node, fetches: 0, writes: 0, requested: [] }
   const pick = (keys) => Object.fromEntries((typeof keys === 'string' ? [keys] : Array.isArray(keys) ? keys : Object.keys(keys || stored))
     .filter((key) => key in stored).map((key) => [key, structuredClone(stored[key])]))
   globalThis.chrome = {
@@ -150,7 +151,7 @@ function installLibrary({ bookmarkUrl, liveUrl, fetchUrl, change }) {
     storage: {
       local: {
         get: (keys, callback) => callback(pick(keys)),
-        set: (values, callback) => { Object.assign(stored, structuredClone(values)); callback() },
+        set: (values, callback) => { world.writes += 1; Object.assign(stored, structuredClone(values)); callback() },
         remove: (keys, callback) => { [keys].flat().forEach((key) => delete stored[key]); callback() }
       }
     },
@@ -158,7 +159,7 @@ function installLibrary({ bookmarkUrl, liveUrl, fetchUrl, change }) {
       executeScript: async () => {
         if (!liveUrl) throw new Error('Cannot access contents of the page')
         change?.(world)
-        return [{ result: page(liveUrl) }]
+        return [{ result: page(liveUrl, `${ARTICLE_TEXT}来自 ${liveUrl}`) }]
       }
     }
   }
@@ -166,7 +167,7 @@ function installLibrary({ bookmarkUrl, liveUrl, fetchUrl, change }) {
     world.fetches += 1
     world.requested.push(url)
     change?.(world)
-    const response = new Response(`<html><head><title>标题</title></head><body><article><p>${ARTICLE_TEXT}</p></article></body></html>`, { headers: { 'content-type': 'text/html' } })
+    const response = new Response(`<html><head><title>标题</title></head><body><article><p>${ARTICLE_TEXT}来自 ${fetchUrl || url}</p></article></body></html>`, { headers: { 'content-type': 'text/html' } })
     Object.defineProperty(response, 'url', { value: fetchUrl || url })
     return response
   }
@@ -180,6 +181,20 @@ function installLibrary({ bookmarkUrl, liveUrl, fetchUrl, change }) {
   return world
 }
 
+/** Checks what was really stored first, so neither an exception nor a request count can pass for a refused write. */
+async function assertRefused(world, sourceUrl, error, fetches) {
+  const result = await world.sync(sourceUrl)
+  const snapshots = Object.values(world.stored).flatMap((value) => Object.values(value?.records || {}))
+    .map(({ bookmarkId, url, fullText }) => ({ bookmarkId, url, fullText }))
+  assert.deepEqual(snapshots, [], 'a refused page must not be stored as a snapshot')
+  assert.deepEqual([world.stored, world.writes], [{}, 0], 'a refused page must not touch storage')
+  assert.equal(result.ok, false)
+  assert.match(result.error, error)
+  assert.equal(world.fetches, fetches, 'only an unreadable tab may lead to a fetch, never a refusal')
+}
+
+const OTHER_TEXT = /^Snapshot text belongs to another page$/
+const OTHER_BOOKMARK = /^Bookmark bm-a no longer belongs to the source page$/
 const PAGE_A = 'https://example.test/a'
 const PAGE_B = 'https://example.test/b'
 const ROUTE_A = 'https://example.test/app#/a'
@@ -189,45 +204,32 @@ const BOOKMARK_CHANGES = {
   deleted: () => (world) => { world.children.length = 0 }
 }
 
+const READS = [
+  ['live routed text', ROUTE_A, ROUTE_B, ROUTE_A, 0],
+  ['live text', PAGE_A, PAGE_B, PAGE_A, 0],
+  ['fetched text', PAGE_A, PAGE_B, '', 1]
+]
+
 for (const [label, makeChange] of Object.entries(BOOKMARK_CHANGES)) {
-  test(`library: a bookmark ${label} while text is read receives no snapshot on either path`, async () => {
-    const live = installLibrary({ bookmarkUrl: ROUTE_A, liveUrl: ROUTE_A, change: makeChange(ROUTE_B) })
-    assert.equal((await live.sync(ROUTE_A)).ok, false)
-    assert.deepEqual([live.stored, live.fetches], [{}, 0], 'a refused live write must not fall back to a fetch')
-    const plain = installLibrary({ bookmarkUrl: PAGE_A, liveUrl: PAGE_A, change: makeChange(PAGE_B) })
-    assert.equal((await plain.sync(PAGE_A)).ok, false)
-    assert.deepEqual([plain.stored, plain.fetches], [{}, 0])
-    const fetched = installLibrary({ bookmarkUrl: PAGE_A, change: makeChange(PAGE_B) })
-    const refused = await fetched.sync(PAGE_A)
-    assert.equal(refused.ok, false)
-    assert.match(refused.error, /Bookmark .* no longer belongs/)
-    assert.deepEqual([fetched.stored, fetched.fetches], [{}, 1])
-  })
+  for (const [read, bookmarkUrl, otherUrl, liveUrl, fetches] of READS) {
+    test(`library: a bookmark ${label} while ${read} is read receives no snapshot`, async () => {
+      const world = installLibrary({ bookmarkUrl, liveUrl, change: makeChange(otherUrl) })
+      await assertRefused(world, bookmarkUrl, OTHER_BOOKMARK, fetches)
+    })
+  }
 }
 
-test('library: text that ends on another page is refused on both paths', async () => {
-  const fetched = installLibrary({ bookmarkUrl: PAGE_A, fetchUrl: PAGE_B })
-  const refused = await fetched.sync(PAGE_A)
-  assert.equal(refused.ok, false)
-  assert.match(refused.error, /Snapshot text belongs to another page/)
-  assert.deepEqual([fetched.stored, fetched.fetches], [{}, 1])
+test('library: fetched text that was redirected to another path is refused', async () => {
+  await assertRefused(installLibrary({ bookmarkUrl: PAGE_A, fetchUrl: PAGE_B }), PAGE_A, OTHER_TEXT, 1)
 })
 
 for (const [label, from, to] of MOVED) {
   test(`library: live text after ${label} is never written`, async () => {
-    const live = installLibrary({ bookmarkUrl: from, liveUrl: to })
-    const refused = await live.sync(from)
-    assert.equal(refused.ok, false)
-    assert.match(refused.error, /Snapshot text belongs to another page/)
-    assert.deepEqual([live.stored, live.fetches], [{}, 0])
+    await assertRefused(installLibrary({ bookmarkUrl: from, liveUrl: to }), from, OTHER_TEXT, 0)
   })
 
   test(`library: fetched text after ${label} is never written`, async () => {
-    const fetched = installLibrary({ bookmarkUrl: from, fetchUrl: to })
-    const refused = await fetched.sync(from)
-    assert.equal(refused.ok, false)
-    assert.match(refused.error, /Snapshot text belongs to another page/)
-    assert.deepEqual([fetched.stored, fetched.fetches], [{}, 1])
+    await assertRefused(installLibrary({ bookmarkUrl: from, fetchUrl: to }), from, OTHER_TEXT, 1)
   })
 }
 
@@ -261,8 +263,7 @@ test('library: a corresponding bookmark never makes its own address an allowed s
   for (const bookmarkUrl of ['http://example.test/a', `${PAGE_A}/`]) {
     for (const path of ['liveUrl', 'fetchUrl']) {
       const world = installLibrary({ bookmarkUrl, [path]: bookmarkUrl })
-      assert.equal((await world.sync(PAGE_A)).ok, false, `${path} ${bookmarkUrl}`)
-      assert.deepEqual(world.stored, {}, `${path} ${bookmarkUrl}`)
+      await assertRefused(world, PAGE_A, OTHER_TEXT, path === 'liveUrl' ? 0 : 1)
     }
   }
 })
