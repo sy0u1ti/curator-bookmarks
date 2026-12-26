@@ -19,6 +19,7 @@ import {
 } from '../../scripts/verify-real-run.mjs'
 
 const DIALOG = '[role="dialog"][aria-labelledby="sync-editor-title"]'
+const PANEL_TRANSITIONS = [['panel', 'grid-template-rows'], ['inner', 'opacity']]
 
 function formatError(error) {
   return error instanceof Error ? error.message : String(error)
@@ -278,20 +279,41 @@ async function installPanelTransitionRecorder(page) {
   await page.evaluate((dialogSelector) => {
     const panel = document.querySelector(`${dialogSelector} .t-acc-panel`)
     const inner = panel?.querySelector('.t-acc-panel-inner')
+    if (!panel || !inner) throw new Error('advanced panel must be mounted before recording its transitions')
     const log = []
     window.__t10fTransitionLog = log
+    const record = (entry) => {
+      log.push(entry)
+      window.__t10fTransitionRecorded?.()
+    }
     const bind = (node, target) => {
-      if (!node) return
       node.addEventListener('transitionrun', (event) => {
-        if (event.target === node) log.push({ type: 'run', target, property: event.propertyName })
+        if (event.target === node) record({ type: 'run', target, property: event.propertyName })
       })
       node.addEventListener('transitionend', (event) => {
-        if (event.target === node) log.push({ type: 'end', target, property: event.propertyName })
+        if (event.target === node) record({ type: 'end', target, property: event.propertyName })
       })
     }
     bind(panel, 'panel')
     bind(inner, 'inner')
   }, DIALOG)
+}
+
+/** Waits until every expected transition was recorded as run and ended; after the limit the caller's assertions decide. */
+async function waitForRecordedTransitions(page, expected, limitMs = 5_000) {
+  await page.evaluate(({ transitions, limit }) => new Promise((resolve) => {
+    const log = window.__t10fTransitionLog
+    const isComplete = () => transitions.every(([target, property]) =>
+      ['run', 'end'].every((type) => log.some((entry) => entry.type === type && entry.target === target && entry.property === property)))
+    const finish = () => {
+      clearTimeout(timer)
+      window.__t10fTransitionRecorded = null
+      resolve()
+    }
+    const timer = setTimeout(finish, limit)
+    window.__t10fTransitionRecorded = () => { if (isComplete()) finish() }
+    window.__t10fTransitionRecorded()
+  }), { transitions: expected, limit: limitMs })
 }
 
 async function readAndClearTransitionLog(page) {
@@ -303,7 +325,7 @@ async function readAndClearTransitionLog(page) {
 }
 
 function assertHeightAndOpacityTransitions(log, phaseLabel) {
-  for (const [target, property] of [['panel', 'grid-template-rows'], ['inner', 'opacity']]) {
+  for (const [target, property] of PANEL_TRANSITIONS) {
     assert.ok(
       log.some((e) => e.type === 'run' && e.target === target && e.property === property),
       `${phaseLabel}: expected ${target} ${property} transitionrun, got ${JSON.stringify(log)}`
@@ -313,6 +335,17 @@ function assertHeightAndOpacityTransitions(log, phaseLabel) {
       `${phaseLabel}: expected ${target} ${property} transitionend, got ${JSON.stringify(log)}`
     )
   }
+}
+
+async function waitForPanelHidden(page) {
+  await page.waitForFunction((dialogSelector) => document.querySelector(`${dialogSelector} .t-acc-panel`).hidden, DIALOG, { timeout: 5_000 })
+}
+
+/** Waits for the panel's height and opacity transitions, then verifies and clears what was recorded. */
+async function settlePanelTransitions(page, phaseLabel, limitMs) {
+  await waitForRecordedTransitions(page, PANEL_TRANSITIONS, limitMs)
+  const log = await readAndClearTransitionLog(page)
+  assertHeightAndOpacityTransitions(log, phaseLabel)
 }
 
 async function assertTabFocusesNameInput(page, phaseLabel) {
@@ -420,9 +453,7 @@ test('sync profile editor uses compact checkbox spacing, inert-safe collapse, an
       const advancedBtn = page.locator(`${DIALOG} button:has-text("高级")`)
       await advancedBtn.scrollIntoViewIfNeeded()
       await advancedBtn.click()
-      await waitForAnimations(page, `${DIALOG} .t-acc-panel`)
-      const openLog = await readAndClearTransitionLog(page)
-      assertHeightAndOpacityTransitions(openLog, 'normal-open')
+      await settlePanelTransitions(page, 'normal-open')
 
       const openGeometry = await page.evaluate((dialogSelector) => {
         const panel = document.querySelector(`${dialogSelector} .t-acc-panel`)
@@ -483,9 +514,7 @@ test('sync profile editor uses compact checkbox spacing, inert-safe collapse, an
         const panel = document.querySelector(`${dialogSelector} .t-acc-panel`)
         for (const anim of panel?.getAnimations({ subtree: true }) || []) anim.playbackRate = 1
       }, DIALOG)
-      await waitForAnimations(page, `${DIALOG} .t-acc-panel`)
-      const closeLog = await readAndClearTransitionLog(page)
-      assertHeightAndOpacityTransitions(closeLog, 'normal-close')
+      await settlePanelTransitions(page, 'normal-close')
 
       const settledClose = await page.evaluate((dialogSelector) => {
         const panel = document.querySelector(`${dialogSelector} .t-acc-panel`)
@@ -508,8 +537,7 @@ test('sync profile editor uses compact checkbox spacing, inert-safe collapse, an
       await page.locator('[role="option"]:has-text("Google Drive")').click()
       await advancedBtn.scrollIntoViewIfNeeded()
       await advancedBtn.click()
-      await waitForAnimations(page, `${DIALOG} .t-acc-panel`)
-      await readAndClearTransitionLog(page)
+      await settlePanelTransitions(page, 'google-drive-open')
       const oauthClosedRects = await measureCheckboxLabels(page, ['使用自定义 OAuth 客户端', '安全保护', '包含其他同步项的文件夹'])
       assertCompactCheckboxGroup(oauthClosedRects, 'google-drive-oauth-closed')
       await page.locator(`${DIALOG} [role="checkbox"][aria-label="使用自定义 OAuth 客户端"]`).click()
@@ -536,13 +564,16 @@ test('sync profile editor uses compact checkbox spacing, inert-safe collapse, an
       // 5. prefers-reduced-motion: reduce disables height transitions in both directions while keeping focus/collapse intact.
       await advancedBtn.scrollIntoViewIfNeeded()
       await advancedBtn.click()
-      await waitForAnimations(page, `${DIALOG} .t-acc-panel`)
-      await readAndClearTransitionLog(page)
+      await settlePanelTransitions(page, 'tabs-close')
 
       await page.emulateMedia({ reducedMotion: 'reduce' })
       await advancedBtn.click()
-      await waitForAnimations(page, `${DIALOG} .t-acc-panel`)
+      await waitForRecordedTransitions(page, [['inner', 'opacity']])
       const reducedOpenLog = await readAndClearTransitionLog(page)
+      assert.ok(
+        reducedOpenLog.some((e) => e.type === 'end' && e.target === 'inner' && e.property === 'opacity'),
+        `reduced-motion open must have finished before it is judged, got ${JSON.stringify(reducedOpenLog)}`
+      )
       assert.equal(
         reducedOpenLog.some((e) => e.target === 'panel' && e.property === 'grid-template-rows'),
         false,
@@ -584,7 +615,7 @@ test('sync profile editor uses compact checkbox spacing, inert-safe collapse, an
       assert.equal(reducedCollapseStart.focusReturnedSynchronously, true)
       assert.equal(reducedCollapseStart.inert, true)
       assert.equal(reducedCollapseStart.focusReturnedToTrigger, true)
-      await waitForAnimations(page, `${DIALOG} .t-acc-panel`)
+      await waitForPanelHidden(page)
       const reducedCloseLog = await readAndClearTransitionLog(page)
       assert.equal(
         reducedCloseLog.some((e) => e.target === 'panel' && e.property === 'grid-template-rows'),
@@ -606,6 +637,67 @@ test('sync profile editor uses compact checkbox spacing, inert-safe collapse, an
       assert.equal(reducedClosedState.height, 0)
       await assertTabBypassesPanel(page, 'reduced-motion-collapsed')
 
+      await page.close()
+    }
+  })
+})
+
+test('panel transitions that start after the first look are still verified, and a missing one always fails', async () => {
+  await runSyncEditorAuditLifecycle({
+    runScenario: async ({ session, fixture }) => {
+      const page = await session.context.newPage()
+      await page.goto(fixture.url, { waitUntil: 'domcontentloaded' })
+      // The panel starts its transition one frame after the click, so holding frames makes any single early look miss it.
+      await page.addInitScript(() => {
+        const requestFrame = window.requestAnimationFrame.bind(window)
+        const cancelFrame = window.cancelAnimationFrame.bind(window)
+        const held = new Map()
+        let holding = false
+        let nextId = -1
+        window.requestAnimationFrame = (callback) => {
+          if (!holding) return requestFrame(callback)
+          held.set(nextId, callback)
+          return nextId--
+        }
+        window.cancelAnimationFrame = (id) => { if (!held.delete(id)) cancelFrame(id) }
+        window.__t10fFrames = {
+          hold: () => { holding = true },
+          release: () => {
+            holding = false
+            for (const callback of held.values()) requestFrame(callback)
+            held.clear()
+          }
+        }
+      })
+      await openSyncEditorModal(page, session.extensionId)
+      await installPanelTransitionRecorder(page)
+      const advancedBtn = page.locator(`${DIALOG} button:has-text("高级")`)
+      await advancedBtn.scrollIntoViewIfNeeded()
+
+      await page.evaluate(() => window.__t10fFrames.hold())
+      await advancedBtn.click()
+      const verified = settlePanelTransitions(page, 'held-open').then(() => null, (error) => error)
+      const firstLook = await page.evaluate((dialogSelector) => ({
+        animations: document.querySelector(`${dialogSelector} .t-acc-panel`).getAnimations({ subtree: true }).length,
+        recorded: window.__t10fTransitionLog.length
+      }), DIALOG)
+      assert.deepEqual(firstLook, { animations: 0, recorded: 0 }, 'nothing may have started while frames are held')
+      await page.evaluate(() => window.__t10fFrames.release())
+      assert.equal(await verified, null)
+      await advancedBtn.click()
+      await settlePanelTransitions(page, 'close-after-held-open')
+      await waitForPanelHidden(page)
+
+      for (const [selector, missing] of [['.t-acc-panel', 'panel grid-template-rows'], ['.t-acc-panel-inner', 'inner opacity']]) {
+        const style = await page.addStyleTag({ content: `${selector} { transition: none !important; }` })
+        await advancedBtn.click()
+        await assert.rejects(settlePanelTransitions(page, 'removed', 500), (error) =>
+          error instanceof assert.AssertionError && error.message.startsWith(`removed: expected ${missing} transitionrun, got `))
+        await style.evaluate((node) => node.remove())
+        await advancedBtn.click()
+        await waitForPanelHidden(page)
+        await readAndClearTransitionLog(page)
+      }
       await page.close()
     }
   })
