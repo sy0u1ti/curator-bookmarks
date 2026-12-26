@@ -159,7 +159,9 @@ export async function runScopeModalKeyboardAndA11yScenario(page, consoleWarnings
   await page.waitForFunction(() => document.activeElement?.id === 'scope-search-input', null, { timeout: 4000 })
   assert.equal(await searchInput.inputValue(), '', 'Clearing ScopeModal search must empty input')
   await page.waitForFunction(
-    (sel) => (document.querySelector(sel)?.textContent || '') === '',
+    (sel) => (document.querySelector(sel)?.textContent || '') === '' &&
+      [...document.querySelectorAll('.sr-only[role="status"][aria-live="polite"]')]
+        .every((node) => !/找到 \d+ 个匹配的文件夹|没有匹配的文件夹/.test(node.textContent || '')),
     MODAL_LIVE_SELECTOR,
     { timeout: 4000 }
   )
@@ -352,8 +354,11 @@ export async function runScopeKeyboardConfirmScenario(page, consoleWarnings, { f
   await scopeDialog.waitFor({ state: 'visible' })
   await page.waitForFunction(() => document.activeElement?.id === 'scope-search-input', null, { timeout: 4000 })
   await page.keyboard.press('ArrowDown')
-  await page.waitForFunction(() => document.activeElement?.getAttribute('role') === 'treeitem', null, { timeout: 4000 })
-  await treeItem(scopeDialog, '').focus()
+  await page.waitForFunction(
+    () => document.activeElement?.closest('[data-folder-picker-row-key]')?.getAttribute('data-folder-picker-row-key') === '__root__',
+    null,
+    { timeout: 4000 }
+  )
   await page.keyboard.press('ArrowDown')
   await page.waitForFunction(
     (id) => document.activeElement?.closest('[data-folder-picker-row-key]')?.getAttribute('data-folder-picker-row-key') === id,
@@ -393,4 +398,63 @@ export async function runActiveVersusSelectedRowRingScenario(page, consoleWarnin
   await page.keyboard.press('Escape')
   await scopeDialog.waitFor({ state: 'hidden' })
   assertNoWarnings(consoleWarnings, 'active versus selected row rings')
+}
+
+async function assertActiveRowInsideTree(page, label) {
+  const geometry = await page.evaluate(() => {
+    const row = document.activeElement
+    const tree = row?.closest('[role="tree"]')
+    if (!tree || row.getAttribute('role') !== 'treeitem') return null
+    const box = tree.getBoundingClientRect()
+    const top = box.top + tree.clientTop
+    const rect = row.getBoundingClientRect()
+    return { viewport: [top, top + tree.clientHeight], row: [rect.top, rect.bottom] }
+  })
+  assert.ok(geometry, `${label}: focus must land on a treeitem`)
+  assert.ok(
+    geometry.row[0] >= geometry.viewport[0] - 0.5 && geometry.row[1] <= geometry.viewport[1] + 0.5,
+    `${label}: the active row must be visible inside the tree: ${JSON.stringify(geometry)}`
+  )
+}
+
+/** Tab and Shift+Tab into a long, scrolled-away tree must reveal the active row inside the tree only. */
+export async function runLongTreeTabRevealScenario(page, consoleWarnings, { fixture }) {
+  const createdIds = await page.evaluate(async (parentId) => {
+    const ids = []
+    for (let index = 1; index <= 30; index += 1) {
+      ids.push((await chrome.bookmarks.create({ parentId, title: `Long ${String(index).padStart(2, '0')}` })).id)
+    }
+    return ids
+  }, fixture.rootFolderId)
+  await page.locator('nav [href="#availability"]').first().click()
+  const scopeTrigger = page.locator('[data-scope-picker-trigger="availability"]').first()
+  await scopeTrigger.focus()
+  await page.keyboard.press('Enter')
+  const scopeDialog = page.locator(SCOPE_DIALOG_SELECTOR)
+  await scopeDialog.waitFor({ state: 'visible' })
+  await treeItem(scopeDialog, createdIds[createdIds.length - 1]).waitFor({ state: 'attached', timeout: 6000 })
+  const scrollTreeToBottom = () => page.evaluate(() => {
+    const tree = document.getElementById('scope-folder-results')
+    tree.scrollTop = tree.scrollHeight
+    return { scrollTop: tree.scrollTop, pageY: window.scrollY }
+  })
+
+  for (const { from, key } of [
+    { from: '#scope-search-input', key: 'Tab' },
+    { from: 'button[aria-label="关闭文件夹选择器并返回原位置"]', key: 'Shift+Tab' }
+  ]) {
+    await scopeDialog.locator(from).focus()
+    const before = await scrollTreeToBottom()
+    assert.ok(before.scrollTop > 400, `${key}: the long tree must scroll far enough to hide the active row`)
+    await page.keyboard.press(key)
+    await assertActiveRowInsideTree(page, `long tree ${key}`)
+    assert.equal(await page.evaluate(() => window.scrollY), before.pageY, `${key}: revealing the row must not scroll the page`)
+  }
+
+  await page.keyboard.press('Escape')
+  await scopeDialog.waitFor({ state: 'hidden' })
+  await page.evaluate(async (ids) => {
+    for (const id of ids) await chrome.bookmarks.remove(id)
+  }, createdIds)
+  assertNoWarnings(consoleWarnings, 'long tree Tab reveal')
 }

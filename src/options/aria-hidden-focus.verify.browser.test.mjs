@@ -17,6 +17,7 @@ import {
 } from './aria-hidden-focus-picker-scenarios.mjs'
 import {
   runActiveVersusSelectedRowRingScenario,
+  runLongTreeTabRevealScenario,
   runScopeKeyboardConfirmScenario,
   runScopeModalAiRejectionScenario,
   runScopeModalKeyboardAndA11yScenario
@@ -615,6 +616,9 @@ async function runSuite(rootTitle) {
 
     // Scenario 9: active row versus selected row, compared side by side in every theme.
     await runActiveVersusSelectedRowRingScenario(page, consoleWarnings)
+
+    // Scenario 10: Tab and Shift+Tab into a long scrolled tree reveal the active row.
+    await runLongTreeTabRevealScenario(page, consoleWarnings, { fixture: seed })
 
     assert.deepEqual(pageErrors, [], `Expected zero pageerror events, got ${JSON.stringify(pageErrors)}`)
     assertNoWarnings(consoleWarnings, 'entire browser E2E suite')

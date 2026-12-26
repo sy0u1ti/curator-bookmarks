@@ -19,6 +19,7 @@ import {
   formatPickerToggleExpandAria,
   getOperableTabbableElements,
   isOperableTabbableElement,
+  revealRowInTree,
   T06_PICKER_CLEAR_SEARCH_ARIA,
   T06_PICKER_OPTION_DISABLED_REASON_BUSY,
   T06_PICKER_SR_FILTER_EMPTY
@@ -259,16 +260,7 @@ export function FolderPickerResults({
     const target = optionRefMap.get(focusId)
     if (!target?.isConnected || !isOperableTabbableElement(target)) return
     target.focus({ preventScroll: true })
-    const tree = target.closest<HTMLElement>('[role="tree"]')
-    if (!tree || document.activeElement !== target) return
-    const viewport = tree.getBoundingClientRect()
-    const row = target.getBoundingClientRect()
-    const top = viewport.top + tree.clientTop
-    const bottom = top + tree.clientHeight
-    const delta = row.top < top ? row.top - top : row.bottom > bottom ? row.bottom - bottom : 0
-    // Reveal keyboard selection inside its own list, never by scrolling the
-    // dialog or page, and never through a stale deferred focus task.
-    if (delta) tree.scrollBy({ top: delta, behavior: 'instant' })
+    if (document.activeElement === target) revealRowInTree(target)
   }, [optionRefMap, state.focusRequestId])
 
   const setOptionRef = (folderId: string, button: HTMLElement | null) => {
@@ -449,7 +441,8 @@ function FolderPickerTreeOption({
           })
           onSelectAttempt(folderId, target)
         }}
-        onFocus={() => {
+        onFocus={(event) => {
+          revealRowInTree(event.currentTarget)
           onFocusOption(folderId)
           handleFolderPickerAction({
             action: 'focus',

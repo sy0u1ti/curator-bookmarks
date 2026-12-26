@@ -196,9 +196,10 @@ export async function runMoveModalRejectionAndLockedScenario(
   await moveNeedleItem.focus()
   await startFocusEscapeMonitor(page, MOVE_DIALOG_SELECTOR)
   await page.keyboard.press('Enter')
+  await page.waitForFunction(() => window.__t06PendingMoves.length > 0, null, { timeout: 6000 })
   await page.waitForFunction((dialogSel) => {
     const items = Array.from(document.querySelectorAll(`${dialogSel} [role="treeitem"]`))
-    return items.length > 0 && items.every((el) => Boolean(el.disabled) || el.getAttribute('aria-disabled') === 'true')
+    return items.length > 0 && items.every((el) => el instanceof HTMLButtonElement && el.disabled)
   }, MOVE_DIALOG_SELECTOR, { timeout: 6000 })
 
   // Verify busy aria-label and that locked toggle button is disabled and cannot collapse/expand.
@@ -266,6 +267,10 @@ export async function runMoveModalRejectionAndLockedScenario(
     `Locked MoveModal must not announce early: ${JSON.stringify(lockedAnnouncements)}`
   )
 
+  assert.ok(
+    await page.evaluate(() => window.__t06PendingMoves.length > 0),
+    'chrome.bookmarks.move must still be held while the locked state is checked'
+  )
   await page.evaluate(() => {
     const runners = window.__t06PendingMoves.splice(0)
     window.__t06RestoreBookmarksMove()
@@ -349,6 +354,8 @@ export async function runRoutingPickerAndThemeRingsScenario(page, consoleWarning
 
   // Non-empty query: 2-control wrap (input + clear button) + filter & clear behavior.
   const comboboxInput = routingPopup.locator('input[role="combobox"]')
+  assert.equal(await routingPopup.locator('input[aria-label="搜索文件夹名称或路径"]').count(), 1)
+  assert.equal(await comboboxInput.getAttribute('aria-label'), '搜索文件夹名称或路径')
   await comboboxInput.fill('Needle')
   await waitForLiveAnnouncement(page, ROUTING_LIVE_SELECTOR, '找到 1 个匹配的文件夹', 'RoutingFolderPicker filter Needle')
   await assertBidirectionalTabLoop(

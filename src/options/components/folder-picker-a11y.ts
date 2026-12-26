@@ -94,6 +94,18 @@ export function isOperableTabbableElement(element: HTMLElement): boolean {
   return getComputedStyle(element).visibility !== 'hidden'
 }
 
+/** Scrolls only the row's own tree so a focused row is visible, never the dialog or page. */
+export function revealRowInTree(target: HTMLElement): void {
+  const tree = target.closest<HTMLElement>('[role="tree"]')
+  if (!tree) return
+  const viewport = tree.getBoundingClientRect()
+  const row = target.getBoundingClientRect()
+  const top = viewport.top + tree.clientTop
+  const bottom = top + tree.clientHeight
+  const delta = row.top < top ? row.top - top : row.bottom > bottom ? row.bottom - bottom : 0
+  if (delta) tree.scrollBy({ top: delta, behavior: 'instant' })
+}
+
 export function getOperableTabbableElements(container: HTMLElement): HTMLElement[] {
   return [...container.querySelectorAll<HTMLElement>(TABBABLE_SELECTOR)].filter(isOperableTabbableElement)
 }

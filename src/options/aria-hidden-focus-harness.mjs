@@ -389,7 +389,8 @@ export function createIsolatedRunSession({
     let fixtureServer = null
     let proxy = null
     let browserSession = null
-    let primaryError = null
+    let hasPrimaryError = false
+    let primaryError
     const cleanupErrors = []
     const netLogDisallowedUrls = []
     const netLogErrors = []
@@ -495,6 +496,7 @@ export function createIsolatedRunSession({
         }
       })
     } catch (error) {
+      hasPrimaryError = true
       primaryError = error
     } finally {
       if (browserSession) {
@@ -561,7 +563,7 @@ export function createIsolatedRunSession({
     }
 
     const allErrors = [
-      ...(primaryError ? [primaryError] : []),
+      ...(hasPrimaryError ? [primaryError] : []),
       ...auditErrors,
       ...cleanupErrors
     ]

@@ -57,7 +57,7 @@ async function withExclusiveScratchDir(prefix, fn, { cleanup = cleanupIsolatedRu
       errors.push(error)
     }
   }
-  if (errors.length > 1) throw new AggregateError(errors, errors.map((error) => error.message).join(' | '))
+  if (errors.length > 1) throw new AggregateError(errors, errors.map((error) => (error instanceof Error ? error.message : String(error))).join(' | '))
   if (errors.length === 1) throw errors[0]
   return result
 }
@@ -274,6 +274,43 @@ test('resolveBrowserLaunchOptions probes standard paths only when unset and gate
   assert.equal(winStandard.engine, 'ego-lite')
   assert.equal(winStandard.source, 'probed')
   assert.ok(winStandard.executablePath.endsWith(path.win32.join('Citro Labs', 'ego lite', 'Application', 'ego.exe')))
+})
+
+test('withExclusiveScratchDir keeps falsy thrown values as the primary error', async () => {
+  const eacces = Object.assign(new Error('simulated EACCES cleanup'), { code: 'EACCES' })
+  const failingCleanup = async (dir) => {
+    await cleanupIsolatedRunDir(dir)
+    throw eacces
+  }
+  for (const value of [null, undefined, false, 0, '']) {
+    await assert.rejects(
+      () => withExclusiveScratchDir('ahf-falsy', async () => { throw value }),
+      (error) => Object.is(error, value)
+    )
+  }
+  for (const value of [null, undefined]) {
+    await assert.rejects(
+      () => withExclusiveScratchDir('ahf-falsy-both', async () => { throw value }, { cleanup: failingCleanup }),
+      (error) => error instanceof AggregateError && error.errors.length === 2 &&
+        Object.is(error.errors[0], value) && error.errors[1] === eacces
+    )
+  }
+})
+
+test('createIsolatedRunSession fails with falsy values thrown before the browser starts', async () => {
+  await withExclusiveScratchDir('ahf-falsy-session', async (scratchRoot) => {
+    for (const value of [null, undefined, false, 0, '']) {
+      const session = createIsolatedRunSession({
+        repoRoot: scratchRoot,
+        prefix: 'falsy',
+        resolveBrowser: () => ({ engine: 'ego-lite', executablePath: '/mock/ego', launchOptions: { executablePath: '/mock/ego' } }),
+        prepareExtensionDir: async () => { throw value },
+        launchBrowser: async () => { throw new Error('must not launch') }
+      })
+      await assert.rejects(() => session(async () => {}), (error) => Object.is(error, value))
+    }
+    assert.deepEqual(readdirSync(path.join(scratchRoot, '.tmp-test')), [])
+  })
 })
 
 test('resolveDistDir honours CURATOR_DIST_DIR and defaults to dist', () => {
