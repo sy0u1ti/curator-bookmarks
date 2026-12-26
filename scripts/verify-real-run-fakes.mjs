@@ -164,3 +164,76 @@ export class FakeContext extends EventEmitter {
     return this
   }
 }
+
+export const SHUTDOWN_ERROR = 'The browser is shutting down.'
+
+/** In-memory DevTools browser: a worker that still runs when the browser exits gets its pending API call refused. */
+export class MemoryBrowser extends EventEmitter {
+  constructor(workers, { onPause = () => 'paused' } = {}) {
+    super()
+    this.workers = new Map(workers.map((id) => [id, 'running']))
+    this.onPause = onPause
+    this.undelivered = []
+    this.cdp = new EventEmitter()
+    this.cdp.send = async (method, params) => this.dispatch(method, params)
+  }
+
+  isConnected() { return false }
+
+  async newBrowserCDPSession() { return this.cdp }
+
+  target(id) { return { targetId: id, type: 'service_worker', url: `chrome-extension://memory/${id}.js` } }
+
+  emitFrom(id, message) {
+    this.cdp.emit('Target.receivedMessageFromTarget', { sessionId: `session-${id}`, message: JSON.stringify(message) })
+  }
+
+  throwIn(id, text) {
+    this.emitFrom(id, { method: 'Runtime.exceptionThrown', params: { exceptionDetails: { exception: { description: `Error: ${text}` } } } })
+  }
+
+  /** Starts a worker after `turns` microtasks; `noticed` tells whether the auditor still looked at the targets afterwards. */
+  async startLate(id, turns) {
+    for (let turn = 0; turn < turns; turn += 1) await null
+    this.workers.set(id, 'running')
+    this.noticed = false
+    this.cdp.emit('Target.targetCreated', { targetInfo: this.target(id) })
+  }
+
+  dispatch(method, params) {
+    if (method === 'Target.getTargets') this.noticed = true
+    if (method === 'Target.getTargets') return { targetInfos: [...this.workers.keys()].map((id) => this.target(id)) }
+    if (method === 'Target.attachToTarget') return { sessionId: `session-${params.targetId}` }
+    if (method !== 'Target.sendMessageToTarget') return {}
+    const id = params.sessionId.slice('session-'.length)
+    const command = JSON.parse(params.message)
+    // Only the answer to an extension API call proves that queued events have reached the worker.
+    if (command.params.expression?.startsWith('chrome.') && this.workers.get(id) === 'running') for (const deliver of this.undelivered.splice(0)) deliver(id)
+    if (command.method === 'Runtime.evaluate' && this.workers.get(id) === 'pausing') {
+      this.pausingCommandId = command.id
+      const outcome = this.onPause(id, this)
+      if (outcome === 'silent') return {}
+      if (outcome === 'paused') {
+        this.workers.set(id, 'paused')
+        this.emitFrom(id, { method: 'Debugger.paused', params: {} })
+        return {}
+      }
+      if (outcome === 'destroyed') {
+        this.workers.delete(id)
+        this.cdp.emit('Target.targetDestroyed', { targetId: id })
+        return {}
+      }
+    }
+    if (command.method === 'Debugger.pause') this.workers.set(id, 'pausing')
+    this.emitFrom(id, { id: command.id, result: {} })
+    return {}
+  }
+
+  answerWithError(id, message) {
+    this.emitFrom(id, { id: this.pausingCommandId, error: { message } })
+  }
+
+  shutDown() {
+    for (const [id, state] of this.workers) if (state !== 'paused') this.throwIn(id, SHUTDOWN_ERROR)
+  }
+}

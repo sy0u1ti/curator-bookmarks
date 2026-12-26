@@ -384,6 +384,7 @@ export async function withIsolatedT19Session(fn, deps = {}) {
       proxyServer: outboundProxy.url,
       hostResolverRules: LOCAL_ONLY_HOST_RESOLVER_RULES,
       enableNetLog: true,
+      beforeContextClose: () => swMonitor.suspendWorkers(),
       onBeforeCleanup: async ({ netLogPath, browser }) => {
         await auditNetLog({
           netLogPath,

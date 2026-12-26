@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { EventEmitter } from 'node:events'
 import { existsSync } from 'node:fs'
 import { writeFile } from 'node:fs/promises'
 import path from 'node:path'
@@ -12,14 +13,23 @@ import {
   createIsolatedRunId,
   launchIsolatedExtensionContext
 } from '../../testing/isolated-browser.mjs'
-import { assertOnlyPlannedLeak, captureError, evaluateInServiceWorker, withReminderSession } from './reminder-dialog-browser-harness.mjs'
+import { createServiceWorkerErrorMonitor } from '../../../scripts/verify-real-run-cdp.mjs'
+import { MemoryBrowser, SHUTDOWN_ERROR } from '../../../scripts/verify-real-run-fakes.mjs'
+import {
+  assertOnlyPlannedLeak,
+  captureError,
+  evaluateInAllServiceWorkers,
+  evaluateInServiceWorker,
+  probeBeforeContextClose,
+  withReminderSession
+} from './reminder-dialog-browser-harness.mjs'
 
 // Simulated CI flags only ever reach the in-memory launcher below; no browser process starts in this file.
 const SIMULATED_CI_ENV = { GITHUB_ACTIONS: 'true', [CHROMIUM_FALLBACK_ENV_KEY]: '1' }
 const LOCAL_URL = 'http://127.0.0.1:4321/local-check'
 const repoRoot = process.cwd()
 
-function createMemoryLauncher({ close = async () => {}, serviceWorkers, waitForEvent } = {}) {
+function createMemoryLauncher({ close = async () => {}, serviceWorkers, waitForEvent, browser = null, pages = [] } = {}) {
   const launches = []
   const state = { launches, routeHandler: null, runDir: '', closeCount: 0 }
   const worker = {
@@ -33,8 +43,8 @@ function createMemoryLauncher({ close = async () => {}, serviceWorkers, waitForE
       state.runDir = path.dirname(profileDir)
       return {
         setDefaultTimeout() {},
-        browser: () => null,
-        pages: () => [],
+        browser: () => browser,
+        pages: () => pages.filter((page) => !page.isClosed()),
         serviceWorkers: serviceWorkers ?? (() => [worker]),
         waitForEvent,
         on() {},
@@ -64,6 +74,36 @@ async function withMemorySession(memory, fn, log = () => {}, { beforeRoutes, onB
   } finally {
     await cleanupIsolatedRunDir(distDir)
   }
+}
+
+/** A page whose close() returns before the page is gone, exactly like page.close({ runBeforeUnload: true }). */
+class MemoryPage extends EventEmitter {
+  closed = false
+
+  constructor(onClosed) {
+    super()
+    this.onClosed = onClosed
+  }
+
+  url() { return 'about:blank' }
+
+  isClosed() { return this.closed }
+
+  waitForEvent(name) { return new Promise((resolve) => this.once(name, resolve)) }
+
+  async close() {
+    setImmediate(() => {
+      this.closed = true
+      this.onClosed()
+      this.emit('close', this)
+    })
+  }
+}
+
+const runWithMemoryBrowser = (browser, fn = async () => {}, launcher = {}, onLauncher = () => {}) => {
+  const memory = createMemoryLauncher({ browser, close: async () => browser.shutDown(), ...launcher })
+  onLauncher(memory)
+  return captureError(() => withMemorySession(memory, fn)).then((error) => ({ error, memory }))
 }
 
 const localRoute = (settle) => ({ request: () => ({ url: () => LOCAL_URL }), continue: settle, abort: settle })
@@ -223,6 +263,190 @@ test('T08a harness: the verdict waits for route calls that settle after the brow
     rejectRoute(new Error('late-shutdown-error'))
     assert.match(formatError(await pending), new RegExp(`route\\.${method} failed for .*: late-shutdown-error`))
   }
+})
+
+test('T08a harness: every service worker is stopped before the browser shuts down under its startup work', async () => {
+  const browser = new MemoryBrowser(['first-profile', 'second-profile'])
+  const { error, memory } = await runWithMemoryBrowser(browser)
+  assert.equal(error, null, formatError(error))
+  assert.deepEqual([...browser.workers.values()], ['paused', 'paused'])
+  assert.equal(memory.closeCount, 1)
+
+  const failure = new Error('simulated-primary-failure')
+  const failing = new MemoryBrowser(['only'])
+  assert.equal((await runWithMemoryBrowser(failing, async () => { throw failure })).error, failure)
+  assert.deepEqual([...failing.workers.values()], ['paused'])
+})
+
+test('T08a harness: stopping workers keeps reporting real errors, late workers and workers that will not stop', async () => {
+  const prefix = 'Unexpected runtime/console/SW error(s) (1):\n'
+  const during = new MemoryBrowser(['boom'], { onPause: (id, self) => { self.throwIn(id, 'real-startup-failure'); return 'paused' } })
+  assert.equal(formatError((await runWithMemoryBrowser(during)).error), `${prefix}service-worker exception: Error: real-startup-failure`)
+
+  // The very text of the shutdown race is still an error while the session is running.
+  const early = new MemoryBrowser(['early'])
+  const earlyRun = await runWithMemoryBrowser(early, async () => early.throwIn('early', SHUTDOWN_ERROR))
+  assert.equal(formatError(earlyRun.error), `${prefix}service-worker exception: Error: ${SHUTDOWN_ERROR}`)
+
+  const late = new MemoryBrowser(['first'])
+  late.shutDown = () => {
+    late.workers.set('late', 'running')
+    late.cdp.emit('Target.targetCreated', { targetInfo: late.target('late') })
+    setImmediate(() => late.throwIn('late', 'late-worker-failure'))
+  }
+  assert.equal(formatError((await runWithMemoryBrowser(late)).error), `${prefix}service-worker exception: Error: late-worker-failure`)
+
+  const stubborn = await runWithMemoryBrowser(new MemoryBrowser(['stubborn'], { onPause: () => 'ignored' }))
+  assert.match(formatError(stubborn.error), /service-worker suspend failed .*stubborn.*kept running/)
+  assert.equal(stubborn.memory.closeCount, 1, 'the browser must still be closed')
+
+  const gone = await runWithMemoryBrowser(new MemoryBrowser(['gone'], { onPause: () => 'destroyed' }))
+  assert.equal(gone.error, null, formatError(gone.error))
+})
+
+test('T08a harness: a running service worker that fails or leaks while the last pages close is still audited', async () => {
+  const leakUrl = 'https://onremoved-leak-t08a.invalid/bye'
+  const browser = new MemoryBrowser(['worker'])
+  let memory = null
+  const page = new MemoryPage(() => {
+    browser.undelivered.push((id) => {
+      browser.throwIn(id, 'onRemoved-failure')
+      void memory.routeHandler({ ...localRoute(async () => {}), request: () => ({ url: () => leakUrl }) })
+    })
+  })
+  const run = await runWithMemoryBrowser(browser, async () => {}, {
+    pages: [page],
+    close: async (state) => { assert.equal(state, memory); browser.shutDown() }
+  }, (created) => { memory = created })
+  assert.ok(run.error instanceof AggregateError, 'both failures must be reported')
+  assert.deepEqual(run.error.errors.map(formatError), [
+    `Unexpected outbound request(s) (1): ${leakUrl}`,
+    'Unexpected runtime/console/SW error(s) (1):\nservice-worker exception: Error: onRemoved-failure'
+  ])
+  assert.equal(page.isClosed(), true)
+  assert.deepEqual([...browser.workers.values()], ['paused'], 'the worker must be stopped once the pages are gone')
+})
+
+test('property: a service worker that starts at any microtask after the last page closed is stopped without a false alarm', async () => {
+  let turns = 0
+  for (; ; turns += 1) {
+    const browser = new MemoryBrowser(['worker'])
+    const { error, memory } = await runWithMemoryBrowser(browser, async () => {}, { pages: [new MemoryPage(() => void browser.startLate('late', turns))] })
+    assert.equal(memory.closeCount, 1)
+    if (!browser.noticed) break
+    assert.equal(error, null, `${turns} microtasks: ${formatError(error)}`)
+    assert.deepEqual([...browser.workers], [['worker', 'paused'], ['late', 'paused']], `${turns} microtasks`)
+  }
+  assert.ok(turns >= 5, `only ${turns} start times were before the last look`)
+})
+
+test('T08a harness: a page or a worker that cannot be stopped never keeps the browser open or hides an error', async () => {
+  const page = new MemoryPage(() => {})
+  page.close = async () => { throw new Error('simulated-page-close-failure') }
+  const { error, memory } = await runWithMemoryBrowser(
+    new MemoryBrowser(['stubborn'], { onPause: () => 'ignored' }),
+    async () => {},
+    { pages: [page], close: async () => { throw new Error('simulated-context-close-failure') } }
+  )
+  assert.equal(memory.closeCount, 1)
+  assert.match(formatError(error), /service-worker suspend failed .*stubborn.*kept running/)
+  assert.match(formatError(error), /page close: simulated-page-close-failure; context close: simulated-context-close-failure/)
+  assert.equal(existsSync(memory.runDir), false)
+})
+
+test('T08a harness: a page opened while another one closes is closed and audited before the workers stop', async () => {
+  const browser = new MemoryBrowser(['worker'])
+  const failing = new MemoryPage(() => {})
+  let attempts = 0
+  failing.close = async () => { attempts += 1; throw new Error('simulated-page-close-failure') }
+  const second = new MemoryPage(() => browser.undelivered.push((id) => browser.throwIn(id, 'second-onRemoved-failure')))
+  const pages = [failing, new MemoryPage(() => pages.push(second))]
+  let secondClosedFirst = null
+  browser.onPause = () => { secondClosedFirst = second.isClosed(); return 'paused' }
+  const { error, memory } = await runWithMemoryBrowser(browser, async () => {}, { pages })
+  assert.equal(secondClosedFirst, true, 'the second page must be gone before the worker stops')
+  assert.match(formatError(error), /service-worker exception: Error: second-onRemoved-failure/)
+  assert.match(formatError(error), /page close: simulated-page-close-failure/)
+  assert.deepEqual([attempts, memory.closeCount], [1, 1], 'a page that fails to close must not be retried')
+})
+
+test('T08a harness: a page opened while the workers are being stopped is reported', async () => {
+  const pages = []
+  const browser = new MemoryBrowser(['worker'], { onPause: () => { pages.push(new MemoryPage(() => {})); return 'paused' } })
+  const { error, memory } = await runWithMemoryBrowser(browser, async () => {}, { pages })
+  assert.match(formatError(error), /page opened after the audited page closing: about:blank/)
+  assert.equal(memory.closeCount, 1)
+})
+
+test('T08a harness: only a closed-target error is excused when a page is already closed', async () => {
+  const closeWith = async (message) => {
+    const page = new MemoryPage(() => {})
+    page.close = async () => { page.closed = true; throw new Error(message) }
+    return (await runWithMemoryBrowser(new MemoryBrowser(['worker']), async () => {}, { pages: [page] })).error
+  }
+  assert.equal(await closeWith('page.close: Target page, context or browser has been closed'), null)
+  assert.match(formatError(await closeWith('unrelated-page-close-failure')), /page close: unrelated-page-close-failure/)
+})
+
+test('T08a harness: a probe before the context closes never skips the real close or hides an error', async () => {
+  for (const [probeFails, closeFails] of [[false, false], [true, false], [false, true], [true, true]]) {
+    const probeError = new Error('probe-failure')
+    const closeError = new Error('close-failure')
+    const calls = []
+    const context = { async close(options) { calls.push(options); if (closeFails) throw closeError } }
+    probeBeforeContextClose(context, async () => { if (probeFails) throw probeError })
+    const error = await captureError(() => context.close('options'))
+    assert.deepEqual(calls, ['options'], 'the real close must run exactly once')
+    const expected = [...(probeFails ? [probeError] : []), ...(closeFails ? [closeError] : [])]
+    assert.deepEqual(error instanceof AggregateError ? error.errors : error === null ? [] : [error], expected)
+  }
+})
+
+test('T08a harness: a worker that never answers fails within the deadline and is no planned leak', { timeout: 5_000 }, async () => {
+  const memory = createMemoryLauncher()
+  const silent = { serviceWorkers: () => [{ url: () => 'silent.js', evaluate: () => new Promise(() => {}) }] }
+  const error = await captureError(() => withMemorySession(memory, async () => {
+    void memory.routeHandler({ ...localRoute(async () => {}), request: () => ({ url: () => 'https://a.test/' }) })
+    await evaluateInAllServiceWorkers(silent, () => true, { timeoutMs: 20 })
+  }))
+  assert.match(formatError(error), /silent\.js.*timed out after 20ms/)
+  assert.throws(() => assertOnlyPlannedLeak(error, { outbound: ['https://a.test/'] }), assert.AssertionError)
+  assert.equal(memory.closeCount, 1)
+})
+
+test('T08a harness: losing the debugging session is not mistaken for a destroyed worker', async () => {
+  const losses = {
+    detached: (id, self) => self.cdp.emit('Target.detachedFromTarget', { sessionId: `session-${id}`, targetId: id }),
+    'connection closed': (_id, self) => self.cdp.emit('close'),
+    'protocol error': (id, self) => self.answerWithError(id, 'Session closed')
+  }
+  for (const [label, lose] of Object.entries(losses)) {
+    const browser = new MemoryBrowser(['orphan'], { onPause: (id, self) => { lose(id, self); return 'silent' } })
+    const { error, memory } = await runWithMemoryBrowser(browser)
+    assert.match(formatError(error), /service-worker suspend failed .*orphan/, label)
+    assert.equal(memory.closeCount, 1, label)
+    assert.equal(existsSync(memory.runDir), false, label)
+  }
+
+  const lostEarlier = new MemoryBrowser(['early-orphan'])
+  const early = await runWithMemoryBrowser(lostEarlier, async () => losses.detached('early-orphan', lostEarlier))
+  assert.match(formatError(early.error), /service-worker suspend failed .*early-orphan/)
+
+  // Gone from the browser's own target list counts as destroyed even without a targetDestroyed event.
+  const vanished = new MemoryBrowser(['vanished'], {
+    onPause: (id, self) => { self.workers.delete(id); losses.detached(id, self); return 'silent' }
+  })
+  assert.equal((await runWithMemoryBrowser(vanished)).error, null)
+})
+
+test('T08a harness: stopping workers twice at once is harmless', async () => {
+  const browser = new MemoryBrowser(['twice'])
+  const errors = []
+  const monitor = createServiceWorkerErrorMonitor(errors)
+  await monitor.attachBrowserCdp({ browser: () => browser, serviceWorkers: () => [] })
+  await Promise.all([monitor.suspendWorkers(), monitor.suspendWorkers()])
+  await monitor.suspendWorkers()
+  assert.deepEqual([errors, browser.workers.get('twice')], [[], 'paused'])
 })
 
 test('T08a harness: a planned leak never hides a failed assertion, a cleanup failure or another target', () => {

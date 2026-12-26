@@ -7,6 +7,7 @@ import {
   createServiceWorkerErrorMonitor,
   runVerifyRealRun
 } from './verify-real-run.mjs'
+import { MemoryBrowser } from './verify-real-run-fakes.mjs'
 
 function createFakeNeverResolvingCdpContext() {
   const emitter = new EventEmitter()
@@ -142,4 +143,88 @@ test('Target.targetDestroyed before Target.attachToTarget returns sessionId reje
     cdpErrors.some((msg) => msg.includes('Target destroyed (sw-pre-session)')),
     `Expected Target destroyed error recorded, got: ${JSON.stringify(cdpErrors)}`
   )
+})
+
+async function suspendMemoryWorkers(browser) {
+  const errors = []
+  const monitor = createServiceWorkerErrorMonitor(errors)
+  await monitor.attachBrowserCdp({ browser: () => browser }, { isClosing: () => true })
+  await monitor.suspendWorkers()
+  return errors
+}
+
+/** Confirms the pause of a worker only after something else has happened in the browser. */
+const pauseAfter = (workerId, happen) => (id, browser) => {
+  if (id !== workerId) return 'paused'
+  setImmediate(() => {
+    happen(browser)
+    browser.workers.set(id, 'paused')
+    browser.emitFrom(id, { method: 'Debugger.paused', params: {} })
+  })
+  return 'silent'
+}
+
+test('suspendWorkers reports a paused worker whose debugging session is lost while another worker is still pausing', async () => {
+  const loseFirst = (browser) => browser.cdp.emit('Target.detachedFromTarget', { sessionId: 'session-first', targetId: 'first' })
+  const resumed = new MemoryBrowser(['first', 'second'], {
+    onPause: pauseAfter('second', (browser) => { browser.workers.set('first', 'running'); loseFirst(browser) })
+  })
+  const errors = await suspendMemoryWorkers(resumed)
+  assert.equal(errors.length, 1, JSON.stringify(errors))
+  assert.match(errors[0], /service-worker suspend failed .*first\.js.*no debugging session/)
+
+  const destroyed = new MemoryBrowser(['first', 'second'], {
+    onPause: pauseAfter('second', (browser) => { browser.workers.delete('first'); loseFirst(browser) })
+  })
+  assert.deepEqual(await suspendMemoryWorkers(destroyed), [])
+})
+
+test('property: suspendWorkers stops two workers that start at any microtasks of its run, without a false alarm', async () => {
+  const run = async (middleTurns, lateTurns) => {
+    const errors = []
+    const browser = new MemoryBrowser(['first'])
+    const monitor = createServiceWorkerErrorMonitor(errors)
+    await monitor.attachBrowserCdp({ browser: () => browser }, { isClosing: () => true })
+    await Promise.all([
+      monitor.suspendWorkers(),
+      browser.startLate('middle', middleTurns).then(() => browser.startLate('late', lateTurns))
+    ])
+    await new Promise((resolve) => setImmediate(resolve))
+    const label = `middle after ${middleTurns}, late ${lateTurns} later`
+    assert.deepEqual(errors, [], label)
+    // A worker that starts after the last look cannot be stopped any more.
+    if (!browser.noticed) return false
+    assert.deepEqual([...browser.workers], [['first', 'paused'], ['middle', 'paused'], ['late', 'paused']], label)
+    return true
+  }
+  let runs = 0
+  let middleTurns = 0
+  for (; await run(middleTurns, 0); middleTurns += 1) {
+    let lateTurns = 1
+    while (await run(middleTurns, lateTurns)) lateTurns += 1
+    runs += lateTurns
+  }
+  assert.ok(middleTurns >= 5 && runs >= 50, `only ${middleTurns} middle starts and ${runs} runs were before the last look`)
+})
+
+test('suspendWorkers also stops a worker that appears while it is pausing the others, or reports it', async () => {
+  const addLate = (browser) => {
+    browser.workers.set('late', 'running')
+    browser.cdp.emit('Target.targetCreated', { targetInfo: browser.target('late') })
+  }
+  const stopped = new MemoryBrowser(['first'], { onPause: pauseAfter('first', addLate) })
+  assert.deepEqual(await suspendMemoryWorkers(stopped), [])
+  assert.deepEqual([...stopped.workers], [['first', 'paused'], ['late', 'paused']])
+
+  const pauseFirst = pauseAfter('first', addLate)
+  const stubborn = new MemoryBrowser(['first'], { onPause: (id, browser) => (id === 'late' ? 'ignored' : pauseFirst(id, browser)) })
+  assert.match((await suspendMemoryWorkers(stubborn)).join(), /service-worker suspend failed .*late\.js.*kept running/)
+
+  const unattachable = new MemoryBrowser(['first'], { onPause: pauseFirst })
+  const send = unattachable.cdp.send
+  unattachable.cdp.send = async (method, params) => {
+    if (method === 'Target.attachToTarget' && params.targetId === 'late') throw new Error('Session closed')
+    return send(method, params)
+  }
+  assert.match((await suspendMemoryWorkers(unattachable)).join(), /service-worker suspend failed .*late\.js/)
 })
