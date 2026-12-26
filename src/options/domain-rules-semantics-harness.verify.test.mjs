@@ -4,6 +4,7 @@ import { writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import test from 'node:test'
 import {
+  holdMenuExit,
   auditNetLogFile,
   runDomainRulesAuditLifecycle,
   withIsolatedTempDir
@@ -391,4 +392,82 @@ test('runDomainRulesAuditLifecycle preserves falsy errors, failure-path probe au
     }
   )
   assert.equal(drainedAfterClose, true)
+})
+
+function fakeMenuPage(t, popup) {
+  const frames = new Map()
+  const timers = new Map()
+  let nextId = 0
+  const fakes = {
+    window: {},
+    requestAnimationFrame: (run) => { frames.set(++nextId, run); return nextId },
+    cancelAnimationFrame: (id) => { frames.delete(id) },
+    setTimeout: (run, ms) => { timers.set(++nextId, { run, ms }); return nextId },
+    clearTimeout: (id) => { timers.delete(id) }
+  }
+  const start = (limitMs) => {
+    const originals = Object.keys(fakes).map((key) => [key, Object.getOwnPropertyDescriptor(globalThis, key)])
+    for (const [key, value] of Object.entries(fakes)) Object.defineProperty(globalThis, key, { value, configurable: true, writable: true })
+    t.after(() => {
+      for (const [key, descriptor] of originals) {
+        if (descriptor) Object.defineProperty(globalThis, key, descriptor)
+        else delete globalThis[key]
+      }
+    })
+    holdMenuExit(popup, limitMs)
+  }
+  const runFrame = () => {
+    const due = [...frames.values()]
+    frames.clear()
+    due.forEach((run) => run())
+  }
+  const expire = () => {
+    const due = [...timers.values()]
+    timers.clear()
+    due.forEach(({ run }) => run())
+  }
+  const outcome = () => Promise.race([
+    fakes.window.__menuExit.then((exits) => ({ exits }), (error) => ({ error })),
+    new Promise((resolve) => setImmediate(() => resolve({ pending: true })))
+  ])
+  return { frames, timers, start, runFrame, expire, outcome }
+}
+
+function fakePopup({ connected = true, ending = false, animations = [] } = {}) {
+  return { isConnected: connected, ending, animations, hasAttribute() { return this.ending }, getAnimations() { return this.animations } }
+}
+
+test('holdMenuExit gives up within its limit when the menu never starts or never animates its exit', async (t) => {
+  for (const ending of [false, true]) {
+    await t.test(ending ? 'marked as ending without an animation' : 'still open', async (t) => {
+      const page = fakeMenuPage(t, fakePopup({ ending }))
+      page.start(30_000)
+      for (let i = 0; i < 100; i += 1) page.runFrame()
+      assert.deepEqual(await page.outcome(), { pending: true }, 'The limit must not cut a slow exit short')
+      page.expire()
+      const { error } = await page.outcome()
+      assert.match(error?.message ?? 'still pending', /did not start an animated exit within 30000ms/)
+      assert.equal(page.frames.size, 0, 'No further frame may be queued after giving up')
+      page.runFrame()
+      assert.equal(page.frames.size, 0)
+    })
+  }
+})
+
+test('holdMenuExit pauses a late exit, reports a menu that is already gone, and leaves no timer behind', async (t) => {
+  const calls = []
+  const popup = fakePopup({ animations: [{ pause: () => calls.push('pause') }] })
+  const page = fakeMenuPage(t, popup)
+  page.start(30_000)
+  page.runFrame()
+  assert.deepEqual(calls, [], 'An open menu may be animating its entrance')
+  popup.ending = true
+  page.runFrame()
+  assert.deepEqual((await page.outcome()).exits, popup.animations)
+  assert.deepEqual([calls, page.frames.size, page.timers.size], [['pause'], 0, 0])
+
+  popup.isConnected = false
+  holdMenuExit(popup, 30_000)
+  assert.deepEqual(await page.outcome(), { exits: [] })
+  assert.deepEqual([page.frames.size, page.timers.size], [0, 0])
 })

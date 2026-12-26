@@ -254,3 +254,64 @@ export async function runDomainRulesAuditLifecycle({
 
   return { blockedOutbound, netLogViolations, runtimeErrors }
 }
+
+/** Fully open means nothing clipped, nothing scrolled inside and no transition left on the disclosure around `node`. */
+function isDisclosureOpenAt(node) {
+  const inner = node.closest('.t-acc-panel-inner')
+  return inner.scrollTop === 0 && inner.scrollHeight - inner.clientHeight <= 1 &&
+    getComputedStyle(inner).opacity === '1' &&
+    [inner, inner.parentElement].every((element) => element.getAnimations().length === 0)
+}
+
+export function isDisclosureSettled(content) {
+  return content.evaluate(isDisclosureOpenAt)
+}
+
+export async function waitForDisclosureSettled(content) {
+  await content.page().waitForFunction(isDisclosureOpenAt, await content.elementHandle())
+}
+
+/** Measures in one frame; `y` adds back every ancestor scroll, so only a real layout shift can change it. */
+export function measureFormLayout(form, selectors) {
+  return form.evaluate((root, entries) => Object.fromEntries(entries.map(([name, selector]) => {
+    const element = root.querySelector(selector)
+    const rect = element.getBoundingClientRect()
+    let scrolled = 0
+    for (let node = element.parentElement; node; node = node.parentElement) scrolled += node.scrollTop
+    return [name, {
+      y: rect.y + scrolled,
+      viewportY: rect.y,
+      inForm: rect.y - root.getBoundingClientRect().y,
+      height: rect.height,
+      clipped: Math.max(0, ...[element, ...element.children].map((node) => node.scrollHeight - node.clientHeight))
+    }]
+  })), Object.entries(selectors))
+}
+
+/** Runs in the page: pauses the menu's exit once it starts as `window.__menuExit`, which rejects after `limitMs`. */
+export function holdMenuExit(popup, limitMs) {
+  window.__menuExit = new Promise((resolve, reject) => {
+    let frame = 0
+    const limit = setTimeout(() => {
+      cancelAnimationFrame(frame)
+      reject(new Error(`The menu did not start an animated exit within ${limitMs}ms`))
+    }, limitMs)
+    const settle = (exits) => {
+      clearTimeout(limit)
+      resolve(exits)
+    }
+    const hold = () => {
+      if (!popup.isConnected) return settle([])
+      const exits = popup.hasAttribute('data-ending-style') ? popup.getAnimations() : []
+      if (!exits.length) {
+        frame = requestAnimationFrame(hold)
+        return
+      }
+      exits.forEach((item) => item.pause())
+      settle(exits)
+    }
+    hold()
+  })
+  // The awaiting evaluate reports the rejection; this only avoids a duplicate unhandled one.
+  window.__menuExit.catch(() => {})
+}
