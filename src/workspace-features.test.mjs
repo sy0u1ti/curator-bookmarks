@@ -363,7 +363,7 @@ try {
   })
   await denied.goto(archive.url())
   await denied.getByRole('button', { name: '保存离线文件', exact: true }).click()
-  await denied.getByRole('alert').filter({ hasText: '未授予页面存档权限' }).waitFor()
+  await denied.getByRole('alert').filter({ hasText: '你未授予 MHTML 所需的全站页面捕获权限，未生成任何离线文件' }).waitFor()
   const closedSource = await context.newPage()
   await closedSource.goto(`${origin}/closed-source`)
   const closedId = (await worker.evaluate(url => chrome.tabs.query({ url }), `${origin}/closed-source`))[0].id

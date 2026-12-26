@@ -1,6 +1,6 @@
 import { scrollAreaRef } from '../ui/base/scroll-area'
 import { createRoot } from 'react-dom/client'
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useEffect, useState, useSyncExternalStore } from 'react'
 import '../styles/globals.css'
 import './archive.css'
 import { Button } from '../ui/base/Button'
@@ -11,36 +11,24 @@ import { Surface } from '../ui/base/Surface'
 import { ToggleGroup } from '../ui/base/ToggleGroup'
 import { Icon } from '../ui/icons/Icon'
 import { ThemeProvider } from '../ui/theme/ThemeProvider'
-import { getEffectiveBookmarkTags, loadBookmarkTagIndex, normalizeBookmarkTagUrl, type BookmarkTagRecord } from '../shared/bookmark-tags'
+import { loadBookmarkTagIndex } from '../shared/bookmark-tags'
 import { STORAGE_KEYS } from '../shared/constants'
-import { downloadBlobFile } from '../shared/download'
 import { openBookmarkManagerWorkspace } from '../shared/extension-surfaces'
-import { formatBytes, formatDateTime } from '../shared/format'
-import {
-  buildOriginPatternForLiveTab,
-  extractLiveTabDocument
-} from '../shared/live-tab-capture'
-import {
-  buildSinglePageMarkdownArchive,
-  buildSinglePageReaderHtmlArchive,
-  getArchiveFilenameForFormat,
-  type SinglePageArchiveFormat
-} from './archive-formats'
+import { formatDateTime } from '../shared/format'
+import { extractLiveTabDocument } from '../shared/live-tab-capture'
+import type { SinglePageArchiveFormat } from './archive-formats'
 import { ArchiveBundlePanel } from './ArchiveBundlePanel'
+import { ArchiveSourceTabError, getArchiveSourceTab, parseArchiveTabId } from './page-archive'
+import { createArchiveSingleController } from './archive-single-controller'
 import {
-  capturePageArchive,
-  getArchiveSourceTab,
-  getPageArchiveFilename,
-  inspectArchiveSourceLibraryState,
-  isArchiveBookmarkApiAvailable,
-  parseArchiveTabId,
-  requestArchiveSavePermissions,
-  requestArchiveSnapshotOriginPermission,
-  resolveArchiveSnapshotOriginPattern,
-  syncArchiveSourceToLibrary,
-  type ArchiveLibraryState,
-  type ArchiveOriginPermissionDecision
-} from './page-archive'
+  ARCHIVE_FORMAT_LABELS,
+  ARCHIVE_SWITCH_LABELS,
+  T09A_COPY,
+  describeArchivePermission,
+  describeDownload,
+  describeSyncFailure
+} from './archive-single-copy'
+import { MotionDisclosure } from '../ui/motion/MotionDisclosure'
 import { InputCaretHost } from '../ui/input-caret/InputCaretHost'
 
 const searchParams = new URLSearchParams(location.search)
@@ -53,11 +41,19 @@ const ARCHIVE_MODE_ITEMS = [
   { value: 'bundle', label: '多页带目录打包' }
 ]
 
-const SINGLE_FORMAT_ITEMS = [
-  { value: 'mhtml', label: 'MHTML 完整包' },
-  { value: 'html', label: '独立单页 HTML' },
-  { value: 'markdown', label: '干净 Markdown' }
-]
+const SINGLE_FORMATS: SinglePageArchiveFormat[] = ['mhtml', 'html', 'markdown']
+
+const SINGLE_FORMAT_ITEMS = SINGLE_FORMATS.map((format) => ({
+  value: format,
+  label: (
+    <span className="grid min-w-0 justify-items-center gap-1 text-center">
+      <span>{ARCHIVE_FORMAT_LABELS[format]}</span>
+      <span className="text-xs font-normal text-ds-text-muted [word-break:normal]" data-permission-badge={format}>
+        {format === 'mhtml' ? T09A_COPY.T09A_PERM_BADGE_MHTML : T09A_COPY.T09A_PERM_BADGE_SITE_ONLY}
+      </span>
+    </span>
+  )
+}))
 
 const SINGLE_FORMAT_HINTS: Record<SinglePageArchiveFormat, string> = {
   mhtml: 'Chrome 原生整页打包，原样保留图片与样式，可用 Chrome 或 Edge 离线打开。',
@@ -65,110 +61,32 @@ const SINGLE_FORMAT_HINTS: Record<SinglePageArchiveFormat, string> = {
   markdown: '自动提取正文、元信息、标签与划线摘录为干净 .md 文件，最适合笔记软件（Obsidian/Notion）和喂给 AI。'
 }
 
-const INITIAL_LIBRARY_STATE: ArchiveLibraryState = {
-  available: isArchiveBookmarkApiAvailable(),
-  bookmarked: false,
-  bookmarkId: '',
-  bookmarkTitle: '',
-  bookmarkUrl: '',
-  folderPath: '',
-  hasSnapshot: false,
-  snapshotExtractedAt: null,
-  snapshotHasFullText: false
-}
+const controller = createArchiveSingleController(tabId, {
+  extractDocument: extractLiveTabDocument,
+  loadTagIndex: loadBookmarkTagIndex
+})
 
 function ArchivePage() {
   useEffect(() => scrollAreaRef(document.documentElement), [])
   const [archiveMode, setArchiveMode] = useState<'single' | 'bundle'>(initialArchiveMode)
-  const [singleFormat, setSingleFormat] = useState<SinglePageArchiveFormat>('mhtml')
-  const [source, setSource] = useState<chrome.tabs.Tab | null>(null)
-  const [busy, setBusy] = useState(false)
-  const [loading, setLoading] = useState(false)
-  const [error, setError] = useState(tabId === null ? '未指定来源网页，请从 Curator 的页面存档入口打开。' : '')
-  const [result, setResult] = useState<{ blob: Blob; filename: string } | null>(null)
-  const [libraryState, setLibraryState] = useState<ArchiveLibraryState>(INITIAL_LIBRARY_STATE)
-  const [libraryLoading, setLibraryLoading] = useState(false)
-  const [libraryError, setLibraryError] = useState('')
-  const [syncToLibrary, setSyncToLibrary] = useState(false)
-  const [snapshotBusy, setSnapshotBusy] = useState(false)
-  const [snapshotError, setSnapshotError] = useState('')
-  const [snapshotMessage, setSnapshotMessage] = useState('')
-  const [syncedBookmarkId, setSyncedBookmarkId] = useState('')
-  const running = useRef(false)
-  const snapshotRunning = useRef(false)
-  const generation = useRef(0)
-  const libraryGeneration = useRef(0)
+  const state = useSyncExternalStore(controller.subscribe, controller.getState)
+  const { error, library: libraryState, libraryError, libraryLoading, loading, result, source, syncToLibrary } = state
+  const busy = state.saving
+  const snapshotBusy = state.syncing
+  const singleFormat = state.format
+  const snapshotError = describeSyncFailure(state)
+  const snapshotMessage = state.syncMessage
+  const [deniedFormat, setDeniedFormat] = useState(singleFormat)
+  if (state.denied && deniedFormat !== singleFormat) setDeniedFormat(singleFormat)
 
-  const refreshLibraryState = useCallback(async (rawUrl: string | undefined) => {
-    const request = ++libraryGeneration.current
-    if (!rawUrl || !/^https?:\/\//i.test(rawUrl)) {
-      setLibraryState({ ...INITIAL_LIBRARY_STATE, available: isArchiveBookmarkApiAvailable() })
-      setLibraryError('')
-      setLibraryLoading(false)
-      return
-    }
-    if (!isArchiveBookmarkApiAvailable()) {
-      setLibraryState({ ...INITIAL_LIBRARY_STATE, available: false })
-      setLibraryError('')
-      setLibraryLoading(false)
-      return
-    }
-    setLibraryLoading(true)
-    setLibraryError('')
-    try {
-      const next = await inspectArchiveSourceLibraryState(rawUrl)
-      if (request !== libraryGeneration.current) return
-      setLibraryState(next)
-      if (next.available) {
-        setSyncedBookmarkId(next.bookmarkId)
-      }
-    } catch (reason) {
-      console.warn('[Curator] 读取离线存档书签库状态失败', reason)
-      if (request === libraryGeneration.current) {
-        setLibraryError(reason instanceof Error ? reason.message : '读取书签库状态失败。')
-      }
-    } finally {
-      if (request === libraryGeneration.current) setLibraryLoading(false)
-    }
-  }, [])
-
-  const loadSource = useCallback(async () => {
-    if (tabId === null) return
-    const request = ++generation.current
-    setLoading(true)
-    setError('')
-    try {
-      const tab = await getArchiveSourceTab(tabId)
-      if (request === generation.current) setSource(tab)
-    } catch (reason) {
-      console.warn('[Curator] 读取离线存档来源页失败', reason)
-      if (request === generation.current) setError(reason instanceof Error ? reason.message : '来源网页读取失败，请重试。')
-    } finally {
-      if (request === generation.current) setLoading(false)
-    }
-  }, [])
+  useEffect(() => { void controller.loadSource() }, [])
 
   useEffect(() => {
-    void loadSource()
-    return () => { generation.current++ }
-  }, [loadSource])
-
-  useEffect(() => {
-    const sourceUrl = source?.url
-    void refreshLibraryState(sourceUrl)
-    if (!sourceUrl || typeof chrome === 'undefined') {
-      return () => { libraryGeneration.current++ }
-    }
-
-    const handleBookmarkEvent = () => {
-      void refreshLibraryState(sourceUrl)
-    }
+    if (typeof chrome === 'undefined') return
+    const refresh = () => { void controller.refreshLibrary() }
     const handleStorageChanged = (changes: Record<string, chrome.storage.StorageChange>, areaName: string) => {
-      if (areaName === 'local' && Object.prototype.hasOwnProperty.call(changes, STORAGE_KEYS.contentSnapshotIndex)) {
-        void refreshLibraryState(sourceUrl)
-      }
+      if (areaName === 'local' && Object.prototype.hasOwnProperty.call(changes, STORAGE_KEYS.contentSnapshotIndex)) refresh()
     }
-
     const bookmarkEvents = [
       chrome.bookmarks?.onCreated,
       chrome.bookmarks?.onRemoved,
@@ -177,187 +95,13 @@ function ArchivePage() {
       chrome.bookmarks?.onChildrenReordered,
       chrome.bookmarks?.onImportEnded
     ]
-    for (const eventTarget of bookmarkEvents) eventTarget?.addListener?.(handleBookmarkEvent)
+    for (const eventTarget of bookmarkEvents) eventTarget?.addListener?.(refresh)
     chrome.storage?.onChanged?.addListener?.(handleStorageChanged)
-
     return () => {
-      libraryGeneration.current++
-      for (const eventTarget of bookmarkEvents) eventTarget?.removeListener?.(handleBookmarkEvent)
+      for (const eventTarget of bookmarkEvents) eventTarget?.removeListener?.(refresh)
       chrome.storage?.onChanged?.removeListener?.(handleStorageChanged)
     }
-  }, [source?.url, refreshLibraryState])
-
-  const runLibrarySync = useCallback(async (
-    targetTab: chrome.tabs.Tab,
-    options: { existingBookmarkId?: string; originPermission?: ArchiveOriginPermissionDecision | null } = {}
-  ) => {
-    const targetUrl = String(targetTab.url || '').trim()
-    if (!targetUrl || snapshotRunning.current) return
-    snapshotRunning.current = true
-    setSnapshotBusy(true)
-    setSnapshotError('')
-    setSnapshotMessage('')
-    try {
-      const syncResult = await syncArchiveSourceToLibrary({
-        url: targetUrl,
-        title: targetTab.title || '',
-        tabId: typeof targetTab.id === 'number' ? targetTab.id : tabId,
-        existingBookmarkId: options.existingBookmarkId || syncedBookmarkId || libraryState.bookmarkId,
-        originPermission: options.originPermission ?? null
-      })
-      if (syncResult.bookmarkId) {
-        setSyncedBookmarkId(syncResult.bookmarkId)
-      }
-      if (syncResult.ok) {
-        setSnapshotMessage(
-          syncResult.bookmarkCreated
-            ? `已存入「${syncResult.folderPath}」并生成本地可检索快照（可在弹窗中通过 has:snapshot 检索）。`
-            : '已更新本地可检索快照（可在弹窗中通过 has:snapshot 检索）。'
-        )
-      } else {
-        const bookmarkPrefix = syncResult.stage === 'snapshot' && syncResult.bookmarkCreated
-          ? `书签已存入「${syncResult.folderPath}」，但本地快照生成失败：`
-          : syncResult.stage === 'snapshot'
-            ? '离线文件已保留，但本地快照生成失败：'
-            : '离线文件已保留，但同步加入书签失败：'
-        setSnapshotError(`${bookmarkPrefix}${syncResult.error}`)
-      }
-      await refreshLibraryState(targetUrl)
-    } catch (reason) {
-      console.warn('[Curator] 离线存档同步书签或快照失败', reason)
-      setSnapshotError(reason instanceof Error ? reason.message : '本地快照同步失败，请点击重试。')
-    } finally {
-      snapshotRunning.current = false
-      setSnapshotBusy(false)
-    }
-  }, [libraryState.bookmarkId, refreshLibraryState, syncedBookmarkId])
-
-  async function save() {
-    if (running.current || tabId === null) return
-    const request = ++generation.current
-    const snapshotOriginPattern = syncToLibrary ? resolveArchiveSnapshotOriginPattern(source?.url) : ''
-    const liveOriginPattern = buildOriginPatternForLiveTab(source?.url || '')
-    running.current = true
-    setBusy(true)
-    setError('')
-    setSnapshotError('')
-    setSnapshotMessage('')
-    let capturedTab: chrome.tabs.Tab | null = null
-    let originPermission: ArchiveOriginPermissionDecision | null = null
-    try {
-      if (singleFormat === 'mhtml') {
-        const permissionResult = await requestArchiveSavePermissions(
-          snapshotOriginPattern ? { snapshotOriginPattern } : {}
-        )
-        if (request !== generation.current) return
-        if (!permissionResult.pageCaptureGranted) {
-          setError('未授予页面存档权限。你可以再次点击保存并选择允许。')
-          return
-        }
-        originPermission = permissionResult.snapshotOriginPermission
-        const current = await getArchiveSourceTab(tabId)
-        if (request !== generation.current) return
-        setSource(current)
-        const blob = await capturePageArchive(tabId)
-        if (request !== generation.current) return
-        const filename = getPageArchiveFilename(current.title || source?.title || '网页存档')
-        setResult({ blob, filename })
-        downloadBlobFile(filename, blob)
-        capturedTab = current
-      } else {
-        // Request host permission synchronously inside the user gesture before reading the live tab DOM.
-        const requestedPattern = liveOriginPattern || snapshotOriginPattern
-        if (requestedPattern) {
-          const granted = await requestArchiveSnapshotOriginPermission(requestedPattern)
-          if (request !== generation.current) return
-          originPermission = { originPattern: requestedPattern, granted }
-          if (!granted) {
-            setError('未授予读取该网页内容的权限。你可以再次点击保存并选择允许。')
-            return
-          }
-        }
-        const current = await getArchiveSourceTab(tabId)
-        if (request !== generation.current) return
-        setSource(current)
-        const targetUrl = String(current.url || source?.url || '').trim()
-        const liveDoc = await extractLiveTabDocument({
-          tabId,
-          url: targetUrl,
-          title: current.title || source?.title || '',
-          requireOriginPermission: false,
-          includeStandaloneHtml: singleFormat === 'html',
-          includeImagesInStandaloneHtml: true
-        })
-        if (request !== generation.current) return
-
-        const tagIndex = await loadBookmarkTagIndex().catch(() => null)
-        const tagRecords: BookmarkTagRecord[] = tagIndex ? Object.values(tagIndex.records) as BookmarkTagRecord[] : []
-        const tagRec = tagIndex
-          ? (libraryState.bookmarkId ? (tagIndex.records[libraryState.bookmarkId] as BookmarkTagRecord | undefined) : undefined) ||
-            tagRecords.find((item) => normalizeBookmarkTagUrl(item.url) === normalizeBookmarkTagUrl(targetUrl)) ||
-            null
-          : null
-        const tags = tagRec ? getEffectiveBookmarkTags(tagRec) : []
-
-        const chapter = {
-          id: `tab-${tabId}`,
-          title: liveDoc.title || current.title || source?.title || '网页存档',
-          url: liveDoc.finalUrl || targetUrl,
-          author: liveDoc.author,
-          publishedTime: liveDoc.publishedTime,
-          folderPath: libraryState.folderPath || undefined,
-          tags,
-          summary: liveDoc.description || tagRec?.summary || '',
-          notes: tagRec?.notes || '',
-          markdownBody: liveDoc.markdownBody || liveDoc.mainText,
-          mainText: liveDoc.mainText,
-          archivedAt: new Date()
-        }
-
-        const content = singleFormat === 'html'
-          ? (liveDoc.standaloneHtml || buildSinglePageReaderHtmlArchive(chapter))
-          : buildSinglePageMarkdownArchive(chapter)
-        const mime = singleFormat === 'html' ? 'text/html;charset=utf-8' : 'text/markdown;charset=utf-8'
-        const blob = new Blob([content], { type: mime })
-        const filename = getArchiveFilenameForFormat(chapter.title, singleFormat, chapter.archivedAt)
-        setResult({ blob, filename })
-        downloadBlobFile(filename, blob)
-        capturedTab = current
-      }
-    } catch (reason) {
-      console.warn('[Curator] 网页离线存档保存失败', reason)
-      if (request === generation.current) setError(reason instanceof Error ? reason.message : '保存失败，请重试。')
-    } finally {
-      running.current = false
-      if (request === generation.current) setBusy(false)
-    }
-
-    if (capturedTab && syncToLibrary && request === generation.current) {
-      await runLibrarySync(capturedTab, { originPermission })
-    }
-  }
-
-  async function retrySnapshotSync() {
-    if (snapshotRunning.current || busy) return
-    const targetTab = source
-    if (!targetTab?.url) {
-      setSnapshotError('当前缺少有效的来源网页地址，请先重新读取来源。')
-      return
-    }
-    const originPattern = resolveArchiveSnapshotOriginPattern(targetTab.url)
-    let originPermission: ArchiveOriginPermissionDecision | null = null
-    if (originPattern) {
-      try {
-        const granted = await requestArchiveSnapshotOriginPermission(originPattern)
-        originPermission = { originPattern, granted }
-      } catch (reason) {
-        console.warn('[Curator] 离线存档申请站点权限失败', reason)
-        setSnapshotError(reason instanceof Error ? reason.message : '申请站点权限失败，请重试。')
-        return
-      }
-    }
-    await runLibrarySync(targetTab, { originPermission })
-  }
+  }, [])
 
   async function returnToSource() {
     if (tabId === null) return
@@ -367,7 +111,7 @@ function ArchivePage() {
       await chrome.windows.update(current.windowId, { focused: true })
     } catch (reason) {
       console.warn('[Curator] 返回离线存档来源标签页失败', reason)
-      setError(reason instanceof Error ? reason.message : '来源标签页无法打开，请重新发起存档。')
+      controller.reportError(reason instanceof ArchiveSourceTabError ? reason.message : '来源标签页无法打开，请重新发起存档。')
     }
   }
 
@@ -377,7 +121,7 @@ function ArchivePage() {
       await openBookmarkManagerWorkspace({ bookmarkId })
     } catch (reason) {
       console.warn('[Curator] 打开书签管理定位失败', reason)
-      setError(reason instanceof Error ? reason.message : '无法打开书签管理，请稍后重试。')
+      controller.reportError('无法打开书签管理，请稍后重试。')
     }
   }
 
@@ -389,8 +133,14 @@ function ArchivePage() {
     window.open(chrome.runtime.getURL('src/options/options.html'), '_blank', 'noopener')
   }
 
-  const activeBookmarkId = libraryState.bookmarkId || syncedBookmarkId
-  const statusPhase = error ? `error:${error}` : loading ? 'loading' : busy ? 'busy' : result ? `saved:${result.filename}` : 'idle'
+  const activeBookmarkId = libraryState.bookmarkId || state.bookmarkId
+  const downloadCompleted = state.download?.status === 'completed'
+  const statusTone = error || state.download?.status === 'failed' ? 'error' : 'neutral'
+  const statusText = error || (loading
+    ? '正在读取来源网页…'
+    : busy
+      ? '正在保存已加载的页面内容…'
+      : state.notice || (state.download ? describeDownload(state.download) : archivePrivacyNote))
   const syncStatusPhase = snapshotError
     ? `sync-error:${snapshotError}`
     : snapshotBusy
@@ -398,8 +148,8 @@ function ArchivePage() {
       : snapshotMessage
         ? `sync-done:${snapshotMessage}`
         : 'sync-idle'
-  const saveIconState = busy ? 'busy' : result && !error ? 'done' : 'idle'
-  const statusIconState = error ? 'error' : loading || busy ? 'busy' : result ? 'saved' : 'idle'
+  const saveIconState = busy ? 'busy' : downloadCompleted && !error ? 'done' : 'idle'
+  const statusIconState = statusTone === 'error' ? 'error' : loading || busy ? 'busy' : downloadCompleted ? 'saved' : 'idle'
   const syncIconState = snapshotError ? 'error' : snapshotBusy ? 'busy' : snapshotMessage ? 'done' : 'idle'
   const sourceLoadError = tabId !== null && !loading && !source && Boolean(error)
 
@@ -467,7 +217,7 @@ function ArchivePage() {
             detail={error}
             actions={
               <>
-                <Button variant="primary" size="sm" disabled={busy || loading} onClick={() => void loadSource()}>重新读取来源</Button>
+                <Button variant="primary" size="sm" disabled={busy || snapshotBusy || loading} onClick={() => void controller.loadSource()}>重新读取来源</Button>
                 <Button variant="secondary" size="sm" onClick={openOptions}>打开设置</Button>
               </>
             }
@@ -516,18 +266,23 @@ function ArchivePage() {
                   value={singleFormat}
                   onValueChange={(vals) => {
                     const next = vals[0]
-                    if (next === 'mhtml' || next === 'html' || next === 'markdown') {
-                      setSingleFormat(next)
-                      setError('')
-                    }
+                    if (next === 'mhtml' || next === 'html' || next === 'markdown') controller.selectFormat(next)
                   }}
                   items={SINGLE_FORMAT_ITEMS}
+                    disabled={busy}
                   className="max-w-full @max-[400px]/source:w-full"
-                  itemClassName="text-balance [overflow-wrap:normal] [word-break:keep-all] @max-[400px]/source:px-1 @max-[400px]/source:text-xs"
+                  itemClassName="text-balance [overflow-wrap:normal] [word-break:keep-all] @max-[400px]/source:min-w-0 @max-[400px]/source:flex-1 @max-[400px]/source:self-stretch @max-[400px]/source:px-1 @max-[400px]/source:text-xs"
                   aria-label="选择单页存档格式"
                 />
               </div>
               <p className="m-0 text-xs leading-relaxed text-ds-text-muted">{SINGLE_FORMAT_HINTS[singleFormat]}</p>
+                <StatusMessage
+                  reserve={SINGLE_FORMATS.map((format) => describeArchivePermission(format, source?.url))}
+                  className="text-xs leading-relaxed text-ds-text-secondary"
+                  data-permission-description={singleFormat}
+                >
+                  {describeArchivePermission(singleFormat, source?.url)}
+                </StatusMessage>
             </div>
             <div className="mt-3 border-t border-ds-border-subtle pt-3">
               <Checkbox
@@ -536,20 +291,16 @@ function ArchivePage() {
                 disabled={busy || snapshotBusy || (!libraryLoading && !libraryState.available)}
                 labelClassName="cursor-pointer select-none items-center gap-2 text-sm text-ds-text-primary"
                 label="保存时同步加入书签并生成本地可检索快照"
-                onCheckedChange={(checked) => {
-                  setSyncToLibrary(Boolean(checked))
-                  setSnapshotError('')
-                  setSnapshotMessage('')
-                }}
+                onCheckedChange={(checked) => controller.setSyncToLibrary(Boolean(checked))}
               />
             </div>
             <p className="m-0 mt-3 text-[13px] leading-relaxed text-ds-text-secondary">保存前请在来源页展开或加载需要保留的内容，并保持来源标签页打开。脚本交互、流媒体和服务器功能无法离线运行。</p>
           </Surface>
           <div className="archive-actions grid grid-cols-2 gap-3">
-            <Button variant="secondary" disabled={busy || loading} onClick={() => void loadSource()}>重新读取来源</Button>
+            <Button variant="secondary" disabled={busy || snapshotBusy || loading} onClick={() => void controller.loadSource()}>重新读取来源</Button>
             <Button variant="secondary" disabled={!source} onClick={() => void returnToSource()}>回到来源网页</Button>
-            <Button variant="secondary" disabled={!result} onClick={() => { if (result) downloadBlobFile(result.filename, result.blob) }}>再次下载</Button>
-            <Button variant="primary" disabled={busy || loading || !source} aria-busy={busy} onClick={() => void save()}>
+            <Button variant="secondary" disabled={!result || busy || snapshotBusy} onClick={() => void controller.downloadAgain()}>再次下载</Button>
+            <Button variant="primary" disabled={busy || snapshotBusy || loading || !source} aria-busy={busy} onClick={() => void controller.save()}>
               <span className="t-icon-swap shrink-0" aria-hidden="true">
                 <span className="t-icon" data-visible={saveIconState === 'idle'}>
                   <Icon name="Download" size={16} />
@@ -564,7 +315,7 @@ function ArchivePage() {
               <StableLabel text={busy ? '正在保存…' : result ? '重新保存网页' : '保存离线文件'} reserve={['保存离线文件', '重新保存网页', '正在保存…']} />
             </Button>
           </div>
-          <StatusMessage lines={3} className="archive-status text-sm leading-relaxed text-ds-text-secondary" tone={error ? 'error' : 'neutral'}>
+          <StatusMessage lines={3} className="archive-status text-sm leading-relaxed text-ds-text-secondary" tone={statusTone}>
             <span className="flex items-start gap-2">
               <span className="t-icon-swap h-[1lh] shrink-0" aria-hidden="true">
                 <span className="t-icon text-ds-danger-text" data-visible={statusIconState === 'error'}>
@@ -581,20 +332,24 @@ function ArchivePage() {
                 </span>
               </span>
               {/* motion-contract:allow-raw-status: animated by keyed .archive-status-copy */}
-              <span key={statusPhase} className="archive-status-copy min-w-0 flex-1">
-                {error
-                  ? error
-                  : loading
-                    ? '正在读取来源网页…'
-                    : busy
-                      ? '正在保存已加载的页面内容…'
-                      : result
-                        ? `离线文件已生成：${result.filename}（${formatBytes(result.blob.size)}）。`
-                        : archivePrivacyNote}
+              <span key={statusText} className="archive-status-copy min-w-0 flex-1">
+                {statusText}
               </span>
             </span>
           </StatusMessage>
-          <div className="archive-sync-panel grid gap-3">
+            <MotionDisclosure open={state.denied}>
+              <div className="grid gap-3" data-permission-denied-guide="">
+                <p className="m-0 text-sm leading-relaxed text-ds-text-secondary">{T09A_COPY.T09A_PERM_DENIED_SWITCH_GUIDE}</p>
+                <div className="flex flex-wrap gap-2">
+                  {SINGLE_FORMATS.filter((format) => format !== deniedFormat).map((format) => (
+                    <Button key={format} variant="secondary" size="sm" onClick={() => controller.selectFormat(format, true)}>
+                      {ARCHIVE_SWITCH_LABELS[format]}
+                    </Button>
+                  ))}
+                </div>
+              </div>
+            </MotionDisclosure>
+            <div className="archive-sync-panel grid gap-3">
             <StatusMessage lines={3} className="archive-sync-status text-sm leading-relaxed text-ds-text-secondary" tone={snapshotError ? 'error' : 'neutral'}>
               <span className="flex items-start gap-2">
                 <span className="t-icon-swap h-[1lh] shrink-0" aria-hidden="true">
@@ -644,7 +399,7 @@ function ArchivePage() {
                 aria-hidden={!snapshotError || undefined}
                 tabIndex={snapshotError ? undefined : -1}
                 disabled={!snapshotError || snapshotBusy || busy}
-                onClick={() => void retrySnapshotSync()}
+                onClick={() => void controller.retrySync()}
               >
                 重试生成快照
               </Button>
