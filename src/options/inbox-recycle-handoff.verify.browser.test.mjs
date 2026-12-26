@@ -789,8 +789,15 @@ test('T14a E2E in isolated headless Ego: recycle restore handoff, batch boundari
       await movedToast.getByRole('button', { name: '撤销', exact: true }).click()
       const undoFailedToast = page.locator('[data-toast-id]').filter({ hasText: '撤销失败，请重试。' })
       await undoFailedToast.waitFor({ state: 'visible' })
+      // An unfocused window pauses the auto-dismiss timer; without hover or focus the close button must stay reachable.
+      await page.evaluate(() => window.dispatchEvent(new Event('blur')))
+      await page.mouse.move(2, 2)
+      await page.waitForFunction(() => !document.querySelector('[data-toast-viewport]').matches('[data-expanded], :hover, :focus-within'))
       assert.doesNotMatch(await page.locator('body').innerHTML(), /RAW_/)
-      await undoFailedToast.getByRole('button', { name: '关闭通知', exact: true }).click()
+      const closeUndoFailed = undoFailedToast.getByRole('button', { name: '关闭通知', exact: true })
+      assert.equal(await closeUndoFailed.count(), 1, 'The close button must be exposed to assistive technology while the toast is idle')
+      await closeUndoFailed.click()
+      await undoFailedToast.waitFor({ state: 'detached' })
 
       await testedWorker.evaluate(() => {
         const set = chrome.storage.local.set
