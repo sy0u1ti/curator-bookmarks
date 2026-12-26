@@ -25,9 +25,13 @@ import { extractBookmarkData } from '../../shared/bookmark-tree.js'
 import {
   createBookmark,
   getBookmarkTree,
+  getFreshBookmarkTree,
   moveBookmark
 } from '../../shared/bookmarks-api.js'
+import { STORAGE_KEYS } from '../../shared/constants.js'
 import { extractErrorMessage } from '../../shared/error-utils.js'
+import { loadInboxSettings, loadInboxState } from '../../shared/inbox.js'
+import { withLocalStorageTransaction } from '../../shared/storage.js'
 import {
   areAllRoutingRulesEqual,
   areEnabledRoutingRulesEqual,
@@ -47,7 +51,6 @@ import type { FolderRecord } from '../../shared/types.js'
 import { Button } from '../../ui/base/Button'
 import { EmptyState } from '../../ui/base/EmptyState'
 import { StableLabel, StatusMessage } from '../../ui/base/StatusMessage'
-import { ToggleGroup } from '../../ui/base/ToggleGroup'
 import { Icon } from '../../ui/icons/Icon'
 import { MotionDisclosure } from '../../ui/motion/MotionDisclosure'
 import { useListExit } from '../../ui/motion/useListExit'
@@ -74,8 +77,24 @@ import {
   type RoutingRulePreset
 } from '../sections/power-toolbox.js'
 import {
-  OPTION_PANEL_CLASS
-} from './option-layout-classes.js'
+  buildBookmarkTreeUndoIndex,
+  buildDomainRulesApplySummary,
+  createDomainRulesInboxExecutionGuard,
+  DOMAIN_RULES_NEW_RULE_KEY as NEW_RULE_KEY,
+  editorPatternSelector,
+  formatDomainRulesScopeSwitchLive,
+  getDomainRulesEditorIdPrefix as getEditorIdPrefix,
+  InboxScopeMembershipLostError,
+  InboxScopeReadError,
+  loadDomainRulesPreviewScope,
+  readScopeSource,
+  resolveInboxChangeInvalidation,
+  resolveScopedActionableTagGroups,
+  ruleEditSelector,
+  ruleMoveSelector
+} from './domain-rules-scope-helpers.js'
+import { DomainRulesScopeDescription, DomainRulesScopeToggle, useDomainRulesScopeCounts } from './DomainRulesScopeControls'
+import { OPTION_PANEL_CLASS } from './option-layout-classes.js'
 import { showOptionsUndoToast } from './options-undo-toast-store.js'
 import { OptionPanelHeader } from './OptionPanelHeader.js'
 import { parseDomainRulePattern } from '../../shared/domain-rule-pattern.js'
@@ -152,16 +171,10 @@ interface PendingRuleReorder {
   tops: Map<string, number>
 }
 
-const NEW_RULE_KEY = 'new'
 const PREVIEW_PAGE_SIZE = 100
 const ROUTING_APPLY_CHUNK_SIZE = 50
 const ENTERING_RULE_CLEAR_MS = 800
 const FOCUS_REQUEST_TTL_MS = 1200
-
-const SCOPE_ITEMS = [
-  { value: 'all', label: '全部书签' },
-  { value: 'inbox', label: '待整理' }
-]
 
 const RULES_CARD_CLASS =
   'options-interactive-surface curator-motion-surface mt-6 overflow-hidden rounded-ds-lg border border-ds-border-subtle bg-ds-surface-1 shadow-none'
@@ -187,55 +200,13 @@ const NO_ENABLED_RULE_STATUS = '先启用至少一条规则。'
 const RUN_SECONDARY_LABELS = ['预览匹配', '正在预览…', '停止', '停止中…']
 const RUN_PRIMARY_LABELS = ['执行归类', '正在执行…']
 
-function ruleEditSelector(ruleId: string): string {
-  return '[data-rule-edit="' + CSS.escape(ruleId) + '"]'
-}
-
-function ruleMoveSelector(ruleId: string, direction: 'up' | 'down'): string {
-  return '[data-rule-move="' + CSS.escape(ruleId + ':' + direction) + '"]'
-}
-
-function editorPatternSelector(editorKey: string): string {
-  return '[id="' + CSS.escape(getEditorIdPrefix(editorKey) + '-pattern') + '"]'
-}
-
-function getEditorIdPrefix(editorKey: string): string {
-  return editorKey === NEW_RULE_KEY ? 'rules-new' : 'rules-edit-' + editorKey
-}
-
 function describeRule(rule: Pick<BookmarkRoutingRule, 'field' | 'operator' | 'pattern'>): string {
   return describeRoutingRuleCondition(rule) + ' ' + rule.pattern
 }
 
-function buildBookmarkTreeUndoIndex(roots: readonly chrome.bookmarks.BookmarkTreeNode[]): {
-  nodeById: Map<string, chrome.bookmarks.BookmarkTreeNode>
-  childCountByParentId: Map<string, number>
-} {
-  const nodeById = new Map<string, chrome.bookmarks.BookmarkTreeNode>()
-  const childCountByParentId = new Map<string, number>()
-  const pendingNodes = [...roots]
-
-  while (pendingNodes.length > 0) {
-    const currentNode = pendingNodes.pop()
-    if (!currentNode) {
-      continue
-    }
-    const nodeId = String(currentNode.id || '').trim()
-    if (nodeId) {
-      nodeById.set(nodeId, currentNode)
-    }
-    if (typeof currentNode.url !== 'string') {
-      const children = Array.isArray(currentNode.children) ? currentNode.children : []
-      if (nodeId) {
-        childCountByParentId.set(nodeId, children.length)
-      }
-      if (children.length > 0) {
-        pendingNodes.push(...children)
-      }
-    }
-  }
-
-  return { nodeById, childCountByParentId }
+/** Scope read failures only ever show approved copy; the raw cause stays in the console. */
+function describeFailure(error: unknown, fallback: string): string {
+  return error instanceof InboxScopeReadError ? fallback : extractErrorMessage(error, fallback)
 }
 
 function DomainRulesSection({ active = true }: DomainRulesSectionProps = {}) {
@@ -246,6 +217,10 @@ function DomainRulesSection({ active = true }: DomainRulesSectionProps = {}) {
   const [applyStopping, setApplyStopping] = useState(false)
 
   const [onlyInbox, setOnlyInbox] = useState(false)
+  const onlyInboxRef = useRef(onlyInbox)
+  onlyInboxRef.current = onlyInbox
+  const [scopeLiveAnnouncement, setScopeLiveAnnouncement] = useState('')
+  const [inboxRevision, setInboxRevision] = useState(0)
   const [editor, setEditor] = useState<RulesEditorState>(null)
   const [drafts, setDrafts] = useState<Record<string, RoutingRuleDraft>>({})
   const [draftError, setDraftError] = useState<{ key: string; error: RoutingRuleDraftError } | null>(null)
@@ -281,6 +256,8 @@ function DomainRulesSection({ active = true }: DomainRulesSectionProps = {}) {
   const stopRequestedRef = useRef(false)
   const loadRulesVersionRef = useRef(0)
   const previewVersionRef = useRef(0)
+  const inboxEpochRef = useRef(0)
+  const inFlightPreviewRef = useRef<{ version: number; onlyInbox: boolean } | null>(null)
   const previewSnapshotRef = useRef<PreviewSnapshot | null>(null)
 
   const updatePreviewSnapshot = useCallback((nextSnapshot: PreviewSnapshot | null) => {
@@ -318,6 +295,7 @@ function DomainRulesSection({ active = true }: DomainRulesSectionProps = {}) {
   }, [])
 
   const folders = librarySnapshot.folders
+  const scopeCounts = useDomainRulesScopeCounts(librarySnapshot, inboxRevision)
 
   useEffect(() => {
     activeRef.current = active
@@ -374,13 +352,25 @@ function DomainRulesSection({ active = true }: DomainRulesSectionProps = {}) {
       changes: Record<string, chrome.storage.StorageChange>,
       areaName: string
     ) => {
-      if (
-        !mountedRef.current ||
-        areaName !== 'local' ||
-        !(BOOKMARK_ROUTING_RULES_STORAGE_KEY in changes)
-      ) {
-        return
+      if (!mountedRef.current || areaName !== 'local') return
+      if (STORAGE_KEYS.inboxState in changes || STORAGE_KEYS.inboxSettings in changes) {
+        inboxEpochRef.current += 1
+        setInboxRevision(inboxEpochRef.current)
+        const invalidation = resolveInboxChangeInvalidation({
+          onlyInbox: onlyInboxRef.current,
+          hasCommittedSnapshot: Boolean(previewSnapshotRef.current),
+          committedSnapshotOnlyInbox: Boolean(previewSnapshotRef.current?.onlyInbox),
+          inFlightPreviewOnlyInbox: Boolean(inFlightPreviewRef.current?.onlyInbox),
+          isMutating: mutatingRef.current
+        })
+        if (invalidation.invalidatePreview) previewVersionRef.current += 1
+        if (invalidation.clearStatus) {
+          setStatusMessage('')
+          setStatusTone('neutral')
+        }
+        if (invalidation.clearSnapshot) updatePreviewSnapshot(null)
       }
+      if (!(BOOKMARK_ROUTING_RULES_STORAGE_KEY in changes)) return
       const nextRules = normalizeBookmarkRoutingRules(
         changes[BOOKMARK_ROUTING_RULES_STORAGE_KEY]?.newValue
       )
@@ -416,6 +406,9 @@ function DomainRulesSection({ active = true }: DomainRulesSectionProps = {}) {
       if (previewSnapshotRef.current) {
         updatePreviewSnapshot(null)
         setStatusMessage('书签库已变更，请重新点击“预览匹配”后再执行。')
+        setStatusTone('neutral')
+      } else if (inFlightPreviewRef.current) {
+        setStatusMessage('')
         setStatusTone('neutral')
       }
     })
@@ -833,6 +826,7 @@ function DomainRulesSection({ active = true }: DomainRulesSectionProps = {}) {
     }
     previewVersionRef.current += 1
     setOnlyInbox(nextOnlyInbox)
+    setScopeLiveAnnouncement(formatDomainRulesScopeSwitchLive(nextOnlyInbox))
     if (previewSnapshotRef.current) {
       setStatusMessage('')
       setStatusTone('neutral')
@@ -842,18 +836,16 @@ function DomainRulesSection({ active = true }: DomainRulesSectionProps = {}) {
 
   const computeLivePreview = useCallback(
     async (activeRules: readonly BookmarkRoutingRule[], scopeOnlyInbox: boolean) => {
-      const snapshot = await loadPowerToolboxLibrarySnapshot({ includeInbox: true })
+      const snapshot = await loadPowerToolboxLibrarySnapshot()
       const { bookmarks, folders, bookmarkMap } = snapshot.extracted
-      const inboxIds = collectPendingInboxBookmarkIds(
+      const { scopedBookmarks, inboxCount } = await loadDomainRulesPreviewScope({
+        onlyInbox: scopeOnlyInbox,
         bookmarks,
         folders,
-        snapshot.inboxState,
-        snapshot.inboxSettings
-      )
-
-      const scopedBookmarks = scopeOnlyInbox
-        ? bookmarks.filter((bookmark) => inboxIds.has(bookmark.id))
-        : bookmarks
+        loadInboxState,
+        loadInboxSettings,
+        collectPendingInboxBookmarkIds
+      })
 
       const existingTagsByBookmarkId = buildEffectiveTagsByBookmarkId(snapshot.tagIndex)
       const resolvedRules = resolveRulesForPlanning(activeRules, folders)
@@ -892,7 +884,7 @@ function DomainRulesSection({ active = true }: DomainRulesSectionProps = {}) {
         preview: {
           matches: annotatedMatches,
           scannedCount: scopedBookmarks.length,
-          inboxCount: inboxIds.size,
+          inboxCount,
           onlyInbox: scopeOnlyInbox,
           enabledRulesSnapshot: normalizeBookmarkRoutingRules(activeRules).filter((rule) => rule.enabled)
         } satisfies PreviewSnapshot
@@ -912,6 +904,7 @@ function DomainRulesSection({ active = true }: DomainRulesSectionProps = {}) {
     }
 
     const currentPreviewVersion = ++previewVersionRef.current
+    inFlightPreviewRef.current = { version: currentPreviewVersion, onlyInbox }
     setBusyAction('preview')
     setStatusMessage('正在按当前启用规则扫描书签库…')
     setStatusTone('neutral')
@@ -949,9 +942,11 @@ function DomainRulesSection({ active = true }: DomainRulesSectionProps = {}) {
       if (!mountedRef.current || currentPreviewVersion !== previewVersionRef.current) {
         return
       }
-      setStatusMessage(extractErrorMessage(error, '预览匹配失败，请稍后重试。'))
+      updatePreviewSnapshot(null)
+      setStatusMessage('预览匹配失败，请稍后重试。')
       setStatusTone('error')
     } finally {
+      if (inFlightPreviewRef.current?.version === currentPreviewVersion) inFlightPreviewRef.current = null
       if (mountedRef.current) {
         setBusyAction((currentAction) => (currentAction === 'preview' ? 'idle' : currentAction))
       }
@@ -984,6 +979,7 @@ function DomainRulesSection({ active = true }: DomainRulesSectionProps = {}) {
     }
 
     const pendingMatches = previewSnapshot.matches
+    const previewOnlyInbox = previewSnapshot.onlyInbox
     const previewEnabledRules = previewSnapshot.enabledRulesSnapshot
     mutatingRef.current = true
     stopRequestedRef.current = false
@@ -1002,7 +998,7 @@ function DomainRulesSection({ active = true }: DomainRulesSectionProps = {}) {
     let createdFolderCount = 0
     let taggedCount = 0
     let truncatedTagCount = 0
-    let skippedCount = 0
+    const skippedIds = new Set<string>()
     let processedCount = 0
     let stoppedByUser = false
     let abortedByRuleChange = false
@@ -1014,15 +1010,13 @@ function DomainRulesSection({ active = true }: DomainRulesSectionProps = {}) {
     let firstBackupCommitError: string | null = null
     let backupMarkError: unknown = null
 
-    const buildSummaryDetail = () => {
-      const parts: string[] = []
-      if (movedCount > 0) parts.push(`移动 ${movedCount} 条书签`)
-      if (createdFolderCount > 0) parts.push(`新建 ${createdFolderCount} 个目录`)
-      if (taggedCount > 0) parts.push(`为 ${taggedCount} 条书签补充标签`)
-      if (truncatedTagCount > 0) parts.push(`${truncatedTagCount} 条因 12 标签上限被截断`)
-      if (skippedCount > 0) parts.push(`已跳过 ${skippedCount} 条已变更或已删除的书签`)
-      return parts.length > 0 ? parts.join('，') : '无需变更'
-    }
+    const buildSummaryDetail = () => buildDomainRulesApplySummary({
+      movedCount,
+      createdFolderCount,
+      taggedCount,
+      truncatedTagCount,
+      skippedCount: skippedIds.size
+    })
     const hasActualWrites = () =>
       movedCount > 0 ||
       createdFolderCount > 0 ||
@@ -1102,9 +1096,13 @@ function DomainRulesSection({ active = true }: DomainRulesSectionProps = {}) {
         stagedBackup = await stageBatchBackup()
 
         const createdFolderIdSet = new Set<string>()
-        const createTrackedFolder = async (details: { parentId: string; title: string }) => {
+        let inboxGuard: ReturnType<typeof createDomainRulesInboxExecutionGuard> | null = null
+        const writeInScope = <T,>(bookmarkId: string, write: () => Promise<T>) =>
+          inboxGuard ? inboxGuard.writeIfEligible(bookmarkId, write) : write()
+        const createTrackedFolder = async (bookmarkId: string, details: { parentId: string; title: string }) => {
           await ensureBackupWriteStarted()
-          const createdNode = await createBookmark(details)
+          const createdNode = await writeInScope(bookmarkId, () => createBookmark(details))
+          createdFolderCount += 1
           const createdId = String(createdNode.id ?? '').trim()
           if (createdId && !createdFolderIdSet.has(createdId)) {
             createdFolderIdSet.add(createdId)
@@ -1117,11 +1115,23 @@ function DomainRulesSection({ active = true }: DomainRulesSectionProps = {}) {
         if (stopRequestedRef.current || !mountedRef.current) {
           stoppedByUser = true
         } else {
-          const liveTree = await getBookmarkTree()
+          const liveTree = await readScopeSource(getFreshBookmarkTree)
           if (stopRequestedRef.current || !mountedRef.current) {
             stoppedByUser = true
           } else {
             const extracted = extractBookmarkData(liveTree[0])
+            if (previewOnlyInbox) {
+              inboxGuard = createDomainRulesInboxExecutionGuard({
+                initialBookmarks: extracted.bookmarks,
+                initialFolders: extracted.folders,
+                getInboxEpoch: () => inboxEpochRef.current,
+                loadLiveTree: async () => extractBookmarkData((await getFreshBookmarkTree())[0]),
+                runExclusive: withLocalStorageTransaction,
+                loadInboxState,
+                loadInboxSettings,
+                collectPendingInboxBookmarkIds
+              })
+            }
             const { nodeById } = buildBookmarkTreeUndoIndex(liveTree)
             const workingFolders = extracted.folders.map((folder) => ({ ...folder }))
             const folderIdCache = new Map<string, string>()
@@ -1220,7 +1230,7 @@ function DomainRulesSection({ active = true }: DomainRulesSectionProps = {}) {
                     const liveBookmark = nodeById.get(match.bookmarkId) ?? null
 
                     if (!liveBookmark || typeof liveBookmark.url !== 'string') {
-                      skippedCount += 1
+                      skippedIds.add(match.bookmarkId)
                       processedCount += 1
                       continue
                     }
@@ -1231,23 +1241,23 @@ function DomainRulesSection({ active = true }: DomainRulesSectionProps = {}) {
                     if (match.needsMove && match.targetFolderPath) {
                       const currentParentId = String(liveBookmark.parentId || '')
                       if (match.originalParentId && currentParentId !== match.originalParentId) {
-                        skippedCount += 1
+                        skippedIds.add(match.bookmarkId)
                       } else {
                         try {
                           const ensured = await ensureRoutingFolderPath(
                             match.targetFolderPath,
                             workingFolders,
                             folderIdCache,
-                            createTrackedFolder
+                            (details) => createTrackedFolder(match.bookmarkId, details)
                           )
-                          createdFolderCount += ensured.createdCount
                           if (currentParentId !== ensured.folderId) {
                             const currentIndex =
                               typeof liveBookmark.index === 'number'
                                 ? liveBookmark.index
                                 : match.originalIndex
                             await ensureBackupWriteStarted()
-                            await moveBookmark(match.bookmarkId, ensured.folderId)
+                            await writeInScope(match.bookmarkId, () => moveBookmark(match.bookmarkId, ensured.folderId))
+                            inboxGuard?.markMovedInBatch(match.bookmarkId)
                             liveBookmark.parentId = ensured.folderId
                             movedUndoEntries.push({
                               bookmarkId: match.bookmarkId,
@@ -1259,13 +1269,17 @@ function DomainRulesSection({ active = true }: DomainRulesSectionProps = {}) {
                             await ensureBackupCommittedOnce()
                           }
                         } catch (error) {
-                          if (backupMarkError !== null) {
+                          if (backupMarkError !== null || error instanceof InboxScopeReadError) {
                             throw error
                           }
-                          console.warn('[Curator] 批量归类移动书签失败', { bookmarkId: match.bookmarkId, targetFolderPath: match.targetFolderPath, error })
-                          if (!firstFailureReason) firstFailureReason = extractErrorMessage(error)
                           itemFailed = true
-                          failedBookmarkIds.add(match.bookmarkId)
+                          if (error instanceof InboxScopeMembershipLostError) {
+                            skippedIds.add(match.bookmarkId)
+                          } else {
+                            console.warn('[Curator] 批量归类移动书签失败', { bookmarkId: match.bookmarkId, targetFolderPath: match.targetFolderPath, error })
+                            if (!firstFailureReason) firstFailureReason = extractErrorMessage(error)
+                            failedBookmarkIds.add(match.bookmarkId)
+                          }
                         }
                       }
                     }
@@ -1295,42 +1309,27 @@ function DomainRulesSection({ active = true }: DomainRulesSectionProps = {}) {
                         return true
                       }
                       const liveTagIndex = await loadBookmarkTagIndexReadOnly()
-                      const actionableGroups: Array<{ tags: string[]; targets: BookmarkTagTargetInput[] }> = []
-                      for (const group of chunkTagGroups.values()) {
-                        const normalizedGroupTags = normalizeBookmarkTags(group.tags)
-                        if (!normalizedGroupTags.length) continue
-                        const actionableTargets: BookmarkTagTargetInput[] = []
-                        const seenTargetIds = new Set<string>()
-                        for (const target of group.targets) {
-                          const bookmarkId = String(target.id ?? target.bookmarkId ?? '').trim()
-                          if (!bookmarkId || seenTargetIds.has(bookmarkId)) continue
-                          seenTargetIds.add(bookmarkId)
-                          const existingRecord = liveTagIndex.records[bookmarkId]
-                          const url = target.url || existingRecord?.url || ''
-                          if (!url) continue
-                          const baseTags = existingRecord?.manualTags?.length
-                            ? normalizeBookmarkTags(existingRecord.manualTags)
-                            : getEffectiveBookmarkTags(existingRecord)
-                          const baseTagKeys = new Set(baseTags.map((tag) => tag.toLowerCase()))
-                          const missingTags = normalizedGroupTags.filter((tag) => !baseTagKeys.has(tag.toLowerCase()))
-                          if (!missingTags.length) continue
-                          if (baseTags.length >= BOOKMARK_TAG_TAGS_LIMIT) {
-                            truncatedTagCount += 1
-                            continue
-                          }
-                          actionableTargets.push(target)
-                        }
-                        if (actionableTargets.length > 0) {
-                          actionableGroups.push({ tags: normalizedGroupTags, targets: actionableTargets })
-                        }
-                      }
-                      if (actionableGroups.length === 0) {
-                        return false
-                      }
+                      const { scopedGroups, skippedIds: leftScopeIds, truncatedCount } = await resolveScopedActionableTagGroups({
+                        groups: chunkTagGroups.values(),
+                        tagRecords: liveTagIndex.records,
+                        normalizeTags: normalizeBookmarkTags,
+                        getEffectiveTags: getEffectiveBookmarkTags,
+                        maxTags: BOOKMARK_TAG_TAGS_LIMIT,
+                        inboxGuard
+                      })
+                      truncatedTagCount += truncatedCount
+                      leftScopeIds.forEach((bookmarkId) => skippedIds.add(bookmarkId))
+                      if (scopedGroups.length === 0) return false
+                      const filterTagTargets = inboxGuard?.filterTagTargets
+                      const keepInScope = filterTagTargets && (async <T extends { bookmarkId: string }>(targets: readonly T[]) => {
+                        const filtered = await filterTagTargets(targets)
+                        filtered.skippedIds.forEach((bookmarkId) => skippedIds.add(bookmarkId))
+                        return filtered.eligible
+                      })
                       await ensureBackupWriteStarted()
-                      for (const group of actionableGroups) {
+                      for (const group of scopedGroups) {
                         try {
-                          const tagResult = await addManualTagsToBookmarksDetailed(group.targets, group.tags)
+                          const tagResult = await addManualTagsToBookmarksDetailed(group.targets, group.tags, Date.now(), keepInScope)
                           taggedCount += tagResult.updatedBookmarkIds.length
                           truncatedTagCount += tagResult.truncatedBookmarkIds.length
                           tagUndoEntries.push(...tagResult.undoEntries)
@@ -1338,7 +1337,7 @@ function DomainRulesSection({ active = true }: DomainRulesSectionProps = {}) {
                             await ensureBackupCommittedOnce()
                           }
                         } catch (error) {
-                          if (backupMarkError !== null) {
+                          if (backupMarkError !== null || error instanceof InboxScopeReadError) {
                             throw error
                           }
                           console.warn('[Curator] 批量归类补充书签标签失败', { count: group.targets.length, tags: group.tags, error })
@@ -1421,7 +1420,7 @@ function DomainRulesSection({ active = true }: DomainRulesSectionProps = {}) {
           `已停止批量归类（已处理 ${processedCount.toLocaleString()} / ${pendingMatches.length.toLocaleString()}）：${summaryDetail}${failureSuffix}${undoSuffix}${backupCommitSuffix}。`
         )
         setStatusTone('warning')
-      } else if (failedCount > 0 || skippedCount > 0 || truncatedTagCount > 0 || backupCommitError) {
+      } else if (failedCount > 0 || skippedIds.size > 0 || truncatedTagCount > 0 || backupCommitError) {
         setStatusMessage(`批量归类已完成：${summaryDetail}${failureSuffix}${backupCommitSuffix}。`)
         setStatusTone('warning')
       } else if (!hasActualWrites()) {
@@ -1444,13 +1443,13 @@ function DomainRulesSection({ active = true }: DomainRulesSectionProps = {}) {
       if (hasUndoableChanges) {
         setLastAppliedUndo({ movedEntries: movedUndoEntries, tagUndoEntries, createdFolderIds })
         const summaryDetail = buildSummaryDetail()
-        const reason = extractErrorMessage(error, '无法完成后续归类')
+        const reason = describeFailure(error, '无法完成后续归类')
         const backupSuffix = backupCommitError ? `；另恢复点提交异常：${backupCommitError}` : ''
         setStatusMessage(
           `批量归类中断（已完成：${summaryDetail}，可一键撤销已完成项${backupSuffix}）：${reason}；请重新点击“预览匹配”后再处理剩余书签。`
         )
       } else {
-        setStatusMessage(extractErrorMessage(error, '批量归类执行失败，请稍后重试。'))
+        setStatusMessage(describeFailure(error, '批量归类执行失败，请稍后重试。'))
       }
       setStatusTone('error')
     } finally {
@@ -1842,20 +1841,11 @@ function DomainRulesSection({ active = true }: DomainRulesSectionProps = {}) {
             <div className={RUN_CARD_HEADER_CLASS}>
               <h2 id="rules-run-title" className={RULES_CARD_TITLE_CLASS}>整理现有书签</h2>
               <div className="flex min-w-0 flex-wrap items-center gap-2">
-                <ToggleGroup
-                  aria-label="整理范围"
-                  slidingIndicator
-                  value={onlyInbox ? 'inbox' : 'all'}
+                <DomainRulesScopeToggle
+                  announcement={scopeLiveAnnouncement}
                   disabled={isBusy}
-                  className="grid h-8 grid-cols-2"
-                  itemClassName="justify-center px-3 text-xs"
-                  items={SCOPE_ITEMS}
-                  onValueChange={(values) => {
-                    const nextScope = values[0]
-                    if (nextScope === 'all' || nextScope === 'inbox') {
-                      handleScopeChange(nextScope === 'inbox')
-                    }
-                  }}
+                  onlyInbox={onlyInbox}
+                  onChange={handleScopeChange}
                 />
                 <Button
                   size="sm"
@@ -1887,9 +1877,12 @@ function DomainRulesSection({ active = true }: DomainRulesSectionProps = {}) {
             </div>
 
             <div className="flex min-w-0 items-center gap-3 px-6 pb-4 max-[760px]:px-4">
-              <StatusMessage className={STATUS_CLASS} reserve={RESTING_STATUS_RESERVE} tone={statusTone}>
-                {visibleStatusText}
-              </StatusMessage>
+              <div className="grid min-w-0 flex-1 gap-1">
+                <DomainRulesScopeDescription counts={scopeCounts} onlyInbox={onlyInbox} />
+                <StatusMessage className={STATUS_CLASS} reserve={RESTING_STATUS_RESERVE} tone={statusTone}>
+                  {visibleStatusText}
+                </StatusMessage>
+              </div>
               {lastAppliedUndo || busyAction === 'undo' ? (
                 <Button
                   size="sm"
