@@ -176,7 +176,9 @@ function ToastListViewport({
                   data-toast-action={item?.action}
                   data-toast-id={toast.id}
                 />
+                {/* Base UI hides Close from assistive technology in a collapsed stack; this list is always shown in full. */}
                 <BaseToast.Close
+                  aria-hidden={false}
                   aria-label={typeof closeLabel === 'string' ? closeLabel : '关闭通知'}
                   className={unstyled ? closeClassName : cx(
                     'inline-flex h-6 min-w-6 shrink-0 cursor-pointer items-center justify-center rounded-ds-sm text-xs text-ds-text-muted transition-colors duration-ds-fast hover:bg-ds-hover hover:text-ds-text-primary focus-visible:shadow-ds-focus motion-reduce:transition-none',

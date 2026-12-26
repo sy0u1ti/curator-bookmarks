@@ -38,7 +38,8 @@ export function OptionsUndoToast() {
                 <StableLabel text={view.busy ? '恢复中…' : '撤销'} reserve={['恢复中…', '撤销']} />
               </Button>
             ) : null}
-            <BaseToast.Close render={<Button size="icon-sm" type="button" variant="ghost" />} aria-label="关闭通知">
+            {/* Base UI hides Close from assistive technology in a collapsed stack; these toasts are always shown in full. */}
+            <BaseToast.Close render={<Button size="icon-sm" type="button" variant="ghost" />} aria-label="关闭通知" aria-hidden={false}>
               <Icon name="X" size={14} aria-hidden="true" />
             </BaseToast.Close>
           </div>

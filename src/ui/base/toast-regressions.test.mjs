@@ -34,6 +34,8 @@ try {
   const page = await context.newPage()
   page.on('pageerror', error => console.error(error.message))
   await page.goto(`chrome-extension://${new URL(worker.url()).host}/fixture.html`)
+  await page.locator('[data-dismiss-toast="manual"]').waitFor()
+  assert.equal(await page.getByRole('button', { name: '关闭通知', exact: true }).count(), 1, 'An idle notification must expose its close button to assistive technology')
   await page.locator('[data-dismiss-toast="manual"]').click()
   await page.locator('[data-toast-id="manual"]').waitFor({ state: 'detached' })
   await page.getByRole('button', { name: '重新渲染 0' }).click()
