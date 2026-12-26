@@ -1,0 +1,35 @@
+.folder-picker-card:focus-visible,
+.folder-picker-toggle:focus-visible {
+  outline: 2px solid var(--ds-focus);
+  outline-offset: -2px;
+  border-color: var(--ds-focus);
+  box-shadow: var(--ds-shadow-focus);
+}
+
+.folder-picker-card:focus-visible {
+  background-color: var(--ds-hover);
+  color: var(--ds-text-primary);
+}
+
+.folder-picker-card.is-current:focus-visible {
+  background-color: var(--ds-selected);
+}
+
+.routing-folder-option[data-highlighted] {
+  outline: 2px solid var(--ds-focus);
+  outline-offset: -2px;
+  box-shadow: inset 0 0 0 1px var(--ds-focus);
+}
+
+.routing-folder-option[data-selected] {
+  background-color: var(--ds-selected);
+}
+
+@media (forced-colors: active) {
+  .folder-picker-card:focus-visible,
+  .folder-picker-toggle:focus-visible,
+  .routing-folder-option[data-highlighted] {
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
+  }
+}

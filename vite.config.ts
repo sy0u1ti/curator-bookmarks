@@ -323,7 +323,7 @@ function sharedCoreChunks(id: string): string | undefined {
   if (normalizedId.includes('/src/shared/text.ts')) {
     return 'shared-text'
   }
-  if (normalizedId.includes('/src/shared/constants.ts') || normalizedId.includes('vite/preload-helper')) {
+  if (normalizedId.includes('/src/shared/constants.ts')) {
     return 'shared-constants'
   }
   if (normalizedId.includes('/src/shared/format.ts')) {
@@ -339,11 +339,24 @@ function sharedCoreChunks(id: string): string | undefined {
     normalizedId.includes('/src/shared/bookmark-highlights.ts') ||
     normalizedId.includes('/src/shared/bookmark-reminders.ts') ||
     normalizedId.includes('/src/shared/read-later.ts') ||
-    normalizedId.includes('/src/shared/bookmark-availability-read.ts') ||
-    normalizedId.includes('/src/shared/bookmark-broken-evidence.ts') ||
     normalizedId.includes('/src/shared/repositories/')
   ) {
     return 'shared-core'
+  }
+  return undefined
+}
+
+/** Modules that only pages use, kept out of the shared chunks the worker loads. */
+function sharedPageChunks(id: string): string | undefined {
+  const normalizedId = id.replaceAll('\\', '/')
+  if (normalizedId.includes('vite/preload-helper')) {
+    return 'shared-preload'
+  }
+  if (
+    normalizedId.includes('/src/shared/bookmark-availability-read.ts') ||
+    normalizedId.includes('/src/shared/bookmark-broken-evidence.ts')
+  ) {
+    return 'shared-broken-evidence'
   }
   return undefined
 }
@@ -438,6 +451,12 @@ export default defineConfig(({ mode }) => {
                 priority: 40,
                 name(id) {
                   return sharedCoreChunks(id)
+                }
+              },
+              {
+                priority: 38,
+                name(id) {
+                  return sharedPageChunks(id)
                 }
               },
               {

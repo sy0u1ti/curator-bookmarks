@@ -9,6 +9,10 @@ import {
   SCOPE_PICKER_TRIGGER_CLASS
 } from './option-layout-classes.js'
 import { handleScopePickerTriggerOpen } from '../options-controller'
+import {
+  formatPickerTriggerSelectedAria,
+  T06_PICKER_TRIGGER_ARIA
+} from './folder-picker-a11y.js'
 import { useOptionsFocusTargetRef } from './options-focus-target-store.js'
 import { useScopePickerTrigger } from './scope-picker-store.js'
 import type { ScopePickerSource } from './scope-picker-types.js'
@@ -18,18 +22,11 @@ const sourceLabels: Record<ScopePickerSource, string> = {
   history: '历史范围'
 }
 
-const sourceAriaLabels: Record<ScopePickerSource, string> = {
-  availability: '选择检测范围',
-  history: '选择历史范围'
-}
-
 export function ScopePickerTrigger({
   source
 }: {
   source: ScopePickerSource
 }) {
-  useScopePickerTrigger(source)
-
   return (
     <div className={OPTION_GROUP_CLASS}>
       <div className={OPTION_ROW_CLASS}>
@@ -52,13 +49,18 @@ export function ScopePickerTriggerButton({
   const state = useScopePickerTrigger(source)
   const prefix = source === 'availability' ? 'availability' : 'history'
   const triggerRef = useOptionsFocusTargetRef<HTMLButtonElement>(`${prefix}-scope-trigger`)
+  const hasSelectedFolder = Boolean(state.label && state.label !== '全部书签')
+  const ariaLabel = hasSelectedFolder
+    ? formatPickerTriggerSelectedAria(state.label)
+    : T06_PICKER_TRIGGER_ARIA
 
   return (
     <Button
       ref={triggerRef}
+      data-scope-picker-trigger={source}
       className={[SCOPE_PICKER_TRIGGER_CLASS, className].filter(Boolean).join(' ')}
       type="button"
-      aria-label={sourceAriaLabels[source]}
+      aria-label={ariaLabel}
       aria-describedby={state.countLabel ? `${prefix}-scope-count` : undefined}
       title={state.label}
       disabled={state.disabled}

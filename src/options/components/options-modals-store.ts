@@ -33,6 +33,10 @@ const optionsModalsStore = createUiViewStoreSlice(
   defaultOptionsModalsState
 )
 
+export function getOptionsModalsSnapshot(): OptionsModalsState {
+  return optionsModalsStore.getState()
+}
+
 export function publishOptionsModals(patch: Partial<OptionsModalsState>): void {
   optionsModalsStore.setState((state) => ({
     ...state,
