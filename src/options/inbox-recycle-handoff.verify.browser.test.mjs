@@ -11,6 +11,7 @@ import {
   startLocalFixtureServer,
   startLocalOutboundBlockingProxy
 } from '../../scripts/verify-real-run.mjs'
+import { withTimeout } from '../../scripts/verify-real-run-cdp.mjs'
 
 const COPY = Object.freeze({
   boundaryNote: '从回收站恢复的书签会直接回到正式书签目录，不会重新加入「待整理」工作项。',
@@ -233,6 +234,176 @@ async function runAuditLifecycle({
   })
   if (combined) throw combined
 }
+
+/** Runs in the page: notes when the exact notice comes and goes, plus fixed clue names; it keeps no nodes or texts. */
+function observeMoveNotice({ expected, bookmarkId }) {
+  const startedAt = performance.now()
+  const elapsed = () => Math.round(performance.now() - startedAt)
+  const result = { notice: { shownMs: null, visible: 'unknown', removedMs: null }, clues: {}, incomplete: false }
+  const { notice, clues } = result
+  const note = (clue) => { clues[clue] ??= elapsed() }
+  const findExact = (root, text) => [...root.querySelectorAll('*')].findLast((element) => element.textContent.trim() === text)
+  const scan = () => {
+    try {
+      let label = null
+      for (const toast of document.querySelectorAll('[data-toast-id]')) {
+        if (toast.parentElement.closest('[data-toast-id]')) continue
+        const exact = findExact(toast, expected)
+        if (exact) label = exact
+        else note(findExact(toast, '书签已移动，但处理记录保存失败；请刷新列表核对。') ? 'save-failed' : 'other-notice')
+      }
+      const present = notice.shownMs !== null && notice.removedMs === null
+      if (label && !present) Object.assign(notice, { shownMs: elapsed(), removedMs: null })
+      if (!label && present) notice.removedMs = elapsed()
+      const box = label?.getBoundingClientRect()
+      if (box?.width > 0 && box.height > 0 && getComputedStyle(label).visibility === 'visible') notice.visible = true
+
+      const alert = document.querySelector(`article[data-inbox-bookmark-id="${bookmarkId}"] [role="alert"]`)
+      if (alert && findExact(alert, '其他页面正在修改书签，请稍后重试。')) note('alert-busy')
+      else if (alert) note(findExact(alert, '操作失败，请重试。') ? 'alert-failed' : 'alert-other')
+    } catch {
+      result.incomplete = true
+    }
+  }
+  const observer = new MutationObserver(scan)
+  observer.observe(document.body, { childList: true, subtree: true, characterData: true })
+  scan()
+  return {
+    finish() {
+      observer.disconnect()
+      scan()
+      return { ...result, watchedMs: elapsed() }
+    }
+  }
+}
+
+/** Runs in the data page: where the move really ended up, without any bookmark or storage content. */
+async function readMoveState({ analyzingBookmarkId: id, frontendFolderId, inboxFolderId }) {
+  const [{ parentId }] = await chrome.bookmarks.get(id)
+  const { curatorBookmarkInboxState: { items, lastUndoMove } } = await chrome.storage.local.get('curatorBookmarkInboxState')
+  const { status, analysisVersion } = items.find((entry) => entry.bookmarkId === id) ?? {}
+  const folder = parentId === frontendFolderId ? 'target' : parentId === inboxFolderId ? 'inbox' : 'other'
+  return { folder, status, analysisVersion, undoMatches: lastUndoMove?.bookmarkId === id && lastUndoMove.toFolderId === frontendFolderId }
+}
+
+function describeMoveNotice({ status, value: watched }, { value: state = 'unavailable' }) {
+  const refused = ['save-failed', 'alert-busy', 'alert-failed'].some((clue) => watched?.clues[clue] !== undefined)
+  let verdict = status === 'fulfilled' && !watched.incomplete ? 'never-observed' : 'unknown'
+  if (refused) verdict = 'refusal-or-save-failure'
+  if (Number.isFinite(watched?.notice.shownMs)) verdict = watched.notice.removedMs === null ? 'still-attached' : 'appeared-then-removed'
+  return JSON.stringify({ verdict, receipt: 'not-observed', watched: watched ?? 'unavailable', state })
+}
+
+/** Only adds evidence to the very error of a failed wait; the record never decides whether the wait passed. */
+async function watchMoveNotice({ page, dataPage, expected, seeded, limitMs = 5_000 }) {
+  const bounded = async (work) => withTimeout(work(), limitMs, 'move notice diagnosis')
+  const finish = (watch) => bounded(async () => watch.evaluate((observed) => observed.finish()))
+  /** Disposing does not depend on stopping, so a failed stop still releases the handle. */
+  const release = async (watch) => {
+    const results = [...await Promise.allSettled([finish(watch)]), ...await Promise.allSettled([bounded(() => watch.dispose())])]
+    if (results.some(({ status }) => status === 'rejected')) console.warn('The move notice watcher could not be stopped and released')
+  }
+  const installing = page.evaluateHandle(observeMoveNotice, { expected, bookmarkId: seeded.analyzingBookmarkId })
+  const watch = await bounded(() => installing).catch(() => {
+    console.warn('The move notice watcher was not installed in time')
+    // An installation that still succeeds later is stopped on arrival; one that fails has nothing to stop.
+    installing.then(release, () => {})
+    return null
+  })
+  return {
+    async explain(error) {
+      const results = await Promise.allSettled([finish(watch), bounded(() => dataPage.evaluate(readMoveState, seeded))])
+      Reflect.set(error, 'moveNoticeDiagnosis', describeMoveNotice(...results))
+      throw error
+    },
+    stop: async () => { if (watch) await release(watch) }
+  }
+}
+
+test('move notice diagnosis explains the original error without replacing it or guessing', async (t) => {
+  const expected = COPY.analyzingMovedToast('前端资料')
+  const moved = { folder: 'target', status: 'moved', analysisVersion: 2, undoMatches: true }
+  const calls = {}
+  let toasts = []
+  let alert = null
+  let mutate = null
+  const node = (textContent, width = 300) => {
+    const label = { textContent, getBoundingClientRect: () => ({ width, height: 20 }) }
+    const element = new Proxy({ label, parentElement: { closest: () => null }, querySelectorAll: () => [label] }, {
+      get(target, key) {
+        if (element !== alert && !toasts.includes(element)) calls.staleReads += 1
+        return target[key]
+      }
+    })
+    return element
+  }
+  const show = (...next) => { toasts = next; mutate() }
+  const alertWith = (text) => { alert = node(text); mutate() }
+  const relabel = (from, to) => { show(node(from)); toasts[0].label.textContent = to; mutate() }
+  const observer = { observe() {}, disconnect() { calls.disconnect += 1 } }
+  Object.assign(globalThis, {
+    document: { body: {}, querySelectorAll: () => toasts, querySelector: () => alert },
+    getComputedStyle: () => ({ visibility: 'visible' }),
+    MutationObserver: function (scan) { mutate = scan; return observer }
+  })
+  t.mock.method(console, 'warn', () => {})
+  const alive = setInterval(() => {}, 1_000)
+  t.after(() => {
+    clearInterval(alive)
+    for (const name of ['document', 'getComputedStyle', 'MutationObserver']) delete globalThis[name]
+  })
+  const fail = async () => { throw new Error('RAW_PAGE_CLOSED') }
+  const install = async (observe, input) => {
+    const watch = observe(input)
+    return { evaluate: async (read) => read(watch), dispose: async () => { calls.dispose += 1 } }
+  }
+  const run = async (act, { evaluateHandle = install, evaluate = async () => moved, passes, error = new Error('original timeout') } = {}) => {
+    Object.assign(calls, { disconnect: 0, dispose: 0, staleReads: 0 })
+    toasts = []
+    alert = null
+    const watch = await watchMoveNotice({ page: { evaluateHandle }, dataPage: { evaluate }, expected, seeded: {}, limitMs: 20 })
+    act?.()
+    if (!passes) await assert.rejects(watch.explain(error), (caught) => caught === error && caught.message === 'original timeout')
+    await watch.stop()
+    return JSON.parse(error.moveNoticeDiagnosis ?? null)
+  }
+
+  const gone = await run(() => { show(node(expected)); show() })
+  assert.deepEqual([gone.verdict, gone.receipt, gone.state], ['appeared-then-removed', 'not-observed', moved])
+  assert.equal(gone.watched.notice.visible, true)
+  assert.equal((await run(() => { show(node(expected, 0)); show() })).watched.notice.visible, 'unknown')
+  for (const [act, verdict, clues] of [
+    [() => show(node(expected)), 'still-attached', []],
+    [() => { show(node(`${expected}额外文字`)); show() }, 'never-observed', ['other-notice']],
+    [() => relabel('处理中', expected), 'still-attached', ['other-notice']],
+    [() => relabel(expected, '书签已移动，但处理记录保存失败；请刷新列表核对。'), 'appeared-then-removed', ['save-failed']],
+    [() => show(node('书签已移动，但处理记录保存失败；请刷新列表核对。')), 'refusal-or-save-failure', ['save-failed']],
+    [() => alertWith('其他页面正在修改书签，请稍后重试。'), 'refusal-or-save-failure', ['alert-busy']],
+    [() => alertWith('SECRET https://secret.invalid/ 操作失败'), 'never-observed', ['alert-other']]
+  ]) {
+    const seen = await run(act)
+    assert.deepEqual([seen.verdict, Object.keys(seen.watched.clues)], [verdict, clues])
+    assert.doesNotMatch(JSON.stringify(seen), /SECRET|secret/)
+  }
+  const crowded = await run(() => { for (let index = 0; index < 50; index += 1) show(node(`other ${index}`)) })
+  assert.ok(JSON.stringify(crowded).length < 500)
+  assert.equal(calls.staleReads, 0, 'a removed notice must not be kept or read again')
+
+  await run(null, { passes: true })
+  assert.deepEqual([calls.disconnect, calls.dispose], [1, 1], 'a passing wait must release the observer too')
+  await run(null, { evaluateHandle: async (...input) => ({ ...await install(...input), evaluate: fail }) })
+  assert.equal(calls.dispose, 1, 'a failed stop must still release the handle')
+  for (const broken of [fail, () => new Promise(() => {})]) {
+    const lost = await run(null, { evaluateHandle: broken, evaluate: broken })
+    assert.deepEqual(lost, { verdict: 'unknown', receipt: 'not-observed', watched: 'unavailable', state: 'unavailable' })
+  }
+  assert.equal(await run(null, { error: Object.freeze(new Error('original timeout')) }), null)
+  const late = Promise.withResolvers()
+  await run(null, { evaluateHandle: (...input) => Promise.all([install(...input), late.promise]).then(([handle]) => handle) })
+  late.resolve()
+  await new Promise((resolve) => setImmediate(resolve))
+  assert.deepEqual([calls.disconnect, calls.dispose], [1, 1], 'a late installation must be stopped and released')
+})
 
 test('audit harness preserves both falsy primary error and cleanup error in AggregateError', async () => {
   await assert.rejects(
@@ -712,11 +883,17 @@ test('T14a E2E in isolated headless Ego: recycle restore handoff, batch boundari
       const confirmDialog = page.getByRole('dialog', { name: COPY.analyzingConfirmTitle('前端资料'), exact: true })
       await confirmDialog.waitFor({ state: 'visible' })
       await confirmDialog.getByText(COPY.analyzingConfirmDesc('前端资料'), { exact: true }).waitFor({ state: 'visible' })
-      await confirmDialog.getByRole('button', { name: COPY.analyzingConfirmBtn, exact: true }).click()
-      await confirmDialog.waitFor({ state: 'hidden' })
+      const moveNotice = await watchMoveNotice({ page, dataPage, expected: COPY.analyzingMovedToast('前端资料'), seeded })
+      try {
+        await confirmDialog.getByRole('button', { name: COPY.analyzingConfirmBtn, exact: true }).click()
+        await confirmDialog.waitFor({ state: 'hidden' })
 
-      // Toast with exact T14A_INBOX_ANALYZING_MOVED_TOAST copy
-      await page.getByText(COPY.analyzingMovedToast('前端资料'), { exact: true }).waitFor({ state: 'visible' })
+        // Toast with exact T14A_INBOX_ANALYZING_MOVED_TOAST copy
+        await page.getByText(COPY.analyzingMovedToast('前端资料'), { exact: true }).waitFor({ state: 'visible' })
+          .catch(moveNotice.explain)
+      } finally {
+        await moveNotice.stop()
+      }
 
       // Confirm bookmark moved in Chrome bookmarks and inbox item settled as moved with bumped analysisVersion
       const movedState = await dataPage.evaluate(async (bookmarkId) => {
