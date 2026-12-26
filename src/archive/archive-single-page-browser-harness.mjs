@@ -180,8 +180,8 @@ export async function runArchiveAudit({
       runPrefix: 't09a',
       chromiumLauncher,
       enableNetLog: true,
-      // The browser's own account probe goes to the fixture and its usage upload is off, so the audit needs no exception.
-      extraArgs: [`--gaia-url=${fixture.origin}`, '--disable-posthog'],
+      // The browser's own account probe goes to the fixture, so the audit needs no exception.
+      extraArgs: [`--gaia-url=${fixture.origin}`],
       proxyServer: proxy.url,
       // <-loopback> sends every other local address to the blocking proxy instead of a real service on this computer.
       proxyBypassList: `<-loopback>;${new URL(fixture.origin).host};update.citrolabs.ai`,
