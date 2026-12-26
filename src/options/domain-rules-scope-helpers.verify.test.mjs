@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
+import { build } from 'esbuild'
+import { IDBFactory } from 'fake-indexeddb'
 import {
   buildBookmarkTreeUndoIndex,
   createDomainRulesInboxExecutionGuard,
@@ -416,7 +418,9 @@ function createScopeWorld(random) {
   const world = { items: new Set(), parents: new Map(ids.map((id) => [id, 'bar'])), epoch: 0, locked: false }
   const change = () => {
     const id = ids[Math.floor(random() * ids.length)]
-    if (random() < 0.5) {
+    if (random() < 0.15) {
+      world.parents.delete(id)
+    } else if (random() < 0.5) {
       world.parents.set(id, world.parents.get(id) === INBOX_FOLDER ? 'bar' : INBOX_FOLDER)
     } else {
       if (!world.items.delete(id)) world.items.add(id)
@@ -432,12 +436,12 @@ function createScopeWorld(random) {
     return value
   }
   const readTree = () => ({
-    bookmarks: ids.map((id) => ({ id, parentId: world.parents.get(id), ancestorIds: [world.parents.get(id)] })),
+    bookmarks: [...world.parents].map(([id, parentId]) => ({ id, parentId, ancestorIds: [parentId] })),
     folders: []
   })
   for (const _ of ids) change()
   world.changeAfterRead = true
-  world.inScope = (id) => world.items.has(id) || world.parents.get(id) === INBOX_FOLDER
+  world.inScope = (id) => world.parents.has(id) && (world.items.has(id) || world.parents.get(id) === INBOX_FOLDER)
   world.guard = createDomainRulesInboxExecutionGuard({
     initialBookmarks: readTree().bookmarks,
     initialFolders: [],
@@ -519,9 +523,204 @@ test('a bookmark moved by this batch keeps its scope for tags, unless it leaves 
     collectPendingInboxBookmarkIds: collectScopeIds
   })
   items = [{ bookmarkId: 'b' }]
-  guard.markMovedInBatch('a')
-  guard.markMovedInBatch('b')
+  guard.markMovedInBatch('a', 'target')
+  guard.markMovedInBatch('b', 'target')
   assert.deepEqual((await guard.filterTagTargets([{ id: 'a' }, { id: 'b' }])).skippedIds, [])
   items = []
   assert.deepEqual((await guard.filterTagTargets([{ id: 'a' }, { id: 'b' }])).skippedIds, ['b'])
+})
+
+const TARGET = 'target-folder'
+const OUTSIDE = 'outside-folder'
+const productModules = build({
+  stdin: {
+    contents: `
+      export * from './src/options/components/domain-rules-scope-helpers.ts'
+      export { collectPendingInboxBookmarkIds } from './src/options/sections/power-toolbox.ts'
+      export { loadInboxSettings, loadInboxState, settleRemovedInboxItems } from './src/shared/inbox.ts'
+      export { withLocalStorageTransaction } from './src/shared/storage.ts'
+      export { extractBookmarkData } from './src/shared/bookmark-tree.ts'
+      export { __resetBookmarkTagRepositoryForTest, addManualTagsToBookmarksDetailed, getEffectiveBookmarkTags,
+        loadBookmarkTagIndexReadOnly, normalizeBookmarkTags } from './src/shared/bookmark-tags.ts'`,
+    resolveDir: process.cwd(),
+    loader: 'ts'
+  },
+  bundle: true, write: false, format: 'esm', platform: 'browser', logLevel: 'silent'
+}).then(({ outputFiles }) => import(`data:text/javascript;base64,${Buffer.from(outputFiles[0].contents).toString('base64')}`))
+
+/** The shipped guard, scope rule, inbox and tag store over an in-memory browser; `ids` start in the inbox folder. */
+async function createProductWorld(ids, { listed = [], folderId = INBOX_FOLDER } = {}) {
+  const product = await productModules
+  const url = (id) => `https://example.test/${id}`
+  const parents = new Map(ids.map((id) => [id, folderId || 'bar']))
+  const item = (id) => ({ bookmarkId: id, captureId: `cap-${id}`, url: url(id), title: id, status: 'needs-review', createdAt: 1, updatedAt: 1 })
+  const stored = { curatorBookmarkInboxState: { folderId, items: listed.map(item) } }
+  let epoch = 0
+  globalThis.indexedDB = new IDBFactory()
+  globalThis.chrome = {
+    runtime: {},
+    storage: { local: {
+      get: (keys, done) => done(structuredClone(Object.fromEntries([keys].flat().filter((key) => key in stored).map((key) => [key, stored[key]])))),
+      set: (payload, done) => {
+        Object.assign(stored, structuredClone(payload))
+        if ('curatorBookmarkInboxState' in payload) epoch += 1
+        done()
+      },
+      remove: (keys, done) => { for (const key of [keys].flat()) delete stored[key]; done() }
+    } }
+  }
+  product.__resetBookmarkTagRepositoryForTest()
+  const folder = (id) => ({
+    id,
+    parentId: '1',
+    title: id,
+    children: [...parents].filter(([, parentId]) => parentId === id).map(([child], index) => ({ id: child, parentId: id, index, title: child, url: url(child) }))
+  })
+  const readTree = () => product.extractBookmarkData({
+    id: '0', title: '', children: [{ id: '1', parentId: '0', title: '书签栏', children: ['bar', INBOX_FOLDER, TARGET, OUTSIDE].map(folder) }]
+  })
+  const initial = readTree()
+  const guard = product.createDomainRulesInboxExecutionGuard({
+    initialBookmarks: initial.bookmarks,
+    initialFolders: initial.folders,
+    getInboxEpoch: () => epoch,
+    loadLiveTree: async () => readTree(),
+    runExclusive: product.withLocalStorageTransaction,
+    loadInboxState: product.loadInboxState,
+    loadInboxSettings: product.loadInboxSettings,
+    collectPendingInboxBookmarkIds: product.collectPendingInboxBookmarkIds
+  })
+  const targets = ids.map((id) => ({ id, title: id, url: url(id), path: '' }))
+  return {
+    guard,
+    parents,
+    product,
+    targets,
+    setListed: (next) => product.withLocalStorageTransaction((transaction) => {
+      stored.curatorBookmarkInboxState = { folderId, items: next.map(item) }
+      epoch += 1
+      return Promise.resolve(transaction)
+    }),
+    async moveInBatch(id) {
+      await guard.writeIfEligible(id, async () => { parents.set(id, TARGET) })
+      guard.markMovedInBatch(id, TARGET)
+    },
+    async firstFilter() {
+      return product.resolveScopedActionableTagGroups({
+        groups: [{ tags: ['开发'], targets }],
+        tagRecords: (await product.loadBookmarkTagIndexReadOnly()).records,
+        normalizeTags: product.normalizeBookmarkTags,
+        getEffectiveTags: product.getEffectiveBookmarkTags,
+        maxTags: 12,
+        inboxGuard: guard
+      })
+    },
+    commitTags: (chunk = targets) => product.addManualTagsToBookmarksDetailed(chunk, ['开发'], 2000, async (live) => (await guard.filterTagTargets(live)).eligible),
+    storedTagIds: async () => Object.keys((await product.loadBookmarkTagIndexReadOnly()).records).sort()
+  }
+}
+
+/** Keeps the real storage lock until the returned release runs, so the tag commit has to queue behind it. */
+async function holdStorageLock(product) {
+  let release
+  let settled
+  await new Promise((held) => {
+    settled = product.withLocalStorageTransaction(() => new Promise((resolve) => { release = resolve; held() }))
+  })
+  return async () => { release(); await settled }
+}
+
+const LATER_CHANGES = {
+  'moved elsewhere': [(parents) => parents.set('a', OUTSIDE), false],
+  deleted: [(parents) => parents.delete('a'), false],
+  'moved back into the inbox': [(parents) => parents.set('a', INBOX_FOLDER), true],
+  untouched: [() => {}, true]
+}
+
+for (const [change, [apply, stays]] of Object.entries(LATER_CHANGES)) {
+  test(`a bookmark this batch moved, then ${change}, ${stays ? 'gets' : 'never gets'} its tags at either filter`, async () => {
+    const early = await createProductWorld(['a'])
+    await early.moveInBatch('a')
+    apply(early.parents)
+    const first = await early.firstFilter()
+    assert.deepEqual(first.scopedGroups.flatMap((group) => group.targets.map((target) => target.id)), stays ? ['a'] : [])
+    assert.deepEqual(first.skippedIds, stays ? [] : ['a'])
+
+    const late = await createProductWorld(['a'])
+    await late.moveInBatch('a')
+    assert.equal((await late.firstFilter()).skippedCount, 0)
+    const release = await holdStorageLock(late.product)
+    const commit = late.commitTags()
+    apply(late.parents)
+    await release()
+    assert.deepEqual((await commit).updatedBookmarkIds, stays ? ['a'] : [])
+    assert.deepEqual(await late.storedTagIds(), stays ? ['a'] : [])
+  })
+}
+
+test('a deleted bookmark still pending in the list writes nothing, although its settlement queues behind the write', async () => {
+  const { guard, parents, product, ...world } = await createProductWorld(['a', 'b'], { listed: ['a', 'b'], folderId: '' })
+  assert.equal((await world.firstFilter()).skippedCount, 0, 'bookmarks known only from the list are in scope')
+  const release = await holdStorageLock(product)
+  const written = []
+  const write = (id) => guard.writeIfEligible(id, async () => { written.push(id) })
+  const outcomes = Promise.allSettled([write('a'), write('b')])
+  const commit = world.commitTags()
+  parents.delete('a')
+  const settlement = product.settleRemovedInboxItems(['a'])
+  await release()
+  const [deleted, existing] = await outcomes
+  assert.equal(deleted.reason?.name, 'InboxScopeMembershipLostError')
+  assert.equal(existing.status, 'fulfilled')
+  assert.deepEqual(written, ['b'])
+  assert.deepEqual((await commit).updatedBookmarkIds, ['b'])
+  assert.deepEqual(await world.storedTagIds(), ['b'], 'no orphan tag record')
+  await settlement
+  assert.deepEqual((await world.firstFilter()).skippedIds, ['a'], 'the early filter drops it as well')
+})
+
+for (const swapped of [true, false]) {
+  test(`after 50 bookmarks are moved and tagged, 51 and 52 are ${swapped ? 'blocked once they leave the list' : 'written when nothing changed'}`, async () => {
+    const ids = Array.from({ length: 52 }, (_, index) => `b${String(index + 1).padStart(2, '0')}`)
+    const world = await createProductWorld(ids, { listed: ids, folderId: '' })
+    const [first, second] = [ids.slice(0, 50), ids.slice(50)]
+    for (const id of first) await world.moveInBatch(id)
+    await world.commitTags(world.targets.slice(0, 50))
+    assert.deepEqual(await world.storedTagIds(), first)
+    if (swapped) await world.setListed(first)
+    const moves = await Promise.allSettled(second.map((id) => world.moveInBatch(id)))
+    await world.commitTags(world.targets.slice(50))
+    assert.deepEqual(moves.map((move) => move.reason?.name), swapped ? Array(2).fill('InboxScopeMembershipLostError') : [undefined, undefined])
+    assert.deepEqual(await world.storedTagIds(), swapped ? first : ids)
+    assert.deepEqual(ids.filter((id) => world.parents.get(id) === TARGET), swapped ? first : ids)
+  })
+}
+
+test('property: own moves keep their scope only while the bookmark exists where this batch put it', async () => {
+  const outcomes = { kept: 0, dropped: 0 }
+  for (let seed = 1; seed <= 200; seed += 1) {
+    const random = createRandom(seed)
+    const ids = ['a', 'b', 'c', 'd']
+    const world = await createProductWorld(ids, { listed: ids.filter(() => random() < 0.3) })
+    const moved = ids.filter(() => random() < 0.6)
+    for (const id of moved) await world.moveInBatch(id)
+    const places = [INBOX_FOLDER, TARGET, OUTSIDE, null]
+    for (const id of ids) {
+      if (random() < 0.4) continue
+      const place = places[Math.floor(random() * places.length)]
+      if (place) world.parents.set(id, place)
+      else world.parents.delete(id)
+    }
+    const listed = ids.filter(() => random() < 0.3)
+    await world.setListed(listed)
+    const expected = ids.filter((id) => {
+      const place = world.parents.get(id)
+      return Boolean(place) && (listed.includes(id) || place === INBOX_FOLDER || (place === TARGET && moved.includes(id)))
+    })
+    await world.commitTags()
+    assert.deepEqual(await world.storedTagIds(), expected, `seed ${seed}: moved ${moved}, listed ${listed}, at ${[...world.parents]}`)
+    outcomes.kept += expected.length
+    outcomes.dropped += ids.length - expected.length
+  }
+  assert.ok(outcomes.kept > 100 && outcomes.dropped > 100, JSON.stringify(outcomes))
 })

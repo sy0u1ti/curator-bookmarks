@@ -1,233 +1,28 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import {
+  armBoundary,
   assertAligned,
+  DEFAULT_RULE,
   measureScopeToggleAlignment,
+  openRules,
+  previewInbox,
+  putInInboxFolder,
+  reachBoundary,
+  readLibrary,
+  readStoredManualTags,
+  reloadRules,
+  runText,
+  seedRulesAndBookmarks,
+  setInboxItems,
   T12A_SCOPE_ALL_ARIA,
   T12A_SCOPE_GROUP_ARIA,
   T12A_SCOPE_INBOX_ARIA,
+  TAG_ONLY_RULE,
+  waitForPreviewIdle,
+  waitForRunText,
   withIsolatedOptionsSession
 } from './domain-rules-toggle-harness.mjs'
-
-async function seedRulesAndBookmarks(page, rules) {
-  return page.evaluate(async (seedRules) => {
-    const token = 't12a-seed-' + Date.now()
-    const beginRes = await chrome.runtime.sendMessage({
-      type: 'curator:suppress-auto-bookmark-mutations',
-      action: 'begin',
-      token,
-      ttlMs: 15000
-    })
-    if (!beginRes?.ok) {
-      throw new Error('Failed to begin auto-mutation suppression: ' + JSON.stringify(beginRes))
-    }
-    try {
-      const tree = await chrome.bookmarks.getTree()
-      for (const root of tree[0]?.children || []) {
-        for (const child of root.children || []) {
-          if (child.children) await chrome.bookmarks.removeTree(child.id)
-          else await chrome.bookmarks.remove(child.id)
-        }
-      }
-      const inboxBm = await chrome.bookmarks.create({
-        parentId: '1',
-        title: 'Inbox GitHub Repo',
-        url: 'https://github.com/curator-t12a/inbox-repo'
-      })
-      const regularBm = await chrome.bookmarks.create({
-        parentId: '1',
-        title: 'Regular GitHub Repo',
-        url: 'https://github.com/curator-t12a/regular-repo'
-      })
-      const now = Date.now()
-      await chrome.storage.local.set({
-        curatorBookmarkTagIndex: { version: 1, updatedAt: now, records: {} },
-        curatorBookmarkRoutingRules: seedRules.map((r) => ({ ...r, createdAt: now })),
-        curatorBookmarkInboxState: {
-          items: [
-            {
-              bookmarkId: inboxBm.id,
-              captureId: 'cap-t12a-1',
-              url: inboxBm.url,
-              title: inboxBm.title,
-              status: 'needs-review',
-              createdAt: now,
-              updatedAt: now
-            }
-          ]
-        }
-      })
-      return { inboxId: inboxBm.id, regularId: regularBm.id }
-    } finally {
-      await chrome.runtime.sendMessage({
-        type: 'curator:suppress-auto-bookmark-mutations',
-        action: 'end',
-        token
-      })
-    }
-  }, rules)
-}
-
-async function readStoredManualTags(page, bookmarkId) {
-  return page.evaluate(async (id) => {
-    const tags = new Set()
-    const stored = await chrome.storage.local.get(['curatorBookmarkTagIndex'])
-    for (const t of stored.curatorBookmarkTagIndex?.records?.[id]?.manualTags || []) tags.add(t)
-    const idbTags = await new Promise((resolve, reject) => {
-      const req = indexedDB.open('curatorData')
-      req.onerror = () => reject(req.error)
-      req.onsuccess = () => {
-        const db = req.result
-        if (!db.objectStoreNames.contains('bookmarkTags')) { db.close(); resolve([]); return }
-        const tx = db.transaction('bookmarkTags', 'readonly')
-        const getReq = tx.objectStore('bookmarkTags').get(id)
-        getReq.onerror = () => { db.close(); reject(getReq.error) }
-        getReq.onsuccess = () => { db.close(); resolve(getReq.result?.manualTags || []) }
-      }
-    })
-    for (const t of idbTags) tags.add(t)
-    return Array.from(tags)
-  }, bookmarkId)
-}
-
-const DEFAULT_RULE = {
-  id: 'rule-t12a-github',
-  enabled: true,
-  name: 'GitHub 仓库',
-  field: 'domain',
-  operator: 'contains',
-  pattern: 'github.com',
-  targetFolderPath: '代码仓库',
-  addTags: ['开发']
-}
-
-const TAG_ONLY_RULE = { ...DEFAULT_RULE, id: 'rule-t12a-tagonly', targetFolderPath: '', addTags: ['仅打标'] }
-const STORAGE_LOCK = 'curator:local-storage-transaction'
-
-const runText = (page) => page.locator('section[aria-labelledby="rules-run-title"]').innerText()
-
-async function waitForRunText(page, text) {
-  await page.waitForFunction((expected) => (document.querySelector('section[aria-labelledby="rules-run-title"]')?.textContent || '').includes(expected), text)
-}
-
-async function waitForPreviewIdle(page) {
-  await page.waitForFunction(() => [...document.querySelectorAll('section[aria-labelledby="rules-run-title"] button')]
-    .some((button) => !button.disabled && button.getAttribute('aria-busy') !== 'true' && button.textContent.includes('预览匹配')))
-  await page.getByRole('button', { name: '预览匹配' }).waitFor({ state: 'visible' })
-}
-
-/** Resolves only after every earlier listener, the app's included, has seen the change. */
-function installStorageSetter() {
-  window.__t12aSet = async (payload) => {
-    const seen = new Promise((resolve) => {
-      chrome.storage.onChanged.addListener(function onChanged(changes) {
-        if (!Object.keys(payload).some((key) => key in changes)) return
-        chrome.storage.onChanged.removeListener(onChanged)
-        resolve()
-      })
-    })
-    await chrome.storage.local.set(payload)
-    await seen
-  }
-}
-
-/** Seeds before the final load, so no late library event can cancel the first preview. */
-async function openRules({ context, extensionId }, rules = [DEFAULT_RULE], folderTitles = []) {
-  const page = await context.newPage()
-  await page.addInitScript(installStorageSetter)
-  const url = `chrome-extension://${extensionId}/src/options/options.html#rules`
-  await page.goto(url, { waitUntil: 'domcontentloaded' })
-  const ids = await seedRulesAndBookmarks(page, rules)
-  const folderIds = await page.evaluate(async (titles) => {
-    const created = []
-    for (const title of titles) created.push((await chrome.bookmarks.create({ parentId: '1', title })).id)
-    return created
-  }, folderTitles)
-  await page.reload({ waitUntil: 'domcontentloaded' })
-  await page.locator('#rules-run-title').waitFor({ state: 'visible' })
-  return {
-    page,
-    ...ids,
-    folderIds,
-    previewBtn: page.getByRole('button', { name: '预览匹配' }),
-    executeBtn: page.getByRole('button', { name: '执行归类' })
-  }
-}
-
-async function previewInbox(page, previewBtn, hits = 1) {
-  const inboxBtn = page.locator(`[aria-label="${T12A_SCOPE_GROUP_ARIA}"] button`).nth(1)
-  await inboxBtn.click()
-  await page.locator('#rules-scope-desc .curator-status-message-content', { hasText: `当前范围：仅待整理书签（共 ${hits} 条）` }).waitFor({ state: 'visible' })
-  await previewBtn.click()
-  await waitForRunText(page, `预览完成：命中 ${hits} 条书签`)
-}
-
-function setInboxItems(page, bookmarkIds) {
-  return page.evaluate(async (ids) => {
-    const now = Date.now()
-    const items = await Promise.all(ids.map(async (bookmarkId, index) => {
-      const [{ title, url }] = await chrome.bookmarks.get(bookmarkId)
-      return { bookmarkId, captureId: `cap-${now}-${index}`, url, title, status: 'needs-review', createdAt: now, updatedAt: now }
-    }))
-    await window.__t12aSet({ curatorBookmarkInboxState: { items } })
-  }, bookmarkIds)
-}
-
-/** Occupies the storage lock just as the app queues its first real write, once the restore point is marked as writing. */
-function armWriteBoundary(page) {
-  return page.evaluate((lockName) => {
-    const request = navigator.locks.request.bind(navigator.locks)
-    const isWriting = async () => {
-      const { curatorBookmarkAutoBackupIndex: entries = [] } = await chrome.storage.local.get('curatorBookmarkAutoBackupIndex')
-      return entries.some((entry) => entry.stagePhase === 'writing')
-    }
-    let armed = true
-    window.__t12aBoundary = new Promise((reached) => {
-      navigator.locks.request = async (name, ...rest) => {
-        if (armed && name === lockName && await isWriting()) {
-          armed = false
-          await new Promise((held) => {
-            request(name, () => new Promise((release) => {
-              window.__t12aReleaseLock = release
-              held()
-            }))
-          })
-          const write = request(name, ...rest)
-          reached()
-          return write
-        }
-        return request(name, ...rest)
-      }
-    })
-  }, STORAGE_LOCK)
-}
-
-/** Resolves once the app's write is provably waiting in the lock queue behind the test's holder. */
-async function reachWriteBoundary(page) {
-  const queue = await page.evaluate(async (lockName) => {
-    await window.__t12aBoundary
-    const { held, pending } = await navigator.locks.query()
-    return { held: held.filter((lock) => lock.name === lockName).length, pending: pending.filter((lock) => lock.name === lockName).length }
-  }, STORAGE_LOCK)
-  assert.equal(queue.held, 1)
-  assert.ok(queue.pending >= 1, 'the app write must be queued behind the held lock')
-}
-
-function readLibrary(page) {
-  return page.evaluate(async () => {
-    const byId = {}
-    const visit = (node, path) => {
-      byId[node.id] = path
-      for (const child of node.children || []) visit(child, node.id === '0' ? '' : `${path}/${node.title}`)
-    }
-    const [root] = await chrome.bookmarks.getTree()
-    visit(root, '')
-    const titles = []
-    const collect = (node) => { titles.push(node.title); (node.children || []).forEach(collect) }
-    collect(root)
-    return { folderCreated: titles.includes('代码仓库'), byId }
-  })
-}
 
 test('T12a: domain rules scope toggle aligns vertically across themes, zoom, fonts, keyboard focus, and scope filtering', async (t) => {
   await withIsolatedOptionsSession(async ({ context, extensionId }) => {
@@ -823,15 +618,16 @@ for (const [boundary, rule, folderExists] of [
 ]) {
   test(`T12a write boundary: leaving the scope while ${boundary} waits for the lock writes nothing`, async () => {
     await withIsolatedOptionsSession(async (session) => {
-      const { page, inboxId, regularId, folderIds: [inboxFolderId], previewBtn, executeBtn } =
-        await openRules(session, [rule], folderExists ? ['我的收集箱', '代码仓库'] : ['我的收集箱'])
+      const { page, inboxId, regularId, batchIds: [deletedId], folderIds: [inboxFolderId], previewBtn, executeBtn } =
+        await openRules(session, [rule], { folderTitles: folderExists ? ['我的收集箱', '代码仓库'] : ['我的收集箱'], batchSize: 1 })
+      await setInboxItems(page, [inboxId])
 
       // By list: the entry disappears from 待整理.
       await previewInbox(page, previewBtn)
       let before = await readLibrary(page)
-      await armWriteBoundary(page)
+      await armBoundary(page)
       await executeBtn.click()
-      await reachWriteBoundary(page)
+      await reachBoundary(page)
       await setInboxItems(page, [regularId])
       await page.evaluate(() => window.__t12aReleaseLock())
       await waitForRunText(page, SKIPPED_ONE)
@@ -839,16 +635,11 @@ for (const [boundary, rule, folderExists] of [
       assert.deepEqual(await readStoredManualTags(page, inboxId), [], 'no tags')
 
       // By folder: the bookmark is moved out and the lock is released at once, inside the 180ms UI debounce.
-      await page.evaluate(async ({ id, folderId }) => {
-        await chrome.bookmarks.move(id, { parentId: folderId })
-        await chrome.storage.local.set({ curatorBookmarkInboxState: { folderId, items: [] } })
-      }, { id: inboxId, folderId: inboxFolderId })
-      await page.reload({ waitUntil: 'domcontentloaded' })
-      await page.locator('#rules-run-title').waitFor({ state: 'visible' })
+      await putInInboxFolder(page, inboxId, inboxFolderId)
       await previewInbox(page, previewBtn)
-      await armWriteBoundary(page)
+      await armBoundary(page)
       await executeBtn.click()
-      await reachWriteBoundary(page)
+      await reachBoundary(page)
       await page.evaluate(async (id) => {
         await chrome.bookmarks.move(id, { parentId: '2' })
         window.__t12aReleaseLock()
@@ -859,19 +650,154 @@ for (const [boundary, rule, folderExists] of [
       assert.equal(await page.evaluate(async (id) => (await chrome.bookmarks.get(id))[0].parentId, inboxId), '2', 'the user move must win')
       assert.deepEqual(await readStoredManualTags(page, inboxId), [], 'no tags')
 
+      // By deletion: the entry is still pending in the list, because its settlement queues behind this very write.
+      await setInboxItems(page, [deletedId])
+      await reloadRules(page)
+      await previewInbox(page, previewBtn)
+      await armBoundary(page)
+      await executeBtn.click()
+      await reachBoundary(page)
+      await page.evaluate(async (id) => {
+        await chrome.bookmarks.remove(id)
+        window.__t12aReleaseLock()
+      }, deletedId)
+      await waitForRunText(page, SKIPPED_ONE)
+      assert.equal((await readLibrary(page)).folderCreated, folderExists, 'no folder for a deleted bookmark')
+      assert.deepEqual(await readStoredManualTags(page, deletedId), [], 'no orphan tag record')
+
       // Control: an unchanged scope passes the very same boundary.
       await setInboxItems(page, [inboxId])
-      await page.reload({ waitUntil: 'domcontentloaded' })
-      await page.locator('#rules-run-title').waitFor({ state: 'visible' })
+      await reloadRules(page)
       await previewInbox(page, previewBtn)
-      await armWriteBoundary(page)
+      await armBoundary(page)
       await executeBtn.click()
-      await reachWriteBoundary(page)
+      await reachBoundary(page)
       await page.evaluate(() => window.__t12aReleaseLock())
       await waitForRunText(page, '批量归类完成：')
       assert.deepEqual(await readStoredManualTags(page, inboxId), rule.addTags)
       if (rule.targetFolderPath) assert.match((await readLibrary(page)).byId[inboxId], /代码仓库$/)
       assert.deepEqual(await readStoredManualTags(page, regularId), [], 'the bookmark outside the scope stays untouched')
+    })
+  })
+}
+
+for (const boundary of ['tag filter', 'tag commit']) {
+  test(`T12a write boundary: a bookmark this batch moved only gets tags while it stays there at the ${boundary}`, async () => {
+    await withIsolatedOptionsSession(async (session) => {
+      const { page, inboxId, regularId, batchIds: [movedAwayId], folderIds: [inboxFolderId], previewBtn, executeBtn } =
+        await openRules(session, [DEFAULT_RULE], { folderTitles: ['我的收集箱'], batchSize: 1 })
+      const applyAndChange = async (id, change) => {
+        await putInInboxFolder(page, id, inboxFolderId)
+        await previewInbox(page, previewBtn)
+        await armBoundary(page, boundary, { movedId: id })
+        await executeBtn.click()
+        await reachBoundary(page)
+        await page.evaluate(async ({ bookmarkId, change }) => {
+          if (change === 'move') await chrome.bookmarks.move(bookmarkId, { parentId: '2' })
+          if (change === 'remove') await chrome.bookmarks.remove(bookmarkId)
+          window.__t12aReleaseLock()
+        }, { bookmarkId: id, change })
+      }
+
+      for (const [id, change] of [[movedAwayId, 'move'], [regularId, 'remove']]) {
+        await applyAndChange(id, change)
+        await waitForRunText(page, '已跳过 1 条已变更或已删除的书签')
+        assert.ok((await runText(page)).includes('批量归类已完成：移动 1 条书签'), 'the move itself was legitimate')
+        assert.deepEqual(await readStoredManualTags(page, id), [], `${change}: no tags after leaving the target`)
+      }
+      assert.equal(await page.evaluate(async (id) => (await chrome.bookmarks.get(id))[0].parentId, movedAwayId), '2')
+
+      await applyAndChange(inboxId, 'none')
+      await waitForRunText(page, '批量归类完成：移动 1 条书签，为 1 条书签补充标签')
+      assert.deepEqual(await readStoredManualTags(page, inboxId), ['开发'])
+    })
+  })
+}
+
+for (const [kind, rule] of [['move', DEFAULT_RULE], ['tag-only', TAG_ONLY_RULE]]) {
+  for (const swapped of [true, false]) {
+    test(`T12a second batch (${kind}): ${swapped ? 'members swapped out after the first 50 finish are not written' : 'an unchanged scope finishes all 52'}`, async () => {
+      await withIsolatedOptionsSession(async (session) => {
+        const { page, inboxId, regularId, batchIds, previewBtn, executeBtn } = await openRules(session, [rule], { batchSize: 52 })
+        const first = batchIds.slice(0, 50)
+        const readState = async () => ({
+          library: await readLibrary(page),
+          tags: Object.fromEntries(await Promise.all([...batchIds, inboxId, regularId].map(async (id) => [id, await readStoredManualTags(page, id)])))
+        })
+        const isDone = ({ library, tags }, id) =>
+          tags[id].includes(rule.addTags[0]) && (!rule.targetFolderPath || library.byId[id].endsWith('代码仓库'))
+
+        await previewInbox(page, previewBtn, 52)
+        const before = await readState()
+        await armBoundary(page, 'second batch', { tag: rule.addTags[0] })
+        await executeBtn.click()
+        await reachBoundary(page)
+        await waitForRunText(page, '正在批量归类 50 / 52')
+        const afterFirst = await readState()
+        assert.deepEqual(batchIds.filter((id) => isDone(afterFirst, id)), first, 'the first 50 are really finished, the other two are not')
+        if (swapped) await setInboxItems(page, [...first, inboxId, regularId])
+        await page.evaluate(() => window.__t12aReleaseLock())
+
+        await waitForRunText(page, swapped ? '已跳过 2 条已变更或已删除的书签' : '批量归类完成：')
+        const after = await readState()
+        if (swapped) {
+          assert.deepEqual(after, afterFirst, 'nothing is written after the swap, neither to 51 and 52 nor to the newcomers')
+        } else {
+          assert.deepEqual(batchIds.filter((id) => isDone(after, id)), batchIds)
+        }
+        for (const id of [inboxId, regularId]) {
+          assert.deepEqual([after.library.byId[id], after.tags[id]], [before.library.byId[id], []], 'bookmarks outside the preview stay untouched')
+        }
+      })
+    })
+  }
+}
+
+for (const [kind, rule, boundary, undone] of [
+  ['move', DEFAULT_RULE, 'second batch write', '还原 50 条书签位置，清理 1 个新建空目录，还原 50 条标签记录'],
+  ['tag-only', TAG_ONLY_RULE, 'second batch', '还原 50 条标签记录']
+]) {
+  test(`T12a second batch (${kind}): 51 deleted and 52 moved away are not written, and the first 50 can be undone`, async () => {
+    await withIsolatedOptionsSession(async (session) => {
+      const { page, batchIds, folderIds: [inboxFolderId], previewBtn, executeBtn } =
+        await openRules(session, [rule], { folderTitles: ['我的收集箱'], batchSize: 52 })
+      const [first, deletedId, movedAwayId] = [batchIds.slice(0, 50), batchIds[50], batchIds[51]]
+      const readTags = async (ids) => Object.fromEntries(await Promise.all(ids.map(async (id) => [id, await readStoredManualTags(page, id)])))
+
+      // All 52 are in scope through their folder; 51 is also pending in the list.
+      await page.evaluate(async ({ ids, folderId, listedId }) => {
+        for (const id of ids) await chrome.bookmarks.move(id, { parentId: folderId })
+        const { curatorBookmarkInboxState: { items } } = await chrome.storage.local.get('curatorBookmarkInboxState')
+        await chrome.storage.local.set({ curatorBookmarkInboxState: { folderId, items: items.filter((item) => item.bookmarkId === listedId) } })
+      }, { ids: batchIds, folderId: inboxFolderId, listedId: deletedId })
+      await reloadRules(page)
+      await previewInbox(page, previewBtn, 52)
+      const before = await readLibrary(page)
+      await armBoundary(page, boundary, { tag: rule.addTags[0] })
+      await executeBtn.click()
+      await reachBoundary(page)
+      await waitForRunText(page, '正在批量归类 50 / 52')
+
+      const listed = await page.evaluate(async ({ removeId, moveId }) => {
+        await chrome.bookmarks.remove(removeId)
+        await chrome.bookmarks.move(moveId, { parentId: '2' })
+        return (await chrome.storage.local.get('curatorBookmarkInboxState')).curatorBookmarkInboxState.items
+      }, { removeId: deletedId, moveId: movedAwayId })
+      if (boundary === 'second batch write') {
+        assert.deepEqual(listed.map((item) => [item.bookmarkId, item.status]), [[deletedId, 'needs-review']], 'the list still lags behind the deletion')
+      }
+      const expected = await readLibrary(page)
+      await page.evaluate(() => window.__t12aReleaseLock())
+
+      await waitForRunText(page, '已跳过 2 条已变更或已删除的书签')
+      assert.deepEqual(await readLibrary(page), expected, 'nothing moves after 51 and 52 left')
+      assert.deepEqual(await readTags(batchIds), Object.fromEntries(batchIds.map((id) => [id, first.includes(id) ? rule.addTags : []])))
+
+      await page.getByRole('button', { name: '撤销上次归类' }).click()
+      await waitForRunText(page, `撤销上次批量归类：${undone}`)
+      const { [deletedId]: _deleted, ...remaining } = before.byId
+      assert.deepEqual(await readLibrary(page), { ...before, byId: { ...remaining, [movedAwayId]: expected.byId[movedAwayId] } })
+      assert.deepEqual(await readTags(batchIds), Object.fromEntries(batchIds.map((id) => [id, []])))
     })
   })
 }
@@ -883,9 +809,9 @@ test('T12a write boundary: a failing tree read ends the whole batch and only sho
     await previewInbox(page, previewBtn, 2)
     const before = await readLibrary(page)
 
-    await armWriteBoundary(page)
+    await armBoundary(page)
     await executeBtn.click()
-    await reachWriteBoundary(page)
+    await reachBoundary(page)
     await page.evaluate(() => {
       const getTree = chrome.bookmarks.getTree
       window.__t12aTreeReads = 0

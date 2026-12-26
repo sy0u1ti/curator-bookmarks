@@ -210,7 +210,7 @@ export interface DomainRulesInboxExecutionGuard {
     targets: readonly T[]
   ): Promise<{ eligible: T[]; skippedCount: number; skippedIds: string[] }>
   isBookmarkEligible(bookmarkId: string): Promise<boolean>
-  markMovedInBatch(bookmarkId: string): void
+  markMovedInBatch(bookmarkId: string, targetFolderId: string): void
   writeIfEligible<T>(bookmarkId: string, write: () => Promise<T>): Promise<T>
 }
 
@@ -221,10 +221,13 @@ function getTagTargetId(target: ScopedTagTarget): string {
 export function createDomainRulesInboxExecutionGuard(
   deps: DomainRulesInboxExecutionGuardDeps
 ): DomainRulesInboxExecutionGuard {
-  const movedInBatchIds = new Set<string>()
+  const batchTargetById = new Map<string, string>()
   const initialTree: ScopeTree = { bookmarks: deps.initialBookmarks, folders: deps.initialFolders }
 
-  /** The tree is read last so no folder move can slip in behind it; a list change meanwhile restarts the read. */
+  /**
+   * The tree is read last so no folder move can slip in behind it; a list change meanwhile restarts the read.
+   * A bookmark must exist in that tree, and its pre-batch scope only counts while it stays where this batch put it.
+   */
   const readScope = async (): Promise<(bookmarkId: string) => boolean> => {
     let epoch: number
     let inbox: [InboxState, InboxSettings]
@@ -236,16 +239,21 @@ export function createDomainRulesInboxExecutionGuard(
     } while (epoch !== deps.getInboxEpoch())
     const collect = (tree: ScopeTree) => deps.collectPendingInboxBookmarkIds(tree.bookmarks, tree.folders, ...inbox)
     const liveIds = collect(liveTree)
-    const movedIds = movedInBatchIds.size > 0 ? collect(initialTree) : liveIds
-    return (bookmarkId) => (movedInBatchIds.has(bookmarkId) ? movedIds : liveIds).has(bookmarkId)
+    const initialIds = batchTargetById.size > 0 ? collect(initialTree) : liveIds
+    const liveParentById = new Map(liveTree.bookmarks.map((bookmark) => [bookmark.id, bookmark.parentId]))
+    return (bookmarkId) => {
+      const parentId = liveParentById.get(bookmarkId)
+      if (parentId === undefined) return false
+      return liveIds.has(bookmarkId) || (batchTargetById.get(bookmarkId) === parentId && initialIds.has(bookmarkId))
+    }
   }
 
   const isBookmarkEligible = async (bookmarkId: string) => (await readScope())(bookmarkId)
 
   return {
     isBookmarkEligible,
-    markMovedInBatch(bookmarkId) {
-      if (bookmarkId) movedInBatchIds.add(bookmarkId)
+    markMovedInBatch(bookmarkId, targetFolderId) {
+      batchTargetById.set(bookmarkId, targetFolderId)
     },
     writeIfEligible(bookmarkId, write) {
       return deps.runExclusive(async () => {

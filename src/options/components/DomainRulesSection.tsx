@@ -1257,7 +1257,7 @@ function DomainRulesSection({ active = true }: DomainRulesSectionProps = {}) {
                                 : match.originalIndex
                             await ensureBackupWriteStarted()
                             await writeInScope(match.bookmarkId, () => moveBookmark(match.bookmarkId, ensured.folderId))
-                            inboxGuard?.markMovedInBatch(match.bookmarkId)
+                            inboxGuard?.markMovedInBatch(match.bookmarkId, ensured.folderId)
                             liveBookmark.parentId = ensured.folderId
                             movedUndoEntries.push({
                               bookmarkId: match.bookmarkId,
