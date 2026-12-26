@@ -16,7 +16,8 @@ export const FIXTURE_HOST = 'archive-fixture.example.test'
 const CHANNELS = ['page', 'worker', 'proxy', 'netlog']
 const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAYAAADED76LAAAAGElEQVR42mP8z8DwnwEJMDIy4sQMNIAfAQB6RQQJ0Q8X8wAAAABJRU5ErkJggg==', 'base64')
 const SVG = '<svg xmlns="http://www.w3.org/2000/svg" width="120" height="40"><rect width="120" height="40" fill="#1d4ed8"/></svg>'
-const CSS = '.hero-title { color: rgb(29, 78, 216); } .card { border-top: 6px solid rgb(37, 99, 235); }'
+export const BODY_BACKGROUND = 'rgb(244, 247, 251)'
+const CSS = `body { background: ${BODY_BACKGROUND}; } .hero-title { color: rgb(29, 78, 216); } .card { border-top: 6px solid rgb(37, 99, 235); }`
 const ARTICLE = `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><title>离线存档示例</title>
 <link rel="icon" href="data:,"><link rel="stylesheet" href="/fixture.css"></head><body><main class="card"><article>
 <h1 class="hero-title">离线存档示例</h1><p>静态正文，用于核对离线文件。</p>
@@ -27,7 +28,7 @@ const ROUTED = `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><t
 const render = () => { document.querySelector('#view').innerHTML = '<h1>路由应用</h1><p>当前路由的正文标记：' + (location.hash === '#/b' ? 'ROUTE_B_TEXT' : 'ROUTE_A_TEXT') + '。</p>' }
 addEventListener('hashchange', render); render()</script></body></html>`
 
-async function startArchiveFixture() {
+export async function startArchiveFixture() {
   const hits = []
   const slow = new Set()
   const files = {
@@ -39,8 +40,9 @@ async function startArchiveFixture() {
     '/badge.png': ['image/png', PNG]
   }
   const server = createServer((request, response) => {
-    hits.push(request.url)
     const pathname = new URL(request.url, `http://${FIXTURE_HOST}`).pathname.replace(/\/$/, '')
+    // The browser repeats its account probe on its own schedule, even while every page is offline.
+    if (pathname !== '/ListAccounts') hits.push(request.url)
     if (pathname === '/redirect-external') {
       response.writeHead(302, { location: 'https://redirect-leak.example.invalid/landing' }).end()
       return
@@ -178,8 +180,8 @@ export async function runArchiveAudit({
       runPrefix: 't09a',
       chromiumLauncher,
       enableNetLog: true,
-      // The browser's own account probe goes to the fixture too, so it needs no exception in the audit.
-      extraArgs: [`--gaia-url=${fixture.origin}`],
+      // The browser's own account probe goes to the fixture and its usage upload is off, so the audit needs no exception.
+      extraArgs: [`--gaia-url=${fixture.origin}`, '--disable-posthog'],
       proxyServer: proxy.url,
       // <-loopback> sends every other local address to the blocking proxy instead of a real service on this computer.
       proxyBypassList: `<-loopback>;${new URL(fixture.origin).host};update.citrolabs.ai`,

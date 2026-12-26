@@ -142,7 +142,7 @@ function installLibrary({ bookmarkUrl, liveUrl, fetchUrl, change }) {
   const stored = {}
   const node = { id: 'bm-a', parentId: '1', title: 'A', url: bookmarkUrl, syncing: false }
   const children = [node]
-  const world = { stored, children, node, fetches: 0 }
+  const world = { stored, children, node, fetches: 0, requested: [] }
   const pick = (keys) => Object.fromEntries((typeof keys === 'string' ? [keys] : Array.isArray(keys) ? keys : Object.keys(keys || stored))
     .filter((key) => key in stored).map((key) => [key, structuredClone(stored[key])]))
   globalThis.chrome = {
@@ -164,6 +164,7 @@ function installLibrary({ bookmarkUrl, liveUrl, fetchUrl, change }) {
   }
   globalThis.fetch = async (url) => {
     world.fetches += 1
+    world.requested.push(url)
     change?.(world)
     const response = new Response(`<html><head><title>标题</title></head><body><article><p>${ARTICLE_TEXT}</p></article></body></html>`, { headers: { 'content-type': 'text/html' } })
     Object.defineProperty(response, 'url', { value: fetchUrl || url })
@@ -210,10 +211,59 @@ test('library: text that ends on another page is refused on both paths', async (
   assert.equal(refused.ok, false)
   assert.match(refused.error, /Snapshot text belongs to another page/)
   assert.deepEqual([fetched.stored, fetched.fetches], [{}, 1])
-  for (const [, from, to] of MOVED.filter(([label]) => label !== 'redirector target')) {
+})
+
+for (const [label, from, to] of MOVED) {
+  test(`library: live text after ${label} is never written`, async () => {
     const live = installLibrary({ bookmarkUrl: from, liveUrl: to })
-    assert.equal((await live.sync(from)).ok, false, to)
-    assert.deepEqual([live.stored, live.fetches], [{}, 0], to)
+    const refused = await live.sync(from)
+    assert.equal(refused.ok, false)
+    assert.match(refused.error, /Snapshot text belongs to another page/)
+    assert.deepEqual([live.stored, live.fetches], [{}, 0])
+  })
+
+  test(`library: fetched text after ${label} is never written`, async () => {
+    const fetched = installLibrary({ bookmarkUrl: from, fetchUrl: to })
+    const refused = await fetched.sync(from)
+    assert.equal(refused.ok, false)
+    assert.match(refused.error, /Snapshot text belongs to another page/)
+    assert.deepEqual([fetched.stored, fetched.fetches], [{}, 1])
+  })
+}
+
+// The bookmark may be written differently, but the request and the text must both be the allowed page itself.
+const CORRESPONDING = [
+  ['the same address', PAGE_A, PAGE_A],
+  ['an http bookmark', PAGE_A, 'http://example.test/a'],
+  ['a trailing slash bookmark', PAGE_A, `${PAGE_A}/`],
+  ['an anchored bookmark', PAGE_A, `${PAGE_A}#first`],
+  ['a bookmark without tracking', `${PAGE_A}?utm_source=x`, PAGE_A],
+  ['a bookmark with tracking', PAGE_A, `${PAGE_A}?utm_source=x`],
+  ['a redirector that stays put', MOVED.at(-1)[1], MOVED.at(-1)[1]]
+]
+for (const [label, sourceUrl, bookmarkUrl] of CORRESPONDING) {
+  test(`library: ${label} receives the allowed page's text on both paths`, async () => {
+    for (const liveUrl of [sourceUrl, '']) {
+      const world = installLibrary({ bookmarkUrl, liveUrl })
+      const result = await world.sync(sourceUrl)
+      assert.equal(result.ok, true, result.error)
+      assert.deepEqual([result.snapshotRecord.bookmarkId, result.snapshotRecord.url], ['bm-a', bookmarkUrl])
+      assert.match(JSON.stringify(world.stored), /属于当前网页的内容/)
+      assert.equal(world.fetches, liveUrl ? 0 : 1)
+      for (const requested of world.requested) {
+        assert.equal(new URL(requested).origin + new URL(requested).pathname, new URL(sourceUrl).origin + new URL(sourceUrl).pathname)
+      }
+    }
+  })
+}
+
+test('library: a corresponding bookmark never makes its own address an allowed source', async () => {
+  for (const bookmarkUrl of ['http://example.test/a', `${PAGE_A}/`]) {
+    for (const path of ['liveUrl', 'fetchUrl']) {
+      const world = installLibrary({ bookmarkUrl, [path]: bookmarkUrl })
+      assert.equal((await world.sync(PAGE_A)).ok, false, `${path} ${bookmarkUrl}`)
+      assert.deepEqual(world.stored, {}, `${path} ${bookmarkUrl}`)
+    }
   }
 })
 

@@ -3,7 +3,7 @@ import { writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import test from 'node:test'
 import { withIsolatedTempDir } from '../options/availability-rerun-harness.mjs'
-import { FIXTURE_HOST, isAllowedArchiveUrl, readNetLogRequests } from './archive-single-page-browser-harness.mjs'
+import { FIXTURE_HOST, isAllowedArchiveUrl, readNetLogRequests, startArchiveFixture } from './archive-single-page-browser-harness.mjs'
 
 const fixtureOrigin = `http://${FIXTURE_HOST}:45123`
 const savedFile = 'file:///C:/saved/page.html'
@@ -19,6 +19,18 @@ test('T09a audit: only the exact fixture origin, saved files and browser-interna
     assert.equal(isAllowed(url), true, url)
   }
   for (const url of FORBIDDEN) assert.equal(isAllowed(url), false, url)
+})
+
+test('T09a fixture: the browser account probe is not mistaken for page traffic, and everything else is counted', async () => {
+  const fixture = await startArchiveFixture()
+  try {
+    const local = `http://127.0.0.1:${new URL(fixture.origin).port}`
+    const requests = ['/ListAccounts?gpsia=1&source=ChromiumBrowser', '/article', '/fixture.css', '/ListAccounts/other', '/missing?next=/ListAccounts']
+    for (const request of requests) await (await fetch(local + request)).arrayBuffer()
+    assert.deepEqual(fixture.hits, requests.slice(1))
+  } finally {
+    await fixture.close()
+  }
 })
 
 test('T09a audit: NetLog reports other local ports, and a missing or damaged log is an error', () => withIsolatedTempDir('t09a-netlog', async (directory) => {

@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict'
-import { readFile } from 'node:fs/promises'
+import { readFile, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import test from 'node:test'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import {
+  BODY_BACKGROUND,
   FIXTURE_HOST,
   readLibrary,
   runArchiveAudit,
@@ -39,12 +40,15 @@ async function checkOfflineFile({ session, fixture, allowedFileUrls }, file, { s
   allowedFileUrls.add(url)
   const servedBefore = fixture.hits.length
   await session.context.setOffline(true)
+  const page = await session.context.newPage()
+  const responses = []
+  page.on('response', (response) => responses.push(response))
   try {
-    const page = await session.context.newPage()
     await page.goto(url)
     assert.equal(await page.locator('h1').textContent(), '离线存档示例')
     assert.equal(await page.locator('#dynamic').count(), 1)
     assert.equal(await page.locator('#dynamic').textContent(), '脚本加载后才出现的动态正文。')
+    assert.equal(await page.locator('body').evaluate((node) => getComputedStyle(node).backgroundColor), BODY_BACKGROUND, 'the external body background must survive offline')
     assert.equal(await page.locator('h1').evaluate((node) => getComputedStyle(node).color), 'rgb(29, 78, 216)')
     assert.equal(await page.locator('main').evaluate((node) => getComputedStyle(node).borderTopWidth), '6px')
     const images = await page.locator('img').evaluateAll((nodes) => nodes.map((node) => {
@@ -53,14 +57,17 @@ async function checkOfflineFile({ session, fixture, allowedFileUrls }, file, { s
     }))
     assert.deepEqual(images, [['svg', true, 120, 40, 120, 40], ['png', true, 8, 8, 16, 16]])
     if (scriptsRemoved) assert.equal(await page.evaluate(() => window.__fixtureScriptRan), undefined)
-    await page.close()
-    assert.equal(fixture.hits.length, servedBefore, 'the offline file must not reach the server')
+    // Files inside an MHTML package keep their web address but carry no server address.
+    const addresses = await Promise.all(responses.map((response) => response.serverAddr()))
+    const fromNetwork = responses.filter((_response, index) => addresses[index]).map((response) => response.url())
+    assert.deepEqual({ served: fixture.hits.slice(servedBefore), fromNetwork }, { served: [], fromNetwork: [] }, 'the offline file must not reach the server')
   } finally {
+    await page.close()
     await session.context.setOffline(false)
   }
 }
 
-test('T09a: permissions, denial, three real files, offline rendering, library writes and route isolation', { timeout: 180_000 }, async () => {
+test('T09a: permissions, denial, three real files, offline rendering, library writes and route isolation', { timeout: 180_000 }, async (t) => {
   const manifest = JSON.parse(await readFile(path.join(DIST_DIR, 'manifest.json'), 'utf8'))
   assert.ok(manifest.optional_permissions.includes('pageCapture'))
   assert.ok(!manifest.permissions.includes('pageCapture'))
@@ -171,6 +178,18 @@ test('T09a: permissions, denial, three real files, offline rendering, library wr
     assert.match(mhtml, /Content-Location: .*\/badge\.png/)
     await checkOfflineFile(audit, htmlFile, { scriptsRemoved: true })
     await checkOfflineFile(audit, mhtmlFile, { scriptsRemoved: false })
+    for (const [file, content, scriptsRemoved] of [[htmlFile, html, true], [mhtmlFile, mhtml, false]]) {
+      const withoutBackground = content.replaceAll(BODY_BACKGROUND, 'transparent')
+      assert.notEqual(withoutBackground, content, file)
+      const damaged = path.join(directory, `no-background${path.extname(file)}`)
+      await writeFile(damaged, withoutBackground)
+      await assert.rejects(checkOfflineFile(audit, damaged, { scriptsRemoved }), (error) => {
+        t.diagnostic(`${path.basename(damaged)}: ${error.message}; actual ${error.actual}, expected ${error.expected}`)
+        assert.match(error.message, /the external body background must survive offline/)
+        assert.deepEqual([error.actual, error.expected], ['rgba(0, 0, 0, 0)', BODY_BACKGROUND])
+        return true
+      })
+    }
     const urls = await probe(page)
     assert.equal(urls.created.length, 3)
     assert.deepEqual(urls.revoked, urls.created, 'every blob URL is released once')

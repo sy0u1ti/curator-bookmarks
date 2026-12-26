@@ -480,8 +480,8 @@ export async function syncArchiveSourceToLibrary(
   }
 
   // Reads the bookmark again right before the write, because it may have been edited or removed while the text was read.
-  const saveVerifiedSnapshot = (isSourceText: typeof isSameArchivePageUrl) => async (input: ContentSnapshotSaveInput) => {
-    if (!isSourceText(source.url, input.context.finalUrl || '')) {
+  const saveVerifiedSnapshot = async (input: ContentSnapshotSaveInput) => {
+    if (!isAuthorizedArchivePage(source.url, input.context.finalUrl || '')) {
       throw new ArchiveSourceChangedError('Snapshot text belongs to another page')
     }
     const readBookmark = deps.getBookmark ?? getBookmarkById
@@ -521,7 +521,7 @@ export async function syncArchiveSourceToLibrary(
           title: ensured.title,
           url: ensured.url,
           requireOriginPermission: Boolean(originDecision && !originDecision.granted),
-          saveSnapshot: saveVerifiedSnapshot(isAuthorizedArchivePage),
+          saveSnapshot: saveVerifiedSnapshot,
           ...(permissionsApi ? { permissionsApi } : null)
         })
         return {
@@ -543,8 +543,9 @@ export async function syncArchiveSourceToLibrary(
     const captured = await capture({
       bookmarkId: ensured.bookmarkId,
       title: ensured.title,
-      url: ensured.url,
-      saveSnapshot: saveVerifiedSnapshot(isSameArchivePageUrl),
+      // A corresponding bookmark may name another origin or path, so only the page the user allowed is requested.
+      url: isAuthorizedArchivePage(source.url, ensured.url) ? ensured.url : source.url,
+      saveSnapshot: saveVerifiedSnapshot,
       ...(permissionsApi ? { permissionsApi } : null)
     })
     return {
