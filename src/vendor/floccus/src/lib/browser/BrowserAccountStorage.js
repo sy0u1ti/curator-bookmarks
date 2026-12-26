@@ -1,4 +1,6 @@
 import browser from '../browser-api'
+import Cryptography from '../Crypto'
+import DefunctCryptography from '../DefunctCrypto'
 import Mappings from '../Mappings'
 import { Folder, ItemLocation } from '../Tree'
 import AsyncLock from 'async-lock'
@@ -90,16 +92,61 @@ export default class BrowserAccountStorage {
     return Object.keys(accounts)
   }
 
-  async getAccountData() {
-    const accounts = await BrowserAccountStorage.getEntry(`accounts`, {})
-    return accounts[this.accountId]
+  async getAccountData(key) {
+    let accounts = await BrowserAccountStorage.getEntry(`accounts`, {})
+    let data = accounts[this.accountId]
+    if (key) {
+      if (data.iv) {
+        data.password = await DefunctCryptography.decryptAES(
+          key,
+          data.iv,
+          data.password
+        )
+        delete data.iv
+      } else {
+        data.password = await Cryptography.decryptAES(
+          key,
+          data.password,
+          data.username
+        )
+        if (data.passphrase) {
+          data.passphrase = await Cryptography.decryptAES(
+            key,
+            data.passphrase,
+            data.username
+          )
+        }
+      }
+    }
+    return data
   }
 
-  async setAccountData(data) {
+  async setAccountData(data, key) {
+    let encData = data
+    if (key) {
+      if (data.iv) {
+        delete data.iv
+      }
+      encData = {
+        ...data,
+        password: await Cryptography.encryptAES(
+          key,
+          data.password,
+          data.username
+        ),
+        ...(data.passphrase && {
+          passphrase: await Cryptography.encryptAES(
+            key,
+            data.passphrase,
+            data.username
+          ),
+        }),
+      }
+    }
     return BrowserAccountStorage.changeEntry(
       `accounts`,
       (accounts) => {
-        accounts[this.accountId] = data
+        accounts[this.accountId] = encData
         return accounts
       },
       {}

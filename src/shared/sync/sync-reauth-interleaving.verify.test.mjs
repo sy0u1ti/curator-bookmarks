@@ -5,8 +5,8 @@
  */
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { buildSyncEngine } from './build.mjs'
-import { withGlobals } from './test-support.mjs'
+import { buildSyncEngine } from '../../vendor/floccus/curator/build.mjs'
+import { withGlobals } from '../../vendor/floccus/curator/test-support.mjs'
 
 const ACCOUNTS = 'curatorSync:accounts'
 const CLIENTS = 'curatorSync:oauthClients'
@@ -47,7 +47,7 @@ async function withEngine(run) {
   const stored = {}
   const waiting = []
   const timers = new Map()
-  const control = { holding: false, launch: null, refuseDelete: null, cancelled: false, dropboxAccountId: 'dbid:personal' }
+  const control = { holding: false, launch: null, refuseDelete: null, cancelled: false, token: {}, account: {} }
   const gate = () => control.holding ? new Promise(resolve => waiting.push(resolve)) : undefined
   const setTimer = (callback, delay) => {
     const id = Symbol('timer')
@@ -91,8 +91,8 @@ async function withEngine(run) {
       } },
     },
     fetch: async (url) => String(url).endsWith('/token')
-      ? Response.json({ access_token: 'fixture-access', refresh_token: 'new-token' })
-      : Response.json({ user: { displayName: 'new-user' }, account_id: control.dropboxAccountId, name: { display_name: 'new-user' } }),
+      ? Response.json({ access_token: 'fixture-access', refresh_token: 'new-token', ...control.token })
+      : Response.json({ user: { displayName: 'new-user' }, account_id: 'dbid:personal', name: { display_name: 'new-user' }, ...control.account }),
   }, async () => {
     const engine = load()
     await engine.start({ onLocalBookmarkCreate() {}, beforeLocalOverwrite: async () => {}, notificationIcon: 'fixture.png' })
@@ -242,3 +242,115 @@ test('a schedule change waiting behind the commit of a new login keeps the login
     })
   }
 })
+
+const MISMATCH = { message: '授权响应校验失败，请重新连接。' }
+
+for (const type of ['google-drive', 'dropbox']) {
+  const secret = type === 'google-drive' ? { clientSecret: 'custom-secret' } : {}
+  const form = (login, changes) => ({
+    type, localRoot: '2', bookmark_file: 'created.xbel', enabled: false, syncIntervalEnabled: false,
+    username: login.username, refreshToken: login.refreshToken, oauthClientId: login.clientId,
+    ...(type === 'dropbox' ? { dropboxAccountId: login.dropboxAccountId } : {}), ...changes,
+  })
+  const created = accounts => Object.values(accounts).filter(data => data.bookmark_file === 'created.xbel')
+
+  test(`${type}: a new profile never stores a login of a client that was replaced meanwhile, in any order`, async () => {
+    const outcomes = new Set()
+    await withEngine(async ({ engine, stored, control, read, seed, settle }) => {
+      for (let order = 0; order < ORDERS_PER_CASE; order++) {
+        delete stored[CLIENTS]
+        seed(order % 3 ? { target: profile(type, 'target') } : {})
+        Object.assign(control, { holding: false, launch: null, token: { refresh_token: 'first-client-token' } })
+        const login = await engine.authorize(type)
+        // In half of the orders the consent page stays open while the profile is being created.
+        const early = order % 2 === 1
+        const pick = randomFrom(order)
+        let leaveConsent
+        const consent = new Promise(resolve => { leaveConsent = resolve })
+        const opened = new Promise(resolve => { control.launch = () => { control.holding = true; resolve(); return early ? consent : undefined } })
+        const create = () => {
+          if (early) void (async () => { for (let turns = pick(12); turns; turns--) await new Promise(resolve => nextTurn(resolve)); leaveConsent() })()
+          return engine.createProfile(form(login))
+        }
+        control.token = { refresh_token: 'new-token' }
+        const replaced = engine.authorize(type, { clientId: 'custom', ...secret }, order % 3 ? 'target' : undefined)
+        await opened
+        const [other, creation] = await settle(replaced, create, pick, early ? 0 : undefined)
+        control.holding = false
+        outcomes.add(creation.status)
+        assert.equal(other.status, 'fulfilled', `order ${order}`)
+        assert.equal(stored[CLIENTS][type].clientId, 'custom')
+        if (creation.status === 'rejected') assert.deepEqual([creation.reason.message, created(read())], [MISMATCH.message, []], `order ${order}`)
+        else assert.deepEqual(created(read()).map(data => data.refreshToken), [null], `order ${order}: a token of the old client was stored`)
+        if (order % 3) assertReauthorized(read().target, type, `order ${order}`)
+      }
+    })
+    assert.deepEqual([...outcomes].sort(), ['fulfilled', 'rejected'], 'the orders must cover both a creation before and after the change')
+  })
+
+  test(`${type}: a token is stored only with the client that issued it`, async () => {
+    await withEngine(async ({ engine, stored, control, read, seed }) => {
+      seed({ target: profile(type, 'target') })
+      const login = await engine.authorize(type)
+      assert.equal(login.clientId, type === 'dropbox' ? 'publisher-dropbox' : 'publisher-google')
+      control.token = { refresh_token: 'second-token' }
+      const second = await engine.authorize(type, { clientId: 'custom', ...secret })
+      const before = structuredClone(stored)
+      for (const oauthClientId of [login.clientId, undefined, '', 'other', {}]) {
+        await assert.rejects(engine.createProfile(form(login, { oauthClientId })), MISMATCH)
+        await assert.rejects(engine.updateProfile('target', form(login, { oauthClientId })), MISMATCH)
+      }
+      assert.deepEqual(stored, before, 'a refused login must not change anything')
+      const id = await engine.createProfile(form(second))
+      assert.equal(read()[id].refreshToken, 'second-token')
+      assert.equal('oauthClientId' in read()[id], false)
+      await engine.updateProfile('target', form(second))
+      assert.equal(read().target.refreshToken, 'second-token')
+    })
+  })
+
+  const name = value => type === 'dropbox' ? { name: value } : { user: value }
+  const nameField = type === 'dropbox' ? 'display_name' : 'displayName'
+  const failed = `无法取得 ${type === 'dropbox' ? 'Dropbox' : 'Google'} 账号授权，请重新登录。`
+  const unreadable = '账号信息读取失败，请重新连接。'
+  const malformed = [
+    ...['   ', '\n\t', {}, ['token'], 7, true, null, ''].map(refresh_token => [{ token: { refresh_token } }, failed]),
+    ...['   ', {}, 7].map(access_token => [{ token: { access_token } }, failed]),
+    ...[{}, ['name'], 7, 0, false].map(value => [{ account: name({ [nameField]: value }) }, unreadable]),
+    ...['text', 7, ['name']].map(value => [{ account: name(value) }, unreadable]),
+  ]
+
+  test(`${type}: a malformed login response changes nothing, with the same or another client`, async () => {
+    await withEngine(async ({ engine, stored, control, seed }) => {
+      seed({ target: profile(type, 'target'), sibling: profile(type, 'sibling') })
+      const before = structuredClone(stored)
+      const settings = await engine.getOAuthSettings()
+      const { set } = chrome.storage.local
+      const writes = []
+      chrome.storage.local.set = async (values) => { writes.push(Object.keys(values)); return set(values) }
+      for (const [response, message] of malformed) {
+        for (const client of [undefined, { clientId: 'custom', ...secret }]) {
+          for (const id of ['target', undefined]) {
+            Object.assign(control, { token: {}, account: {} }, response)
+            await assert.rejects(engine.authorize(type, client, id), { message }, JSON.stringify(response))
+          }
+        }
+      }
+      assert.deepEqual(writes, [])
+      assert.deepEqual(stored, before)
+      assert.deepEqual(await engine.getOAuthSettings(), settings, 'the client in use must not change')
+    })
+  })
+
+  test(`${type}: a login without a display name is valid`, async () => {
+    for (const account of [name(undefined), name({}), name(null), name({ [nameField]: '' }), name({ [nameField]: null })]) {
+      await withEngine(async ({ engine, control, read, seed }) => {
+        seed({ target: profile(type, 'target') })
+        Object.assign(control, { account })
+        assert.equal((await engine.authorize(type, undefined, 'target')).username, '')
+        const { refreshToken, username, error, errorCount } = read().target
+        assert.deepEqual([refreshToken, username, error, errorCount], ['new-token', '', null, 0], JSON.stringify(account))
+      })
+    }
+  })
+}

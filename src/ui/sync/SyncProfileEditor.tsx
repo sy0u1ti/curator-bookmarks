@@ -94,6 +94,7 @@ export function buildSyncProfileInput({ draft, type, isExistingProfile, password
     delete input.refreshToken
     delete input.username
     delete input.dropboxAccountId
+    delete input.oauthClientId
   } else if (refreshToken) {
     input.refreshToken = refreshToken
   }
@@ -337,7 +338,7 @@ export function SyncProfileEditor({ profile, onClose, onSaved, embedded = false,
           : '已重新登录，连接状态已更新，旧报错已清除。'
       }
       setRefreshToken(result.refreshToken)
-      set({ username: result.username, dropboxAccountId: result.dropboxAccountId })
+      set({ username: result.username, dropboxAccountId: result.dropboxAccountId, oauthClientId: result.clientId })
       return username
         ? `已登录 ${username}，可点击“添加”保存配置。`
         : '登录成功，可点击“添加”保存配置。'

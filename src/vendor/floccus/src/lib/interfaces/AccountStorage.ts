@@ -65,8 +65,8 @@ export interface IAccountData {
 
 export default interface IAccountStorage {
   accountId: string;
-  getAccountData(): Promise<IAccountData>;
-  setAccountData(data:IAccountData): Promise<void>;
+  getAccountData(key): Promise<IAccountData>;
+  setAccountData(data:IAccountData, key:string): Promise<void>;
   updateAccountData(change: (stored?: IAccountData) => IAccountData): Promise<IAccountData>;
   deleteAccountData(): Promise<void>
   initCache(): Promise<void>

@@ -275,6 +275,13 @@ async function loadOAuthClients(): Promise<Record<string, SyncOAuthClient>> {
   return { ...bundledOAuth.clients, ...await loadCustomOAuthClients() }
 }
 
+/** A token only works with the client that issued it. Call this where the client can't change before the token is stored. */
+async function requireCurrentClient(type: string, input: SyncProfileInput): Promise<void> {
+  if ((input.oauthClientId || '') !== ((await loadOAuthClients())[type]?.clientId || '')) {
+    throw new Error('授权响应校验失败，请重新连接。')
+  }
+}
+
 function applyOAuthClients(clients: Record<string, SyncOAuthClient>): void {
   googleCredentials.web.client_id = clients['google-drive']?.clientId || ''
   googleCredentials.web.client_secret = clients['google-drive']?.clientSecret || ''
@@ -398,7 +405,10 @@ const engine: SyncEngine = {
     // Saving any setting then looked like a moved folder and threw away what
     // the profile knew about the server. Record it from the start.
     data.rootPath = await BrowserTree.getPathFromLocalId(data.localRoot)
-    const account = await Account.create(data)
+    const account = await withProfiles(async () => {
+      if (isOAuthAccount(data) && data.refreshToken) await requireCurrentClient(data.type, input)
+      return Account.create(data)
+    })
     getController().kick()
     return account.id
   },
@@ -410,6 +420,9 @@ const engine: SyncEngine = {
     validateSettings({ ...oldData, ...changes })
     if ('localRoot' in changes && changes.localRoot !== 'tabs' && !(await BrowserTree.folderExists(changes.localRoot))) {
       throw new Error('请选择要同步的本地文件夹。')
+    }
+    if (isOAuthAccount(oldData) && changes.refreshToken && changes.refreshToken !== oldData.refreshToken) {
+      await requireCurrentClient(oldData.type, input)
     }
     const reconnected = CONNECTION_FIELDS.some(field => field in changes && (changes[field] || '') !== (oldData[field] || ''))
     await account.setData({ ...changes, ...(reconnected && NO_ERROR) })
@@ -578,7 +591,7 @@ const engine: SyncEngine = {
         })
         if (ids.length) controller?.kick()
       })
-      return result
+      return { ...result, clientId }
     } finally {
       authorizing = false
     }

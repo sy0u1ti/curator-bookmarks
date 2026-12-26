@@ -169,6 +169,7 @@ test('two-window re-auth then stale window label-only save preserves newer token
       bookmark_file: 'bookmarks.xbel',
       username: 'Initial User',
       refreshToken: 'initial-token',
+      oauthClientId: 'publisher-google',
       enabled: false,
       syncIntervalEnabled: false,
       syncOnStartupEnabled: false

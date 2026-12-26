@@ -95,6 +95,7 @@ async function startLocalOAuthFixtureServer() {
     failToken: false,
     refreshToken: 'fresh-google-refresh',
     displayName: 'Renewed Google User',
+    dropboxAccountId: 'dbid:personal',
     requests: []
   }
 
@@ -114,7 +115,7 @@ async function startLocalOAuthFixtureServer() {
     req.on('data', (chunk) => chunks.push(chunk))
     req.on('end', () => {
       state.requests.push(`${req.method} ${parsed.pathname}`)
-      if (parsed.pathname === '/oauth/oauth2.googleapis.com/token' && req.method === 'POST') {
+      if (['/oauth/oauth2.googleapis.com/token', '/oauth/www.dropbox.com/oauth2/token'].includes(parsed.pathname) && req.method === 'POST') {
         if (state.failToken) {
           res.writeHead(400, { ...corsHeaders, 'content-type': 'application/json' })
           res.end(JSON.stringify({ error: 'invalid_grant' }))
@@ -130,6 +131,11 @@ async function startLocalOAuthFixtureServer() {
       if (parsed.pathname === '/oauth/www.googleapis.com/drive/v3/about' && req.method === 'GET') {
         res.writeHead(200, { ...corsHeaders, 'content-type': 'application/json' })
         res.end(JSON.stringify({ user: { displayName: state.displayName } }))
+        return
+      }
+      if (parsed.pathname === '/oauth/api.dropboxapi.com/2/users/get_current_account' && req.method === 'POST') {
+        res.writeHead(200, { ...corsHeaders, 'content-type': 'application/json' })
+        res.end(JSON.stringify({ account_id: state.dropboxAccountId, name: { display_name: state.displayName } }))
         return
       }
       res.writeHead(404, { ...corsHeaders, 'content-type': 'application/json' })
@@ -168,6 +174,8 @@ async function readStoredAccounts(page) {
     return raw ? JSON.parse(raw) : {}
   })
 }
+
+const sendSyncRequest = (page, message) => page.evaluate((value) => chrome.runtime.sendMessage(value), message)
 
 async function waitForBadgeText(page, expectedText, label = 'badge') {
   try {
@@ -503,6 +511,21 @@ export async function runSyncReauthFeedbackTest(options = {}) {
     assert.equal(accounts['gd-reauth-1'].errorCount, 2)
     await waitForBadgeText(optionsPage, '!', 'scenario A2 badge still !')
 
+    // Scenario A3: malformed answers with HTTP 200 -> red error shown, old credentials and stale error preserved.
+    oauthServer.state.failToken = false
+    for (const [answer, message] of [
+      [{ refreshToken: '   ' }, '无法取得 Google 账号授权，请重新登录。'],
+      [{ refreshToken: { value: 'token' } }, '无法取得 Google 账号授权，请重新登录。'],
+      [{ refreshToken: 'unused-refresh', displayName: { text: 'name' } }, '账号信息读取失败，请重新连接。']
+    ]) {
+      const before = await readStoredAccounts(optionsPage)
+      Object.assign(oauthServer.state, answer)
+      await dialog.getByRole('button', { name: '重新登录' }).click()
+      await waitForEditorStatus(dialog, 'error', message, `scenario A3 ${JSON.stringify(answer)}`)
+      assert.deepEqual(await readStoredAccounts(optionsPage), before)
+      await waitForBadgeText(optionsPage, '!', 'scenario A3 badge still !')
+    }
+
     // Scenario B: Re-auth succeeds with username without clicking Save or triggering manual sync.
     oauthServer.state.failToken = false
     oauthServer.state.refreshToken = 'fresh-google-refresh'
@@ -625,6 +648,77 @@ export async function runSyncReauthFeedbackTest(options = {}) {
     assert.equal(accounts['gd-reauth-1'].error, null)
     assert.equal(accounts['gd-reauth-1'].errorCount, 0)
     assert.equal(accounts['gd-reauth-1'].isTransientError, false)
+
+    // Scenario E: another window changes the client between the login of a new profile and Add.
+    await optionsPage.locator('#settings-sync').getByRole('button', { name: '添加同步' }).click()
+    dialog = optionsPage.locator('[role="dialog"][aria-labelledby="sync-editor-title"]')
+    await dialog.waitFor({ state: 'visible', timeout: STEP_TIMEOUT_MS })
+    await dialog.getByRole('combobox', { name: '同步服务' }).click()
+    await optionsPage.getByRole('option', { name: 'Google Drive' }).click()
+    oauthServer.state.refreshToken = 'old-client-refresh'
+    oauthServer.state.displayName = 'Old Client User'
+    await dialog.getByRole('button', { name: '使用 Google 登录' }).click()
+    await waitForEditorStatus(dialog, 'success', '已登录 Old Client User，可点击“添加”保存配置。', 'scenario E new login')
+    oauthServer.state.refreshToken = 'new-client-refresh'
+    oauthServer.state.displayName = 'New Client User'
+    const replaced = await sendSyncRequest(optionsPage, {
+      type: 'sync:authorize', adapter: 'google-drive', id: 'gd-reauth-1', client: { clientId: 'replacing-client', clientSecret: 'replacing-secret' }
+    })
+    assert.equal(replaced.ok, true)
+    await dialog.getByRole('button', { name: '添加' }).click()
+    await waitForEditorStatus(dialog, 'error', '授权响应校验失败，请重新连接。', 'scenario E stale login refused')
+    accounts = await readStoredAccounts(optionsPage)
+    assert.deepEqual(Object.keys(accounts), ['gd-reauth-1'], 'a login of the replaced client must not be stored')
+    assert.equal(accounts['gd-reauth-1'].refreshToken, 'new-client-refresh')
+    await dialog.getByRole('button', { name: '取消' }).click()
+    await dialog.waitFor({ state: 'hidden', timeout: STEP_TIMEOUT_MS })
+
+    // Scenario F: the same for Dropbox, malformed answers first.
+    const dropboxFolder = await optionsPage.evaluate(async () => {
+      const [root] = (await chrome.bookmarks.getTree())[0].children
+      const folder = await chrome.bookmarks.create({ parentId: root.id, title: 'Dropbox Reauth QA' })
+      const stored = await chrome.storage.local.get(['curatorSync:accounts', 'curatorSync:oauthClients'])
+      await chrome.storage.local.set({
+        'curatorSync:oauthClients': { ...stored['curatorSync:oauthClients'], dropbox: { clientId: 'fixture-dropbox-client' } },
+        'curatorSync:accounts': JSON.stringify({
+          ...JSON.parse(stored['curatorSync:accounts']),
+          'db-reauth-1': {
+            type: 'dropbox', label: '', localRoot: folder.id, bookmark_file: 'bookmarks.xbel', username: 'Stale User',
+            refreshToken: 'stale-dropbox-refresh', dropboxAccountId: 'dbid:personal', enabled: true, syncIntervalEnabled: true,
+            syncInterval: 15, syncOnStartupEnabled: false, lastSync: Date.now(),
+            error: 'E031：登录凭据已失效，请重新登录 Dropbox。', errorCount: 2, isTransientError: false
+          }
+        })
+      })
+      return folder.title
+    })
+    const dropboxRow = optionsPage.locator('#settings-sync li.sync-profile-item').filter({ hasText: dropboxFolder })
+    await dropboxRow.locator('.curator-status-message[data-tone="error"]').waitFor({ state: 'visible', timeout: STEP_TIMEOUT_MS })
+    await waitForBadgeText(optionsPage, '!', 'scenario F initial badge')
+    dialog = await openSyncEditorForRow(optionsPage, dropboxRow, dropboxFolder)
+    for (const [answer, message] of [
+      [{ refreshToken: ['token'] }, '无法取得 Dropbox 账号授权，请重新登录。'],
+      [{ refreshToken: 'unused-refresh', displayName: 7 }, '账号信息读取失败，请重新连接。'],
+      [{ displayName: 'Other', dropboxAccountId: 'dbid:work' }, 'Dropbox 账号不一致，请选择原来的工作区。要同步其他工作区，请新建同步配置。']
+    ]) {
+      const before = await readStoredAccounts(optionsPage)
+      Object.assign(oauthServer.state, answer)
+      await dialog.getByRole('button', { name: '重新登录' }).click()
+      await waitForEditorStatus(dialog, 'error', message, `scenario F ${JSON.stringify(answer)}`)
+      assert.deepEqual(await readStoredAccounts(optionsPage), before)
+      await waitForBadgeText(optionsPage, '!', 'scenario F badge still !')
+    }
+    Object.assign(oauthServer.state, { refreshToken: 'fresh-dropbox-refresh', displayName: 'Renewed Dropbox User', dropboxAccountId: 'dbid:personal' })
+    await dialog.getByRole('button', { name: '重新登录' }).click()
+    await waitForEditorStatus(dialog, 'success', '已重新登录 Renewed Dropbox User，连接状态已更新，旧报错已清除。', 'scenario F re-auth')
+    const { refreshToken, username, dropboxAccountId, error: dropboxError, errorCount } = (await readStoredAccounts(optionsPage))['db-reauth-1']
+    assert.deepEqual(
+      [refreshToken, username, dropboxAccountId, dropboxError, errorCount],
+      ['fresh-dropbox-refresh', 'Renewed Dropbox User', 'dbid:personal', null, 0]
+    )
+    await assertOptionsProfileHealthy(dropboxRow)
+    await waitForPopupHealthy(popupPage, 'db-reauth-1')
+    await waitForBadgeText(optionsPage, '', 'scenario F badge clear')
 
     await swMonitor.collect(session.context)
     assert.ok(
