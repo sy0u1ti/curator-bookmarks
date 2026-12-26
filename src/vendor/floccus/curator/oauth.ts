@@ -8,6 +8,7 @@ import { requireDropboxAccountId } from '../src/lib/AccountAuthorization'
 
 const encode = (bytes: Uint8Array) => btoa(String.fromCharCode(...bytes)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '')
 const isText = (value: unknown): value is string => typeof value === 'string' && value.trim() !== ''
+const isPlainObject = (value: unknown) => value != null && Object.getPrototypeOf(value) === Object.prototype
 const random = () => encode(crypto.getRandomValues(new Uint8Array(32)))
 
 /** Each attempt owns its client and PKCE values; a cancelled login changes nothing. */
@@ -69,9 +70,9 @@ export async function authorizeOAuth(type: SyncOAuthAdapterType, client: SyncOAu
   })
   const about = account.ok ? await account.json().catch(() => null) : null
   // An account may have no name, but a name of another kind is not an answer to rely on
-  const owner = (google ? about?.user : about?.name) ?? {}
-  const username = owner[google ? 'displayName' : 'display_name'] ?? ''
-  if (!about || Object.getPrototypeOf(owner) !== Object.prototype || typeof username !== 'string') {
+  const owner = isPlainObject(about) ? (google ? about.user : about.name) ?? {} : null
+  const username = owner?.[google ? 'displayName' : 'display_name'] ?? ''
+  if (!isPlainObject(owner) || typeof username !== 'string') {
     throw new Error('账号信息读取失败，请重新连接。')
   }
   return {

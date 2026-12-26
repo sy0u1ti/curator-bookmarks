@@ -47,7 +47,7 @@ async function withEngine(run) {
   const stored = {}
   const waiting = []
   const timers = new Map()
-  const control = { holding: false, launch: null, refuseDelete: null, cancelled: false, token: {}, account: {} }
+  const control = { holding: false, launch: null, refuseDelete: null, cancelled: false, token: {}, account: {}, accountBody: undefined }
   const gate = () => control.holding ? new Promise(resolve => waiting.push(resolve)) : undefined
   const setTimer = (callback, delay) => {
     const id = Symbol('timer')
@@ -92,7 +92,7 @@ async function withEngine(run) {
     },
     fetch: async (url) => String(url).endsWith('/token')
       ? Response.json({ access_token: 'fixture-access', refresh_token: 'new-token', ...control.token })
-      : Response.json({ user: { displayName: 'new-user' }, account_id: 'dbid:personal', name: { display_name: 'new-user' }, ...control.account }),
+      : Response.json(control.accountBody !== undefined ? control.accountBody : { user: { displayName: 'new-user' }, account_id: 'dbid:personal', name: { display_name: 'new-user' }, ...control.account }),
   }, async () => {
     const engine = load()
     await engine.start({ onLocalBookmarkCreate() {}, beforeLocalOverwrite: async () => {}, notificationIcon: 'fixture.png' })
@@ -128,7 +128,9 @@ async function withEngine(run) {
       }
       return results
     }
-    await run({ engine, stored, control, read, seed, settle })
+    /** How often a login has asked the scheduler to look again; each request leaves its own timer behind. */
+    const kicks = () => [...timers.values()].filter(timer => timer.delay === 3000).length
+    await run({ engine, stored, control, read, seed, settle, kicks })
   })
 }
 
@@ -342,14 +344,40 @@ for (const type of ['google-drive', 'dropbox']) {
     })
   })
 
+  for (const accountBody of [null, [], [{ user: {}, name: {} }], 'text', '', true, false, 7, 0]) {
+    test(`${type}: an account answer of ${JSON.stringify(accountBody)} instead of an object changes nothing`, async () => {
+      await withEngine(async ({ engine, stored, control, seed, kicks }) => {
+        seed({ target: profile(type, 'target'), sibling: profile(type, 'sibling') })
+        const before = structuredClone(stored)
+        const settings = await engine.getOAuthSettings()
+        const kicked = kicks()
+        const { set } = chrome.storage.local
+        const writes = []
+        chrome.storage.local.set = async (values) => { writes.push(Object.keys(values)); return set(values) }
+        Object.assign(control, { accountBody })
+        for (const client of [undefined, { clientId: 'custom', ...secret }]) {
+          for (const id of ['target', undefined]) {
+            const [login] = await Promise.allSettled([engine.authorize(type, client, id)])
+            assert.deepEqual([login.status, login.reason?.message, writes], ['rejected', unreadable, []], `client ${client?.clientId}, profile ${id}`)
+          }
+        }
+        assert.deepEqual(stored, before)
+        assert.deepEqual(await engine.getOAuthSettings(), settings, 'the client in use must not change')
+        assert.equal(kicks(), kicked, 'a refused login must not start the scheduler')
+      })
+    })
+  }
+
   test(`${type}: a login without a display name is valid`, async () => {
     for (const account of [name(undefined), name({}), name(null), name({ [nameField]: '' }), name({ [nameField]: null })]) {
-      await withEngine(async ({ engine, control, read, seed }) => {
+      await withEngine(async ({ engine, control, read, seed, kicks }) => {
         seed({ target: profile(type, 'target') })
         Object.assign(control, { account })
+        const kicked = kicks()
         assert.equal((await engine.authorize(type, undefined, 'target')).username, '')
         const { refreshToken, username, error, errorCount } = read().target
         assert.deepEqual([refreshToken, username, error, errorCount], ['new-token', '', null, 0], JSON.stringify(account))
+        assert.equal(kicks(), kicked + 1)
       })
     }
   })
