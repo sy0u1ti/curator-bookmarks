@@ -19,8 +19,6 @@ import type {
 } from '../../shared/domain-rules.js'
 import {
   isInboxItemPending,
-  loadInboxSettings,
-  loadInboxState,
   type InboxSettings,
   type InboxState
 } from '../../shared/inbox.js'
@@ -63,8 +61,6 @@ export interface BookmarkInsightsSummary {
 export interface PowerToolboxLibrarySnapshot {
   extracted: ExtractedBookmarkData
   tagIndex: BookmarkTagIndex
-  inboxState: InboxState | null
-  inboxSettings: InboxSettings | null
   loadedAt: number
 }
 
@@ -150,29 +146,14 @@ export async function loadPowerToolboxBookmarksOnlySnapshot(): Promise<PowerTool
   }
 }
 
-export async function loadPowerToolboxLibrarySnapshot(options?: {
-  includeInbox?: boolean
-}): Promise<PowerToolboxLibrarySnapshot> {
+export async function loadPowerToolboxLibrarySnapshot(): Promise<PowerToolboxLibrarySnapshot> {
   const tree = await getFreshBookmarkTree()
   const extracted = extractBookmarkData(tree[0])
   const tagIndex = await loadBookmarkTagIndex()
 
-  let inboxState: InboxState | null = null
-  let inboxSettings: InboxSettings | null = null
-  if (options?.includeInbox) {
-    const [loadedInboxState, loadedInboxSettings] = await Promise.all([
-      loadInboxState().catch(() => null),
-      loadInboxSettings().catch(() => null)
-    ])
-    inboxState = loadedInboxState
-    inboxSettings = loadedInboxSettings
-  }
-
   return {
     extracted,
     tagIndex,
-    inboxState,
-    inboxSettings,
     loadedAt: Date.now()
   }
 }

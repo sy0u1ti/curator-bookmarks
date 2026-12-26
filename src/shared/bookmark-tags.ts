@@ -648,17 +648,15 @@ export async function upsertBookmarkTagRecords(
 }
 
 function updateBookmarkTagIndex(
-  updater: (index: BookmarkTagIndex) => BookmarkTagIndex
+  updater: (index: BookmarkTagIndex) => BookmarkTagIndex | Promise<BookmarkTagIndex>
 ): Promise<BookmarkTagIndex> {
-  const task = bookmarkTagIndexWriteQueue.then(async () => {
-    return withLocalStorageTransaction((transaction) => {
-      return updateBookmarkTagIndexInRepository((current) => {
-        const nextIndex = normalizeBookmarkTagIndex(updater(current))
-        assertBookmarkTagIndexWithinQuota(nextIndex)
-        return nextIndex
-      }, transaction)
-    })
-  })
+  const task = bookmarkTagIndexWriteQueue.then(() => withLocalStorageTransaction((transaction) => (
+    updateBookmarkTagIndexInRepository(async (current) => {
+      const nextIndex = normalizeBookmarkTagIndex(await updater(current))
+      assertBookmarkTagIndexWithinQuota(nextIndex)
+      return nextIndex
+    }, transaction)
+  )))
 
   bookmarkTagIndexWriteQueue = task.catch(() => {})
   return task
@@ -983,7 +981,8 @@ export async function setBookmarkManualMetadata(
 export async function addManualTagsToBookmarksDetailed(
   targets: Array<BookmarkTagTargetInput | string>,
   rawTags: unknown,
-  now = Date.now()
+  now = Date.now(),
+  filterTargets?: (targets: readonly ResolvedBookmarkTagTarget[]) => Promise<readonly ResolvedBookmarkTagTarget[]>
 ): Promise<AddManualTagsDetailedResult> {
   const tagsToAdd = normalizeBookmarkTags(rawTags)
   const resolvedTargets = deduplicateBookmarkTagTargets(targets)
@@ -1002,14 +1001,15 @@ export async function addManualTagsToBookmarksDetailed(
   let truncatedBookmarkIds: string[] = []
   let undoEntries: BookmarkTagMutationUndoEntry[] = []
 
-  const index = await updateBookmarkTagIndex((current) => {
+  const index = await updateBookmarkTagIndex(async (current) => {
+    const liveTargets = filterTargets ? await filterTargets(resolvedTargets) : resolvedTargets
     let nextRecords = current.records
     updatedBookmarkIds = []
     skippedBookmarkIds = []
     truncatedBookmarkIds = []
     undoEntries = []
 
-    for (const target of resolvedTargets) {
+    for (const target of liveTargets) {
       const existingRecord = current.records[target.bookmarkId]
       const url = target.url || existingRecord?.url || ''
       if (!url) {

@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { IDBFactory } from 'fake-indexeddb'
 import { setCuratorDataDbFailureForTest } from './repositories/curator-data-db.js'
+import { withLocalStorageTransaction } from './storage.js'
 import {
   __resetBookmarkTagRepositoryForTest,
   BOOKMARK_TAG_NOTES_LIMIT,
@@ -511,6 +512,48 @@ test('addManualTagsToBookmarksDetailed preserves AI tags, detects 12-tag truncat
   assert.equal(restored.records['near-1']?.manualUpdatedAt, 1100)
   assert.deepEqual(restored.records['full-1']?.manualTags, twelveTags)
   assert.equal(restored.records['fresh-1'], undefined)
+})
+
+test('addManualTagsToBookmarksDetailed filters targets inside the storage lock, right before committing', async () => {
+  setupIsolatedTagStorage()
+  const staying = { id: 'scope-stay', title: 'Stay', url: 'https://stay.example/' }
+  const leaving = { id: 'scope-leave', title: 'Leave', url: 'https://leave.example/' }
+  const inScope = new Set(['scope-stay', 'scope-leave'])
+  let releaseLock!: () => void
+  let lockEntered!: () => void
+  const entered = new Promise<void>((resolve) => { lockEntered = resolve })
+  const holder = withLocalStorageTransaction(() => new Promise<void>((resolve) => {
+    releaseLock = resolve
+    lockEntered()
+  }))
+  await entered
+
+  let filterRuns = 0
+  const pending = addManualTagsToBookmarksDetailed([staying, leaving], ['范围内'], 2000, async (targets) => {
+    filterRuns += 1
+    return targets.filter((target) => inScope.has(target.bookmarkId))
+  })
+  await new Promise((resolve) => setImmediate(resolve))
+  assert.equal(filterRuns, 0, 'the filter must wait for the lock instead of deciding early')
+  inScope.delete('scope-leave')
+  releaseLock()
+  await holder
+
+  const result = await pending
+  assert.equal(filterRuns, 1)
+  assert.deepEqual(result.updatedBookmarkIds, ['scope-stay'])
+  assert.deepEqual(result.undoEntries.map((entry) => entry.bookmarkId), ['scope-stay'])
+  const stored = await loadBookmarkTagIndex()
+  assert.deepEqual(stored.records['scope-stay']?.manualTags, ['范围内'])
+  assert.equal(stored.records['scope-leave'], undefined)
+
+  await assert.rejects(
+    addManualTagsToBookmarksDetailed([staying], ['读取失败'], 3000, async () => { throw new Error('scope-read-boom') }),
+    /scope-read-boom/
+  )
+  assert.deepEqual((await loadBookmarkTagIndex()).records['scope-stay']?.manualTags, ['范围内'])
+  const afterFailure = await addManualTagsToBookmarksDetailed([staying], ['队列仍可用'], 4000)
+  assert.deepEqual(afterFailure.updatedBookmarkIds, ['scope-stay'])
 })
 
 test('mergeBookmarkTagImport restore strategy overwrites newer manual tags and notes with snapshot and advances timestamps monotonically', () => {
