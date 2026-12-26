@@ -19,7 +19,6 @@ import {
   formatPickerToggleExpandAria,
   getOperableTabbableElements,
   isOperableTabbableElement,
-  revealRowInTree,
   T06_PICKER_CLEAR_SEARCH_ARIA,
   T06_PICKER_OPTION_DISABLED_REASON_BUSY,
   T06_PICKER_SR_FILTER_EMPTY
@@ -44,6 +43,18 @@ import type {
   FolderPickerKind,
   FolderPickerTreeOptionViewModel
 } from './folder-picker-results-types.js'
+
+/** Scrolls only the row's own tree so a focused row is visible, never the dialog or page. */
+function revealRowInTree(target: HTMLElement): void {
+  const tree = target.closest<HTMLElement>('[role="tree"]')
+  if (!tree) return
+  const viewport = tree.getBoundingClientRect()
+  const row = target.getBoundingClientRect()
+  const top = viewport.top + tree.clientTop
+  const bottom = top + tree.clientHeight
+  const delta = row.top < top ? row.top - top : row.bottom > bottom ? row.bottom - bottom : 0
+  if (delta) tree.scrollBy({ top: delta, behavior: 'instant' })
+}
 
 function getTreeDepthStyle(depth: number): CSSProperties {
   const normalizedDepth = Math.max(0, Number(depth) || 0)
