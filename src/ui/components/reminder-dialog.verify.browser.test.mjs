@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { EventEmitter, once } from 'node:events'
 import { existsSync } from 'node:fs'
 import { cp, readFile, writeFile } from 'node:fs/promises'
 import path from 'node:path'
@@ -13,10 +14,12 @@ import {
   REMINDERS_KEY,
   assertOnlyPlannedLeak,
   captureError,
+  evaluateInAllServiceWorkers,
   evaluateInServiceWorker,
   formatExpectedClock,
   makePendingReminder,
   openBookmarkReminderDialogFromNewtab,
+  probeBeforeContextClose,
   readRemindersState,
   seedNewtabState,
   sendProxyHttpGet,
@@ -26,6 +29,7 @@ import {
   withReminderSession,
   writeRemindersState
 } from './reminder-dialog-browser-harness.mjs'
+import { startLocalFixtureServer } from '../../../scripts/verify-real-run.mjs'
 
 const PREMATURE_LIFECYCLE_FRAGMENT = '已过期的提醒不会补发弹窗'
 const MANAGE_ALL_OPEN_FAILED =
@@ -46,16 +50,23 @@ const probeFetch = async ({ url, init }) => {
 }
 const BLOCKED = { blocked: true, error: 'TypeError' }
 
-test('T08a harness: a leak while the service worker starts is caught before any route is attached', async () => {
+/** Runs against a private copy of the build whose service worker executes extra code before the product code. */
+async function withServiceWorkerPrelude(prelude, fn) {
   const workDir = await createExclusiveIsolatedDir(process.cwd(), createIsolatedRunId('rd-start'))
   try {
     const distDir = path.join(workDir, 'dist')
     await cp(process.env.CURATOR_DIST_DIR || 'dist', distDir, { recursive: true })
     const loaderPath = path.join(distDir, 'service-worker-loader.js')
-    await writeFile(
-      loaderPath,
-      `globalThis.__bootProbe = fetch('https://startup-leak-t08a.invalid/boot', { signal: AbortSignal.timeout(15000) }).then(() => 'answered', (error) => error.name);\n${await readFile(loaderPath, 'utf8')}`
-    )
+    await writeFile(loaderPath, `${prelude};\n${await readFile(loaderPath, 'utf8')}`)
+    await fn(distDir)
+  } finally {
+    await cleanupIsolatedRunDir(workDir)
+  }
+}
+
+test('T08a harness: a leak while the service worker starts is caught before any route is attached', async () => {
+  const prelude = `globalThis.__bootProbe = fetch('https://startup-leak-t08a.invalid/boot', { signal: AbortSignal.timeout(15000) }).then(() => 'answered', (error) => error.name)`
+  await withServiceWorkerPrelude(prelude, async (distDir) => {
     let bootProbe = ''
     let completed = false
     const error = await captureError(() =>
@@ -68,9 +79,60 @@ test('T08a harness: a leak while the service worker starts is caught before any 
     )
     assert.deepEqual([bootProbe, completed], ['TypeError', true])
     assertOnlyPlannedLeak(error, { outbound: ['CONNECT startup-leak-t08a.invalid:443', 'https://startup-leak-t08a.invalid/boot'] })
+  })
+})
+
+test('T08a harness: service workers that are still calling extension APIs are stopped before the browser shuts down', async () => {
+  let spins = 0
+  const spinning = new EventEmitter()
+  const counter = await startLocalFixtureServer({
+    onFixtureRequest: (req) => {
+      if (req.url !== '/spin') return false
+      spins += 1
+      spinning.emit('spin')
+      return false
+    }
+  })
+  const origin = new URL(counter.url).origin
+  const prelude = `(function spin() { void chrome.storage.local.get('t08a-spin').then(() => fetch('${origin}/spin', { mode: 'no-cors', cache: 'no-store' })).finally(spin) })()`
+  try {
+    await withServiceWorkerPrelude(prelude, async (distDir) => {
+      const shutdown = {}
+      const error = await captureError(() =>
+        withReminderSession(async ({ context }) => {
+          if (spins === 0) await once(spinning, 'spin', { signal: AbortSignal.timeout(15_000) })
+          probeBeforeContextClose(context, async () => {
+            shutdown.workers = context.serviceWorkers().length
+            shutdown.before = spins
+            for (let turn = 0; turn < 200; turn += 1) assert.equal((await fetch(counter.url)).status, 200)
+            shutdown.during = spins - shutdown.before
+          })
+        }, { launchOverrides: { distDir } })
+      )
+      assert.equal(error, null, String(error?.message))
+      assert.ok(shutdown.before > 0, 'the workers must have been busy')
+      assert.ok(shutdown.during <= shutdown.workers, `only a request already in flight may land, got ${JSON.stringify(shutdown)}`)
+    })
   } finally {
-    await cleanupIsolatedRunDir(workDir)
+    await counter.close()
   }
+})
+
+test('T08a harness: a service worker that leaks and throws when the last page closes is still caught', async () => {
+  const leakUrl = 'https://onremoved-leak-t08a.invalid/bye'
+  const prelude = `chrome.tabs.onRemoved.addListener((_tabId, { isWindowClosing }) => { if (isWindowClosing) { void fetch('${leakUrl}').catch(() => {}); throw new Error('onremoved-failure-t08a') } }); globalThis.__armed = true; globalThis.__onArmed?.()`
+  await withServiceWorkerPrelude(prelude, async (distDir) => {
+    let armed = false
+    const error = await captureError(() =>
+      withReminderSession(async ({ context }) => {
+        assert.equal(context.pages().length, 1, 'the session must still own the page that closes the window')
+        await evaluateInAllServiceWorkers(context, () => globalThis.__armed ?? new Promise((resolve) => { globalThis.__onArmed = resolve }))
+        armed = true
+      }, { launchOverrides: { distDir } })
+    )
+    assert.equal(armed, true, String(error?.message))
+    assertOnlyPlannedLeak(error, { outbound: [leakUrl], runtime: [/onremoved-failure-t08a/, /^ +at chrome-extension:.*\/service-worker-loader\.js:1:/] })
+  })
 })
 
 test('T08a harness: a leak sent while the browser shuts down is caught after it has closed', async () => {

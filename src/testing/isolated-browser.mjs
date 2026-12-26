@@ -34,6 +34,9 @@ const DISABLED_BROWSER_FEATURES = [
   'CertificateTransparencyComponentUpdater'
 ].join(',')
 
+const PAGE_ALREADY_CLOSED_RE =
+  /Target page, context or browser has been closed|Target closed|Session closed|Connection closed/i
+
 function formatError(error) {
   return error instanceof Error ? error.message : String(error)
 }
@@ -261,7 +264,12 @@ export async function cleanupIsolatedRunDir(runDir) {
   }
 }
 
-async function closeContextAndWaitForExit(context) {
+/** page.close({ runBeforeUnload: true }) returns before the page is gone, so wait for the close event as well. */
+async function closePageAndWait(page) {
+  await Promise.all([page.waitForEvent('close'), page.close({ runBeforeUnload: true })])
+}
+
+async function closeContextAndWaitForExit(context, beforeContextClose = null) {
   const browser = typeof context.browser === 'function' ? context.browser() : null
   const waitForDisconnect =
     browser && typeof browser.isConnected === 'function' && browser.isConnected()
@@ -272,16 +280,31 @@ async function closeContextAndWaitForExit(context) {
       : Promise.resolve()
 
   const closeErrors = []
-  const pages = typeof context.pages === 'function' ? [...context.pages()] : []
-  for (const page of pages) {
-    if (typeof page.isClosed === 'function' && page.isClosed()) continue
+  const attempted = new Set()
+  const isPageClosed = (page) => typeof page.isClosed === 'function' && page.isClosed()
+  const nextOpenPage = () =>
+    typeof context.pages === 'function'
+      ? context.pages().find((page) => !attempted.has(page) && !isPageClosed(page))
+      : undefined
+  // Closing a page may open another one, so look again after each close and never retry a page.
+  for (let page = nextOpenPage(); page; page = nextOpenPage()) {
+    attempted.add(page)
     try {
-      await page.close({ runBeforeUnload: true })
+      await (beforeContextClose ? closePageAndWait(page) : page.close({ runBeforeUnload: true }))
     } catch (error) {
-      if (!(typeof page.isClosed === 'function' && page.isClosed())) {
-        closeErrors.push(`page close: ${formatError(error)}`)
-      }
+      if (isPageClosed(page) && PAGE_ALREADY_CLOSED_RE.test(formatError(error))) continue
+      closeErrors.push(`page close: ${formatError(error)}`)
     }
+  }
+
+  if (beforeContextClose) {
+    try {
+      await beforeContextClose()
+    } catch (error) {
+      closeErrors.push(`before context close: ${formatError(error)}`)
+    }
+    const latePage = nextOpenPage()
+    if (latePage) closeErrors.push(`page opened after the audited page closing: ${latePage.url()}`)
   }
 
   let contextCloseSucceeded = false
@@ -302,6 +325,7 @@ async function closeContextAndWaitForExit(context) {
 
 /**
  * Launches an isolated persistent browser context with the unpacked extension in dist/.
+ * beforeContextClose runs on every exit path, after the pages were closed and before the browser is.
  */
 export async function launchIsolatedExtensionContext({
   rootDir = process.cwd(),
@@ -320,6 +344,7 @@ export async function launchIsolatedExtensionContext({
   enableNetLog = false,
   extraArgs = [],
   onContextCreated = null,
+  beforeContextClose = null,
   onBeforeCleanup = null,
   log = console.warn,
   fileExists = isExistingFile,
@@ -419,7 +444,7 @@ export async function launchIsolatedExtensionContext({
       closed = true
       const closeErrors = []
       try {
-        await closeContextAndWaitForExit(context)
+        await closeContextAndWaitForExit(context, beforeContextClose)
       } catch (error) {
         closeErrors.push(formatError(error))
       }
@@ -460,7 +485,7 @@ export async function launchIsolatedExtensionContext({
     const cleanupErrors = []
     if (context) {
       try {
-        await closeContextAndWaitForExit(context)
+        await closeContextAndWaitForExit(context, beforeContextClose)
       } catch (closeError) {
         cleanupErrors.push(`context close: ${formatError(closeError)}`)
       }

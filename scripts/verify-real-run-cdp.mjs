@@ -7,7 +7,7 @@ function formatError(error) {
   return error instanceof Error ? error.message : String(error)
 }
 
-function withTimeout(promise, timeoutMs, label) {
+export function withTimeout(promise, timeoutMs, label) {
   return new Promise((resolve, reject) => {
     const timer = setTimeout(() => {
       reject(new Error(`${label} timed out after ${timeoutMs}ms`))
@@ -45,6 +45,8 @@ export function createServiceWorkerErrorMonitor(
   const workerInstallFailed = new WeakSet()
   const pendingInstalls = new Set()
   const seenErrorSet = new Set(runtimeErrors)
+  let suspendAttachedWorkers = async () => {}
+  let runningSuspension = null
 
   const recordUniqueError = (detail) => {
     if (!detail || seenErrorSet.has(detail)) return
@@ -152,6 +154,9 @@ export function createServiceWorkerErrorMonitor(
     const targetToSessionIds = new Map()
     const attachedTargetIds = new Set()
     const destroyedTargetIds = new Set()
+    const pausedResolvers = new Map()
+    const targetSessionIds = new Map()
+    const liveWorkers = new Map()
     let nextMessageId = 1
 
     const settlePendingEntry = (key, entry, error) => {
@@ -211,6 +216,7 @@ export function createServiceWorkerErrorMonitor(
     cdp.on('Target.targetDestroyed', ({ targetId } = {}) => {
       if (!targetId) return
       destroyedTargetIds.add(targetId)
+      liveWorkers.delete(targetId)
       rejectPendingForTarget(targetId, `Target destroyed (${targetId})`)
     })
 
@@ -235,7 +241,9 @@ export function createServiceWorkerErrorMonitor(
         else entry.resolve(msg.result)
         return
       }
-      if (msg.method === 'Runtime.consoleAPICalled' && msg.params?.type === 'error') {
+      if (msg.method === 'Debugger.paused') {
+        pausedResolvers.get(sessionId)?.()
+      } else if (msg.method === 'Runtime.consoleAPICalled' && msg.params?.type === 'error') {
         const text = (msg.params.args ?? []).map(formatCdpRemoteArg).join(' ')
         const parsed = parsePrefixedSwError(text)
         recordUniqueError(parsed ? parsed.detail : `service-worker console.error: ${text}`)
@@ -315,15 +323,82 @@ export function createServiceWorkerErrorMonitor(
       })
     }
 
+    /** A lost debugging session proves nothing, so only the browser's own target records count as destroyed. */
+    const isTargetDestroyed = async (targetId) => {
+      if (destroyedTargetIds.has(targetId)) return true
+      const { targetInfos } = await withTimeout(cdp.send('Target.getTargets'), cdpCommandTimeoutMs, 'CDP Target.getTargets')
+      return !targetInfos.some((info) => info.targetId === targetId)
+    }
+
+    const hasSession = (targetId) => sessionToTargetId.get(targetSessionIds.get(targetId)) === targetId
+
+    const pauseWorker = async (targetId) => {
+      const sessionId = targetSessionIds.get(targetId)
+      const assertSession = () => {
+        if (!hasSession(targetId)) throw new Error('worker has no debugging session')
+      }
+      assertSession()
+      const paused = new Promise((resolve) => pausedResolvers.set(sessionId, resolve))
+      // Events of pages that just closed reach the worker before this answer, so their handlers run first.
+      const answer = await sendToSession(sessionId, targetId, 'Runtime.evaluate', { expression: 'chrome.tabs.query({})', awaitPromise: true })
+      if (answer.exceptionDetails) throw new Error(`extension API refused before pause: ${formatCdpRemoteArg(answer.exceptionDetails.exception)}`)
+      await sendToSession(sessionId, targetId, 'Debugger.enable')
+      await sendToSession(sessionId, targetId, 'Debugger.pause')
+      const nextStatement = sendToSession(sessionId, targetId, 'Runtime.evaluate', { expression: '0' })
+      await Promise.race([paused, nextStatement.then(() => { throw new Error('worker kept running after Debugger.pause') })])
+      assertSession()
+    }
+
+    const reportUnlessDestroyed = async ({ targetId, url }, error) => {
+      liveWorkers.delete(targetId)
+      try {
+        if (await isTargetDestroyed(targetId)) return
+      } catch (lookupError) {
+        recordUniqueError(`service-worker target lookup failed (${url}): ${formatError(lookupError)}`)
+      }
+      recordUniqueError(`service-worker suspend failed (${url}): ${formatError(error)}`)
+    }
+
+    const suspendWorker = async (worker) => {
+      worker.suspended = true
+      try {
+        await pauseWorker(worker.targetId)
+      } catch (error) {
+        await reportUnlessDestroyed(worker, error)
+      }
+    }
+
+    /** Repeats until one look finds no new worker, no pending attach and no paused worker without its session. */
+    suspendAttachedWorkers = async () => {
+      for (;;) {
+        // No await may separate this check from the snapshot below, or a worker without its session slips in.
+        while (pendingInstalls.size > 0) await waitForPendingInstalls()
+        await Promise.all([...liveWorkers.values()].filter((worker) => !worker.suspended).map(suspendWorker))
+        try {
+          // The browser sends every earlier target event before this answer.
+          const { targetInfos } = await withTimeout(cdp.send('Target.getTargets'), cdpCommandTimeoutMs, 'CDP Target.getTargets')
+          for (const targetInfo of targetInfos) attachCdpTarget(targetInfo)
+        } catch (error) {
+          recordUniqueError(`service-worker suspend check failed: ${formatError(error)}`)
+        }
+        const lost = [...liveWorkers.values()].filter((worker) => worker.suspended && !hasSession(worker.targetId))
+        const settled = [...liveWorkers.values()].every((worker) => worker.suspended)
+        if (lost.length === 0 && settled && pendingInstalls.size === 0) return
+        await Promise.all(lost.map((worker) => reportUnlessDestroyed(worker, new Error('paused worker has no debugging session any more'))))
+      }
+    }
+
     const attachCdpTarget = (targetInfo) => {
       if (targetInfo?.type !== 'service_worker' || attachedTargetIds.has(targetInfo.targetId)) return
       attachedTargetIds.add(targetInfo.targetId)
+      liveWorkers.set(targetInfo.targetId, { targetId: targetInfo.targetId, url: targetInfo.url, suspended: false })
       const task = (async () => {
         const { sessionId } = await sendTargetAttach(targetInfo.targetId)
         if (destroyedTargetIds.has(targetInfo.targetId)) {
           throw new Error(`Target destroyed (${targetInfo.targetId})`)
         }
         sessionToTargetId.set(sessionId, targetInfo.targetId)
+        targetSessionIds.set(targetInfo.targetId, sessionId)
         if (!targetToSessionIds.has(targetInfo.targetId)) {
           targetToSessionIds.set(targetInfo.targetId, new Set())
         }
@@ -334,6 +409,7 @@ export function createServiceWorkerErrorMonitor(
         .catch((error) => {
           const message = formatError(error)
           if (isClosing() && CDP_CLOSED_ERROR_RE.test(message)) return
+          liveWorkers.delete(targetInfo.targetId)
           recordUniqueError(`service-worker cdp attach failed (${targetInfo.url}): ${message}`)
         })
         .finally(() => {
@@ -363,6 +439,15 @@ export function createServiceWorkerErrorMonitor(
     while (pendingInstalls.size > 0) {
       await Promise.all([...pendingInstalls])
     }
+  }
+
+  /**
+   * Halts every attached worker, so none can issue an extension API call that a closing browser refuses.
+   * Call it once all pages are closed: a worker halted earlier could no longer react to them.
+   */
+  const suspendWorkers = () => {
+    runningSuspension ??= suspendAttachedWorkers().finally(() => { runningSuspension = null })
+    return runningSuspension
   }
 
   const collect = async (context) => {
@@ -407,5 +492,5 @@ export function createServiceWorkerErrorMonitor(
     }
   }
 
-  return { attachWorker, attachBrowserCdp, waitForPendingInstalls, collect }
+  return { attachWorker, attachBrowserCdp, waitForPendingInstalls, suspendWorkers, collect }
 }

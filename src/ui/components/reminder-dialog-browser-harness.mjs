@@ -3,6 +3,7 @@ import http from 'node:http'
 import net from 'node:net'
 import { formatError, withIsolatedT19Session } from '../../options/t19-browser-harness.mjs'
 import { launchIsolatedExtensionContext } from '../../testing/isolated-browser.mjs'
+import { withTimeout } from '../../../scripts/verify-real-run-cdp.mjs'
 import { startLocalFixtureServer, startLocalOutboundBlockingProxy } from '../../../scripts/verify-real-run.mjs'
 
 export const REMINDERS_KEY = 'curatorBookmarkRemindersState'
@@ -17,6 +18,30 @@ export function formatExpectedClock(epochMs) {
 export async function evaluateInServiceWorker(context, pageFunction) {
   const worker = context.serviceWorkers()[0] ?? (await context.waitForEvent('serviceworker', { timeout: 15_000 }))
   return worker.evaluate(pageFunction)
+}
+
+/** Evaluates in every service worker; Playwright itself sets no deadline for that. */
+export async function evaluateInAllServiceWorkers(context, pageFunction, { timeoutMs = 15_000 } = {}) {
+  return Promise.all(context.serviceWorkers().map((worker) =>
+    withTimeout(worker.evaluate(pageFunction), timeoutMs, `service-worker evaluate (${worker.url()})`)
+  ))
+}
+
+/** Runs a probe right before the context closes; the real close always runs once and neither failure hides the other. */
+export function probeBeforeContextClose(context, probe) {
+  const closeContext = context.close.bind(context)
+  context.close = async (options) => {
+    const errors = []
+    for (const step of [probe, () => closeContext(options)]) {
+      try {
+        await step()
+      } catch (error) {
+        errors.push(error)
+      }
+    }
+    if (errors.length > 1) throw new AggregateError(errors, errors.map(formatError).join('\n'))
+    if (errors.length === 1) throw errors[0]
+  }
 }
 
 /** The probe runs once the shared launcher owns the browser, so its failure still closes and audits that browser. */
