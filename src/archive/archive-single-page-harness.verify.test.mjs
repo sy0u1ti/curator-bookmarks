@@ -76,13 +76,51 @@ test('T09a audit: port 1 stays forbidden whoever asks, and the report names sour
   ]) {
     const { urls, report } = await read([[eligibility, initiator, 'GET', -312], [root, initiator, 'POST', -312]])
     assert.deepEqual(urls, [eligibility, root], name)
-    assert.equal(report, `#1 initiator=${name} method=GET error=ERR_UNSAFE_PORT; #2 initiator=${name} method=POST error=ERR_UNSAFE_PORT`)
+    assert.equal(report, `#1 initiator=${name} method=GET error=ERR_UNSAFE_PORT annotation=unknown; #2 initiator=${name} method=POST error=ERR_UNSAFE_PORT annotation=unknown`)
   }
   const mixed = await read([[root, 'https://SECRET.example', 'GET', -312], [root, 'chrome-extension://SECRETid', undefined, undefined], [root, 'not an origin', 'SECRET method', -9]])
   assert.deepEqual(mixed.urls, [root])
-  assert.equal(mixed.report, '#1 initiator=web method=GET error=ERR_UNSAFE_PORT, initiator=extension method=unknown error=unknown, initiator=none method=unknown error=-9')
+  assert.equal(mixed.report, '#1 initiator=web method=GET error=ERR_UNSAFE_PORT annotation=unknown, initiator=extension method=unknown error=unknown annotation=unknown, initiator=none method=unknown error=-9 annotation=unknown')
   assert.deepEqual(await read([[eligibility, 'null', 'GET', -312]], null), { urls: [eligibility], report: 'unknown' }, 'a failed description must keep the finding')
   assert.deepEqual(await read([[`${fixtureOrigin}/article`, 'null', 'GET', 0]]), { urls: [], report: '' })
+}))
+
+test('T09a audit: the annotation only names a verified sender of that very request and never excuses it', () => withIsolatedTempDir('t09a-annotations', async (directory) => {
+  const file = path.join(directory, 'netlog.json')
+  const root = 'http://127.0.0.1:1/?cup2key=SECRET'
+  // Calculated separately with Chromium's published hash, so the harness cannot confirm its own mistake.
+  const [updateClient, blinkLoader, extensionManifest] = [54845618, 101845102, 5151071]
+  const begin = (value, id = 7) => ({ source: { id }, type: 3, phase: 1, params: { traffic_annotation: value } })
+  const classify = async (alive, { version = '156.0.8078.4', constants = {} } = {}) => {
+    let report = ''
+    await writeFile(file, JSON.stringify({
+      constants: { logEventTypes: { URL_REQUEST_START_JOB: 1, REQUEST_ALIVE: 3 }, netError: {}, clientInfo: { version }, ...constants },
+      events: [...alive, { source: { id: 7 }, type: 1, phase: 1, params: { url: root, initiator: 'not an origin', method: 'POST' } }]
+    }))
+    const urls = await readNetLogRequests(file, { browserEngine: 'chromium-fallback', expectedLocalUrl: null, isAllowed, report: (text) => { report = text } })
+    assert.deepEqual(urls, [root], 'the request stays forbidden whatever its annotation says')
+    assert.doesNotMatch(report, /SECRET|cup2key|127\.0|\d{4}/)
+    assert.match(report, /^#1 initiator=none method=POST error=unknown annotation=/, 'the other clues must survive')
+    return report.split('annotation=')[1]
+  }
+  assert.equal(await classify([begin(updateClient)]), 'update-client')
+  assert.equal(await classify([begin(updateClient), begin(updateClient), begin(blinkLoader, 8)]), 'update-client')
+  for (const value of [blinkLoader, extensionManifest]) assert.equal(await classify([begin(value)]), 'other')
+  for (const [label, alive, options] of [
+    ['missing event', []],
+    ['only another source', [begin(updateClient, 8)]],
+    ['conflict', [begin(updateClient), begin(blinkLoader)]],
+    ['one of two missing', [begin(updateClient), begin(undefined)]],
+    ['text', [begin(String(updateClient))]],
+    ['fraction', [begin(updateClient + 0.5)]],
+    ['null', [begin(null)]],
+    ['unlisted number', [begin(1)]],
+    ['end event', [{ ...begin(updateClient), phase: 2 }]],
+    ['no parameters', [{ ...begin(updateClient), params: undefined }]],
+    ['other version', [begin(updateClient)], { version: '157.0.1.1' }],
+    ['no version', [begin(updateClient)], { constants: { clientInfo: undefined } }],
+    ['no event type', [begin(updateClient), { ...begin(updateClient), type: undefined }], { constants: { logEventTypes: { URL_REQUEST_START_JOB: 1 } } }]
+  ]) assert.equal(await classify(alive, options), 'unknown', label)
 }))
 
 /** Node stands in for the browser and exits on the first Chromium switch, so this reads the real command line without starting one. */

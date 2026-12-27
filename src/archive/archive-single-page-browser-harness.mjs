@@ -101,6 +101,22 @@ export function isAllowedArchiveUrl(rawUrl, { fixtureOrigin, allowedFileUrls }) 
   return isAllowedRealRunUrl(rawUrl)
 }
 
+/** Annotation names checked against the Chromium source of exactly this version; component and extension updates share update_client. */
+const ANNOTATION_VERSION = '156.0.8078.4'
+const ANNOTATION_KINDS = new Map([
+  ['update_client', 'update-client'],
+  ...['blink_resource_loader', 'aim_eligibility_fetch', 'extension_manifest_fetcher', 'extension_crx_fetcher'].map((name) => [name, 'other'])
+].map(([name, kind]) => [[...name].reduce((hash, char) => (hash * 31 + char.charCodeAt(0)) % 138003713, 0), kind]))
+
+/** Only the begin events of the request's own source count; anything missing, conflicting or unverified stays unknown. */
+function classifyAnnotation({ constants, events }, sourceId) {
+  const aliveType = constants.logEventTypes.REQUEST_ALIVE
+  if (constants.clientInfo?.version !== ANNOTATION_VERSION || !Number.isInteger(aliveType)) return 'unknown'
+  const values = new Set(events.filter((event) => event.type === aliveType && event.phase === 1 && event.source?.id === sourceId)
+    .map((event) => event.params?.traffic_annotation))
+  return (values.size === 1 && ANNOTATION_KINDS.get([...values][0])) || 'unknown'
+}
+
 /** Says who started each listed request in fixed words only; an address, query, id or unexpected value never gets in. */
 function describeNetLogSources({ constants, events }, urls) {
   const startType = constants.logEventTypes.URL_REQUEST_START_JOB
@@ -117,7 +133,7 @@ function describeNetLogSources({ constants, events }, urls) {
     const starts = events.filter((event) => event.type === startType && event.phase === 1 && event.params?.url === url)
     const sources = starts.map(({ source, params }) => {
       const method = /^[A-Z]{1,10}$/.test(params.method) ? params.method : 'unknown'
-      return `initiator=${initiatorKind(params.initiator)} method=${method} error=${failures.get(source.id) ?? 'unknown'}`
+      return `initiator=${initiatorKind(params.initiator)} method=${method} error=${failures.get(source.id) ?? 'unknown'} annotation=${classifyAnnotation({ constants, events }, source.id)}`
     })
     return `#${index + 1} ${[...new Set(sources)].join(', ') || 'unknown'}`
   }).join('; ')

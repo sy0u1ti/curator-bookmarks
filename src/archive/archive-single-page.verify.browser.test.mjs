@@ -241,46 +241,106 @@ test('T09a: every permission answer, native download state, capture guard and pa
   } })
 })
 
+const UNSAFE_PORT_LEAK = 'http://127.0.0.1:1/async/folae'
+const LOCAL_LEAKS = ['http://127.0.0.1:9999/secret', 'https://localhost:4343/test', UNSAFE_PORT_LEAK]
+const PAGE_LEAK = 'https://page-leak.example.invalid/ping'
+const REDIRECT_LEAK = 'https://redirect-leak.example.invalid/landing'
+const SOCKET_LEAK = 'wss://ws-leak.example.invalid/socket'
+const WORKER_LEAK = 'https://sw-leak.example.invalid/ping'
+const BLOCKED_REQUEST = /^(console\.error\(|service-worker log\.error: ).*(Failed to load resource|blocked by CORS policy|WebSocket connection to)/s
+
+/** Accepts only the planned leaks: full addresses wherever they are visible, exact hosts on the proxy, and no unrelated error. */
+function checkPlannedLeaks(error) {
+  const channels = Object.fromEntries(error.errors.filter((item) => item.channel).map((item) => [item.channel, item.urls]))
+  const fromPage = [PAGE_LEAK, REDIRECT_LEAK, SOCKET_LEAK]
+  assert.deepEqual({ page: channels.page?.toSorted(), worker: channels.worker?.toSorted(), netlog: channels.netlog?.toSorted() }, {
+    page: [...LOCAL_LEAKS, ...fromPage].sort(),
+    worker: [...LOCAL_LEAKS, WORKER_LEAK].sort(),
+    netlog: [...LOCAL_LEAKS, ...fromPage, WORKER_LEAK].sort()
+  })
+  // Chromium refuses port 1 before it connects, so that port must never show up here.
+  const proxied = new Set(channels.proxy.map((entry) => {
+    const target = entry.replace(/^(CONNECT|UPGRADE) /, '')
+    return new URL(target.includes('://') ? target : `https://${target}`).host.replace(/:443$/, '')
+  }))
+  assert.deepEqual([...proxied].sort(), [
+    '127.0.0.1:9999', 'localhost:4343', 'page-leak.example.invalid', 'redirect-leak.example.invalid', 'sw-leak.example.invalid', 'ws-leak.example.invalid'
+  ])
+
+  const netlog = error.errors.find((item) => item.channel === 'netlog')
+  const sources = netlog.message.split('; sources: ')[1].split('; ')[netlog.urls.indexOf(UNSAFE_PORT_LEAK)].replace(/^#\d+ /, '').split(', ')
+  assert.deepEqual(sources.map((source) => source.replace(/ annotation=(other|unknown)$/, '')).sort(), [
+    'initiator=extension method=GET error=ERR_UNSAFE_PORT', 'initiator=web method=GET error=ERR_UNSAFE_PORT'
+  ])
+
+  const others = error.errors.filter((item) => !item.channel)
+  assert.equal(others.length, 1, 'only the browser messages about the blocked requests may accompany the leaks')
+  assert.match(others[0].message, /^Runtime errors: /)
+  for (const entry of others[0].message.replace('Runtime errors: ', '').split(/; (?=console\.error\(|pageerror\(|service-worker |proxy: )/)) {
+    assert.match(entry, BLOCKED_REQUEST)
+  }
+}
+
 test('T09a audit: real page, redirect, WebSocket, worker and other local requests are each caught on every channel', { timeout: 60_000 }, async (t) => {
-  const unsafePort = 'http://127.0.0.1:1/async/folae'
-  const locals = ['http://127.0.0.1:9999/secret', 'https://localhost:4343/test', unsafePort]
   const requestAll = (urls) => Promise.all(urls.map((url) => fetch(url).then(() => 'open', () => 'blocked')))
   let blocked
   await assert.rejects(runPregrantedArchiveAudit({ rootDir: ROOT_DIR, distDir: DIST_DIR, run: async ({ session, fixture }) => {
     const page = await session.context.newPage()
     await page.goto(`${fixture.origin}/app`)
-    const fromPage = await page.evaluate(requestAll, ['https://page-leak.example.invalid/ping', '/redirect-external', ...locals])
-    const socket = await page.evaluate(() => new Promise((resolve) => {
-      const connection = new WebSocket('wss://ws-leak.example.invalid/socket')
+    const fromPage = await page.evaluate(requestAll, [PAGE_LEAK, '/redirect-external', ...LOCAL_LEAKS])
+    const socket = await page.evaluate((url) => new Promise((resolve) => {
+      const connection = new WebSocket(url)
       connection.onerror = () => resolve('blocked')
       connection.onopen = () => resolve('open')
-    }))
-    const fromWorker = await session.context.serviceWorkers()[0].evaluate(requestAll, ['https://sw-leak.example.invalid/ping', ...locals])
+    }), SOCKET_LEAK)
+    const fromWorker = await session.context.serviceWorkers()[0].evaluate(requestAll, [WORKER_LEAK, ...LOCAL_LEAKS])
     blocked = [...fromPage, socket, ...fromWorker]
   } }), (error) => {
-    const hosts = Object.fromEntries(error.errors.filter((item) => item.channel).map((item) => [item.channel, [...new Set(item.urls.map((entry) => {
-      const target = entry.replace(/^(CONNECT|UPGRADE) /, '')
-      return new URL(target.includes('://') ? target : `https://${target}`).host.replace(/:443$/, '')
-    }))].sort()]))
-    t.diagnostic(JSON.stringify(hosts))
-    const proxied = ['127.0.0.1:9999', 'localhost:4343']
-    const local = ['127.0.0.1:1', ...proxied]
-    const fromPage = ['page-leak.example.invalid', 'redirect-leak.example.invalid', 'ws-leak.example.invalid']
-    const external = [...fromPage, 'sw-leak.example.invalid']
-    // Chromium refuses port 1 before it connects, so that request can never reach the proxy; the other three channels must see it.
-    assert.deepEqual(hosts, {
-      page: [...local, ...fromPage].sort(),
-      worker: [...local, 'sw-leak.example.invalid'].sort(),
-      proxy: [...proxied, ...external].sort(),
-      netlog: [...local, ...external].sort()
-    })
-    const netlog = error.errors.find((item) => item.channel === 'netlog')
-    const sources = netlog.message.split('; sources: ')[1].split('; ')[netlog.urls.indexOf(unsafePort)]
-    t.diagnostic(sources)
-    for (const initiator of ['web', 'extension']) assert.ok(sources.includes(`initiator=${initiator} method=GET error=ERR_UNSAFE_PORT`), sources)
+    checkPlannedLeaks(error)
+    t.diagnostic(error.errors.filter((item) => item.channel).map((item) => `${item.channel} ${item.urls.length}`).join(', '))
     return true
   })
   assert.deepEqual([...new Set(blocked)], ['blocked'])
+})
+
+test('T09a audit: one unplanned request beside the planned leaks still fails the counterexample', () => {
+  const planned = () => ({
+    page: [...LOCAL_LEAKS, PAGE_LEAK, REDIRECT_LEAK, SOCKET_LEAK],
+    worker: [...LOCAL_LEAKS, WORKER_LEAK],
+    proxy: ['http://127.0.0.1:9999/secret', ...['localhost', 'page-leak.example.invalid', 'redirect-leak.example.invalid', 'sw-leak.example.invalid', 'ws-leak.example.invalid']
+      .map((host) => `CONNECT ${host}:${host === 'localhost' ? 4343 : 443}`)],
+    netlog: [...LOCAL_LEAKS, PAGE_LEAK, REDIRECT_LEAK, SOCKET_LEAK, WORKER_LEAK],
+    sources: ['web', 'extension'].map((name) => `initiator=${name} method=GET error=ERR_UNSAFE_PORT annotation=unknown`),
+    others: ['Runtime errors: console.error(page): Failed to load resource: net::ERR_UNSAFE_PORT; service-worker log.error: blocked by CORS policy']
+  })
+  const report = (change = () => {}) => {
+    const leaks = planned()
+    change(leaks)
+    const sources = leaks.netlog.map((url, index) => `#${index + 1} ${url === UNSAFE_PORT_LEAK ? leaks.sources.join(', ') : 'unknown'}`).join('; ')
+    const channels = ['page', 'worker', 'proxy', 'netlog'].map((channel) =>
+      Object.assign(new Error(`Outbound requests on ${channel}: …${channel === 'netlog' ? `; sources: ${sources}` : ''}`), { channel, urls: leaks[channel] }))
+    return new AggregateError([...channels, ...leaks.others.map((message) => new Error(message))])
+  }
+  checkPlannedLeaks(report())
+  const root = 'http://127.0.0.1:1/'
+  const unplanned = {
+    'root path': (leaks) => leaks.netlog.push(root),
+    'root path with a query': (leaks) => leaks.netlog.push(`${root}?key=1`),
+    'planned path with a query': (leaks) => leaks.netlog.push(`${UNSAFE_PORT_LEAK}?key=1`),
+    'other path on a planned host': (leaks) => leaks.netlog.push('https://page-leak.example.invalid/other'),
+    'root path from the page': (leaks) => leaks.page.push(root),
+    'root path from the worker': (leaks) => leaks.worker.push(root),
+    'planned address asked twice by the page': (leaks) => leaks.page.push(UNSAFE_PORT_LEAK),
+    'port 1 on the proxy': (leaks) => leaks.proxy.push('CONNECT 127.0.0.1:1'),
+    'third sender of the planned address': (leaks) => leaks.sources.push('initiator=none method=POST error=ERR_UNSAFE_PORT annotation=unknown'),
+    'planned address sent by an updater': (leaks) => { leaks.sources[0] = leaks.sources[0].replace('unknown', 'update-client') },
+    'missing planned request': (leaks) => leaks.netlog.shift(),
+    'unrelated failure': (leaks) => leaks.others.push('browser close: failed'),
+    'unrelated page error': (leaks) => { leaks.others[0] += '; pageerror(page): Failed to load resource' }
+  }
+  for (const [label, change] of Object.entries(unplanned)) {
+    assert.throws(() => checkPlannedLeaks(report(change)), { name: 'AssertionError' }, label)
+  }
 })
 
 function fakeAudit({ emit = () => {}, netlog = [], runError, launchError, closeError } = {}) {
