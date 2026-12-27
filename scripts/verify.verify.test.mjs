@@ -147,6 +147,13 @@ test('runVerify runs all 6 stages in strict order and skips lint duplicate typec
   })
 })
 
+test('default verification uses the visible local gate and requires a space before starting', async () => {
+  const { scripts } = JSON.parse(await readFile(path.join(REPO_ROOT, 'package.json'), 'utf8'))
+  assert.equal(scripts.verify, scripts['verify:local'])
+  assert.equal(scripts.verify, 'node scripts/verify.mjs --local')
+  assert.equal(scripts['verify:isolated'], 'node scripts/verify.mjs --isolated')
+})
+
 test('visible local verification uses only the requested Ego space, never the standalone browser suites', async () => {
   await withFixtureWorkspace(async (rootDir) => {
     await writeFixtureFile(rootDir, ['scripts', 'verify-real-run.verify.test.mjs'], '')
@@ -168,6 +175,7 @@ test('visible local verification uses only the requested Ego space, never the st
     const local = await runLocalVerify({ ...options, space: 3 })
     assert.equal(local.ok, true)
     assert.ok(logs.some((line) => line.includes('not full verify')))
+    assert.ok(logs.some((line) => line.includes('verify:isolated') && line.includes('1 isolated browser files')))
     assert.ok(calls.some(([file]) => file.endsWith('unit.verify.test.mjs')))
     assert.ok(calls.some(([file]) => file.endsWith('check-worker-size.mjs')))
     assert.deepEqual(calls.filter(([file]) => file.endsWith('extension-bookmark-management-browser.test.mjs')), [

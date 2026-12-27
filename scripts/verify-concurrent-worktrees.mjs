@@ -122,7 +122,7 @@ function normalizeComparablePath(targetPath) {
 }
 
 /**
- * Creates two detached worktrees at HEAD, runs npm run verify concurrently in both, and cleans up.
+ * Creates two detached worktrees at HEAD, runs npm run verify:isolated concurrently in both, and cleans up.
  */
 export async function runConcurrentWorktreesVerify({
   repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..'),
@@ -175,8 +175,8 @@ export async function runConcurrentWorktreesVerify({
       await writeFile(wt.sentinelPath, wt.sentinelContent, 'utf8')
     }
 
-    log('[verify-concurrency] starting concurrent npm run verify in wt-a and wt-b')
-    const invocation = resolveNpmCommand(['run', 'verify'], env)
+    log('[verify-concurrency] starting concurrent npm run verify:isolated in wt-a and wt-b')
+    const invocation = resolveNpmCommand(['run', 'verify:isolated'], env)
     const settled = await Promise.allSettled(
       worktrees.map(async (wt) => {
         const startedAt = Date.now()
@@ -205,7 +205,7 @@ export async function runConcurrentWorktreesVerify({
       const value = outcome.value
       if (value.code !== 0) {
         const detail = [value.stdout.trim(), value.stderr.trim()].filter(Boolean).join('\n')
-        runFailures.push(`[${wt.label}] npm run verify failed (exit ${value.code}):\n${detail}`)
+        runFailures.push(`[${wt.label}] npm run verify:isolated failed (exit ${value.code}):\n${detail}`)
         continue
       }
       results.push(value)

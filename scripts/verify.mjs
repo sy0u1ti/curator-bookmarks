@@ -314,7 +314,7 @@ function createVerifyStages({
         if (code !== 0) return code
 
         if (space) {
-          log(`[verify] CI only: verify-real-run.verify.test.mjs, ${browserTests.length} isolated browser files, verify-real-run.mjs`)
+          log(`[verify] Optional verify:isolated (not run): verify-real-run.verify.test.mjs, ${browserTests.length} isolated browser files, verify-real-run.mjs`)
           return 0
         }
         const browserEnv = { ...env, CURATOR_HEADLESS: '1' }
@@ -376,7 +376,7 @@ export async function runVerify(options = {}) {
 export async function runLocalVerify({ space, log = console.log, ...options } = {}) {
   if (!Number.isSafeInteger(space) || space < 1) throw new Error('Expected --space <Ego TaskSpace id>')
   const localLog = (line) => log(line.replace('[verify]', '[verify:local]'))
-  localLog('[verify] Curator QA in Ego TaskSpace ' + space + ' (not full verify)')
+  localLog('[verify] Curator QA in Ego TaskSpace ' + space + ' (local gate, not full verify:isolated)')
   return runStages(createVerifyStages({ ...options, log: localLog }, space), { log: localLog })
 }
 
@@ -390,13 +390,13 @@ function isMainModule() {
 
 async function main(args) {
   const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
-  const local = args[0] === '--local'
-  if (args.length && !(local && args.length === 3 && args[1] === '--space')) {
-    throw new Error('Use npm run verify or npm run verify:local -- --space <id>')
+  const local = args[0] === '--local' && args.length === 3 && args[1] === '--space'
+  if (!local && !(args.length === 1 && args[0] === '--isolated')) {
+    throw new Error('Use npm run verify -- --space <Ego TaskSpace id>')
   }
   const space = local ? parseEgoSpaceArg(args) : null
   const dist = path.join(repoRoot, 'dist')
-  if (existsSync(dist) && (lstatSync(dist).isSymbolicLink() || (local && !lstatSync(path.join(repoRoot, '.git')).isFile()))) {
+  if (existsSync(dist) && (lstatSync(dist).isSymbolicLink() || !lstatSync(path.join(repoRoot, '.git')).isFile())) {
     throw new Error('Refusing to overwrite dist. Run in a separate Git worktree.')
   }
   if (!existsSync(path.join(repoRoot, 'node_modules', 'typescript', 'bin', 'tsc'))) {
