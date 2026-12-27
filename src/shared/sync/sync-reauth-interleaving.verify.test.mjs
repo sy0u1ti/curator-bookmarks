@@ -386,50 +386,44 @@ for (const type of ['google-drive', 'dropbox']) {
     ...['text', 7, ['name']].map(value => [{ account: name(value) }, unreadable]),
   ]
 
-  test(`${type}: a malformed login response changes nothing, with the same or another client`, async () => {
-    await withEngine(async ({ engine, stored, control, seed }) => {
-      seed({ target: profile(type, 'target'), sibling: profile(type, 'sibling') })
-      const before = structuredClone(stored)
-      const settings = await engine.getOAuthSettings()
-      const { set } = chrome.storage.local
-      const writes = []
-      chrome.storage.local.set = async (values) => { writes.push(Object.keys(values)); return set(values) }
-      for (const [response, message] of malformed) {
-        for (const client of [undefined, { clientId: 'custom', ...secret }]) {
-          for (const id of ['target', undefined]) {
-            Object.assign(control, { token: {}, account: {} }, response)
-            await assert.rejects(engine.authorize(type, client, id), { message }, JSON.stringify(response))
-          }
-        }
+  /** Tries every client and profile on a fresh engine and compares all effects at once, so a failure shows what each one stored. */
+  const assertRefused = async (response, message) => {
+    const effects = []
+    const expected = []
+    const stores = []
+    for (const client of [undefined, { clientId: 'custom', ...secret }]) {
+      for (const id of ['target', undefined]) {
+        await withEngine(async ({ engine, stored, control, read, seed, kicks }) => {
+          seed({ target: profile(type, 'target'), sibling: profile(type, 'sibling') })
+          const before = structuredClone(stored)
+          const settings = await engine.getOAuthSettings()
+          const kicked = kicks()
+          const { set } = chrome.storage.local
+          const writes = []
+          chrome.storage.local.set = async (values) => { writes.push(Object.keys(values)); return set(values) }
+          const describe = (status, reason) => JSON.stringify({
+            client: client?.clientId ?? 'same', profile: id ?? 'new', status, reason, writes,
+            target: [read().target.refreshToken, read().target.username, read().target.error], sibling: read().sibling.refreshToken,
+            storedClient: stored[CLIENTS]?.[type].clientId ?? null, kicks: kicks() - kicked,
+          })
+          expected.push(describe('rejected', message))
+          Object.assign(control, response)
+          const [login] = await Promise.allSettled([engine.authorize(type, client, id)])
+          effects.push(describe(login.status, login.reason?.message))
+          stores.push([[structuredClone(stored), await engine.getOAuthSettings()], [before, settings]])
+        })
       }
-      assert.deepEqual(writes, [])
-      assert.deepEqual(stored, before)
-      assert.deepEqual(await engine.getOAuthSettings(), settings, 'the client in use must not change')
-    })
-  })
+    }
+    assert.deepEqual(effects, expected)
+    for (const [after, before] of stores) assert.deepEqual(after, before, 'nothing stored and no client in use may change')
+  }
+
+  for (const [response, message] of malformed) {
+    test(`${type}: a malformed login response ${JSON.stringify(response)} changes nothing, with the same or another client`, () => assertRefused(response, message))
+  }
 
   for (const accountBody of [null, [], [{ user: {}, name: {} }], 'text', '', true, false, 7, 0]) {
-    test(`${type}: an account answer of ${JSON.stringify(accountBody)} instead of an object changes nothing`, async () => {
-      await withEngine(async ({ engine, stored, control, seed, kicks }) => {
-        seed({ target: profile(type, 'target'), sibling: profile(type, 'sibling') })
-        const before = structuredClone(stored)
-        const settings = await engine.getOAuthSettings()
-        const kicked = kicks()
-        const { set } = chrome.storage.local
-        const writes = []
-        chrome.storage.local.set = async (values) => { writes.push(Object.keys(values)); return set(values) }
-        Object.assign(control, { accountBody })
-        for (const client of [undefined, { clientId: 'custom', ...secret }]) {
-          for (const id of ['target', undefined]) {
-            const [login] = await Promise.allSettled([engine.authorize(type, client, id)])
-            assert.deepEqual([login.status, login.reason?.message, writes], ['rejected', unreadable, []], `client ${client?.clientId}, profile ${id}`)
-          }
-        }
-        assert.deepEqual(stored, before)
-        assert.deepEqual(await engine.getOAuthSettings(), settings, 'the client in use must not change')
-        assert.equal(kicks(), kicked, 'a refused login must not start the scheduler')
-      })
-    })
+    test(`${type}: an account answer of ${JSON.stringify(accountBody)} instead of an object changes nothing`, () => assertRefused({ accountBody }, unreadable))
   }
 
   test(`${type}: a login without a display name is valid`, async () => {
