@@ -101,7 +101,29 @@ export function isAllowedArchiveUrl(rawUrl, { fixtureOrigin, allowedFileUrls }) 
   return isAllowedRealRunUrl(rawUrl)
 }
 
-export async function readNetLogRequests(netLogPath, { browserEngine, expectedLocalUrl, isAllowed }) {
+/** Says who started each listed request in fixed words only; an address, query, id or unexpected value never gets in. */
+function describeNetLogSources({ constants, events }, urls) {
+  const startType = constants.logEventTypes.URL_REQUEST_START_JOB
+  const errorNames = new Map(Object.entries(constants.netError).map(([name, code]) => [code, name.match(/ERR_[A-Z0-9_]+$/)?.[0]]))
+  const failures = new Map(events.filter((event) => Number.isInteger(event.params?.net_error) && event.params.net_error !== 0)
+    .map((event) => [event.source.id, errorNames.get(event.params.net_error) ?? event.params.net_error]))
+  const initiatorKind = (initiator) => {
+    if (typeof initiator !== 'string') return 'unknown'
+    if (initiator === 'not an origin') return 'none'
+    if (initiator === 'null') return 'opaque'
+    return /^https?:/.test(initiator) ? 'web' : initiator.startsWith('chrome-extension:') ? 'extension' : 'other'
+  }
+  return urls.map((url, index) => {
+    const starts = events.filter((event) => event.type === startType && event.phase === 1 && event.params?.url === url)
+    const sources = starts.map(({ source, params }) => {
+      const method = /^[A-Z]{1,10}$/.test(params.method) ? params.method : 'unknown'
+      return `initiator=${initiatorKind(params.initiator)} method=${method} error=${failures.get(source.id) ?? 'unknown'}`
+    })
+    return `#${index + 1} ${[...new Set(sources)].join(', ') || 'unknown'}`
+  }).join('; ')
+}
+
+export async function readNetLogRequests(netLogPath, { browserEngine, expectedLocalUrl, isAllowed, report = () => {} }) {
   const netlog = JSON.parse(await readFile(netLogPath, 'utf8'))
   const forbidden = new Set(parseNetLogOutboundRequests(netlog, {
     allowEgoLiteBuiltInUpdateProbe: browserEngine === 'ego-lite', expectedLocalUrl
@@ -113,15 +135,34 @@ export async function readNetLogRequests(netLogPath, { browserEngine, expectedLo
     // The shared parser accepts every loopback address, so those are judged again against the exact fixture origin.
     if (started.has(event.source?.id) && typeof url === 'string' && isAllowedRealRunUrl(url)) forbidden.add(url)
   }
-  return [...forbidden].filter((url) => !isAllowed(url))
+  const urls = [...forbidden].filter((url) => !isAllowed(url))
+  if (urls.length) {
+    let sources = 'unknown'
+    try {
+      sources = describeNetLogSources(netlog, urls)
+    } catch {
+      // The finding itself must survive a log whose details cannot be described.
+    }
+    report(sources)
+  }
+  return urls
 }
 
-/** Turns off the browser's own download reputation upload in the disposable profile, so any outbound request left is a real leak. */
-const chromiumLauncher = {
+/** Chromium only obeys the last feature list, so the shared launcher's list drops the AimEnabled entry of Playwright's own one. */
+function keepAimDisabled(args) {
+  const last = args.findLastIndex((arg) => arg.startsWith('--disable-features='))
+  if (last === -1 || args[last].split(/[=,]/).includes('AimEnabled')) return args
+  return args.with(last, `${args[last]},AimEnabled`)
+}
+
+/** Turns off the browser's own download reputation upload and AI mode check in the disposable profile, so any outbound request left is a real leak. */
+export const chromiumLauncher = {
   launchPersistentContext: async (profileDir, options) => {
     await mkdir(path.join(profileDir, 'Default'), { recursive: true })
     await writeFile(path.join(profileDir, 'Default', 'Preferences'), JSON.stringify({ safebrowsing: { enabled: false, enhanced: false } }))
-    return chromium.launchPersistentContext(profileDir, { ...options, downloadsPath: path.join(path.dirname(profileDir), 'downloads') })
+    return chromium.launchPersistentContext(profileDir, {
+      ...options, args: keepAimDisabled(options.args), downloadsPath: path.join(path.dirname(profileDir), 'downloads')
+    })
   }
 }
 
@@ -137,6 +178,7 @@ export async function runArchiveAudit({
   createSwMonitor = createServiceWorkerErrorMonitor
 }) {
   const outbound = Object.fromEntries(CHANNELS.map((channel) => [channel, []]))
+  let netLogSources = ''
   const observed = { page: new Set(), worker: new Set() }
   const allowedFileUrls = new Set()
   const runtimeErrors = []
@@ -199,7 +241,8 @@ export async function runArchiveAudit({
         outbound.netlog.push(...await readNetLog(netLogPath, {
           browserEngine: browser?.engine,
           expectedLocalUrl: observed.worker.has(fixture.probeUrl) ? fixture.probeUrl : null,
-          isAllowed
+          isAllowed,
+          report: (sources) => { netLogSources = `; sources: ${sources}` }
         }))
       })
     })
@@ -213,7 +256,8 @@ export async function runArchiveAudit({
   if (proxy) await attempt('proxy close', () => proxy.close())
   for (const channel of CHANNELS) {
     if (outbound[channel].length) {
-      errors.push(Object.assign(new Error(`Outbound requests on ${channel}: ${JSON.stringify(outbound[channel])}`), { channel, urls: outbound[channel] }))
+      const sources = channel === 'netlog' ? netLogSources : ''
+      errors.push(Object.assign(new Error(`Outbound requests on ${channel}: ${JSON.stringify(outbound[channel])}${sources}`), { channel, urls: outbound[channel] }))
     }
   }
   if (runtimeErrors.length) errors.push(new Error(`Runtime errors: ${runtimeErrors.join('; ')}`))

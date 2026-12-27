@@ -242,7 +242,8 @@ test('T09a: every permission answer, native download state, capture guard and pa
 })
 
 test('T09a audit: real page, redirect, WebSocket, worker and other local requests are each caught on every channel', { timeout: 60_000 }, async (t) => {
-  const locals = ['http://127.0.0.1:9999/secret', 'https://localhost:4343/test']
+  const unsafePort = 'http://127.0.0.1:1/async/folae'
+  const locals = ['http://127.0.0.1:9999/secret', 'https://localhost:4343/test', unsafePort]
   const requestAll = (urls) => Promise.all(urls.map((url) => fetch(url).then(() => 'open', () => 'blocked')))
   let blocked
   await assert.rejects(runPregrantedArchiveAudit({ rootDir: ROOT_DIR, distDir: DIST_DIR, run: async ({ session, fixture }) => {
@@ -262,10 +263,21 @@ test('T09a audit: real page, redirect, WebSocket, worker and other local request
       return new URL(target.includes('://') ? target : `https://${target}`).host.replace(/:443$/, '')
     }))].sort()]))
     t.diagnostic(JSON.stringify(hosts))
-    const local = ['127.0.0.1:9999', 'localhost:4343']
+    const proxied = ['127.0.0.1:9999', 'localhost:4343']
+    const local = ['127.0.0.1:1', ...proxied]
     const fromPage = ['page-leak.example.invalid', 'redirect-leak.example.invalid', 'ws-leak.example.invalid']
-    const all = [...local, ...fromPage, 'sw-leak.example.invalid'].sort()
-    assert.deepEqual(hosts, { page: [...local, ...fromPage].sort(), worker: [...local, 'sw-leak.example.invalid'].sort(), proxy: all, netlog: all })
+    const external = [...fromPage, 'sw-leak.example.invalid']
+    // Chromium refuses port 1 before it connects, so that request can never reach the proxy; the other three channels must see it.
+    assert.deepEqual(hosts, {
+      page: [...local, ...fromPage].sort(),
+      worker: [...local, 'sw-leak.example.invalid'].sort(),
+      proxy: [...proxied, ...external].sort(),
+      netlog: [...local, ...external].sort()
+    })
+    const netlog = error.errors.find((item) => item.channel === 'netlog')
+    const sources = netlog.message.split('; sources: ')[1].split('; ')[netlog.urls.indexOf(unsafePort)]
+    t.diagnostic(sources)
+    for (const initiator of ['web', 'extension']) assert.ok(sources.includes(`initiator=${initiator} method=GET error=ERR_UNSAFE_PORT`), sources)
     return true
   })
   assert.deepEqual([...new Set(blocked)], ['blocked'])
