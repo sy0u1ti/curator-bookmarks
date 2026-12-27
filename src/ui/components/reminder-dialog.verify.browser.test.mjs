@@ -121,18 +121,55 @@ test('T08a harness: service workers that are still calling extension APIs are st
 test('T08a harness: a service worker that leaks and throws when the last page closes is still caught', async () => {
   const leakUrl = 'https://onremoved-leak-t08a.invalid/bye'
   const prelude = `chrome.tabs.onRemoved.addListener((_tabId, { isWindowClosing }) => { if (isWindowClosing) { void fetch('${leakUrl}').catch(() => {}); throw new Error('onremoved-failure-t08a') } }); globalThis.__armed = true; globalThis.__onArmed?.()`
-  await withServiceWorkerPrelude(prelude, async (distDir) => {
-    let armed = false
-    const error = await captureError(() =>
-      withReminderSession(async ({ context }) => {
-        assert.equal(context.pages().length, 1, 'the session must still own the page that closes the window')
-        await evaluateInAllServiceWorkers(context, () => globalThis.__armed ?? new Promise((resolve) => { globalThis.__onArmed = resolve }))
-        armed = true
-      }, { launchOverrides: { distDir } })
-    )
-    assert.equal(armed, true, String(error?.message))
-    assertOnlyPlannedLeak(error, { outbound: [leakUrl], runtime: [/onremoved-failure-t08a/, /^ +at chrome-extension:.*\/service-worker-loader\.js:1:/] })
+  // Receipts only explain a failure; they never decide whether the leak was caught.
+  const clues = { registered: [], afterPause: null, receipts: [] }
+  let phase = 'running'
+  const counter = await startLocalFixtureServer({
+    onFixtureRequest: (req, res) => {
+      const { pathname, searchParams } = new URL(req.url, 'http://127.0.0.1')
+      if (pathname !== '/receipt') return false
+      clues.receipts.push({ ...Object.fromEntries(searchParams), arrived: phase })
+      res.writeHead(204).end()
+      return true
+    }
   })
+  const receiptPrelude = `globalThis.__worker = crypto.randomUUID().slice(0, 8); globalThis.__receipts = []; globalThis.__sendReceipt = (fields) => { __receipts.push(fetch('${new URL(counter.url).origin}/receipt?' + new URLSearchParams({ worker: __worker, ...fields }), { mode: 'no-cors', cache: 'no-store' }).catch(() => {})) }; chrome.tabs.onRemoved.addListener((tabId, { windowId, isWindowClosing }) => { __sendReceipt({ event: 'removed', tabId, windowId, isWindowClosing }) })`
+  const describeClues = () => {
+    const isRegistered = ({ worker, tabId }) => clues.registered.some((entry) => entry.worker === worker && entry.tabs.some(([id]) => String(id) === tabId))
+    const receipts = clues.receipts.slice(0, 20).map((receipt) => (receipt.event === 'removed' ? { ...receipt, wasLastTab: isRegistered(receipt) } : receipt))
+    return `Clues, not a verdict (a missing receipt does not prove that a worker is gone): ${JSON.stringify({ ...clues, receipts, receiptCount: clues.receipts.length })}`
+  }
+  try {
+    await withServiceWorkerPrelude(`${receiptPrelude}; ${prelude}`, async (distDir) => {
+      let armed = false
+      const error = await captureError(() =>
+        withReminderSession(async ({ context }) => {
+          assert.equal(context.pages().length, 1, 'the session must still own the page that closes the window')
+          await evaluateInAllServiceWorkers(context, () => globalThis.__armed ?? new Promise((resolve) => { globalThis.__onArmed = resolve }))
+          armed = true
+          clues.registered = await evaluateInAllServiceWorkers(context, async () => {
+            const tabs = await chrome.tabs.query({})
+            globalThis.__sendReceipt({ event: 'armed' })
+            await Promise.all(globalThis.__receipts)
+            return { worker: globalThis.__worker, tabs: tabs.map(({ id, windowId }) => [id, windowId]) }
+          })
+          probeBeforeContextClose(context, async () => {
+            phase = 'after-pause'
+            clues.afterPause = { workers: context.serviceWorkers().length, pages: context.pages().length }
+          })
+          phase = 'closing'
+        }, { launchOverrides: { distDir } })
+      )
+      try {
+        assert.equal(armed, true, String(error?.message))
+        assertOnlyPlannedLeak(error, { outbound: [leakUrl], runtime: [/onremoved-failure-t08a/, /^ +at chrome-extension:.*\/service-worker-loader\.js:1:/] })
+      } catch (failure) {
+        throw new Error(`${failure.message}\n${describeClues()}`, { cause: failure })
+      }
+    })
+  } finally {
+    await counter.close()
+  }
 })
 
 test('T08a harness: a leak sent while the browser shuts down is caught after it has closed', async () => {
