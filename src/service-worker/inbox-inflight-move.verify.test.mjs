@@ -4,6 +4,7 @@ import path from 'node:path'
 import { beforeEach, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { build } from 'esbuild'
+import { importTestBundle } from '../testing/import-test-bundle.mjs'
 
 const worktreeRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..')
 
@@ -23,8 +24,7 @@ async function loadTsModules(entryRelPaths) {
     format: 'esm',
     platform: 'node'
   })
-  const encoded = Buffer.from(result.outputFiles[0].text, 'utf8').toString('base64')
-  const imported = await import(`data:text/javascript;base64,${encoded}`)
+  const imported = await importTestBundle(result.outputFiles[0].text, import.meta.url)
   return imported.modules
 }
 

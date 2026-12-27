@@ -12,6 +12,7 @@ import {
   discoverVerifyTests,
   resolveNpmCommand,
   runCommand,
+  runLocalVerify,
   runStages,
   runVerify,
   toPosixRelative
@@ -120,8 +121,10 @@ test('runVerify runs all 6 stages in strict order and skips lint duplicate typec
     )
     assert.deepEqual(invocations[3].args.slice(-2), ['run', 'typecheck'])
     assert.deepEqual(invocations[4].args.slice(-2), ['run', 'build'])
-    assert.deepEqual(invocations[5].args.slice(-1), ['test'])
+    assert.deepEqual(invocations[5].args.slice(-2), ['run', 'test:core'])
     assert.deepEqual(invocations[6].args.slice(-2), ['run', 'test:search'])
+    assert.equal(logs.filter((line) => line.startsWith('[verify] stage time:')).length, 6)
+    assert.ok(logs.some((line) => /^\[verify\] total time: \d+ms$/.test(line)))
     assert.equal(
       toPosixRelative(fixtureRoot, invocations[7].args[0]),
       'scripts/verify-real-run.mjs'
@@ -141,6 +144,142 @@ test('runVerify runs all 6 stages in strict order and skips lint duplicate typec
     assert.ok(invocations[10].args.includes('--noUnusedLocals'))
     assert.ok(invocations[10].args.includes('--noUnusedParameters'))
     assert.equal(path.basename(invocations[11].args[0]), 'knip.js')
+  })
+})
+
+test('visible local verification uses only the requested Ego space, never the standalone browser suites', async () => {
+  await withFixtureWorkspace(async (rootDir) => {
+    await writeFixtureFile(rootDir, ['scripts', 'verify-real-run.verify.test.mjs'], '')
+    await writeFixtureFile(rootDir, ['src', 'unit.verify.test.mjs'], '')
+    await writeFixtureFile(rootDir, ['src', 'full.verify.browser.test.mjs'], '')
+    const calls = []
+    const logs = []
+    const options = {
+      rootDir,
+      log: (line) => logs.push(line),
+      exec: async (command, args) => {
+        if (args.at(-1) === 'build') await writeCleanManifest(rootDir)
+        calls.push(args)
+        return { code: 0 }
+      }
+    }
+    await assert.rejects(runLocalVerify(options), /--space/)
+    assert.equal(calls.length, 0)
+    const local = await runLocalVerify({ ...options, space: 3 })
+    assert.equal(local.ok, true)
+    assert.ok(logs.some((line) => line.includes('not full verify')))
+    assert.ok(calls.some(([file]) => file.endsWith('unit.verify.test.mjs')))
+    assert.ok(calls.some(([file]) => file.endsWith('check-worker-size.mjs')))
+    assert.deepEqual(calls.filter(([file]) => file.endsWith('extension-bookmark-management-browser.test.mjs')), [
+      [path.join(rootDir, 'src', 'extension-bookmark-management-browser.test.mjs'), '--space', '3', '--temporary-output']
+    ])
+    const isolated = ['verify-real-run.verify.test.mjs', 'full.verify.browser.test.mjs', 'verify-real-run.mjs']
+    for (const name of isolated) assert.equal(calls.some(([file]) => file.endsWith(name)), false)
+    calls.length = 0
+    const full = await runVerify(options)
+    assert.equal(full.ok, true)
+    for (const name of isolated) assert.equal(calls.filter(([file]) => file.endsWith(name)).length, 1)
+  })
+})
+
+test('an unavailable or user-controlled space fails before the build or QA installation', async () => {
+  await withFixtureWorkspace(async (rootDir) => {
+    await mkdir(path.join(rootDir, 'src'))
+    for (const unavailableAt of [1, 2]) {
+      let checks = 0
+      const commands = []
+      const result = await runLocalVerify({
+        rootDir,
+        space: 37,
+        log: () => {},
+        exec: async (_command, args) => {
+          commands.push(args)
+          if (args[0] === 'nodejs') {
+            assert.match(args[2], /listTaskSpaces/)
+            assert.match(args[2], /37/)
+            assert.match(args[2], /ownership/)
+            if (++checks === unavailableAt) return { code: 5 }
+          }
+          if (args.at(-1) === 'build') await writeCleanManifest(rootDir)
+          return { code: 0 }
+        }
+      })
+      assert.equal(result.exitCode, 5)
+      assert.equal(checks, unavailableAt)
+      assert.equal(commands[0][0], 'nodejs')
+      assert.equal(commands.at(-1)[0], 'nodejs')
+      assert.equal(commands.some(([file]) => file.endsWith('extension-bookmark-management-browser.test.mjs')), false)
+      if (unavailableAt === 1) assert.equal(commands.length, 1)
+    }
+  })
+})
+
+test('core, search and independent gate suites overlap but finish before browser work', async () => {
+  await withFixtureWorkspace(async (rootDir) => {
+    await writeFixtureFile(rootDir, ['scripts', 'rules.verify.test.mjs'], '')
+    await writeFixtureFile(rootDir, ['src', 'full.verify.browser.test.mjs'], '')
+    const running = new Set()
+    let overlap = 0
+    const result = await runVerify({
+      rootDir,
+      testWorkers: 3,
+      log: () => {},
+      exec: async (_command, args) => {
+        if (args.at(-1) === 'build') await writeCleanManifest(rootDir)
+        const name = path.basename(args.at(-1))
+        if (['test:core', 'test:search', 'rules.verify.test.mjs'].includes(name)) {
+          running.add(name)
+          overlap = Math.max(overlap, running.size)
+          await new Promise((resolve) => setImmediate(resolve))
+          running.delete(name)
+        }
+        if (name === 'full.verify.browser.test.mjs') assert.equal(running.size, 0)
+        return { code: 0 }
+      }
+    })
+    assert.equal(result.ok, true)
+    assert.equal(overlap, 3)
+  })
+})
+
+test('parallel browser tests stop assigning work on failure and drain in-flight cleanup', async () => {
+  await withFixtureWorkspace(async (fixtureRoot) => {
+    const names = ['first', 'second', 'third'].map((name) => name + '.verify.browser.test.mjs')
+    for (const name of names) await writeFixtureFile(fixtureRoot, ['src', name], '')
+    for (const failLaunch of [false, true]) {
+      const started = []
+      const logs = []
+      let drained = false
+      const execution = runVerify({
+        rootDir: fixtureRoot,
+        browserWorkers: 2,
+        log: (line) => logs.push(line),
+        exec: async (_command, args) => {
+          if (args.at(-1) === 'build') await writeCleanManifest(fixtureRoot)
+          if (!args[0].endsWith('.verify.browser.test.mjs')) return { code: 0 }
+          started.push(path.basename(args[0]))
+          if (started.length === 1) {
+            await new Promise((resolve) => setImmediate(resolve))
+            assert.equal(started.length, 2)
+            drained = true
+            return { code: 0 }
+          }
+          if (failLaunch) throw new Error('browser launch failed')
+          return { code: 7 }
+        }
+      })
+      if (failLaunch) {
+        await assert.rejects(execution, /browser launch failed/)
+      } else {
+        const result = await execution
+        assert.equal(result.failedStage, 'test')
+        assert.equal(result.exitCode, 7)
+      }
+      assert.deepEqual(started, names.slice(0, 2))
+      assert.equal(drained, true)
+      assert.ok(logs.some((line) => line.startsWith('[verify] total time:')))
+      assert.ok(logs.some((line) => line.includes('second.verify.browser.test.mjs') && line.includes('failed')))
+    }
   })
 })
 
@@ -383,6 +522,7 @@ test('discovery sorts scripts, src unit, and src browser verify tests stably wit
     const discoveredSet = new Set([...scriptTests, ...unitTests, ...browserTests])
     const result = await runVerify({
       rootDir: fixtureRoot,
+      testWorkers: 1,
       log: () => {},
       exec: async (command, args, options) => {
         if (args.at(-1) === 'build') {

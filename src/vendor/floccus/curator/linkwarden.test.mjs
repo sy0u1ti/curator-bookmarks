@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { after, before, beforeEach, test } from 'node:test'
-import { mkdtemp } from 'node:fs/promises'
+import { mkdir, mkdtempDisposable } from 'node:fs/promises'
 import path from 'node:path'
 import { build } from 'esbuild'
 import { createSyncProtocolServer } from '../../../sync-protocol-fixtures.mjs'
@@ -38,6 +38,7 @@ const { Adapter, Bookmark, ItemLocation } = await import(
   `data:text/javascript;base64,${Buffer.from(bundled.outputFiles[0].text).toString('base64')}`
 )
 let server
+let workspace
 const originalTimeout = globalThis.setTimeout
 const requestTimeouts = new Set()
 const collections = [
@@ -74,8 +75,9 @@ before(async () => {
     if (delay === 300000) requestTimeouts.add(timer)
     return timer
   }
-  const directory = await mkdtemp(path.resolve('.tmp-test/linkwarden-order-'))
-  server = await createSyncProtocolServer(directory, { controls: true })
+  await mkdir('.tmp-test', { recursive: true })
+  workspace = await mkdtempDisposable(path.resolve('.tmp-test/linkwarden-order-'))
+  server = await createSyncProtocolServer(workspace.path, { controls: true })
 })
 beforeEach(async () => {
   await control('configure', {
@@ -84,9 +86,13 @@ beforeEach(async () => {
   })
 })
 after(async () => {
-  await server?.close()
-  for (const timer of requestTimeouts) clearTimeout(timer)
-  globalThis.setTimeout = originalTimeout
+  try {
+    await server?.close()
+  } finally {
+    for (const timer of requestTimeouts) clearTimeout(timer)
+    globalThis.setTimeout = originalTimeout
+    await workspace?.remove()
+  }
   assert.deepEqual(server?.unexpected, [])
 })
 

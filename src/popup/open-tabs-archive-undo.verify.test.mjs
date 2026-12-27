@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { build } from 'esbuild'
+import { importTestBundle } from '../testing/import-test-bundle.mjs'
 
 const EXPECTED_T18A_COPY = {
   T18A_PREVIEW_TITLE: '确认归档 {count} 个标签页',
@@ -56,7 +57,7 @@ async function loadModules() {
     platform: 'node',
     format: 'esm'
   })
-  return import(`data:text/javascript;base64,${Buffer.from(outputFiles[0].text).toString('base64')}`)
+  return importTestBundle(outputFiles[0].text, import.meta.url)
 }
 
 function createMemoryBookmarkStore() {

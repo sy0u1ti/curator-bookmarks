@@ -1,5 +1,5 @@
 import { useState, type CSSProperties, type HTMLAttributes } from 'react'
-import { cx } from '../base/utils'
+import { cx } from '../base/utils.js'
 
 export interface RollingNumberProps extends Omit<HTMLAttributes<HTMLSpanElement>, 'children'> {
   text: number | string

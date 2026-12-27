@@ -4,6 +4,7 @@ dist/
 release/
 
 # Temporary files and test output
+/.cindy-worktrees/
 .tmp/
 .tmp-test/
 output/

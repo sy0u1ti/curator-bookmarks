@@ -417,7 +417,8 @@ function fakeAudit({ emit = () => {}, netlog = [], runError, launchError, closeE
       startFixture: async () => ({ origin: `http://${FIXTURE_HOST}:1`, probeUrl: `http://${FIXTURE_HOST}:1/worker-probe`, close: async () => { order.push('fixture') } }),
       createSwMonitor: () => ({ attachWorker() {}, attachBrowserCdp: async () => {}, collect: async () => {}, waitForPendingInstalls: async () => {} }),
       readNetLog: async () => { order.push('netlog'); return netlog },
-      launch: async ({ onContextCreated, onBeforeCleanup }) => {
+      launch: async ({ onContextCreated, onBeforeCleanup, extraArgs }) => {
+        assert.ok(extraArgs.includes(`--component-updater=url-source=http://${FIXTURE_HOST}:1/component-update`))
         await onContextCreated(context)
         const cleanup = () => onBeforeCleanup({ netLogPath: 'netlog.json', browser: { engine: 'ego-lite' } })
         if (launchError) {

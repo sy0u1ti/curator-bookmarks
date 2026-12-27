@@ -1,12 +1,13 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { mkdir, readFile } from 'node:fs/promises'
+import { mkdir, mkdtempDisposable, readFile } from 'node:fs/promises'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { build } from 'esbuild'
 
-const output = path.resolve('.tmp-test/newtab-fusion3/bundle.mjs')
-await mkdir(path.dirname(output), { recursive: true })
+await mkdir('.tmp-test', { recursive: true })
+await using work = await mkdtempDisposable(path.resolve('.tmp-test/newtab-fusion3-'))
+const output = path.join(work.path, 'bundle.mjs')
 await build({
   stdin: {
     contents: `

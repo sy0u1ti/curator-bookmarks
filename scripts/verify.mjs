@@ -1,9 +1,11 @@
 import { spawn } from 'node:child_process'
-import { existsSync, realpathSync } from 'node:fs'
+import { existsSync, lstatSync, realpathSync } from 'node:fs'
 import { readdir, readFile } from 'node:fs/promises'
 import { createRequire } from 'node:module'
+import { availableParallelism } from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { getEgoExecutable, parseEgoSpaceArg } from '../src/testing/ego-qa-extension.mjs'
 
 const SKIP_DIRS = new Set([
   '.cindy-worktrees',
@@ -32,27 +34,17 @@ const STYLE_CONTRACT_SEGMENTS = [
   ['src', 'ui', 'motion', 'continuity-contracts.test.mjs']
 ]
 
-const REPO_TSC_SCRIPT = path.join(
-  path.dirname(createRequire(import.meta.url).resolve('typescript/package.json')),
-  'bin',
-  'tsc'
-)
-
-const REPO_KNIP_SCRIPT = path.resolve(
-  path.dirname(createRequire(import.meta.url).resolve('knip')),
-  '..',
-  'bin',
-  'knip.js'
-)
-
-function resolveTscScriptPath(rootDir) {
+export function resolveTscScriptPath(rootDir) {
   const localTsc = path.join(rootDir, 'node_modules', 'typescript', 'bin', 'tsc')
-  return existsSync(localTsc) ? localTsc : REPO_TSC_SCRIPT
+  if (existsSync(localTsc)) return localTsc
+  const manifest = createRequire(import.meta.url).resolve('typescript/package.json')
+  return path.join(path.dirname(manifest), 'bin', 'tsc')
 }
 
 function resolveKnipScriptPath(rootDir) {
   const localKnip = path.join(rootDir, 'node_modules', 'knip', 'bin', 'knip.js')
-  return existsSync(localKnip) ? localKnip : REPO_KNIP_SCRIPT
+  if (existsSync(localKnip)) return localKnip
+  return path.resolve(path.dirname(createRequire(import.meta.url).resolve('knip')), '..', 'bin', 'knip.js')
 }
 
 const compareLex = (left, right) => (left < right ? -1 : left > right ? 1 : 0)
@@ -170,53 +162,103 @@ export function runCommand(command, args, options = {}) {
   })
 }
 
+async function timeStep(log, label, run) {
+  const start = performance.now()
+  let code
+  try {
+    code = await run()
+    return code
+  } finally {
+    const status = code === 0 ? 'passed' : 'failed'
+    log(`[verify] ${label} ${Math.round(performance.now() - start)}ms ${status}`)
+  }
+}
+
 export async function runStages(stages, { log = console.log } = {}) {
+  const start = performance.now()
   const executedStages = []
-  for (let index = 0; index < stages.length; index += 1) {
-    const stage = stages[index]
-    log(`[verify] stage ${index + 1}/${stages.length}: ${stage.name}`)
-    executedStages.push(stage.name)
-    const exitCode = await stage.run()
-    if (exitCode !== 0) {
-      log(`[verify] failed at stage ${stage.name} (exit code ${exitCode})`)
-      return { ok: false, exitCode, failedStage: stage.name, executedStages }
+  try {
+    for (const [index, stage] of stages.entries()) {
+      log(`[verify] stage ${index + 1}/${stages.length}: ${stage.name}`)
+      executedStages.push(stage.name)
+      const exitCode = await timeStep(log, `stage time: ${stage.name}`, () => stage.run())
+      if (exitCode !== 0) {
+        log(`[verify] failed at stage ${stage.name} (exit code ${exitCode})`)
+        return { ok: false, exitCode, failedStage: stage.name, executedStages }
+      }
+    }
+    log(`[verify] all ${stages.length} stages passed`)
+    return { ok: true, exitCode: 0, failedStage: null, executedStages }
+  } finally {
+    log(`[verify] total time: ${Math.round(performance.now() - start)}ms`)
+  }
+}
+
+async function runTestGroups(groups, workers) {
+  if (!Number.isInteger(workers) || workers < 1) throw new RangeError('Expected a positive worker count')
+  const pending = groups.values()
+  const errors = []
+  let exitCode = 0
+  async function worker() {
+    while (exitCode === 0) {
+      const { value, done } = pending.next()
+      if (done) return
+      try {
+        for (const run of value) {
+          if (exitCode !== 0) return
+          const code = await run()
+          if (code !== 0 && exitCode === 0) exitCode = code
+        }
+      } catch (error) {
+        errors.push(error)
+        exitCode ||= 1
+      }
     }
   }
-  log(`[verify] all ${stages.length} stages passed`)
-  return { ok: true, exitCode: 0, failedStage: null, executedStages }
+  await Promise.all(Array.from({ length: Math.min(workers, groups.length) }, worker))
+  if (errors.length === 1) throw errors[0]
+  if (errors.length > 1) throw new AggregateError(errors, 'Test workers failed')
+  return exitCode
 }
 
 function createVerifyStages({
   rootDir = process.cwd(),
   env = process.env,
   exec = runCommand,
+  testWorkers = Math.min(4, Math.ceil(availableParallelism() / 2)),
+  browserWorkers = availableParallelism() >= 4 ? 2 : 1,
   log = console.log
-} = {}) {
-  const runNodeScript = async (scriptPath, scriptEnv = env) => {
-    log(`[verify] run: node ${toPosixRelative(rootDir, scriptPath)}`)
-    const result = await exec(process.execPath, [scriptPath], {
-      cwd: rootDir,
-      env: scriptEnv,
-      shell: false
+} = {}, space = null) {
+  const runStep = (label, command, args, stepEnv = env, shell = false) => {
+    log(`[verify] run: ${label}`)
+    return timeStep(log, `command time: ${label}`, async () => {
+      const result = await exec(command, args, { cwd: rootDir, env: stepEnv, shell })
+      return result.code
     })
-    return result.code
   }
 
-  const runNpmScript = async (npmArgs, scriptEnv = env) => {
-    log(`[verify] run: npm ${npmArgs.join(' ')}`)
-    const invocation = resolveNpmCommand(npmArgs, scriptEnv)
-    const result = await exec(invocation.command, invocation.args, {
-      cwd: rootDir,
-      env: scriptEnv,
-      shell: invocation.shell
-    })
-    return result.code
+  const runNodeScript = (scriptPath, scriptEnv = env) =>
+    runStep(`node ${toPosixRelative(rootDir, scriptPath)}`, process.execPath, [scriptPath], scriptEnv)
+
+  const runNpmScript = (npmArgs, scriptEnv = env) => {
+    const { command, args, shell } = resolveNpmCommand(npmArgs, scriptEnv)
+    return runStep(`npm ${npmArgs.join(' ')}`, command, args, scriptEnv, shell)
   }
+
+  const checkSpace = () => runStep('check Ego TaskSpace ' + space, getEgoExecutable(), [
+    'nodejs', '-e',
+    `const current = (await listTaskSpaces()).find(item => item.id === ${space}); ` +
+    `if (current?.ownership !== 'agent') throw new Error('Ego TaskSpace ${space} missing or not agent-owned')`
+  ])
 
   return [
     {
       name: 'format-and-lint',
       async run() {
+        if (space) {
+          const code = await checkSpace()
+          if (code !== 0) return code
+        }
         log('[verify] format: skipped (N/A — no formatter configured; LF enforced via .gitattributes)')
         for (const segments of STYLE_CONTRACT_SEGMENTS) {
           const code = await runNodeScript(path.join(rootDir, ...segments))
@@ -248,12 +290,6 @@ function createVerifyStages({
     {
       name: 'test',
       async run() {
-        const testCode = await runNpmScript(['test'])
-        if (testCode !== 0) return testCode
-
-        const searchCode = await runNpmScript(['run', 'test:search'])
-        if (searchCode !== 0) return searchCode
-
         const scriptTests = await discoverScriptVerifyTests(
           path.join(rootDir, 'scripts'),
           rootDir
@@ -266,27 +302,45 @@ function createVerifyStages({
           `[verify] discovered ${scriptTests.length} scripts/*${UNIT_VERIFY_SUFFIX}, ${unitTests.length} src/**/*${UNIT_VERIFY_SUFFIX}, ${browserTests.length} src/**/*${BROWSER_VERIFY_SUFFIX}`
         )
 
-        for (const testFile of [...scriptTests, ...unitTests]) {
-          const code = await runNodeScript(testFile, env)
-          if (code !== 0) return code
-        }
+        const isolatedScript = path.join(rootDir, 'scripts', 'verify-real-run.verify.test.mjs')
+        const sharedScripts = scriptTests.filter((file) => file !== isolatedScript)
+        const groups = [
+          [() => runNpmScript(['run', 'test:core'])],
+          [() => runNpmScript(['run', 'test:search'])],
+          ...sharedScripts.map((file) => [() => runNodeScript(file)]),
+          unitTests.map((file) => () => runNodeScript(file))
+        ]
+        const code = await runTestGroups(groups, testWorkers)
+        if (code !== 0) return code
 
+        if (space) {
+          log(`[verify] CI only: verify-real-run.verify.test.mjs, ${browserTests.length} isolated browser files, verify-real-run.mjs`)
+          return 0
+        }
         const browserEnv = { ...env, CURATOR_HEADLESS: '1' }
-        for (const testFile of browserTests) {
-          const code = await runNodeScript(testFile, browserEnv)
-          if (code !== 0) return code
+        if (scriptTests.includes(isolatedScript)) {
+          const isolatedCode = await runNodeScript(isolatedScript, browserEnv)
+          if (isolatedCode !== 0) return isolatedCode
         }
-
-        return 0
+        log(`[verify] browser workers: ${browserWorkers}`)
+        const browserGroups = browserTests.map((file) => [() => runNodeScript(file, browserEnv)])
+        return runTestGroups(browserGroups, Math.min(2, browserWorkers))
       }
     },
     {
-      name: 'real-run',
-      run: () =>
-        runNodeScript(path.join(rootDir, 'scripts', 'verify-real-run.mjs'), {
+      name: space ? 'ego-task-space' : 'real-run',
+      async run() {
+        if (space) {
+          const code = await checkSpace()
+          if (code !== 0) return code
+          const script = path.join(rootDir, 'src', 'extension-bookmark-management-browser.test.mjs')
+          return runStep('Curator QA --space ' + space, process.execPath, [script, '--space', String(space), '--temporary-output'])
+        }
+        return runNodeScript(path.join(rootDir, 'scripts', 'verify-real-run.mjs'), {
           ...env,
           CURATOR_HEADLESS: '1'
         })
+      }
     },
     {
       name: 'mechanical-rules',
@@ -294,30 +348,21 @@ function createVerifyStages({
         const sizeCode = await runNodeScript(path.join(rootDir, 'scripts', 'check-worker-size.mjs'))
         if (sizeCode !== 0) return sizeCode
         const lineBudgetScript = path.join(rootDir, 'scripts', 'check-file-lines.mjs')
-        log(`[verify] run: node ${toPosixRelative(rootDir, lineBudgetScript)} --verify-base`)
-        const lineBudgetResult = await exec(process.execPath, [lineBudgetScript, '--verify-base'], {
-          cwd: rootDir,
-          env,
-          shell: false
-        })
-        if (lineBudgetResult.code !== 0) return lineBudgetResult.code
+        const lineBudgetCode = await runStep(
+          `node ${toPosixRelative(rootDir, lineBudgetScript)} --verify-base`,
+          process.execPath,
+          [lineBudgetScript, '--verify-base']
+        )
+        if (lineBudgetCode !== 0) return lineBudgetCode
         const tscScript = resolveTscScriptPath(rootDir)
         const tsconfigPath = path.join(rootDir, 'tsconfig.json')
-        log('[verify] run: tsc --noEmit --noUnusedLocals --noUnusedParameters')
-        const tscResult = await exec(
+        const tscCode = await runStep(
+          'tsc --noEmit --noUnusedLocals --noUnusedParameters',
           process.execPath,
-          [tscScript, '--noEmit', '--noUnusedLocals', '--noUnusedParameters', '-p', tsconfigPath],
-          { cwd: rootDir, env, shell: false }
+          [tscScript, '--noEmit', '--noUnusedLocals', '--noUnusedParameters', '-p', tsconfigPath]
         )
-        if (tscResult.code !== 0) return tscResult.code
-        const knipScript = resolveKnipScriptPath(rootDir)
-        log('[verify] run: knip')
-        const knipResult = await exec(process.execPath, [knipScript], {
-          cwd: rootDir,
-          env,
-          shell: false
-        })
-        return knipResult.code
+        if (tscCode !== 0) return tscCode
+        return runStep('knip', process.execPath, [resolveKnipScriptPath(rootDir)])
       }
     }
   ]
@@ -328,6 +373,13 @@ export async function runVerify(options = {}) {
   return runStages(stages, { log: options.log ?? console.log })
 }
 
+export async function runLocalVerify({ space, log = console.log, ...options } = {}) {
+  if (!Number.isSafeInteger(space) || space < 1) throw new Error('Expected --space <Ego TaskSpace id>')
+  const localLog = (line) => log(line.replace('[verify]', '[verify:local]'))
+  localLog('[verify] Curator QA in Ego TaskSpace ' + space + ' (not full verify)')
+  return runStages(createVerifyStages({ ...options, log: localLog }, space), { log: localLog })
+}
+
 function isMainModule() {
   if (!process.argv[1]) return false
   const selfPath = fileURLToPath(import.meta.url)
@@ -336,9 +388,25 @@ function isMainModule() {
   return realpathSync.native(selfPath) === realpathSync.native(entryPath)
 }
 
-if (isMainModule()) {
+async function main(args) {
   const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
-  runVerify({ rootDir: repoRoot })
+  const local = args[0] === '--local'
+  if (args.length && !(local && args.length === 3 && args[1] === '--space')) {
+    throw new Error('Use npm run verify or npm run verify:local -- --space <id>')
+  }
+  const space = local ? parseEgoSpaceArg(args) : null
+  const dist = path.join(repoRoot, 'dist')
+  if (existsSync(dist) && (lstatSync(dist).isSymbolicLink() || (local && !lstatSync(path.join(repoRoot, '.git')).isFile()))) {
+    throw new Error('Refusing to overwrite dist. Run in a separate Git worktree.')
+  }
+  if (!existsSync(path.join(repoRoot, 'node_modules', 'typescript', 'bin', 'tsc'))) {
+    throw new Error('Missing worktree dependencies. Run npm ci --prefer-offline first.')
+  }
+  return local ? runLocalVerify({ rootDir: repoRoot, space }) : runVerify({ rootDir: repoRoot })
+}
+
+if (isMainModule()) {
+  main(process.argv.slice(2))
     .then((result) => {
       if (!result.ok) process.exitCode = result.exitCode
     })

@@ -190,22 +190,15 @@ export function runCli(args, cwd = REPO_ROOT, env = buildIsolatedTestEnv()) {
 
 function assertGitRepoOwnership(cwd, env) {
   const physicalCwd = realpathSync.native(path.resolve(cwd))
-  const toplevel = execFileSync('git', ['rev-parse', '--show-toplevel'], {
+  const [toplevel, gitDirRaw] = execFileSync('git', ['rev-parse', '--show-toplevel', '--git-dir'], {
     cwd,
     env,
     encoding: 'utf8',
     stdio: ['ignore', 'pipe', 'pipe'],
     shell: false
-  }).trim()
+  }).trimEnd().split(/\r?\n/)
   assert.equal(realpathSync.native(toplevel), physicalCwd, 'git toplevel must equal temp repo')
 
-  const gitDirRaw = execFileSync('git', ['rev-parse', '--git-dir'], {
-    cwd,
-    env,
-    encoding: 'utf8',
-    stdio: ['ignore', 'pipe', 'pipe'],
-    shell: false
-  }).trim()
   const physicalGitDir = realpathSync.native(path.resolve(cwd, gitDirRaw))
   assert.equal(
     isWithinPhysicalRoot(physicalCwd, physicalGitDir),

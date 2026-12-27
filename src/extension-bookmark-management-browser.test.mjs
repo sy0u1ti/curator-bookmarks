@@ -6,7 +6,9 @@ import { parseEgoSpaceArg, prepareIsolatedQaExtension, runEgoScenario } from './
 // with isolated bookmark & tab shims so user bookmarks and tabs are never touched.
 const space = parseEgoSpaceArg()
 const root = path.resolve('.tmp', `ext-bookmark-mgmt-${Date.now()}`)
-const output = path.resolve('output/playwright/extension-bookmark-management')
+const output = process.argv.includes('--temporary-output')
+  ? path.join(root, 'screenshots')
+  : path.resolve('output/playwright/extension-bookmark-management')
 await mkdir(output, { recursive: true })
 
 const extension = await prepareIsolatedQaExtension({
