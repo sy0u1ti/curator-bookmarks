@@ -167,6 +167,12 @@ Curator 没有账号体系、自有后端或遥测。原生书签保存在浏览
 
 基于 React 19、TypeScript、Vite / CRXJS、Base UI 和 Tailwind CSS v4。
 
+在独立的测试 worktree 使用 Node.js 24，首次运行 `npm ci --prefer-offline`。构建会替换当前树的 `dist/`，不要在浏览器正在加载的目录里验证。Git 新建的 worktree 只包含指定提交，请确认待测改动也在里面。
+
+- 本机：在当前 Ego 新建任务空间，运行 `npm run verify:local -- --space <编号>`。一次完成样式、类型、隔离构建、单测、搜索、非浏览器门禁自测、Curator QA 书签操作与机械检查，输出各阶段耗时。书签使用测试数据，不是个人书签。
+- 完整验收：CI 运行 `npm run verify`。除公共检查外，运行独立浏览器套件和真实书签 API 主流程。它会另启浏览器，不复用任务空间。本机可见流程和完整验收不能互相替代。
+- `npm test` 和两种验证命令都包含搜索回归，不必再跑 `test:search`。单独执行 `npm run test:sync` 等命令会自行编译所选组；新增 TypeScript 测试登记在 `scripts/test-suites.mjs`。
+
 ```bash
 npm run dev                          # 开发模式
 npm run typecheck                    # 类型与模块边界
