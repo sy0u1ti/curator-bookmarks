@@ -17,6 +17,7 @@ import {
   evaluateInAllServiceWorkers,
   evaluateInServiceWorker,
   formatExpectedClock,
+  lastTabLeakPrelude,
   makePendingReminder,
   openBookmarkReminderDialogFromNewtab,
   probeBeforeContextClose,
@@ -120,7 +121,7 @@ test('T08a harness: service workers that are still calling extension APIs are st
 
 test('T08a harness: a service worker that leaks and throws when the last page closes is still caught', async () => {
   const leakUrl = 'https://onremoved-leak-t08a.invalid/bye'
-  const prelude = `chrome.tabs.onRemoved.addListener((_tabId, { isWindowClosing }) => { if (isWindowClosing) { void fetch('${leakUrl}').catch(() => {}); throw new Error('onremoved-failure-t08a') } }); globalThis.__armed = true; globalThis.__onArmed?.()`
+  const prelude = lastTabLeakPrelude(leakUrl)
   // Receipts only explain a failure; they never decide whether the leak was caught.
   const clues = { registered: [], afterPause: null, receipts: [] }
   let phase = 'running'
@@ -146,13 +147,15 @@ test('T08a harness: a service worker that leaks and throws when the last page cl
         withReminderSession(async ({ context }) => {
           assert.equal(context.pages().length, 1, 'the session must still own the page that closes the window')
           await evaluateInAllServiceWorkers(context, () => globalThis.__armed ?? new Promise((resolve) => { globalThis.__onArmed = resolve }))
-          armed = true
           clues.registered = await evaluateInAllServiceWorkers(context, async () => {
             const tabs = await chrome.tabs.query({})
+            if (tabs.length !== 1 || !Number.isInteger(tabs[0].id)) throw new Error('T08a: expected one identifiable tab before teardown')
+            globalThis.__lastTabId = tabs[0].id
             globalThis.__sendReceipt({ event: 'armed' })
             await Promise.all(globalThis.__receipts)
             return { worker: globalThis.__worker, tabs: tabs.map(({ id, windowId }) => [id, windowId]) }
           })
+          armed = clues.registered.length > 0
           probeBeforeContextClose(context, async () => {
             phase = 'after-pause'
             clues.afterPause = { workers: context.serviceWorkers().length, pages: context.pages().length }

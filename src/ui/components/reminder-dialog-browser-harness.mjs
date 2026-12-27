@@ -9,6 +9,10 @@ import { startLocalFixtureServer, startLocalOutboundBlockingProxy } from '../../
 export const REMINDERS_KEY = 'curatorBookmarkRemindersState'
 const READ_LATER_KEY = 'curatorBookmarkReadLaterQueue'
 
+export function lastTabLeakPrelude(leakUrl) {
+  return `chrome.tabs.onRemoved.addListener((tabId) => { if (tabId === globalThis.__lastTabId) { void fetch(${JSON.stringify(leakUrl)}).catch(() => {}); throw new Error('onremoved-failure-t08a') } }); globalThis.__armed = true; globalThis.__onArmed?.()`
+}
+
 export function formatExpectedClock(epochMs) {
   const target = new Date(epochMs)
   return `${String(target.getHours()).padStart(2, '0')}:${String(target.getMinutes()).padStart(2, '0')}`

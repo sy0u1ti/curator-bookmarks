@@ -4,6 +4,7 @@ import { existsSync } from 'node:fs'
 import { writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import test from 'node:test'
+import { runInNewContext } from 'node:vm'
 import { formatError } from '../../options/t19-browser-harness.mjs'
 import {
   CHROMIUM_FALLBACK_ENV_KEY,
@@ -20,6 +21,7 @@ import {
   captureError,
   evaluateInAllServiceWorkers,
   evaluateInServiceWorker,
+  lastTabLeakPrelude,
   probeBeforeContextClose,
   withReminderSession
 } from './reminder-dialog-browser-harness.mjs'
@@ -302,6 +304,25 @@ test('T08a harness: stopping workers keeps reporting real errors, late workers a
 
   const gone = await runWithMemoryBrowser(new MemoryBrowser(['gone'], { onPause: () => 'destroyed' }))
   assert.equal(gone.error, null, formatError(gone.error))
+})
+
+test('T08a harness: only the armed last tab triggers the probe, regardless of the window flag', () => {
+  const leakUrl = 'https://onremoved-leak-t08a.invalid/bye'
+  for (const isWindowClosing of [false, true]) {
+    const requests = []
+    let onRemoved
+    const worker = {
+      chrome: { tabs: { onRemoved: { addListener(listener) { onRemoved = listener } } } },
+      fetch: async (url) => { requests.push(url) }
+    }
+    runInNewContext(lastTabLeakPrelude(leakUrl), worker)
+    onRemoved(42, { isWindowClosing: false })
+    worker.__lastTabId = 41
+    onRemoved(42, { isWindowClosing })
+    assert.deepEqual(requests, [])
+    assert.throws(() => onRemoved(41, { isWindowClosing }), /onremoved-failure-t08a/)
+    assert.deepEqual(requests, [leakUrl])
+  }
 })
 
 test('T08a harness: a running service worker that fails or leaks while the last pages close is still audited', async () => {
