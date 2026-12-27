@@ -123,6 +123,31 @@ test('T09a audit: the annotation only names a verified sender of that very reque
   ]) assert.equal(await classify(alive, options), 'unknown', label)
 }))
 
+test('T09a audit: a request without a usable source number is kept, but is never linked to anything', () => withIsolatedTempDir('t09a-numbers', async (directory) => {
+  const file = path.join(directory, 'netlog.json')
+  const read = async (source, url) => {
+    let report = ''
+    await writeFile(file, JSON.stringify({
+      constants: { logEventTypes: { URL_REQUEST_START_JOB: 1, FAILED: 2, REQUEST_ALIVE: 3 }, netError: { ERR_UNSAFE_PORT: -312 }, clientInfo: { version: '156.0.8078.4' } },
+      events: [
+        { source, type: 3, phase: 1, params: { traffic_annotation: 54845618 } },
+        { source, type: 1, phase: 1, params: { url, initiator: 'not an origin', method: 'POST' } },
+        { source, type: 2, phase: 0, params: { net_error: -312 } }
+      ]
+    }))
+    const urls = await readNetLogRequests(file, { browserEngine: 'chromium-fallback', expectedLocalUrl: null, isAllowed, report: (text) => { report = text } })
+    return { urls, report }
+  }
+  for (const url of ['http://127.0.0.1:1/', 'https://external.example.invalid/ping']) {
+    for (const source of [{}, { id: null }, { id: '7' }, { id: 1.5 }, { id: -1 }, { id: 2 ** 32 - 1 }, undefined, null]) {
+      assert.deepEqual(await read(source, url), { urls: [url], report: '#1 initiator=none method=POST error=unknown annotation=unknown' }, `${JSON.stringify(source)} ${url}`)
+    }
+    assert.deepEqual(await read({ id: 7 }, url), { urls: [url], report: '#1 initiator=none method=POST error=ERR_UNSAFE_PORT annotation=update-client' })
+  }
+  const allowed = await read({}, `${fixtureOrigin}/article`)
+  assert.deepEqual(allowed, { urls: [], report: '' })
+}))
+
 /** Node stands in for the browser and exits on the first Chromium switch, so this reads the real command line without starting one. */
 async function readCommandLine(launch) {
   let message = ''

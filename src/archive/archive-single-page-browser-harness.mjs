@@ -108,11 +108,14 @@ const ANNOTATION_KINDS = new Map([
   ...['blink_resource_loader', 'aim_eligibility_fetch', 'extension_manifest_fetcher', 'extension_crx_fetcher'].map((name) => [name, 'other'])
 ].map(([name, kind]) => [[...name].reduce((hash, char) => (hash * 31 + char.charCodeAt(0)) % 138003713, 0), kind]))
 
+/** Chromium numbers sources with 32-bit integers and keeps the largest for "invalid"; without a usable number nothing may be linked. */
+const hasSourceId = (event) => Number.isInteger(event.source?.id) && event.source.id >= 0 && event.source.id < 0xffffffff
+
 /** Only the begin events of the request's own source count; anything missing, conflicting or unverified stays unknown. */
-function classifyAnnotation({ constants, events }, sourceId) {
+function classifyAnnotation({ constants, events }, start) {
   const aliveType = constants.logEventTypes.REQUEST_ALIVE
-  if (constants.clientInfo?.version !== ANNOTATION_VERSION || !Number.isInteger(aliveType)) return 'unknown'
-  const values = new Set(events.filter((event) => event.type === aliveType && event.phase === 1 && event.source?.id === sourceId)
+  if (!hasSourceId(start) || constants.clientInfo?.version !== ANNOTATION_VERSION || !Number.isInteger(aliveType)) return 'unknown'
+  const values = new Set(events.filter((event) => event.type === aliveType && event.phase === 1 && event.source?.id === start.source.id)
     .map((event) => event.params?.traffic_annotation))
   return (values.size === 1 && ANNOTATION_KINDS.get([...values][0])) || 'unknown'
 }
@@ -121,7 +124,7 @@ function classifyAnnotation({ constants, events }, sourceId) {
 function describeNetLogSources({ constants, events }, urls) {
   const startType = constants.logEventTypes.URL_REQUEST_START_JOB
   const errorNames = new Map(Object.entries(constants.netError).map(([name, code]) => [code, name.match(/ERR_[A-Z0-9_]+$/)?.[0]]))
-  const failures = new Map(events.filter((event) => Number.isInteger(event.params?.net_error) && event.params.net_error !== 0)
+  const failures = new Map(events.filter((event) => hasSourceId(event) && Number.isInteger(event.params?.net_error) && event.params.net_error !== 0)
     .map((event) => [event.source.id, errorNames.get(event.params.net_error) ?? event.params.net_error]))
   const initiatorKind = (initiator) => {
     if (typeof initiator !== 'string') return 'unknown'
@@ -131,9 +134,9 @@ function describeNetLogSources({ constants, events }, urls) {
   }
   return urls.map((url, index) => {
     const starts = events.filter((event) => event.type === startType && event.phase === 1 && event.params?.url === url)
-    const sources = starts.map(({ source, params }) => {
-      const method = /^[A-Z]{1,10}$/.test(params.method) ? params.method : 'unknown'
-      return `initiator=${initiatorKind(params.initiator)} method=${method} error=${failures.get(source.id) ?? 'unknown'} annotation=${classifyAnnotation({ constants, events }, source.id)}`
+    const sources = starts.map((start) => {
+      const method = /^[A-Z]{1,10}$/.test(start.params.method) ? start.params.method : 'unknown'
+      return `initiator=${initiatorKind(start.params.initiator)} method=${method} error=${failures.get(start.source?.id) ?? 'unknown'} annotation=${classifyAnnotation({ constants, events }, start)}`
     })
     return `#${index + 1} ${[...new Set(sources)].join(', ') || 'unknown'}`
   }).join('; ')
@@ -145,12 +148,15 @@ export async function readNetLogRequests(netLogPath, { browserEngine, expectedLo
     allowEgoLiteBuiltInUpdateProbe: browserEngine === 'ego-lite', expectedLocalUrl
   }))
   const startType = netlog.constants.logEventTypes.URL_REQUEST_START_JOB
-  const started = new Set(netlog.events.filter((event) => event.type === startType && event.phase === 1).map((event) => event.source.id))
+  const starts = netlog.events.filter((event) => event.type === startType && event.phase === 1)
+  const started = new Set(starts.filter(hasSourceId).map((event) => event.source.id))
   for (const event of netlog.events) {
     const url = event.params?.url
     // The shared parser accepts every loopback address, so those are judged again against the exact fixture origin.
-    if (started.has(event.source?.id) && typeof url === 'string' && isAllowedRealRunUrl(url)) forbidden.add(url)
+    if (hasSourceId(event) && started.has(event.source.id) && typeof url === 'string' && isAllowedRealRunUrl(url)) forbidden.add(url)
   }
+  // The shared parser also skips requests without a source number; such a request still counts for its own address.
+  for (const start of starts) if (!hasSourceId(start) && typeof start.params?.url === 'string') forbidden.add(start.params.url)
   const urls = [...forbidden].filter((url) => !isAllowed(url))
   if (urls.length) {
     let sources = 'unknown'
@@ -198,6 +204,7 @@ export async function runArchiveAudit({
   const observed = { page: new Set(), worker: new Set() }
   const allowedFileUrls = new Set()
   const runtimeErrors = []
+  const failedResources = []
   const errors = []
   const swMonitor = createSwMonitor(runtimeErrors)
   let proxy, fixture, session
@@ -221,7 +228,8 @@ export async function runArchiveAudit({
       const offlineStyles = allowedFileUrls.has(page.url())
         && message.text() === 'Failed to load resource: net::ERR_INTERNET_DISCONNECTED'
         && message.location().url === `${fixture.origin}/fixture.css`
-      if (message.type() === 'error' && !offlineStyles) runtimeErrors.push(`console.error(${page.url()}): ${message.text()}`)
+      if (message.type() !== 'error' || offlineStyles) return
+      failedResources[runtimeErrors.push(`console.error(${page.url()}): ${message.text()}`) - 1] = message.location().url
     })
     page.on('websocket', (socket) => { if (!isAllowed(socket.url())) outbound.page.push(socket.url()) })
   }
@@ -276,7 +284,11 @@ export async function runArchiveAudit({
       errors.push(Object.assign(new Error(`Outbound requests on ${channel}: ${JSON.stringify(outbound[channel])}${sources}`), { channel, urls: outbound[channel] }))
     }
   }
-  if (runtimeErrors.length) errors.push(new Error(`Runtime errors: ${runtimeErrors.join('; ')}`))
+  if (runtimeErrors.length) {
+    // Hidden from printed errors: the separate entries let a test match each message with the resource it is about.
+    const entries = runtimeErrors.map((text, index) => ({ text, resource: failedResources[index] ?? '' }))
+    errors.push(Object.defineProperty(new Error(`Runtime errors: ${runtimeErrors.join('; ')}`), 'entries', { value: entries }))
+  }
   if (errors.length === 1) throw errors[0]
   if (errors.length) throw new AggregateError(errors, errors.map(formatError).join(' | '))
 }
